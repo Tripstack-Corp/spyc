@@ -11,7 +11,7 @@ use super::proc::Ending;
 use super::sources::{coalesce_recv, take_reader_result};
 use super::watch::{WatchCommand, spawn_watch_worker};
 use super::{
-    App, Duration, Effect, Event, ForegroundExec, KeyCode, KeyEventKind, Message, PathBuf, Result,
+    App, Duration, Effect, Event, ForegroundExec, KeyEventKind, Message, PathBuf, Result,
     Scheduler, Tui, spawn_input_reader,
 };
 
@@ -329,23 +329,10 @@ impl App {
                         // so a no-op keystroke (e.g. pressing keys in
                         // a chord prefix) won't actually touch disk.
                         self.view.project_mut().context_dirty = true;
-                        // Throttle rapid-fire arrow keys from trackpad scroll
-                        // (DEC 1007 alternate-scroll). Allow ~25 events/sec.
-                        if matches!(key.code, KeyCode::Up | KeyCode::Down)
-                            && key.modifiers.is_empty()
-                        {
-                            let now = std::time::Instant::now();
-                            if let Some((prev, dir)) = self.view.scroll_last
-                                && dir == key.code
-                                && now.duration_since(prev).as_millis() < 40
-                            {
-                                // Early-out: skip the rest of this iteration
-                                // (the old inline `continue;`).
-                                return Ok(DispatchFlow::Continue);
-                            }
-                            self.view.scroll_last = Some((now, key.code));
-                        } else {
-                            self.view.scroll_last = None;
+                        if self.arrow_is_throttled(&key, std::time::Instant::now()) {
+                            // Early-out: skip the rest of this iteration
+                            // (the old inline `continue;`).
+                            return Ok(DispatchFlow::Continue);
                         }
                         // MVU Phase 4: the handler returns a list of
                         // effects; `run_effects` is the sole executor
@@ -673,6 +660,8 @@ impl App {
             )
         };
         self.state.note_event(&format!("{crash}: {runs_on}"));
+        // A tab closed just before ends all the same (#2559).
+        self.see_closes_out(crash);
         self.close_event_log();
     }
 
@@ -970,19 +959,8 @@ impl App {
 /// asked to end, given a moment to, then killed. A task's and a capture's
 /// goes the same way (`capture_starts::at_quit`).
 pub(super) fn end_at_quit(what: &str, host: &mut crate::pane::pty_host::PtyHost) {
-    let waits = says_it_waits(what, host);
+    let waits = super::closes::says_it_waits(what, host);
     host.shutdown_reporting(Duration::from_millis(250), waits);
-}
-
-/// Says on the terminal that a quit waits for `host`'s program, `what`.
-pub(super) fn says_it_waits(
-    what: &str,
-    host: &crate::pane::pty_host::PtyHost,
-) -> impl FnOnce() + use<> {
-    let what = host
-        .process_id()
-        .map_or_else(|| what.to_string(), |pid| format!("{what} (pid {pid})"));
-    move || eprintln!("spyc: waiting for {what} to exit…")
 }
 
 /// Close `host`'s jar connection once what spyc queued for it is written, or

@@ -424,6 +424,14 @@ pub fn start_program(earlier: Earlier, forget: &Forget, how: How<'_>) -> anyhow:
                         .stdin(jar.stdin),
                     |cmd, (k, v)| cmd.env(k, v),
                 );
+                // As a program on a PTY of spyc's gets (`native::spawn`).
+                let cmd = if std::env::var_os("SHELL").is_none()
+                    && !jar.env.iter().any(|(k, _)| k == "SHELL")
+                {
+                    cmd.env("SHELL", super::pty_host::native::users_shell())
+                } else {
+                    cmd
+                };
                 // A test's jar ends once the test process has (`crate::test_jars`).
                 #[cfg(test)]
                 let cmd = cmd.env(crate::test_jars::LIFELINE, crate::test_jars::lifeline());

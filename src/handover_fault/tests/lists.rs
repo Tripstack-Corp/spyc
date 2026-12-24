@@ -24,14 +24,6 @@ pub(super) const KEPT: &[(&str, &str, &str)] = &[
          (`detach.jar-started`, `move.jar-started`), once `start` returns \
          with the jar live; until then `start_in` only waits for it",
     ),
-    (
-        "src/pane/jar/session.rs",
-        "give_back_token(place, &socket, prior.as_ref());",
-        "the session's jar didn't come up (it failed to spawn, exited, or wasn't \
-         live in time and was killed), or another's is bound at the name, so the \
-         handover stays where it is: the token goes with that jar, and the token \
-         file holds what it held before the start",
-    ),
 ];
 
 /// The run-time check's own probes, writes with no point after them on
@@ -927,6 +919,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
+        "src/app/archive/given.rs",
+        "take_save",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
         "src/app/archive/screen.rs",
         "screen_mount_paths",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
@@ -973,22 +970,12 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/app/archive/held.rs",
-        "empty_tree",
-        "an archive's staging, extraction or repack, under the cache or the user's tree",
-    ),
-    (
-        "src/app/archive/held.rs",
         "fill",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
         "src/app/archive/held.rs",
         "take_tree",
-        "an archive's staging, extraction or repack, under the cache or the user's tree",
-    ),
-    (
-        "src/app/archive/held.rs",
-        "hold_saved",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
@@ -1000,6 +987,16 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "src/app/archive/held.rs",
         "keep_saved",
         "an archive's unwritten changes moved out of its staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/extracted.rs",
+        "list_files",
+        "the list of what a read extracts, beside an archive's staging, which no handover reads",
+    ),
+    (
+        "src/app/archive/held.rs",
+        "do_away",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
         "src/app/archive/extracted.rs",
@@ -1088,7 +1085,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/archive/read/mod.rs",
-        "materialize",
+        "materialize_telling",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
@@ -1263,6 +1260,16 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the MCP socket and its root marker, which every spyc makes for itself",
     ),
     (
+        "src/mcp/behind.rs",
+        "mark_in",
+        "the empty file that says a spyc restarts, which says where no program runs or whose it is",
+    ),
+    (
+        "src/mcp/behind.rs",
+        "publish_behind",
+        "the empty file that says a spyc restarts, which says where no program runs or whose it is",
+    ),
+    (
         "src/merge_driver.rs",
         "run_merge_driver",
         "git's merge driver: the merged file and the user's git config",
@@ -1352,6 +1359,17 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
          while that spyc runs",
     ),
     (
+        "src/pane/jar/start_token.rs",
+        "alone_at",
+        "makes the empty lock file one start of a tab's jar at a time holds, which no spyc reads \
+         to find or take a session",
+    ),
+    (
+        "src/pane/jar/start_token.rs",
+        "drop",
+        "removes that lock file as the start ends: no session, token or socket",
+    ),
+    (
         "src/pane/jar/store.rs",
         "hold",
         "the lock file a spyc keeps on its store entry, which no handover writes",
@@ -1407,7 +1425,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "a unit test's temporary state root, made once per test process",
     ),
     ("src/skill/mod.rs", "install_in", "the agent skill's files"),
-    ("src/skill/mod.rs", "remove_all", "the agent skill's files"),
+    ("src/skill/mod.rs", "remove_from", "the agent skill's files"),
     (
         "src/state/event_log.rs",
         "append",
@@ -1427,6 +1445,17 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "src/state/event_log.rs",
         "back",
         "the session's event log, which says where no program runs",
+    ),
+    (
+        "src/state/name_hold.rs",
+        "take",
+        "makes the file a spyc's hold on its name locks, of which a draw takes only the `flock` \
+         as a fact; the kernel lets the lock go when its spyc dies",
+    ),
+    (
+        "src/state/name_hold.rs",
+        "drop",
+        "removes a name's lock file with its last holder; only the `flock` on it is a fact",
     ),
     (
         "src/state/frecency.rs",

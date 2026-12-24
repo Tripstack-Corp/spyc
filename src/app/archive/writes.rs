@@ -58,7 +58,7 @@ impl App {
     pub(super) fn end_write(&mut self, archive: &Path, sums: Sums) -> Option<Arc<ReadBack>> {
         let planned = self.runtime.archive_writes.remove(archive);
         self.runtime.staging_watches.remove(archive);
-        let mut mount = self.state.mounts.take(archive)?;
+        let mut mount = self.state.mounts.take_to_read_again(archive)?;
         let mut editing = std::mem::take(&mut mount.editing);
         editing.extend(self.in_editors(archive));
         self.part_editor_copies(&mount);
@@ -69,6 +69,7 @@ impl App {
             recorded: mount.staged,
             editing,
             sums,
+            given: mount.given,
         };
         // The list beside the tree goes once the copies are held, on the worker.
         self.runtime.handover_state.unwritten.unlist(archive);
@@ -94,6 +95,9 @@ impl App {
             .is_some_and(|reading| reading.holds_none())
         {
             held.remove(&archive);
+        }
+        if !matches!(*outcome, ArchiveOutcome::Mounted { .. }) {
+            self.state.mounts.end_reading_again(&archive);
         }
         *outcome
     }

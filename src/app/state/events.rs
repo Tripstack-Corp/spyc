@@ -85,6 +85,10 @@ pub struct Event {
     pub place: String,
     /// [`Origin::ids`], empty for none.
     pub ids: String,
+    /// Another session wrote it to the log this one came to by `:name`
+    /// (#2158): shown, never written to a log of this session's. The file's
+    /// line doesn't say so.
+    pub others: bool,
 }
 
 impl Event {
@@ -121,6 +125,7 @@ impl Event {
             text: next(),
             place: next(),
             ids: next(),
+            others: false,
         })
     }
 }
@@ -165,6 +170,7 @@ impl EventLog {
             text,
             place,
             ids: origin.ids(),
+            others: false,
         });
     }
 
@@ -193,6 +199,15 @@ impl EventLog {
         self.generation += 1;
     }
 
+    /// This session's own events, as lines of its file.
+    pub fn own_lines(&self) -> Vec<String> {
+        self.kept
+            .iter()
+            .filter(|e| !e.others)
+            .map(Event::to_line)
+            .collect()
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &Event> {
         self.kept.iter()
     }
@@ -217,6 +232,7 @@ mod tests {
             text: format!("event {n}"),
             place: String::new(),
             ids: String::new(),
+            others: false,
         }
     }
 
@@ -340,6 +356,7 @@ mod tests {
             text: "jar upgrade stopped:  two  spaces".into(),
             place: String::new(),
             ids: String::new(),
+            others: false,
         };
         assert_eq!(
             event.to_line(),

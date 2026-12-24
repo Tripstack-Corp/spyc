@@ -4,6 +4,7 @@
 //! PTY of its own with `SPYC_PANIC_AT` naming a point to panic at
 //! (`spyc_jar::panic_at`, a debug build's seam) or `SPYC_PAUSE` one to wait at
 //! (spyc's pause points, the jar's mechanism), every directory the test's.
+//! And what spyc does with keys while a file it looks at doesn't answer.
 // Helpers outside `#[test]` fns, where `.config/clippy.toml`'s test allowance stops.
 #![allow(clippy::unwrap_used)]
 
@@ -48,6 +49,11 @@ impl Spyc {
     }
 
     fn start_with(root: &Path, vars: &[(&str, &str)]) -> Self {
+        Self::start_in(root, root, vars)
+    }
+
+    /// [`Self::start_with`], in the directory `cwd`.
+    fn start_in(cwd: &Path, root: &Path, vars: &[(&str, &str)]) -> Self {
         let pair = native_pty_system()
             .openpty(PtySize {
                 rows: 30,
@@ -57,7 +63,7 @@ impl Spyc {
             })
             .unwrap();
         let mut cmd = pty_command(env!("CARGO_BIN_EXE_spyc"));
-        cmd.cwd(root);
+        cmd.cwd(cwd);
         cmd.env_clear();
         cmd.env(test_jars::LIFELINE, test_jars::lifeline());
         for (k, v) in [
@@ -206,7 +212,7 @@ fn an_input_reader_panic_leaves_a_crash_report() {
 #[test]
 fn spyc_waits_at_a_pause_until_let_go() {
     let (_dir, root) = scratch();
-    let (fifo, dir) = pause_at_app_new(&root);
+    let (fifo, dir) = pause_at(&root, APP_NEW);
     let spyc = Spyc::start_with(&root, &[("SPYC_PAUSE", APP_NEW), ("SPYC_PAUSE_DIR", &dir)]);
     let gate = standing_at_pause(&spyc, &fifo);
     // Standing there, it has drawn nothing.
@@ -222,7 +228,7 @@ fn spyc_waits_at_a_pause_until_let_go() {
 #[test]
 fn keys_typed_while_spyc_starts_reach_it() {
     let (_dir, root) = scratch();
-    let (fifo, dir) = pause_at_app_new(&root);
+    let (fifo, dir) = pause_at(&root, APP_NEW);
     let mut spyc = Spyc::start_with(&root, &[("SPYC_PAUSE", APP_NEW), ("SPYC_PAUSE_DIR", &dir)]);
     let gate = standing_at_pause(&spyc, &fifo);
     spyc.type_keys(b":q\r");
@@ -246,18 +252,80 @@ fn keys_typed_while_spyc_starts_reach_it() {
     }
 }
 
+/// #2558: the user's own excludes file may be on a slow mount, or on one that
+/// has gone. While a look at it is held, spyc still takes a key and a quit.
+#[test]
+fn a_held_look_at_the_excludes_file_holds_up_no_key_and_no_quit() {
+    let (_dir, root) = scratch();
+    let repo = root.join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let excludes = root.join("own-excludes");
+    std::fs::write(&excludes, "# nothing\n").unwrap();
+    std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+    git(&repo, &["init", "-q"]);
+    let named = excludes.to_str().unwrap();
+    git(&repo, &["config", "core.excludesFile", named]);
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "c"]);
+
+    let dir = root.join("pauses").display().to_string();
+    let vars = [("SPYC_PAUSE", EXCLUDES), ("SPYC_PAUSE_DIR", dir.as_str())];
+    let mut spyc = Spyc::start_in(&repo, &root, &vars);
+    spyc.wait_drawn();
+    // Made now, so the looks before the first frame passed freely.
+    let (fifo, _) = pause_at(&root, EXCLUDES);
+    let mut waiting = patience::Patience::new("a look at the excludes file");
+    let gate = loop {
+        match spyc_jar::pause::Gate::open_now(&fifo) {
+            Ok(gate) => break gate,
+            Err(e) => assert_eq!(e.raw_os_error(), Some(libc::ENXIO), "{e}"),
+        }
+        waiting.tick(|| format!("{:?}", spyc.text()));
+        std::thread::sleep(Duration::from_millis(20));
+    };
+
+    spyc.type_keys(b"?");
+    spyc.wait_shown("Key tiers");
+    spyc.type_keys(b"q:q\r");
+    let mut waiting = patience::Patience::new("spyc to quit");
+    while spyc.child.try_wait().unwrap().is_none() {
+        waiting.tick(|| format!("{:?}", spyc.text()));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    drop(gate);
+}
+
+/// Run `git` in `dir`, with no configuration but the repository's.
+fn git(dir: &Path, args: &[&str]) {
+    let done = std::process::Command::new(crate::fork_lock::tool("git"))
+        .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+        .args(args)
+        .current_dir(dir)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .fork_status()
+        .unwrap();
+    assert!(done.success(), "git {args:?}");
+}
+
+/// The point a look at the user's own excludes file waits at.
+const EXCLUDES: &str = "git.excludes";
+
 /// The point `App::new` waits at.
 const APP_NEW: &str = "app.new";
 
 /// F12, the key `tui.input` panics the input reader at.
 const F12: &[u8] = b"\x1b[24~";
 
-/// The FIFO of the pause point `app.new`, made in a directory of `root`'s,
+/// The FIFO of the pause point `name`, made in a directory of `root`'s,
 /// and that directory, for `SPYC_PAUSE_DIR`.
-fn pause_at_app_new(root: &Path) -> (PathBuf, String) {
+fn pause_at(root: &Path, name: &str) -> (PathBuf, String) {
     let dir = root.join("pauses");
     std::fs::create_dir_all(&dir).unwrap();
-    let fifo = dir.join(APP_NEW);
+    let fifo = dir.join(name);
     assert!(
         std::process::Command::new(crate::fork_lock::tool("mkfifo"))
             .arg(&fifo)

@@ -243,10 +243,10 @@ mod tests {
     #[test]
     fn a_starting_tab_is_said_to_be_starting() {
         let tab = || "the tab sh".to_string();
-        let (outside, starting) = (" and would end with spyc", "; press ^d again in a moment");
+        let (outside, starting) = (" and would end with spyc", "; try again in a moment");
         assert_eq!(
             Unjarred::Starting(tab()).said(outside, starting),
-            "the tab sh's jar is still starting; press ^d again in a moment"
+            "the tab sh's jar is still starting; try again in a moment"
         );
         assert_eq!(
             Unjarred::Outside(tab()).said(outside, starting),

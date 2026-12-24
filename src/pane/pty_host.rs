@@ -41,6 +41,8 @@ mod jarred;
 #[cfg(test)]
 mod late_end_tests;
 pub(super) mod native;
+#[cfg(target_os = "macos")]
+pub mod own_fds;
 mod program_end;
 mod reader;
 mod reap;
@@ -54,7 +56,7 @@ pub use exit::ExitOutcome;
 use exit::digest_exit;
 use input_writer::InputWriter;
 pub use input_writer::MAX_BYTES as MAX_INPUT_BYTES;
-pub use input_writer::ReplyWriter;
+pub use input_writer::{ReplyWriter, never_went};
 pub use program_end::{ProgramEnd, Verdict};
 use reader::reader_loop;
 

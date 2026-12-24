@@ -2,17 +2,41 @@
 //!
 //! A jarred program's replies to its queries go to a writer of their own, as
 //! the jar's `Reply` frames (R15), so a jar can tell them from keystrokes.
+//!
+//! A jar answers each write before the next goes (`jar::link::input`), so a
+//! jarred program's input queued meanwhile goes together, as the next write:
+//! one key an answer would fall further behind with each key once keys come
+//! faster than answers (#2349). A PTY's write answers at once, so there each
+//! batch is a write of its own.
 
+use std::borrow::Cow;
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::time::{Duration, Instant};
 
 const MAX_BATCHES: usize = 512;
 pub const MAX_BYTES: usize = 8 * 1_048_576;
+/// The most input that goes together: well under one of a jar's frames, which
+/// the jar takes whole or not at all.
+const MAX_TOGETHER: usize = 64 << 10;
+
+/// How long [`InputWriter::take_unsent`] waits for the worker, whose jar's
+/// connection has ended, so that no write waits for an answer.
+const UNSENT_WAIT: Duration = Duration::from_secs(1);
 
 pub(super) struct InputWriter {
     tx: mpsc::SyncSender<Batch>,
     outstanding: Arc<AtomicUsize>,
+    /// Input none of which went, its jar's connection ended
+    /// ([`never_went`]), in the order it was typed.
+    unsent: Arc<Mutex<Vec<Vec<u8>>>>,
+}
+
+/// The error of a write to a jar whose connection had ended, none of it
+/// taken: it can go to the jar again once the tab is taken back (#2535).
+pub fn never_went(why: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::NotConnected, why)
 }
 
 /// The terminal's answers to the child's queries, queued behind the same limit
@@ -32,7 +56,50 @@ struct Batch {
     bytes: Vec<u8>,
     /// An answer to one of the child's queries, not a keystroke.
     reply: bool,
+    /// Closes once the batch is done with, for whoever waits for that.
+    _done: Option<mpsc::Sender<()>>,
+    /// A confirmed file pipe.
+    confirmed: bool,
     outstanding: Arc<AtomicUsize>,
+}
+
+impl Batch {
+    /// Whether this may go in one write with the input around it.
+    fn joins(&self) -> bool {
+        !self.reply && !self.confirmed && !stands_alone(&self.bytes)
+    }
+}
+
+/// Whether `key` means something else read together with the keys around it,
+/// so it keeps a write of its own: `Esc`, or an Alt key that opens an escape
+/// sequence (Alt+[, Alt+O, …), would make one of the key after it; an agent
+/// takes text and its Enter in one read for a paste; and a terminal drops
+/// what its program hasn't read at an interrupt, quit or suspend key.
+const fn stands_alone(key: &[u8]) -> bool {
+    matches!(
+        key,
+        [0x1b | b'\r' | 0x03 | 0x1c | 0x1a]
+            | [0x1b, b'[' | b']' | b'O' | b'N' | b'P' | b'X' | b'^' | b'_']
+    )
+}
+
+/// What is queued behind `first` that goes in one write with it, whole
+/// batches in order, up to [`MAX_TOGETHER`]. The batch it stops at is left in
+/// `held`, to go next.
+fn queued_with(first: &Batch, rx: &mpsc::Receiver<Batch>, held: &mut Option<Batch>) -> Vec<Batch> {
+    let mut rest = Vec::new();
+    let mut len = first.bytes.len();
+    while first.joins()
+        && let Ok(next) = rx.try_recv()
+    {
+        len += next.bytes.len();
+        if !next.joins() || len > MAX_TOGETHER {
+            *held = Some(next);
+            break;
+        }
+        rest.push(next);
+    }
+    rest
 }
 
 impl Drop for Batch {
@@ -48,12 +115,15 @@ impl InputWriter {
     }
 
     /// As [`Self::new`], with the replies to the child's queries written to
-    /// `replies` when given.
+    /// `replies` when given, as a jar's are; input queued while the jar answers
+    /// a write then goes together.
     pub(super) fn with_replies(
         mut writer: Box<dyn Write + Send>,
         mut replies: Option<Box<dyn Write + Send>>,
     ) -> io::Result<Self> {
         let (tx, rx) = mpsc::sync_channel::<Batch>(MAX_BATCHES);
+        let unsent = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&unsent);
         // Only this worker owns the OS writer, including its destructor, which
         // may write EOF, as the native PTY's does. Dropping a host never joins
         // a worker waiting for a non-reading child. Descendants in other process
@@ -61,22 +131,70 @@ impl InputWriter {
         std::thread::Builder::new()
             .name("pty-input".into())
             .spawn(move || {
-                while let Ok(batch) = rx.recv() {
+                let mut held = None;
+                while let Some(batch) = held.take().or_else(|| rx.recv().ok()) {
+                    // Kept until the write is done, so the queue's limit
+                    // counts them meanwhile.
+                    let rest = if replies.is_some() {
+                        queued_with(&batch, &rx, &mut held)
+                    } else {
+                        Vec::new()
+                    };
+                    let bytes: Cow<'_, [u8]> = if rest.is_empty() {
+                        Cow::Borrowed(&batch.bytes)
+                    } else {
+                        let all = std::iter::once(&batch).chain(&rest);
+                        Cow::Owned(all.flat_map(|b| &b.bytes).copied().collect())
+                    };
                     let out = match replies.as_mut() {
                         Some(r) if batch.reply => r,
                         _ => &mut writer,
                     };
-                    // One batch the writer refuses ends nothing (C5): the next
-                    // is written, or fails on its own.
-                    if let Err(error) = out.write_all(&batch.bytes).and_then(|()| out.flush()) {
+                    // One write refused ends nothing (C5): the next is
+                    // written, or fails on its own.
+                    if let Err(error) = out.write_all(&bytes).and_then(|()| out.flush()) {
                         crate::spyc_debug!("pty input write failed: {error}");
+                        if !batch.reply && error.kind() == io::ErrorKind::NotConnected {
+                            kept.lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .push(bytes.into_owned());
+                        }
                     }
                 }
             })?;
         Ok(Self {
             tx,
             outstanding: Arc::new(AtomicUsize::new(0)),
+            unsent,
         })
+    }
+
+    /// The input queued since its jar's connection ended, which never went,
+    /// once the worker has tried it all: whole and in order, or, should the
+    /// worker not get to its end, none.
+    pub(super) fn take_unsent(&self) -> Vec<Vec<u8>> {
+        let until = Instant::now() + UNSENT_WAIT;
+        let (done, tried) = mpsc::channel();
+        let mut last = Batch {
+            bytes: Vec::new(),
+            reply: false,
+            confirmed: false,
+            _done: Some(done),
+            outstanding: Arc::clone(&self.outstanding),
+        };
+        while let Err(mpsc::TrySendError::Full(again)) = self.tx.try_send(last) {
+            if Instant::now() >= until {
+                return Vec::new();
+            }
+            last = again;
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if tried.recv_timeout(left) == Err(mpsc::RecvTimeoutError::Timeout) {
+            crate::spyc_debug!("input typed as the jar's connection ended was dropped");
+            return Vec::new();
+        }
+        std::mem::take(&mut self.unsent.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     // SPYC-TRAP(pty-input-never-waits): enqueue and drop must not wait for the child.
@@ -135,6 +253,8 @@ fn send(
     let batch = Batch {
         bytes,
         reply,
+        _done: None,
+        confirmed,
         outstanding: Arc::clone(outstanding),
     };
     match tx.try_send(batch) {
@@ -409,6 +529,65 @@ mod tests {
                 .expect("hang guard, not a verdict: the next batch was never written"),
             b"after"
         );
+    }
+
+    /// #2349: which keys keep a write of their own, and which go together.
+    #[test]
+    fn only_keys_read_differently_beside_others_stand_alone() {
+        let alone: [&[u8]; 9] = [
+            b"\x1b", b"\r", b"\x03", b"\x1c", b"\x1a", b"\x1b[", b"\x1bO", b"\x1b]", b"\x1bP",
+        ];
+        for key in alone {
+            assert!(stands_alone(key), "{key:?} went with other keys");
+        }
+        let together: [&[u8]; 9] = [
+            b"a",
+            b"\x7f",
+            b"\t",
+            b"\x04",
+            b"\x1bb",
+            b"\x1b[A",
+            b"\x1bOA",
+            b"\x1b[<64;1;1M",
+            "\u{e9}".as_bytes(),
+        ];
+        for key in together {
+            assert!(
+                !stands_alone(key),
+                "{key:?} was held for a write of its own"
+            );
+        }
+    }
+
+    /// #2535 with #2349: keys that went together in a write the jar never took
+    /// all come back, in order, not the first alone.
+    #[test]
+    fn keys_joined_in_a_write_that_never_went_all_come_back() {
+        struct Gone(mpsc::Sender<()>, mpsc::Receiver<()>);
+        impl Write for Gone {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                let _ = self.0.send(());
+                // Closed once let go, so later writes don't wait.
+                let _ = self.1.recv();
+                Err(io::ErrorKind::NotConnected.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let (entered, writes) = mpsc::channel();
+        let (go, wait) = mpsc::channel();
+        let mut input =
+            InputWriter::with_replies(Box::new(Gone(entered, wait)), Some(Box::new(io::sink())))
+                .unwrap();
+        input.enqueue(b"a").unwrap();
+        let written = || writes.try_recv().is_ok();
+        crate::patience::until("the first key's write", Duration::from_millis(5), written);
+        input.enqueue(b"b").unwrap();
+        input.enqueue(b"c").unwrap();
+        drop(go);
+        let back = input.take_unsent();
+        assert_eq!(back, [b"a".to_vec(), b"bc".to_vec()]);
     }
 
     /// R15: a jarred pane's answers to its program's queries reach their own

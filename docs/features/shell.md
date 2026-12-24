@@ -71,11 +71,10 @@ Three modes of running commands, each for a different use case:
   of letting you get lost two subshells deep.
 - **`^Z` in a program on spyc's screen** (the editor, a key bound to a
   `unix` command) doesn't put it aside: spyc has nowhere to keep it, so it
-  continues the program at once, and vim redraws and carries on. A pager
-  started behind a pipeline or by `git` that stops itself a moment after
-  `^Z` (as GNU `less` does) can still be left stopped, and an editor that
-  stops itself with `SIGSTOP` (helix) is left stopped (#2173, #2174). Inside
-  the `$` subshell, `^Z` stops the subshell's own jobs as usual.
+  continues the program at once, and vim redraws and carries on. So does
+  helix, and a pager behind a pipeline or `git`. Inside the `$` subshell,
+  `^Z` stops the subshell's own jobs as usual, and `stty tostop` stops a
+  background job that writes to the screen.
 
 All three modes run the command in your `$SHELL` as an interactive
 shell would, so aliases, functions, and rc-file PATH entries from
@@ -426,5 +425,8 @@ shows that way on the status line too, so `web tab 2: claude finished` or
 - The log belongs to the session. It's also a file,
   `~/.local/state/spyc/events/<SESSION>.log` (under `$XDG_STATE_HOME/spyc`
   when that's set), so it survives a crash, `^d` and `:upgrade`: the next
-  spyc on the session shows what came before. A file past 1 MB keeps its newer
-  half.
+  spyc on the session shows what came before. `:name` takes it along to the
+  new name; where another running session went by the old name too, only this
+  session's own events go, and after a `^d` or a `spyc -r` only those since it
+  came back. When both of them had ended, the first to come back takes along the
+  old events of both. A file past 1 MB keeps its newer half.

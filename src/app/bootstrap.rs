@@ -8,6 +8,7 @@ use crate::config::Config;
 use crate::fs::Listing;
 use crate::keymap::{Resolver, UserKeymap};
 use crate::spyc_debug;
+use crate::state::name_hold::NameHold;
 use crate::state::{Cursor, Harpoon, History, Inventory, Marks, Picks};
 use crate::ui::theme::Theme;
 
@@ -100,7 +101,7 @@ impl App {
         // `:project <path>` or `gP`. Cleared with `:project clear`.
         let project_home = Some(cwd.clone());
         let sessions_dir = crate::pane::jar::place::this_users_sessions();
-        let session_name = Some(launch_name(&sessions_dir));
+        let name_hold = launch_name(&sessions_dir);
         // Stable per-process session file id: assigned once here so the P3-2
         // debounced autosave and the quit-time save overwrite one `<id>.json`
         // (no per-save file churn that would evict other projects' sessions).
@@ -172,7 +173,7 @@ impl App {
         );
         project.config_key = Some((cwd.clone(), cwd));
         let active = project.id;
-        let app_state = state::AppState {
+        let mut app_state = state::AppState {
             projects: vec![project],
             closed_labels: std::collections::HashMap::new(),
             closed_projects: Vec::new(),
@@ -188,7 +189,7 @@ impl App {
             mouse_capture_override: None,
             status_flags_override: None,
             mode: Mode::Normal,
-            session_name,
+            session_name: Some(name_hold.name().to_string()),
             session_id,
             frecency: crate::state::Frecency::load(),
             learned: crate::state::Learned::load(),
@@ -247,30 +248,10 @@ impl App {
         let (git_req_tx, git_req_rx) = std::sync::mpsc::channel::<state::GitWorkerRequest>();
         let (git_res_tx, git_res_rx) = std::sync::mpsc::channel::<state::GitWorkerResult>();
         std::thread::spawn(move || {
-            while let Ok(req) = git_req_rx.recv() {
-                // Walk status with the stat-before-AND-after consistency guard
-                // (`repo_status_stable`): the cache-key mtimes are re-checked
-                // across the walk so the entries are never paired with a mtime
-                // they don't correspond to. The "newer key, older status"
-                // combination — a stale snapshot stamped with the current index
-                // mtime — would make the 1 Hz poll short-circuit forever, hiding
-                // committed/staged changes until an unrelated later write moved
-                // the mtime (the stale-marker bug this guards against).
-                let (entries, index_mtime, head_mtime) =
-                    crate::git::status::repo_status_stable(&req.repo_root);
-                let _ = git_res_tx.send(state::GitWorkerResult {
-                    generation: req.generation,
-                    repo_root: req.repo_root,
-                    // Echo the requesting column so the result routes back to it.
-                    project: req.project,
-                    side: req.side,
-                    entries,
-                    index_mtime,
-                    head_mtime,
-                });
+            for answer in git_req_rx.iter().filter_map(super::git_state::answer) {
+                let _ = git_res_tx.send(answer);
             }
         });
-        let mut app_state = app_state;
         // The worker thread is up.
         app_state.git_worker_available = true;
         let mut app = Self {
@@ -341,6 +322,7 @@ impl App {
         app.start_startup_tabs(resume || restores_own);
         app.note_started_from();
         app.runtime.sessions_dir = Some(sessions_dir);
+        app.runtime.handover_state.name_hold = Some(name_hold);
 
         if resume {
             app.show_session_picker();
@@ -432,17 +414,32 @@ pub(super) fn initial_pane(
 /// The name a spyc starts with, before any jar of its own names it: none a
 /// running session in `sessions` goes by or is addressed at, as `:name`
 /// refuses one (#1732), nor one a saved session goes by, which `spyc -r
-/// NAME` restores (#1743). A spyc that went by another's name took
-/// `:attach project NAME` of that session for its own. Its look reads each
-/// session's lock, never its jar.
-pub(super) fn launch_name(sessions: &std::path::Path) -> String {
-    use crate::state::session_names::generate;
+/// NAME` restores (#1743), nor one another running spyc holds, whose event
+/// log this one would write to (#2158). A spyc that went by another's name
+/// took `:attach project NAME` of that session for its own. Its look reads
+/// each session's lock, never its jar.
+pub(super) fn launch_name(sessions: &std::path::Path) -> NameHold {
     let saved = crate::state::sessions::names_saved(None);
+    draw_name(|name| {
+        !saved.contains(name) && !crate::pane::jar::attach::named_elsewhere(sessions, name, None)
+    })
+}
+
+/// A drawn name that is `free` and that no running spyc goes by, held for
+/// this one; the clock's seconds are added when none of 64 draws is.
+pub(super) fn draw_name(free: impl Fn(&str) -> bool) -> NameHold {
+    use crate::state::session_names::generate;
     (0..64)
         .map(|_| generate())
-        .find(|name| {
-            !saved.contains(name)
-                && !crate::pane::jar::attach::named_elsewhere(sessions, name, None)
+        .filter(|name| free(name))
+        .find_map(NameHold::drawn)
+        .unwrap_or_else(|| {
+            let mut n = crate::sysinfo::epoch_secs();
+            loop {
+                if let Some(hold) = NameHold::drawn(format!("{}_{n}", generate())) {
+                    break hold;
+                }
+                n += 1;
+            }
         })
-        .unwrap_or_else(|| format!("{}_{}", generate(), crate::sysinfo::epoch_secs()))
 }

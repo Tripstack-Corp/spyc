@@ -422,3 +422,105 @@ fn a_quit_and_a_detach_say_on_standard_error_what_a_jar_never_took() {
         );
     }
 }
+
+/// Wait until the capture's program is seen to have exited.
+fn until_exited(app: &mut App) {
+    let host = &mut (app.runtime.pending_capture.as_mut())
+        .expect("premise: the capture runs")
+        .host;
+    crate::patience::until(
+        "the program's exit to be in",
+        std::time::Duration::from_millis(10),
+        || matches!(host.child.try_wait(), Ok(Some(_))),
+    );
+}
+
+/// #2498: a jar whose program has ended is told nothing more: a tab's new
+/// label, name or project is nothing to it, and counted as lost it reads like
+/// lost work.
+#[test]
+fn a_jar_whose_program_ended_is_told_nothing_more() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = tmp.path().join("w");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::test_app(dir);
+        let mut jar = capture_in_fake_jar(&mut app);
+        let host = &app.runtime.pending_capture.as_ref().unwrap().host;
+        host.tell_jar(&[("name", "before")]);
+        jar.send(&Msg::Exited {
+            code: 0,
+            signaled: false,
+        });
+        until_exited(&mut app);
+        let host = &app.runtime.pending_capture.as_ref().unwrap().host;
+        host.tell_jar(&[("name", "after")]);
+        app.send_each_jar_its_queue(&mut std::io::sink());
+        let got = jar.rest();
+        let told: Vec<&str> = got
+            .iter()
+            .filter_map(|m| match m {
+                Msg::SetInfo { key, value } if key == "name" => Some(value.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told, ["before"], "{:?}", kinds(&got));
+    });
+}
+
+/// #2498: an acknowledgement of its output, or an upgrade asked for, that a
+/// jar never took is nothing lost, and the pass doesn't name it.
+#[test]
+fn the_send_pass_names_no_acknowledgement_or_upgrade_a_jar_never_took() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = tmp.path().join("w");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::test_app(dir);
+        let mut jar = capture_in_fake_jar(&mut app);
+        let (signals, reading) = {
+            let reading = jar.hold();
+            let host = &app.runtime.pending_capture.as_ref().unwrap().host;
+            let filler = "x".repeat(1 << 20);
+            for n in 0..FILLER {
+                host.tell_jar(&[(format!("filler-{n}").as_str(), filler.as_str())]);
+            }
+            (host.jar_signals().unwrap(), reading)
+        };
+        jar.send(&Msg::Output {
+            offset: 0,
+            bytes: b"out".to_vec(),
+        });
+        let kind = |msg: &Msg| spyc_jar::proto::encode(msg)[4];
+        let ack = kind(&Msg::Ack { offset: 0 });
+        let upgrade = kind(&Msg::Upgrade {
+            binary: "/x".into(),
+        });
+        let _ = signals.upgrade(
+            std::path::Path::new("/x"),
+            std::time::Duration::from_millis(1),
+        );
+        assert!(
+            signals.queued_kinds().contains(&upgrade),
+            "premise: the upgrade asked for waits in the queue"
+        );
+        crate::patience::until_seen(
+            "spyc to queue its acknowledgement of the output",
+            std::time::Duration::from_millis(10),
+            || signals.queued_kinds().contains(&ack),
+            || format!("queued: {:?}", signals.queued_kinds()),
+        );
+        jar.vanish();
+        drop(reading);
+        let mut said = Vec::new();
+        app.send_each_jar_its_queue(&mut said);
+        let said = String::from_utf8(said).expect("what is said is text");
+        assert!(said.contains("never took"), "premise: {said:?}");
+        for (what, kind) in [("an acknowledgement", ack), ("an upgrade", upgrade)] {
+            assert!(
+                !said.contains(&format!("kind {kind} ")),
+                "{what} was named as something the jar never took: {said:?}"
+            );
+        }
+    });
+}

@@ -63,9 +63,13 @@ Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): a hosted program's PTY and eng
   No other input is accepted until that batch finishes. A jarred tab's writer
   sends input to the jar as frames of at most 1 MiB, and waits while its
   connection holds more than 8 MiB unwritten, so the bound covers the link to
-  the jar; input the jar refuses is flashed in the same words. Acceptance means queued,
-  not consumed by the child; prompt tracking and attention settlement commit
-  only after acceptance. A rejected batch sends no prefix. The worker preserves
+  the jar. The jar answers each frame before the next goes, and what is queued
+  meanwhile goes together in that next frame, up to 64 KiB, so typing doesn't
+  fall behind a jar that answers slowly (#2349); a query's reply, a confirmed
+  pipe, and `Esc`, Enter and the interrupt keys, which a program reads
+  differently beside others, go on their own. Input the jar refuses is flashed
+  in the same words. Acceptance means queued, not consumed by the child; prompt
+  tracking and attention settlement commit only after acceptance. A rejected batch sends no prefix. The worker preserves
   FIFO order and owns both the OS writer and its destructor (which may write
   EOF). Host close never joins it. Process-group teardown normally releases the
   blocked write, but a background job in another group can retain the slave and
@@ -130,7 +134,10 @@ program's output doesn't end until that process does (#1844). portable-pty
 can't start a program on a pair it didn't open, so `native::spawn` does what
 its `spawn_command` did, in one `unsafe` `pre_exec` of async-signal-safe
 calls: a session of its own with the PTY as its controlling terminal, six
-signals back at their defaults, an empty mask, and no descriptor above 2.
+signals back at their defaults, an empty mask, and every descriptor above 2
+marked close-on-exec. They are marked and not closed because std's own pipe is
+one of them: a failed `exec` sends its reason through it, and with the pipe
+closed the start reads as a success whose program died (#1889).
 `pty_host::stray_tests` starts PTYs beside a thread starting processes. With no
 `SHELL` in spyc's environment, a start reads the user's shell from the password
 database through `uzers` (`getpwuid_r`), never through portable-pty's

@@ -63,7 +63,15 @@ fn asks(app: &App, verb: &str) {
     );
 }
 
+/// A key pressed with what is up now drawn.
 fn press(app: &mut App, code: KeyCode, modifiers: KeyModifiers) {
+    app.note_frame_drawn(app.runtime.inputs_handled);
+    typed_ahead(app, code, modifiers);
+}
+
+/// A key typed before a frame showed what is up now, taken by the loop.
+fn typed_ahead(app: &mut App, code: KeyCode, modifiers: KeyModifiers) {
+    app.runtime.inputs_handled += 1;
     app.handle_input(Event::Key(KeyEvent::new(code, modifiers)))
         .unwrap();
 }
@@ -186,6 +194,50 @@ fn an_upgrade_to_an_older_spyc_asks_about_it_and_then_about_the_changes() {
             app.upgrade();
             assert_eq!(question(app), None, "after {answer}");
             assert_eq!(app.runtime.handover_state.asked, answer == 'y');
+        }
+    });
+}
+
+/// `:upgrade` looks at the installed spyc first, so its questions can come up
+/// under what is typed to an agent (#2580): a key typed before a frame showed
+/// one neither answers it nor closes it.
+#[test]
+fn an_upgrades_questions_take_no_key_typed_before_they_were_drawn() {
+    type Ask = fn(&mut App);
+    let asks: [(&str, Ask); 2] = [
+        ("older", |app| {
+            app.found_older_install();
+            assert!(app.offer_older_upgrade());
+        }),
+        ("unwritten", |app| {
+            app.agree_to_installed();
+            app.upgrade();
+        }),
+    ];
+    with_mount(true, |app, archive| {
+        app.runtime.started_from = crate::app::detach::BinaryStamp::of(archive);
+        for (which, ask) in asks {
+            ask(app);
+            let asked = question(app);
+            assert!(asked.is_some(), "{which}: nothing asked");
+            for ahead in ['y', 'x'] {
+                typed_ahead(app, KeyCode::Char(ahead), KeyModifiers::NONE);
+                assert!(
+                    !app.runtime.upgrade_pending,
+                    "{which}: a key typed ahead answered yes"
+                );
+                assert_eq!(
+                    question(app),
+                    asked,
+                    "{which}: {ahead:?} typed ahead closed it"
+                );
+            }
+            press(app, KeyCode::Char('y'), KeyModifiers::NONE);
+            assert!(
+                std::mem::take(&mut app.runtime.upgrade_pending),
+                "{which}: a yes once drawn didn't answer"
+            );
+            drop(std::mem::take(&mut app.runtime.handover_state));
         }
     });
 }

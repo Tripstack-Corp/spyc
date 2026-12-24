@@ -419,8 +419,8 @@ impl App {
             // settles whichever project it was for. The listing is dropped:
             // activation re-lists the project's columns anyway.
             FileOutcome::ListingRefreshed { .. } => {
-                self.runtime.listing_refresh_inflight = false;
-                if std::mem::take(&mut self.runtime.listing_refresh_dirty) {
+                self.runtime.listing_refresh.inflight = false;
+                if std::mem::take(&mut self.runtime.listing_refresh.dirty) {
                     self.spawn_listing_refresh();
                 }
             }
@@ -598,7 +598,7 @@ impl App {
         generation: u64,
         result: Result<Listing, String>,
     ) {
-        self.runtime.listing_refresh_inflight = false;
+        self.runtime.listing_refresh.inflight = false;
         if let Ok(listing) = result {
             // Apply only if nothing changed this column's view since the
             // read was spawned — a chdir / sync `refresh_listing` / focus
@@ -611,11 +611,18 @@ impl App {
                 // The fs-driven refresh may have shifted cursor_file /
                 // git_branch — mirror the old inline `context_dirty`.
                 self.view.project_mut().context_dirty = true;
+            } else if self.state.focused_side() == side
+                && self.state.col(side).listing.dir == listing.dir
+            {
+                // Its rows were rebuilt meanwhile, by a git result as much as
+                // by a newer read. Which is not known, and the change this
+                // read was for must be shown: read it again.
+                self.runtime.listing_refresh.dirty = true;
             }
         }
         // A refresh requested while this read was in flight → re-spawn
         // so the latest on-disk state is eventually shown.
-        if std::mem::take(&mut self.runtime.listing_refresh_dirty) {
+        if std::mem::take(&mut self.runtime.listing_refresh.dirty) {
             self.spawn_listing_refresh();
         }
     }
@@ -628,14 +635,14 @@ impl App {
     /// staleness-tagged with the focused column's `list_generation`.
     pub(crate) fn spawn_listing_refresh(&mut self) {
         self.state.reset_orphaned_columns_to_home();
-        if self.runtime.listing_refresh_inflight {
-            self.runtime.listing_refresh_dirty = true;
+        if self.runtime.listing_refresh.inflight {
+            self.runtime.listing_refresh.dirty = true;
             return;
         }
         let side = self.state.focused_side();
         let dir = self.state.col(side).listing.dir.clone();
         let generation = self.state.col(side).list_generation;
-        self.runtime.listing_refresh_inflight = true;
+        self.runtime.listing_refresh.inflight = true;
         self.spawn_file_op(FileOp::RefreshListing {
             side,
             dir,
@@ -922,7 +929,7 @@ mod tests {
         let mut app = App::test_app(work.path().to_path_buf());
         let side = app.state.focused_side();
         let generation = app.state.col(side).list_generation;
-        app.runtime.listing_refresh_inflight = true;
+        app.runtime.listing_refresh.inflight = true;
         app.runtime.file_results.land((
             app.state.active,
             FileOutcome::ListingRefreshed {
@@ -932,7 +939,7 @@ mod tests {
             },
         ));
         app.apply_file_outcomes();
-        assert!(!app.runtime.listing_refresh_inflight, "in-flight cleared");
+        assert!(!app.runtime.listing_refresh.inflight, "in-flight cleared");
     }
 
     #[test]
@@ -942,7 +949,7 @@ mod tests {
         let side = app.state.focused_side();
         let generation = app.state.col(side).list_generation;
         let listing = crate::fs::listing::Listing::read(work.path()).unwrap();
-        app.runtime.listing_refresh_inflight = true;
+        app.runtime.listing_refresh.inflight = true;
         app.runtime.file_results.land((
             app.state.active,
             FileOutcome::ListingRefreshed {
@@ -953,7 +960,7 @@ mod tests {
         ));
         let (drew, _fx) = app.apply_file_outcomes();
         assert!(drew, "applying a refreshed listing redraws");
-        assert!(!app.runtime.listing_refresh_inflight, "in-flight cleared");
+        assert!(!app.runtime.listing_refresh.inflight, "in-flight cleared");
         // apply ran → rebuild_rows bumped the generation.
         assert_ne!(app.state.col(side).list_generation, generation);
     }
@@ -965,7 +972,7 @@ mod tests {
         let side = app.state.focused_side();
         let generation = app.state.col(side).list_generation;
         let listing = crate::fs::listing::Listing::read(work.path()).unwrap();
-        app.runtime.listing_refresh_inflight = true;
+        app.runtime.listing_refresh.inflight = true;
         // Tag with a generation that no longer matches (a chdir / sync refresh
         // happened since the read was spawned) → the read must be dropped.
         app.runtime.file_results.land((
@@ -977,9 +984,10 @@ mod tests {
             },
         ));
         app.apply_file_outcomes();
-        assert!(!app.runtime.listing_refresh_inflight, "in-flight cleared");
-        // Discarded → apply_refreshed_listing never ran, so no generation bump.
+        // Discarded → apply_refreshed_listing never ran, so no generation bump;
+        // and the directory, still shown, is read again.
         assert_eq!(app.state.col(side).list_generation, generation);
+        assert!(app.runtime.listing_refresh.inflight, "read again");
     }
 
     #[test]

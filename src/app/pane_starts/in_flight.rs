@@ -49,7 +49,9 @@ impl App {
             }
             if !said {
                 said = true;
-                eprintln!("spyc: waiting for {waiting} tab(s) still starting, to end them…");
+                crate::stderr_capture::say(format_args!(
+                    "spyc: waiting for {waiting} tab(s) still starting, to end them…"
+                ));
                 self.state.note_event(&format!(
                     "quit: waiting for {waiting} tab(s) still starting, to end them"
                 ));
@@ -99,7 +101,7 @@ impl App {
     fn save_what_a_quit_ended(&mut self, left: &[LeftAtQuit]) {
         use crate::pane::jar::start_mark::mid_start;
         use crate::state::sessions::SavedProgramState as State;
-        let Some(mut manifest) = self.runtime.autosave_due.at_quit.take() else {
+        let Some(mut manifest) = self.runtime.autosave.at_quit.take() else {
             return;
         };
         let closed = (manifest.closed_projects.iter_mut()).map(|c| &mut c.project);

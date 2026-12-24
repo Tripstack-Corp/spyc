@@ -819,8 +819,7 @@ mod tests {
 
     /// #1977, ruling 5: the `Binary files`, `Submodule` and `diff error:`
     /// lines name their file cleaned, as every line spyc writes around a
-    /// patch does. `git_diff`'s scopes make no `Submodule` line, so the
-    /// model is built here.
+    /// patch does. The model is built here, one file for each line.
     #[test]
     fn the_binary_submodule_and_error_lines_name_their_file_cleaned() {
         let hostile = "x \u{9b}31m\u{202e}\u{200b}\u{1b}[2Jevil";

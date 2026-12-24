@@ -252,7 +252,14 @@ pub fn build_worktree_rename(
     use gix::bstr::BStr;
     use gix::object::tree::EntryKind;
 
-    let (old_id, _kind) = tree_blob_at(old_tree, source)?;
+    let old = tree_blob_at(old_tree, source);
+    if let Some(commit) = commit_of(old) {
+        return match submodule_in_worktree(repo, dest, commit) {
+            Some(new) => Some(moved_submodule((source, commit), (dest, new), copy)),
+            None => submodule_file(source, old, None),
+        };
+    }
+    let (old_id, _kind) = old?;
     let null = gix::ObjectId::null(repo.object_hash());
 
     // Similarity is computed against the actual worktree content of `dest`.
@@ -334,6 +341,119 @@ pub fn build_worktree_file(
         kind: diff_kind_from_cache(rc),
         lang_hint: lang_hint_for(path),
     })
+}
+
+/// One side of a change: its object and what kind of entry it is, `None` where
+/// the path isn't there.
+type Side = Option<(gix::ObjectId, gix::object::tree::EntryKind)>;
+
+/// What the index has at `path`.
+pub fn staged_at(index: &gix::index::State, path: &str) -> Side {
+    let entry = index.entry_by_path(gix::bstr::BStr::new(path.as_bytes()))?;
+    Some((entry.id, entry.mode.to_tree_entry_mode()?.kind()))
+}
+
+/// The commit of a side that is a submodule (a gitlink).
+fn commit_of(side: Side) -> Option<gix::ObjectId> {
+    use gix::object::tree::EntryKind;
+    side.and_then(|(id, kind)| (kind == EntryKind::Commit).then_some(id))
+}
+
+/// The commit the submodule at `path` in the working tree is at: the one
+/// checked out there, or `staged` where none is (it isn't initialized).
+/// `None` when its directory is gone.
+fn submodule_in_worktree(
+    repo: &gix::Repository,
+    path: &str,
+    staged: gix::ObjectId,
+) -> Option<gix::ObjectId> {
+    let dir = repo.workdir()?.join(path);
+    if !std::fs::symlink_metadata(&dir).is_ok_and(|meta| meta.is_dir()) {
+        return None;
+    }
+    let checked_out = gix::open(&dir)
+        .ok()
+        .and_then(|sub| sub.head_id().ok().map(gix::Id::detach));
+    Some(checked_out.unwrap_or(staged))
+}
+
+/// The `FileDiff` of `path` where a side is a submodule: the commits it
+/// names. A side that is a file names none. `None` when nothing changed.
+fn submodule_file(path: &str, old: Side, new: Side) -> Option<FileDiff> {
+    let status = match (old, new) {
+        (old, new) if old == new => return None,
+        (None, _) => FileStatus::Added,
+        (_, None) => FileStatus::Deleted,
+        (Some((_, was)), Some((_, is))) if was != is => FileStatus::TypeChange,
+        _ => FileStatus::Modified,
+    };
+    let hex = |side| commit_of(side).map_or_else(String::new, |id| id.to_hex().to_string());
+    Some(FileDiff {
+        old_path: old.map(|_| path.to_string()),
+        new_path: new.map(|_| path.to_string()),
+        status,
+        kind: DiffKind::Submodule {
+            old: hex(old),
+            new: hex(new),
+        },
+        lang_hint: lang_hint_for(path),
+    })
+}
+
+/// The `FileDiff` of a submodule moved or copied from `source` to `dest`. git
+/// pairs one only with a submodule staged at the same commit, so they're alike.
+fn moved_submodule(
+    (source, old): (&str, gix::ObjectId),
+    (dest, new): (&str, gix::ObjectId),
+    copy: bool,
+) -> FileDiff {
+    let similarity = 100;
+    FileDiff {
+        old_path: Some(source.to_string()),
+        new_path: Some(dest.to_string()),
+        status: if copy {
+            FileStatus::Copied { similarity }
+        } else {
+            FileStatus::Renamed { similarity }
+        },
+        kind: DiffKind::Submodule {
+            old: old.to_hex().to_string(),
+            new: new.to_hex().to_string(),
+        },
+        lang_hint: lang_hint_for(dest),
+    }
+}
+
+/// Build the `FileDiff` of `path` between `old` and the working tree, where
+/// the index has `staged`. A submodule on either side is compared by its
+/// commit; everything else is [`build_worktree_file`]'s.
+pub fn build_worktree_path(
+    rc: &mut gix::diff::blob::Platform,
+    repo: &gix::Repository,
+    path: &str,
+    old: Side,
+    staged: Side,
+) -> Option<FileDiff> {
+    use gix::object::tree::EntryKind;
+
+    let old_commit = commit_of(old);
+    if repo.workdir()?.join(path).is_file() {
+        if old_commit.is_none() {
+            return build_worktree_file(rc, repo, path, old.map(|(id, _)| id), true);
+        }
+        // A file in a submodule's place: its lines are all new, and the
+        // submodule's commit is no blob to compare them with.
+        let mut file = build_worktree_file(rc, repo, path, None, true)?;
+        file.old_path = Some(path.to_string());
+        file.status = FileStatus::TypeChange;
+        return Some(file);
+    }
+    let staged = commit_of(staged);
+    if old_commit.is_none() && staged.is_none() {
+        return build_worktree_file(rc, repo, path, old.map(|(id, _)| id), false);
+    }
+    let new = staged.and_then(|staged| submodule_in_worktree(repo, path, staged));
+    submodule_file(path, old, new.map(|id| (id, EntryKind::Commit)))
 }
 
 /// Whether `file`, the diff of the working-tree file at `worktree_path`
@@ -485,6 +605,37 @@ pub fn own_index_change(change: &gix::diff::index::ChangeRef<'_, '_>) -> Option<
             copy: *copy,
         }),
     }
+}
+
+/// The `FileDiff` of a staged change with a submodule on either side; `None`
+/// for any other.
+pub fn build_index_submodule(change: &OwnedIndexChange) -> Option<FileDiff> {
+    let (path, old, new) = match change {
+        OwnedIndexChange::Addition { path, id, kind } => (path, None, Some((*id, *kind))),
+        OwnedIndexChange::Deletion { path, id, kind } => (path, Some((*id, *kind)), None),
+        OwnedIndexChange::Modification {
+            path,
+            old_id,
+            old_kind,
+            new_id,
+            new_kind,
+        } => (path, Some((*old_id, *old_kind)), Some((*new_id, *new_kind))),
+        OwnedIndexChange::Rewrite {
+            source_path,
+            source_id,
+            source_kind,
+            dest_path,
+            dest_id,
+            dest_kind,
+            copy,
+        } => {
+            let old = commit_of(Some((*source_id, *source_kind)))?;
+            let new = commit_of(Some((*dest_id, *dest_kind)))?;
+            return Some(moved_submodule((source_path, old), (dest_path, new), *copy));
+        }
+    };
+    commit_of(old).or(commit_of(new))?;
+    submodule_file(path, old, new)
 }
 
 /// Build a `FileDiff` for one staged (`tree_index`) change, running the blob

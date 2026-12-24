@@ -82,7 +82,8 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
   hold-to-cycle. Flashes "no git changes in this directory" when
   there's nothing to land on.
 - **`:why-git`** dumps each column's git-marker refresh state: capture it
-  the moment markers look stale.
+  the moment markers look stale. An ignored file never has a marker; `git
+  check-ignore -v FILE` names the rule.
 
 ## Two columns
 

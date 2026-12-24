@@ -415,6 +415,62 @@ fn a_report_in_another_project_lights_its_dot() {
     });
 }
 
+/// #2597: a Claude turn that goes on past its `working` report's five minutes
+/// without printing keeps its dot, and its project's chip, out of view as in it.
+/// Claude Code says so itself (OSC 7501), once as its turn starts and once as
+/// it ends or is interrupted, which fires no hook; a killed one leaves neither.
+#[test]
+fn a_quiet_turn_past_its_reports_expiry_keeps_its_dot_and_chip_until_it_ends() {
+    use crate::ui::project_chips::ProjectAttention;
+    with_two(|t| {
+        let (app, x, x_home) = (&mut t.app, t.x, t.x_home.clone());
+        agent_tab_in(app, x, &x_home, "claude");
+        let says = |app: &mut App, state: &str, status| {
+            let line = format!("\x1b]7501;state={state}:app=claude-code\x1b\\\n");
+            type_into(app, x, line.as_bytes());
+            drain_until(app, |app| {
+                first_tab(app, x, |tab| tab.info.program.activity() == Some(status))
+            });
+        };
+        says(app, "working", AgentActivity::Working);
+        let prompted = first_tab(app, x, |tab| tab.info.spawn_at);
+        let shows = |app: &mut App, secs| {
+            let now = prompted + Duration::from_secs(secs);
+            app.settle_agent_activity(now, &mut RunCtx::for_test());
+            let dot = first_tab(app, x, |tab| tab.info.activity);
+            (dot, app.project_attention().get(&x).copied())
+        };
+        let working = (AgentActivity::Working, Some(ProjectAttention::Working));
+        for view in [x, t.y] {
+            app.make_active(view);
+            edit_first_tab(app, x, |info| {
+                info.reported = Some(report(AgentActivity::Working, prompted));
+            });
+            for secs in [299, 301, 3600] {
+                assert_eq!(
+                    shows(app, secs),
+                    working,
+                    "{secs} s in, x in view: {}",
+                    view == x
+                );
+            }
+            assert!(
+                first_tab(app, x, |tab| tab.info.reported.is_none()),
+                "premise: the report has expired"
+            );
+        }
+
+        says(app, "idle", AgentActivity::Idle);
+        assert_eq!(shows(app, 3700), (AgentActivity::Idle, None), "interrupted");
+
+        says(app, "working", AgentActivity::Working);
+        assert_eq!(shows(app, 3800), working, "premise: at work again");
+        type_into(app, x, b"\x04");
+        drain_until(app, |app| first_tab(app, x, |tab| tab.pane.is_closed()));
+        assert_eq!(shows(app, 3900), (AgentActivity::Idle, None), "killed");
+    });
+}
+
 /// The session's event log notes an agent that turned blocked, in a project
 /// the user isn't in, once however often the activity settles.
 #[test]

@@ -235,6 +235,9 @@ impl JarWriter {
         } else if matches!(stop, Stop::NotTaken) {
             self.0.say(format!("input not sent: {why}"));
         }
+        if taken == 0 && matches!(stop, Stop::Ended) {
+            return crate::pane::pty_host::never_went(why);
+        }
         io::Error::new(io::ErrorKind::BrokenPipe, why)
     }
 }

@@ -37,11 +37,12 @@ pub(super) const EV_AGENT_STATUS: &str = "agent_status";
 /// arm/clear them alongside this module's dispatch.
 #[derive(Default)]
 pub struct LuaEventState {
-    /// Set when `load_init_lua`/`reload_init_lua` submits the `Load`/`Reload`
-    /// that carries the `spyc.on` registrations, cleared once that outcome
-    /// drains — the `startup` event fires exactly then (after the handlers are
-    /// installed), so a startup handler is actually registered when it fires.
-    pub(super) startup_pending: bool,
+    /// How many `Load`/`Reload` jobs `load_init_lua`/`reload_init_lua` have
+    /// submitted whose outcomes haven't drained. `startup` fires when the last
+    /// one drains, whatever other jobs' outcomes come before it: its
+    /// `spyc.on` registrations are installed then, and only its callbacks are
+    /// still in the worker, since a reload drops the ones before it.
+    pub(super) loads_pending: u32,
     /// `true` while `handle_lua_done` is applying a finished run's requests
     /// (and the effects they translate to) this iteration. `settle_lua_events`
     /// treats a cwd/project change seen under this flag as Lua-caused: it
@@ -534,6 +535,102 @@ mod tests {
         });
     }
 
+    /// An `init.lua` whose every run waits for `open` and takes it down, so a
+    /// test says when each load ends, and whose `startup` hook says "booted".
+    struct GatedInit {
+        cfg: tempfile::TempDir,
+        gate: std::path::PathBuf,
+    }
+
+    impl GatedInit {
+        /// Load it, and land its `startup` hook's run.
+        fn load(app: &mut App, rx: &mpsc::Receiver<Message>) -> Self {
+            let cfg = tempfile::tempdir().unwrap();
+            let gate = cfg.path().join("gate");
+            let body = format!(
+                "repeat local open = io.open({gate:?}) until open\n\
+                 os.remove({gate:?})\n\
+                 spyc.command('other', function() spyc.notify('other') end)\n\
+                 spyc.on('startup', function() spyc.notify('booted') end)"
+            );
+            std::fs::write(cfg.path().join("init.lua"), body).unwrap();
+            let init = Self { cfg, gate };
+            init.open();
+            crate::state::with_config_root(init.cfg.path(), || app.load_init_lua());
+            let _ = wait_and_drain(app, rx);
+            let _ = wait_and_drain(app, rx);
+            assert_eq!(app.flash_text(), Some("booted"), "premise: the first load");
+            app.state.flash = None;
+            init
+        }
+
+        /// Let one run of it end.
+        fn open(&self) {
+            std::fs::write(&self.gate, "").unwrap();
+        }
+
+        /// Reload it, as `^R` does.
+        fn reload(&self, app: &mut App) {
+            crate::state::with_config_root(self.cfg.path(), || app.reload_init_lua(false));
+        }
+    }
+
+    /// The `startup` hook of the load just landed is submitted, runs once and
+    /// says "booted".
+    fn assert_boots_once(app: &mut App, rx: &mpsc::Receiver<Message>) {
+        assert!(
+            app.runtime.lua_inflight.is_some(),
+            "no startup hook was started by the load that landed"
+        );
+        let hooks = app.runtime.lua_registry.events[EV_STARTUP].len();
+        assert_eq!(hooks, 1, "init.lua registers one startup hook");
+        let _ = wait_and_drain(app, rx);
+        assert_eq!(app.flash_text(), Some("booted"));
+    }
+
+    /// #1900: a job still running at a reload lands first. The reload's
+    /// `startup` hook waits for the reload's own outcome, which registers it.
+    #[test]
+    fn a_reloads_startup_hook_fires_after_another_jobs_outcome_drains_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            let rx = attach_lua_worker(&mut app);
+            let init = GatedInit::load(&mut app, &rx);
+
+            let _ = app.dispatch_lua_command("other").expect("a Lua command");
+            init.reload(&mut app);
+            let _ = wait_and_drain(&mut app, &rx);
+            assert_eq!(app.flash_text(), Some("other"), "premise: it lands first");
+
+            init.open();
+            let _ = wait_and_drain(&mut app, &rx);
+            assert_boots_once(&mut app, &rx);
+        });
+    }
+
+    /// Two reloads one after the other (`^R` `^R`): the second's `startup`
+    /// hook runs, once, though the first's outcome lands while the second runs.
+    #[test]
+    fn a_second_reloads_startup_hook_fires_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            let rx = attach_lua_worker(&mut app);
+            let init = GatedInit::load(&mut app, &rx);
+
+            init.reload(&mut app);
+            init.reload(&mut app);
+            init.open();
+            let _ = wait_and_drain(&mut app, &rx);
+            assert_eq!(app.flash_text(), None, "the first reload's hook isn't run");
+
+            init.open();
+            let _ = wait_and_drain(&mut app, &rx);
+            assert_boots_once(&mut app, &rx);
+        });
+    }
+
     /// A `startup` handler fires exactly once, when its `Load` registrations
     /// install — the callback runs and its request applies.
     #[test]
@@ -553,8 +650,8 @@ mod tests {
             // The startup fire submitted a second job (the handler run); drain it.
             let _ = wait_and_drain(&mut app, &rx);
             assert_eq!(app.flash_text(), Some("booted"));
-            // startup_pending is cleared — it won't fire again.
-            assert!(!app.runtime.lua_events.startup_pending);
+            // No load is pending — it won't fire again.
+            assert_eq!(app.runtime.lua_events.loads_pending, 0);
         });
     }
 }

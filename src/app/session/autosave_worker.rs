@@ -10,7 +10,6 @@
 //! (`sessions::save_aside`, #2549).
 
 use crate::app::landing::spawn_worker;
-use crate::app::runtime::AutosaveDue;
 use crate::app::{App, Wake};
 use crate::state::sessions::Manifest;
 
@@ -18,41 +17,50 @@ use crate::state::sessions::Manifest;
 pub(in crate::app) type Autosaved = std::io::Result<Manifest>;
 
 impl App {
-    /// Save the session on a worker, and count what is saved as the
-    /// autosave's last: a save that fails is tried again at the next change.
+    /// Save the session on a worker. Nothing is due meanwhile until the
+    /// session changes again.
     pub(super) fn start_autosave(&mut self) {
-        if self.session_out_of_hand() {
-            // jar_adopt's autosave-during-^d test waits for this line.
-            crate::spyc_debug!("autosave held: the session is out of this spyc's hands");
-        } else if let Some(dir) = crate::state::sessions::sessions_dir() {
-            let manifest = self.build_manifest();
-            let landed = self
-                .runtime
-                .autosaves
-                .sender_awaited(self.loop_waker(Wake::Autosave));
-            spawn_worker(
-                landed,
-                move || {
-                    crate::pause::at_once_made("autosave.writing");
-                    crate::state::sessions::save_session_in(&dir, &manifest).map(|()| manifest)
-                },
-                |why| Err(std::io::Error::other(why)),
-            );
+        if self.autosave_held() {
+            return;
         }
-        self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
-        self.runtime.autosave_due = AutosaveDue::default();
+        let Some(dir) = crate::state::sessions::sessions_dir() else {
+            self.note_session_saved();
+            return;
+        };
+        let manifest = self.build_manifest();
+        let landed = self
+            .runtime
+            .autosaves
+            .sender_awaited(self.loop_waker(Wake::Autosave));
+        spawn_worker(
+            landed,
+            move || {
+                crate::pause::at_once_made("autosave.writing");
+                crate::state::sessions::save_session_in(&dir, &manifest).map(|()| manifest)
+            },
+            |why| Err(std::io::Error::other(why)),
+        );
+        self.runtime.autosave.writing = Some(self.session_fingerprint());
+        self.runtime.autosave.due = None;
+        self.runtime.autosave.start_landed = false;
     }
 
     pub(super) const fn autosave_in_flight(&self) -> bool {
         self.runtime.autosaves.awaited() > 0
     }
 
-    /// Take in the autosave that landed.
+    /// Take in the autosave that landed: what it wrote is the session as last
+    /// saved, or its failure is one to say and to try again (#2100).
     pub(in crate::app) fn apply_autosaves(&mut self) {
         for saved in self.runtime.autosaves.drain() {
+            let writing = self.runtime.autosave.writing.take();
+            let wrote = writing.unwrap_or_else(|| self.session_fingerprint());
             match saved {
-                Ok(manifest) => self.listed_in_a_save(&manifest),
-                Err(e) => crate::spyc_debug!("autosave failed: {e:#}"),
+                Ok(manifest) => {
+                    self.note_saved(wrote);
+                    self.listed_in_a_save(&manifest);
+                }
+                Err(e) => self.note_autosave_failed(&e, wrote),
             }
         }
     }

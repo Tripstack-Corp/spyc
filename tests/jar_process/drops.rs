@@ -200,6 +200,55 @@ fn a_jar_whose_lifeline_is_missing_ends() {
     assert!(jar.ended(), "the jar ends, its lifeline missing");
 }
 
+/// Every jar waiting on one lifeline ends once it goes, as a test run's do
+/// when it is killed: macOS wakes about one of the reads that wait on a FIFO
+/// when its last writer goes.
+#[test]
+fn every_jar_waiting_on_one_lifeline_ends_once_it_goes() {
+    const JARS: usize = 20;
+    let marks = tempfile::tempdir().expect("tempdir");
+    let fifo = marks.path().join("lifeline");
+    let made = Command::new("/usr/bin/mkfifo")
+        .arg(&fifo)
+        .fork_status()
+        .expect("run mkfifo");
+    assert!(made.success(), "premise: the FIFO is made");
+    let holder = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&fifo)
+        .expect("hold the FIFO");
+    let mut jars: Vec<_> = (0..JARS)
+        .map(|_| {
+            let mut jar = Jar::start_env(&[(test_jars::LIFELINE, &fifo)], &[], &sh("cat"));
+            let owner = jar.connect(Role::Owner);
+            (jar, owner)
+        })
+        .collect();
+    let mut running = || {
+        jars.iter_mut()
+            .filter_map(|(jar, _)| {
+                jar.process
+                    .try_wait()
+                    .expect("look at the jar")
+                    .is_none()
+                    .then_some(())
+            })
+            .count()
+    };
+    assert_eq!(running(), JARS, "a jar ended while its lifeline was held");
+    drop(holder);
+    let mut patience = Patience::new("every jar to end, their lifeline gone");
+    loop {
+        let left = running();
+        if left == 0 {
+            break;
+        }
+        patience.tick(|| format!("{left} of {JARS} jars run on"));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// A jar holds its lifeline open by the time it welcomes anyone (#2097): a
 /// test it has welcomed may take every descriptor it has to spare, and a
 /// lifeline it opened only after that would find none, and the jar would end.

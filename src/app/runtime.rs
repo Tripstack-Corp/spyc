@@ -64,22 +64,6 @@ pub(super) struct ProjectRuntime {
         std::collections::HashMap<u32, Box<dyn pager_stream::PagerStream>>,
 }
 
-/// When the next autosave is due, and what the last save was, at a quit.
-#[derive(Debug, Default)]
-pub(super) struct AutosaveDue {
-    /// The armed `Deadline::Autosave` fire instant (debounce-window end).
-    /// `Some` only while a change awaits its save. An OS-ish clock value,
-    /// correctly in `Runtime` (never the pure Model).
-    pub(super) at: Option<std::time::Instant>,
-    /// A tab's, capture's or task's start has landed since the last save, so
-    /// what changed is saved as soon as no start is under way, not at the
-    /// debounce (#2539).
-    pub(super) start_landed: bool,
-    /// What a quit saved, for its teardown to say more in
-    /// (`App::save_what_a_quit_ended`).
-    pub(super) at_quit: Option<Box<crate::state::sessions::Manifest>>,
-}
-
 /// A parked `wait_for_scope_clear` MCP call (P2): the caller's resolved owner
 /// key + queried paths, the deadline it times out at, and the one-shot reply
 /// sender the loop fires once its scope clears / the deadline passes. Held in
@@ -122,9 +106,16 @@ pub(super) struct HandoverState {
     /// Whether the start said its jar hasn't answered, so `^d` again stops
     /// waiting.
     pub(super) slow: bool,
+    /// A wait said to be slow, which `^d` stops, has landed, and no input has
+    /// come since: the next `^d` was pressed for that wait, and detaches
+    /// nothing (#2176).
+    pub(super) spent_ctrl_d: bool,
     /// The name the session went by before this `^d` took another, which
     /// it goes by again when the `^d` stays.
     pub(super) first_name: Option<String>,
+    /// This spyc's hold on the name its session goes by, handover or not, so
+    /// no launch draws it (`App::settle_name_hold`).
+    pub(super) name_hold: Option<crate::state::name_hold::NameHold>,
     /// A handover, for `lib.rs` once the loop ends.
     pub(super) handover: Option<super::detach::Handover>,
     /// `:upgrade`'s look at the installed spyc.
@@ -140,6 +131,14 @@ impl HandoverState {
     pub(super) const fn held(&self) -> bool {
         self.starting || self.moving
     }
+}
+
+/// The watcher-driven listing read: whether one runs, and whether another was
+/// asked for meanwhile ([`Runtime::listing_refresh`]).
+#[derive(Default)]
+pub(super) struct ListingRefresh {
+    pub(super) inflight: bool,
+    pub(super) dirty: bool,
 }
 
 /// MVU Phase 5: the **Runtime** cluster — IO handles (channels, worker
@@ -168,8 +167,8 @@ pub(super) struct Runtime {
     /// Where sessions' own jars are, for `:name` to refuse a name another
     /// session goes by. `None` in the test harness.
     pub(super) sessions_dir: Option<std::path::PathBuf>,
-    /// The own jar's attaches the loop has set the terminal up for.
-    pub(super) attaches_seen: u64,
+    /// The own jar's attach the loop has set the terminal up for.
+    pub(super) attach: super::own_screen::Attach,
     /// How many times spyc has been continued (`SIGCONT`), counted by its
     /// signal thread, and how many the loop has taken the terminal back for.
     pub(super) continues: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -201,16 +200,12 @@ pub(super) struct Runtime {
     pub(super) loop_wake: std::sync::Arc<std::sync::OnceLock<std::sync::mpsc::Sender<Message>>>,
     /// Monotonic `SinkId` allocator (never reused).
     pub(super) next_sink_id: u64,
-    /// P3-2 crash-sufficient autosave: fingerprint of the session-relevant state
-    /// at the last successful save, so `settle_autosave` re-saves only on a
-    /// genuine change (a clean session arms nothing → idle stays 0 dps).
-    pub(super) autosave_last_saved_fp: Option<u64>,
+    /// The debounced autosave: what was last saved, and the next save.
+    pub(super) autosave: super::session::Autosave,
     /// How many jars this spyc has taken back. A take-back marks its jar until
     /// a save lists it (#1793), so each is a change the next autosave writes,
     /// though nothing the session lists has changed.
     pub(super) jar_takes: u64,
-    /// When the next autosave is due; cleared on save / when clean.
-    pub(super) autosave_due: AutosaveDue,
     /// The autosave in flight, on its worker (`session::autosave_worker`).
     pub(super) autosaves: Landing<super::session::Autosaved>,
     /// A deferred terminal scrollback snapshot: when to take it, and which tab
@@ -317,6 +312,10 @@ pub(super) struct Runtime {
     /// before waking the loop with `Wake::Wiring`; `apply_wiring_outcomes`
     /// drains it every pre-recv scan.
     pub(super) wiring_results: Landing<super::wiring::WiringOutcome>,
+    /// Where the agent skill's worker (`App::start_skill_work`) lands what it
+    /// did, before waking the loop with `Wake::Skill`; `apply_skill_outcomes`
+    /// drains it every pre-recv scan.
+    pub(super) skill_work: Landing<super::skill::SkillOutcome>,
     /// Where every off-thread image render lands — a mermaid diagram
     /// (`Effect::RenderMermaid`) and an image file (`Effect::OpenImage`) share
     /// it. The worker lands an `ImageOutcome` here and wakes with
@@ -334,15 +333,13 @@ pub(super) struct Runtime {
     /// Each outcome is tagged with the project that started it
     /// (`App::spawn_archive_op`).
     pub(super) archive_results: Landing<(super::state::ProjectId, archive_ops::ArchiveOutcome)>,
-    /// Cancel flag handed to the in-flight streamed mount, so a long tarball can
-    /// be abandoned with `:archive cancel`. Replaced per mount the user starts,
-    /// so cancelling one can never cancel the next; a mount started in the
-    /// background keeps its own (`App::mount_cancel`).
-    pub(super) archive_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// What each archive worker has of the loop's: the flag that cancels a read,
+    /// and where a worker notes what it extracts.
+    pub(super) archive_shared: super::archive::Shared,
     /// An effect parked across the mount-size prompt, with the archive it's
     /// waiting for: a `ChangeDir` into a not-yet-mounted archive whose size asked
     /// a question first. A `PromptKind` is plain data and an `Effect` is not, so
-    /// the in-flight half waits here — beside `archive_cancel`, the other piece of
+    /// the in-flight half waits here — beside `archive_shared`, the other piece of
     /// in-flight mount state.
     pub(super) archive_mount_then: Option<(std::path::PathBuf, Box<Effect>)>,
     /// Archive reads in flight, by the path each reads, with the requests that
@@ -447,8 +444,7 @@ pub(super) struct Runtime {
     /// dir off-thread; `inflight` keeps a single read in flight at a time, and
     /// `dirty` records a refresh requested while one was running so the result
     /// handler can re-spawn for the latest state. See `App::spawn_listing_refresh`.
-    pub(super) listing_refresh_inflight: bool,
-    pub(super) listing_refresh_dirty: bool,
+    pub(super) listing_refresh: ListingRefresh,
     /// Where off-thread inventory operations land, tagged with the project
     /// that started them.
     pub(super) inventory_results:
@@ -484,7 +480,7 @@ pub(super) struct Runtime {
     /// The writer of the session's event log, once `run` started it.
     pub(super) event_writer: Option<super::events::EventWriter>,
     /// The session's lines from before this spyc, read back by the writer.
-    pub(super) events_earlier: Landing<Vec<String>>,
+    pub(super) events_earlier: Landing<crate::state::event_log::Earlier>,
     /// The worker following `stderr_log`: it reads what is appended and wakes
     /// the loop with `Wake::Stderr` (`App::apply_stderr`).
     pub(super) stderr_follow:
@@ -538,7 +534,7 @@ impl Runtime {
             pane_wake_tx: None,
             own_jar: None,
             sessions_dir: None,
-            attaches_seen: 0,
+            attach: super::own_screen::Attach::default(),
             continues: std::sync::Arc::default(),
             continues_seen: 0,
             ssh: TabAgent::here(),
@@ -553,9 +549,8 @@ impl Runtime {
             started_from: None,
             loop_wake: std::sync::Arc::default(),
             next_sink_id: 0,
-            autosave_last_saved_fp: None,
+            autosave: super::session::Autosave::default(),
             jar_takes: 0,
-            autosave_due: AutosaveDue::default(),
             autosaves: Landing::default(),
             pane_scroll_settle: None,
             scope_waiters: Vec::new(),
@@ -579,12 +574,13 @@ impl Runtime {
             codex_scan_in_flight: false,
             graveyard_results: Landing::default(),
             wiring_results: Landing::default(),
+            skill_work: Landing::default(),
             sessions_judged: super::session_picker::Judging::default(),
             handover_lock: None,
             image_results: Landing::default(),
             away_recaps: super::away_recap::AwayRecaps::default(),
             archive_results: Landing::default(),
-            archive_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            archive_shared: super::archive::Shared::default(),
             archive_mount_then: None,
             archive_reads: std::collections::HashMap::new(),
             archive_writes: std::collections::HashMap::new(),
@@ -617,8 +613,7 @@ impl Runtime {
             worktree_rows_results: Landing::default(),
             worktree_rows_seq: 0,
             clipboard_copy_results: Landing::default(),
-            listing_refresh_inflight: false,
-            listing_refresh_dirty: false,
+            listing_refresh: ListingRefresh::default(),
             inventory_results: Landing::default(),
             worktree_results: Landing::default(),
             preview_results: Landing::default(),
@@ -664,7 +659,7 @@ impl Runtime {
     /// even one that refused the start. What changed is saved without delay.
     pub(super) fn started(&mut self, pane: &Pane, ids: Vec<String>) {
         pane.host.forget.replacing(ids);
-        self.autosave_due.start_landed = true;
+        self.autosave.start_landed = true;
     }
 
     /// Every open project's tab set, by project. What spyc does for its tabs

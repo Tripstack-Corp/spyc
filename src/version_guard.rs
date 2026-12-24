@@ -133,7 +133,7 @@ const READERS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "src/app/skill.rs",
-        "cmd_skill",
+        "apply_skill_outcome",
         "skill::embedded_version(),",
         "`:skill update` prints it",
     ),

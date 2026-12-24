@@ -126,6 +126,17 @@ fn newer_than(started: Option<&BinaryStamp>) -> (bool, Option<BinaryStamp>) {
     (newer, now)
 }
 
+/// Say on the terminal, which the full screen has left, that the session goes
+/// to `exe`: a new binary's first run can take seconds before it draws
+/// (#2502). Written so that a terminal gone since stops nothing.
+pub(super) fn say_it_upgrades(exe: &std::path::Path) {
+    use std::io::Write as _;
+    let exe = spyc_jar::clean::seen(&exe.display().to_string());
+    let mut out = std::io::stdout();
+    let _ = writeln!(out, "[upgrading to the spyc at {exe}…]");
+    let _ = out.flush();
+}
+
 /// `exe` as an `:upgrade` in place `exec`s it: with this spyc's arguments
 /// ([`upgrade_args`]), and told it is the upgrade's image and this spyc's
 /// instance, which it keeps even where it can't link to its jar (#2390).

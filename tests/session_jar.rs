@@ -178,6 +178,23 @@ impl Dirs {
     }
 }
 
+/// The command of a session's spyc given `args`, with the knobs the jar passes
+/// none of on to its program: its pause points from `extra`, and the lifeline
+/// for the jars it starts.
+fn spyc_argv(extra: &[(&str, &Path)], args: &[&str]) -> Vec<String> {
+    let lifeline = (extra.iter().copied())
+        .find(|(k, _)| *k == test_jars::LIFELINE)
+        .unwrap_or_else(|| (test_jars::LIFELINE, test_jars::lifeline()));
+    let knobs = (extra.iter().copied())
+        .filter(|(k, _)| k.starts_with("SPYC_PAUSE"))
+        .chain([lifeline])
+        .map(|(k, v)| format!("--spyc-debug-knob={k}={}", v.display()));
+    std::iter::once(env!("CARGO_BIN_EXE_spyc").to_string())
+        .chain(knobs)
+        .chain(args.iter().map(ToString::to_string))
+        .collect()
+}
+
 /// A jar at `socket` running spyc, started as spyc starts one. Its program
 /// and the jar are ended when it drops, however the test ended.
 struct Jar {
@@ -210,6 +227,25 @@ impl Jar {
         Self::start_spyc(dirs, socket, flags, extra, &[])
     }
 
+    /// [`Self::start`], the jar keeping its spyc's exit `exit_linger` for an
+    /// owner, its own default when `None`.
+    fn start_lingering(
+        dirs: &Dirs,
+        socket: PathBuf,
+        flags: &[&str],
+        extra: &[(&str, &Path)],
+        exit_linger: Option<Duration>,
+    ) -> Self {
+        Self::start_argv(
+            dirs,
+            socket,
+            flags,
+            extra,
+            spyc_argv(extra, &[]),
+            exit_linger,
+        )
+    }
+
     /// [`Self::start_with_env`], spyc in it given `args`.
     fn start_spyc(
         dirs: &Dirs,
@@ -218,24 +254,17 @@ impl Jar {
         extra: &[(&str, &Path)],
         args: &[&str],
     ) -> Self {
-        // The jar passes none of its environment's knobs on to its program.
-        let spyc_pauses = (extra.iter())
-            .filter(|(k, _)| k.starts_with("SPYC_PAUSE"))
-            .map(|(k, v)| format!("--spyc-debug-knob={k}={}", v.display()));
-        let argv = std::iter::once(env!("CARGO_BIN_EXE_spyc").to_string())
-            .chain(spyc_pauses)
-            .chain(args.iter().map(ToString::to_string))
-            .collect();
-        Self::start_argv(dirs, socket, flags, extra, argv)
+        Self::start_argv(dirs, socket, flags, extra, spyc_argv(extra, args), None)
     }
 
-    /// [`Self::start_env`], its program `argv`, with the jar's `flags`.
+    /// [`Self::start_lingering`], its program `argv`.
     fn start_argv(
         dirs: &Dirs,
         socket: PathBuf,
         flags: &[&str],
         extra: &[(&str, &Path)],
         argv: Vec<String>,
+        exit_linger: Option<Duration>,
     ) -> Self {
         let binary = Path::new(env!("CARGO_BIN_EXE_spyc")).with_file_name("spyc-jar");
         let mut process = Command::new(&binary)
@@ -257,7 +286,7 @@ impl Jar {
             rows: 24,
             cols: 80,
             hold: None,
-            exit_linger: None,
+            exit_linger,
             argv,
         };
         let mut stdin = process.stdin.take().unwrap();
@@ -936,11 +965,15 @@ fn spyc_attach_shows_the_session_and_a_second_attach_takes_it_over() {
     let ended = first.exit();
     assert_eq!(ended.exit_code(), 128 + 15, "the first ended by SIGTERM");
     let shown = first.text();
-    let last_frame = shown.rfind(NAME).unwrap();
+    let (drawn, left) = shown.rsplit_once("\x1b[?1049l").unwrap_or((&shown, ""));
     assert!(
-        shown[last_frame..].contains("\x1b[?1049l"),
-        "the first terminal left on spyc's screen: {:?}",
-        &shown[last_frame..]
+        drawn.contains(NAME) && !left.is_empty() && !left.contains(ALT_SCREEN),
+        "the first terminal left on spyc's screen: {shown:?}"
+    );
+    assert!(
+        left.contains(&format!("{NAME} was detached here by SIGTERM"))
+            && left.contains(&format!("`spyc attach {NAME}` takes it back\r\n")),
+        "the first terminal isn't told what took its session (#2191): {left:?}"
     );
 
     second.quit_spyc();
@@ -1002,7 +1035,9 @@ fn a_detach_in_spyc_ends_spyc_attach() {
 }
 
 /// Every session jar under `Dirs`, shut down when the test ends however it
-/// ended: one a test made by detaching has no handle of its own.
+/// ended: one a test made by detaching has no handle of its own. Its jar is
+/// ended after: it stays a minute for someone to read its spyc's exit, and a
+/// spyc still starting there refuses the shutdown.
 struct EndSessions<'a>(&'a Dirs);
 
 impl Drop for EndSessions<'_> {
@@ -1020,6 +1055,7 @@ impl Drop for EndSessions<'_> {
                     .envs(self.0.env())
                     .stdin(Stdio::null())
                     .fork_output();
+                EndTabJar(path).end();
             }
         }
     }
@@ -1185,6 +1221,111 @@ fn a_detach_that_takes_another_name_leaves_the_names_log_to_its_session() {
     );
 }
 
+/// #2158: of two plain spycs that both took one name by `:name`, the one
+/// that then takes another leaves the name's log to the one that stays, and
+/// takes its own lines along, whichever of them went by the name first.
+#[test]
+fn a_session_leaving_a_shared_name_takes_only_its_own_events() {
+    for first_leaves in [true, false] {
+        let dirs = Dirs::new();
+        let spycs = [Attached::start(&dirs, &[]), Attached::start(&dirs, &[])];
+        let log = |name: &str| {
+            std::fs::read_to_string(dirs.state.join(format!("spyc/events/{name}.log")))
+                .unwrap_or_default()
+        };
+        for (n, spyc) in spycs.iter().enumerate() {
+            spyc.wait_drawn(&dirs.mark());
+            spyc.type_keys(b":name SAME_NAME\r");
+            // Its note of the name is written once its writer has read the
+            // name's log and brought its own lines there (#2150).
+            eventually("the session's note of the name in its log", || {
+                log("SAME_NAME").matches("session name: SAME_NAME").count() == n + 1
+            });
+        }
+        // Each spyc's first event names its pid.
+        let started = spycs.each_ref().map(|s| {
+            let pid = s.child.process_id().expect("spyc's pid");
+            format!("started, pid {pid}")
+        });
+        let both = log("SAME_NAME");
+        assert!(
+            started.iter().all(|s| both.contains(s.as_str())),
+            "premise: both sessions' events are in the name's log: {both:?}"
+        );
+        let (leaver, stayer) = if first_leaves { (0, 1) } else { (1, 0) };
+        spycs[leaver].type_keys(b":name OTHER_NAME\r");
+        eventually("the leaving session's note of its new name", || {
+            log("OTHER_NAME").contains("session name: OTHER_NAME")
+        });
+        let (same, other) = (log("SAME_NAME"), log("OTHER_NAME"));
+        assert!(
+            same.contains(&started[stayer]),
+            "the session that stayed lost its log (first leaves: {first_leaves}): {same:?}"
+        );
+        assert!(
+            other.contains(&started[leaver]) && !other.contains(&started[stayer]),
+            "the leaving session's log isn't its own events alone: {other:?}"
+        );
+    }
+}
+
+/// #2158: a plain spyc never draws, at its launch, a name another running
+/// spyc goes by, whether that one drew it too or took it by `:name`: when it
+/// then takes a name by `:name`, the other's log stays the other's. A name
+/// whose spyc was killed is drawn again.
+#[test]
+fn a_launch_draws_no_name_a_running_spyc_goes_by() {
+    const FIRST: &str = "DRAWN_ONE";
+    for by_name in [false, true] {
+        let dirs = Dirs::new();
+        let launched = |names: &str| {
+            let spyc = Attached::start_env(&dirs, &[], &[("SPYC_DRAWN_NAMES", Path::new(names))]);
+            spyc.wait_drawn(&dirs.mark());
+            let pid = spyc.child.process_id().expect("spyc's pid");
+            (spyc, format!("started, pid {pid}"))
+        };
+        let log = |name: &str| {
+            std::fs::read_to_string(dirs.state.join(format!("spyc/events/{name}.log")))
+                .unwrap_or_default()
+        };
+        let (mut first, first_started) = if by_name {
+            let (spyc, started) = launched("DRAWN_ZERO");
+            spyc.type_keys(b":name DRAWN_ONE\r");
+            eventually("the first session's note of its name", || {
+                log(FIRST).contains("session name: DRAWN_ONE")
+            });
+            (spyc, started)
+        } else {
+            launched(FIRST)
+        };
+        eventually("the first spyc's start in its log", || {
+            log(FIRST).contains(&first_started)
+        });
+
+        let (second, second_started) = launched("DRAWN_ONE,DRAWN_TWO");
+        second.type_keys(b":name LEFT_NAME\r");
+        eventually("the second session's note of its new name", || {
+            log("LEFT_NAME").contains("session name: LEFT_NAME")
+        });
+        let (one, left) = (log(FIRST), log("LEFT_NAME"));
+        assert!(
+            one.contains(&first_started) && !one.contains(&second_started),
+            "the first session's log isn't its own (by :name: {by_name}): {one:?}"
+        );
+        assert!(
+            left.contains(&second_started) && !left.contains(&first_started),
+            "the second session's log isn't its own (by :name: {by_name}): {left:?}"
+        );
+
+        first.child.kill().expect("kill the first spyc");
+        first.child.wait().expect("the first spyc's end");
+        let (_third, third_started) = launched("DRAWN_ONE,DRAWN_THREE");
+        eventually("a killed spyc's name drawn again", || {
+            log(FIRST).contains(&third_started)
+        });
+    }
+}
+
 /// D2, as #1742 relies on it: a `^d` whose session jar can't be bound (the
 /// sessions directory here takes no new socket) leaves spyc running, its
 /// tab's program with it, and says why.
@@ -1242,6 +1383,8 @@ fn a_bare_spyc_attach_asks_which_of_several_sessions() {
     terminal.quit_spyc();
 }
 
+/// #2286: with nothing to attach to and nothing saved, `spyc attach` says so
+/// in plain words and how to get a session it could attach to.
 #[test]
 fn spyc_attach_says_what_runs_when_no_session_matches() {
     let dirs = Dirs::new();
@@ -1259,7 +1402,11 @@ fn spyc_attach_says_what_runs_when_no_session_matches() {
     };
     let said = attach(&["attach"]);
     assert!(
-        said.contains("no session runs in a jar of its own") && !said.contains("spyc -r"),
+        said.contains("no session runs in the background")
+            && said.contains("`spyc` starts one")
+            && said.contains("`^d`")
+            && !said.contains("spyc -r")
+            && !said.contains("jar"),
         "{said}"
     );
 
@@ -1268,6 +1415,31 @@ fn spyc_attach_says_what_runs_when_no_session_matches() {
     assert!(
         said.contains("no session named SAGE") && said.contains(NAME),
         "{said}"
+    );
+}
+
+/// #2273: a spyc that quits leaves no word that it restarts, which would
+/// have `spyc attach` wait for it.
+#[test]
+fn a_spyc_that_quits_doesnt_say_it_restarts() {
+    let dirs = Dirs::new();
+    let mut plain = Attached::start(&dirs, &[]);
+    let state = dirs.state.join("spyc");
+    let own = plain.child.process_id().unwrap();
+    eventually("spyc answers at its MCP socket", || {
+        state.join(format!("mcp-{own}.sock")).exists()
+    });
+    plain.quit_spyc();
+    let left: Vec<_> = std::fs::read_dir(&state)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert!(!left.is_empty(), "premise: spyc's state is there");
+    assert!(
+        !left
+            .iter()
+            .any(|n| n.to_string_lossy().ends_with(".restarting")),
+        "a spyc that quit says it restarts: {left:?}"
     );
 }
 
@@ -1280,8 +1452,8 @@ fn described(socket: &Path, key: &str) -> Option<String> {
         .map(|(_, v)| v)
 }
 
-/// A tab's jar, ended with its program however the test ended: a pane's jar
-/// waits for an owner for ever, holding a PTY.
+/// A jar known by its socket, ended with its program however the test ended: a
+/// pane's jar waits for an owner for ever, holding a PTY.
 struct EndTabJar(PathBuf);
 
 impl EndTabJar {
@@ -1289,7 +1461,9 @@ impl EndTabJar {
         let pid = |key| described(&self.0, key).and_then(|p| p.parse().ok());
         // By its pid as well as its group: a program its `pty-child` hasn't
         // yet made lead a group is in the jar's (#2201).
-        if let Some(p) = pid("program_pid").and_then(rustix::process::Pid::from_raw) {
+        if described(&self.0, "exit").is_none()
+            && let Some(p) = pid("program_pid").and_then(rustix::process::Pid::from_raw)
+        {
             let _ = rustix::process::kill_process_group(p, rustix::process::Signal::KILL);
             let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
         }
@@ -1308,9 +1482,11 @@ impl Drop for EndTabJar {
 /// #1846: a spyc that wasn't in a jar of its own, gone while its tab's
 /// program runs on in the tab's jar (its terminal quit), is brought back by
 /// `spyc -r`, not `spyc attach`: a bare `spyc attach` says so. While that
-/// spyc is only stopped, without the jar's token, while another spyc owns
-/// the jar, once the program has ended (its jar lingering with the exit), and
-/// once the jar has ended too, it says only that no session runs.
+/// spyc is only stopped, without the jar's token, and while another spyc owns
+/// the jar, it names no `spyc -r`. Once the program has ended (its jar
+/// lingering with the exit), and once the jar has ended too, as a reboot
+/// leaves it, it names the session `spyc -r` restores (#2286), never saying
+/// that its programs start afresh: the one whose exit its jar holds doesn't.
 #[test]
 fn spyc_attach_names_spyc_r_while_a_saved_sessions_tab_still_runs() {
     let dirs = Dirs::new();
@@ -1329,6 +1505,7 @@ fn spyc_attach_names_spyc_r_while_a_saved_sessions_tab_still_runs() {
     eventually("the tab's program runs in its jar", || {
         described(&tab.0, "program_pid").is_some()
     });
+    let name = saved_sessions::saved_names(&dirs.state).remove(0);
     let attach = || {
         let out = Command::new(env!("CARGO_BIN_EXE_spyc"))
             .arg("attach")
@@ -1345,7 +1522,7 @@ fn spyc_attach_names_spyc_r_while_a_saved_sessions_tab_still_runs() {
     // copy it.
     let said = attach();
     assert!(
-        said.contains("no session runs in a jar of its own") && !said.contains("spyc -r"),
+        said.contains("no session runs in the background") && !said.contains("spyc -r"),
         "it named `spyc -r` for a session whose spyc runs: {said}"
     );
     let spyc = plain
@@ -1362,7 +1539,7 @@ fn spyc_attach_names_spyc_r_while_a_saved_sessions_tab_still_runs() {
     let said = attach();
     rustix::process::kill_process(spyc, rustix::process::Signal::CONT).unwrap();
     assert!(
-        said.contains("no session runs in a jar of its own") && !said.contains("spyc -r"),
+        said.contains("no session runs in the background") && !said.contains("spyc -r"),
         "it named `spyc -r` for a session whose spyc is stopped, not gone: {said}"
     );
     rustix::process::kill_process(spyc, rustix::process::Signal::KILL).unwrap();
@@ -1376,7 +1553,7 @@ fn spyc_attach_names_spyc_r_while_a_saved_sessions_tab_still_runs() {
     });
     let said = attach();
     assert!(
-        said.contains("no session runs in a jar of its own") && said.contains("spyc -r"),
+        said.contains("no session runs in the background") && said.contains("spyc -r"),
         "it didn't say `spyc -r` brings the session back: {said}"
     );
 
@@ -1390,7 +1567,7 @@ fn spyc_attach_names_spyc_r_while_a_saved_sessions_tab_still_runs() {
     let said = attach();
     std::fs::rename(&aside, &token).unwrap();
     assert!(
-        said.contains("no session runs in a jar of its own") && !said.contains("spyc -r"),
+        said.contains("no session runs in the background") && !said.contains("spyc -r"),
         "it named `spyc -r` for a jar whose token isn't kept: {said}"
     );
 
@@ -1403,7 +1580,7 @@ fn spyc_attach_names_spyc_r_while_a_saved_sessions_tab_still_runs() {
     let said = attach();
     drop(owner);
     assert!(
-        said.contains("no session runs in a jar of its own") && !said.contains("spyc -r"),
+        said.contains("no session runs in the background") && !said.contains("spyc -r"),
         "it named `spyc -r` for a jar another spyc owns: {said}"
     );
     eventually("the jar's owner has gone", || {
@@ -1420,10 +1597,16 @@ fn spyc_attach_names_spyc_r_while_a_saved_sessions_tab_still_runs() {
     eventually("the jar has its program's exit", || {
         described(&tab.0, "exit").is_some()
     });
+    let restores = |said: &str| {
+        said.contains("no session runs in the background")
+            && said.contains(&format!("`spyc -r` restores the saved session {name}"))
+            && !said.contains("afresh")
+            && !said.contains("still")
+    };
     let said = attach();
     assert!(
-        said.contains("no session runs in a jar of its own") && !said.contains("spyc -r"),
-        "it said programs still run once the program had ended: {said}"
+        restores(&said),
+        "with the program ended it didn't say `spyc -r` restores the session: {said}"
     );
 
     tab.end();
@@ -1433,8 +1616,8 @@ fn spyc_attach_names_spyc_r_while_a_saved_sessions_tab_still_runs() {
     });
     let said = attach();
     assert!(
-        said.contains("no session runs in a jar of its own") && !said.contains("spyc -r"),
-        "it named `spyc -r` with nothing left to bring back: {said}"
+        restores(&said),
+        "with the tab's jar gone it didn't say `spyc -r` restores the session: {said}"
     );
 }
 
@@ -2302,6 +2485,11 @@ fn printed_by(socket: &Path, token: &[u8]) -> String {
 /// opened to write, which returns once the jar has opened it to read.
 /// Dropping the file lets the jar go on.
 fn held_at(fifo: PathBuf) -> spyc_jar::pause::Gate {
+    held_at_showing(fifo, String::new)
+}
+
+/// [`held_at`], a wait that goes on too long saying what `shown` does.
+fn held_at_showing(fifo: PathBuf, shown: impl Fn() -> String) -> spyc_jar::pause::Gate {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(spyc_jar::pause::Gate::open(&fifo));
@@ -2311,7 +2499,7 @@ fn held_at(fifo: PathBuf) -> spyc_jar::pause::Gate {
         if let Ok(opened) = rx.recv_timeout(READ_POLL) {
             break opened.unwrap();
         }
-        patience.tick(String::new);
+        patience.tick(&shown);
     }
 }
 
@@ -2756,14 +2944,20 @@ fn spycs_started_together_each_save_a_session_of_their_own() {
 
 #[path = "session_jar/archives.rs"]
 mod archives;
+#[path = "session_jar/came_back.rs"]
+mod came_back;
 #[path = "session_jar/late_reply.rs"]
 mod late_reply;
+#[path = "session_jar/name_let_go.rs"]
+mod name_let_go;
 #[path = "session_jar/other_terminal.rs"]
 mod other_terminal;
 #[path = "session_jar/own_jar.rs"]
 mod own_jar;
 #[path = "session_jar/own_refused.rs"]
 mod own_refused;
+#[path = "session_jar/own_screen.rs"]
+mod own_screen;
 #[path = "session_jar/read_back.rs"]
 mod read_back;
 #[path = "session_jar/read_back_saves.rs"]
@@ -2772,7 +2966,13 @@ mod read_back_saves;
 mod read_back_unread;
 #[path = "session_jar/rebuilt.rs"]
 mod rebuilt;
+#[path = "session_jar/session_over.rs"]
+mod session_over;
 #[path = "session_jar/shut_down.rs"]
 mod shut_down;
 #[path = "session_jar/stalled.rs"]
 mod stalled;
+#[path = "session_jar/tied.rs"]
+mod tied;
+#[path = "session_jar/unattached.rs"]
+mod unattached;

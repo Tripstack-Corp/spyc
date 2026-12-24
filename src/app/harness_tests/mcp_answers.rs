@@ -604,8 +604,8 @@ fn nothing_an_answer_carries_is_cut() {
 
 /// Owner's ruling 5: `git_diff`'s patch keeps the files' lines as they are,
 /// and the names spyc writes around them, in the `diff --git`, `---`/`+++`,
-/// rename and `Binary files` lines, are cleaned. (The `Submodule` line
-/// only `show`'s model makes: `mcp::readers`' unit test reads it.)
+/// rename and `Binary files` lines, are cleaned. (The `Submodule` line's
+/// name is `mcp::readers`' unit test's to read.)
 #[test]
 fn a_diff_keeps_the_files_lines_raw_and_cleans_the_names_around_them() {
     with_hostile(|h| {

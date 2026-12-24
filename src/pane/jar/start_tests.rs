@@ -19,6 +19,7 @@ mod checks {
 
     use super::super::place::{HOLD, Place};
     use super::super::test_dir::TestDir;
+    use super::super::tests::{built_jar, place_in, short_dir, spawn_in};
 
     /// The pipes this process holds open, by descriptor.
     fn pipes() -> Vec<PathBuf> {
@@ -223,6 +224,57 @@ mod checks {
     fn a_sessions_jar_start_reaches_it_whatever_else_holds_this_spycs_pipes() {
         let (passed, said) = leaked_start("session");
         assert!(passed, "{said}");
+    }
+
+    /// Run by [`a_program_in_a_jar_has_a_shell_though_spyc_has_none`].
+    #[test]
+    #[ignore = "run in a process of its own, without SHELL"]
+    fn a_program_says_its_shell() {
+        let Some(said) = std::env::var_os("JAR_TEST_SAYS_SHELL") else {
+            return;
+        };
+        assert_eq!(std::env::var_os("SHELL"), None, "premise: no SHELL");
+        let dir = short_dir();
+        let place = place_in(dir.path(), built_jar());
+        let (said, whole) = (PathBuf::from(said), dir.path().join("whole"));
+        let command = format!(
+            "printenv SHELL > {0}; mv {0} {1}",
+            whole.display(),
+            said.display()
+        );
+        let mut host = spawn_in(&place, &command, dir.path()).unwrap();
+        crate::patience::until("the program to run", Duration::from_millis(20), || {
+            said.exists()
+        });
+        host.shutdown(Duration::from_millis(500));
+    }
+
+    /// #2537: a program in a jar is given the user's own shell when spyc was
+    /// started with no `SHELL`, as by a service manager or in a container, and as
+    /// one outside a jar is.
+    #[test]
+    fn a_program_in_a_jar_has_a_shell_though_spyc_has_none() {
+        let dir = short_dir();
+        let said = dir.path().join("shell");
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "pane::jar::start_tests::checks::a_program_says_its_shell",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env_remove("SHELL")
+            .env("JAR_TEST_SAYS_SHELL", &said)
+            .fork_output()
+            .unwrap();
+        let printed = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(printed.contains("1 passed"), "{printed}");
+        let shell = std::fs::read_to_string(&said).unwrap();
+        assert!(
+            Path::new(shell.trim()).is_absolute(),
+            "the program's SHELL: {shell:?}"
+        );
     }
 
     /// Whether `attrs` hold `#[cfg(test)]`: the parsed form of

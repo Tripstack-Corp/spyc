@@ -288,17 +288,15 @@ impl Marked {
         self.write();
     }
 
-    /// The start failed and `jar::spawn` has reaped its jar, at `socket`. One
-    /// that no owner's hello had gone to, as the mark on disk says, ran nothing.
-    /// Else what it ran may run on, and the mark on disk, which says that it was
-    /// asked, is never taken off it: only the jar's token is forgotten.
-    pub(super) fn jar_ended(self, place: &Place, socket: &Path, forget: &Forget) {
+    /// The start failed and `jar::spawn` has reaped its jar. One that no
+    /// owner's hello had gone to, as the mark on disk says, ran nothing. Else
+    /// what it ran may run on, and the mark on disk, which says that it was
+    /// asked, is never taken off it. Its token is `start_token`'s to give back.
+    pub(super) fn jar_ended(self, forget: &Forget) {
         let said = self.path.as_deref().and_then(read);
         if said.is_some_and(|said| said.start.unasked) {
-            super::tokens::forget(place, socket);
             forget.never_asked();
         } else {
-            super::tokens::forget_token_in(&place.tokens, socket);
             self.keep();
         }
     }
@@ -336,8 +334,8 @@ pub(super) fn mark_start(
     let mut marked = Marked::new(path_in(&place.tokens, socket), start, None);
     marked.starts = true;
     if let Err(e) = marked.written() {
-        // A mark there now is an earlier start's: this one wrote nothing.
-        super::tokens::forget_token_in(&place.tokens, socket);
+        // A mark there now is an earlier start's: this one wrote nothing. The
+        // token is `start_token`'s to give back.
         marked.keep();
         return Err(e.context("the tab's jar wasn't started, as spyc can't note that it is"));
     }
@@ -570,6 +568,16 @@ struct Started {
     left: LeftToEnd,
     /// The tab's, or the capture's, which says what this start left.
     forget: Forget,
+}
+
+impl super::Jarred {
+    /// What the start that made this leaves if it fails from here.
+    pub(in crate::pane) const fn left_to_end(&self) -> LeftToEnd {
+        LeftToEnd {
+            jar: self.process,
+            program: self.program,
+        }
+    }
 }
 
 impl Unfinished {
@@ -914,8 +922,13 @@ mod tests {
         type Road = fn(&Place, &Path) -> anyhow::Result<()>;
         let roads: [(&str, Road); 3] = [
             ("connect_owner", |place, socket| {
-                super::super::place::connect_owner(place, socket, Duration::from_secs(5), b"t")
-                    .map(drop)
+                super::super::place::connect_owner(
+                    &place.tokens,
+                    socket,
+                    Duration::from_secs(5),
+                    b"t",
+                )
+                .map(drop)
             }),
             ("connect_owner_asking", |place, socket| {
                 let mut looks = 0;
@@ -1058,7 +1071,8 @@ mod tests {
         let marked = started();
         super::asking(&place.tokens, &socket).unwrap();
         super::super::tokens::save(&place, &socket, b"t").unwrap();
-        marked.jar_ended(&place, &socket, &forget);
+        marked.jar_ended(&forget);
+        super::super::tokens::put_back(&place, &socket, None).unwrap();
         assert_eq!(left().len(), 1, "the mark went with the token");
         assert!(super::super::tokens::load(&place, &socket).is_none());
         assert!(!forget.ran_nothing());
@@ -1271,7 +1285,8 @@ mod tests {
     }
 
     /// A start that can't write its mark leaves one an earlier start left there,
-    /// and no token. The name is too long for the file it is written through.
+    /// and the token, which `start_token` gives back. The name is too long for
+    /// the file it is written through.
     #[test]
     fn a_start_that_cant_be_marked_leaves_an_earlier_mark() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1292,7 +1307,7 @@ mod tests {
             std::fs::write(&path, serde_json::to_vec(&said).unwrap()).unwrap();
             std::fs::write(&token, "t").unwrap();
             assert!(super::mark_start(&place, &socket, "tab", Vec::new()).is_err());
-            assert!(!token.exists(), "its token was left");
+            assert!(token.exists(), "it forgot a token it didn't save");
             let left = super::read(&path).map(|s| s.start);
             assert_eq!(left, Some(said.start), "unasked: {unasked}");
         }

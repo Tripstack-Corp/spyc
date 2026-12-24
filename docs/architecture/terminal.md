@@ -255,7 +255,7 @@ the start loses that race now and then under load, and nothing continues the
 stopped shell: keys echo, nothing runs, and spyc waits on the child for ever
 (#2136). So the child takes the terminal in a step of its own before `exec`
 (`take_terminal_in_child`: `setpgid(0, 0)`, then `tcsetpgrp` on its standard
-input with `SIGTTOU` ignored around the call and put back as it was), as a
+input with `SIGTTOU` ignored around the call), as a
 job-control shell's child does, and spyc's `tcsetpgrp` after the start stays
 as the parent's half of the same hand-over. A child whose `exec` then fails
 has taken the terminal all the same, so spyc takes it back before it
@@ -265,6 +265,49 @@ hand-over would not close the race: the shell can look before the hand-over
 and stop itself after the `SIGCONT`. A step before `exec` makes the start a
 fork, never a `posix_spawn`, so on macOS libnotify's setup is settled first
 (#1610).
+Once the child holds the terminal, the same step leaves `SIGTTOU` at its
+default for the program (#1718). spyc ignores it for its own sake
+(`install_signal_handlers`): the `tcsetpgrp` that takes the terminal back from
+a child comes from outside the foreground group, and succeeds only with
+`SIGTTOU` ignored or blocked. An ignored signal stays ignored across `exec`, so
+a program would inherit it ignored. An interactive shell, `$`'s, sets the signal
+for its own jobs, so `stty tostop` works there either way. It matters to a
+program that starts background process groups and leaves the signal as it found
+it, as bash does in a `set -m` script: `stty tostop` wouldn't stop them, and
+they could change the terminal's modes under the program in front. A jarred
+program gets its default from its jar (`jar-program-ttou-default`), which has no
+part in a foreground child's start: the child's step before `exec` is the one
+place for it. Guarded by
+`a_foreground_command_from_a_spyc_ignoring_sigttou_has_it_at_default`.
+A child that can't take the terminal, since spyc's standard input isn't one
+(`spyc < /dev/null`), keeps `SIGTTOU` as spyc has it: at its default the signal
+would stop a program that sets the terminal's modes by `/dev/tty`, and spyc
+would wait on it for good
+(`a_command_sets_the_terminals_modes_though_spycs_input_is_no_terminal`). Any
+other signal spyc inherited ignored and sets no handler for (`SIGTSTP`, say)
+still reaches a foreground child ignored; `SIGHUP` under `nohup` doesn't, since
+spyc handles it.
+
+<!-- SPYC-TRAP: foreground-child-fds -->
+**On macOS a foreground child is handed its standard input, output and error
+alone.** macOS has no `pipe2` and no `accept4`: std marks a new pipe or socket
+close-on-exec a moment after making it, and a process another thread forks in
+that moment keeps it. The editor, or a job left running from `$`, can live for
+hours. Holding the pipe on which std waits for the `exec` of a tab without a
+jar, it would keep that tab from starting for as long; holding a connection,
+it would keep the other side from seeing it close. So the child marks every descriptor above 2
+close-on-exec before its program runs (`src/pane/pty_host/own_fds.rs`). It marks
+and doesn't close them, since one is the pipe on which std reports a program
+that isn't there. It lists the ones it has (`proc_pidinfo`): going through
+every number took 20 ms with a limit of 92,160 open files, and that limit can
+be a million. A jar and a program on a PTY of spyc's were safe already: a jar
+starts with `POSIX_SPAWN_CLOEXEC_DEFAULT` (`jar-program-fds`), and the other
+marks everything above 2 the same way. A clipboard command that stays running is not: it
+keeps what it was forked with (`src/clipboard.rs`). `pbcopy` ends once it has
+the text, so this takes a command of the user's own (`SPYC_CLIPBOARD`). A lock around every start would hold each
+one up behind the slowest (macOS checks a new program for seconds before its
+first run) and wouldn't cover a connection being accepted. The tests do take
+one (`src/fork_lock.rs`), since they start jars with std's `Command`.
 
 <!-- SPYC-TRAP: foreground-child-stop-continued -->
 **A foreground child stopped from its terminal is continued at once.** spyc
@@ -276,11 +319,13 @@ stops on `SIGTSTP` (`^Z`, or vim's own `^Z`, which signals its group),
 `SIGCONT`, as a shell's `fg` does. A plain `wait` never returns for a
 stopped child: the child holds the terminal, spyc waits, and nothing on the
 screen answers until something outside continues or kills it (#2146). A
-`SIGSTOP` is someone's deliberate stop and is left alone. spyc hears only of
-its own child's stops: a member of the child's group that stops itself after
-the `SIGCONT` (GNU `less` behind `git` or a pipeline tidies its screen first)
-stays stopped, and an editor that stops itself with `SIGSTOP` (helix) is left
-alone like any other (#2173, #2174). A pane's `^z` is
+`SIGSTOP` is continued too while the child's group holds the terminal: helix
+sends its group one on `^Z` (#2174), and a deliberate one from outside would
+leave spyc waiting all the same. The kernel tells spyc only of its own child's
+stops, and a member of the child's group may stop itself after the `SIGCONT`
+(GNU `less` behind `git` or a pipeline puts its screen away first, #2173). So
+once the child has stopped, and never before, spyc also looks at the group: every
+50 ms for 5 s, then every 5 s, until the child ends. A pane's `^z` is
 different: there the stopped program keeps its tab (💤) and `^z` continues
 it, and `$`'s subshell puts its own jobs aside itself.
 
@@ -315,10 +360,14 @@ write: ratatui's `Terminal` drop prints "Failed to show the cursor", and
 `finish` printed its own lines, so spyc panicked after the loop, and the
 panic hook's crash report printed too, a panic inside the hook, which aborts
 (134 and a core on Linux). So once the loop ends on `TerminalLost`,
-`stderr_capture::without_terminal` points fd 1 at `/dev/null` and fd 2 at
-the run's log (`/dev/null` with none) before anything else prints, and
-`crash_report::report` drops its writes' errors. A print added to that end
-before the redirect brings the abort back.
+`terminal::restore_screen` puts the screen back with fd 2 still at the run's
+log, since another thread may print meanwhile (#2268), then
+`stderr_capture::without_terminal` points fd 1 at `/dev/null`, and fd 2 there
+too with no log, before anything else prints, and `crash_report::report` drops
+its writes' errors. A print added to that end before the redirect brings the
+abort back. A terminal can close just after a quit or a `^d` has restored it
+too: what those say goes through `stderr_capture::say`, which drops the error
+(#2529).
 
 ## spyc's stderr follows the screen
 

@@ -327,3 +327,49 @@ fn the_menu_deletes_the_entry_it_shows_when_a_second_spyc_reordered_the_list() {
         assert_eq!(held(&first, Side::Left), ["two", "three"]);
     });
 }
+
+/// `=h` and `:limit h` list what a second spyc saved, with no other harpoon
+/// key first.
+#[test]
+fn a_harpoon_limit_shows_what_a_second_spyc_saved() {
+    with_worktrees(|wt, _| {
+        let (mut first, mut typed) = (spyc_at(wt), spyc_at(wt));
+        let mut command = spyc_at(wt);
+        press_on(&mut first, &wt.join("one"), "Ha");
+        press(&mut typed, "=h");
+        typed
+            .handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
+            .unwrap();
+        command.dispatch_command("limit harpoon");
+        for (how, app) in [("=h", &typed), (":limit harpoon", &command)] {
+            let rows = &app.state.cur().rows;
+            let rows: Vec<_> = rows.iter().map(|r| r.path.clone()).collect();
+            assert_eq!(rows, [wt.join("one")], "{how}: {:?}", app.flash_text());
+        }
+    });
+}
+
+/// A change whose save failed is still there in a column opened later on that
+/// worktree, and in the list the next save writes.
+#[test]
+fn a_column_opened_after_a_failed_save_keeps_the_unsaved_entry() {
+    with_worktrees(|wt, _| {
+        let mut app = spyc_at(wt);
+        press_on(&mut app, &wt.join("one"), "Ha");
+        // A directory where the saved list goes, so the save fails.
+        let file = Harpoon::disk_path(wt).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        press_on(&mut app, &wt.join("two"), "Ha");
+        let flash = app.flash_text().unwrap_or_default().to_owned();
+        assert!(flash.contains("harpoon save failed"), "premise: {flash}");
+        std::fs::remove_dir(&file).unwrap();
+
+        ctrl(&mut app, 's');
+        press(&mut app, "n");
+        assert_eq!(app.focused_side(), Side::Right, "premise: b opened");
+        assert_eq!(held(&app, Side::Right), ["one", "two"], "b's list");
+        press_on(&mut app, &wt.join("three"), "Ha");
+        assert_one_list(&app, wt, &["one", "two", "three"]);
+    });
+}

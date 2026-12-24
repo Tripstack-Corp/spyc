@@ -14,11 +14,13 @@ mod label;
 mod program_status;
 mod report;
 mod resume;
+mod running;
 pub use given::AsGiven;
 pub use label::TabLabel;
 pub use program_status::ProgramRecords;
 pub use report::{Away, ReportedStatus, RetiredReason};
 pub use resume::{PendingResumeSend, resume_still_unsubmitted};
+pub use running::RunningAgent;
 
 /// Activity state of a tab's process, shown as a coloured dot per **agent** tab
 /// in the divider (`App::settle_agent_activity`).
@@ -81,21 +83,6 @@ impl AgentActivity {
         .into_iter()
         .find(|state| state.name() == name)
     }
-}
-
-/// An agent a shell tab is running, as `shell_agents` detected it in the
-/// pty's foreground process group.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RunningAgent {
-    pub kind: crate::state::sessions::AgentKind,
-    pub pid: u32,
-    pub started_epoch_secs: u64,
-    /// Out of the foreground without exiting: stopped with `^Z`, or sent to
-    /// the background. The tab reads as its shell until the agent is back.
-    pub backgrounded: bool,
-    /// A codex started without `--no-daemon`, so it may run on codex's shared
-    /// daemon, whose hooks can't name this tab: its dot follows output.
-    pub on_shared_daemon: bool,
 }
 
 /// The environment a tab's program starts with beside spyc's own (#1848).
@@ -311,6 +298,8 @@ pub struct TabInfo {
     pub fg_check_due: Option<std::time::Instant>,
     /// When it last looked, which spaces checks out while output streams.
     pub fg_checked_at: Option<std::time::Instant>,
+    /// How many looks in a row found a program whose argv read empty.
+    pub fg_unread: u8,
     /// Whether that look found a job in front of the shell, or a program
     /// report landed with one in front: once the shell is back, what the job
     /// reported has ended, as at a new prompt.
@@ -485,6 +474,7 @@ impl TabInfo {
             agent_hint: None,
             fg_check_due: None,
             fg_checked_at: None,
+            fg_unread: 0,
             fg_job: false,
             when_started: Vec::new(),
         }
@@ -578,7 +568,7 @@ pub fn shown_label(label: &str) -> String {
 /// load.
 pub fn strip_exit_suffix(label: &str) -> String {
     // mark_exited writes ` [exited N]`, where N is a decimal code,
-    // `signal` and its number, or `?` (`exit_suffix`). The
+    // `signal` and its number, a signal's name, or `?` (`exit_suffix`). The
     // marker substring " [exited " is reserved (any user-set label
     // containing it is recovering display behaviour they likely
     // didn't intend anyway), and the suffix is always at the *end*
@@ -607,8 +597,9 @@ pub(super) fn signal_number(text: &str) -> Option<i32> {
         .ok()
 }
 
-/// What a closed tab's label adds: `exited N`, `exited signal N` for a
-/// program a signal ended when its number is known, or for a jarred program
+/// What a closed tab's label adds: `exited N`; for a program a signal ended,
+/// `exited signal N`, or its name where the number isn't known, `exited
+/// Killed`; or for a jarred program
 /// whose jar went or ended its lease, or couldn't learn how it ended, why
 /// there's no exit to show.
 fn exit_suffix(status: Option<&portable_pty::ExitStatus>) -> String {
@@ -621,10 +612,11 @@ fn exit_suffix(status: Option<&portable_pty::ExitStatus>) -> String {
         (None, _) if signal == Some(super::jar::EXIT_UNKNOWN) => {
             super::jar::EXIT_UNKNOWN.to_string()
         }
-        (None, Some(s)) => s.signal().and_then(signal_number).map_or_else(
-            || format!("exited {}", s.exit_code()),
-            |n| format!("exited signal {n}"),
-        ),
+        (None, Some(s)) => match (signal, signal.and_then(signal_number)) {
+            (_, Some(n)) => format!("exited signal {n}"),
+            (Some(name), None) => format!("exited {name}"),
+            (None, None) => format!("exited {}", s.exit_code()),
+        },
         (None, None) => "exited ?".to_string(),
     }
 }
@@ -1175,14 +1167,15 @@ mod tests {
     }
 
     /// #1792: a jarless tab's signal reads as a jarred one's when its text
-    /// has the number, as macOS's `strsignal` gives it, and keeps the code
-    /// when it hasn't, as Linux's doesn't.
+    /// has the number, as macOS's `strsignal` gives it. #2026: Linux's is its
+    /// name alone, which the label shows; never `exited 1`, a code.
     #[test]
     fn a_jarless_tab_ended_by_a_signal_names_it_as_a_jarred_one_does() {
         let label =
             |text: &str| super::exit_suffix(Some(&portable_pty::ExitStatus::with_signal(text)));
         assert_eq!(label("Terminated: 15"), "exited signal 15");
-        assert_eq!(label("Terminated"), "exited 1");
+        assert_eq!(label("Killed"), "exited Killed");
+        assert_eq!(strip_exit_suffix("sh [exited Killed]"), "sh");
     }
 
     #[test]

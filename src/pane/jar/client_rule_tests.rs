@@ -815,7 +815,7 @@ fn a_start_whose_last_jar_sends_an_unknown_critical_kind_stops_naming_it() {
     let (tx, rx) = std::sync::mpsc::channel();
     let at = socket;
     let start = std::thread::spawn(move || {
-        let cleared = super::ending::clear_for_start(&place, &at, None);
+        let cleared = super::ending::clear_for_start(&place, &at, None, || Ok(()));
         let _ = tx.send(cleared.map_err(|e| format!("{e:#}")));
     });
     // Decided by what happens: the start's answer, or a third lookup.

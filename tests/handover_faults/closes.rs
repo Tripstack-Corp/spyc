@@ -86,15 +86,7 @@ fn a_quit_right_after_a_close_ends_a_program_that_let_go_of_its_terminal() {
 /// A plain spyc whose two tabs answer pokes and ignore the ask to end, run
 /// from `exe`: it, and its tabs' jars in their order.
 fn two_deaf_tabs(world: &World, exe: &Path) -> (Spyc, Before, Vec<PathBuf>) {
-    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
-    let pokes = world.root.join("pokes");
-    std::fs::create_dir(&pokes).unwrap();
-    let answers = test_programs::answers_pokes_at(&pokes, &world.starts_file());
-    let tab = answers.replacen("sh -c '", "sh -c 'trap \"\" TERM HUP; ", 1);
-    assert_ne!(tab, answers, "premise: the program is a `sh -c`");
-    let home = world.home("ha", 0);
-    let config = format!("[pane]\njars = true\ntabs = {:?}\n", vec![tab; TABS]);
-    std::fs::write(home.join(".spycrc.toml"), config).unwrap();
+    let home = deaf_home(world, TABS);
     // macOS scans a new executable on its first run: not inside the waits.
     let _ = std::process::Command::new(exe)
         .arg("--version")
@@ -107,6 +99,20 @@ fn two_deaf_tabs(world: &World, exe: &Path) -> (Spyc, Before, Vec<PathBuf>) {
         .expect("the session saved")
         .tabs;
     (a, before, tabs)
+}
+
+/// A home whose `count` tabs answer pokes and ignore the ask to end.
+pub fn deaf_home(world: &World, count: usize) -> PathBuf {
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let pokes = world.root.join("pokes");
+    std::fs::create_dir(&pokes).unwrap();
+    let answers = test_programs::answers_pokes_at(&pokes, &world.starts_file());
+    let tab = answers.replacen("sh -c '", "sh -c 'trap \"\" TERM HUP; ", 1);
+    assert_ne!(tab, answers, "premise: the program is a `sh -c`");
+    let home = world.home("ha", 0);
+    let config = format!("[pane]\njars = true\ntabs = {:?}\n", vec![tab; count]);
+    std::fs::write(home.join(".spycrc.toml"), config).unwrap();
+    home
 }
 
 /// The `n`th tab brought forward and its close asked about, by `type_keys`.

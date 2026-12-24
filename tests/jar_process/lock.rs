@@ -12,6 +12,7 @@ use std::time::Duration;
 use rustix::fs::FlockOperation;
 use spyc_jar::proto::{Msg, Role};
 
+use super::remote::{EndByPid, detached_start};
 use super::timers::{counting, on_call};
 use super::upgrade::{assert_program_survives, jar_script, upgrade_answer};
 use super::*;
@@ -176,4 +177,32 @@ fn a_lock_file_made_again_is_never_seen_unlocked() {
         Lock::Held,
         "the jar, after making its lock again",
     );
+}
+
+/// #2140: a jar whose lock path is a link refuses to start, and says why: it
+/// takes no lock through the link, makes nothing where it leads, and leaves
+/// no socket behind.
+#[test]
+fn a_jar_refuses_to_start_over_a_link_at_its_lock_path() {
+    let dir = socket_dir();
+    let socket = dir.path().join("j.sock");
+    let elsewhere = dir.path().join("elsewhere.sock");
+    std::os::unix::fs::symlink(lock_path(&elsewhere), lock_path(&socket)).expect("the link");
+    let (started, said, errors) = detached_start(&socket, &["/bin/cat"]);
+    // A jar that did start holds the lock its link leads to.
+    let _end = match spyc_jar::lock::holder(&elsewhere) {
+        spyc_jar::lock::Holder::Held(pid) => EndByPid(vec![pid]),
+        _ => EndByPid(Vec::new()),
+    };
+    assert!(!started, "the jar started: {said:?} {errors:?}");
+    assert!(
+        said.contains(&lock_path(&socket).display().to_string()),
+        "the refusal names no lock file: {said:?} {errors:?}"
+    );
+    assert_eq!(
+        lock_of(&elsewhere),
+        Lock::Missing,
+        "a lock file was made where the link leads"
+    );
+    assert!(!socket.exists(), "a socket was left behind");
 }

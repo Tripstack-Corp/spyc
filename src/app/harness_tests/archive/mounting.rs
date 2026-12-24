@@ -444,6 +444,7 @@ fn eviction_hands_back_the_staging_tree_to_clean() {
                     last_used: 0,
                     depth: 0,
                     editing: Vec::new(),
+                    given: crate::archive::mount::GivenOut::new(),
                 },
                 &[],
             ));

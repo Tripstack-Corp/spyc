@@ -223,6 +223,8 @@ impl App {
                     continue;
                 }
             };
+            let said = |wait: &MovedWait| wait.name == name && wait.said;
+            self.runtime.handover_state.spent_ctrl_d |= self.runtime.moved_waits.iter().any(said);
             self.runtime.moved_waits.retain(|wait| wait.name != name);
             // Before the let-go, whose save of this session it would hold.
             self.runtime.handover_state.moving = false;
@@ -247,9 +249,12 @@ impl App {
                 Moving::Project(_) | Moving::Tab { .. } => {}
             }
             self.let_go_handover();
-            self.state.flash_info(format!(
-                "{shown} runs on as session {name}: `spyc attach {name}` reaches it"
-            ));
+            let told =
+                format!("{shown} runs on as session {name}: `spyc attach {name}` reaches it");
+            match self.say_unsaved() {
+                None => self.state.flash_info(told),
+                Some(why) => self.state.flash_error(format!("{told}; {why}")),
+            }
         }
         drawn
     }
@@ -328,5 +333,159 @@ impl App {
             stopped.join(", ")
         ));
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    /// #2100: a project whose session's jar runs is let go, and this session
+    /// saved without it. When that save fails, this session's file still
+    /// names the project's jars, so the detach says so, with the cause, and
+    /// the loop saves again once it can.
+    #[test]
+    fn a_detach_whose_own_session_cant_be_saved_says_so_and_saves_it_later() {
+        let tmp = tempfile::tempdir().unwrap();
+        let homes = ["xproj", "yproj"].map(|d| tmp.path().join(d));
+        for home in &homes {
+            std::fs::create_dir(home).unwrap();
+        }
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let mut app = App::test_app(homes[0].clone());
+            app.state.session_id = Some(77);
+            let x = app.state.active;
+            app.ready_test_project(x, &homes[0]);
+            app.add_test_project(&homes[1]);
+            app.make_active(x);
+            app.autosave_now();
+            // Its clock starts before any time spyc reads below.
+            let mut ctx = crate::app::RunCtx::for_test();
+            let file = crate::state::sessions::sessions_dir()
+                .unwrap()
+                .join("77.json");
+            std::fs::remove_file(&file).expect("premise: the session is saved");
+            std::fs::create_dir(&file).unwrap();
+            app.runtime.moved_starts.land(Progress::Done(MovedStart {
+                shown: "xproj".into(),
+                name: "MOVED_NAME".into(),
+                moving: Moving::Project(x),
+                panes: Vec::new(),
+                id: 78,
+                started: Ok(()),
+            }));
+            app.apply_moved_starts();
+            assert!(!app.state.has_project(x), "premise: the project went");
+            let flash = app.flash_text().unwrap_or_default().to_string();
+            assert!(
+                flash.contains("spyc attach MOVED_NAME")
+                    && flash.contains("Is a directory")
+                    && flash.contains("tries again"),
+                "the unsaved session isn't said: {flash:?}"
+            );
+            std::fs::remove_dir(&file).unwrap();
+            app.settle_autosave(ctx.last_refresh, &mut ctx);
+            let at = ctx.scheduler.next().expect("nothing wakes the loop again");
+            app.settle_autosave(at, &mut ctx);
+            app.finish_autosave();
+            let saved = crate::state::sessions::load_manifests();
+            assert_eq!(saved.len(), 1, "{saved:?}");
+            assert_eq!(saved[0].projects.len(), 1, "the project that went is saved");
+        });
+    }
+
+    /// Land a `:detach` whose jar's start was stopped, its wait `said` on the
+    /// status line to be slow or not.
+    fn landed_after(said: bool) -> App {
+        let mut app = App::test_app(std::env::temp_dir());
+        app.runtime.moved_waits.push(MovedWait {
+            name: "MOVED".into(),
+            stop: Arc::default(),
+            slow: Arc::new(AtomicBool::new(said)),
+            said,
+        });
+        app.runtime.handover_state.moving = true;
+        app.runtime.moved_starts.land(Progress::Done(MovedStart {
+            shown: "a tab".into(),
+            name: "MOVED".into(),
+            moving: Moving::Tab {
+                project: app.state.active,
+                pane_id: "MOVED_PANE".into(),
+                owner: String::new(),
+            },
+            panes: Vec::new(),
+            id: 0,
+            started: Err("stopped waiting for MOVED's jar".into()),
+        }));
+        app.apply_moved_starts();
+        app
+    }
+
+    fn ctrl_d() -> KeyEvent {
+        KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)
+    }
+
+    /// #2176: the `^d` after a slow `:detach` has landed, a second press of
+    /// the one that stopped it or one that came just too late, detaches
+    /// nothing; the one after it does.
+    #[test]
+    fn a_ctrl_d_after_a_slow_detach_landed_detaches_nothing_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = landed_after(true);
+            assert!(
+                app.input_held_for_handover(Some(&ctrl_d())),
+                "a ^d pressed for the slow :detach detaches the whole spyc"
+            );
+            let shown = app.flash_text().unwrap_or_default().to_string();
+            assert!(shown.contains("^d again detaches spyc"), "{shown:?}");
+            assert!(!app.input_held_for_handover(Some(&ctrl_d())));
+        });
+    }
+
+    /// Any other key says the user has moved on: the next `^d` is spyc's. So is
+    /// one after a `:detach` that was never said to be slow, whose status line
+    /// asked for none.
+    #[test]
+    fn a_ctrl_d_after_another_key_or_a_quick_detach_is_spycs() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = landed_after(true);
+            let j = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE);
+            assert!(!app.input_held_for_handover(Some(&j)), "a j was dropped");
+            assert!(!app.input_held_for_handover(Some(&ctrl_d())));
+            let mut app = landed_after(false);
+            assert!(!app.input_held_for_handover(Some(&ctrl_d())));
+        });
+    }
+
+    /// So does a click or a paste, which come here as no key: a `^d` after a
+    /// click into the pane is its program's.
+    #[test]
+    fn a_ctrl_d_after_a_click_or_a_paste_is_no_longer_for_the_detach() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = landed_after(true);
+            assert!(!app.input_held_for_handover(None), "a click was dropped");
+            assert!(
+                !app.input_held_for_handover(Some(&ctrl_d())),
+                "a ^d pressed after a click is dropped"
+            );
+        });
+    }
+
+    /// The release of the `^d` that stopped the wait is nothing new: the next
+    /// `^d` is still for the detach.
+    #[test]
+    fn a_ctrl_d_after_a_keys_release_is_still_for_the_detach() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = landed_after(true);
+            let mut release = ctrl_d();
+            release.kind = crossterm::event::KeyEventKind::Release;
+            assert!(!app.input_held_for_handover(Some(&release)));
+            assert!(app.input_held_for_handover(Some(&ctrl_d())));
+        });
     }
 }

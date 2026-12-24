@@ -41,6 +41,8 @@ pub use crate::running::{Signalable, runs as alive};
 pub use exact::{Exact, same as exact_same};
 #[cfg(test)]
 pub mod exact_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod unseen_tests;
 #[cfg(test)]
 pub mod zombie_tests;
 
@@ -68,17 +70,18 @@ pub fn members(pgid: u32) -> Vec<Member> {
         true,
         ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always),
     );
+    let unread = argv_reads_empty();
     pids.iter()
         .filter_map(|pid| {
             let process = sys.process(*pid)?;
             Some(Member {
                 pid: pid.as_u32(),
                 comm: process.name().to_string_lossy().into_owned(),
-                argv: process
-                    .cmd()
-                    .iter()
-                    .map(|arg| arg.to_string_lossy().into_owned())
-                    .collect(),
+                argv: if unread {
+                    Vec::new()
+                } else {
+                    read_argv(process)
+                },
                 // Unreadable sorts as the oldest; a member's start orders and
                 // ages, and never tells one process from another.
                 started_epoch_secs: started_epoch_secs(pid.as_u32()).unwrap_or(0),
@@ -87,35 +90,97 @@ pub fn members(pgid: u32) -> Vec<Member> {
         .collect()
 }
 
-/// What each of `pids` runs, as its argv joined by spaces (its name when
-/// its argv can't be read), in `pids`' order; `None` for one gone since.
+/// Whether a process in group `pgid` is stopped by a signal.
+pub fn any_stopped(pgid: u32) -> bool {
+    group_pids(pgid).into_iter().any(stopped)
+}
+
+/// `T` in `/proc/<pid>/stat`: stopped by a signal. A debugger's stop is `t`.
+#[cfg(target_os = "linux")]
+fn stopped(pid: u32) -> bool {
+    read_stat(pid).is_ok_and(|stat| {
+        stat.rfind(')')
+            .is_some_and(|end| stat[end + 1..].trim_start().starts_with('T'))
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn stopped(pid: u32) -> bool {
+    /// `SSTOP` in `sys/proc.h`.
+    const SSTOP: u32 = 4;
+    i32::try_from(pid).is_ok_and(|pid| {
+        libproc::proc_pid::pidinfo::<libproc::bsd_info::BSDInfo>(pid, 0)
+            .is_ok_and(|info| info.pbi_status == SSTOP)
+    })
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+const fn stopped(_pid: u32) -> bool {
+    false
+}
+
+/// The argv `process` was last read with.
+fn read_argv(process: &sysinfo_crate::Process) -> Vec<String> {
+    process
+        .cmd()
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// Whether a test has this read of argvs come back empty ([`ARGV_UNREAD`]).
+#[cfg(test)]
+fn argv_reads_empty() -> bool {
+    let left = ARGV_UNREAD.get();
+    ARGV_UNREAD.set(left.saturating_sub(1));
+    left > 0
+}
+
+#[cfg(not(test))]
+const fn argv_reads_empty() -> bool {
+    false
+}
+
+/// How many times [`commands`] reads an argv that reads empty.
+const ARGV_READS: u32 = 3;
+
+/// What each of `pids` runs, as its argv joined by spaces, in `pids`' order;
+/// `None` for one gone since. An empty argv may be that of a process
+/// mid-`exec`, so it is read again, [`ARGV_READS`] times in all with no wait
+/// between; one empty each time is the process's name, said to be unread.
 pub fn commands(pids: &[u32]) -> Vec<(u32, Option<String>)> {
     use sysinfo_crate::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
-    let wanted: Vec<Pid> = pids.iter().copied().map(Pid::from_u32).collect();
     let mut sys = System::new();
-    sys.refresh_processes_specifics(
-        ProcessesToUpdate::Some(&wanted),
-        true,
-        ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always),
-    );
-    wanted
-        .iter()
-        .map(|pid| {
-            let command = sys.process(*pid).map(|process| {
-                let argv: Vec<String> = process
-                    .cmd()
-                    .iter()
-                    .map(|arg| arg.to_string_lossy().into_owned())
-                    .collect();
-                if argv.is_empty() {
-                    process.name().to_string_lossy().into_owned()
-                } else {
-                    argv.join(" ")
-                }
+    let mut found: Vec<(u32, Option<String>)> = pids.iter().map(|pid| (*pid, None)).collect();
+    let mut unread: Vec<usize> = (0..found.len()).collect();
+    for _ in 0..ARGV_READS {
+        let wanted: Vec<Pid> = unread.iter().map(|i| Pid::from_u32(found[*i].0)).collect();
+        sys.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&wanted),
+            true,
+            ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always),
+        );
+        let reads_empty = argv_reads_empty();
+        unread.retain(|i| {
+            let (pid, command) = &mut found[*i];
+            let Some(process) = sys.process(Pid::from_u32(*pid)) else {
+                *command = None;
+                return false;
+            };
+            let argv = read_argv(process);
+            let empty = reads_empty || argv.is_empty();
+            *command = Some(if empty {
+                format!("{} (arguments unread)", process.name().to_string_lossy())
+            } else {
+                argv.join(" ")
             });
-            (pid.as_u32(), command)
-        })
-        .collect()
+            empty
+        });
+        if unread.is_empty() {
+            break;
+        }
+    }
+    found
 }
 
 /// Whether `pid` or any process above it matches `matches`, given each one's
@@ -159,12 +224,7 @@ fn read_process(sys: &mut sysinfo_crate::System, pid: u32) -> Option<(Vec<String
             ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always),
         );
         if let Some(process) = sys.process(target) {
-            let argv = process
-                .cmd()
-                .iter()
-                .map(|arg| arg.to_string_lossy().into_owned())
-                .collect();
-            return Some((argv, process.parent().map(Pid::as_u32)));
+            return Some((read_argv(process), process.parent().map(Pid::as_u32)));
         }
         if !alive(pid) {
             return None;
@@ -301,10 +361,15 @@ fn errno_in(why: &str) -> i32 {
 fn read_start(pid: u32) -> Result<Raw, i32> {
     let srch = rustix::io::Errno::SRCH.raw_os_error();
     let stat = read_stat(pid).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
+        // `/proc` may not show a process that runs: not mounted, or hiding
+        // what spyc may not look at (`hidepid`). One a signal finds hasn't
+        // gone (#2533).
+        if e.kind() != std::io::ErrorKind::NotFound {
+            e.raw_os_error().unwrap_or(0)
+        } else if signalable(pid) == Signalable::NoSuchProcess {
             srch
         } else {
-            e.raw_os_error().unwrap_or(0)
+            0
         }
     })?;
     // `comm` is parenthesized and may hold anything: count from the last `)`.
@@ -336,6 +401,14 @@ fn read_start(pid: u32) -> Result<Raw, i32> {
 /// `/proc/<pid>/stat`'s text.
 #[cfg(target_os = "linux")]
 fn read_stat(pid: u32) -> std::io::Result<String> {
+    #[cfg(test)]
+    if PROC_HIDDEN.get() {
+        return Err(std::io::ErrorKind::NotFound.into());
+    }
+    #[cfg(test)]
+    if let Some(shown) = SHOWN_ONCE.take() {
+        return Ok(shown);
+    }
     #[cfg(test)]
     if let Some(shown) = SHOWN_STAT.with_borrow(|s| shown_to(s.as_ref(), pid)) {
         return Ok(shown);
@@ -404,6 +477,9 @@ const fn read_start(_pid: u32) -> Result<Raw, i32> {
 
 #[cfg(test)]
 thread_local! {
+    /// How many of the next reads of argvs on this thread come back empty, as
+    /// Linux's do of a process mid-`exec` (#1733).
+    pub static ARGV_UNREAD: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// A test's failure of every start read on this thread, as the `errno`
     /// it fails with: a live process misread, as load made one (#1602).
     pub static READ_FAILS: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
@@ -416,6 +492,15 @@ thread_local! {
     /// kernel is reaping, a moment no test can hold.
     #[cfg(target_os = "linux")]
     pub static SHOWN_STAT: std::cell::RefCell<Option<(u32, String)>> =
+        const { std::cell::RefCell::new(None) };
+    /// Whether `/proc` shows this thread no process, as where it isn't
+    /// mounted, or hides those spyc may not look at (`hidepid`, #2533).
+    #[cfg(target_os = "linux")]
+    pub static PROC_HIDDEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// What the next read on this thread finds in a `/proc/<pid>/stat`: a
+    /// program's that ends right after that read (#2533).
+    #[cfg(target_os = "linux")]
+    pub static SHOWN_ONCE: std::cell::RefCell<Option<String>> =
         const { std::cell::RefCell::new(None) };
     /// A test's failure to keep the boot's start, on this thread (#1697).
     pub static KEEP_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -694,8 +779,11 @@ pub fn left_of_exactly(pid: u32, started: u64, exact: Exact) -> Left {
     if exact::other_boot(exact, read.exact) == Some(true) {
         return Left::default();
     }
-    let gone = matches!(read.start, Start::Gone);
-    let judged = (!gone).then(|| saved_exactly(pid, started, exact));
+    // One read, and a look after it: a program that ends between them has
+    // gone, and what it left is looked for (#2533).
+    let runs = signalable(pid);
+    let gone = matches!(read.start, Start::Gone) || runs == Signalable::NoSuchProcess;
+    let judged = (!gone).then(|| judge_exactly(runs, read, started, exact));
     if judged.is_some_and(|j| !matches!(j, Saved::Ours | Saved::Unconfirmed)) {
         return Left::default();
     }
@@ -1269,6 +1357,30 @@ mod tests {
             )],
             "the boot time read outside `read_boot_time`: on Linux a clock step moves it"
         );
+    }
+
+    /// An argv that reads empty is read again: the process may be mid-`exec`,
+    /// its argv there a moment later (#1733).
+    #[test]
+    fn an_argv_read_empty_once_is_read_again() {
+        let me = std::process::id();
+        let read = super::commands(&[me]);
+        let argv: Vec<String> = std::env::args().collect();
+        assert_eq!(read, [(me, Some(argv.join(" ")))], "premise");
+        super::ARGV_UNREAD.set(1);
+        assert_eq!(super::commands(&[me]), read);
+    }
+
+    /// A process whose argv never reads is named with that said, and the
+    /// reads are counted, never waited on (#1733).
+    #[test]
+    fn an_argv_that_never_reads_is_said_to_be_unread() {
+        let me = std::process::id();
+        super::ARGV_UNREAD.set(u32::MAX);
+        let read = super::commands(&[me]);
+        super::ARGV_UNREAD.set(0);
+        let said = read[0].1.as_deref().expect("this process, named");
+        assert!(said.ends_with(" (arguments unread)"), "{said}");
     }
 
     /// A process started in a group of its own is that group's member, named

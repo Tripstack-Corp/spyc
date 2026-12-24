@@ -299,7 +299,7 @@ fn unmount_on_the_menu_of_a_changed_mount_asks_to_write_first() {
                 &fx.app.state.mode,
                 Mode::Prompting(p) if matches!(
                     &p.kind,
-                    PromptKind::ArchiveWriteConfirm { archive } if *archive == fx.archive
+                    PromptKind::ArchiveWriteConfirm { archive, .. } if *archive == fx.archive
                 )
             ),
             "the write prompt is up: {:?}",

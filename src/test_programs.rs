@@ -201,6 +201,16 @@ pub fn says_ready_and_lines_then_copies_to(n: u32, out: &Path) -> String {
     ))
 }
 
+/// Prints `READY`, reads nothing until `go` exists, prints `n` bytes of lines
+/// of `a`, and copies what it reads to `out`, the terminal raw and silent.
+pub fn waits_then_prints_and_copies_to(go: &Path, n: u64, out: &Path) -> String {
+    capped(&format!(
+        "stty raw -echo; echo READY || exit 1; {}; yes aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | head -c {n}; exec cat > '{}'",
+        held_until(go),
+        out.display()
+    ))
+}
+
 /// Names the terminals it inherited (each descriptor from 3 to 255 that
 /// `test -t` finds one) on a `held` line, then ends: #1844's stray, its
 /// standard streams no terminal.
@@ -392,6 +402,20 @@ pub fn leaves_a_job_on_its_terminal() -> String {
     format!(
         "set -m; sh -c 'n=0; while [ $n -lt {looks} ] && [ -t 0 ]; do n=$((n+1)); sleep 1; done' & echo \"bg=$!\" || exit 1; exit 3",
         looks = looks(1)
+    )
+}
+
+/// Starts a job in its own process group and ends with 0 once `dir/go`
+/// exists, the job left running until `dir` goes. The job has no terminal
+/// and notes its pid in `dir/job`; it adds `ready` to `dir/said` once it
+/// listens, then `hup` for each hangup it takes and `usr1` for each
+/// `SIGUSR1`. The program itself ignores the hangup.
+pub fn leaves_a_job_in_its_group(dir: &Path) -> String {
+    let d = dir.display();
+    format!(
+        "(trap 'echo hup >> {d}/said || exit 1' HUP; trap 'echo usr1 >> {d}/said || exit 1' USR1; echo ready >> {d}/said || exit 1; {gone}) </dev/null >/dev/null 2>&1 & echo $! > {d}/job || exit 1; trap '' HUP; {wait}",
+        gone = until_gone(dir),
+        wait = held_until(&dir.join("go")),
     )
 }
 
@@ -674,17 +698,6 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
             calls_itself("\u{202e}kill -9 -1", &file, dir),
             Dir,
         ),
-        p(
-            "leaves_a_job_on_its_terminal",
-            leaves_a_job_on_its_terminal(),
-            Term,
-        ),
-        p(
-            "writes_a_variable_leaving_a_job",
-            writes_a_variable_leaving_a_job("SPYC_CATALOG_SEEN", &file, dir),
-            Dir,
-        ),
-        p("marks_then_waits_for", marks_then_waits_for(&go), Term),
         p("ticks_until_told", ticks_until_told(), Term),
         p("answers_pokes_at", answers_pokes_at(dir, &file), Term),
         // Typed into a shell, its line ends in the `\r` that enters it.
@@ -702,8 +715,10 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         ),
     ];
     all.push(p("held_until", held_until(&go), Dir));
+    all.extend(waiting_for_go(dir));
     all.extend(asked_to_end(dir));
     all.extend(letting_go(dir));
+    all.extend(leaving_a_job(dir));
     all.extend(jars(dir));
     all.push(p(
         "spyc_refusing_all_but_restore",
@@ -711,6 +726,17 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         Term,
     ));
     all
+}
+
+/// The [`catalog`]'s programs that hold off until `go` exists.
+fn waiting_for_go(dir: &Path) -> Vec<Program> {
+    use Ends::WithItsTerminal as Term;
+    let go = dir.join("go");
+    let copies = waits_then_prints_and_copies_to(&go, 1000, &dir.join("file"));
+    vec![
+        p("marks_then_waits_for", marks_then_waits_for(&go), Term),
+        p("waits_then_prints_and_copies_to", copies, Term),
+    ]
 }
 
 /// The [`catalog`]'s programs that a test asks to end.
@@ -740,6 +766,29 @@ fn letting_go(dir: &Path) -> Vec<Program> {
             "drops_a_terminal_that_stays_open",
             open,
             Ends::WithItsDirectory,
+        ),
+    ]
+}
+
+/// The [`catalog`]'s programs that end and leave a job running, their
+/// paths under `dir` as the catalogue's.
+fn leaving_a_job(dir: &Path) -> Vec<Program> {
+    use Ends::{WithItsDirectory as Dir, WithItsTerminal as Term};
+    vec![
+        p(
+            "leaves_a_job_on_its_terminal",
+            leaves_a_job_on_its_terminal(),
+            Term,
+        ),
+        p(
+            "leaves_a_job_in_its_group",
+            leaves_a_job_in_its_group(dir),
+            Dir,
+        ),
+        p(
+            "writes_a_variable_leaving_a_job",
+            writes_a_variable_leaving_a_job("SPYC_CATALOG_SEEN", &dir.join("file"), dir),
+            Dir,
         ),
     ]
 }

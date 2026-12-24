@@ -9,6 +9,8 @@
 //! Same child-module `impl App` pattern: reads App's private state via the
 //! descendant-module rule. These are all `pub`, called from the run
 //! loop / `commands` / `key_dispatch` / `pager_handler` / `actions`.
+//! The debounced autosave is `session/autosave.rs`, its write on a worker
+//! `session/autosave_worker.rs`.
 //! Worktree helpers moved to `git_state.rs` and pane-sizing helpers to
 //! `pane_tabs.rs`.
 
@@ -19,14 +21,13 @@ use crate::state::sessions::{ClosedProject, Manifest, SavedProject, SavedTab, Sa
 use crate::ui::line_edit::LineEditor;
 use crate::ui::pager::{self, PagerView};
 
-use std::time::{Duration, Instant};
-
-use super::runtime::AutosaveDue;
+use super::App;
 use super::state::{AppState, ProjectId, Side, VsplitMode};
-use super::{App, Deadline, RunCtx};
 
+mod autosave;
 mod autosave_worker;
 
+pub(super) use autosave::Autosave;
 pub(super) use autosave_worker::Autosaved;
 
 /// Which history the history editor popup lists, edits and runs from.
@@ -69,44 +70,8 @@ impl EditedHistory {
     }
 }
 
-/// P3-2 debounce window: persist this long after the last session-relevant
-/// change. Bounds SIGKILL data loss to ~this window while coalescing bursts of
-/// navigation / tab churn — short enough to be recovery-sufficient, long enough
-/// not to write on every keystroke.
-const AUTOSAVE_DEBOUNCE: Duration = Duration::from_secs(2);
-
 /// The most of an unopened tab's command `:session` shows, in columns.
 const COMMAND_SHOWN: usize = 200;
-
-/// What `settle_autosave` should do this loop iteration — the pure half of the
-/// debounce, unit-tested below.
-#[derive(Debug, PartialEq, Eq)]
-enum AutosaveAction {
-    /// Nothing to persist (no restorable state, or unchanged since the last
-    /// save): clear any pending save and disarm.
-    Idle,
-    /// A change is pending and no debounce is running yet: arm at this instant.
-    Arm(Instant),
-    /// The debounce window elapsed: persist now.
-    Fire,
-    /// A change is pending but the window hasn't elapsed: keep waiting.
-    Wait,
-}
-
-/// Pure autosave debounce decision. `dirty` = there is restorable state whose
-/// fingerprint differs from the last-saved one; `due` = the armed fire instant
-/// (if any). Kept free of `self` so it's testable in isolation (the
-/// `route.rs` / `focus.rs` pure-decision template).
-fn autosave_action(dirty: bool, due: Option<Instant>, now: Instant) -> AutosaveAction {
-    if !dirty {
-        return AutosaveAction::Idle;
-    }
-    match due {
-        None => AutosaveAction::Arm(now + AUTOSAVE_DEBOUNCE),
-        Some(d) if now >= d => AutosaveAction::Fire,
-        Some(_) => AutosaveAction::Wait,
-    }
-}
 
 /// The conversation a tab is running, and its name, as a save persists it.
 ///
@@ -275,41 +240,12 @@ impl App {
         }
         let manifest = self.build_manifest();
         let save_result = crate::state::sessions::save_session(&manifest);
-        // A successful save resets the autosave baseline so a follow-up
-        // `settle_autosave` doesn't immediately re-write the identical session.
         if save_result.is_ok() {
-            self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
+            self.note_session_saved();
             self.listed_in_a_save(&manifest);
         }
         self.build_exit_summary(&manifest, &save_result);
-        self.runtime.autosave_due.at_quit = save_result.is_ok().then(|| Box::new(manifest));
-    }
-
-    /// Persist the current session silently (no exit summary), before this
-    /// returns: whether the write succeeded. For a step that needs it on disk
-    /// before it goes on; the debounced autosave is `start_autosave`'s.
-    pub(super) fn autosave_session(&mut self) -> bool {
-        if self.session_out_of_hand() {
-            // jar_adopt's autosave-during-^d test waits for this line.
-            crate::spyc_debug!("autosave held: the session is out of this spyc's hands");
-            return false;
-        }
-        let manifest = self.build_manifest();
-        let saved = crate::state::sessions::save_session(&manifest).is_ok();
-        if saved {
-            self.listed_in_a_save(&manifest);
-        }
-        saved
-    }
-
-    /// Save now, on disk before this returns, and count this save as the
-    /// autosave's last. A restore that kept a jar for a
-    /// later restore saves so before it says it did (#2340). Whether it saved.
-    pub(super) fn autosave_now(&mut self) -> bool {
-        let saved = self.autosave_session();
-        self.runtime.autosave_last_saved_fp = Some(self.session_fingerprint());
-        self.runtime.autosave_due = AutosaveDue::default();
-        saved
+        self.runtime.autosave.at_quit = save_result.is_ok().then(|| Box::new(manifest));
     }
 
     /// Whether this spyc's session is no longer its own to save: let go to
@@ -629,49 +565,6 @@ impl App {
             || self.state.active_project().env.has_saved()
     }
 
-    /// P3-2 crash-sufficient autosave (PRE-recv settle). Debounce: on a
-    /// session-relevant change arm `Deadline::Autosave` `AUTOSAVE_DEBOUNCE` out
-    /// (re-armed while changes keep landing); when the quiet window elapses,
-    /// persist, on a worker (`autosave_worker`). A start that landed is saved
-    /// without the wait, once no other is under way (#2539). Only armed while
-    /// dirty ⇒ a clean/idle session wakes nothing (0 dps). Never needs a redraw.
-    pub(crate) fn settle_autosave(&mut self, now: Instant, ctx: &mut RunCtx) {
-        // A bare launch (no tabs, split or scope claims) never writes an empty
-        // session, which would take a picker slot. Once this spyc has saved
-        // its file, every change is saved, as quitting would save it, so the
-        // file never lists tabs or projects closed since.
-        let worth_saving =
-            self.has_restorable_state() || self.runtime.autosave_last_saved_fp.is_some();
-        let dirty =
-            worth_saving && Some(self.session_fingerprint()) != self.runtime.autosave_last_saved_fp;
-        // Once the last start under way has landed, a burst of them is one save.
-        if self.runtime.autosave_due.start_landed && dirty && !self.jar_start_pending() {
-            self.runtime.autosave_due.at = Some(now);
-        }
-        match autosave_action(dirty, self.runtime.autosave_due.at, now) {
-            AutosaveAction::Idle => {
-                self.runtime.autosave_due = AutosaveDue::default();
-                ctx.scheduler.disarm(Deadline::Autosave);
-            }
-            AutosaveAction::Arm(when) => {
-                self.runtime.autosave_due.at = Some(when);
-                ctx.scheduler.arm(Deadline::Autosave, when);
-            }
-            AutosaveAction::Wait => {}
-            // Its landing wakes the loop, which comes back here, still due.
-            AutosaveAction::Fire if self.autosave_in_flight() => {
-                ctx.scheduler.disarm(Deadline::Autosave);
-            }
-            AutosaveAction::Fire => {
-                // A test holds the save here, a jar being taken back not yet
-                // listed (#1793).
-                crate::pause::at("autosave");
-                self.start_autosave();
-                ctx.scheduler.disarm(Deadline::Autosave);
-            }
-        }
-    }
-
     pub fn show_session_picker(&mut self) {
         use crate::state::sessions;
         let manifests = sessions::load_manifests();
@@ -983,8 +876,8 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::{App, AutosaveAction, autosave_action};
-    use std::time::{Duration, Instant};
+    use super::App;
+    use std::time::Duration;
 
     /// A live codex tab must save the rollout uuid spyc pinned to it.
     ///
@@ -2009,41 +1902,6 @@ mod tests {
         assert_eq!(
             crate::app::session_picker::picker_row(0, &one, "", false).len() + 9,
             idle.len()
-        );
-    }
-
-    #[test]
-    fn autosave_idle_when_not_dirty() {
-        let now = Instant::now();
-        // Not dirty ⇒ always Idle, even with a due already armed (a save just
-        // landed / the change was reverted).
-        assert_eq!(autosave_action(false, None, now), AutosaveAction::Idle);
-        assert_eq!(autosave_action(false, Some(now), now), AutosaveAction::Idle);
-    }
-
-    #[test]
-    fn autosave_arms_debounce_on_first_dirty() {
-        let now = Instant::now();
-        match autosave_action(true, None, now) {
-            AutosaveAction::Arm(when) => {
-                assert!(when > now, "arm instant is debounced into the future");
-            }
-            other => panic!("expected Arm, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn autosave_waits_inside_window_then_fires_at_or_after_due() {
-        let now = Instant::now();
-        let due = now + Duration::from_secs(2);
-        // Dirty + armed, window not elapsed ⇒ Wait.
-        assert_eq!(autosave_action(true, Some(due), now), AutosaveAction::Wait);
-        // Exactly at due ⇒ Fire (the predicate is `>=`).
-        assert_eq!(autosave_action(true, Some(due), due), AutosaveAction::Fire);
-        // Past due ⇒ Fire.
-        assert_eq!(
-            autosave_action(true, Some(due), due + Duration::from_millis(1)),
-            AutosaveAction::Fire
         );
     }
 }

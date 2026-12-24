@@ -285,6 +285,19 @@ fn a_listing_read_before_the_trip_never_replaces_the_one_after() {
     });
 }
 
+/// A read the watcher asked for, dropped because the column's rows were
+/// rebuilt while it ran, is asked for again: the file it was for is listed.
+#[test]
+fn a_dropped_listing_read_is_asked_for_again() {
+    with_two(|t| {
+        let app = &mut t.app;
+        std::fs::write(t.x_home.join("fresh.txt"), "x").unwrap();
+        app.spawn_listing_refresh();
+        app.state.rebuild_rows_for(Side::Left);
+        assert!(relisted(app, Side::Left, "fresh.txt"));
+    });
+}
+
 /// The switch's read still lands once the column's rows were rebuilt for
 /// something else, as a git result landing first rebuilds them.
 #[test]

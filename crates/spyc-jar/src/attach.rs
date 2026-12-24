@@ -4,7 +4,8 @@
 //! spyc-jar attach …` would reach spyc's outer jar. It puts the terminal in raw mode, sends what is typed as input, writes
 //! output back, and on detach (`^\` read alone) or the program's exit sends a fixed reset:
 //! a relay that doesn't parse can't know which modes the program turned on.
-//! What was typed before it attached is dropped, as typed blind.
+//! What was typed before it started is dropped, as typed blind; what is typed
+//! as it connects waits in the terminal until it can go.
 //!
 //! Its frames go out through an [`Outbox`](crate::client::Outbox), whose
 //! writer pings the jar whenever it has had nothing to send. A write to a
@@ -38,6 +39,9 @@ use crate::client::{Client, Outbox, Receiver, Refusal, UnknownKind, Unsplit, met
 use crate::proto::{Msg, Role, reason};
 use crate::state::{OWNER_LEFT, OwnerLeft};
 
+mod typed;
+use typed::{EndsWith, Typed};
+
 /// How long `attach` waits to reach its jar.
 const ATTACH_WAIT: Duration = Duration::from_secs(5);
 /// How often an attached client with nothing to send pings its jar.
@@ -46,9 +50,9 @@ const ATTACH_PING: Duration = Duration::from_secs(2);
 /// longest it reads nothing, parked for an upgrade.
 const WRITE_STALL: Duration = Duration::from_secs(20);
 
-/// How long a client the jar dropped asks it what became of it: past the
-/// longest a jar answers nothing, parked for an upgrade (review finding
-/// B11).
+/// When a client the jar dropped, asking it what became of it, says that it
+/// waits: past the longest a jar answers nothing, parked for an upgrade
+/// (review finding B11).
 const DESCRIBE_PATIENCE: Duration = Duration::from_secs(20);
 
 // SPYC-TRAP(jar-outwait): the client is heard from inside the jar's deadline,
@@ -66,17 +70,22 @@ const SIZE_POLL: Duration = Duration::from_millis(250);
 /// still holds its old lease.
 const RECONNECT_RETRY: Duration = Duration::from_millis(50);
 
+/// Why the relay ends when its program does.
+const EXITED: &str = "the program exited";
+
 /// `^\`, as dtach uses.
 const DETACH: u8 = 0x1c;
 
-/// End a synchronized update; pop the one kitty keyboard entry spyc pushes,
+/// End a synchronized update; save the cursor, since leaving the alternate
+/// screen puts back the one saved, and on a screen its program had already left
+/// that is above what the program printed as it ended; pop the one kitty keyboard entry spyc pushes,
 /// on the alternate screen, before leaving it (each screen keeps its own
 /// stack, and a pop after leaving, or more than one, takes the shell's); end
 /// mouse reporting, alternate scroll and bracketed paste; show the mouse pointer;
 /// pop the window title spyc pushed; show the cursor; reset SGR. spyc's own
 /// restore (`terminal_restore_seq`) undoes the same modes, and a test there
 /// compares the two with every mode spyc sets.
-const RESET: &[u8] = b"\x1b[?2026l\x1b[<1u\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1007l\x1b[?2004l\x1b[>0p\x1b[23;0t\x1b[?25h\x1b[0m";
+const RESET: &[u8] = b"\x1b[?2026l\x1b7\x1b[<1u\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1007l\x1b[?2004l\x1b[>0p\x1b[23;0t\x1b[?25h\x1b[0m";
 
 /// Attach this terminal to the jar at `socket` until detach or exit.
 pub fn run(socket: &Path, token: &[u8]) -> anyhow::Result<()> {
@@ -121,8 +130,18 @@ pub const fn terminal_kind(ssh: bool) -> &'static str {
     if ssh { "ssh" } else { "local" }
 }
 
+/// The window's size as the terminal reads: 0 on a side it was never given.
 fn size() -> (u16, u16) {
     termios::tcgetwinsize(std::io::stdout().as_fd()).map_or((24, 80), |w| (w.ws_row, w.ws_col))
+}
+
+/// The size an attach starts with: 24 rows or 80 columns for a side that
+/// reads as 0, as a serial console's does (#1866).
+const fn usable((rows, cols): (u16, u16)) -> (u16, u16) {
+    (
+        if rows == 0 { 24 } else { rows },
+        if cols == 0 { 80 } else { cols },
+    )
 }
 
 const fn resize((rows, cols): (u16, u16)) -> Msg {
@@ -144,9 +163,29 @@ enum Ended {
 }
 
 /// The connection keys and sizes go out on, `None` between connections.
-type Link = Arc<Mutex<Option<Outbox>>>;
+type Link = Arc<Mutex<Option<Connected>>>;
 
-fn lock(link: &Link) -> std::sync::MutexGuard<'_, Option<Outbox>> {
+/// A connection in use, and what the window's size read as when this
+/// connection last sent one: kept with the connection, so a resize the last
+/// one missed is seen as one by the next (#2525).
+struct Connected {
+    tx: Outbox,
+    typed: Arc<Typed>,
+    size: (u16, u16),
+}
+
+impl Connected {
+    /// Send the window's size when it isn't the one last sent. One that can't
+    /// go is left for the next look.
+    fn send_resize(&mut self) {
+        let now = size();
+        if now != self.size && self.tx.send(&resize(now)).is_ok() {
+            self.size = now;
+        }
+    }
+}
+
+fn lock(link: &Link) -> std::sync::MutexGuard<'_, Option<Connected>> {
     link.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -161,13 +200,14 @@ fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<Cow<'static, str>> {
     let written = Arc::new(AtomicU64::new(head));
     let link: Link = Arc::default();
     let (ended_tx, ended) = mpsc::channel();
-    relay_input(&link, ended_tx.clone())?;
     relay_size(&link)?;
     for n in 0.. {
-        let tx = match start(client, n, &written, &ended_tx) {
-            Ok(tx) => tx,
+        let connected = match start(client, n, &written, &ended_tx) {
+            Ok(connected) => connected,
             Err(e) => return met_in(&e).map(|met| met.to_string().into()).ok_or(e),
         };
+        crate::pause::at("attach-linking");
+        let (tx, typed) = (connected.tx.clone(), Arc::clone(&connected.typed));
         {
             let mut current = lock(&link);
             // What waits in the terminal's input was typed while this client
@@ -176,7 +216,12 @@ fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<Cow<'static, str>> {
             if n > 0 {
                 let _ = termios::tcflush(std::io::stdin().as_fd(), termios::QueueSelector::IFlush);
             }
-            *current = Some(tx.clone());
+            *current = Some(connected);
+        }
+        // Not before the first connection is in use: what is typed as the
+        // client attaches would be read and go nowhere.
+        if n == 0 {
+            relay_input(&link, ended_tx.clone())?;
         }
         let end = loop {
             match ended.recv() {
@@ -186,12 +231,16 @@ fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<Cow<'static, str>> {
             }
         };
         lock(&link).take();
+        let left = typed.finish(WRITE_STALL);
         // The terminal is still raw here: a line ends in `\r\n`.
         let unsent = tx.close_and_wait(WRITE_STALL);
         if !unsent.is_empty() {
             eprint!("[{unsent}]\r\n");
         }
         match end {
+            Ended::Leave(why) if left > 0 && why != EXITED => {
+                return Ok(format!("{why}; {left} bytes typed may not have been read").into());
+            }
             Ended::Leave(why) => return Ok(why.into()),
             Ended::Lost(_, Some(met)) => return Ok(met.to_string().into()),
             Ended::Lost(_, None) => match reconnect(socket, token, &ended) {
@@ -212,21 +261,35 @@ fn start(
     n: u64,
     written: &Arc<AtomicU64>,
     ended: &mpsc::Sender<Ended>,
-) -> anyhow::Result<Outbox> {
+) -> anyhow::Result<Connected> {
     crate::pause::at("attach-welcomed");
     let (mut rx, tx) = match client.split_queued(ATTACH_PING, WRITE_STALL) {
         Ok(halves) => halves,
         Err(Unsplit { mut rx, error }) => return Err(set_up_failed(&mut rx, error)),
     };
-    if let Err(e) = send_start(&tx, written) {
-        return Err(set_up_failed(&mut rx, e));
-    }
-    relay_output(rx, tx.clone(), n, Arc::clone(written), ended.clone())?;
-    Ok(tx)
+    let size = match send_start(&tx, written) {
+        Ok(size) => size,
+        Err(e) => return Err(set_up_failed(&mut rx, e)),
+    };
+    let typed = Arc::new(Typed::default());
+    let answers = Arc::clone(&typed);
+    relay_output(
+        rx,
+        tx.clone(),
+        answers,
+        n,
+        Arc::clone(written),
+        ended.clone(),
+    )?;
+    let (sending, out) = (Arc::clone(&typed), tx.clone());
+    crate::threads::start("attach-typed", move || sending.send_on(&out))
+        .context("a thread for what is typed")?;
+    Ok(Connected { tx, typed, size })
 }
 
-/// What a connection starts with: the terminal, the replay and the size.
-fn send_start(tx: &Outbox, written: &AtomicU64) -> std::io::Result<()> {
+/// What a connection starts with: the terminal, the replay and the window's
+/// size, which it returns as the terminal reads.
+fn send_start(tx: &Outbox, written: &AtomicU64) -> std::io::Result<(u16, u16)> {
     // What kind of terminal this is, sent before any input: the program reads
     // it once a terminal attaches (spyc routes OSC 52 and 9 by it).
     tx.send(&Msg::SetInfo {
@@ -241,7 +304,9 @@ fn send_start(tx: &Outbox, written: &AtomicU64) -> std::io::Result<()> {
     tx.send(&Msg::Ack { offset: from })?;
     // The jar tells its program this owner attached (`attached`), and the
     // program repaints for it; this terminal's size is all it needs from here.
-    tx.send(&resize(size()))
+    let size = size();
+    tx.send(&resize(usable(size)))?;
+    Ok(size)
 }
 
 /// Why setting up `rx`'s connection failed, read from what the jar sent
@@ -260,11 +325,12 @@ fn set_up_failed(rx: &mut Receiver, e: std::io::Error) -> anyhow::Error {
     }
 }
 
-/// Output to the terminal, acknowledged once written; what ends connection
-/// `n` is told to the relay.
+/// Output to the terminal, acknowledged once written, and the jar's answers to
+/// what is typed; what ends connection `n` is told to the relay.
 fn relay_output(
     mut rx: Receiver,
     tx: Outbox,
+    typed: Arc<Typed>,
     n: u64,
     written: Arc<AtomicU64>,
     ended: mpsc::Sender<Ended>,
@@ -273,6 +339,7 @@ fn relay_output(
         // A panic here would otherwise leave the relay waiting on an end no
         // one sends, the screen still: the relay hears that it stopped.
         let mut told = Told(Some(ended));
+        let _answered = EndsWith(&typed);
         let mut out = std::io::stdout();
         let end = loop {
             match rx.recv(ATTACH_PING) {
@@ -287,8 +354,10 @@ fn relay_output(
                 }
                 Ok(Some(Msg::Exited { .. })) => {
                     let _ = tx.send(&Msg::AckExit);
-                    break Ended::Leave("the program exited");
+                    break Ended::Leave(EXITED);
                 }
+                Ok(Some(Msg::Pong { n })) => typed.pong(n),
+                Ok(Some(Msg::Refused { reason, .. })) => typed.refused(reason),
                 // The outbox pings while there is nothing to send.
                 Ok(Some(_) | None) => {}
                 Err(e) => break Ended::Lost(n, met_in(&e)),
@@ -337,7 +406,8 @@ fn relay_input(link: &Link, ended: mpsc::Sender<Ended>) -> anyhow::Result<()> {
                 break "input closed";
             }
             held_input();
-            if let Some(why) = relay_once(&stdin, &mut buf, lock(&link).as_ref()) {
+            let why = relay_once(&stdin, &mut buf, lock(&link).as_ref());
+            if let Some(why) = why {
                 break why;
             }
         };
@@ -347,26 +417,39 @@ fn relay_input(link: &Link, ended: mpsc::Sender<Ended>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// What the jar at `socket` says of itself. A jar that doesn't answer while
-/// its lock says it runs is asked again, for [`DESCRIBE_PATIENCE`]: one
-/// parked for an upgrade answers nothing for a while, and a client that took
-/// that for an end left its user at a shell (review finding B11). A jar
-/// whose lock is free, or gone, is gone. An answer that met a critical kind
-/// this client doesn't know is the client rule's, and asks no more.
-fn described(socket: &Path) -> Result<Option<Vec<(String, String)>>, UnknownKind> {
-    let until = Instant::now() + DESCRIBE_PATIENCE;
+/// What the jar at `socket` says of itself, or why the wait for it ends. A jar
+/// that doesn't answer while its lock says it runs is asked again for as long
+/// as that takes: one parked for an upgrade, or stopped, answers nothing for a
+/// while, and a client that took that for an end left its user at a shell
+/// (review finding B11, #1925). The terminal says so after
+/// [`DESCRIBE_PATIENCE`], and `^\` leaves. A jar whose lock is free, or gone,
+/// is gone. An answer that met a critical kind this client doesn't know is the
+/// client rule's, and asks no more.
+fn described(
+    socket: &Path,
+    ended: &mpsc::Receiver<Ended>,
+) -> Result<Option<Vec<(String, String)>>, Cow<'static, str>> {
+    let mut say_at = Some(Instant::now() + DESCRIBE_PATIENCE);
     loop {
         match crate::client::describe(socket) {
             Ok(fields) => return Ok(Some(fields)),
             Err(e) => {
                 if let Some(met) = met_in(&e) {
-                    return Err(met);
+                    return Err(met.to_string().into());
                 }
                 crate::pause::at("describe-unanswered");
             }
         }
-        if crate::lock::state(socket) != crate::lock::LockState::Held || Instant::now() >= until {
+        if crate::lock::state(socket) != crate::lock::LockState::Held {
             return Ok(None);
+        }
+        if let Ok(Ended::Leave(why)) = ended.try_recv() {
+            return Err(why.into());
+        }
+        if say_at.is_some_and(|at| Instant::now() >= at) {
+            say_at = None;
+            // The terminal is still raw here: a line ends in `\r\n`.
+            eprint!("[the session doesn't answer: waiting for it; ^\\ leaves]\r\n");
         }
         std::thread::sleep(RECONNECT_RETRY);
     }
@@ -399,11 +482,15 @@ fn held_input() {
 #[cfg(not(debug_assertions))]
 const fn held_input() {}
 
-/// Read the terminal's input once and send its keys over `tx`, the
+/// Read the terminal's input once and send its keys over `connected`, the
 /// connection the read was made under; why input ends, when it does. With the
 /// link's lock held, so it never waits: nothing to read now, and it returns
 /// for the next wait without it.
-fn relay_once(stdin: &std::io::Stdin, buf: &mut [u8], tx: Option<&Outbox>) -> Option<&'static str> {
+fn relay_once(
+    stdin: &std::io::Stdin,
+    buf: &mut [u8],
+    connected: Option<&Connected>,
+) -> Option<&'static str> {
     if !input_now(stdin) {
         return None;
     }
@@ -419,10 +506,8 @@ fn relay_once(stdin: &std::io::Stdin, buf: &mut [u8], tx: Option<&Outbox>) -> Op
     if keys == [DETACH] {
         return Some("detached");
     }
-    if let Some(tx) = tx {
-        let _ = tx.send(&Msg::Input {
-            bytes: keys.to_vec(),
-        });
+    if let Some(connected) = connected {
+        connected.typed.push(&connected.tx, keys);
     }
     None
 }
@@ -451,20 +536,19 @@ fn input_waits(stdin: &std::io::Stdin) -> bool {
     }
 }
 
-/// Size changes, polled: a SIGWINCH handler would need `unsafe`.
+/// Size changes, polled: a SIGWINCH handler would need `unsafe`. Between
+/// connections nothing is looked at, so the next one finds the change. A
+/// window squeezed to nothing is sent as it reads: its program draws for it.
 fn relay_size(link: &Link) -> anyhow::Result<()> {
     let link = Arc::clone(link);
     crate::threads::start("attach-size", move || {
-        let mut last = size();
         loop {
             std::thread::sleep(SIZE_POLL);
-            let now = size();
-            if now != last {
-                last = now;
-                if let Some(tx) = lock(&link).as_ref() {
-                    let _ = tx.send(&resize(now));
-                }
+            crate::pause::at("attach-size-look");
+            if let Some(connected) = lock(&link).as_mut() {
+                connected.send_resize();
             }
+            crate::pause::at("attach-size-looked");
         }
     })
     .context("a thread for the terminal's size")?;
@@ -483,14 +567,12 @@ fn reconnect(
     token: &[u8],
     ended: &mpsc::Receiver<Ended>,
 ) -> Result<Client, Cow<'static, str>> {
-    let left = described(socket)
-        .map_err(|met| Cow::Owned(met.to_string()))?
-        .and_then(|fields| {
-            fields
-                .into_iter()
-                .find(|(k, _)| k == OWNER_LEFT)
-                .and_then(|(_, v)| OwnerLeft::from_word(&v))
-        });
+    let left = described(socket, ended)?.and_then(|fields| {
+        fields
+            .into_iter()
+            .find(|(k, _)| k == OWNER_LEFT)
+            .and_then(|(_, v)| OwnerLeft::from_word(&v))
+    });
     match left {
         Some(OwnerLeft::Silent) => {}
         Some(OwnerLeft::Detached) => return Err("detached".into()),

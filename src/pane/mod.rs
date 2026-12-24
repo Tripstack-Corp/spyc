@@ -146,6 +146,9 @@ pub struct Pane {
     /// What was sent the program while the answer was awaited, in order
     /// (`send::Held`).
     held_input: send::HeldInput,
+    /// A stand-in whose program runs on in its jar and may be being typed at:
+    /// what is sent meanwhile is held for it (`Pane::hold_input`).
+    holds_input: bool,
     /// Why held input went by the program in front, for the event log.
     kitty_note: Option<String>,
     /// A stand-in for a tab whose jar is starting or being taken back, which
@@ -227,6 +230,7 @@ impl Pane {
             kitty_owner_asked: None,
             kitty_owner_named: None,
             held_input: send::HeldInput::default(),
+            holds_input: false,
             kitty_note: None,
             scroll_offset: 0,
             scrolling: false,

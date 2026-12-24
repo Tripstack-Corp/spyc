@@ -214,8 +214,23 @@ before, which a starter that skipped the lock may have kept for the jar bound
 there. `^d` then takes another name and starts again, going back to its first
 name once eight have been refused. A session that leaves a name another goes by
 leaves that name's event log too: its lines stay where both sessions wrote
-them. A `^d` trying another name writes that name's log from what the session
-holds, which the spyc in its jar reads back; when the try fails, what it noted
+them. A name a launch or a rename draws is none another running spyc goes by:
+each holds its name by a shared `flock` (`state::name_hold`), which a draw
+must first have alone and the kernel lets go when the spyc dies. So two plain
+spycs go by one name only by `:name`, which refuses just one a session jar or
+a saved session has. A session that takes another by `:name` therefore
+carries its log whole only when alone in it: no line there was another's when
+it took the name, and the file is as long as this spyc left it. Otherwise the
+file stays, and the session's own lines go to the new name's (#2158). The
+lines a `:name` finds are another's. Those a session finds as it comes back,
+by a restore or in its own jar, are its own from before, unless a running spyc
+shares the hold it takes then (`NameHold::shared`): no line says who wrote it,
+so what was there stays with that spyc. A `^d` lets its name go before it
+starts the session's jar, whose spyc would else take the one it came from, on
+its way out, for another; the save and then the jar's socket keep a launch
+from drawing the name meanwhile. A `^d`
+trying another name writes that name's log from the session's own lines,
+which the spyc in its jar reads back; when the try fails, what it noted
 meanwhile goes to the log it had, and the tried name's log goes. Read back
 from a shared log, the session's own lines came twice, and its try's lines
 stayed in a log no session went by. Who holds a name's lock is asked as a

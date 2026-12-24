@@ -227,6 +227,7 @@ fn land_walk(app: &mut App, side: Side) {
         entries,
         index_mtime,
         head_mtime,
+        excludes: crate::git::excludes::Stamp::default(),
     });
 }
 

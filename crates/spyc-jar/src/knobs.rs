@@ -24,7 +24,7 @@ use std::sync::OnceLock;
 
 /// Every knob spyc or its jar reads.
 #[cfg(debug_assertions)]
-pub const NAMES: [&str; 25] = [
+pub const NAMES: [&str; 26] = [
     "SPYC_JAR_TEST_LIFELINE",
     "SPYC_PAUSE",
     "SPYC_PAUSE_DIR",
@@ -50,6 +50,7 @@ pub const NAMES: [&str; 25] = [
     "SPYC_JAR_LOCK_FAULT",
     "SPYC_RELEASE_ANSWER_WAIT_MS",
     "SPYC_RELEASE_LOOP_WAIT_MS",
+    "SPYC_DRAWN_NAMES",
 ];
 
 /// The hidden argument that hands a spyc one knob, `NAME=VALUE`; only
@@ -211,7 +212,7 @@ pub fn take(argv: Vec<OsString>) -> std::io::Result<Vec<OsString>> {
     }
     taken.retain(|(k, _)| !in_env.iter().any(|(e, _)| e == k));
     taken.extend(in_env);
-    let mut cmd = std::process::Command::new(std::env::current_exe()?);
+    let mut cmd = std::process::Command::new(crate::started_by::path()?);
     cmd.arg0(&program);
     for (k, v) in &taken {
         let mut handed = OsString::from(format!("{ARG}{k}="));

@@ -271,25 +271,30 @@ impl App {
             self.state.mode = Mode::Normal;
             self.view.needs_full_repaint = true;
         }
-        // Was this the drain of the `init.lua` `Load`/`Reload`? If so, its
-        // `spyc.on` registrations are now installed, so `startup` may fire.
-        let fire_startup = self.runtime.lua_events.startup_pending;
-        self.runtime.lua_events.startup_pending = false;
         let origin = self.runtime.lua_origin;
         let here = origin == self.state.active;
         let held = self.runtime.handover_state.held();
         let mut effects = Vec::new();
         let mut applied_a_request = false;
         let mut dropped = false;
+        let mut fire_startup = false;
         for outcome in outcomes {
+            if outcome.from_load {
+                let pending = &mut self.runtime.lua_events.loads_pending;
+                *pending = pending.saturating_sub(1);
+                fire_startup = *pending == 0;
+            }
             if let Some(err) = outcome.error {
                 if !user_aborted {
                     self.land_in(origin, |app| app.state.flash_error(err));
                 }
                 continue;
             }
-            for Registration { kind, fn_id } in outcome.registrations {
-                self.apply_lua_registration(kind, fn_id);
+            // A reload queued behind this load registers the same again.
+            if self.runtime.lua_events.loads_pending == 0 {
+                for Registration { kind, fn_id } in outcome.registrations {
+                    self.apply_lua_registration(kind, fn_id);
+                }
             }
             if !here || held {
                 dropped |= !outcome.requests.is_empty();
@@ -324,7 +329,7 @@ impl App {
         if applied_a_request {
             self.runtime.lua_events.applying_requests = true;
         }
-        // Fire `startup` once, AFTER the load's `on` handlers are installed. Not
+        // Fire `startup` once, AFTER the last load's `on` handlers are installed. Not
         // suppressed by the re-entrancy guard — it's the intended first fire,
         // not a request-application side effect (it also doesn't submit through
         // the busy worker, since we're mid-drain — see `fire_lua_event`).
@@ -466,7 +471,9 @@ impl App {
     /// Run an MCP-vocabulary mutation, surfacing an error response as a flash.
     fn run_lua_mcp(&mut self, cmd: McpCommand) {
         if let McpResponse::Error { message } = self.execute_mcp_command(cmd) {
-            self.state.flash_error(format!("lua: {message}"));
+            // It names what the script passed: a path, a pattern.
+            let why = spyc_jar::clean::shown_joined(&message, spyc_jar::client::SHOWN_AT_MOST);
+            self.state.flash_error(format!("lua: {why}"));
         }
     }
 
@@ -490,9 +497,9 @@ impl App {
         if !self.ensure_lua_worker() {
             return;
         }
-        // Arm the one-shot `startup` fire for when this Load's `spyc.on`
-        // registrations drain + install (see `handle_lua_done`).
-        self.runtime.lua_events.startup_pending = true;
+        // `startup` fires once this Load's `spyc.on` registrations drain +
+        // install (see `handle_lua_done`).
+        self.runtime.lua_events.loads_pending += 1;
         let snapshot = self.snapshot_context();
         self.submit_lua_job(
             "init.lua".to_string(),
@@ -554,7 +561,7 @@ impl App {
             return;
         }
         // Re-fire `startup` when the reload's registrations install.
-        self.runtime.lua_events.startup_pending = true;
+        self.runtime.lua_events.loads_pending += 1;
         let snapshot = self.snapshot_context();
         self.submit_lua_job(
             "init.lua".to_string(),
@@ -698,6 +705,12 @@ pub(super) fn cmd_lua(app: &mut App, args: &str) -> Vec<Effect> {
             app.state.flash_info("lua: disabled");
         }
         "on" => {
+            if crate::lua::enabled() {
+                // A second load would register each map and handler again.
+                app.state
+                    .flash_info("lua: already on (`:lua reload` runs init.lua again)");
+                return Vec::new();
+            }
             crate::lua::set_enabled(true);
             app.state.flash_info("lua: enabled");
             // Re-load init.lua so `spyc.map`/`spyc.command` re-register after a
@@ -741,6 +754,32 @@ mod tests {
         assert!(!lua_runaway_due(true, Duration::from_secs(5), soft));
         // Zero elapsed → never due.
         assert!(!lua_runaway_due(false, Duration::ZERO, soft));
+    }
+
+    /// #1980: a script's failed call is flashed with the path it gave cleaned
+    /// and cut.
+    #[test]
+    fn a_failed_calls_flash_shows_the_scripts_path_cleaned() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        app.run_lua_mcp(McpCommand::NavigateTo {
+            path: format!("/no\u{202e}such/\u{200b}{}", "x".repeat(900)),
+        });
+        let flash = app.flash_text().unwrap_or_default();
+        assert!(flash.starts_with("lua: "), "premise: {flash:?}");
+        assert!(flash.contains(r"/no\u{202e}such/\u{200b}"), "{flash:?}");
+        assert!(!flash.contains(&"x".repeat(400)), "uncut: {flash:?}");
+    }
+
+    /// A joined emoji or a Persian word in that path shows as it is.
+    #[test]
+    fn a_failed_calls_flash_keeps_a_joiner_inside_a_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let path = "/none/\u{1F469}\u{200D}\u{1F4BB}/\u{645}\u{6CC}\u{200C}\u{62E}\u{648}";
+        app.run_lua_mcp(McpCommand::NavigateTo { path: path.into() });
+        let flash = app.flash_text().unwrap_or_default();
+        assert!(flash.contains(path), "{flash:?}");
     }
 
     /// Regression: a `spyc.command`-registered `:`-command (from init.lua) must

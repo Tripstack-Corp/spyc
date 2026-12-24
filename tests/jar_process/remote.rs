@@ -294,7 +294,7 @@ fn a_lookup_with_no_owner_hears_the_job_in_front_now() {
 /// by their pids, however the test ends; each leads a process group of its
 /// own. The jar's lifeline (`test_jars::tie`) ends one this test never
 /// learned of.
-struct EndByPid(Vec<u32>);
+pub struct EndByPid(pub Vec<u32>);
 
 impl Drop for EndByPid {
     fn drop(&mut self) {
@@ -316,9 +316,16 @@ impl Drop for EndByPid {
 /// printed and what it wrote to its standard error, each read to its end.
 /// A start whose jar kept either open would hold an ssh session open; here
 /// the hang guard reports it.
-fn detached_start(socket: &Path, argv: &[&str]) -> (bool, String, String) {
+pub fn detached_start(socket: &Path, argv: &[&str]) -> (bool, String, String) {
     let start_at = socket.with_extension("start");
     std::fs::write(&start_at, start(socket, None, argv).encode()).expect("write the start");
+    let input = std::fs::File::open(&start_at).expect("open the start");
+    std::fs::remove_file(&start_at).expect("remove the start");
+    detached_start_from(input.into())
+}
+
+/// [`detached_start`], its start read from `input`.
+fn detached_start_from(input: Stdio) -> (bool, String, String) {
     let binary = env!("CARGO_BIN_EXE_spyc-jar");
     warm(binary);
     let mut command = Command::new(binary);
@@ -327,12 +334,11 @@ fn detached_start(socket: &Path, argv: &[&str]) -> (bool, String, String) {
         .env_remove("RUST_BACKTRACE")
         .env_remove("RUST_LIB_BACKTRACE")
         .args(["--wire", "1", "--detach"])
-        .stdin(std::fs::File::open(&start_at).expect("open the start"))
+        .stdin(input)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .fork_spawn()
         .expect("run the detached start");
-    std::fs::remove_file(&start_at).expect("remove the start");
     let to_end = |mut from: Box<dyn Read + Send>| {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -403,6 +409,50 @@ fn a_detached_start_returns_once_its_jar_is_ready_and_names_it() {
         })
         .expect("input");
     read_until(&mut owner, true, |s| s.contains("detached\r\ndetached"));
+}
+
+/// Write `start` in two halves, the second once the first has been read and a
+/// reader that doesn't wait has had time to look for more, past one look's end.
+fn write_in_halves(mut input: UnixStream, theirs: &UnixStream, start: &[u8]) {
+    let (first, second) = start.split_at(start.len() / 2);
+    input.write_all(first).expect("the first half");
+    eventually("the first half to be read", || {
+        rustix::io::ioctl_fionread(theirs).expect("what is unread") == 0
+    });
+    std::thread::sleep(Duration::from_millis(1500));
+    // A start that gave up has gone: its line says so.
+    let _ = input.write_all(second);
+    let _ = input.shutdown(std::net::Shutdown::Write);
+}
+
+/// #2582: on macOS a read that waits as ssh shuts its side can miss the end
+/// and wait for good, so a detached start looks for input before each read
+/// and waits in none. Here its input never waits: a read made with nothing
+/// there fails, where one made after a look doesn't.
+#[test]
+fn a_detached_start_waits_in_no_read_of_its_start() {
+    let dir = socket_dir();
+    let socket = dir.path().join("j.sock");
+    let whole = start(&socket, None, &["/bin/cat"]).encode();
+    let (input, theirs) = crate::fork_lock::pair_unforked().expect("a socketpair");
+    theirs.set_nonblocking(true).expect("a read never waits");
+    let watched = theirs.try_clone().expect("a copy to ask what is unread");
+    let writer = std::thread::spawn(move || write_in_halves(input, &watched, &whole));
+    let (ok, out, err) = detached_start_from(std::os::fd::OwnedFd::from(theirs).into());
+    writer.join().expect("the start written");
+    let pid = out
+        .strip_prefix("ready ")
+        .and_then(|rest| rest.split(' ').next()?.parse().ok());
+    let fields = spyc_jar::client::describe(&socket).unwrap_or_default();
+    let program = fields
+        .iter()
+        .find(|(k, _)| k == "program_pid")
+        .and_then(|(_, v)| v.parse().ok());
+    let _end = EndByPid(pid.into_iter().chain(program).collect());
+    assert!(
+        ok && pid.is_some(),
+        "the start wasn't read whole: {out:?}; its errors: {err:?}"
+    );
 }
 
 /// A detached start whose jar can't start says why on its one line,

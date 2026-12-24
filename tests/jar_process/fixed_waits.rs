@@ -44,10 +44,12 @@ struct Source {
     text: String,
 }
 
-/// The test half of a file whose tests are a `#[cfg(test)] mod tests`.
+/// The test half of a file whose tests are a `#[cfg(test)] mod tests`, `pub`
+/// when another file's tests use its helpers.
 fn tests_of(path: &'static str, src: &str) -> Source {
-    let at = src
-        .find("\n#[cfg(test)]\nmod tests {")
+    let at = ["mod", "pub mod"]
+        .iter()
+        .find_map(|m| src.find(&format!("\n#[cfg(test)]\n{m} tests {{")))
         .unwrap_or_else(|| panic!("{path}: no `#[cfg(test)] mod tests` to read"));
     Source {
         path,
@@ -515,6 +517,22 @@ const KEPT: &[Kept] = &[
         "std::thread::sleep(Duration::from_secs(6));",
         1,
         "a terminal that reads nothing for longer than the attach client's ping: the clock is the case",
+    ),
+    kept(
+        "tests/handover_faults/panics.rs",
+        "a_panic_puts_the_screen_back_after_the_frame_a_slow_terminal_takes",
+        Shape::SleepThenAssert,
+        "let mut looks = (0..50).inspect(|_| std::thread::sleep(Duration::from_millis(20)));",
+        1,
+        "a frame drawn after the screen is put back, looked for while spyc is held at app.gone: an absence nothing reports, and a slow machine can only miss a wrong build",
+    ),
+    kept(
+        "tests/jar_attach.rs",
+        "keys_typed_as_the_client_takes_its_connection_into_use_reach_the_program",
+        Shape::SleepThenAssert,
+        "std::thread::sleep(Duration::from_millis(500));",
+        1,
+        ABSENCE,
     ),
     kept(
         "src/pane/jar/tests.rs",

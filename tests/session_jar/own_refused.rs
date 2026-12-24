@@ -164,6 +164,7 @@ fn a_spyc_whose_jar_only_holds_it_ends_having_started_nothing() {
         &[],
         &[("SPYC_JAR_RESUME_FAULT", Path::new("error"))],
         vec!["/bin/sh".into(), "-c".into(), script],
+        None,
     );
     keep_token(&dirs, NAME);
     let go = held_at(go);

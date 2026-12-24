@@ -32,7 +32,9 @@ page-sized equivalent).
 
 `capture` asks the terminal for real mouse reporting so spyc can scroll whatever
 is under the pointer, instead of DEC 1007's trick of translating the wheel into
-arrow keys (which a focused pane receives as history navigation).
+arrow keys (which a focused pane receives as history navigation). With capture
+off, spyc can't tell those arrows from typed ones, so it takes at most 25 `Up`s or
+`Down`s a second: a fast key repeat skips some.
 
 `invert_scroll` flips the wheel direction. Left at its default (`false`), a
 downward tick moves the file-list cursor to a later row and the pager further

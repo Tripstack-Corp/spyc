@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use portable_pty::{Child, ChildKiller, ExitStatus, MasterPty, PtySize};
 use spyc_jar::client::{Outbox, Receiver, UnknownKind};
+use spyc_jar::proto::reason::UPGRADE_FAILED;
 use spyc_jar::proto::{JarSignal, Msg};
 use spyc_jar::record::Said;
 
@@ -58,8 +59,9 @@ pub(super) struct Link {
     pub upgrade: Mutex<Option<super::UpgradeAnswer>>,
     pub upgrade_answered: Condvar,
     /// Upgrades asked over this connection the jar hasn't answered yet: a
-    /// refusal with an upgrade's reason answers one of them before any
-    /// input frame (#2073).
+    /// refusal that an upgrade failed answers one of them before any input
+    /// frame (#2073). Another client's upgrade counts as an answer too, so
+    /// it can be 0 while the tab's own request waits (#2123).
     pub upgrades_unanswered: AtomicU32,
     /// What the jar refused of this connection's requests, for the user to
     /// hear (C4): input it couldn't take, said as a full input queue is.
@@ -261,11 +263,14 @@ impl Link {
     /// connection's lease has gone (`ROLE_NOT_PERMITTED`). Its upgrade
     /// thread sends an upgrade's refusal whenever the upgrade ends, out of
     /// that order, so it can fall between an input frame's pongs; its reason
-    /// says whose it is. The one jar that refuses input with an upgrade's
-    /// reason is one held after a failed upgrade, which refuses every frame
-    /// with `UPGRADE_FAILED`; it tells each connection so first, unasked,
-    /// and that answers the upgrade asked over it. So an upgrade's reason
-    /// answers an upgrade while one waits, and only then the frame.
+    /// says whose it is. Busy and rejected are an upgrade's alone (version
+    /// 1's reasons 5 and 6), so they never answer a frame, whatever the
+    /// count of upgrades says: an upgrade another client asked for lowers it
+    /// too (#2123). The one jar that refuses input with an upgrade's reason
+    /// is one held after a failed upgrade, which refuses every frame with
+    /// `UPGRADE_FAILED`; it tells each connection so first, unasked, and
+    /// that answers the upgrade asked over it. So `UPGRADE_FAILED` answers
+    /// an upgrade while one waits, and only then the frame.
     fn heard_refusal(&self, reason: u16, why: &str) {
         let why = spyc_jar::clean::shown(why, spyc_jar::client::SHOWN_AT_MOST);
         let Some(answer) = super::UpgradeAnswer::refused(reason, why.clone()) else {
@@ -274,7 +279,9 @@ impl Link {
             }
             return;
         };
-        if self.upgrade_waited() || !self.input.refusal(reason, &why) {
+        let waited = self.upgrade_waited();
+        let may_be_inputs = !waited && reason == UPGRADE_FAILED;
+        if !(may_be_inputs && self.input.refusal(reason, &why)) {
             self.answer_upgrade(answer);
         }
     }
@@ -321,6 +328,13 @@ impl Link {
     pub(super) fn has_ended(&self) -> bool {
         let exit = self.exit.lock().unwrap_or_else(PoisonError::into_inner);
         exit.is_some()
+    }
+
+    /// Whether the program's own exit is in: a connection's end is none.
+    pub(super) fn program_ended(&self) -> bool {
+        let exit = self.exit.lock().unwrap_or_else(PoisonError::into_inner);
+        exit.as_ref()
+            .is_some_and(|s| Lost::ALL.iter().all(|l| s.signal() != Some(l.label())))
     }
 
     fn set_exit(&self, status: ExitStatus) {
@@ -736,12 +750,24 @@ pub(super) struct JarMaster {
 }
 
 impl MasterPty for JarMaster {
+    /// A program that has ended has no terminal to size, and its jar goes: the
+    /// size is kept and nothing sent, or a quit would say the jar never took
+    /// it (#2206).
     fn resize(&self, size: PtySize) -> anyhow::Result<()> {
         *self
             .link
             .size
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = size;
+        let ended = self
+            .link
+            .exit
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some();
+        if ended {
+            return Ok(());
+        }
         self.link.out.send(&Msg::Resize {
             rows: size.rows,
             cols: size.cols,

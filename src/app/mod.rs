@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::Result;
-use crossterm::event::{Event, KeyCode, KeyEventKind};
+use crossterm::event::{Event, KeyEventKind};
 
 use crate::Tui;
 use crate::config::{Config, StatusPosition};
@@ -168,6 +168,7 @@ mod mouse;
 mod mouse_mode;
 mod navigate;
 mod orphan_jars;
+mod own_screen;
 mod pager_handler;
 mod pager_history;
 mod pager_stream;

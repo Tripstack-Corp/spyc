@@ -20,6 +20,11 @@ const SETTLE: Duration = Duration::from_millis(300);
 /// per frame; this costs at most one a second, and none while the tab is idle.
 const MIN_INTERVAL: Duration = Duration::from_secs(1);
 
+/// How many looks in a row may find an argv unread before the names decide. A
+/// process mid-`exec` has its argv by the next look; one whose argv never
+/// reads, as another user's may not, isn't looked at for ever.
+const UNREAD_LOOKS: u8 = 5;
+
 /// Output in a shell tab may mean it started, stopped or ended an agent: look
 /// at its foreground `SETTLE` from now, but not within `MIN_INTERVAL` of the
 /// last look. A look already scheduled stands.
@@ -48,12 +53,13 @@ pub(super) fn note_report(info: &mut TabInfo, pane: &crate::pane::Pane) {
     }
 }
 
-/// What the tab's pty foreground holds, and whether `running`'s process still
-/// exists. The shell is its own group's leader, so a foreground group other
+/// What the tab's pty foreground holds (as [`seen`] says it, or `by_names`),
+/// and whether `running`'s process still exists. The shell is its own group's leader, so a foreground group other
 /// than the shell's pid is a job it is running.
-fn look(pane: &crate::pane::Pane, running: Option<RunningAgent>) -> (Seen, bool) {
+fn look(pane: &crate::pane::Pane, running: Option<RunningAgent>, by_names: bool) -> (Seen, bool) {
+    let judge = if by_names { seen_by_names } else { seen };
     let seen = match (pane.process_id(), pane.foreground_pgrp()) {
-        (Some(shell), Some(fg)) if fg != shell => seen(&crate::proc_group::members(fg)),
+        (Some(shell), Some(fg)) if fg != shell => judge(&crate::proc_group::members(fg)),
         _ => Seen::Shell,
     };
     let alive = running.is_some_and(|r| crate::proc_group::alive(r.pid));
@@ -121,11 +127,21 @@ impl App {
                             program_ended = true;
                         }
                         entry.info.fg_job = job;
-                        let (seen, alive) = look(&entry.pane, entry.info.running);
+                        let by_names = entry.info.fg_unread >= UNREAD_LOOKS;
+                        let (seen, alive) = look(&entry.pane, entry.info.running, by_names);
+                        if seen == Seen::Unread {
+                            // The program may write nothing more.
+                            entry.info.fg_unread += 1;
+                            schedule_look(&mut entry.info, now);
+                        } else {
+                            entry.info.fg_unread = 0;
+                        }
                         changes.push((project, idx, transition(entry.info.running, seen, alive)));
                     }
-                    Some(due) => next = Some(next.map_or(due, |n| n.min(due))),
-                    None => {}
+                    _ => {}
+                }
+                if let Some(due) = entry.info.fg_check_due {
+                    next = Some(next.map_or(due, |n| n.min(due)));
                 }
             }
         }
@@ -158,6 +174,12 @@ impl App {
             Change::Backgrounded | Change::Foregrounded => {
                 if let Some(running) = info.running.as_mut() {
                     running.backgrounded = change == Change::Backgrounded;
+                }
+                true
+            }
+            Change::ToldNoDaemon => {
+                if let Some(running) = info.running.as_mut() {
+                    running.on_shared_daemon = false;
                 }
                 true
             }
@@ -232,9 +254,23 @@ pub(super) fn identify(
         .min_by_key(|(_, member)| (member.started_epoch_secs, member.pid))
 }
 
-/// What a foreground group holds: the agent `identify` finds, and for codex
-/// whether it was started without `--no-daemon`.
+/// What a foreground group holds, once the argvs that say so have been read. A
+/// process mid-`exec` has its new name and an empty argv (#1733): one started
+/// no later than the agent found, or with none found, may be the tab's agent.
 pub(super) fn seen(members: &[crate::proc_group::Member]) -> Seen {
+    let age = |m: &crate::proc_group::Member| (m.started_epoch_secs, m.pid);
+    let unread = members.iter().filter(|m| m.argv.is_empty()).map(age).min();
+    let agent = identify(members).map(|(_, member)| age(member));
+    if unread.is_some_and(|unread| agent.is_none_or(|agent| unread <= agent)) {
+        return Seen::Unread;
+    }
+    seen_by_names(members)
+}
+
+/// What a foreground group holds as far as it reads: the agent `identify`
+/// finds, and for codex whether it was started without `--no-daemon`, which
+/// an empty argv doesn't rule out.
+fn seen_by_names(members: &[crate::proc_group::Member]) -> Seen {
     identify(members).map_or(Seen::Shell, |(kind, member)| Seen::Agent {
         kind,
         pid: member.pid,
@@ -249,6 +285,8 @@ pub(super) fn seen(members: &[crate::proc_group::Member]) -> Seen {
 pub(super) enum Seen {
     /// The shell itself, or a program that isn't an agent.
     Shell,
+    /// A program whose argv reads empty, which may be the agent: nothing yet.
+    Unread,
     Agent {
         kind: crate::state::sessions::AgentKind,
         pid: u32,
@@ -269,6 +307,8 @@ pub(super) enum Change {
     Backgrounded,
     /// A backgrounded agent is back (`fg`).
     Foregrounded,
+    /// A codex known by its name alone was started with `--no-daemon`.
+    ToldNoDaemon,
 }
 
 /// `prev` is the agent last seen, `seen` what the foreground holds now, and
@@ -280,10 +320,19 @@ pub(super) const fn transition(
     prev_alive: bool,
 ) -> Change {
     match (prev, seen) {
-        (None, Seen::Shell) => Change::Unchanged,
-        (Some(prev), Seen::Agent { pid, .. }) if prev.pid == pid => {
+        (None, Seen::Shell) | (_, Seen::Unread) => Change::Unchanged,
+        (
+            Some(prev),
+            Seen::Agent {
+                pid,
+                on_shared_daemon,
+                ..
+            },
+        ) if prev.pid == pid => {
             if prev.backgrounded {
                 Change::Foregrounded
+            } else if prev.on_shared_daemon && !on_shared_daemon {
+                Change::ToldNoDaemon
             } else {
                 Change::Unchanged
             }
@@ -426,6 +475,43 @@ mod tests {
         );
     }
 
+    /// A group's program caught mid-`exec`, its name there and its argv not
+    /// yet, says nothing of what runs: node may be codex's, and codex may have
+    /// been told `--no-daemon` (#1733).
+    #[test]
+    fn a_member_whose_argv_is_unread_settles_nothing() {
+        for comm in ["codex", "node"] {
+            let unread = super::seen(&[member(9, comm, &[], 1)]);
+            assert_eq!(transition(None, unread, false), Change::Unchanged, "{comm}");
+            assert_eq!(
+                transition(Some(running(7, false)), unread, true),
+                Change::Unchanged,
+                "{comm}: the agent before it"
+            );
+        }
+        let read = ["node", "/x/codex.js", "--no-daemon"];
+        let Change::Started(r) =
+            transition(None, super::seen(&[member(9, "node", &read, 1)]), false)
+        else {
+            panic!("not started");
+        };
+        assert_eq!((r.kind, r.on_shared_daemon), (AgentKind::Codex, false));
+    }
+
+    /// Only a program older than the agent found could be the tab's agent in
+    /// its place, so a child the agent is starting holds nothing up.
+    #[test]
+    fn an_unread_member_younger_than_the_agent_is_no_doubt() {
+        let agent = member(40, "claude", &["claude"], 100);
+        let group = [member(41, "node", &[], 200), agent.clone()];
+        assert!(matches!(super::seen(&group), Seen::Agent { pid: 40, .. }));
+        let older = [member(39, "node", &[], 50), agent];
+        assert_eq!(
+            transition(None, super::seen(&older), false),
+            Change::Unchanged
+        );
+    }
+
     fn running(pid: u32, backgrounded: bool) -> RunningAgent {
         RunningAgent {
             kind: AgentKind::Claude,
@@ -525,7 +611,7 @@ mod tests {
             Seen::Agent {
                 on_shared_daemon, ..
             } => on_shared_daemon,
-            Seen::Shell => panic!("no agent"),
+            Seen::Shell | Seen::Unread => panic!("no agent"),
         };
         assert!(daemon_flag(&[member(
             1,

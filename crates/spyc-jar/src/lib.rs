@@ -26,6 +26,7 @@
 //! - `clean_slate`: what a jar's start leaves behind of its starter (#1845).
 //! - [`attach`]: the attach client, a raw relay to a real terminal.
 //! - [`cli`]: the `spyc-jar` command line.
+//! - `awaited`: a reader that looks for input before each read (#2582).
 //! - `threads`: every thread the crate starts, the OS's refusal an error.
 //! - [`pause`]: a debug build's pause points, the jar's and spyc's, for
 //!   tests.
@@ -53,6 +54,7 @@
 pub const PACKAGE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod attach;
+mod awaited;
 pub mod child_end;
 pub mod clean;
 mod clean_slate;
@@ -78,6 +80,7 @@ pub mod pty;
 pub mod record;
 mod resume;
 pub mod spawn;
+pub mod started_by;
 pub mod state;
 pub mod store;
 mod threads;

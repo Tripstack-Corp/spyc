@@ -162,7 +162,8 @@ pub fn record_roots(roots: &[&Path]) {
 }
 
 /// Reap the sidecars and sockets of spycs that exited without tearing down
-/// (SIGKILL, a crash), which would otherwise be discovery candidates forever.
+/// (SIGKILL, a crash), which would otherwise be discovery candidates forever,
+/// and what one that ended as it restarted left to say it does.
 /// Never touches a live pid's, ours included.
 /// Listed and removed through the state directory's handle
 /// (`crate::state::private`), so a link swapped in for it since spyc's start
@@ -176,7 +177,8 @@ pub fn sweep_orphan_root_markers(state_dir: &Path, our_pid: u32) -> usize {
         let Some(pid) = entry.name.to_str().and_then(|n| {
             let rest = n.strip_prefix("mcp-")?;
             rest.strip_suffix(".root")
-                .or_else(|| rest.strip_suffix(".sock"))?
+                .or_else(|| rest.strip_suffix(".sock"))
+                .or_else(|| rest.strip_suffix(super::behind::RESTARTING))?
                 .parse::<u32>()
                 .ok()
         }) else {
@@ -451,8 +453,15 @@ pub fn start_socket_server(
     Ok(())
 }
 
-/// Clean up the socket file and trusted-root sidecar on shutdown.
+/// Clean up the socket file and trusted-root sidecar on shutdown. A spyc
+/// leaving for an upgrade in place first says it restarts, so none finds its
+/// socket gone with nothing to say why (#2273).
 pub fn cleanup_socket() {
+    if super::behind::leaving()
+        && let Some(dir) = state_dir()
+    {
+        super::behind::mark_in(&dir, std::process::id());
+    }
     if let Some(sock) = socket_path() {
         let _ = crate::state::private::remove(&sock);
     }

@@ -121,11 +121,18 @@ impl App {
             spyc_jar::clean::shown_name(&manifest.name)
         };
         let total = manifest.projects.len();
+        // The save that lists what it kept has failed (#2100).
+        let unsaved = self.say_unsaved();
+        let kept = if unsaved.is_some() {
+            "kept"
+        } else {
+            "kept saved"
+        };
         // A copy of a session another spyc has takes no jar, so only a
         // restore that isn't one says what it left alone.
         let unanswered = (judged.taken.is_none() && !judged.unanswered.is_empty()).then(|| {
             format!(
-                "{} jar(s) didn't answer, left alone and kept saved for a later restore",
+                "{} jar(s) didn't answer, left alone and {kept} for a later restore",
                 judged.unanswered.len()
             )
         });
@@ -204,9 +211,10 @@ impl App {
         }
         if unopened > 0 {
             parts.push(format!(
-                "{unopened} tab(s) unopened, kept saved — session info shows reasons"
+                "{unopened} tab(s) unopened, {kept} — session info shows reasons"
             ));
         }
+        parts.extend(unsaved);
         parts.extend(others.problems.iter().cloned());
         let text = parts.join("; ");
         if parts.len() > 1 {

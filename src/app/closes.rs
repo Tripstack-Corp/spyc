@@ -16,6 +16,7 @@ impl App {
     /// Wait for the programs still ending, and say which weren't seen to end;
     /// `leaving` is what waits, as the event log names it.
     pub(super) fn see_closes_out(&mut self, leaving: &str) {
+        self.finish_skill_work();
         let going = self.closes().going();
         if !going.is_empty() {
             let going = going.join(", ");
@@ -23,7 +24,7 @@ impl App {
         }
         for unseen in self.closes().wait() {
             let said = not_seen_to_end(&unseen);
-            eprintln!("spyc: {said}");
+            crate::stderr_capture::say(format_args!("spyc: {said}"));
             self.state.note_event(&format!("{leaving}: {said}"));
         }
     }
@@ -52,10 +53,23 @@ impl App {
 
     /// Say, on the terminal and in the event log, what `leaving` waits for.
     pub(super) fn say_it_waits(&mut self, leaving: &str, what: &str) {
-        eprintln!("spyc: waiting for {what}…");
+        crate::stderr_capture::say(format_args!("spyc: waiting for {what}…"));
         self.state
             .note_event(&format!("{leaving}: waiting for {what}"));
         self.flush_events();
+    }
+}
+
+/// Says on the terminal that a quit waits for `host`'s program, `what`.
+pub(super) fn says_it_waits(
+    what: &str,
+    host: &crate::pane::pty_host::PtyHost,
+) -> impl FnOnce() + use<> {
+    let what = host
+        .process_id()
+        .map_or_else(|| what.to_string(), |pid| format!("{what} (pid {pid})"));
+    move || {
+        crate::stderr_capture::say(format_args!("spyc: waiting for {what} to exit…"));
     }
 }
 

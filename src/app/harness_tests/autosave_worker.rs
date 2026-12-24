@@ -114,10 +114,7 @@ fn one_autosave_is_in_flight_at_a_time() {
             .sender_awaited(app.loop_waker(Wake::Autosave));
         settle(app, &mut ctx);
         assert_eq!(app.runtime.autosaves.awaited(), 1, "a second one started");
-        assert!(
-            app.runtime.autosave_due.at.is_some(),
-            "the change was dropped"
-        );
+        assert!(app.runtime.autosave.due.is_some(), "the change was dropped");
         assert!(
             ctx.scheduler.next().is_none(),
             "the loop would spin on a deadline that has passed"
@@ -127,6 +124,54 @@ fn one_autosave_is_in_flight_at_a_time() {
         settle(app, &mut ctx);
         app.finish_autosave();
         assert_eq!(saved(), "one");
+    });
+}
+
+/// A change made while an autosave is in flight isn't in what that one
+/// wrote, so its landing doesn't count the change as saved.
+#[test]
+fn a_change_made_as_an_autosave_is_in_flight_is_saved_after_it() {
+    with_something_to_save(|app| {
+        let mut ctx = RunCtx::for_test();
+        settle(app, &mut ctx);
+        assert_eq!(app.runtime.autosaves.awaited(), 1, "premise: in flight");
+        set(app, "two");
+        app.finish_autosave();
+        assert_eq!(
+            saved(),
+            "one",
+            "premise: the first one wrote the first value"
+        );
+        settle(app, &mut ctx);
+        app.finish_autosave();
+        assert_eq!(saved(), "two", "the change made meanwhile is unsaved");
+    });
+}
+
+/// #2539: a tab whose start lands while an autosave is in flight is saved as
+/// soon as that one has landed, with no debounce after it: a crash in those two
+/// seconds would lose the tab.
+#[test]
+fn a_start_that_lands_as_an_autosave_is_in_flight_is_saved_right_after_it() {
+    with_something_to_save(|app| {
+        let mut ctx = RunCtx::for_test();
+        settle(app, &mut ctx);
+        assert_eq!(app.runtime.autosaves.awaited(), 1, "premise: in flight");
+        app.open_pane_tab("cat");
+        assert!(app.runtime.autosave.start_landed, "premise: a start landed");
+        let at = app.view.started_at + Duration::from_secs(4);
+        app.settle_autosave(at, &mut ctx);
+        app.finish_autosave();
+        app.settle_autosave(at, &mut ctx);
+        assert_eq!(
+            app.runtime.autosaves.awaited(),
+            1,
+            "the tab waits unsaved for a debounce"
+        );
+        app.finish_autosave();
+        let manifests = crate::state::sessions::load_manifests();
+        let session = manifests.iter().find(|m| m.id == ID).expect("a save");
+        assert_eq!(session.projects[0].tabs.len(), 1, "the tab isn't saved");
     });
 }
 
@@ -167,4 +212,48 @@ fn a_burst_of_starts_is_saved_once_as_its_last_lands() {
             tab.pane.shutdown_reporting(Duration::from_secs(10), || {});
         }
     });
+}
+
+/// #2539: a `!` capture's start is saved as it lands, not at the debounce,
+/// and so is a background task's: a crash in between would leave its program
+/// running in a jar no save names.
+#[test]
+fn a_capture_or_task_is_saved_as_its_start_lands() {
+    for background in [false, true] {
+        let dir = super::jar_start::short_dir();
+        crate::state::with_state_root(dir.path(), || {
+            let hold = crate::pane::jar::place::HOLD;
+            let mut app =
+                super::jar_start::jar_app(dir.path(), super::jar_start::built_jar(), hold);
+            let mut ctx = RunCtx::for_test();
+            let at = app.view.started_at;
+            app.start_capture("exec cat", "cat", "cat");
+            if background {
+                app.background_capture();
+            }
+            app.settle_autosave(at, &mut ctx);
+            assert_eq!(app.runtime.autosaves.awaited(), 0, "premise: no jar yet");
+            super::jar_start::eventually("the capture's start to finish", || {
+                app.runtime.capture_starts.len() == 1
+            });
+            assert!(app.apply_capture_starts());
+            app.settle_autosave(at, &mut ctx);
+            let saves = app.runtime.autosaves.awaited();
+            assert_eq!(saves, 1, "it waits for the debounce (a task: {background})");
+            app.finish_autosave();
+            let runtime = &mut app.runtime;
+            let host = if background {
+                &mut runtime.background_tasks.tasks[0].host
+            } else {
+                &mut runtime.pending_capture.as_mut().unwrap().host
+            };
+            let jar = host.jar_socket().expect("premise: it runs in a jar");
+            let saved = crate::state::sessions::load_manifests();
+            let named: Vec<_> = (saved.iter().flat_map(|m| &m.tasks))
+                .map(|task| task.jar_socket.as_path())
+                .collect();
+            assert_eq!(named, [jar], "(a task: {background})");
+            host.shutdown(Duration::from_millis(500));
+        });
+    }
 }

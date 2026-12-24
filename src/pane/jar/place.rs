@@ -384,19 +384,20 @@ pub fn connect(
     spyc_jar::client::Client::connect(socket, role, wait, token)
 }
 
-/// [`connect`] as the owner of the jar at `socket`, one of `place`'s, once its
-/// start's mark no longer says that no owner has asked it
-/// ([`start_mark::asking`](super::start_mark::asking)).
+/// [`connect`] as the owner of the jar at `socket`, once its start's mark no
+/// longer says that no owner has asked it
+/// ([`start_mark::asking`](super::start_mark::asking)); `tokens`, where the
+/// jar's place keeps its tokens and marks.
 // SPYC-TRAP(jar-asked-on-disk-first): an owner's hello may start the jar's
 // program, so every one goes through here, [`connect_owner_asking`] or
 // [`connect_owner_at_most`].
 pub fn connect_owner(
-    place: &Place,
+    tokens: &Path,
     socket: &Path,
     wait: std::time::Duration,
     token: &[u8],
 ) -> anyhow::Result<(spyc_jar::client::Client, spyc_jar::proto::Msg)> {
-    super::start_mark::asking(&place.tokens, socket)?;
+    super::start_mark::asking(tokens, socket)?;
     connect(socket, spyc_jar::proto::Role::Owner, wait, token)
 }
 
@@ -459,8 +460,7 @@ pub fn connect_at_most(
     spyc_jar::client::Client::connect_at_most(socket, role, wait, token)
 }
 
-/// [`connect_owner`], given up at `wait` as [`connect_at_most`] is; `tokens`,
-/// where the jar's place keeps its tokens and marks.
+/// [`connect_owner`], given up at `wait` as [`connect_at_most`] is.
 pub fn connect_owner_at_most(
     tokens: &Path,
     socket: &Path,

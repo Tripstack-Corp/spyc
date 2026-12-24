@@ -110,8 +110,8 @@ clipboard writes. How it answers:
   (`INSTALL.md`).
 
   **`:why-status`** opens the active tab's diagnosis in the pager: its state,
-  where that came from (self-reported, scrape-fallback or output-timing), the
-  seconds since its last output, and its hook setup. **`:activity dump`** has
+  where that came from (self-reported, program-reported, scrape-fallback or
+  output-timing), the seconds since its last output, and its hook setup. **`:activity dump`** has
   the same for every pane, with the last report each one received and its
   recent hook events. It keeps an event's name, tool and ids, never its
   arguments, prompts or responses, and treats them as what the agent claimed,
@@ -539,7 +539,9 @@ directory, as a logout and a login within a minute leave it; it puts the socket 
 minute, and `^a R` on that tab then takes it back, its program untouched. If that jar ends first,
 the tab reads `[jar lost]` by itself.
 `^a R` on a tab whose jar still runs asks first, then ends the program in its jar and waits for
-the jar to go before it starts the tab again, with or without jars. A live tab whose jar has lost
+the jar to go before it starts the tab again, with or without jars. Once the tab has seen its
+program exit (`[exited N]`), `^a R` and `:hooks on!` start it again at once, asking nothing, though
+its jar takes a moment longer to go. A live tab whose jar has lost
 its socket and lock file is ended the same way, over the tab's own connection to the jar. `^a R` refuses, and says why,
 where another spyc owns the jar (asked at that moment, naming its pid), where this spyc has no
 token for it, where its jar doesn't answer (stopped, say), and where nothing can tell whether it
@@ -601,7 +603,8 @@ why, and the rest stay on the build they run.
 
 `spyc --jars` lists your jars: each tab's label, whether it's a pane, a task or a `!` capture, its
 agent and project, its program's pid, its jar's pid, the build its jar runs, and whether a spyc
-owns it, with that spyc's pid. A jar that failed keeps a record of why beside its socket
+owns it, with that spyc's pid. One with no label is named by its command, else by the
+directory its program started in. A jar that failed keeps a record of why beside its socket
 (`<socket>.log`), as does a jar whose program has ended, until spyc collects the exit: it says
 how the program ended, its exit code or the signal that ended it. `spyc --jars` names the
 record, a tab whose jar failed says where it is, a tab whose jar went after its program ended
@@ -631,14 +634,19 @@ it was before spyc. `^d` detaches (see [Projects and sessions](projects.md)).
 
 A terminal stays attached while the computer sleeps. If the session drops it because `spyc
 attach` couldn't run for a while, as can happen when the computer briefly wakes in the
-background, it attaches again by itself once it runs, and spyc redraws. Keys typed
-meanwhile are dropped. `^d`, `^\`, and the session ending still end it.
+background, it attaches again by itself once it runs, and spyc redraws. When the session is there
+but doesn't answer it then, as on a computer just woken, `spyc attach` waits for it, and says so
+after 20 s. Keys typed meanwhile are dropped. A session that stops answering a terminal it hasn't
+dropped leaves the screen still, with no word of it, until it goes on. `^\` ends either wait.
+`^d`, `^\`, and the session ending still end the attach.
 
 `^\` ends `spyc attach` only when it arrives alone, as a key press does: a paste that holds
-the byte reaches the program whole. A terminal with the kitty keyboard protocol (Ghostty,
-kitty) sends spyc its own `^\`, which toggles the pane as it does anywhere. On a terminal
-without it (Terminal.app, for one) `^\` in an attached session detaches; `F10` toggles the
-pane there.
+the byte reaches the program whole. If you leave while a very large paste (tens of MB) is
+still waiting to be sent, because the program isn't reading, the last line says how much was
+left. It says nothing of what was sent and not yet read. A terminal with the kitty keyboard
+protocol (Ghostty, kitty) sends spyc its own `^\`, which toggles the pane as it does anywhere.
+On a terminal without it (Terminal.app, for one) `^\` in an attached session detaches; `F10`
+toggles the pane there.
 
 ## Quick Select — labelled overlay picker
 
@@ -663,8 +671,8 @@ match is overlaid with a 1- or 2-letter label.
 - **`q` / `Esc`** — exit without action
 
 `^a u` labels the live pane, so leave the `^a v` scrollback with
-`Esc` first. In an agent that scrolls its own full-screen view,
-scroll there and press `^a u`. At the bottom of a
+`Esc` first; spyc says so if you don't. In an agent that scrolls its own
+full-screen view, scroll there and press `^a u`. At the bottom of a
 codex or agy pane it leaves out the agent's input box and footer, and an
 approval dialog on screen, so a draft you're typing gets no labels.
 

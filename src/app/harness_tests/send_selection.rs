@@ -143,3 +143,48 @@ fn a_directory_gets_a_trailing_slash_and_a_symlink_to_one_does_not() {
         assert_eq!(sent, ["f.txt", "link", "sub/"], "received: {line:?}");
     });
 }
+
+/// #2498: a tab whose program has ended takes no paths, and `^a s` says so
+/// rather than that they were sent.
+#[test]
+fn a_selection_sent_to_a_tab_whose_program_ended_says_so() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        let picked = root.join("f.txt");
+        std::fs::write(&picked, "x").unwrap();
+        let mut app = App::test_app(root.clone());
+        assert!(app.open_pane_tab_in("true", &root), "pane spawned");
+        crate::patience::until(
+            "the tab's program to end",
+            std::time::Duration::from_millis(10),
+            || {
+                let pane = (app.runtime.project_mut().pane_tabs.as_mut())
+                    .expect("the tab")
+                    .active_mut();
+                pane.drain_output();
+                pane.try_harvest_exit_status();
+                pane.exit_status().is_some()
+            },
+        );
+        app.state.active_project_mut().left.picks.insert(&picked);
+        let effects = app.send_selection_to_pane();
+        for effect in effects {
+            let Effect::SendToPane {
+                target,
+                input,
+                on_ok,
+                err_prefix,
+            } = effect
+            else {
+                panic!("expected input for the pane");
+            };
+            app.execute_pane_input(target, input, on_ok, err_prefix);
+        }
+        let said = app.state.flash.as_ref().map(|f| f.text.clone());
+        assert!(
+            said.as_deref().is_some_and(|t| t.contains("has ended")),
+            "nothing says the tab's program has ended: {said:?}"
+        );
+    });
+}

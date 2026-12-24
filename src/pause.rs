@@ -14,6 +14,7 @@
 //! `detach.jar-starting` (`^d`) and `move.jar-starting` (`:detach project`,
 //! `:detach tab`) before the jar starts, and `move.jar-started` once it
 //! runs, before this spyc hears so and lets anything go;
+//! `detach.says`, a `^d` done and its line still to print (#2529);
 //! `foreground.spawned`, a foreground child (`$`, the editor) started and
 //! spyc's own hand-over of the terminal to it still to come (#2136);
 //! `upgrade.left-loop`, the loop ended (an `:upgrade` in place among the
@@ -50,10 +51,18 @@
 //! passed and its kill not yet sent, and `app.gone`, the loop ended and the
 //! `App` dropped, the process still to exit, a panic's unwinding included
 //! (#2556);
+//! `terminal.writes`, the terminal's writer about to write what it holds, once
+//! the test has made the point's FIFO (#2209);
+//! `terminal.restored`, the loop ended and the terminal put back as it was,
+//! before the tabs are ended or left (#2268);
+//! `reader.stops`, the loop ended and the input reader not yet told to stop
+//! (#2530); `input.looks`, the input reader about to look for a key, once the
+//! test has made the point's FIFO (#2574);
 //! `autosave.writing`, the first autosave's worker about to write once the
 //! test has made the point's FIFO ([`at_once_made`]), and `session.writing`,
 //! any other save of a session about to write, on the thread that syncs it,
-//! once the test has made its FIFO (#2549). They are the jar's mechanism
+//! once the test has made its FIFO (#2549); `git.excludes`, a look at an
+//! exclude file outside the worktree, once the test has made its FIFO (#2558). They are the jar's mechanism
 //! (`spyc_jar::pause`), asked for by spyc's own variables: spyc stops at a
 //! point named in `SPYC_PAUSE` (comma-separated), once per process, when the
 //! test has made a FIFO named after it in `SPYC_PAUSE_DIR`, until the test

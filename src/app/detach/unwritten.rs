@@ -2,7 +2,9 @@
 //! unwritten changes. The changes live in this process and its staging
 //! folders, and a saved session carries no mount, so the spyc that takes the
 //! session has none of them. In spyc's own jar a `^d` only frees the
-//! terminal, so it asks nothing; an upgrade in place does.
+//! terminal, so it asks nothing; an upgrade in place does. `:upgrade` asks
+//! once it has looked at the installed spyc, which can take seconds, so only a
+//! key read after the question was drawn answers it (#2580).
 
 use crossterm::event::{KeyCode, KeyEvent};
 
@@ -41,10 +43,14 @@ impl App {
                 self.state.flash_error(format!("can't {verb}: {what}"));
             }
             _ => {
-                self.state.mode = Mode::Prompting(Prompt::simple(
+                let question = Prompt::simple(
                     PromptKind::LeaveConfirm(leaving),
                     format!("{what} — {verb} anyway? [y/N] "),
-                ));
+                );
+                self.state.mode = Mode::Prompting(match leaving {
+                    Leaving::Detach => question,
+                    Leaving::Upgrade => question.answered_once_drawn(),
+                });
             }
         }
         true

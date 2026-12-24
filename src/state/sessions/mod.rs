@@ -461,6 +461,8 @@ pub fn load_manifests_in(dir: &std::path::Path) -> Vec<Manifest> {
         .filter(|e| e.path.extension().is_some_and(|ext| ext == "json"))
         .filter_map(|e| {
             let text = crate::state::private::read_to_string(&e.path).ok()?;
+            #[cfg(test)]
+            mid_read::after_read();
             parse_manifest(serde_json::from_str(&text).ok()?)
         })
         .collect();

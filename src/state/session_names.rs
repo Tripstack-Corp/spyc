@@ -46,6 +46,10 @@ pub fn generate() -> String {
     if let Some(name) = FORCED.with(|f| f.borrow_mut().pop_front()) {
         return name;
     }
+    #[cfg(debug_assertions)]
+    if let Some(name) = asked_for() {
+        return name;
+    }
     // Each draw from the system's random source (a v4 UUID's bits), so
     // draws in a row, as a launch's redraws come (#1732), are each their
     // own: a seed of the clock and the pid gave about 15 names in a launch.
@@ -58,6 +62,23 @@ pub fn generate() -> String {
         b += 1;
     }
     format!("{}_{}", SPICES[a], SPICES[b])
+}
+
+/// A debug build's next name for [`generate`] to give, of those the knob
+/// `SPYC_DRAWN_NAMES` lists, comma-separated: how a test has two spycs draw
+/// one name (#2158). Past the last, or with none that is a session's name,
+/// draws are spyc's own.
+#[cfg(debug_assertions)]
+fn asked_for() -> Option<String> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static GIVEN: AtomicUsize = AtomicUsize::new(0);
+    let asked = spyc_jar::knobs::var("SPYC_DRAWN_NAMES").ok()?;
+    let mut names = asked
+        .split(',')
+        .filter(|n| normalize(n).as_deref() == Some(*n));
+    names
+        .nth(GIVEN.fetch_add(1, Ordering::Relaxed))
+        .map(String::from)
 }
 
 /// Normalize user input for `:name` — uppercase, keep `[A-Z0-9_]`,

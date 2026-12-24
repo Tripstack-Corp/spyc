@@ -264,7 +264,10 @@ zero timeout, and macOS refuses a new one on a socket its peer has closed, so
 the longer timeout is best effort: the rest of the frame is already buffered
 or never coming. Only a client that lets go of the connection when a frame is
 cut short bounds its rest too (`Client::rest_by`): the end of a program still
-being taken back, which a quit waits for (`jar/end_left.rs`).
+being taken back, which a quit waits for (`jar/end_left.rs`). A tab's start
+gives the rest of a frame up too, and the connection with it, once its tab has
+closed (`client/rest.rs`): a jar that stopped partway through one held the
+quit that waits for the start.
 
 ## A pane in a jar
 
@@ -296,6 +299,28 @@ being taken back, which a quit waits for (`jar/end_left.rs`).
   keeps other sends out, and a debug build's pause point `program-start`
   lets `a_signal_sent_before_the_program_has_its_own_group_reaches_it` send
   one there.
+<!-- SPYC-TRAP: jar-pid-held-until-exit-kept -->
+- **A jar holds its program's pid until it has kept the exit** (issue
+  #2083). Once a process is reaped its pid, and the group of that number,
+  can be anyone's, and a jar takes "no exit kept" as proof that the pid is
+  its program's. It reaped the program, wrote the exit's line to its record,
+  and only then kept the exit, so a signal sent in between, up to a
+  `SIGKILL`, could reach another of the user's processes. Now the waiter
+  (`jar/life.rs`, `wait_child`) reads how the program ended with
+  `child_end::wait`, which leaves a zombie that holds the pid and takes no
+  stop for an end, writes the record, and then keeps
+  the exit and reaps under one hold of the state's lock. Every signal goes
+  under that lock after a look at the exit: `signal_group` takes the lock's
+  guard, so a send without it doesn't compile. The record is written before
+  the lock is taken: whoever sees the exit finds its line, and no file is
+  written under the lock. The waiter holds no other lock when it takes the
+  state's. An upgrade finds the waiter parked, the zombie left to the new
+  image, or done, the exit kept and the program reaped: never in between.
+  `a_programs_pid_stays_held_until_its_exit_is_kept` stops a jar at its
+  debug pause point `program-noted`, and
+  `a_program_that_ended_as_its_linger_ran_out_is_sent_no_hangup` and
+  `a_program_that_ended_in_its_grace_is_sent_no_kill` stop one at
+  `end-begins` and `end-kills`.
 <!-- SPYC-TRAP: jar-lock-remade-locked -->
 - **A jar's lock file made again is locked before it has its name** (review
   finding A10). A cleaner of `$TMPDIR` may delete a jar's lock file, and
@@ -594,7 +619,8 @@ being taken back, which a quit waits for (`jar/end_left.rs`).
   have no timeout, every change they wait for wakes them (the B9 rule, SPYC-TRAP
   `jar-wake-takes-the-lock`). The waiter blocks in `waitid` without
   reaping, counted as parked meanwhile, and reaps only when no upgrade
-  runs. macOS's `waitid`, asked for an end alone, answers at once for a
+  runs, as it keeps the exit (SPYC-TRAP `jar-pid-held-until-exit-kept`).
+  macOS's `waitid`, asked for an end alone, answers at once for a
   program that has only stopped, as `^z` stops a tab's: the waiter asked
   again at once, and the jar used most of a core until the program went on.
   Every such wait, spyc's own among them, now asks `child_end.rs`, which

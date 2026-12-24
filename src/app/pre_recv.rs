@@ -89,7 +89,7 @@ impl App {
         if self.apply_graveyard_outcomes() {
             ctx.draw.mark(3);
         }
-        if self.apply_wiring_outcomes() {
+        if self.apply_wiring_outcomes() | self.apply_skill_outcomes() {
             ctx.draw.mark(3);
         }
 
@@ -215,8 +215,9 @@ impl App {
         if pane_draw {
             ctx.draw.mark(pane_reason);
         }
-        // A tab whose jar ended its lease is taken back (`pane_starts`).
-        if self.retake_lapsed_tabs() {
+        // A tab that shows this session's own screen (`own_screen`), and one
+        // whose jar ended its lease, taken back (`pane_starts`).
+        if self.let_own_screen_go(terminal) | self.retake_lapsed_tabs() {
             ctx.draw.mark(3);
         }
 
@@ -352,8 +353,8 @@ impl App {
         // P3-2 crash-sufficient autosave: debounce a session save after any
         // session-relevant change (tab/cwd/vsplit/project-home/geometry),
         // firing ~AUTOSAVE_DEBOUNCE after the last change so a SIGKILL loses
-        // at most that window. Armed only while dirty ⇒ idle stays 0 dps; it
-        // never needs a redraw, so nothing to mark.
+        // at most that window. Armed only while dirty ⇒ idle stays 0 dps. It
+        // marks a redraw itself when it flashes a failed save.
         self.settle_autosave(now_pre, ctx);
 
         // An `$EDITOR` (or an agent) writing a member spyc extracted leaves no

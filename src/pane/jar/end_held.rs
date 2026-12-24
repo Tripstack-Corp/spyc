@@ -210,6 +210,7 @@ pub fn end_held(
     own: Option<&OwnLink>,
     watch: Option<&Watch>,
 ) -> anyhow::Result<()> {
+    let _asking = watch.map(Watch::reads_while_wanted);
     let mut ending = Ending {
         socket,
         process,
@@ -362,7 +363,7 @@ fn end_as_owner(
     unanswered: &mut bool,
 ) -> anyhow::Result<bool> {
     let (socket, process) = (ending.socket, ending.process);
-    match super::place::connect_owner(place, socket, ending.left(), token) {
+    match super::place::connect_owner(&place.tokens, socket, ending.left(), token) {
         Ok((client, _)) => {
             if end_through(client, ending)? {
                 return Ok(true);
