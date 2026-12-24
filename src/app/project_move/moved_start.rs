@@ -385,6 +385,7 @@ mod tests {
             app.settle_autosave(ctx.last_refresh, &mut ctx);
             let at = ctx.scheduler.next().expect("nothing wakes the loop again");
             app.settle_autosave(at, &mut ctx);
+            app.finish_autosave();
             let saved = crate::state::sessions::load_manifests();
             assert_eq!(saved.len(), 1, "{saved:?}");
             assert_eq!(saved[0].projects.len(), 1, "the project that went is saved");
