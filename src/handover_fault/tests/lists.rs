@@ -1255,6 +1255,16 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the MCP socket and its root marker, which every spyc makes for itself",
     ),
     (
+        "src/mcp/behind.rs",
+        "mark_in",
+        "the empty file that says a spyc restarts, which says where no program runs or whose it is",
+    ),
+    (
+        "src/mcp/behind.rs",
+        "publish_behind",
+        "the empty file that says a spyc restarts, which says where no program runs or whose it is",
+    ),
+    (
         "src/merge_driver.rs",
         "run_merge_driver",
         "git's merge driver: the merged file and the user's git config",

@@ -1,7 +1,9 @@
 //! The wait for a session's spyc that `spyc attach` can't reach at its MCP
 //! socket, or that doesn't answer there, while its jar runs it: it may be
 //! between images (#1991), have lost its socket (#2052), or have a loop that
-//! answers nothing. Its jar tells it from a spyc that died (`spyc_runs`).
+//! answers nothing. Its jar tells it from a spyc that died (`spyc_runs`), and
+//! what it left in spyc's state says when it is between images
+//! (`mcp::restarting`): then it is waited for however long it takes (#2273).
 
 use std::path::Path;
 use std::time::Instant;
@@ -28,20 +30,21 @@ pub(super) fn waited_for_restart(socket: &Path) -> anyhow::Result<bool> {
 /// The answer to `spyc/behind` of the session's spyc `pid`, out of reach
 /// as `how` says while the session's jar at `socket` runs it: it may be
 /// between images (#1991), have lost its socket (#2052), or have a loop
-/// that answers nothing, which nothing here tells apart. Waited for up to
-/// [`UPGRADE_WAIT`], saying so, however it stays out of reach. `Ok(None)`
-/// when it can't say (`mcp::ask_behind`), or its jar no longer runs it, the session's end for
-/// the attach to find. An error when the wait runs out: the clock bounds the
-/// wait and decides nothing, so nothing attaches.
+/// that answers nothing. Waited for, saying so, for as long as it says it is
+/// between images ([`Wait`]), and else up to [`UPGRADE_WAIT`], however it
+/// stays out of reach. `Ok(None)` when it can't say (`mcp::ask_behind`), or
+/// its jar no longer runs it, the session's end for the attach to find. An
+/// error when the wait runs out: the clock bounds the wait and decides
+/// nothing, so nothing attaches.
 pub(super) fn after_restart(
     socket: &Path,
     pid: u32,
     mut how: OutOfReach,
 ) -> anyhow::Result<Option<crate::mcp::Behind>> {
-    eprintln!("spyc: the session's spyc {how}, and may be restarting: waiting for it");
-    // The deadline is read after each look, so an attach stopped past it
-    // still looks once before it ends.
-    let until = Instant::now() + UPGRADE_WAIT;
+    let mut wait = Wait::start();
+    if !wait.goes_on_restarting(pid) {
+        eprintln!("spyc: the session's spyc {how}, and may be restarting: waiting for it");
+    }
     loop {
         std::thread::sleep(TAKEOVER_POLL);
         match crate::mcp::ask_behind(pid) {
@@ -51,10 +54,60 @@ pub(super) fn after_restart(
                 None => return Ok(None),
             },
         }
+        // Read after each look, so an attach stopped past the deadline still
+        // looks once before it ends.
         anyhow::ensure!(
-            Instant::now() < until,
+            wait.goes_on(pid),
             "its spyc still {how}, and may be restarting"
         );
+    }
+}
+
+/// A wait for a session's spyc whose jar runs it: up to [`UPGRADE_WAIT`], the
+/// clock starting again for as long as that spyc says it is between its
+/// images (`mcp::restarting`), which no clock ends (#2273).
+pub(super) struct Wait {
+    until: Instant,
+    /// When a spyc that restarts has taken long enough to say so again.
+    slow_at: Instant,
+    /// Whether it has said that the spyc restarts, and that it still does.
+    said: bool,
+    said_slow: bool,
+}
+
+impl Wait {
+    pub(super) fn start() -> Self {
+        let until = Instant::now() + UPGRADE_WAIT;
+        Self {
+            until,
+            slow_at: until,
+            said: false,
+            said_slow: false,
+        }
+    }
+
+    /// Whether to go on waiting for the spyc `pid`.
+    pub(super) fn goes_on(&mut self, pid: u32) -> bool {
+        self.goes_on_restarting(pid) || Instant::now() < self.until
+    }
+
+    /// Whether the spyc `pid` says it is between its images, told to the
+    /// user the first time it does, and once more when it is slow.
+    fn goes_on_restarting(&mut self, pid: u32) -> bool {
+        if !crate::mcp::restarting(pid) {
+            return false;
+        }
+        let now = Instant::now();
+        self.until = now + UPGRADE_WAIT;
+        if !std::mem::replace(&mut self.said, true) {
+            eprintln!(
+                "spyc: the session's spyc is restarting for an upgrade: waiting for it (^C stops waiting)"
+            );
+        }
+        if now >= self.slow_at && !std::mem::replace(&mut self.said_slow, true) {
+            eprintln!("spyc: it is still restarting: waiting on");
+        }
+        true
     }
 }
 

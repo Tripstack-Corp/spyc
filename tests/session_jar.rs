@@ -1259,6 +1259,8 @@ fn a_bare_spyc_attach_asks_which_of_several_sessions() {
     terminal.quit_spyc();
 }
 
+/// #2286: with nothing to attach to and nothing saved, `spyc attach` says so
+/// in plain words and how to get a session it could attach to.
 #[test]
 fn spyc_attach_says_what_runs_when_no_session_matches() {
     let dirs = Dirs::new();
@@ -1276,7 +1278,11 @@ fn spyc_attach_says_what_runs_when_no_session_matches() {
     };
     let said = attach(&["attach"]);
     assert!(
-        said.contains("no session runs in a jar of its own") && !said.contains("spyc -r"),
+        said.contains("no session runs in the background")
+            && said.contains("`spyc` starts one")
+            && said.contains("`^d`")
+            && !said.contains("spyc -r")
+            && !said.contains("jar"),
         "{said}"
     );
 
@@ -1285,6 +1291,31 @@ fn spyc_attach_says_what_runs_when_no_session_matches() {
     assert!(
         said.contains("no session named SAGE") && said.contains(NAME),
         "{said}"
+    );
+}
+
+/// #2273: a spyc that quits leaves no word that it restarts, which would
+/// have `spyc attach` wait for it.
+#[test]
+fn a_spyc_that_quits_doesnt_say_it_restarts() {
+    let dirs = Dirs::new();
+    let mut plain = Attached::start(&dirs, &[]);
+    let state = dirs.state.join("spyc");
+    let own = plain.child.process_id().unwrap();
+    eventually("spyc answers at its MCP socket", || {
+        state.join(format!("mcp-{own}.sock")).exists()
+    });
+    plain.quit_spyc();
+    let left: Vec<_> = std::fs::read_dir(&state)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert!(!left.is_empty(), "premise: spyc's state is there");
+    assert!(
+        !left
+            .iter()
+            .any(|n| n.to_string_lossy().ends_with(".restarting")),
+        "a spyc that quit says it restarts: {left:?}"
     );
 }
 
@@ -1325,9 +1356,11 @@ impl Drop for EndTabJar {
 /// #1846: a spyc that wasn't in a jar of its own, gone while its tab's
 /// program runs on in the tab's jar (its terminal quit), is brought back by
 /// `spyc -r`, not `spyc attach`: a bare `spyc attach` says so. While that
-/// spyc is only stopped, without the jar's token, while another spyc owns
-/// the jar, once the program has ended (its jar lingering with the exit), and
-/// once the jar has ended too, it says only that no session runs.
+/// spyc is only stopped, without the jar's token, and while another spyc owns
+/// the jar, it names no `spyc -r`. Once the program has ended (its jar
+/// lingering with the exit), and once the jar has ended too, as a reboot
+/// leaves it, it names the session `spyc -r` restores (#2286), never saying
+/// that its programs start afresh: the one whose exit its jar holds doesn't.
 #[test]
 fn spyc_attach_names_spyc_r_while_a_saved_sessions_tab_still_runs() {
     let dirs = Dirs::new();
@@ -1346,6 +1379,7 @@ fn spyc_attach_names_spyc_r_while_a_saved_sessions_tab_still_runs() {
     eventually("the tab's program runs in its jar", || {
         described(&tab.0, "program_pid").is_some()
     });
+    let name = saved_sessions::saved_names(&dirs.state).remove(0);
     let attach = || {
         let out = Command::new(env!("CARGO_BIN_EXE_spyc"))
             .arg("attach")
@@ -1362,7 +1396,7 @@ fn spyc_attach_names_spyc_r_while_a_saved_sessions_tab_still_runs() {
     // copy it.
     let said = attach();
     assert!(
-        said.contains("no session runs in a jar of its own") && !said.contains("spyc -r"),
+        said.contains("no session runs in the background") && !said.contains("spyc -r"),
         "it named `spyc -r` for a session whose spyc runs: {said}"
     );
     let spyc = plain
@@ -1379,7 +1413,7 @@ fn spyc_attach_names_spyc_r_while_a_saved_sessions_tab_still_runs() {
     let said = attach();
     rustix::process::kill_process(spyc, rustix::process::Signal::CONT).unwrap();
     assert!(
-        said.contains("no session runs in a jar of its own") && !said.contains("spyc -r"),
+        said.contains("no session runs in the background") && !said.contains("spyc -r"),
         "it named `spyc -r` for a session whose spyc is stopped, not gone: {said}"
     );
     rustix::process::kill_process(spyc, rustix::process::Signal::KILL).unwrap();
@@ -1393,7 +1427,7 @@ fn spyc_attach_names_spyc_r_while_a_saved_sessions_tab_still_runs() {
     });
     let said = attach();
     assert!(
-        said.contains("no session runs in a jar of its own") && said.contains("spyc -r"),
+        said.contains("no session runs in the background") && said.contains("spyc -r"),
         "it didn't say `spyc -r` brings the session back: {said}"
     );
 
@@ -1407,7 +1441,7 @@ fn spyc_attach_names_spyc_r_while_a_saved_sessions_tab_still_runs() {
     let said = attach();
     std::fs::rename(&aside, &token).unwrap();
     assert!(
-        said.contains("no session runs in a jar of its own") && !said.contains("spyc -r"),
+        said.contains("no session runs in the background") && !said.contains("spyc -r"),
         "it named `spyc -r` for a jar whose token isn't kept: {said}"
     );
 
@@ -1420,7 +1454,7 @@ fn spyc_attach_names_spyc_r_while_a_saved_sessions_tab_still_runs() {
     let said = attach();
     drop(owner);
     assert!(
-        said.contains("no session runs in a jar of its own") && !said.contains("spyc -r"),
+        said.contains("no session runs in the background") && !said.contains("spyc -r"),
         "it named `spyc -r` for a jar another spyc owns: {said}"
     );
     eventually("the jar's owner has gone", || {
@@ -1437,10 +1471,16 @@ fn spyc_attach_names_spyc_r_while_a_saved_sessions_tab_still_runs() {
     eventually("the jar has its program's exit", || {
         described(&tab.0, "exit").is_some()
     });
+    let restores = |said: &str| {
+        said.contains("no session runs in the background")
+            && said.contains(&format!("`spyc -r` restores the saved session {name}"))
+            && !said.contains("afresh")
+            && !said.contains("still")
+    };
     let said = attach();
     assert!(
-        said.contains("no session runs in a jar of its own") && !said.contains("spyc -r"),
-        "it said programs still run once the program had ended: {said}"
+        restores(&said),
+        "with the program ended it didn't say `spyc -r` restores the session: {said}"
     );
 
     tab.end();
@@ -1450,8 +1490,34 @@ fn spyc_attach_names_spyc_r_while_a_saved_sessions_tab_still_runs() {
     });
     let said = attach();
     assert!(
-        said.contains("no session runs in a jar of its own") && !said.contains("spyc -r"),
-        "it named `spyc -r` with nothing left to bring back: {said}"
+        restores(&said),
+        "with the tab's jar gone it didn't say `spyc -r` restores the session: {said}"
+    );
+}
+
+/// A session whose token is gone while it runs, as one that quits deletes it
+/// before it ends: `spyc attach` says it may be quitting and what to do.
+#[test]
+fn spyc_attach_says_a_session_without_a_token_may_be_quitting() {
+    let dirs = Dirs::new();
+    let _jar = session(&dirs, NAME);
+    let socket = session_socket(&dirs, NAME);
+    let token = (dirs.state.join("spyc/jar-tokens")).join(socket.file_stem().unwrap());
+    std::fs::remove_file(&token).expect("premise: the session's token is kept there");
+    let out = Command::new(env!("CARGO_BIN_EXE_spyc"))
+        .arg("attach")
+        .env_clear()
+        .env(test_jars::LIFELINE, test_jars::lifeline())
+        .envs(dirs.env())
+        .stdin(Stdio::null())
+        .fork_output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(
+        said.contains("is quitting, or its token was deleted")
+            && said.contains("again in a moment"),
+        "{said}"
     );
 }
 

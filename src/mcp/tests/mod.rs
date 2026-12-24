@@ -1054,8 +1054,9 @@ fn collect_pids_follows_a_rewritten_root() {
     );
 }
 
-/// A spyc that died without tearing down leaves its sidecar and socket. They
-/// are swept at the next start, and a live one's never are.
+/// A spyc that died without tearing down leaves its sidecar and socket, and
+/// one that died as it restarted the word that it does (#2273). They are
+/// swept at the next start, and a live one's never are.
 #[test]
 fn orphan_root_markers_are_swept_and_live_ones_kept() {
     let state = tempfile::tempdir().unwrap();
@@ -1068,11 +1069,12 @@ fn orphan_root_markers_are_swept_and_live_ones_kept() {
         format!("mcp-{ours}.sock"),
         format!("mcp-{dead}.root"),
         format!("mcp-{dead}.sock"),
+        format!("mcp-{dead}.restarting"),
         "mcp-owners.json".to_string(),
     ] {
         std::fs::write(state.path().join(name), b"x").unwrap();
     }
-    assert_eq!(sweep_orphan_root_markers(state.path(), ours), 2);
+    assert_eq!(sweep_orphan_root_markers(state.path(), ours), 3);
     let mut left: Vec<String> = std::fs::read_dir(state.path())
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())

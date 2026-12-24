@@ -48,6 +48,12 @@ All persistent state lives under XDG paths (`$XDG_STATE_HOME` or
   an attacker can plant in a cloned repo takes part. Written at socket
   start, rewritten when a root moves, removed on cleanup; a crashed
   spyc's is swept at the next start.
+- `mcp-<pid>.restarting` — that spyc is between its images: an upgrade in
+  place left it as the old image's socket went, and the new image, which
+  keeps the pid, removes it once it answers `spyc/behind`. `spyc attach`
+  waits while it is there and the session's jar runs that pid (#2273), so
+  a slow restart isn't ended by a clock; the jar tells a spyc that died,
+  whose file is swept at the next start.
 - `jar-tokens/`, `jar-token-owners/` — each jar's token, and the process
   table of the spyc that wrote it.
 - `jar-bin/` — the store of jar binaries.
