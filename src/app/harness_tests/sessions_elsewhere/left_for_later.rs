@@ -498,6 +498,31 @@ fn a_pick_asks_again_of_a_task_a_running_spyc_names() {
     });
 }
 
+/// #2226: the picker's answer that another spyc was letting a jar go is from
+/// before the pick, and the jar may be free by then: a pick asks again
+/// rather than leave the tab detached for a spyc that has let it go.
+#[test]
+fn a_pick_asks_again_of_a_jar_that_was_on_its_way_to_another_spyc() {
+    in_a_home(|dir| {
+        let jar = silent_jar(dir, "theirs");
+        let tab = elsewhere::tab("cat", crate_root(), "let-go-pane", &jar);
+        elsewhere::save_here(1, "LET_GO", crate_root(), vec![tab]);
+        let judged = crate::state::sessions::Judged {
+            on_its_way: std::iter::once(jar).collect(),
+            ..Default::default()
+        };
+        let mut app = App::test_app(dir.to_path_buf());
+        app.open_session_picker("sessions", vec![record(1)], vec![Some(judged)]);
+        let _ = app.pick_session(0);
+        assert_eq!(
+            (restored(&app), app.state.session_pick.is_some()),
+            (false, true),
+            "restored on the picker's answer, and asking again"
+        );
+        settle_pick(&mut app);
+    });
+}
+
 /// #2339: the spyc that takes that session on holds the closed project's jar
 /// too: no look offers it, to be ended there.
 #[test]

@@ -70,6 +70,15 @@ impl OwnJar {
         }
     }
 
+    /// It with a terminal attached, the `attaches`th since spyc linked.
+    #[cfg(test)]
+    #[must_use]
+    pub fn with_terminal(self, attaches: u64) -> Self {
+        self.attaches.store(attaches, Ordering::SeqCst);
+        self.attached.store(true, Ordering::SeqCst);
+        self
+    }
+
     /// The name the session goes by: its name file's, else its address.
     pub fn name(&self) -> &str {
         &self.name

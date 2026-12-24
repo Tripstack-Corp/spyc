@@ -426,6 +426,9 @@ fn shown_to(shown: Option<&(u32, String)>, pid: u32) -> Option<String> {
 /// it is shown as, its pid still there for a signal.
 #[cfg(all(test, target_os = "linux"))]
 fn signalable(pid: u32) -> Signalable {
+    if NOT_PERMITTED.get() == Some(pid) {
+        return Signalable::NotPermitted;
+    }
     match SHOWN_STAT.with_borrow(|s| shown_to(s.as_ref(), pid)) {
         Some(stat) if crate::running::stat_has_ended(&stat) => Signalable::NoSuchProcess,
         Some(_) => Signalable::Yes,
@@ -497,6 +500,9 @@ thread_local! {
     /// mounted, or hides those spyc may not look at (`hidepid`, #2533).
     #[cfg(target_os = "linux")]
     pub static PROC_HIDDEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A pid this thread may not signal, as another user's is.
+    #[cfg(target_os = "linux")]
+    pub static NOT_PERMITTED: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
     /// What the next read on this thread finds in a `/proc/<pid>/stat`: a
     /// program's that ends right after that read (#2533).
     #[cfg(target_os = "linux")]
