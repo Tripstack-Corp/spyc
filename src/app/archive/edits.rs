@@ -402,11 +402,13 @@ impl App {
         crate::app::state::archive::read_only_refusal(&mount.capability)
     }
 
-    /// The mount and journal path a staged file stands for.
+    /// The mount and journal path a staged file stands for: by where the member
+    /// is staged, whatever a pending rename shows at that name, and whether or
+    /// not it is an archive open itself.
     pub(super) fn staged_owner(&self, real: &Path) -> Option<(PathBuf, String)> {
-        let at = self.mount_path_for_staged(real)?;
-        let (mount, _) = self.state.mounts.member_of(&at)?;
-        let entry = mount.entry_at(&at)?;
+        let mut mounts = self.state.mounts.iter();
+        let mount = mounts.find(|m| real.starts_with(&m.staging_root))?;
+        let entry = mount.placed_at(real.strip_prefix(&mount.staging_root).ok()?)?;
         Some((mount.archive().to_path_buf(), entry.inner.clone()))
     }
 
