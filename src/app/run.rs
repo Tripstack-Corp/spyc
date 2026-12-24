@@ -970,19 +970,8 @@ impl App {
 /// asked to end, given a moment to, then killed. A task's and a capture's
 /// goes the same way (`capture_starts::at_quit`).
 pub(super) fn end_at_quit(what: &str, host: &mut crate::pane::pty_host::PtyHost) {
-    let waits = says_it_waits(what, host);
+    let waits = super::closes::says_it_waits(what, host);
     host.shutdown_reporting(Duration::from_millis(250), waits);
-}
-
-/// Says on the terminal that a quit waits for `host`'s program, `what`.
-pub(super) fn says_it_waits(
-    what: &str,
-    host: &crate::pane::pty_host::PtyHost,
-) -> impl FnOnce() + use<> {
-    let what = host
-        .process_id()
-        .map_or_else(|| what.to_string(), |pid| format!("{what} (pid {pid})"));
-    move || eprintln!("spyc: waiting for {what} to exit…")
 }
 
 /// Close `host`'s jar connection once what spyc queued for it is written, or
