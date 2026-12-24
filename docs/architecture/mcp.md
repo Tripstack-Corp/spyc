@@ -79,11 +79,13 @@ to ask, one gone or a tab under `[pane] jars = false`, the launching spyc's
 socket is taken when it answers. After that come the spycs rooted at the
 agent's directory or above, each only when it says it holds the pane, as a
 restored tab's does. A jar that says it holds another tab, or a capture, isn't
-the pane's (`pane::jar::whose`): then a spyc that holds the pane, the launching
-one or one found by its root, is taken only when it runs in that jar. While none
-has it, the proxy answers in place, reading only, refuses what would change
-something, and looks again at each request, so once `spyc -r` has the tab the
-next call reaches it.
+the pane's (`pane::jar::whose`), nor is one not told its tab yet, its spyc having
+ended just after the start, whose socket isn't named by that pane's id
+(`place::short_name`): then a spyc that holds the pane, the launching one or one
+found by its root, is taken only when it runs in that jar. While none has it,
+the proxy answers in place, reading only, refuses what would change something,
+and looks again at each request, so once `spyc -r` has the tab the next call
+reaches it.
 
 The owner is asked because the jar named may not be the pane's. A spyc run in
 another spyc's pane sees that pane's `SPYC_JAR_SOCKET`, and a 3.0.0 spyc
