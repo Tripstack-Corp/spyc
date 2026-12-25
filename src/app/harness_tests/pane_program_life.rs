@@ -50,12 +50,6 @@ const MEANT: &[(&str, &str, usize, &str)] = &[
         "a row of a process table, never run",
     ),
     (
-        "app/streaming.rs",
-        "sleep 0.2; exit 3",
-        1,
-        "a capture that fails on purpose",
-    ),
-    (
         "app/clipboard.rs",
         "sleep 10",
         1,
