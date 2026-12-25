@@ -211,6 +211,13 @@ fn a_ctrl_d_starts_no_ended_tab_again() {
         || starting_tab::drawn_since(&a.seen, from).contains("alpha-files.txt"),
         || a.tail(),
     );
+    // One still there as spyc leaves is offered to the next spyc, in a pop-up
+    // that takes the keys below.
+    eventually(
+        "the capture's jar goes",
+        || world.jars().len() == 1,
+        || a.tail(),
+    );
     let before = every_run(&world);
     a.type_keys(b"\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
@@ -442,7 +449,14 @@ fn a_closed_project_opened_again_starts_its_ended_tabs() {
     };
     a.type_keys(b" x");
     draws("spyc asks before it closes kbeta", "(1running)?");
-    a.type_keys(b"y j");
+    a.type_keys(b"y");
+    // Opened again sooner, it takes the running program's jar back as that ends.
+    eventually(
+        "kbeta's jars go, its running program ended",
+        || world.jars().len() == 1,
+        || a.tail(),
+    );
+    a.type_keys(b" j");
     draws("the switcher lists kbeta after alpha, closed", "[2]kbeta");
     a.type_keys(b"2");
     let again = || every_run(&world).values().all(|n| *n == 3);
