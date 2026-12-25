@@ -104,7 +104,7 @@ impl Cover {
         // By real path a claim made in a checkout ends where another begins.
         let reaches = |root: Option<&PathBuf>| root.is_none() || root == file.root.as_ref();
         match self {
-            Self::Checkout(root) => file.root.as_ref() == Some(root) || file.real == *root,
+            Self::Checkout(root) => file.root.as_ref() == Some(root),
             Self::Under(claimed) => {
                 reaches(claimed.root.as_ref()) && file.real.starts_with(&claimed.real)
                     || claimed.repo.as_ref().is_some_and(|(shared, under)| {
