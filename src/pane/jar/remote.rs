@@ -526,14 +526,7 @@ impl Reached<'_> {
             }
             // SPYC-TRAP(remote-start-once): the start was sent, so its host
             // is asked for it; it isn't said not to have started.
-            Began::Unheard(why) => {
-                tab.forget_far_jar(&self.start.place);
-                Err(Unsettled::Fails(anyhow::anyhow!(
-                    "the tab's jar on {} didn't answer: {}",
-                    tab.host,
-                    shown(&why)
-                )))
-            }
+            Began::Unheard(why) => Err(Unsettled::Unknown(shown(&why))),
         }
     }
 
