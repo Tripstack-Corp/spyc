@@ -104,7 +104,7 @@ impl Ssh {
         command
             .args(["-N", "-T", "-o", "RemoteCommand=none"])
             .args(["-o", "ForkAfterAuthentication=no"])
-            .args(["-o", "ClearAllForwardings=yes"])
+            .args(["-o", "ClearAllForwardings=yes", "-o", "GatewayPorts=no"])
             .args(["-o", "ControlMaster=yes", "-o", "ControlPersist=no"])
             .arg("-o")
             .arg(control_option)
@@ -278,7 +278,8 @@ impl Link {
     /// configuration (`-F /dev/null`), and the user's own forwards for the
     /// host don't come with it. A link with no socket of its own
     /// (`control` `None`) is refused: which master would answer is the
-    /// user's configuration's guess.
+    /// user's configuration's guess. A TCP `-L` that names no address of its
+    /// own listens on loopback alone, as the master takes `GatewayPorts=no`.
     pub fn forward_command(
         &self,
         request: ForwardRequest,

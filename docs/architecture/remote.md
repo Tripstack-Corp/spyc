@@ -31,7 +31,9 @@ the user's configuration may not decide, spyc's own options do:
   line's `-L` and `-R`, so a forward spyc asks of its master, and its cancel, go
   through `Link::forward_command` alone: `ssh <NO_FORWARDING> -F /dev/null -S
   <socket> -O forward|cancel -L|-R <spec> <alias>`. It reads no configuration,
-  as a request to a master needs only its socket.
+  as a request to a master needs only its socket. The master takes
+  `GatewayPorts=no`, so a TCP forward with no address of its own listens on
+  loopback alone (#2293).
 - **No agent and no X11.** Every `ssh` spyc runs (the master, every helper,
   every `-O` request) starts with `-o ForwardAgent=no -o ForwardX11=no`
   (`remote::ssh::NO_FORWARDING`), put there by the one function that makes them.
