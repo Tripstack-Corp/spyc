@@ -110,6 +110,7 @@ mod macos {
 #[cfg(not(target_os = "macos"))]
 mod elsewhere {
     /// Nothing is ever taken off.
+    #[expect(clippy::empty_enums, reason = "`!` takes no methods")]
     pub enum Kept {}
 
     pub const fn let_go(_: &std::path::Path) -> Option<Kept> {
