@@ -101,10 +101,11 @@ sources set it:
   payload sets `"fullyIdle": false` when background tasks, subagents, or
   scheduled jobs remain in flight, so the reporter turns that turn end's `done`
   into `waiting` when work is pending. For Claude, the reporter keeps only how
-  many entries each list had, never their descriptions or commands, and the note
-  reads "1 background task"; for agy, the note reads "background work". The
-  page watch Claude keeps open after publishing or watching an artifact doesn't
-  count: it wakes the agent only when someone comments. When
+  many entries each list had and how many were shells or subagents, never their
+  descriptions or commands, and the note reads "2 shells, 1 helper", or "1
+  background task" for another kind; for agy, the note reads "background work".
+  The page watch Claude keeps open after publishing or watching an artifact
+  doesn't count: it wakes the agent only when someone comments. When
   the work finishes, the agent starts a turn by itself, its turn-start hook
   (`UserPromptSubmit` or `PreInvocation`) reports `working`, and the next `Stop`
   decides again.
@@ -463,6 +464,10 @@ need: no screen, no transcript. A row's branch and worktree are the tab's, as
 `get_spyc_context` gives them, read on a worker for each agent when the board
 opens and after the agent prints (`src/app/agent_board/places.rs`), never on a
 timer.
+
+The same counts end a row (#2427), from the last turn end's hook, or from
+agy's statusline (`TabInfo::background`). A turn that has begun since makes
+them unknown, which shows as no count, never as 0.
 
 **Seen and later (#2426).** `s` on the board clears a finished turn as a look at
 its tab would, with no recap. `<` puts an agent off: `attention::needs_user`

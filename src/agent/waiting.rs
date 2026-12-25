@@ -243,6 +243,8 @@ mod tests {
             termination_reason: None,
             fully_idle: None,
             background_tasks: tasks,
+            background_shells: None,
+            background_helpers: None,
             session_crons: crons,
             error: None,
             detail: None,

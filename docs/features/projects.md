@@ -125,7 +125,14 @@ gave it:
 | `error` | runs a program that [reported one](pane.md) itself; its dot is a red `✕` |
 | `finished` | ended its turn; under **Needs you** until you have looked at its tab |
 | `needs you` | is blocked, and didn't say on what |
-| `waiting: 2 background tasks` | ended its turn with work running that will wake it |
+| `waiting: 2 shells, 1 helper` | ended its turn with work running that will wake it |
+
+An agent that says how much work it has in the background shows how many shells
+and helpers (subagents) that is, after its own note if it gave one: `waiting:
+CI · 1 shell`. Anything else it runs is `1 other task`. These are counts only,
+never what any of it is. Claude Code says so as its turn ends, so its count
+goes when its next turn begins, and Antigravity says so throughout. Codex
+doesn't, and has none.
 
 `j`/`k` step from agent to agent, `Enter` goes to the highlighted one as
 `Space !` would, `/` searches, and `q` closes the board. Two keys deal with an

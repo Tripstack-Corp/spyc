@@ -28,6 +28,7 @@ use super::run::RunCtx;
 use super::scheduler::Deadline;
 use super::state::ProjectId;
 use super::{App, Effect, PagerView, attention};
+use crate::agent::status_hook::Background;
 use crate::pane::{AgentActivity, PaneTabs, TabEntry, TabInfo};
 use crate::state::sessions::AgentKind;
 use crate::ui::agent_board::{Board, Dot, Group, Row, age, next_age};
@@ -86,6 +87,17 @@ fn why(info: &TabInfo, group: Group, closed: bool) -> String {
     word.to_owned()
 }
 
+/// [`why`], and the background work the agent has running where that doesn't
+/// say so already, as a `waiting` with the hook's own note does.
+fn why_and_work(info: &TabInfo, group: Group, closed: bool) -> String {
+    let why = why(info, group, closed);
+    let work = info.background().filter(|_| !closed);
+    match work.and_then(Background::words) {
+        Some(work) if !why.contains(&work) => format!("{why} \u{b7} {work}"),
+        _ => why,
+    }
+}
+
 /// The tab's dot, for one with something to show.
 const fn dot(info: &TabInfo, group: Group) -> Option<Dot> {
     let needed = matches!(group, Group::NeedsYou | Group::Later);
@@ -140,7 +152,7 @@ impl Rows<'_> {
                 format!("tab {}", tab + 1)
             },
             age,
-            why: why(info, group, closed),
+            why: why_and_work(info, group, closed),
             checkout: self.places.of(&info.id),
             gone: false,
         });

@@ -4,6 +4,7 @@
 use std::time::Instant;
 
 use super::{AgentActivity, TabInfo};
+use crate::agent::status_hook::Background;
 
 impl TabInfo {
     /// The activity its dot shows: a done the user hasn't seen keeps its teal
@@ -48,6 +49,28 @@ impl TabInfo {
         Some(detail.map_or(std::borrow::Cow::Borrowed(label), |detail| {
             std::borrow::Cow::Owned(format!("{label} · {}", detail.as_str()))
         }))
+    }
+
+    /// The background work the tab's agent says it has running (#2427): what
+    /// Antigravity's latest statusline shows, else what the turn end its hook
+    /// last reported listed. `None` for an agent that doesn't say, as one does
+    /// not once a prompt has begun its next turn. Claude's `Notification` is
+    /// about the turn before it, so it changes nothing.
+    pub fn background(&self) -> Option<Background> {
+        let line = self.statusline.as_ref().map(|(line, _)| line);
+        if let Some(agy) = line.and_then(|line| line.agy.as_ref()) {
+            let helpers = agy.subagents.iter().filter(|s| s.running).count();
+            return Some(Background {
+                shells: 0,
+                helpers: u32::try_from(helpers).unwrap_or(u32::MAX),
+                other: agy.task_count,
+            });
+        }
+        let events = self.recent_hook_events.iter().rev();
+        events
+            .map(|(event, ..)| event)
+            .find(|event| event.hook_event_name != "Notification")?
+            .background()
     }
 
     /// Time `new`, the state the walk at `now` settled on, from when it began.

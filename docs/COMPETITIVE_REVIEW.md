@@ -266,9 +266,9 @@ board, grouped by what each needs and why (`Space b`, #2424, #2425), which
 `Space !` and the tab's menu say too, and with each agent's branch and
 worktree.
 On the board a turn can be marked seen, or an agent put off until its state
-changes, without a visit (#2426).
+changes, without a visit (#2426). A row counts the shells and helpers its agent
+has in the background, never saying what they are (#2427).
 Filed for 3.1:
-- an agent's background work while it waits, from `background_tasks` (#2427);
 - a timeline of agent turns from the events log (#2428);
 - the progress of a run of worktrees, such as 2 of 3 merged, which needs a
   design first (#2429);
