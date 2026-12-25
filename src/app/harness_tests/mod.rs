@@ -610,6 +610,7 @@ mod vsplit;
 mod why_status;
 mod writes_to_pane;
 mod yank_dir;
+mod yank_lines;
 
 mod session_restore;
 mod shell_agents;
