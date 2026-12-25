@@ -77,28 +77,17 @@ mod seam_contract {
         );
         let s = e.screen();
 
-        let mut via_rs = Frame::default();
-        assert!(
-            s.fill_from_render_state(&mut via_rs),
-            "the render state fill must succeed on a live viewport"
-        );
         let mut via_grid = Frame::default();
         s.fill_from_grid_ref(&mut via_grid);
-
-        assert_eq!(
-            (via_rs.rows, via_rs.cols),
-            (via_grid.rows, via_grid.cols),
-            "geometry"
+        let mut reader = Reader::new();
+        assert!(
+            reader.begin(s.t, s.geometry()).is_some(),
+            "the render state fill must succeed on a live viewport"
         );
-        assert_eq!(via_rs.styles, via_grid.styles, "cell styles");
-        assert_eq!(via_rs.wrapped, via_grid.wrapped, "row wrap flags");
-        let text_of = |f: &Frame| {
-            (0..f.rows)
-                .map(|r| f.row_string(r))
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        assert_eq!(text_of(&via_rs), text_of(&via_grid), "cell text");
+        let via_rs = reader.frame();
+
+        assert_eq!(via_rs.size(), via_grid.size(), "geometry");
+        assert_eq!(via_rs.rows, via_grid.rows, "styles, text and wraps");
     }
 
     /// A scrolled-back view reads history, and the offset clamps to what
@@ -344,11 +333,11 @@ mod frame_cost {
             e.process(format!("\x1b[{row};1Hrow {row}").as_bytes());
         }
         assert!(e.screen().contents().contains("row 60"));
-        let before = e.screen().rows_read.get();
+        let before = e.screen().rows_read();
         e.process(b"\x1b[8;1Hnew 8");
         let text = e.screen().contents();
         assert!(text.contains("new 8") && text.contains("row 60"));
-        let read = e.screen().rows_read.get() - before;
+        let read = e.screen().rows_read() - before;
         assert!((1..=2).contains(&read), "{read} rows read for one changed");
     }
 
@@ -358,9 +347,104 @@ mod frame_cost {
         let mut e = <GhosttyEngine as Engine>::new(60, 200, 0);
         e.process(b"at rest");
         let _ = e.screen().contents();
-        let before = e.screen().rows_read.get();
+        let before = e.screen().rows_read();
         let _ = e.screen().contents();
-        assert_eq!(e.screen().rows_read.get(), before);
+        assert_eq!(e.screen().rows_read(), before);
+    }
+}
+
+/// A frame keeps the rows that didn't change. Whatever was done to the
+/// terminal, it must read as one filled whole by coordinate, which keeps
+/// nothing and uses no changed mark.
+#[cfg(test)]
+mod kept_rows {
+    use super::super::*;
+    use proptest::prelude::*;
+
+    /// A frame held through a synchronized update is an earlier screen's, and
+    /// isn't compared.
+    fn assert_as_filled_whole(e: &GhosttyEngine, after: &str) {
+        if e.screen().holding() {
+            return;
+        }
+        let mut whole = Frame::default();
+        e.screen().fill_from_grid_ref(&mut whole);
+        e.screen().with_frame(|kept| {
+            assert_eq!(kept.size(), whole.size(), "after {after}");
+            for (y, (k, w)) in kept.rows.iter().zip(&whole.rows).enumerate() {
+                assert_eq!(k, w, "row {y} after {after}");
+            }
+        });
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(400))]
+
+        #[test]
+        fn a_frame_kept_in_part_is_the_screen(
+            script in prop::collection::vec(any::<u8>(), 1..600),
+            steps in prop::collection::vec((0..6_u8, 1..12_u16, 1..40_u16), 1..40),
+        ) {
+            let mut e = <GhosttyEngine as Engine>::new(8, 30, 100);
+            let stream = crate::fuzz_support::escape_stream(&script);
+            let mut chunks = stream.chunks(stream.len() / steps.len() + 1);
+            for (what, a, b) in steps {
+                e.process(chunks.next().unwrap_or(b"\r\nx"));
+                match what {
+                    // Read through history and back, as a pager opening does.
+                    0 => {
+                        e.screen_mut().set_scrollback(usize::from(a));
+                        assert_as_filled_whole(&e, "a scroll");
+                        e.screen_mut().set_scrollback(0);
+                    }
+                    1 => e.screen_mut().set_size(a, b),
+                    // Two changes between frames.
+                    2 => continue,
+                    _ => {}
+                }
+                assert_as_filled_whole(&e, "output");
+            }
+        }
+    }
+
+    /// The programs recorded for the engine's spike, a read at a time.
+    #[test]
+    fn recorded_programs_read_as_the_screen_at_every_step() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("spikes/vt-engine/fixtures");
+        let mut frames = 0;
+        for name in [
+            "agent-claude",
+            "agent-codex",
+            "agent-agy",
+            "htop",
+            "heavy-redraw",
+            "shell-color",
+        ] {
+            let bytes = std::fs::read(dir.join(format!("{name}.bin"))).expect("a recording");
+            let mut e = <GhosttyEngine as Engine>::new(24, 80, 1_000);
+            for chunk in bytes.chunks(61) {
+                e.process(chunk);
+                assert_as_filled_whole(&e, name);
+                frames += usize::from(!e.screen().holding());
+            }
+        }
+        assert!(frames > 300, "{frames} frames compared");
+    }
+
+    /// A jar's snapshot brings another terminal of the same size: no row of
+    /// the one before it is kept.
+    #[test]
+    fn a_restored_terminal_keeps_no_row_of_the_last() {
+        let mut from = <GhosttyEngine as Engine>::new(4, 20, 100);
+        from.process(b"new");
+        let snapshot = from.encode_snapshot().expect("encodes");
+        let mut e = <GhosttyEngine as Engine>::new(4, 20, 100);
+        e.process(b"old\r\nold\r\nold\r\nold");
+        assert!(e.screen().contents().contains("old"));
+        assert!(e.restore_snapshot(&snapshot));
+        assert_eq!(e.screen().contents().trim_end(), "new");
+        assert_as_filled_whole(&e, "a restore");
     }
 }
 

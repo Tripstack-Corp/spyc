@@ -94,7 +94,7 @@ Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): a hosted program's PTY and eng
 `GhosttyEngine` carries a raw `GhosttyTerminal` from `spyc-vt-sys`, which the C
 API makes neither `Send` nor `Sync`. `unsafe impl Send` is what lets `Pane`
 keep its shape: the engine lives in an `Arc<Mutex<PaneEngine>>`, the parser
-worker thread writes bytes into it, and the render pass locks it to read.
+worker thread writes bytes into it, and the main thread locks it to read.
 
 **Why this is sound, and what would break it.** The library never asks for
 thread *affinity* — it asks for *serialization*, repeatedly and in writing:
@@ -105,15 +105,24 @@ several threads is exactly `Send` without `Sync`, and the mutex is what
 provides it. The terminal is never shared unlocked and never reached from two
 threads at once.
 
+The render state is apart from the terminal. `ghostty_render_state_begin_update`
+reads the terminal, and the calls after it read only the render state's own
+memory, so a draw (`Pane::with_frame`) lets the engine go after the first and
+reads the rest while the worker parses. The render state has a mutex of its own,
+taken after the engine's and never by the worker's parsing. The marks of what
+changed are the terminal's and each update clears them, so a terminal has one
+render state: a second would each miss what the other took. An engine given
+another terminal, from a jar's snapshot, gets a new one.
+
 It would stop being sound if the library grew thread-local state, or if any
 code path reached the terminal outside the mutex. The second is the one to
 watch, because it is an ordinary-looking mistake: every read goes through
-`Pane::with_screen` / `with_screen_mut`, and a new accessor that captures the
-raw handle instead would compile.
+`Pane::with_frame`, `with_screen` or `with_screen_mut`, and a new accessor that
+captures the raw handle instead would compile.
 
 **Why not an actor.** The alternative was to confine the terminal to the worker
 thread and hand the renderer a copy. It was rejected on measurement, not taste.
-The render path now reads through `ghostty_render_state_*`, whose two-phase
+The render path reads through `ghostty_render_state_*`, whose two-phase
 `begin_update` / `end_update` split exists (in its own documentation) for
 "callers that synchronize access to the terminal state (e.g. with a lock shared
 with an IO thread)": only `begin_update` touches the terminal, so the lock

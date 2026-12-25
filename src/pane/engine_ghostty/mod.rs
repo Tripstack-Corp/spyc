@@ -10,10 +10,12 @@
 //!
 //! Instead a frame is **materialized once** into [`Frame`] and every read
 //! answers from it. The live viewport fills through `ghostty_render_state_*`,
-//! which walks rows and cells with cursors rather than resolving coordinates:
-//! 19.3 us for the same frame, 4.15x cheaper, reading the identical fields
-//! (both sides compute `wide`; an earlier measurement that let the render state
-//! skip it reported a flattering 7x).
+//! which walks rows and cells with cursors rather than resolving coordinates,
+//! and only the rows that changed since the last frame are read ([`reader`]).
+//!
+//! A draw goes through [`read_frame`], which holds the pane's lock only while
+//! libghostty copies those rows out, and reads them after it. Everything else
+//! reads through [`GhosttyScreen`] with the lock held throughout.
 //!
 //! History reads — `ui::scrollback` walking back through the buffer — cannot
 //! use the render state, which only ever presents the terminal's live
@@ -35,7 +37,8 @@
 //!
 //! See the `ghostty-terminal-send` trap anchor below.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 // SPYC-TRAP(vendored-libc-symbols): linking `spyc_vt_sys` brings no C library
 // function into spyc, which depends on the ghostty pin and the vendoring recipe.
@@ -49,7 +52,8 @@ use spyc_vt_sys::{ffi, scrollback};
 
 use super::engine::{CellStyle, Color, Engine, MouseEncoding, MouseMode, TerminalScreen, Wide};
 use super::modes::{Modes, SharedModes};
-use frame::Frame;
+pub use frame::Frame;
+use reader::Reader;
 
 mod frame;
 #[cfg(test)]
@@ -57,6 +61,7 @@ mod jar_fidelity;
 mod jar_snapshot;
 mod keys;
 pub use jar_snapshot::snapshot_decodes;
+mod reader;
 mod replies;
 
 /// DEC mode 2027 — grapheme clustering. See `GhosttyEngine::new` for why spyc
@@ -66,18 +71,16 @@ const MODE_GRAPHEME_CLUSTER: u16 = 2027;
 /// DEC mode 2026 — synchronized output.
 const MODE_SYNCHRONIZED_OUTPUT: u16 = 2026;
 
-/// The `unsafe` blocks below lean on three facts. `t` is live from `new`,
-/// which asserts it, to `Drop`. `rs`, `it` and `rc` are null if their
-/// constructor failed, which every render-state call answers with an error or
-/// `false`. And the engine is `Send` but not `Sync`, so a `&self` method never
-/// reaches the handles from two threads, and none runs during a `&mut self` one.
+/// The `unsafe` blocks below lean on two facts. `t` is live from `new`, which
+/// asserts it, to `Drop`. And the engine is `Send` but not `Sync`, so a `&self`
+/// method never reaches it from two threads, and none runs during a `&mut self`
+/// one.
 pub struct GhosttyScreen {
     t: ffi::GhosttyTerminal,
-    /// Reused across frames; `begin_update` is the only call needing the
-    /// terminal, which is what keeps the pane's lock window to one call.
-    rs: ffi::GhosttyRenderState,
-    it: ffi::GhosttyRenderStateRowIterator,
-    rc: ffi::GhosttyRenderStateRowCells,
+    /// The frame reads answer from, and what fills it. It has a lock of its
+    /// own, always taken after the engine's, so that [`read_frame`] can keep it
+    /// while the worker parses: `process` never takes it.
+    reader: Arc<Mutex<Reader>>,
     rows: u16,
     cols: u16,
     /// Scrollback view offset in rows. ghostty addresses history by
@@ -92,7 +95,7 @@ pub struct GhosttyScreen {
     /// through this screen. Without it a zero budget still shows history,
     /// which is what `scrollback_capacity_zero_emits_only_live` catches.
     budget: usize,
-    frame: RefCell<Frame>,
+    /// The reader has the screen as it is.
     frame_valid: Cell<bool>,
     /// The frame shows the live viewport at the current size, so it can be
     /// held through a synchronized update.
@@ -107,9 +110,33 @@ pub struct GhosttyScreen {
     /// How often a reader has gone through [`Self::with_frame`].
     #[cfg(test)]
     frame_reads: Cell<usize>,
-    /// How many rows the live viewport's frames have read from the engine.
-    #[cfg(test)]
-    rows_read: Cell<usize>,
+}
+
+/// Run `f` with the screen of `engine` as it is now, letting `engine` go
+/// before `f` runs: it is held while the rows that changed are copied out.
+///
+/// `f` must not read the same engine's screen, which would wait for the frame
+/// `f` has.
+pub fn read_frame<R>(engine: MutexGuard<'_, GhosttyEngine>, f: impl FnOnce(&Frame) -> R) -> R {
+    let reader = Arc::clone(&engine.inner.reader);
+    let mut reader = lock(&reader);
+    engine.inner.copy_changes(&mut reader);
+    drop(engine);
+    f(reader.frame())
+}
+
+/// Lock a reader, tolerating a panic of an earlier draw: a frame is whole
+/// again once the next one is begun.
+fn lock(reader: &Mutex<Reader>) -> MutexGuard<'_, Reader> {
+    reader.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[allow(
+    clippy::arc_with_non_send_sync,
+    reason = "the engine's own `Send` covers it: see its SAFETY comment"
+)]
+fn new_reader() -> Arc<Mutex<Reader>> {
+    Arc::new(Mutex::new(Reader::new()))
 }
 
 pub struct GhosttyEngine {
@@ -124,7 +151,9 @@ pub struct GhosttyEngine {
     reason = "the raw handle is the point; soundness argument is the trap anchor"
 )]
 // SAFETY: libghostty-vt asks for serialized access, not thread affinity, and
-// without `Sync` one thread at a time reaches the handles.
+// without `Sync` one thread at a time reaches the terminal. The render state in
+// `reader` may be read by a thread that has let the engine go: it is memory of
+// its own, which only the holder of the reader's mutex reaches.
 unsafe impl Send for GhosttyEngine {}
 
 impl Drop for GhosttyEngine {
@@ -133,15 +162,6 @@ impl Drop for GhosttyEngine {
         // SAFETY: `drop` runs once, so each non-null handle is freed once and
         // never used after; `replies` came from `Box::into_raw` in `new`.
         unsafe {
-            if !s.rc.is_null() {
-                ffi::ghostty_render_state_row_cells_free(s.rc);
-            }
-            if !s.it.is_null() {
-                ffi::ghostty_render_state_row_iterator_free(s.it);
-            }
-            if !s.rs.is_null() {
-                ffi::ghostty_render_state_free(s.rs);
-            }
             if !s.t.is_null() {
                 ffi::ghostty_terminal_free(s.t);
             }
@@ -352,143 +372,17 @@ impl GhosttyScreen {
         self.frame_valid.set(false);
     }
 
-    /// Fill `frame` from the render state — the live viewport only.
-    fn fill_from_render_state(&self, frame: &mut Frame) -> bool {
-        let (rows, cols) = self.geometry();
-        // SAFETY: the handles hold the facts on `GhosttyScreen`. `it` and `rc`
-        // are read before `rs` is next updated, every out pointer is a local of
-        // the type its tag names, and `gb` describes `scratch` exactly.
-        unsafe {
-            if ffi::ghostty_render_state_begin_update(self.rs, self.t) != spyc_vt_sys::SUCCESS {
-                return false;
-            }
-            // Everything past here reads only render-state memory, which is
-            // why the pane's lock need not be held for it.
-            if ffi::ghostty_render_state_end_update(self.rs) != spyc_vt_sys::SUCCESS {
-                return false;
-            }
-            let mut it = self.it;
-            if ffi::ghostty_render_state_get(
-                self.rs,
-                RsData::GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR,
-                (&raw mut it).cast(),
-            ) != spyc_vt_sys::SUCCESS
-            {
-                return false;
-            }
-            frame.clear_for(rows, cols);
-            let mut scratch = [0u8; 64];
-            while ffi::ghostty_render_state_row_iterator_next(it) {
-                let mut rc = self.rc;
-                if ffi::ghostty_render_state_row_get(
-                    it,
-                    RsRowData::GHOSTTY_RENDER_STATE_ROW_DATA_CELLS,
-                    (&raw mut rc).cast(),
-                ) != spyc_vt_sys::SUCCESS
-                {
-                    return false;
-                }
-                let mut row_raw: ffi::GhosttyRow = 0;
-                let mut wrapped = false;
-                if ffi::ghostty_render_state_row_get(
-                    it,
-                    RsRowData::GHOSTTY_RENDER_STATE_ROW_DATA_RAW,
-                    (&raw mut row_raw).cast(),
-                ) == spyc_vt_sys::SUCCESS
-                {
-                    let _ = ffi::ghostty_row_get(
-                        row_raw,
-                        RowData::GHOSTTY_ROW_DATA_WRAP,
-                        (&raw mut wrapped).cast(),
-                    );
-                }
-                frame.wrapped.push(wrapped);
-                #[cfg(test)]
-                self.rows_read.set(self.rows_read.get() + 1);
-
-                let mut col = 0u16;
-                while ffi::ghostty_render_state_row_cells_next(rc) {
-                    let mut raw: ffi::GhosttyCell = 0;
-                    let wide = if ffi::ghostty_render_state_row_cells_get(
-                        rc,
-                        CellsData::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW,
-                        (&raw mut raw).cast(),
-                    ) == spyc_vt_sys::SUCCESS
-                    {
-                        wide_from_raw(raw)
-                    } else {
-                        Wide::Narrow
-                    };
-
-                    let start = u32::try_from(frame.text.len()).unwrap_or(u32::MAX);
-                    // A spacer tail carries no glyph of its own.
-                    if wide != Wide::Tail {
-                        let mut gb = ffi::GhosttyBuffer {
-                            ptr: scratch.as_mut_ptr(),
-                            cap: scratch.len(),
-                            len: 0,
-                        };
-                        if ffi::ghostty_render_state_row_cells_get(
-                            rc,
-                            CellsData::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8,
-                            (&raw mut gb).cast(),
-                        ) == spyc_vt_sys::SUCCESS
-                            && gb.len <= scratch.len()
-                        {
-                            frame
-                                .text
-                                .push_str(&String::from_utf8_lossy(&scratch[..gb.len]));
-                        }
-                    }
-                    let end = u32::try_from(frame.text.len()).unwrap_or(u32::MAX);
-                    frame.spans.push((start, end));
-
-                    let mut styled = false;
-                    let _ = ffi::ghostty_render_state_row_cells_get(
-                        rc,
-                        CellsData::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_HAS_STYLING,
-                        (&raw mut styled).cast(),
-                    );
-                    let st = if styled {
-                        let mut sty = default_style();
-                        let _ = ffi::ghostty_render_state_row_cells_get(
-                            rc,
-                            CellsData::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE,
-                            (&raw mut sty).cast(),
-                        );
-                        sty
-                    } else {
-                        default_style()
-                    };
-                    let mut cell = style_from(&st, wide);
-                    if let Some(bg) = content_tag_bg(raw) {
-                        cell.bg = bg;
-                    }
-                    frame.styles.push(cell);
-                    col += 1;
-                }
-                // A short row still owes the grid its full width.
-                while col < cols {
-                    let n = u32::try_from(frame.text.len()).unwrap_or(u32::MAX);
-                    frame.spans.push((n, n));
-                    frame.styles.push(CellStyle::default());
-                    col += 1;
-                }
-            }
-        }
-        frame.styles.len() == usize::from(rows) * usize::from(cols)
-    }
-
     /// Fill `frame` by coordinate. Serves history reads, where the render
     /// state cannot help, and is the reference the render-state fill is
     /// pinned against.
     fn fill_from_grid_ref(&self, frame: &mut Frame) {
         let (rows, cols) = self.geometry();
-        frame.clear_for(rows, cols);
+        frame.reshape(rows, cols);
         let base = self.history_rows_raw().saturating_sub(self.view);
-        for r in 0..rows {
-            let y = u32::try_from(base + usize::from(r)).unwrap_or(u32::MAX);
-            frame.wrapped.push(self.row_wrapped_at(y));
+        for (r, row) in frame.rows.iter_mut().enumerate() {
+            let y = u32::try_from(base + r).unwrap_or(u32::MAX);
+            row.clear();
+            row.wrapped = self.row_wrapped_at(y);
             for c in 0..cols {
                 let mut gr = empty_grid_ref();
                 // SAFETY: `t` is live, and `gr` is a writable grid ref.
@@ -499,10 +393,8 @@ impl GhosttyScreen {
                         &raw mut gr,
                     )
                 } == spyc_vt_sys::SUCCESS;
-                let start = u32::try_from(frame.text.len()).unwrap_or(u32::MAX);
                 if !ok {
-                    frame.spans.push((start, start));
-                    frame.styles.push(CellStyle::default());
+                    row.push(CellStyle::default());
                     continue;
                 }
                 let mut raw: ffi::GhosttyCell = 0;
@@ -529,13 +421,10 @@ impl GhosttyScreen {
                         )
                     } == spyc_vt_sys::SUCCESS
                     {
-                        frame
-                            .text
+                        row.text
                             .extend(buf[..n].iter().filter_map(|c| char::from_u32(*c)));
                     }
                 }
-                let end = u32::try_from(frame.text.len()).unwrap_or(u32::MAX);
-                frame.spans.push((start, end));
                 let mut st = default_style();
                 // SAFETY: `gr` is valid as above, and `st` is a writable `GhosttyStyle`.
                 let _ = unsafe { ffi::ghostty_grid_ref_style(&raw const gr, &raw mut st) };
@@ -543,7 +432,7 @@ impl GhosttyScreen {
                 if let Some(bg) = content_tag_bg(raw) {
                     cell.bg = bg;
                 }
-                frame.styles.push(cell);
+                row.push(cell);
             }
         }
     }
@@ -575,21 +464,36 @@ impl GhosttyScreen {
         ok == spyc_vt_sys::SUCCESS && w
     }
 
-    /// Materialize the frame if a `process` / resize / scroll invalidated it.
-    fn ensure_frame(&self) {
+    /// Bring `reader` up to the screen as it is, if a `process`, a resize or a
+    /// scroll changed it. The rows are copied out here and only read later,
+    /// when someone asks for the frame.
+    fn copy_changes(&self, reader: &mut Reader) {
         if self.frame_valid.get() || self.holding() {
             return;
         }
-        let mut frame = self.frame.borrow_mut();
         // The render state presents the live viewport only, so a scrolled-back
         // view has to go the long way.
-        if self.view != 0 || !self.fill_from_render_state(&mut frame) {
-            self.fill_from_grid_ref(&mut frame);
-        }
+        let live = if self.view == 0 {
+            reader.begin(self.t, self.geometry())
+        } else {
+            None
+        };
+        let frame = if let Some(frame) = live {
+            frame
+        } else {
+            let frame = reader.fill();
+            self.fill_from_grid_ref(frame);
+            frame
+        };
         frame.cursor = self.live_cursor_position();
         frame.cursor_hidden = self.live_hide_cursor();
+        frame.modes = self.modes(false);
         self.frame_live.set(self.view == 0);
         self.frame_valid.set(true);
+    }
+
+    fn lock_reader(&self) -> MutexGuard<'_, Reader> {
+        lock(&self.reader)
     }
 
     /// The child is partway through a synchronized update: keep presenting the
@@ -617,8 +521,9 @@ impl GhosttyScreen {
     fn with_frame<R>(&self, f: impl FnOnce(&Frame) -> R) -> R {
         #[cfg(test)]
         self.frame_reads.set(self.frame_reads.get() + 1);
-        self.ensure_frame();
-        f(&self.frame.borrow())
+        let mut reader = self.lock_reader();
+        self.copy_changes(&mut reader);
+        f(reader.frame())
     }
 }
 
@@ -629,14 +534,14 @@ impl TerminalScreen for GhosttyScreen {
 
     fn cursor_position(&self) -> (u16, u16) {
         if self.holding() {
-            return self.frame.borrow().cursor;
+            return self.lock_reader().frame().cursor;
         }
         self.live_cursor_position()
     }
 
     fn hide_cursor(&self) -> bool {
         if self.holding() {
-            return self.frame.borrow().cursor_hidden;
+            return self.lock_reader().frame().cursor_hidden;
         }
         self.live_hide_cursor()
     }
@@ -685,20 +590,11 @@ impl TerminalScreen for GhosttyScreen {
     }
 
     fn cell_style(&self, row: u16, col: u16) -> Option<CellStyle> {
-        self.with_frame(|f| f.idx(row, col).and_then(|i| f.styles.get(i).copied()))
+        self.with_frame(|f| f.cell_style(row, col))
     }
 
     fn cell_text(&self, row: u16, col: u16, out: &mut String) -> bool {
-        self.with_frame(|f| {
-            let Some(i) = f.idx(row, col) else {
-                return false;
-            };
-            let Some(&(s, e)) = f.spans.get(i) else {
-                return false;
-            };
-            out.push_str(&f.text[s as usize..e as usize]);
-            true
-        })
+        self.with_frame(|f| f.cell_text(row, col, out))
     }
 
     fn read_row(&self, row: u16, cell: impl FnMut(u16, CellStyle, &str)) {
@@ -706,42 +602,15 @@ impl TerminalScreen for GhosttyScreen {
     }
 
     fn contents(&self) -> String {
-        self.with_frame(|f| {
-            (0..f.rows)
-                .map(|r| f.row_string(r))
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
+        self.with_frame(Frame::contents)
     }
 
     fn contents_between(&self, sr: u16, sc: u16, er: u16, ec: u16) -> String {
-        self.with_frame(|f| {
-            let mut out = String::new();
-            for r in sr..=er.min(f.rows.saturating_sub(1)) {
-                let first = if r == sr { sc } else { 0 };
-                let last = if r == er { ec } else { f.cols };
-                for c in first..last.min(f.cols) {
-                    let Some(i) = f.idx(r, c) else { break };
-                    let (s, e) = f.spans[i];
-                    if s == e {
-                        if f.styles[i].wide != Wide::Tail {
-                            out.push(' ');
-                        }
-                    } else {
-                        out.push_str(&f.text[s as usize..e as usize]);
-                    }
-                }
-                // A soft wrap continues the line; only a hard end breaks it.
-                if r != er && !f.wrapped.get(usize::from(r)).copied().unwrap_or(false) {
-                    out.push('\n');
-                }
-            }
-            out
-        })
+        self.with_frame(|f| f.contents_between(sr, sc, er, ec))
     }
 
     fn row_wrapped(&self, row: u16) -> bool {
-        self.with_frame(|f| f.wrapped.get(usize::from(row)).copied().unwrap_or(false))
+        self.with_frame(|f| f.row_wrapped(row))
     }
 
     fn scrollback(&self) -> usize {
@@ -816,35 +685,20 @@ impl Engine for GhosttyEngine {
         );
         let replies = Box::into_raw(Box::default());
         configure(t, scrollback_rows, replies);
-        let mut rs: ffi::GhosttyRenderState = std::ptr::null_mut();
-        let mut it: ffi::GhosttyRenderStateRowIterator = std::ptr::null_mut();
-        let mut rc: ffi::GhosttyRenderStateRowCells = std::ptr::null_mut();
-        // SAFETY: null allocators select the default one, and each slot is a
-        // writable handle that stays null if its constructor fails.
-        unsafe {
-            let _ = ffi::ghostty_render_state_new(std::ptr::null(), &raw mut rs);
-            let _ = ffi::ghostty_render_state_row_iterator_new(std::ptr::null(), &raw mut it);
-            let _ = ffi::ghostty_render_state_row_cells_new(std::ptr::null(), &raw mut rc);
-        }
         Self {
             inner: GhosttyScreen {
                 t,
-                rs,
-                it,
-                rc,
+                reader: new_reader(),
                 rows,
                 cols,
                 view: 0,
                 budget: scrollback_rows,
-                frame: RefCell::new(Frame::default()),
                 frame_valid: Cell::new(false),
                 frame_live: Cell::new(false),
                 synchronized: false,
                 replies,
                 #[cfg(test)]
                 frame_reads: Cell::new(0),
-                #[cfg(test)]
-                rows_read: Cell::new(0),
             },
             modes: SharedModes::default(),
         }
@@ -928,21 +782,25 @@ impl Engine for GhosttyEngine {
 impl GhosttyEngine {
     /// Publish the modes: the last step of whatever may have changed one.
     fn publish_modes(&self) {
-        let s = &self.inner;
         // SAFETY: as in `take_replies`.
-        let program_events = unsafe { (*s.replies).has_events() };
-        self.modes.publish(Modes {
-            kitty_flags: keys::flags(s.t),
-            application_cursor: s.application_cursor(),
-            bracketed_paste: s.bracketed_paste(),
-            alternate_screen: s.alternate_screen(),
-            mouse: s.mouse_protocol(),
-            program_events,
-        });
+        let program_events = unsafe { (*self.inner.replies).has_events() };
+        self.modes.publish(self.inner.modes(program_events));
     }
 }
 
 impl GhosttyScreen {
+    /// The modes now, and whether there are `program_events` to take.
+    fn modes(&self, program_events: bool) -> Modes {
+        Modes {
+            kitty_flags: keys::flags(self.t),
+            application_cursor: self.application_cursor(),
+            bracketed_paste: self.bracketed_paste(),
+            alternate_screen: self.alternate_screen(),
+            mouse: self.mouse_protocol(),
+            program_events,
+        }
+    }
+
     /// Resize to `rows` x `cols`, viewing the live screen again.
     pub fn set_size(&mut self, rows: u16, cols: u16) {
         // SAFETY: `t` is live.
