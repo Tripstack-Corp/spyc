@@ -876,10 +876,14 @@ fn a_detach_typed_behind_other_keys_as_the_client_connects_detaches() {
 /// client has asked it why, and got no answer (its pause
 /// `describe-unanswered`). With what lets the jar go on.
 fn asking_a_stopped_jar() -> (Jar, Attached, impl Fn()) {
+    asking_a_stopped_jar_held(&Pauses::new(&["describe-unanswered"]), "describe-unanswered")
+}
+
+/// [`asking_a_stopped_jar`], its client to stop at `points` of `pauses`.
+fn asking_a_stopped_jar_held(pauses: &Pauses, points: &str) -> (Jar, Attached, impl Fn() + use<>) {
     use rustix::process::{Pid, Signal, kill_process};
-    let pauses = Pauses::new(&["describe-unanswered"]);
     let jar = Jar::start_with(&["--deadline-ms", "3000"]);
-    let term = Attached::start_env(&jar, &pauses.env("describe-unanswered"));
+    let term = Attached::start_env(&jar, &pauses.env(points));
     let of = |pid: u32| Pid::from_raw(i32::try_from(pid).unwrap()).unwrap();
     let (client, stopped) = (of(term.pid()), of(jar.process.id()));
     kill_process(client, Signal::STOP).unwrap();
@@ -917,10 +921,14 @@ fn a_client_outwaits_a_jar_stopped_for_long() {
     term.type_until_shown("back");
 }
 
-/// #1925: `^\` leaves a client that waits for a jar that answers nothing.
+/// #1925: `^\` leaves a client that waits for a jar that answers nothing. The
+/// client is held once it has put the terminal back, its last line not yet
+/// written, where a loaded machine can leave it for a while.
 #[test]
 fn ctrl_backslash_leaves_the_wait_for_a_stopped_jar() {
-    let (_jar, mut term, go_on) = asking_a_stopped_jar();
+    let pauses = Pauses::new(&["describe-unanswered", "attach-given-back"]);
+    let (_jar, mut term, go_on) =
+        asking_a_stopped_jar_held(&pauses, "describe-unanswered,attach-given-back");
     let mut patience = patience::Patience::new("the client to leave");
     while term.running() {
         term.type_keys(&[0x1c]);

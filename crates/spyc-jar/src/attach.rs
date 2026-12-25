@@ -103,6 +103,7 @@ pub fn run(socket: &Path, token: &[u8]) -> anyhow::Result<()> {
     crate::panic_at::reached(crate::panic_at::Point::AttachRelay);
     let ended = relay(socket, token);
     drop(given_back);
+    crate::pause::at("attach-given-back");
     let why = ended?;
     eprintln!("[{why}]");
     Ok(())
