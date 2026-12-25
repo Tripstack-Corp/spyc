@@ -116,16 +116,18 @@ struct Window<'a> {
 }
 
 impl Window<'_> {
+    /// Resize it, once what it was sent before is noted: what comes after is
+    /// drawn on the new size.
     fn resize(&mut self, size: (u16, u16)) {
-        self.term.resize(size.0, size.1);
         let seen = self.term.seen.lock().unwrap().len();
         self.resizes.push((seen, size));
+        self.term.resize(size.0, size.1);
     }
 
-    /// Whether the window lacks cells spyc takes to be on it.
-    fn stale(&self) -> bool {
-        let seen = self.term.seen.lock().unwrap().clone();
-        let [has, meant] = [true, false].map(|loses| Cells::after(&seen, &self.resizes, loses));
+    /// Whether the window lacked cells spyc took to be on it, once it had been
+    /// sent `seen`.
+    fn stale(&self, seen: &[u8]) -> bool {
+        let [has, meant] = [true, false].map(|loses| Cells::after(seen, &self.resizes, loses));
         has.rows != meant.rows
     }
 
@@ -138,7 +140,7 @@ impl Window<'_> {
                 let seen = self.term.seen.lock().unwrap().clone();
                 let has = Cells::after(&seen, &self.resizes, true);
                 let named = |row: &Vec<char>| row.iter().collect::<String>().contains(NAME);
-                has.rows.iter().any(named) && !self.stale()
+                has.rows.iter().any(named) && !self.stale(&seen)
             },
             || {
                 let seen = self.term.seen.lock().unwrap().clone();
@@ -177,8 +179,9 @@ fn a_window_back_at_its_size_at_once_is_drawn_whole_again() {
         for squeeze in [(30, 50), (12, 100), (30, 50)] {
             window.resize(squeeze);
             window.resize(FULL);
+            let seen = window.term.seen.lock().unwrap().clone();
             assert!(
-                window.stale(),
+                window.stale(&seen[..window.resizes.last().unwrap().0]),
                 "premise: {squeeze:?} costs the window cells"
             );
             window.wait_whole(&format!("back at once from {squeeze:?}"));

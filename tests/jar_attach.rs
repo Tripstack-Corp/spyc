@@ -1155,7 +1155,7 @@ fn a_window_resized_back_as_the_client_attaches_again_reaches_the_jar() {
 /// A window that goes to another size and back between two of the client's
 /// looks has lost cells (#1885): the program is told to draw again, though it
 /// has the size it had, and never hears the size in between. One that comes
-/// back later is told each size once.
+/// back later is told each size.
 #[test]
 fn a_window_back_at_its_size_between_two_looks_is_told_to_the_program() {
     let pauses = Pauses::new(&[]);
@@ -1172,9 +1172,15 @@ fn a_window_back_at_its_size_between_two_looks_is_told_to_the_program() {
         std::thread::sleep(Duration::from_millis(20));
     }
     let term = Attached::owning(&jar, &pauses.env("attach-size-look"));
-    let told = || std::fs::read_to_string(&sizes).unwrap_or_default();
-    let mut want = told();
-    let wait_told = |want: &str| {
+    // Each size it heard: one heard again is a signal the client took late.
+    let told = || {
+        let read = std::fs::read_to_string(&sizes).unwrap_or_default();
+        let mut told: Vec<String> = read.lines().map(String::from).collect();
+        told.dedup();
+        told
+    };
+    let mut want = Vec::new();
+    let wait_told = |want: &[String]| {
         patience::until_seen(
             "the program to hear of the window",
             Duration::from_millis(20),
@@ -1188,11 +1194,11 @@ fn a_window_back_at_its_size_between_two_looks_is_told_to_the_program() {
     term.resize(24, 40);
     term.resize(24, 80);
     drop(look);
-    want.push_str("24 80\n");
+    want.push("24 80".to_string());
     wait_told(&want);
     for (rows, cols) in [(30, 100), (24, 80)] {
         term.resize(rows, cols);
-        want = format!("{want}{rows} {cols}\n");
+        want.push(format!("{rows} {cols}"));
         wait_told(&want);
     }
 }

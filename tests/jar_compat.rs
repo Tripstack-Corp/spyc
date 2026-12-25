@@ -274,6 +274,48 @@ fn a_later_spyc_drives_a_released_jar() {
     jar.ends();
 }
 
+/// `spyc attach` tells a jar of a window that changed size and came back by its
+/// width in pixels alone (#1885): a released jar has its program told, as of
+/// any new size.
+#[test]
+fn a_released_jar_tells_its_program_of_a_window_that_came_back() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let sizes = dir.path().join("sizes");
+    let mut jar = OldJar::start_with(&[], &test_programs::notes_each_size_in(&sizes));
+    let mut owner = jar.owner();
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    owner.until("the program to be ready", |m, s| {
+        matches!(m, Msg::Output { .. }) && s.text().contains("ready")
+    });
+    let mut want = String::new();
+    for px_w in [0, 1, 0] {
+        owner
+            .send(&Msg::Resize {
+                rows: 30,
+                cols: 100,
+                px_w,
+                px_h: 0,
+            })
+            .expect("resize");
+        want.push_str("30 100\n");
+        let told = || std::fs::read_to_string(&sizes).unwrap_or_default();
+        patience::until_seen(
+            "the program to be told",
+            READ_POLL,
+            || told() == want,
+            || format!("told {:?}, a width of {px_w} last", told()),
+        );
+    }
+    owner
+        .send(&Msg::Signal {
+            signal: JarSignal::Kill as i32,
+        })
+        .expect("signal");
+    owner.until("the program's exit", |m, _| matches!(m, Msg::Exited { .. }));
+    owner.send(&Msg::AckExit).expect("ack the exit");
+    jar.ends();
+}
+
 /// The keys a released jar's description has only in some states (#2092):
 /// `kitty_owner` once its program has turned the kitty keyboard flags on,
 /// `owner_left` once its owner has gone, and `exit` once the program has
