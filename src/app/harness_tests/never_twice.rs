@@ -157,7 +157,20 @@ fn crash_away(app: &mut App, socket: &Path) {
     let gone = app.runtime.project_mut().pane_tabs.take().unwrap();
     gone.active().host.sever_jar();
     drop(gone);
-    eventually("the jar has no owner", || owner_none(socket));
+    crate::patience::until_seen(
+        "the jar has no owner",
+        Duration::from_millis(20),
+        || owner_none(socket),
+        || described(socket),
+    );
+}
+
+/// What the jar at `socket` answers a lookup, or why it gave no answer.
+fn described(socket: &Path) -> String {
+    match spyc_jar::client::describe(socket) {
+        Ok(fields) => format!("the jar says {fields:?}"),
+        Err(e) => format!("the jar gave no answer: {e:#}"),
+    }
 }
 
 /// An owner's connection to the jar at `socket`, pinging so the jar keeps
