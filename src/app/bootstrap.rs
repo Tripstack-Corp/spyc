@@ -9,10 +9,10 @@ use crate::fs::Listing;
 use crate::keymap::{Resolver, UserKeymap};
 use crate::spyc_debug;
 use crate::state::name_hold::NameHold;
-use crate::state::{Cursor, Harpoon, History, Inventory, Marks, Picks};
+use crate::state::{Harpoon, History, Inventory, Marks};
 use crate::ui::theme::Theme;
 
-use super::{App, FlashMessage, Mode, Runtime, View, ViewState, state, user_host_string};
+use super::{App, FlashMessage, Mode, Runtime, ViewState, state, user_host_string};
 
 impl App {
     /// Install the terminal graphics-protocol `Picker` detected in
@@ -73,14 +73,6 @@ impl App {
                 (Listing::empty(cwd.clone()), Some(combined))
             }
         };
-        // Defer the initial git-status read to the background worker
-        // (kicked off after AppState is built, below). Previously
-        // these two `git status` spawns blocked the first paint by
-        // 200-500 ms on a ~110k-file repo. Cache-miss handling in
-        // the chdir / event-loop path will populate `git_info` and
-        // `git_files` once the worker reports back.
-        let git_files: std::collections::HashMap<String, crate::ui::list_view::GitFileStatus> =
-            std::collections::HashMap::new();
         let (config, load_note) = launch_config(&cwd);
         let user_keymap = UserKeymap::from_bindings(config.bindings.clone());
         let theme = Theme::default().with_overrides(&config.colors);
@@ -125,25 +117,6 @@ impl App {
 
         let left = state::Commander {
             listing,
-            picks: Picks::new(),
-            masks: state::Commander::masks_for(&config),
-            temp_filter: None,
-            sort_order: crate::fs::listing::SortMode::Name,
-            sort_reversed: false,
-            view: View::Dir,
-            cursor: Cursor::new(),
-            rows: Vec::new(),
-            grid_dims: crate::ui::list_view::GridDims::new(1, 1),
-            page: crate::ui::list_view::PageSpan::default(),
-            list_generation: 0,
-            // Per-column git: the startup branch string + (empty) markers,
-            // and empty cache/worker plumbing until the first chdir +
-            // `refresh_git_state` populate it. See [`state::GitCache`].
-            git: state::GitState {
-                info: None,
-                files: git_files,
-            },
-            git_cache: state::GitCache::default(),
             // Per-column harpoon, keyed by the column's `harpoon_root`
             // (worktree root, else PROJECT_HOME). Seeded from PROJECT_HOME
             // here; `reconcile_harpoon` re-keys it to the repo/worktree root
@@ -152,8 +125,9 @@ impl App {
                 .as_ref()
                 .map_or_default(|h| h.ancestor_set().clone()),
             harpoon,
-            pending_ghosts: std::collections::HashSet::new(),
-            restored_cursor: None,
+            // No git status yet: the worker is asked for one below, so
+            // that a large repository doesn't hold up the first paint.
+            ..state::Commander::unread_at(&cwd, &config)
         };
         let mut project = state::Project::new(
             project_home,
