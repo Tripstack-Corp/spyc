@@ -109,6 +109,20 @@ fn ends_seen(world: &World, pid: i32) -> usize {
 
 /// What the session spyc `pid` saved says of each of its tabs' programs.
 fn states_saved_by(world: &World, pid: i32) -> Vec<String> {
+    (tabs_saved_by(world, pid).iter())
+        .map(|t| t["program_state"].as_str().unwrap_or("none").to_string())
+        .collect()
+}
+
+/// The pids of the jars of the tabs spyc `pid` has saved.
+fn jars_saved_by(world: &World, pid: i32) -> Vec<i32> {
+    (tabs_saved_by(world, pid).iter())
+        .filter_map(|t| i32::try_from(t["jar_process"]["pid"].as_i64()?).ok())
+        .collect()
+}
+
+/// The tabs spyc `pid` has saved, in every project.
+fn tabs_saved_by(world: &World, pid: i32) -> Vec<serde_json::Value> {
     let sessions = std::fs::read_dir(world.state().join("spyc/sessions"));
     (sessions.into_iter().flatten().flatten())
         .filter_map(|e| std::fs::read_to_string(e.path()).ok())
@@ -116,7 +130,6 @@ fn states_saved_by(world: &World, pid: i32) -> Vec<String> {
         .filter(|v| v["pid"].as_i64() == Some(i64::from(pid)))
         .flat_map(|v| v["projects"].as_array().cloned().unwrap_or_default())
         .flat_map(|p| p["tabs"].as_array().cloned().unwrap_or_default())
-        .map(|t| t["program_state"].as_str().unwrap_or("none").to_string())
         .collect()
 }
 
@@ -449,11 +462,14 @@ fn a_closed_project_opened_again_starts_its_ended_tabs() {
     };
     a.type_keys(b" x");
     draws("spyc asks before it closes kbeta", "(1running)?");
+    let jars = jars_saved_by(&world, a.pid());
+    assert_eq!(jars.len(), 6, "every tab's jar is saved: {jars:?}");
     a.type_keys(b"y");
-    // Opened again sooner, it takes the running program's jar back as that ends.
+    // Opened again while the running program's jar is ending, its tab comes
+    // back `[jar lost]`. The jar's socket goes before its process does.
     eventually(
-        "kbeta's jars go, its running program ended",
-        || world.jars().len() == 1,
+        "every jar but alpha's running program's has ended",
+        || jars.iter().filter(|jar| alive(**jar)).count() == 1,
         || a.tail(),
     );
     a.type_keys(b" j");
