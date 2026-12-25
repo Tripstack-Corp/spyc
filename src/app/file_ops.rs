@@ -192,6 +192,15 @@ fn stopped_outcome(op: &FileOp) -> impl FnOnce(String) -> FileOutcome + Send + '
     }
 }
 
+/// Where `op` copies files to: into an archive, one place for all of them.
+fn copies_to(op: &FileOp) -> Option<&Path> {
+    match op {
+        FileOp::Copy { dest, .. } => Some(dest),
+        FileOp::RenameEach { pairs, .. } => pairs.first().map(|(_, dest)| dest.as_path()),
+        _ => None,
+    }
+}
+
 /// Read `dir`'s listing: the heavy 50k-entry walk + sort, off the input thread.
 fn read_listing(dir: &Path) -> Result<Listing, String> {
     Listing::read(dir).map_err(|e| e.to_string())
@@ -672,10 +681,11 @@ impl App {
             .sender(self.runtime.pane_wake_tx.clone(), Wake::FileOp);
         let stopped = stopped_outcome(&op);
         let cooking = self.start_cooking();
+        let copy_in = copies_to(&op).and_then(|dest| self.copy_in(dest));
         super::landing::spawn_worker(
             results,
             move || {
-                let _cooking = cooking;
+                let (_cooking, _copy_in) = (cooking, copy_in);
                 (origin, run_file_op(op))
             },
             move |message| (origin, stopped(message)),

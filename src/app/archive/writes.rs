@@ -21,7 +21,7 @@
 //! from before doesn't go over it.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::display_name;
 use super::extracted::saved_since;
@@ -35,7 +35,70 @@ use crate::archive::journal::StagedStats;
 use crate::archive::mount::ArchiveMount;
 use crate::archive::write::Sums;
 
+/// The staging tree of each copy into an archive that is running. A write reads
+/// what is there of a file, so it is refused until the copy is done.
+#[derive(Debug, Clone, Default)]
+pub struct CopiesIn(Arc<Mutex<Vec<PathBuf>>>);
+
+/// One running copy, until it drops, a panic's unwind included.
+#[must_use = "the copy counts as running only while this is held"]
+pub struct CopyIn {
+    running: CopiesIn,
+    staging: PathBuf,
+}
+
+impl CopiesIn {
+    fn lock(&self) -> MutexGuard<'_, Vec<PathBuf>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn start(&self, staging: PathBuf) -> CopyIn {
+        self.lock().push(staging.clone());
+        CopyIn {
+            running: self.clone(),
+            staging,
+        }
+    }
+
+    fn has(&self, staging: &Path) -> bool {
+        self.lock().iter().any(|at| at == staging)
+    }
+}
+
+impl Drop for CopyIn {
+    fn drop(&mut self) {
+        let mut running = self.running.lock();
+        if let Some(at) = running.iter().position(|at| *at == self.staging) {
+            running.swap_remove(at);
+        }
+    }
+}
+
 impl App {
+    /// A copy to `dest` starts, and runs until what this returns drops. `None`
+    /// when that is in no archive.
+    pub(in crate::app) fn copy_in(&self, dest: &Path) -> Option<CopyIn> {
+        let mut mounts = self.state.mounts.iter();
+        let mount = mounts.find(|mount| dest.starts_with(&mount.staging_root))?;
+        let copies = &self.runtime.archive_shared.copies;
+        Some(copies.start(mount.staging_root.clone()))
+    }
+
+    /// Whether a file is still being copied into `archive`, saying so when one
+    /// is.
+    pub(super) fn refuse_while_copied_into(&mut self, archive: &Path) -> bool {
+        let copies = &self.runtime.archive_shared.copies;
+        let mount = self.state.mounts.get(archive);
+        if !mount.is_some_and(|mount| copies.has(&mount.staging_root)) {
+            return false;
+        }
+        self.state.flash_error(format!(
+            "archive: a file is still being copied into {} — try again once it finishes",
+            display_name(archive)
+        ));
+        true
+    }
+
     /// Record that a write of `archive`, planned from the staged copies as
     /// `planned` stats them, starts.
     pub(super) fn start_write(&mut self, archive: &Path, planned: StagedStats) {
