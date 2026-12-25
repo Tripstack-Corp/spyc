@@ -161,6 +161,17 @@ mod tests {
         }
     }
 
+    /// A WebP has its tag after the picture. One cut short there still has all
+    /// of its picture, and shows it as it is stored.
+    #[test]
+    fn a_webp_cut_short_in_its_tag_is_still_shown() {
+        let whole = webp(6);
+        let (picture, _) = decode(&whole[..whole.len() - 10]).unwrap();
+        let picture = picture.to_rgb8();
+        assert_eq!(picture.dimensions(), stored(6).dimensions());
+        assert_eq!(quarters(&picture), quarters(&stored(6)));
+    }
+
     /// A side longer than the limit is refused, however few pixels there are.
     #[test]
     fn a_side_over_the_limit_is_refused() {
