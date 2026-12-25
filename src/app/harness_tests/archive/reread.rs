@@ -157,3 +157,21 @@ fn an_agent_that_opens_an_archive_doesnt_wait_for_the_other_column() {
         assert_eq!(app.state.col(Side::Right).listing.dir, archive.join("src"));
     });
 }
+
+/// The `b` that a slow folder is opened over is still in its archive, which
+/// can't be unmounted from under it.
+#[test]
+fn an_archive_a_covered_b_is_in_stays_mounted() {
+    in_src("pkg.zip", |app, dir, archive| {
+        let src = archive.join("src");
+        app.state.chdir(dir).unwrap();
+        app.open_second_commander_at(&src);
+        assert_eq!(app.state.col(Side::Right).listing.dir, src, "premise");
+        let slow = crate::fs::read_watch::ReadWatch::holding(dir);
+        app.state.active_project_mut().home = Some(dir.to_path_buf());
+        app.open_second_commander();
+        slow.until_held();
+        app.unmount_archive(archive);
+        assert!(app.state.mounts.get(archive).is_some());
+    });
+}

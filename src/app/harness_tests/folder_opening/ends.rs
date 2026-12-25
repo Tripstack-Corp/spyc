@@ -78,10 +78,11 @@ fn a_save_while_b_opens_keeps_what_it_covers() {
     });
 }
 
-/// A project whose folder the user gave up shows nothing. A refresh opens it
-/// once it answers, and so does a path in it that the pane printed.
+/// A project whose folder the user gave up shows nothing. The next refresh
+/// reads it, taking no key from the user, and it is listed once it answers. A
+/// path in it that the pane printed opens it at once.
 #[test]
-fn a_folder_given_up_before_it_was_read_is_opened_by_a_refresh() {
+fn a_folder_given_up_before_it_was_read_is_listed_by_a_refresh() {
     for by_refresh in [true, false] {
         with_loop(|on| {
             let start = on.ctx.last_refresh;
@@ -92,49 +93,76 @@ fn a_folder_given_up_before_it_was_read_is_opened_by_a_refresh() {
             on.press(KeyCode::Esc);
             assert!(!on.app.state.a_folder_is_opening(), "premise");
             assert_eq!(on.dir(), other, "premise");
-            slow.let_go();
             if by_refresh {
                 on.app.state.refresh_listing();
-                super::meanwhile::refresh_until(on, start, 0..6, |on| {
-                    !on.app.state.cur().rows.is_empty()
-                });
+                super::meanwhile::refresh_until(on, start, 0..6, |_| false);
+                assert!(!on.app.state.a_folder_is_opening(), "`Esc` is undone");
+                assert_eq!(slow.reads(), 2);
+                slow.let_go();
+                while on.app.state.cur().rows.is_empty() {
+                    on.land();
+                }
             } else {
+                slow.let_go();
                 let lines = vec!["see o.txt".to_owned()];
                 on.app.goto_file_navigate(lines, other.clone(), false);
+                land_all(on);
             }
-            land_all(on);
             assert_eq!(on.app.state.cur().rows.len(), 1);
             assert_eq!(slow.reads_on_this_thread(), 0);
         });
     }
 }
 
+/// An agent's mistyped path, asked for while a new project's own folder is
+/// slow, doesn't leave that project blank.
+#[test]
+fn a_bad_path_in_a_new_project_leaves_its_folder_to_be_listed() {
+    with_loop(|on| {
+        let start = on.ctx.last_refresh;
+        let other = on.other();
+        let slow = ReadWatch::holding(&other);
+        on.app.open_project(&other);
+        slow.until_held();
+        let _answer = serve(on, navigate(&other.join("nowhere")), None);
+        land_all(on);
+        assert!(on.app.state.cur().rows.is_empty(), "premise");
+        slow.let_go();
+        super::meanwhile::refresh_until(on, start, 0..60, |on| !on.app.state.cur().rows.is_empty());
+        assert_eq!(on.app.state.cur().rows.len(), 1);
+    });
+}
+
 /// An agent that removed a tree waits for the columns that were in it, not for
 /// one on a disk that never answers, nor for a project that has closed.
 #[test]
 fn a_removal_is_answered_whatever_another_column_is_waiting_for() {
-    for closes in [false, true] {
+    // The folder never found, relative to the root, the tree removed, and
+    // whether the project closes.
+    for (stuck, tree, closes) in [
+        ("here/sub", "here/0dir", false),
+        ("other", "here/sub", false),
+        ("here/sub", "here/sub", true),
+    ] {
         with_loop(|on| {
             b_in_sub(on);
             let other = on.other();
+            let root = on.here.parent().unwrap().to_path_buf();
             let project = on.app.state.active;
-            let sub = on.sub.clone();
-            let look = (Side::Right, sub.clone());
+            let look = (Side::Right, root.join(stuck));
             on.app.runtime.project_mut().gone_looks.push(look);
-            on.app.state.folders.check.push((project, Side::Right));
             let (reply, answer) = std::sync::mpsc::channel();
             let response = McpResponse::Ok {
                 message: "removed".into(),
             };
-            let tree = if closes { sub } else { on.here.join("0dir") };
-            on.app.answer_once_home(tree, response, reply);
+            on.app.answer_once_home(root.join(tree), response, reply);
             if closes {
                 let y = on.app.add_test_project(&other);
                 on.app.make_active(y);
                 on.app.remove_test_project(project);
             }
             on.settle();
-            assert!(answer.try_recv().is_ok(), "closes: {closes}");
+            assert!(answer.try_recv().is_ok(), "{stuck}, {tree}");
         });
     }
 }
@@ -143,37 +171,44 @@ fn a_removal_is_answered_whatever_another_column_is_waiting_for() {
 /// doesn't cost the user that column.
 #[test]
 fn a_bad_path_in_a_column_being_restored_leaves_it_restoring() {
-    with_loop(|on| {
-        let other = on.other();
-        let saved = SavedVsplit {
-            width_pct: 42,
-            full_height: false,
-            focus_right: true,
-            preview_path: None,
-            right_cwd: Some(other.clone()),
-            right_column: Some(SavedColumn {
-                filter: Some("*.txt".into()),
-                ..SavedColumn::default()
-            }),
-        };
-        let slow = ReadWatch::holding(&other);
-        on.app.restore_vsplit(&saved, true);
-        slow.until_held();
-        let answer = serve(on, navigate(&other.join("nowhere")), None);
-        on.land();
-        assert!(matches!(answer.try_recv(), Ok(McpResponse::Error { .. })));
-        assert!(on.app.state.pane_focused());
-        let still = on.app.saved_vsplit().expect("a split");
-        assert_eq!(still.right_cwd, saved.right_cwd);
-        assert_eq!(still.right_column, saved.right_column);
-        slow.let_go();
-        land_all(on);
-        let shape = on.app.state.active_project().vsplit.expect("a split");
-        assert_eq!((shape.width_pct, shape.focus), (42, Side::Right));
-        let b = on.app.state.get_col(Side::Right).expect("a `b`");
-        assert_eq!((b.listing.dir.clone(), b.rows.len()), (other, 1));
-        assert_eq!(b.temp_filter.as_deref(), Some("*.txt"));
-    });
+    for in_its_list in [false, true] {
+        with_loop(|on| {
+            let other = on.other();
+            let saved = SavedVsplit {
+                width_pct: 42,
+                full_height: false,
+                focus_right: true,
+                preview_path: None,
+                right_cwd: Some(other.clone()),
+                right_column: Some(SavedColumn {
+                    filter: Some("*.txt".into()),
+                    ..SavedColumn::default()
+                }),
+            };
+            let slow = ReadWatch::holding(&other);
+            // As a restore puts it before the split.
+            on.app.state.active_project_mut().focus = Focus::Pane;
+            on.app.restore_vsplit(&saved, true);
+            slow.until_held();
+            if in_its_list {
+                on.app.state.active_project_mut().focus = Focus::FileList;
+            }
+            let answer = serve(on, navigate(&other.join("nowhere")), None);
+            on.land();
+            assert!(matches!(answer.try_recv(), Ok(McpResponse::Error { .. })));
+            assert_eq!(on.app.state.pane_focused(), !in_its_list);
+            let still = on.app.saved_vsplit().expect("a split");
+            assert_eq!(still.right_cwd, saved.right_cwd);
+            assert_eq!(still.right_column, saved.right_column);
+            slow.let_go();
+            land_all(on);
+            let shape = on.app.state.active_project().vsplit.expect("a split");
+            assert_eq!((shape.width_pct, shape.focus), (42, Side::Right));
+            let b = on.app.state.get_col(Side::Right).expect("a `b`");
+            assert_eq!((b.listing.dir.clone(), b.rows.len()), (other, 1));
+            assert_eq!(b.temp_filter.as_deref(), Some("*.txt"));
+        });
+    }
 }
 
 /// `gf` that fails gives the pane its keys back only from the list they were
