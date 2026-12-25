@@ -831,6 +831,8 @@ mod drain_tests {
     fn a_failing_exit_closes_the_pager_with_a_cross_and_its_code() {
         with_app(|app| {
             app.start_capture("printf 'x\\n'; sleep 0.2; exit 3", "fails", "fails");
+            // A loaded machine's first look, later than the exit.
+            std::thread::sleep(Duration::from_secs(1));
             drain_capture_until(app, "the output", |a| {
                 pager_rows(a).iter().any(|l| l == "x")
             });
