@@ -14,29 +14,37 @@ use super::layout::line_plain_text;
 pub const TIME_GUTTER_COLS: usize = 6;
 
 /// The lines of a view shown for display only, and the time beside each line
-/// that shows one.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+/// that shows one. A mark is kept under its line's index less `added`, which
+/// lines added above don't change.
+#[derive(Debug, Default, Clone)]
 pub struct DisplayOnly {
     /// Lines shown for display only.
-    lines: BTreeSet<usize>,
+    lines: BTreeSet<isize>,
     /// The time shown in the gutter beside a line, as `HH:MM`.
-    times: BTreeMap<usize, String>,
+    times: BTreeMap<isize, String>,
+    /// How many lines were added above, less those dropped from there.
+    added: isize,
 }
 
 impl DisplayOnly {
+    /// What line `i`'s marks are kept under.
+    const fn key(&self, i: usize) -> isize {
+        i as isize - self.added
+    }
+
     /// Line `i` is shown for display only.
     pub fn add_line(&mut self, i: usize) {
-        self.lines.insert(i);
+        self.lines.insert(self.key(i));
     }
 
     /// Line `i` shows `time` in the gutter beside it.
     pub fn set_time(&mut self, i: usize, time: String) {
-        self.times.insert(i, time);
+        self.times.insert(self.key(i), time);
     }
 
     /// The time shown beside line `i`, if it shows one.
     pub fn time(&self, i: usize) -> Option<&str> {
-        self.times.get(&i).map(String::as_str)
+        self.times.get(&self.key(i)).map(String::as_str)
     }
 
     /// Whether any line shows a time, and so the view has a time gutter.
@@ -48,6 +56,7 @@ impl DisplayOnly {
     /// move down with their lines. Inserts land near the end of a view as it
     /// is built, so only the marks below `at` are touched.
     pub fn insert(&mut self, at: usize, n: usize) {
+        let (at, n) = (self.key(at), n as isize);
         let moved = self.lines.split_off(&at);
         self.lines.extend(moved.into_iter().map(|i| i + n));
         let moved = self.times.split_off(&at);
@@ -55,26 +64,29 @@ impl DisplayOnly {
             .extend(moved.into_iter().map(|(i, time)| (i + n, time)));
     }
 
+    /// `n` lines were added above the first, with their own `marks`. Only
+    /// those are touched.
+    pub fn prepend(&mut self, n: usize, marks: Self) {
+        self.added += n as isize;
+        let moved = marks.added - self.added;
+        self.lines
+            .extend(marks.lines.into_iter().map(|i| i + moved));
+        let times = marks.times.into_iter();
+        self.times.extend(times.map(|(i, time)| (i + moved, time)));
+    }
+
     /// The oldest `n` lines were dropped: their marks go, and the rest move up.
     pub fn drop_oldest(&mut self, n: usize) {
-        self.lines = self
-            .lines
-            .split_off(&n)
-            .into_iter()
-            .map(|i| i - n)
-            .collect();
-        self.times = self
-            .times
-            .split_off(&n)
-            .into_iter()
-            .map(|(i, time)| (i - n, time))
-            .collect();
+        let first = self.key(n);
+        self.lines = self.lines.split_off(&first);
+        self.times = self.times.split_off(&first);
+        self.added -= n as isize;
     }
 
     /// The text a copy takes from `line`, the view's line `i`: `None` for a
     /// line shown for display only.
     pub fn text(&self, i: usize, line: &Line<'_>) -> Option<String> {
-        (!self.lines.contains(&i)).then(|| line_plain_text(line))
+        (!self.lines.contains(&self.key(i))).then(|| line_plain_text(line))
     }
 }
 

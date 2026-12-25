@@ -276,6 +276,8 @@ pub struct PagerView {
     pub picker_edit_cursor: Option<(usize, crate::ui::line_edit::Mode)>,
     /// When true, suppress [EOF] and tilde markers (content is still arriving).
     pub streaming: bool,
+    /// Lines are still to come above the first one ([`Self::set_more_above`]).
+    pub more_above: bool,
     /// True when the last line of `lines` is already an EOF marker
     /// (appended by the capture-finish / task-viewer paths). When
     /// set, the render-time `[EOF]` push is suppressed so it doesn't

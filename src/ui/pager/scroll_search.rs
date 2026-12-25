@@ -2,6 +2,8 @@
 //! clamping + jumps, position indicator, incremental `/` search, and the
 //! whitespace/wrap/markdown toggles. Split from `pager` verbatim.
 
+use ratatui::text::Line;
+
 use super::{PagerView, Search, VisualKind};
 
 use super::layout::{partition_lines_static, visual_rows_capped};
@@ -20,6 +22,35 @@ struct ContentEnd {
 /// The footer prompt sigil for a search's direction: `?` backward, `/` forward.
 const fn search_sigil(backward: bool) -> char {
     if backward { '?' } else { '/' }
+}
+
+/// The indices of the `lines` a search for `query` finds, in order.
+pub(super) fn matching_lines<'a>(
+    lines: impl IntoIterator<Item = &'a Line<'static>>,
+    query: &str,
+) -> Vec<usize> {
+    let needle = query.to_lowercase();
+    // Reuse one plain-text scratch buffer across the whole buffer rather
+    // than allocating a fresh `line_plain_text` String per line. (The
+    // lowercase still allocates once per line — `to_lowercase` is kept
+    // for its exact, full-string casing semantics — so this is 1 alloc
+    // per line instead of 2, which matters on a large file pager where a
+    // single search commit scans every line.)
+    let mut plain = String::new();
+    lines
+        .into_iter()
+        .enumerate()
+        .filter(|(_, line)| {
+            #[cfg(test)]
+            super::layout::text_read::copied(line);
+            plain.clear();
+            for span in &line.spans {
+                plain.push_str(&span.content);
+            }
+            plain.to_lowercase().contains(&needle)
+        })
+        .map(|(i, _)| i)
+        .collect()
 }
 
 impl PagerView {
@@ -347,27 +378,7 @@ impl PagerView {
         if query.is_empty() {
             return true;
         }
-        let needle = query.to_lowercase();
-        // Reuse one plain-text scratch buffer across the whole buffer rather
-        // than allocating a fresh `line_plain_text` String per line. (The
-        // lowercase still allocates once per line — `to_lowercase` is kept
-        // for its exact, full-string casing semantics — so this is 1 alloc
-        // per line instead of 2, which matters on a large file pager where a
-        // single search commit scans every line.)
-        let mut plain = String::new();
-        let matches: Vec<usize> = self
-            .lines
-            .iter()
-            .enumerate()
-            .filter(|(_, line)| {
-                plain.clear();
-                for span in &line.spans {
-                    plain.push_str(&span.content);
-                }
-                plain.to_lowercase().contains(&needle)
-            })
-            .map(|(i, _)| i)
-            .collect();
+        let matches = matching_lines(&self.lines, &query);
         if matches.is_empty() {
             return false;
         }
