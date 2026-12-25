@@ -158,9 +158,34 @@ impl Spyc {
     }
 }
 
-/// Start `cmd` with `pair`'s terminal as its own, or say why it was refused.
+/// Start `cmd` with `pair`'s terminal as its own, or say what refused it.
 fn started_on(pair: &PtyPair, cmd: CommandBuilder) -> Result<Box<dyn Child + Send + Sync>, String> {
-    spawn_on(&*pair.slave, cmd).map_err(|e| format!("{e:#}"))
+    spawn_on(&*pair.slave, cmd).map_err(|e| format!("{e:#}; {}", refused_step(pair)))
+}
+
+/// Which step of a start on `pair`'s terminal is refused, and whose terminal
+/// it is: found by starting `true` there, first with no terminal of its own.
+/// Running the program isn't one of the steps
+/// ([`a_program_that_cant_run_isnt_a_refused_start`]).
+fn refused_step(pair: &PtyPair) -> String {
+    let whose = pair.master.process_group_leader().map_or_else(
+        || "no process group's".to_string(),
+        |group| format!("process group {group}'s"),
+    );
+    let starts = |own_terminal: bool| {
+        let mut cmd = pty_command(tool("true"));
+        cmd.cwd("/");
+        cmd.set_controlling_tty(own_terminal);
+        spawn_on(&*pair.slave, cmd)
+            .map(|mut child| drop(child.wait()))
+            .map_err(|e| format!("{e:#}"))
+    };
+    let step = match (starts(false), starts(true)) {
+        (Err(e), _) => format!("the fork or setsid refused it, as it does `true` ({e})"),
+        (Ok(()), Err(e)) => format!("TIOCSCTTY refused it, as it does `true` ({e})"),
+        (Ok(()), Ok(())) => "`true` starts there now, so the step can't be told".to_string(),
+    };
+    format!("{step}; the terminal is {whose}")
 }
 
 /// A terminal, and `program` for [`started_on`], in the root directory.
