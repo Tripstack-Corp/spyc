@@ -176,6 +176,8 @@ const PINS: &[(&str, usize)] = &[
     ("src/pane/tests.rs", 2),
     ("src/proc_group.rs", 2),
     ("src/terminal/image_probe.rs", 2),
+    // The relay's delay: when each read came, and how long it has been held.
+    ("tests/common/relay.rs", 2),
     ("tests/jar_adopt.rs", 8),
     ("tests/jar_compat.rs", 2),
     ("tests/jar_differ.rs", 4),
@@ -185,6 +187,7 @@ const PINS: &[(&str, usize)] = &[
     ("tests/jar_process/sequences.rs", 6),
     ("tests/jar_process/timers.rs", 8),
     ("tests/jar_process/upgrade.rs", 11),
+    ("tests/jar_remote.rs", 2),
     ("tests/mcp_proxy.rs", 2),
     ("tests/pane_roundtrip.rs", 2),
     ("tests/status_hook_reporter.rs", 6),
@@ -255,6 +258,8 @@ const VERDICT_PINS: &[(&str, usize)] = &[
     ("tests/jar_process/pause_points.rs", 1),
     ("tests/jar_process/sequences.rs", 2),
     ("tests/jar_process/upgrade.rs", 4),
+    // A lower bound: a key's echo takes the relay's delay at the least.
+    ("tests/jar_remote.rs", 1),
     ("tests/pane_roundtrip.rs", 1),
     ("tests/status_hook_reporter.rs", 3),
 ];
