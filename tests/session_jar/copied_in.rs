@@ -1,6 +1,7 @@
 //! An archive written while a file is still being copied into it. The write
 //! takes what is there of the file so far, says it wrote it, and leaves nothing
-//! pending, so it is refused until the copy is done.
+//! pending, so it is refused until the copy is done. One that fails part-way
+//! leaves nothing of the file to write.
 
 use super::read_back::{SPYC, a_frame_shows, pauses};
 use super::read_back_saves::{ZIP, in_zip, put};
@@ -82,4 +83,95 @@ fn an_archive_isnt_written_with_a_part_of_a_file_being_put_in() {
 #[test]
 fn an_archive_isnt_written_while_a_file_is_copied_in() {
     a_write_waits_for_the_copy(true);
+}
+
+/// The most a file may hold on the disk [`on_a_full_disk`] has.
+const ROOM: usize = 1 << 20;
+
+/// A spyc whose files can't grow past [`ROOM`], as on a disk that fills up.
+fn on_a_full_disk(dirs: &Dirs) -> Attached {
+    let script = format!("trap '' XFSZ; ulimit -f {}; exec \"$0\"", ROOM / 512);
+    let args = ["-c", script.as_str(), SPYC];
+    let spyc = Attached::start_program(dirs, Path::new("/bin/sh"), &args, &[]);
+    spyc.wait_drawn(&dirs.mark());
+    spyc
+}
+
+/// `big.txt` is brought into an archive of `members` by `p`, or by `c` if `by_c`,
+/// on a disk with no room for all of it. The archive is then as it was.
+fn a_copy_that_fails_brings_nothing(members: &[&str], by_c: bool) {
+    let dirs = Dirs::new();
+    put(&dirs, ZIP, members);
+    let zip = dirs.project.join(ZIP);
+    let was = in_zip(&zip, "big.txt");
+    std::fs::write(
+        dirs.project.join("big.txt"),
+        TEXT.repeat(4 * ROOM / TEXT.len()),
+    )
+    .unwrap();
+    if !by_c {
+        let mut spyc = Attached::start_program(&dirs, Path::new(SPYC), &[], &[]);
+        spyc.wait_drawn(&dirs.mark());
+        eventually("on the file outside", || dirs.context_shows("big.txt"));
+        spyc.type_keys(b"yy");
+        spyc.wait_for("the file is yanked", "yanked 1");
+        spyc.quit_spyc();
+    }
+    let mut spyc = on_a_full_disk(&dirs);
+    let enter = || {
+        spyc.type_keys(b"j");
+        eventually("on the archive", || dirs.context_shows(ZIP));
+        spyc.type_keys(b"\r");
+        eventually("the archive is entered", || dirs.context_shows("a.txt"));
+    };
+    eventually("on the file outside", || dirs.context_shows("big.txt"));
+    enter();
+    if by_c {
+        spyc.type_keys(b"u");
+        eventually("on the archive", || dirs.context_shows(ZIP));
+        spyc.type_keys(b"k");
+        eventually("on the file outside", || dirs.context_shows("big.txt"));
+        spyc.type_keys(format!("c{ZIP}\r").as_bytes());
+    } else {
+        spyc.type_keys(b"p");
+    }
+    let shows = |what: &str| a_frame_shows(&spyc.text(), 0, what);
+    eventually("the copy fails", || shows("File too large"));
+    if by_c {
+        enter();
+    }
+    spyc.type_keys(b":archive write\r");
+    eventually("the write is answered", || {
+        shows("nothing to write") || shows("NOT written") || in_zip(&zip, "big.txt") != was
+    });
+    let now = in_zip(&zip, "big.txt");
+    let len = |text: &Option<String>| text.as_ref().map(String::len);
+    assert_eq!(len(&now), len(&was), "a part of it is written");
+    assert!(shows("nothing to write"), "it is pending: {:?}", spyc.text());
+    let why = if by_c {
+        "big.txt not copied into pkg.zip"
+    } else {
+        "so not put into pkg.zip"
+    };
+    assert!(shows(why), "it isn't said: {:?}", spyc.text());
+    spyc.quit_spyc();
+}
+
+#[test]
+fn a_put_into_an_archive_that_fails_part_way_brings_nothing() {
+    a_copy_that_fails_brings_nothing(&["a.txt"], false);
+}
+
+/// macOS clones the file, which takes no room.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_copy_into_an_archive_that_fails_part_way_brings_nothing() {
+    a_copy_that_fails_brings_nothing(&["a.txt"], true);
+}
+
+/// macOS clones the file, which takes no room.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_copy_over_a_member_that_fails_part_way_leaves_the_member() {
+    a_copy_that_fails_brings_nothing(&["a.txt", "big.txt"], true);
 }
