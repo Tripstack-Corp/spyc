@@ -7,6 +7,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use super::jar_start::short_dir;
 use super::*;
 use crate::pane::jar::Signals;
 use crate::pane::jar::fake::{FakeJar, Reading, host_in_fake_jar};
@@ -19,7 +20,7 @@ const FILLER: usize = 4;
 
 /// A `!` capture whose program runs in a fake jar, and that jar.
 fn capture_in_fake_jar(app: &mut App) -> FakeJar {
-    app.start_capture("cat", "cat", "cat");
+    app.start_landed_capture("cat", "cat", "cat");
     let capture = app
         .runtime
         .pending_capture
@@ -113,11 +114,11 @@ fn kinds(got: &[Msg]) -> Vec<String> {
 /// A detach (`^d`) lets each jar go with what spyc queued for it written.
 #[test]
 fn a_detach_lets_each_jar_go_with_what_spyc_queued_for_it() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = tmp.path().join("w");
         std::fs::create_dir_all(&dir).unwrap();
-        let mut app = App::test_app(dir);
+        let mut app = App::test_app_in_jars(dir, &tmp);
         let mut jar = capture_in_fake_jar(&mut app);
         let (signals, reading) = queue_behind_a_held_jar(&app, &mut jar);
         let done = Arc::new(AtomicBool::new(false));
@@ -144,11 +145,11 @@ fn a_detach_lets_each_jar_go_with_what_spyc_queued_for_it() {
 /// stands for.
 #[test]
 fn a_quit_is_done_once_what_spyc_queued_for_each_jar_is_written() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = tmp.path().join("w");
         std::fs::create_dir_all(&dir).unwrap();
-        let mut app = App::test_app(dir);
+        let mut app = App::test_app_in_jars(dir, &tmp);
         let mut jar = capture_in_fake_jar(&mut app);
         let (signals, reading) = queue_behind_a_held_jar(&app, &mut jar);
         let done = Arc::new(AtomicBool::new(false));
@@ -174,11 +175,11 @@ fn a_quit_is_done_once_what_spyc_queued_for_each_jar_is_written() {
 /// does a tab's and the capture's.
 #[test]
 fn a_detach_lets_a_tasks_jar_go_with_what_spyc_queued_for_it() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = tmp.path().join("w");
         std::fs::create_dir_all(&dir).unwrap();
-        let mut app = App::test_app(dir);
+        let mut app = App::test_app_in_jars(dir, &tmp);
         let mut jar = capture_in_fake_jar(&mut app);
         let (signals, reading) = queue_behind_a_held_jar(&app, &mut jar);
         app.background_capture();
@@ -211,11 +212,11 @@ fn a_detach_lets_a_tasks_jar_go_with_what_spyc_queued_for_it() {
 /// spyc queued for it, then lets it go.
 #[test]
 fn a_release_answers_before_its_jars_are_sent_their_queues_then_sends_them() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = tmp.path().join("w");
         std::fs::create_dir_all(&dir).unwrap();
-        let mut app = App::test_app(dir);
+        let mut app = App::test_app_in_jars(dir, &tmp);
         let mut jar = capture_in_fake_jar(&mut app);
         let (signals, reading) = queue_behind_a_held_jar(&app, &mut jar);
         let answer = app.release_session(crate::mcp_cmd::ReleaseAnswer::written());
@@ -251,7 +252,7 @@ fn a_release_answers_before_its_jars_are_sent_their_queues_then_sends_them() {
 /// runs on with no owner, its program still running, for the asker to take.
 #[test]
 fn a_spyc_that_dies_after_answering_a_release_still_lets_its_jars_go() {
-    use super::jar_start::{built_jar, jar_app, jar_says, live_tab, short_dir, tabs};
+    use super::jar_start::{built_jar, jar_app, jar_says, live_tab, tabs};
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
@@ -290,11 +291,11 @@ fn a_spyc_that_dies_after_answering_a_release_still_lets_its_jars_go() {
 /// spyc's queue for it unread.
 #[test]
 fn the_send_pass_says_what_a_gone_jar_never_took() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = tmp.path().join("w");
         std::fs::create_dir_all(&dir).unwrap();
-        let mut app = App::test_app(dir);
+        let mut app = App::test_app_in_jars(dir, &tmp);
         let mut jar = capture_in_fake_jar(&mut app);
         let (_signals, _reading) = queue_behind_a_held_jar(&app, &mut jar);
         jar.vanish();
@@ -315,11 +316,11 @@ fn the_send_pass_says_what_a_gone_jar_never_took() {
 #[test]
 fn the_send_pass_waits_on_every_jar_under_one_deadline() {
     for detach in [false, true] {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = short_dir();
         crate::state::with_state_root(&tmp.path().join("state"), || {
             let dir = tmp.path().join("w");
             std::fs::create_dir_all(&dir).unwrap();
-            let mut app = App::test_app(dir);
+            let mut app = App::test_app_in_jars(dir, &tmp);
             let _task_jar = capture_in_fake_jar(&mut app);
             app.background_capture();
             let _capture_jar = capture_in_fake_jar(&mut app);
@@ -361,11 +362,11 @@ fn a_lost_queue_is_said_alone() {
     let Ok(how) = std::env::var("JAR_TEST_SAY") else {
         return;
     };
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = tmp.path().join("w");
         std::fs::create_dir_all(&dir).unwrap();
-        let mut app = App::test_app(dir);
+        let mut app = App::test_app_in_jars(dir, &tmp);
         let mut jar = capture_in_fake_jar(&mut app);
         let (_signals, _reading) = queue_behind_a_held_jar(&app, &mut jar);
         jar.vanish();
@@ -440,11 +441,11 @@ fn until_exited(app: &mut App) {
 /// lost work.
 #[test]
 fn a_jar_whose_program_ended_is_told_nothing_more() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = tmp.path().join("w");
         std::fs::create_dir_all(&dir).unwrap();
-        let mut app = App::test_app(dir);
+        let mut app = App::test_app_in_jars(dir, &tmp);
         let mut jar = capture_in_fake_jar(&mut app);
         let host = &app.runtime.pending_capture.as_ref().unwrap().host;
         host.tell_jar(&[("name", "before")]);
@@ -472,11 +473,11 @@ fn a_jar_whose_program_ended_is_told_nothing_more() {
 /// jar never took is nothing lost, and the pass doesn't name it.
 #[test]
 fn the_send_pass_names_no_acknowledgement_or_upgrade_a_jar_never_took() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = tmp.path().join("w");
         std::fs::create_dir_all(&dir).unwrap();
-        let mut app = App::test_app(dir);
+        let mut app = App::test_app_in_jars(dir, &tmp);
         let mut jar = capture_in_fake_jar(&mut app);
         let (signals, reading) = {
             let reading = jar.hold();
