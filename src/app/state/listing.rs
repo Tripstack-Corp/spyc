@@ -312,8 +312,10 @@ impl AppState {
             self.rebuild_rows_for(side);
             return;
         }
-        // Its folder is being opened off the loop.
+        // Never read: it is opened off the loop, at the next refresh if it
+        // isn't being opened now.
         if self.cur().unread {
+            self.folders.relist |= self.cur().opening.is_none();
             return;
         }
         match Listing::read(&self.cur().listing.dir) {
@@ -553,24 +555,25 @@ impl AppState {
         true
     }
 
-    /// Have the loop look for a column whose folder has gone, to send it home
+    /// Have the loop look whether a column's folder has gone, to send it home
     /// (`App::settle_gone_columns`).
     pub fn check_columns(&mut self) {
-        if !self.folders.check.contains(&self.active) {
-            self.folders.check.push(self.active);
+        for side in self.active_sides() {
+            let column = (self.active, side);
+            if !self.folders.check.contains(&column) {
+                self.folders.check.push(column);
+            }
         }
     }
 
-    /// The columns whose folder ought to be on disk. One inside a mounted
-    /// archive, or one whose archive is only being read again (#2596), is in
-    /// none, and one that is opening a folder leaves its own whatever became
-    /// of it.
-    pub fn columns_on_disk(&self) -> Vec<(Side, PathBuf)> {
-        self.active_sides()
-            .filter(|side| self.col(*side).opening.is_none())
-            .map(|side| (side, self.col(side).listing.dir.clone()))
-            .filter(|(_, dir)| !self.mounts.contains(dir) && !self.mounts.is_reading_again(dir))
-            .collect()
+    /// The folder `side` ought to find on disk. One inside a mounted archive,
+    /// or one whose archive is only being read again (#2596), is in none, and
+    /// one that is opening a folder leaves its own whatever became of it.
+    pub fn dir_on_disk(&self, side: Side) -> Option<PathBuf> {
+        let col = self.get_col(side).filter(|col| col.opening.is_none())?;
+        let dir = &col.listing.dir;
+        let archived = self.mounts.contains(dir) || self.mounts.is_reading_again(dir);
+        (!archived).then(|| dir.clone())
     }
 
     /// Do at once what an [`Effect::ChangeDir`] asks for, read and all, for a

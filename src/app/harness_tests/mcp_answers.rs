@@ -144,8 +144,7 @@ impl Hostile {
                 }
                 app.apply_worktree_outcomes();
                 app.apply_file_outcomes();
-                app.settle_gone_columns();
-                app.settle_folder_answers();
+                app.settle_folders();
                 // A parked scope wait is settled at its own deadline, which
                 // the loop's clock would reach.
                 let due = app.runtime.scope_waiters.iter().map(|w| w.deadline).max();

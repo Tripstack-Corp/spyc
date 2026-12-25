@@ -568,6 +568,7 @@ fn mcp_remove_worktree_tears_down_and_resets_occupied_column() {
             "removes a worktree even with a column inside it: {removed:?}"
         );
         assert!(!path.exists(), "worktree dir removed");
+        app.land_open_folders();
         assert_eq!(
             app.state
                 .active_project()
@@ -843,6 +844,7 @@ fn created_worktree_outcome(
             flash: Some(format!("[mcp] created worktree {} (wt)", path.display())),
             mutated: true,
             open_path: open.then(|| path.to_path_buf()),
+            removed: None,
             created_path: Some(path.to_path_buf()),
         },
         completion,

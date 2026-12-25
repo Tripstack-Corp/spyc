@@ -116,7 +116,8 @@ impl App {
         let mut follows = Vec::new();
         loop {
             self.settle_gone_columns();
-            if !self.state.a_folder_is_opening() && self.runtime.gone_checks.is_empty() {
+            let looking = |p: &runtime::ProjectRuntime| !p.gone_looks.is_empty();
+            if !self.state.a_folder_is_opening() && !self.runtime.projects.values().any(looking) {
                 self.settle_folder_answers();
                 return follows;
             }
@@ -146,7 +147,7 @@ impl App {
         let path = dir.display().to_string();
         match self.answer_to(crate::mcp_cmd::McpCommand::OpenWorktree { path }) {
             crate::mcp_cmd::McpResponse::Error { message } => anyhow::bail!(message),
-            _ => Ok(()),
+            crate::mcp_cmd::McpResponse::Ok { .. } => Ok(()),
         }
     }
 

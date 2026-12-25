@@ -91,6 +91,7 @@ fn a_worktrees_removal_is_answered_once_its_column_is_home() {
                 flash: Some("removed".into()),
                 mutated: true,
                 open_path: None,
+                removed: Some(sub),
                 created_path: None,
             },
             completion: WorktreeCompletion::Mcp(reply),

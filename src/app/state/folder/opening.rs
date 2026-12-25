@@ -126,8 +126,8 @@ pub(in crate::app) struct Folders {
     /// The column the last `spyc -c` command ran in, where those after it are
     /// to run too.
     pub startup_at: Option<(ProjectId, Side)>,
-    /// The projects with a column whose folder may have gone.
-    pub check: Vec<ProjectId>,
+    /// The columns whose folder may have gone.
+    pub check: Vec<(ProjectId, Side)>,
     /// A folder that landed may lack what changed as it opened: the next
     /// refresh reads the columns again.
     pub relist: bool,

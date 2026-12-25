@@ -333,7 +333,7 @@ fn chdir_clears_dir_scoped_pending_ghosts() {
 
     let mut s = test_state();
     // Drive the RIGHT (non-focused) column.
-    let right = Commander::for_dir(&a, &s.active_project().config).unwrap();
+    let right = Commander::showing(Listing::read(&a).unwrap(), &s.active_project().config);
     s.active_project_mut().right = Some(right);
     s.active_project_mut()
         .right

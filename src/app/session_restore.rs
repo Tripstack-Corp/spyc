@@ -1,6 +1,7 @@
 //! Rebuild safe tabs and workspace layout without losing refused saved records,
 //! and drive the `/resume` keystrokes that recover a Claude conversation.
 
+use super::navigate::SavedB;
 use super::pane_starts::Record;
 use super::pane_tabs::TabSlot;
 use super::state::restore::{DeferredTab, restored_active_index};
@@ -749,7 +750,11 @@ impl App {
             focus,
         };
         if let Some(right_cwd) = sv.right_cwd.clone() {
-            self.reopen_b(right_cwd, sv.right_column.clone(), shape);
+            self.reopen_b(SavedB {
+                dir: right_cwd,
+                column: sv.right_column.clone(),
+                shape,
+            });
             self.state.active_project_mut().focus = if pane_focused {
                 Focus::Pane
             } else {

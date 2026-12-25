@@ -24,8 +24,8 @@ pub(in crate::app) enum Seek {
     Saved,
     /// It has gone, and this is PROJECT_HOME.
     Home(Option<PathBuf>),
-    /// The pane printed it: a quick select.
-    Named(Bases),
+    /// The pane printed this path: a quick select.
+    Named(PathBuf, Bases),
     /// It is the newest one in these lines that exists: `gf`.
     Printed(Vec<String>, Bases),
 }
@@ -35,6 +35,8 @@ pub(in crate::app) enum Seek {
 pub(in crate::app) struct Bases {
     pub pane_cwd: PathBuf,
     pub column_dir: PathBuf,
+    /// Whether the column shows it: one never read shows nothing.
+    pub column_shows: bool,
     pub column_root: Option<PathBuf>,
     pub home: Option<PathBuf>,
 }
@@ -139,8 +141,8 @@ impl Seek {
                 Some((archive, _)) => Place::listing(&archive),
                 None => bail!("{} is not a folder", path.display()),
             },
-            Self::Named(bases) => {
-                let path = bases.resolve(path);
+            Self::Named(printed, bases) => {
+                let path = bases.resolve(&printed);
                 if !path.exists() {
                     bail!("path not found: {}", path.display());
                 }
@@ -172,7 +174,7 @@ impl Bases {
             } => {
                 let line = found.line;
                 // Its picks and filter stay.
-                if path == self.column_dir {
+                if self.column_shows && path == self.column_dir {
                     Place::Same { row, line }
                 } else {
                     let row = Some(row);
@@ -196,17 +198,14 @@ fn homeward(gone: &Path, home: Option<PathBuf>) -> Place {
     if gone.is_dir() {
         return Place::folder(gone.to_path_buf());
     }
-    let (path, said) = match home.filter(|home| home.is_dir()) {
-        Some(home) => (
-            home,
-            "directory not found, returning to project home".to_owned(),
-        ),
-        None => {
-            let above = gone.ancestors().find(|above| above.is_dir());
-            let above = above.unwrap_or_else(|| Path::new("/")).to_path_buf();
-            let shown = crate::paths::display_tilde(&above);
-            (above, format!("directory not found, moved to {shown}"))
-        }
+    let (path, said) = if let Some(home) = home.filter(|home| home.is_dir()) {
+        let said = "directory not found, returning to project home".to_owned();
+        (home, said)
+    } else {
+        let above = gone.ancestors().find(|above| above.is_dir());
+        let above = above.unwrap_or_else(|| Path::new("/")).to_path_buf();
+        let shown = crate::paths::display_tilde(&above);
+        (above, format!("directory not found, moved to {shown}"))
     };
     Place::Folder {
         path,

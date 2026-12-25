@@ -79,7 +79,7 @@ fn a_folder_an_agent_opens_out_of_view_is_no_visit_of_the_users() {
         on.app.make_active(y);
         on.land();
         assert_eq!(on.dir(), deep);
-        assert!(on.app.state.frecency.search("0deep").is_empty());
+        assert_eq!(on.app.state.frecency.search("0deep"), Vec::<PathBuf>::new());
 
         on.keys("u");
         on.land();

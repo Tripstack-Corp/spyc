@@ -22,7 +22,7 @@ mod gone;
 mod opening;
 mod second;
 pub(super) use answers::{Asked, FolderAnswer};
-pub(super) use second::{BeforeB, OpenB, USERS_B};
+pub(super) use second::{BeforeB, OpenB, SavedB, USERS_B, saved_split};
 
 /// The directories a path printed in the pane resolves against, best first:
 /// the pane's cwd, then its worktree root, since a tool run from a
@@ -97,6 +97,7 @@ impl App {
         Bases {
             pane_cwd,
             column_dir: col.listing.dir.clone(),
+            column_shows: !col.unread,
             column_root: col.git_cache.current_repo_root.clone(),
             home: self.state.active_project().home.clone(),
         }
@@ -109,7 +110,7 @@ impl App {
             || self.state.cur().listing.dir.clone(),
             |t| t.active_info().cwd.clone(),
         );
-        let seek = Seek::Named(self.printed_bases(tab_cwd));
+        let seek = Seek::Named(raw.into(), self.printed_bases(tab_cwd));
         // The reason names the path.
         self.open_from_pane(Want::new(raw.into(), seek, ""));
     }

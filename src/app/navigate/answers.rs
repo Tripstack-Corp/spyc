@@ -1,14 +1,14 @@
 //! Answering an agent that asked for a folder, once it has opened or failed
-//! (#60). The loop never waits for either: the answer is kept here with the
-//! number of the opening it is about. One that ends any other way (given up,
-//! replaced, or its project closed) is answered by [`App::settle_folder_answers`].
+//! (#60). The loop never waits for either: the answer is kept here with what it
+//! waits for. An opening that ends any other way (given up, replaced, or its
+//! project closed) is answered by [`App::settle_folder_answers`].
 
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 
 use crate::app::App;
+use crate::app::state::Side;
 use crate::app::state::folder::{After, Seek, Want};
-use crate::app::state::{ProjectId, Side};
 use crate::mcp_cmd::McpResponse;
 
 /// What an agent asked for.
@@ -21,14 +21,35 @@ pub(in crate::app) enum Asked {
     Worktree(McpResponse),
 }
 
-/// An answer that waits for a folder.
+/// What an answer waits for.
+enum Until {
+    /// The opening of this number.
+    Opened(u64),
+    /// Each column in this folder, which has been removed, to be home.
+    Home(PathBuf),
+}
+
+/// An answer that waits, in its agent's project.
 pub(in crate::app) struct FolderAnswer {
-    project: ProjectId,
-    /// The opening's, or none to wait until no column of the project may yet be
-    /// sent home.
-    number: Option<u64>,
+    until: Until,
     asked: Asked,
     reply: Sender<McpResponse>,
+}
+
+impl FolderAnswer {
+    /// What it waited for won't come now.
+    pub(in crate::app) fn end(self) {
+        let response = match self.asked {
+            Asked::Worktree(response) => response,
+            Asked::Navigate | Asked::ColumnB(_) => McpResponse::Error {
+                message: "the folder was not opened: the user gave it up, or the column was sent \
+                          elsewhere meanwhile"
+                    .into(),
+            },
+        };
+        // An agent that has stopped waiting took its end of this away.
+        let _ = self.reply.send(response);
+    }
 }
 
 impl App {
@@ -49,14 +70,14 @@ impl App {
     /// Answer with the end of the opening just begun. In a mounted archive it
     /// has ended already.
     pub(in crate::app) fn answer_once_open(&mut self, asked: Asked, reply: Sender<McpResponse>) {
-        let (project, number) = (self.state.active, self.state.folders.asked);
-        self.runtime.folder_answers.push(FolderAnswer {
-            project,
-            number: Some(number),
+        let number = self.state.folders.asked;
+        let answers = &mut self.runtime.project_mut().folder_answers;
+        answers.push(FolderAnswer {
+            until: Until::Opened(number),
             asked,
             reply,
         });
-        if !self.state.is_opening(project, number) {
+        if !self.state.is_opening(self.state.active, number) {
             self.answer_folder(number, Ok(()));
         }
     }
@@ -71,8 +92,9 @@ impl App {
 
     /// The opening `number` has landed or failed.
     pub(super) fn answer_folder(&mut self, number: u64, landed: Result<(), String>) {
-        let answers = &mut self.runtime.folder_answers;
-        let Some(at) = answers.iter().position(|a| a.number == Some(number)) else {
+        let answers = &mut self.runtime.project_mut().folder_answers;
+        let waits = |a: &FolderAnswer| matches!(a.until, Until::Opened(of) if of == number);
+        let Some(at) = answers.iter().position(waits) else {
             return;
         };
         let FolderAnswer { asked, reply, .. } = answers.remove(at);
@@ -100,15 +122,17 @@ impl App {
         let _ = reply.send(response);
     }
 
-    /// Answer once a column left in a removed tree has been sent home.
+    /// Answer once each column left in `tree`, which has been removed, has been
+    /// sent home.
     pub(in crate::app) fn answer_once_home(
         &mut self,
+        tree: PathBuf,
         response: McpResponse,
         reply: Sender<McpResponse>,
     ) {
-        self.runtime.folder_answers.push(FolderAnswer {
-            project: self.state.active,
-            number: None,
+        let answers = &mut self.runtime.project_mut().folder_answers;
+        answers.push(FolderAnswer {
+            until: Until::Home(tree),
             asked: Asked::Worktree(response),
             reply,
         });
@@ -117,29 +141,28 @@ impl App {
     /// Answer those whose folder won't land now, or whose columns are home.
     /// Nothing wakes the loop for them: what ended the opening did.
     pub(in crate::app) fn settle_folder_answers(&mut self) {
-        if self.runtime.folder_answers.is_empty() {
-            return;
+        for project in self.runtime.answers_wait_in() {
+            self.in_project(project, Self::settle_projects_answers);
         }
-        let answers = std::mem::take(&mut self.runtime.folder_answers);
+    }
+
+    fn settle_projects_answers(&mut self) {
+        let answers = std::mem::take(&mut self.runtime.project_mut().folder_answers);
         let (waiting, ended): (Vec<_>, Vec<_>) =
-            answers.into_iter().partition(|answer| match answer.number {
-                Some(number) => self.state.is_opening(answer.project, number),
-                None => self.may_be_sent_home(answer.project),
+            answers.into_iter().partition(|answer| match &answer.until {
+                Until::Opened(number) => self.state.is_opening(self.state.active, *number),
+                Until::Home(tree) => self.may_be_sent_home(tree),
             });
-        self.runtime.folder_answers = waiting;
-        for answer in ended {
-            if self.state.has_project(answer.project) {
-                self.in_project(answer.project, Self::write_context);
-            }
-            let response = match answer.asked {
-                Asked::Worktree(response) => response,
-                Asked::Navigate | Asked::ColumnB(_) => McpResponse::Error {
-                    message: "the folder was not opened: the user gave it up, or the column \
-                              was sent elsewhere meanwhile"
-                        .into(),
-                },
-            };
-            let _ = answer.reply.send(response);
+        self.runtime.project_mut().folder_answers = waiting;
+        if !ended.is_empty() {
+            self.write_context();
         }
+        ended.into_iter().for_each(FolderAnswer::end);
+    }
+
+    /// What the openings of folders leave for the end of a pass.
+    pub(in crate::app) fn settle_folders(&mut self) {
+        self.settle_gone_columns();
+        self.settle_folder_answers();
     }
 }

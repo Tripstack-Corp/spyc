@@ -80,6 +80,8 @@ pub struct WorktreeJobResult {
     /// `Some(path)` when `create_worktree` was asked to also open it — the
     /// main-thread reconcile opens column `b` there. Off-main here (no `App`).
     pub open_path: Option<std::path::PathBuf>,
+    /// The tree a removal took away, by the path a column in it was at.
+    pub removed: Option<std::path::PathBuf>,
     /// `Some(path)` on any `Create` success — the new worktree. The interactive
     /// `W n` completion chdirs the focused column here (the MCP completion
     /// ignores it and uses `open_path` / the response JSON).
@@ -114,6 +116,7 @@ const fn err_result(message: String) -> WorktreeJobResult {
         flash: None,
         mutated: false,
         open_path: None,
+        removed: None,
         created_path: None,
     }
 }
@@ -152,6 +155,7 @@ pub fn run_worktree_job(job: WorktreeJob) -> WorktreeJobResult {
                         mutated: true,
                         // The main-thread reconcile opens `b` here (off-main can't).
                         open_path: open.then(|| path.clone()),
+                        removed: None,
                         created_path: Some(path),
                     }
                 }
@@ -162,6 +166,7 @@ pub fn run_worktree_job(job: WorktreeJob) -> WorktreeJobResult {
         // content to the graveyard, force-remove the tree, and delete the branch
         // iff merged (safe-by-default).
         WorktreeJob::Remove { target, anchor } | WorktreeJob::Clean { target, anchor } => {
+            let tree = std::fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
             match crate::app::worktree_clean::safe_remove_worktree(&target, Some(&anchor)) {
                 Ok(report) => {
                     let message = safe_remove_message(&target, &report);
@@ -170,6 +175,7 @@ pub fn run_worktree_job(job: WorktreeJob) -> WorktreeJobResult {
                         response: McpResponse::Ok { message },
                         mutated: true,
                         open_path: None,
+                        removed: Some(tree),
                         created_path: None,
                     }
                 }
@@ -322,6 +328,7 @@ impl App {
             flash,
             mutated,
             open_path,
+            removed: _,
             created_path: _,
         } = run_worktree_job(job);
         if mutated {
@@ -378,6 +385,7 @@ impl App {
                 flash,
                 mutated,
                 open_path,
+                removed,
                 created_path,
             } = result;
             let still_active = project == self.state.active;
@@ -388,7 +396,8 @@ impl App {
                     // update already happened.
                     if mutated {
                         self.noting_from(origin, |app| {
-                            app.land_worktree_mutation(project, flash, open_path, response, reply);
+                            let answer = (response, reply);
+                            app.land_worktree_mutation(project, flash, open_path, removed, answer);
                         });
                     } else {
                         let _ = reply.send(response);
@@ -428,15 +437,15 @@ impl App {
     /// removed tree can sit under either. A job whose project has since closed
     /// opens nothing.
     ///
-    /// `reply` gets `response` once `b` has opened, if it is to, or the columns
-    /// left in a removed tree are home.
+    /// The agent gets its `answer` once `b` has opened, if it is to, or the
+    /// columns left in the tree `removed` are home.
     fn land_worktree_mutation(
         &mut self,
         project: super::state::ProjectId,
         flash: Option<String>,
         open_path: Option<std::path::PathBuf>,
-        response: McpResponse,
-        reply: Sender<McpResponse>,
+        removed: Option<std::path::PathBuf>,
+        (response, reply): (McpResponse, Sender<McpResponse>),
     ) {
         let theirs = self.state.has_project(project);
         let open_path = open_path.filter(|_| theirs);
@@ -445,8 +454,10 @@ impl App {
             app.after_worktree_mutation(flash, open_path);
             if opens {
                 app.answer_once_open(Asked::Worktree(response), reply);
+            } else if let Some(tree) = removed {
+                app.answer_once_home(tree, response, reply);
             } else {
-                app.answer_once_home(response, reply);
+                let _ = reply.send(response);
             }
         };
         if theirs && project != self.state.active {

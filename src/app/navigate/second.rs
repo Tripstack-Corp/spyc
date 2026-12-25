@@ -7,11 +7,11 @@ use std::sync::mpsc::Sender;
 
 use super::answers::Asked;
 use crate::app::App;
-use crate::app::state::folder::{After, Seek, Want};
+use crate::app::state::folder::{After, Opening, Seek, Want};
 use crate::app::state::{Commander, Focus, Side, VSplit, VsplitMode};
 use crate::app::vsplit::DEFAULT_VSPLIT_PCT;
 use crate::mcp_cmd::McpResponse;
-use crate::state::sessions::SavedColumn;
+use crate::state::sessions::{SavedColumn, SavedVsplit};
 use crate::ui::pager::PagerView;
 
 /// Said once a `b` the user asked for is open.
@@ -25,6 +25,48 @@ pub(in crate::app) struct BeforeB {
     focus: Focus,
     /// An agent opened `b`, so the user is owed the preview when it closes.
     agents: bool,
+    /// The `b` of a session, which is still to be put back.
+    restoring: Option<SavedB>,
+}
+
+/// A session's column `b`.
+pub(in crate::app) struct SavedB {
+    pub dir: PathBuf,
+    pub column: Option<SavedColumn>,
+    pub shape: VSplit,
+}
+
+impl BeforeB {
+    /// What a save keeps of the split: this, until `b` has opened, since its
+    /// folder may never answer.
+    pub fn saved(&self) -> Option<SavedVsplit> {
+        if let Some(b) = &self.restoring {
+            return Some(SavedVsplit {
+                right_cwd: Some(b.dir.clone()),
+                right_column: b.column.clone(),
+                ..saved_split(b.shape, None, None)
+            });
+        }
+        let (preview, b) = (self.preview.as_ref(), self.commander.as_ref());
+        self.shape.map(|shape| saved_split(shape, preview, b))
+    }
+}
+
+/// A split's shape and its content: a second commander's folder (`b`, reopened
+/// on a restore) or a previewed file. The two are mutually exclusive.
+pub(in crate::app) fn saved_split(
+    shape: VSplit,
+    preview: Option<&PagerView>,
+    b: Option<&Commander>,
+) -> SavedVsplit {
+    SavedVsplit {
+        width_pct: shape.width_pct,
+        full_height: matches!(shape.mode, VsplitMode::FullHeight),
+        focus_right: matches!(shape.focus, Side::Right),
+        preview_path: preview.and_then(|p| p.source_path.clone()),
+        right_cwd: b.map(|b| b.listing.dir.clone()),
+        right_column: b.and_then(Commander::saved),
+    }
 }
 
 /// How column `b` is to be opened.
@@ -99,6 +141,7 @@ impl App {
             shape,
             focus,
             agents,
+            restoring: None,
         });
     }
 
@@ -118,16 +161,24 @@ impl App {
         }
     }
 
-    /// `b` never opened: put back what was there.
-    pub(super) fn b_did_not_open(&mut self) {
+    /// `opening` ended with no `b` open: put back what was there. A user who
+    /// has gone to `a` stays in it.
+    pub(super) fn b_did_not_open(&mut self, opening: &Opening) {
         let Some(before) = self.view.project_mut().before_b.take() else {
             return;
         };
-        let was_in_b = self.state.focused_side() == Side::Right && !self.state.pane_focused();
+        let side = self.state.focused_side();
+        let was_in_b = side == Side::Right && !self.state.pane_focused();
+        // Nothing watched its folder meanwhile.
+        self.state.folders.relist |= before.commander.is_some() && !self.state.in_background;
         self.state.swap_right(before.commander);
         let project = self.state.active_project_mut();
-
-        project.vsplit = before.shape;
+        project.vsplit = before.shape.map(|mut shape| {
+            if side == Side::Left {
+                shape.focus = side;
+            }
+            shape
+        });
         if was_in_b {
             project.focus = before.focus;
         }
@@ -136,6 +187,15 @@ impl App {
         // The preview's file may have changed while nothing showed it.
         self.kick_preview_reload();
         self.reconcile_harpoon();
+        // Another folder was asked for while a session's was slow to open.
+        if let Some(mut saved) = before.restoring
+            && !matches!(opening.want.after, After::Restored(_))
+        {
+            saved.shape.focus = side;
+            let focus = self.state.active_project().focus;
+            self.reopen_b(saved);
+            self.state.active_project_mut().focus = focus;
+        }
     }
 
     /// What is said once an agent's `b` is open. The preview it covers, if
@@ -174,16 +234,15 @@ impl App {
 
     /// Reopen a session's column `b`, in the shape it had. A folder that has
     /// gone leaves no split.
-    pub(in crate::app) fn reopen_b(
-        &mut self,
-        dir: PathBuf,
-        saved: Option<SavedColumn>,
-        shape: VSplit,
-    ) {
-        let mut open = OpenB::new(dir, "column b was not reopened");
-        open.shape = shape;
+    pub(in crate::app) fn reopen_b(&mut self, saved: SavedB) {
+        let mut open = OpenB::new(saved.dir.clone(), "column b was not reopened");
+        open.shape = saved.shape;
         open.want.seek = Seek::Saved;
-        open.want.after = After::Restored(Box::new(saved.unwrap_or_default()));
+        let column = saved.column.clone().unwrap_or_default();
+        open.want.after = After::Restored(Box::new(column));
         self.open_b(open);
+        if let Some(before) = self.view.project_mut().before_b.as_mut() {
+            before.restoring = Some(saved);
+        }
     }
 }

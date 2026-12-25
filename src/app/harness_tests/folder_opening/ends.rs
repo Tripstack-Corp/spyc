@@ -118,12 +118,16 @@ fn a_removal_is_answered_whatever_another_column_is_waiting_for() {
             b_in_sub(on);
             let other = on.other();
             let project = on.app.state.active;
-            on.app.runtime.gone_checks.push(project);
+            let sub = on.sub.clone();
+            let look = (Side::Right, sub.clone());
+            on.app.runtime.project_mut().gone_looks.push(look);
+            on.app.state.folders.check.push((project, Side::Right));
             let (reply, answer) = std::sync::mpsc::channel();
             let response = McpResponse::Ok {
                 message: "removed".into(),
             };
-            on.app.answer_once_home(response, reply);
+            let tree = if closes { sub } else { on.here.join("0dir") };
+            on.app.answer_once_home(tree, response, reply);
             if closes {
                 let y = on.app.add_test_project(&other);
                 on.app.make_active(y);

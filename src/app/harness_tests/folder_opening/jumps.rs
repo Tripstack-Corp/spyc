@@ -318,7 +318,7 @@ fn an_agent_out_of_view_navigates_its_own_project() {
         assert_eq!(on.app.state.project(y).unwrap().left.listing.dir, deep);
         assert_eq!(on.dir(), on.here);
         assert_eq!(on.said(), "the user's");
-        assert!(on.app.state.frecency.search("0deep").is_empty());
+        assert_eq!(on.app.state.frecency.search("0deep"), Vec::<PathBuf>::new());
         assert_eq!(slow.reads_on_this_thread(), 0);
     });
 }

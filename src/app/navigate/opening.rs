@@ -55,6 +55,8 @@ impl App {
         // Any other seek is of a path on disk.
         let plain = matches!(want.seek, Seek::Folder | Seek::OrFile);
         if plain && self.state.enter_mounted(side, &path) {
+            // An opening of its own, though it has ended already.
+            self.state.folders.asked += 1;
             self.settle_b(side);
             self.arrive(side, want.focus, want.on_ok);
             if let After::Remember(typed) = want.after {
@@ -162,7 +164,7 @@ impl App {
         };
         // An agent out of the user's view says nothing in it.
         let users = opening.users;
-        let kept = (!users).then(|| self.state.flash.clone());
+        let kept = (!users && self.state.in_background).then(|| self.state.flash.clone());
         let landed = read.and_then(|mut found| {
             let read = std::mem::replace(&mut found.read, FolderRead::Same);
             self.install_found(side, &opening, read)
@@ -241,10 +243,13 @@ impl App {
         if !matches!(opening.want.after, After::SentHome) {
             self.state.check_columns();
         }
+        // Else the user went elsewhere from the list it gave them.
+        let project = self.state.active_project();
+        let at_list = project.focus == Focus::FileList && self.state.focused_side() == side;
         if side == Side::Right {
-            self.b_did_not_open();
+            self.b_did_not_open(opening);
         }
-        if opening.from_pane && self.runtime.project().pane_tabs.is_some() {
+        if opening.from_pane && at_list && self.runtime.project().pane_tabs.is_some() {
             self.state.active_project_mut().focus = Focus::Pane;
             self.view.needs_full_repaint = true;
         }

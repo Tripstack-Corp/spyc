@@ -104,21 +104,7 @@ impl Commander {
         masks
     }
 
-    /// Build a fresh commander rooted at `dir`: read + sort the listing and
-    /// seed masks from `config`, with empty picks/filter and the cursor at the
-    /// top. `rows` is left empty — the caller runs `rebuild_rows()` once this
-    /// is the focused commander (it builds rows through `cur()`). Used to open
-    /// the second (right) column; mirrors the `left` init in `bootstrap`.
-    pub fn for_dir(dir: &Path, config: &Config) -> anyhow::Result<Self> {
-        let mut commander = Self::showing(Listing::read(dir)?, config);
-        commander
-            .listing
-            .sort(commander.sort_order, commander.sort_reversed);
-        Ok(commander)
-    }
-
-    /// [`Self::for_dir`] with its listing not yet read: a column a worker
-    /// reads, as a project's columns are when the user switches to it.
+    /// A column in `dir`, which a worker is still to read.
     pub fn unread_at(dir: &Path, config: &Config) -> Self {
         Self {
             unread: true,

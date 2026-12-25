@@ -75,8 +75,7 @@ impl Loop {
         }
         self.app
             .settle_typed_ahead(&mut self.ctx, &mut self.terminal, &self.fg);
-        self.app.settle_gone_columns();
-        self.app.settle_folder_answers();
+        self.app.settle_folders();
     }
 
     /// Drain what landed, as each pass begins.
@@ -86,15 +85,14 @@ impl Loop {
         self.settle();
     }
 
-    /// Wait for one worker's result, then take it. That no folder has gone is
+    /// Wait for one worker's result, then take it. That a folder is there is
     /// none: it changes nothing.
     fn land(&mut self) {
         use crate::app::file_ops::FileOutcome;
         let results = &mut self.app.runtime.file_results;
         crate::patience::until("a read to land", Duration::from_millis(1), || {
-            results.any(|(_, outcome)| {
-                !matches!(outcome, FileOutcome::FoundGone { gone } if gone.is_empty())
-            })
+            results
+                .any(|(_, outcome)| !matches!(outcome, FileOutcome::FoundGone { gone: false, .. }))
         });
         self.pass();
     }
