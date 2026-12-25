@@ -31,6 +31,8 @@ struct Watch {
 
 struct State {
     holding: bool,
+    /// The held reads panic once let go.
+    failing: bool,
     /// Reads stopped at the hold now.
     held: usize,
     /// The thread of each read, in the order they came.
@@ -58,6 +60,7 @@ impl ReadWatch {
             owner: std::thread::current().id(),
             state: Mutex::new(State {
                 holding,
+                failing: false,
                 held: 0,
                 reads: Vec::new(),
             }),
@@ -88,6 +91,12 @@ impl ReadWatch {
             || lock(&self.0.state).held > 0,
             || format!("{} reads begun", self.reads()),
         );
+    }
+
+    /// Let the held reads go by panicking, as a bug in the read would.
+    pub fn fail(&self) {
+        lock(&self.0.state).failing = true;
+        self.let_go();
     }
 
     /// Let the held reads go, and hold no later one.
@@ -131,6 +140,9 @@ pub(super) fn on_read(dir: &Path) {
                 .unwrap_or_else(PoisonError::into_inner);
         }
         state.held -= 1;
+        let failing = state.failing;
+        drop(state);
+        assert!(!failing, "the read of {} was made to fail", dir.display());
     }
 }
 

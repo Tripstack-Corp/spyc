@@ -284,7 +284,7 @@ impl App {
     /// to `Continue` (AFTER recording `last_input_at` + `context_dirty`),
     /// reader death maps to `Exit(take_reader_result(..))`, and handler
     /// `?`-errors propagate through this method's own `Result`.
-    fn dispatch_effective(
+    pub(super) fn dispatch_effective(
         &mut self,
         effective: Result<Message, std::sync::mpsc::RecvTimeoutError>,
         terminal: &mut Tui,

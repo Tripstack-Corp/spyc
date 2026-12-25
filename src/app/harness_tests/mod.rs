@@ -526,6 +526,7 @@ mod cwd_file;
 mod disk_tree;
 mod esc_guard;
 mod focused_column;
+mod folder_opening;
 mod handover;
 mod harpoon_columns;
 mod history_editor;

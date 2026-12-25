@@ -17,6 +17,8 @@ use crate::spyc_debug;
 use super::file_ops::PagerDest;
 use super::{ActivateIntent, App, Effect, EntryKind, View, state};
 
+mod opening;
+
 /// The directories a path printed in the pane resolves against, best first:
 /// the pane's cwd, then its worktree root, since a tool run from a
 /// subdirectory (`cargo` in `src/`) prints paths relative to the root; then
