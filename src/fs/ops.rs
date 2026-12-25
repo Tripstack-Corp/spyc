@@ -121,8 +121,33 @@ fn copy_tree_recursive(src: &Path, dst: &Path) -> io::Result<()> {
         }
         return Ok(());
     }
-    fs::copy(src, dst)?;
-    Ok(())
+    copy_bytes(src, dst)
+}
+
+/// `std::fs::copy`, a test's [`halfway`] in it.
+fn copy_bytes(src: &Path, dst: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    if let Some(meanwhile) = HALFWAY.take() {
+        let all = fs::read(src)?;
+        fs::write(dst, &all[..all.len() / 2])?;
+        meanwhile()?;
+    }
+    fs::copy(src, dst).map(drop)
+}
+
+#[cfg(test)]
+type Meanwhile = Box<dyn FnOnce() -> io::Result<()>>;
+
+#[cfg(test)]
+thread_local! {
+    static HALFWAY: std::cell::RefCell<Option<Meanwhile>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Test-only: with half the bytes of this thread's next file copied, run
+/// `meanwhile`. The copy fails if that does.
+#[cfg(test)]
+fn halfway(meanwhile: impl FnOnce() -> io::Result<()> + 'static) {
+    HALFWAY.set(Some(Box::new(meanwhile)));
 }
 
 /// Move `src` to `dst`. Tries a cheap `rename` first and falls back to
