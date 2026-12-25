@@ -528,6 +528,7 @@ mod disk_tree;
 mod esc_guard;
 mod focused_column;
 mod folder_opening;
+mod git_looks;
 mod handover;
 mod harpoon_columns;
 mod history_editor;

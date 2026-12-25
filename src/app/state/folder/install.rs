@@ -8,7 +8,6 @@ use anyhow::{Result, bail};
 
 use super::{FolderOnDisk, FolderRead, FolderRequest, KnownRepo, KnownStatus, RepoRead};
 use crate::app::View;
-use crate::app::state::git::RepoPlace;
 use crate::app::state::{AppState, Side};
 use crate::state::Cursor;
 
@@ -27,11 +26,7 @@ impl AppState {
                 .collect(),
             known: KnownRepo {
                 root: cache.current_repo_root.clone(),
-                place: RepoPlace {
-                    gitdir: cache.current_gitdir.clone(),
-                    config_path: cache.current_config_path.clone(),
-                    locked: cache.worktree_locked,
-                },
+                place: cache.place(),
                 head: cache.head_branch_cache.clone(),
                 status: KnownStatus {
                     of: cache
@@ -108,6 +103,7 @@ impl AppState {
     /// or, with a git worker, from the one asked for here.
     fn install_repo(&mut self, side: Side, dir: &Path, repo: RepoRead, missed: bool) {
         let RepoRead {
+            began,
             root,
             place,
             key,
@@ -121,6 +117,8 @@ impl AppState {
         if head.is_some() {
             cache.head_branch_cache = head;
         }
+        cache.branch.clone_from(&branch);
+        cache.looked_at = began;
         cache.walked_here = false;
         cache.pending_worktree_rewalk |= missed;
         if let Some(walk) = walked {
@@ -130,7 +128,7 @@ impl AppState {
             && let Some(root) = root
             && (self.take_rewalk(side) || !self.holds_status(side, &root, key))
         {
-            self.queue_status_walk(side, root);
+            self.queue_status_walk(side);
         }
         let files = self.listed_statuses(side, dir);
         let info = branch.map(|branch| self.branch_with_dirty(side, branch));

@@ -972,8 +972,8 @@ fn throttled_worktree_edit_converges_on_next_poll() {
 /// It bumps the generation, enqueues exactly one request into the outbox
 /// (`pending_git_requests`), stamps `last_git_request_at`, and returns an
 /// empty map for this frame — the real markers arrive later via
-/// `git_result_rx`. Locks the outbox contract `flush_git_requests`
-/// (and the run loop) depend on after git_worker_tx moved to the Runtime.
+/// `git_worker.results`. Locks the outbox contract `flush_git_requests`
+/// (and the run loop) depend on.
 #[test]
 fn git_worker_available_enqueues_request_instead_of_spawning() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1006,7 +1006,8 @@ fn git_worker_available_enqueues_request_instead_of_spawning() {
         .clear();
     let gen_before = s.active_project().left.git_cache.git_generation;
 
-    let map = s.git_file_statuses_cached(crate::app::state::Side::Left, &root, false);
+    let key = s.compute_git_mtime_key_fast(crate::app::state::Side::Left);
+    let map = s.git_file_statuses_cached(crate::app::state::Side::Left, &root, false, key);
 
     assert!(
         map.is_empty(),
@@ -1105,7 +1106,7 @@ fn forced_rewalk_keeps_stale_markers_and_star_instead_of_blanking() {
         .clear();
     let gen_before = s.active_project().left.git_cache.git_generation;
 
-    let map = s.git_file_statuses_cached(Side::Left, &root, true);
+    let map = s.git_file_statuses_cached(Side::Left, &root, true, Some((idx, head)));
 
     // The markers survive the async window — NOT blanked (the flicker fix).
     assert!(

@@ -71,8 +71,11 @@
 //! any other save of a session about to write, on the thread that syncs it,
 //! once the test has made its FIFO (#2549); `git.excludes`, a look at an
 //! exclude file outside the worktree, once the test has made its FIFO (#2558),
-//! and `folder.list`, a folder about to be listed, as on a disk that doesn't
-//! answer (#60). They are the jar's mechanism
+//! `git.look`, a look at a repository's own files (its lock, index, `HEAD` and
+//! config), once the test has made its FIFO, `process.cwd`, the process about to
+//! follow the focused column to its folder, once the test has made its FIFO, and
+//! `folder.list`, a folder about to be listed, as on a disk that doesn't answer
+//! (#60). They are the jar's mechanism
 //! (`spyc_jar::pause`), asked for by spyc's own variables: spyc stops at a
 //! point named in `SPYC_PAUSE` (comma-separated), once per process, when the
 //! test has made a FIFO named after it in `SPYC_PAUSE_DIR`, until the test

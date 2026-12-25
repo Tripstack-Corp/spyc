@@ -76,7 +76,7 @@ impl App {
     /// Drain the Model's git-request outbox onto the Runtime's worker
     /// channel. The Model records cache-miss requests in
     /// `state.git_cache.pending_git_requests` (it owns no `Sender`); this sends each
-    /// over the Runtime-owned `git_worker_tx`. Called once per loop
+    /// over the Runtime-owned `git_worker.requests`. Called once per loop
     /// iteration just before `recv`, and once after the `App::new`
     /// bootstrap request, so a queued request reaches the worker before the
     /// loop next blocks. With no worker wired (the test harness) the outbox
@@ -84,7 +84,8 @@ impl App {
     /// a no-op; the defensive `clear` only guards the can't-happen case of a
     /// queued request with no sender.
     pub(super) fn flush_git_requests(&mut self) {
-        let Some(tx) = self.runtime.git_worker_tx.as_ref() else {
+        self.start_git_looks();
+        let Some(tx) = self.runtime.git_worker.requests.as_ref() else {
             // No worker (test harness): the outboxes stay empty
             // (`git_worker_available` gates the push), so just defensively clear.
             for c in self.state.columns_mut() {
@@ -142,7 +143,7 @@ impl App {
         // poll would observe a None cache and re-fire the status walk.
         self.state.col_mut(side).git_cache.git_poll_cache = Some((index_mtime, head_mtime));
         // Re-filter against that column's listing dir prefix and refresh its
-        // display string. `compute_git_info_fast` reads the cache just stored.
+        // display string, whose `*` comes from the cache just stored.
         let listing_dir = self.state.col(side).listing.dir.clone();
         let new_files = {
             let cache = self
@@ -159,7 +160,7 @@ impl App {
                 .into_owned();
             crate::git::status::map_to_listing(&cache.entries, &prefix)
         };
-        let new_info = self.state.compute_git_info_fast(side);
+        let new_info = self.state.shown_branch(side);
         let changed = new_files != self.state.col(side).git.files
             || new_info != self.state.col(side).git.info;
         self.state.col_mut(side).git.set(new_info, new_files);
@@ -462,7 +463,7 @@ mod tests {
         app.wire_git_worker();
         app.state.update_repo_root(Side::Left, &repo);
         let polled = |app: &mut App| -> Option<GitWorkerRequest> {
-            app.state.refresh_git_state();
+            app.look_at_git();
             let mut asked = std::mem::take(&mut app.state.cur_mut().git_cache.pending_git_requests);
             assert!(asked.len() < 2, "{asked:?}");
             asked.pop()
@@ -556,7 +557,7 @@ mod tests {
             excludes: crate::git::excludes::Stamp::default(),
         });
 
-        app.state.refresh_git_state();
+        app.look_at_git();
         assert_eq!(
             app.state.active_project().left.git_cache.git_generation,
             generation,

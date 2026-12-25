@@ -492,6 +492,8 @@ mod tests {
             Message::Wake(Wake::Image),
             Message::Wake(Wake::AwayRecap),
             Message::Wake(Wake::WatchedFlat),
+            Message::Wake(Wake::GitLook),
+            Message::Wake(Wake::ProcessCwd),
             Message::Wake(Wake::Archive),
             Message::Wake(Wake::PreviewReload),
             Message::Wake(Wake::WorktreeJob),

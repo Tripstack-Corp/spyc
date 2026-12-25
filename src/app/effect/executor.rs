@@ -113,7 +113,7 @@ impl App {
                 // documents why. `apply_clipboard_pastes` hands the text to
                 // `handle_paste` when it lands.
                 Effect::PasteFromClipboard => self.spawn_clipboard_read(),
-                Effect::SetProcessCwd { dir } => set_process_cwd(&dir),
+                Effect::SetProcessCwd { dir } => self.move_process_cwd(dir),
                 Effect::SetMouseMode { capture } => self.set_mouse_mode(terminal, capture),
                 Effect::SetKeyEventTypes { on } => self.set_key_event_types(terminal, on),
                 Effect::Notify { system, osc9, bell } => notify(system, osc9, bell),
@@ -439,13 +439,5 @@ fn notify(system: Option<(String, String)>, osc9: Option<String>, bell: bool) {
     }
     if bell {
         crate::notifications::ring_bell();
-    }
-}
-
-/// Move the process to `dir`. A failure (the dir vanished) leaves the settle
-/// seeing divergence, so it retries once the column moves on.
-fn set_process_cwd(dir: &std::path::Path) {
-    if let Err(e) = std::env::set_current_dir(dir) {
-        crate::spyc_debug!("process cwd → {}: {e}", dir.display());
     }
 }

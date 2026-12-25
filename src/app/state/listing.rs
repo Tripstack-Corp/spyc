@@ -401,8 +401,7 @@ impl AppState {
         // mtime, so the reuse check alone would skip it. The walk runs off-thread
         // and returns the current (stale-but-same-repo) markers, so the gutter
         // holds steady until the fresh result lands rather than blanking.
-        let new_git_files = self.git_file_statuses_cached(side, &dir, should_invalidate);
-        let new_git_info = self.compute_git_info_fast(side);
+        let (new_git_info, new_git_files) = self.git_beside_listing(side, &dir, should_invalidate);
         let mut new_keys: Vec<&str> = new_git_files.keys().map(String::as_str).collect();
         new_keys.sort_unstable();
         crate::spyc_debug!(
