@@ -201,6 +201,8 @@ pub fn spawn_worker<T: Send + 'static>(
     // (`handover_fault`).
     let in_step = crate::handover_fault::in_step();
     let caller = std::panic::Location::caller();
+    #[cfg(test)]
+    let work = crate::shell::in_this_test_shell(work);
     std::thread::spawn(move || {
         // The step closes inside the catch, so a write it ends with no point
         // after lands as the worker's failure, as any panic of its does.
