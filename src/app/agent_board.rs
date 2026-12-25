@@ -240,6 +240,8 @@ impl App {
         };
         let room = self.board_room(view);
         let cursor = view.picker_cursor.unwrap_or(0);
+        let viewport = view.last_viewport_h.get().max(1);
+        let shown = (view.scroll..view.scroll + usize::from(viewport)).contains(&cursor);
         let old = view.agent_board.as_ref();
         let on = old.and_then(|old| Some((old, old.row_at(cursor)?.pane.clone())));
         let (board, line) = match on {
@@ -261,7 +263,11 @@ impl App {
             view.agent_board = Some(board);
             view.clamp_state_to_lines();
             view.picker_cursor = line;
-            view.picker_move(0, view.last_viewport_h.get().max(1));
+            if shown {
+                view.picker_move(0, viewport);
+            } else {
+                view.clamp_scroll_auto();
+            }
         }
         true
     }
