@@ -97,6 +97,11 @@ impl Loop {
         &self.app.state.cur().listing.dir
     }
 
+    /// `root/other`, which holds `o.txt`.
+    fn other(&self) -> PathBuf {
+        self.here.parent().unwrap().join("other")
+    }
+
     /// Put the cursor on `path`'s row.
     fn on(&mut self, path: &Path) {
         self.app.state.focus_on_path(path);
@@ -787,6 +792,7 @@ fn keys_typed_after_a_quit_are_dropped() {
     });
 }
 
+mod jumps;
 mod meanwhile;
-
 mod refute;
+mod whose;
