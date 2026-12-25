@@ -673,7 +673,11 @@ its own `spyc-jar` and `spyc` for that system in spyc's state directory there
 - `can't connect` and ssh's own words: the host, or a jump host on the way to it, is
   unreachable, or wants a password, a passphrase or its host key accepted. spyc never asks
   for one: use a key without one, or an agent, and run `ssh buildbox` once yourself to
-  accept each host key;
+  accept each host key. When ssh gives no reason, a jump host's banner may stand in its
+  place;
+- `can't connect: no answer within 60 s`, then what ssh last said, if anything: a login that
+  waits for a check in a browser names its address there. Run `ssh buildbox` once yourself to
+  pass the check, then connect again;
 - `the connection was lost while …`: try again;
 - `it runs <system>, and spyc has no build for it`, or `this spyc carries no build for …`:
   spyc ships for Linux on x86_64 and ARM64 and for macOS on Apple silicon, and a build that

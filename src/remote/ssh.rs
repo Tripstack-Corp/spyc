@@ -455,11 +455,10 @@ impl Master {
                 return Ok(());
             }
             if Instant::now() >= until {
+                // Read first: an `ssh` may say something of its end.
+                let said = self.last_said();
                 self.end_by_pid();
-                return Err(Failure::CantConnect(format!(
-                    "no answer within {} s",
-                    MASTER_WAIT.as_secs()
-                )));
+                return Err(Failure::CantConnect(gave_up(&said)));
             }
             std::thread::sleep(MASTER_POLL);
         }
@@ -524,14 +523,14 @@ impl Master {
         }
         let said = self.last_said();
         if said.is_empty() {
-            "ssh ended, saying nothing".into()
+            "ssh ended and gave no reason".into()
         } else {
             said
         }
     }
 
     /// Why the master's `ssh` ended, in its words ([`why_ended`]); empty when
-    /// it said nothing.
+    /// it gave no reason.
     fn last_said(&self) -> String {
         let text = crate::child_io::written(
             &mut self.said.lock().unwrap_or_else(PoisonError::into_inner),
@@ -626,18 +625,48 @@ fn answer(out: &str) -> &str {
 ///
 /// Its last, but for a host reached through a jump host's `ssh` or a
 /// `ProxyCommand`: that one says the reason, then spyc's `ssh` only that the
-/// pipe to it closed, naming its end `UNKNOWN port`. The last line before
-/// those is taken there.
+/// pipe to it closed, naming its end `UNKNOWN port`. A jump's that couldn't
+/// reach the host says why, then `stdio forwarding failed`. The last line
+/// before those is taken there. A warning (`Warning: `, or `** ` as for a
+/// weak key exchange) is never the reason; empty when there is nothing else.
+///
+/// A jump host's banner is taken for one when its `ssh` then gives none: ssh
+/// prints a banner as it came, with nothing to mark it, so it reads as a
+/// `ProxyCommand`'s own words do.
 fn why_ended(said: &str) -> String {
-    let closed = |l: &str| l.contains("UNKNOWN port") || l.starts_with("kex_exchange_");
-    let last = last_line(said);
-    if !closed(&last) {
-        return last;
+    let warning = |l: &str| {
+        l.starts_with("** ")
+            || l.get(..8)
+                .is_some_and(|w| w.eq_ignore_ascii_case("warning:"))
+    };
+    let closed = |l: &str| {
+        l.contains("UNKNOWN port")
+            || l.starts_with("kex_exchange_")
+            || l == "stdio forwarding failed"
+    };
+    let mut last = None;
+    for line in said.lines().rev().map(str::trim) {
+        if line.is_empty() || warning(line) {
+            continue;
+        }
+        if !closed(line) {
+            return line.to_string();
+        }
+        last = last.or(Some(line));
     }
-    said.lines()
-        .map(str::trim)
-        .rfind(|l| !l.is_empty() && !closed(l))
-        .map_or(last, str::to_string)
+    last.unwrap_or_default().to_string()
+}
+
+/// What is said of a login given up after [`MASTER_WAIT`], its `ssh` having
+/// `said` that last: a login that waits for the user elsewhere, a check in a
+/// browser, says where.
+fn gave_up(said: &str) -> String {
+    let within = format!("no answer within {} s", MASTER_WAIT.as_secs());
+    if said.is_empty() {
+        within
+    } else {
+        format!("{within}; ssh last said: {said}")
+    }
 }
 
 /// The last line of `text` that says something.
@@ -1099,6 +1128,17 @@ mod tests {
         let refused = "me@h: Permission denied (publickey).";
         assert_eq!(why_ended(&format!("{refused}\r\n{warned}")), refused);
         assert_eq!(why_ended(warned), "");
+    }
+
+    /// A login given up says what `ssh` said last, and nothing of it when it
+    /// said nothing.
+    #[test]
+    fn a_login_given_up_ends_well_with_nothing_said() {
+        assert_eq!(gave_up(""), "no answer within 60 s");
+        assert_eq!(
+            gave_up("visit https://login.example/a1b2"),
+            "no answer within 60 s; ssh last said: visit https://login.example/a1b2"
+        );
     }
 
     /// The last line that says something is what a failure shows.
