@@ -15,6 +15,9 @@ use super::fork_lock::{self, pty_command, spawn_on};
 use super::ssh_host::SshHost;
 use super::{patience, processes_naming, test_jars};
 
+#[path = "refuter.rs"]
+mod refuter;
+
 /// The queries spyc makes of its terminal, and what this one answers.
 const ANSWERS: &[(&[u8], &[u8])] = &[
     (b"\x1b[6n", b"\x1b[1;1R"),
@@ -46,6 +49,21 @@ impl Spyc {
     /// [`Self::start`], the host's entry in the ssh configuration also
     /// holding `lines`, as the user's own `~/.ssh/config` may.
     fn start_with_config(root: &Path, host: &SshHost, lines: &str) -> Self {
+        let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+        Self::start_as(root, host, lines, "", spyc, &[])
+    }
+
+    /// [`Self::start_with_config`], its `ssh` running the shell lines
+    /// `before` first, spyc the program at `spyc` with `vars` in its
+    /// environment.
+    fn start_as(
+        root: &Path,
+        host: &SshHost,
+        lines: &str,
+        before: &str,
+        spyc: &Path,
+        vars: &[(&str, &Path)],
+    ) -> Self {
         let home = root.join("home");
         std::fs::create_dir_all(&home).expect("spyc's home");
         fork_lock::write_file(
@@ -74,7 +92,7 @@ impl Spyc {
         fork_lock::write_program(
             bin.join("ssh"),
             format!(
-                "#!/bin/sh\nexec '{}' {} \"$@\"\n",
+                "#!/bin/sh\n{before}\nexec '{}' {} \"$@\"\n",
                 client.program.display(),
                 client
                     .args
@@ -95,7 +113,8 @@ impl Spyc {
             .expect("a PTY");
         let script = format!("\"$0\"; echo {ENDED}; exec cat");
         let mut cmd = pty_command("/bin/sh");
-        cmd.args(["-c", script.as_str(), env!("CARGO_BIN_EXE_spyc")]);
+        cmd.args(["-c", script.as_str()]);
+        cmd.arg(spyc);
         cmd.cwd(root);
         cmd.env_clear();
         cmd.env(test_jars::LIFELINE, test_jars::lifeline());
@@ -118,6 +137,9 @@ impl Spyc {
             cmd.env(key, dir);
         }
         cmd.env("PATH", format!("{}:/usr/bin:/bin", bin.display()));
+        for (key, value) in vars {
+            cmd.env(key, value);
+        }
         cmd.env("SHELL", "/bin/sh");
         cmd.env("TERM", "xterm-256color");
         if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
