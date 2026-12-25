@@ -1,7 +1,7 @@
 //! What changes in a folder after its names are read and before it is watched
 //! (#60).
 
-use std::time::{Instant, SystemTime};
+use std::time::SystemTime;
 
 use super::meanwhile::{lists, refresh_until};
 use super::*;
@@ -82,8 +82,9 @@ fn a_folder_that_did_not_change_is_read_once() {
 fn ctrl_l_lists_a_file_that_went_unheard() {
     with_loop(|on| {
         std::fs::write(on.here.join("0late.txt"), "").unwrap();
+        let start = on.ctx.last_refresh;
         on.ctrl('l');
-        refresh_until(on, Instant::now(), 0..5, |on| lists(on, "0late"));
+        refresh_until(on, start, 0..5, |on| lists(on, "0late"));
         assert!(lists(on, "0late"));
     });
 }

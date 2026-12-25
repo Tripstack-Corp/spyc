@@ -20,7 +20,7 @@ const MOST: usize = 32;
 pub(in crate::app) struct ReadOut {
     /// The number of the opening it was begun for, which it lands with.
     number: u64,
-    /// The opening it is for now.
+    /// The opening that waits on it.
     serves: u64,
     project: ProjectId,
     asked: Option<FolderAsked>,
@@ -33,14 +33,14 @@ impl App {
         let asked = open.asked();
         let same =
             |read: &ReadOut| asked.is_some() && read.asked == asked && read.project == project;
-        let reads = &self.runtime.folder_reads;
+        let reads = &self.runtime.listing_refresh.out;
         let out = reads.iter().filter(|read| same(read)).count();
         let full = reads.len() >= MOST;
         let given_up = reads
             .iter()
             .rposition(|read| same(read) && !self.state.is_opening(project, read.serves));
         if let Some(at) = given_up.filter(|_| full || out >= FOR_ONE_FOLDER) {
-            self.runtime.folder_reads[at].serves = number;
+            self.runtime.listing_refresh.out[at].serves = number;
             // It began before this was asked for.
             for side in self.state.active_sides() {
                 let opening = self.state.col_mut(side).opening.as_mut();
@@ -53,12 +53,14 @@ impl App {
         if full {
             let why = format!("{MOST} folders haven't answered: try again once their disk does");
             let read = Err(why);
-            let wake = self.runtime.pane_wake_tx.clone();
-            let results = self.runtime.file_results.sender(wake, Wake::FileOp);
+            let results = self
+                .runtime
+                .file_results
+                .sender(self.runtime.pane_wake_tx.clone(), Wake::FileOp);
             let _ = results.send((project, FileOutcome::FolderOpened { number, read }));
             return None;
         }
-        self.runtime.folder_reads.push(ReadOut {
+        self.runtime.listing_refresh.out.push(ReadOut {
             number,
             serves: number,
             project,
@@ -67,13 +69,13 @@ impl App {
         Some(FileOp::OpenFolder(open))
     }
 
-    /// `outcome`, with a folder's read under the number of the opening it is
-    /// for now.
+    /// `outcome`, with a folder's read under the number of the opening that
+    /// waits on it.
     pub(in crate::app) fn for_its_opening(&mut self, outcome: FileOutcome) -> FileOutcome {
         let FileOutcome::FolderOpened { number, read } = outcome else {
             return outcome;
         };
-        let reads = &mut self.runtime.folder_reads;
+        let reads = &mut self.runtime.listing_refresh.out;
         let at = reads.iter().position(|read| read.number == number);
         let number = at.map_or(number, |at| reads.remove(at).serves);
         FileOutcome::FolderOpened { number, read }

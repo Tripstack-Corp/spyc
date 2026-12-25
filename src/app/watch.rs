@@ -161,7 +161,7 @@ impl App {
                 .and_then(|c| c.git_cache.current_gitdir.clone()),
             preview: preview.clone(),
         });
-        self.runtime.listening.clear();
+        self.runtime.listing_refresh.listening.clear();
         ctx.watched_listing = Some(dir);
         ctx.watched_preview = preview;
         ctx.watched_listing_right = dir_right;
@@ -197,7 +197,7 @@ impl App {
                     true
                 }
                 WatchNote::Listening(listed) => {
-                    self.runtime.listening = listed;
+                    self.runtime.listing_refresh.listening = listed;
                     false
                 }
             };

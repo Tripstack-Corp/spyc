@@ -140,12 +140,18 @@ impl HandoverState {
     }
 }
 
-/// The watcher-driven listing read: whether one runs, and whether another was
-/// asked for meanwhile ([`Runtime::listing_refresh`]).
+/// The reads of the columns' folders: whether the watcher-driven one runs, and
+/// whether another was asked for meanwhile ([`Runtime::listing_refresh`]).
 #[derive(Default)]
 pub(super) struct ListingRefresh {
     pub(super) inflight: bool,
     pub(super) dirty: bool,
+    /// The listings the watch worker said it watches; none from the moment it is
+    /// asked for others until it says so of them.
+    pub(super) listening: Vec<std::path::PathBuf>,
+    /// The folder reads that haven't landed, over every project
+    /// (`App::let_out`), oldest first.
+    pub(super) out: Vec<super::navigate::ReadOut>,
 }
 
 /// The **Runtime** cluster — IO handles (channels, worker endpoints, pty hosts,
@@ -332,9 +338,6 @@ pub(super) struct Runtime {
     /// Where the watch worker lands what it says of the listings it watches,
     /// waking the loop with `Wake::WatchedFlat`; `apply_watch_notes` drains it.
     pub(super) watch_notes: Landing<super::watch::WatchNote>,
-    /// The listings it said it watches; none from the moment it is asked for
-    /// others until it says so of them.
-    pub(super) listening: Vec<std::path::PathBuf>,
     /// Recaps of tabs seen again after finishing out of view (`Effect::AwayRecap`),
     /// woken by `Message::Wake(Wake::AwayRecap)` and drained by `apply_away_recaps`.
     pub(super) away_recaps: super::away_recap::AwayRecaps,
@@ -377,9 +380,6 @@ pub(super) struct Runtime {
     /// Where off-thread file operations land, each tagged with the project
     /// that started it (`App::spawn_file_op`).
     pub(super) file_results: Landing<(super::state::ProjectId, file_ops::FileOutcome)>,
-    /// The folder reads that haven't landed, over every project
-    /// (`App::let_out`), oldest first.
-    pub(super) folder_reads: Vec<super::navigate::ReadOut>,
     /// Where the off-thread middle-click clipboard read lands
     /// (`Effect::PasteFromClipboard`). The worker lands the read's result here
     /// and wakes with `Message::Wake(Wake::ClipboardPaste)`; `apply_clipboard_pastes`
@@ -593,7 +593,6 @@ impl Runtime {
             handover_lock: None,
             image_results: Landing::default(),
             watch_notes: Landing::default(),
-            listening: Vec::new(),
             away_recaps: super::away_recap::AwayRecaps::default(),
             archive_results: Landing::default(),
             archive_shared: super::archive::Shared::default(),
@@ -604,7 +603,6 @@ impl Runtime {
             staging_watches: std::collections::HashMap::new(),
             editor_copies: Vec::new(),
             file_results: Landing::default(),
-            folder_reads: Vec::new(),
             clipboard_paste_results: Landing::default(),
             jump_default_results: Landing::default(),
             pane_starts: Landing::default(),

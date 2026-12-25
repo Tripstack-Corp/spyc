@@ -128,7 +128,7 @@ impl App {
             let Some(dir) = self.state.dir_on_disk(side) else {
                 continue;
             };
-            if ctx.watch_tx.is_none() || self.runtime.listening.contains(&dir) {
+            if ctx.watch_tx.is_none() || self.runtime.listing_refresh.listening.contains(&dir) {
                 self.state.col_mut(side).unwatched = false;
                 self.reread(side, Reread::IfChanged);
             }
