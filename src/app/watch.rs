@@ -24,7 +24,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use notify::event::{AccessKind, AccessMode};
-use notify::{EventKind, RecursiveMode, Watcher};
+use notify::{EventKind, EventKindMask, RecursiveMode, Watcher};
 
 use super::state::WatchReach;
 use super::{App, Message, RunCtx, Wake};
@@ -42,8 +42,9 @@ use budget::Growth;
 /// content or the directory structure, so a file manager has nothing to react
 /// to. Dropped at the callback so it never reaches the loop.
 ///
-/// This is load-bearing on Linux: `notify`'s inotify mask includes `IN_OPEN`
-/// (→ `Access(Open)`) and `IN_CLOSE_NOWRITE` (→ `Access(Close(Read))`). spyc's
+/// This is load-bearing on Linux, and so is asking for none of them
+/// ([`listening_for`]): `notify`'s own inotify mask includes `IN_OPEN`
+/// (→ `Access(Open)`) and may `IN_CLOSE_NOWRITE` (→ `Access(Close(Read))`). spyc's
 /// own git-status / gitignore-excludes machinery opens every `.gitignore` in
 /// the tree to build the ignore stack; under the recursive watch each open
 /// fires an `Access(Open)` event, which drives a refresh that opens them
@@ -60,6 +61,14 @@ pub(super) const fn is_readonly_access(kind: EventKind) -> bool {
             AccessKind::Open(_) | AccessKind::Read | AccessKind::Close(AccessMode::Read)
         )
     )
+}
+
+/// What the watcher asks to hear: everything but opens and reads. Dropped here
+/// alone they would still fill inotify's queue, so that counting a large tree,
+/// or walking it for git, would overflow it, which asks for both again.
+fn listening_for() -> notify::Config {
+    let kinds = EventKindMask::CORE | EventKindMask::ACCESS_CLOSE;
+    notify::Config::default().with_event_kinds(kinds)
 }
 
 /// Watch-topology change requested by the event loop. The worker owns the
@@ -249,7 +258,8 @@ pub fn spawn_watch_worker(
     let watcher_tx = gather(msg_tx.clone(), || std::thread::sleep(GATHER_FOR));
     let recount: Weak<Sender<WatchCommand>> = Arc::downgrade(&cmd_tx);
     let heard = Arc::clone(&growth);
-    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+    let to_loop = watcher_tx.clone();
+    let hear = move |res: notify::Result<notify::Event>| {
         if heard.saw_growth(&res)
             && let Some(tx) = recount.upgrade()
         {
@@ -260,8 +270,8 @@ pub fn spawn_watch_worker(
         {
             let _ = watcher_tx.send(Message::FsEvent(ev));
         }
-    })
-    .ok()?;
+    };
+    let mut watcher = notify::RecommendedWatcher::new(hear, listening_for()).ok()?;
 
     // Config files are watched via their *parent* directories, not the files,
     // because editors that replace-on-save (vim, VS Code, nvim) remove the old
@@ -298,7 +308,12 @@ pub fn spawn_watch_worker(
                 WatchCommand::SyncConfigParents(parents) => {
                     slots.sync_config(&mut watcher, parents);
                 }
-                WatchCommand::Recount => slots.recount(&mut watcher),
+                WatchCommand::Recount => {
+                    let unheard = slots.recount(&mut watcher);
+                    if !unheard.is_empty() {
+                        let _ = to_loop.send(Message::FsEvent(read_again(unheard)));
+                    }
+                }
             }
             let reach = slots.reach();
             if reach != last && (reach.any_flat() || last.any_flat()) {
@@ -315,6 +330,13 @@ pub fn spawn_watch_worker(
         // stops notify's internal thread.
     });
     Some(cmd_tx)
+}
+
+/// That something in `dirs` may have changed unheard, as `notify` says it of
+/// events it dropped.
+fn read_again(dirs: Vec<PathBuf>) -> notify::Event {
+    let event = notify::Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
+    dirs.into_iter().fold(event, notify::Event::add_path)
 }
 
 /// The two calls the worker makes on its watcher, so the bookkeeping in
@@ -577,8 +599,9 @@ impl Slots {
     /// Count the listings watched whole again, and watch at its top alone each
     /// that has grown past the bound, or each one once a watch was refused:
     /// the budget is spent, and what they hold is what the user's other
-    /// programs go without.
-    fn recount(&mut self, w: &mut impl Watches) {
+    /// programs go without. Returns those let go of: until the one watch had
+    /// taken the other's place, nothing in them was heard.
+    fn recount(&mut self, w: &mut impl Watches) -> Vec<PathBuf> {
         let ran_out = self.growth.take_ran_out();
         // Every one too large is let go of before any is watched again, as the
         // two columns may show one dir, or one inside the other.
@@ -596,12 +619,15 @@ impl Slots {
         for (_, dir) in &too_large {
             self.drop_watch(w, dir, RecursiveMode::Recursive);
         }
+        let mut let_go = Vec::new();
         for (slot, dir) in too_large {
             *slot(self) = self.start_watch(w, &dir, RecursiveMode::NonRecursive);
-            self.went_flat = Some(dir);
+            self.went_flat = Some(dir.clone());
+            let_go.push(dir);
         }
         self.sync_preview(w);
         self.ask_for_a_count();
+        let_go
     }
 
     /// Have the watcher ask for a [`WatchCommand::Recount`] once a listing

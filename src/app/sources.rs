@@ -212,6 +212,13 @@ impl App {
     ) -> bool {
         let mut needs_draw = false;
         let mut needs_reload = false;
+        // The watcher dropped events, or let go of a listing for a moment
+        // (`app::watch`): what changed then is only to be found on disk.
+        if ctx.fs_pending.iter().any(notify::Event::need_rescan) {
+            ctx.unheard = true;
+            ctx.last_event_at = Some(now_pre);
+            ctx.first_event_after_refresh.get_or_insert(now_pre);
+        }
         // Drop FSEvents under gitignored build/cache subtrees before ingesting
         // (cwd-level paths + the open preview file survive) — see
         // `drop_gitignored_fs_events`.
@@ -300,7 +307,11 @@ impl App {
             // event loop on every debounced burst. The refreshed listing lands
             // a tick later via `FileOpDone` → `apply_file_outcomes` (which sets
             // `needs_draw` + `context_dirty` then), so neither is set here.
-            self.spawn_listing_refresh();
+            if std::mem::take(&mut ctx.unheard) {
+                self.relist_columns();
+            } else {
+                self.spawn_listing_refresh();
+            }
             ctx.last_refresh = now_pre;
             ctx.scheduler.disarm(Deadline::RefreshQuiet);
         }

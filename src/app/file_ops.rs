@@ -99,8 +99,9 @@ pub enum FileOp {
         dir: PathBuf,
         generation: u64,
     },
-    /// Read every column's directory off the input thread for a switch to
-    /// another project (`AppState::relist_columns`).
+    /// Read every column's directory off the input thread, for a switch to
+    /// another project or where a change went unheard
+    /// (`AppState::relist_columns`).
     RelistColumns {
         reads: Vec<(Side, PathBuf)>,
     },
