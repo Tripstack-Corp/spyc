@@ -68,6 +68,7 @@ pub(super) fn open(app: &mut App, dir: &Path) {
     }
     app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
         .unwrap();
+    app.land_open_folders();
 }
 
 fn project_at(app: &App, home: &Path) -> Option<state::ProjectId> {

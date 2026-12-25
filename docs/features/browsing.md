@@ -99,6 +99,39 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
   such changes again when you enter a folder or press `^L`, when an agent in
   the pane stops working, and when something at the top of the listing changes.
   A note says once that a listing is too large.
+- **On a disk that stops answering** the markers and the branch stay as they
+  were until it answers again. The panes, `Esc` and a quit don't wait for it.
+  Opening a project there, adding or removing a worktree from its prompt,
+  `:why-git` and an agent there asking spyc for its context still do, and all of
+  spyc with them.
+
+### A folder that is slow to open
+
+A folder on a disk or network share that answers slowly, or not at all, holds
+nothing else up: the panes, `^a` keys and other projects go on. The list stays
+on the folder you are in, and after a moment the prompt line says `opening`.
+
+- **What you type at the list waits** for the folder you asked for: `Enter`
+  then `dd` asks about a file in the new folder, never in the one you are
+  leaving. If the folder can't be opened, or you have moved to the pane, the
+  other column or another project before it opens, those keys are dropped. A
+  file reached by a link then stays closed, so no editor takes the pane from you.
+- **Esc** gives up and stays where you are. It drops the keys typed since and any
+  `spyc -c` command still waiting.
+
+This holds however you got there: `Enter`, `e`, `u`, `:cd`, the keys that go to
+a known place (`gh`, `gs`, `gp`, `gw`, marks), `J` and its history, a harpoon
+slot, `gf`, the `F` and worktree pickers, a project you go back to and an agent's
+`navigate_to`.
+
+- **Column `b`** shows at once, empty, and fills once its folder has opened. If
+  it can't be opened, or you press `Esc`, what was there before comes back: one
+  column, a preview or the `b` you had.
+- **`gf`, `gF` and a path opened from `^a u`** take the keyboard to the list. If
+  no path is found, it goes back to the pane.
+- **Asking for another folder** before the first has opened drops the first.
+- **A folder that is removed** while a column shows it sends that column to
+  PROJECT_HOME, or to the nearest folder above that is still there.
 
 ## Two columns
 

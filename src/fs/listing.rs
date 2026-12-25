@@ -144,6 +144,8 @@ impl Listing {
     /// tests; production code goes through `read` (with `MAX_ENTRIES`).
     pub fn read_capped<P: AsRef<Path>>(dir: P, cap: usize) -> Result<Self> {
         let dir = dir.as_ref().to_path_buf();
+        #[cfg(test)]
+        super::read_watch::on_read(&dir);
         let mut entries: Vec<Entry> = Vec::new();
         let mut truncated = false;
         let rd = std::fs::read_dir(&dir).map_err(|e| read_dir_error(&dir, e))?;

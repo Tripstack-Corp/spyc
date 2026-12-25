@@ -287,12 +287,16 @@ impl App {
         Ok(Vec::new())
     }
 
-    /// A key the inventory or graveyard view in the column takes itself: `Some`
+    /// A key held for a folder on its way in ([`Self::held_for_folder`]), or one
+    /// the inventory or graveyard view in the column takes itself: `Some`
     /// with its effects, `None` for the resolver. A chord's next key, and a
     /// prefix that arms one from the pane, are the resolver's, never a view's:
     /// the inventory's `x`, `p` and `Esc` also end `^a x`, `^a p` and `^a Esc`
     /// (#963).
     fn view_key(&mut self, key: KeyEvent) -> Option<Vec<Effect>> {
+        if self.held_for_folder(&crossterm::event::Event::Key(key)) {
+            return Some(Vec::new());
+        }
         let views_own = !super::util::is_spyc_meta_when_pane_focused(
             key,
             self.state.resolver.is_pending(),
@@ -537,6 +541,9 @@ impl App {
                 Vec::new()
             }
             route::InputSink::Resolver => {
+                if self.held_for_folder(&crossterm::event::Event::Paste(text.clone())) {
+                    return Vec::new();
+                }
                 // File-list normal mode — nowhere sensible to send a paste.
                 // Some terminals wrap rapid-fire keystrokes in bracketed paste,
                 // so flash rather than silently drop.
@@ -657,9 +664,7 @@ impl App {
                         self.state.cur().list_generation.wrapping_add(1);
                 }
             }
-            BoundAction::Jump(path) => {
-                let _ = self.state.jump_to(path);
-            }
+            BoundAction::Jump(path) => return Ok(self.jump_to(path)),
             BoundAction::Command(cmd) => {
                 // Dispatch exactly like typed `:` input (table commands +
                 // `:!`/`:;` shell). Gated to $HOME config via `is_executing`.

@@ -93,10 +93,10 @@ impl AppState {
             return CommandResult::Handled;
         }
 
-        // :cd [<path>] — chdir via the synchronous `Effect::ChangeDir` (the
+        // :cd [<path>] — chdir via `Effect::ChangeDir` (the
         // `CommandResult::Post` carrier keeps this pure-domain arm free of the
-        // blocking listing read; `run_effects` runs it via `change_dir`,
-        // flashing `"cd: {e}"` on failure).
+        // blocking listing read, which a worker makes;
+        // a failure flashes `"cd: {e}"`).
         if input == "cd" {
             // Honour a `:setenv HOME=…` override (consistent with `gh`/Home and
             // the shell spawn); envset::var falls back to the real environment.

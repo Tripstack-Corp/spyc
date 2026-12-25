@@ -27,6 +27,7 @@ bound too, and on by default — see [Mouse](#mouse).
 | `D` | Open file in the in-app pager in top pane (bottom pane stays visible) |
 | `.` | Menu for the entry under the cursor: each row shows its key. `↑`/`↓` highlight a row, `←`/`→` move across its columns, `Enter` fires it, `Esc` closes; any other key closes the menu and does what it always does |
 | `u` / `-` | Climb to parent |
+| `Esc` | While a folder is opening, give up on it and stay |
 | `/` | Search current listing (incremental; glob-aware, `^`/`$` anchors) |
 | `n` / `N` | Next / previous match of the last search |
 | `~` / `Home` | Jump to home (`H` is the harpoon prefix) |

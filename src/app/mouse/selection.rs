@@ -587,6 +587,10 @@ impl super::super::App {
         side: crate::app::state::Side,
         now: std::time::Instant,
     ) -> Vec<Effect> {
+        // The rows are about to be another folder's.
+        if self.folder_is_opening(side) {
+            return Vec::new();
+        }
         let Some(idx) = self.list_row_at(side, ev) else {
             return Vec::new();
         };

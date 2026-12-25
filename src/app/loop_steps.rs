@@ -55,10 +55,10 @@ impl App {
     }
 
     /// 1 Hz safety-net git poll — converges within a second when FSEvents
-    /// misses an atomic-rename `.git/index` replace. Diff-aware
-    /// (`refresh_git_state` only repaints on a real change, so idle dps stays
-    /// 0). Also arms/disarms the advisory `GitPoll` deadline. Returns whether a
-    /// redraw is needed.
+    /// misses an atomic-rename `.git/index` replace. It asks for a look
+    /// (`app::git_look`), which wakes the loop again only when something
+    /// changed, so idle dps stays 0. Also arms/disarms the advisory `GitPoll`
+    /// deadline. Returns whether a redraw is needed.
     pub(crate) fn poll_git_cadence(&mut self, now_pre: Instant, ctx: &mut RunCtx) -> bool {
         let mut needs_draw = false;
         let git_poll_interval = Duration::from_secs(1);
@@ -66,7 +66,7 @@ impl App {
             && now_pre.duration_since(ctx.last_git_poll) >= git_poll_interval
         {
             ctx.last_git_poll = now_pre;
-            if self.state.refresh_git_state() {
+            if self.state.poll_git_state() {
                 needs_draw = true;
             }
         }

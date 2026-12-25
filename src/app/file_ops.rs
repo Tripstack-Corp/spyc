@@ -6,6 +6,7 @@
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
+use super::state::folder::{FolderOpen, Found};
 use super::state::{PagerRequest, ProjectId, Side};
 use super::{App, Effect, PaneInput, PaneTarget, Wake, pager_handler};
 use crate::fs::listing::Listing;
@@ -105,6 +106,32 @@ pub enum FileOp {
     RelistColumns {
         reads: Vec<(Side, PathBuf)>,
     },
+    /// Read the folder a column is opening ([`super::state::folder`]).
+    OpenFolder(Box<FolderOpen>),
+    /// Find whether the folder a column shows has gone
+    /// (`App::settle_gone_columns`).
+    FindGone {
+        side: Side,
+        dir: PathBuf,
+        /// Read it if it is there: the column never was.
+        unread: bool,
+    },
+}
+
+/// What a look for a column's folder found.
+pub struct Look {
+    pub side: Side,
+    pub dir: PathBuf,
+    pub gone: bool,
+    /// The folder, for a column that had never shown it.
+    pub listing: Option<Listing>,
+}
+
+impl Look {
+    /// Whether it leaves the column as it is.
+    pub const fn found_nothing(&self) -> bool {
+        !self.gone && self.listing.is_none()
+    }
 }
 
 // No `derive(Debug)`: `SpecialFileOpened` carries a `PagerView`, which isn't
@@ -168,26 +195,51 @@ pub enum FileOutcome {
     ColumnsRelisted {
         reads: Vec<(Side, PathBuf, Result<Listing, String>)>,
     },
+    /// The read of the opening `number`, landed by `App::land_folder`.
+    FolderOpened {
+        number: u64,
+        read: Result<Found, String>,
+    },
+    /// What a [`FileOp::FindGone`] found, for `App::land_look`.
+    FoundGone(Look),
     /// The operation's worker stopped before it finished (it panicked), with
     /// the panic's message: what it had done is on disk, the rest isn't.
     Stopped(String),
 }
 
-/// What a file operation whose worker stopped lands as: a listing read as a
-/// failed read, so the refresh in flight ends, and anything else as stopped.
+/// What a file operation whose worker stopped lands as: a listing or folder
+/// read as a failed read, so what waits for it ends, and anything else as
+/// stopped.
 fn stopped_outcome(op: &FileOp) -> impl FnOnce(String) -> FileOutcome + Send + 'static {
-    let listing = match op {
+    enum Read {
+        Listing(Side, u64),
+        Folder(u64),
+        Gone(Side, PathBuf),
+    }
+    let read = match op {
         FileOp::RefreshListing {
             side, generation, ..
-        } => Some((*side, *generation)),
+        } => Some(Read::Listing(*side, *generation)),
+        FileOp::OpenFolder(open) => Some(Read::Folder(open.number)),
+        FileOp::FindGone { side, dir, .. } => Some(Read::Gone(*side, dir.clone())),
         _ => None,
     };
-    move |message| match listing {
-        Some((side, generation)) => FileOutcome::ListingRefreshed {
+    move |message| match read {
+        Some(Read::Listing(side, generation)) => FileOutcome::ListingRefreshed {
             side,
             generation,
             result: Err(message),
         },
+        Some(Read::Folder(number)) => FileOutcome::FolderOpened {
+            number,
+            read: Err(message),
+        },
+        Some(Read::Gone(side, dir)) => FileOutcome::FoundGone(Look {
+            side,
+            dir,
+            gone: false,
+            listing: None,
+        }),
         None => FileOutcome::Stopped(message),
     }
 }
@@ -204,6 +256,35 @@ fn copies_to(op: &FileOp) -> Option<&Path> {
 /// Read `dir`'s listing: the heavy 50k-entry walk + sort, off the input thread.
 fn read_listing(dir: &Path) -> Result<Listing, String> {
     Listing::read(dir).map_err(|e| e.to_string())
+}
+
+/// Read a listing for a [`FileOp::RefreshListing`].
+fn refreshed(side: Side, dir: &Path, generation: u64) -> FileOutcome {
+    FileOutcome::ListingRefreshed {
+        side,
+        generation,
+        result: read_listing(dir),
+    }
+}
+
+/// Read a folder for a [`FileOp::OpenFolder`].
+fn opened(open: FolderOpen) -> FileOutcome {
+    FileOutcome::FolderOpened {
+        number: open.number,
+        read: open.read(),
+    }
+}
+
+/// Look for a column's folder, for a [`FileOp::FindGone`].
+fn find_gone(side: Side, dir: PathBuf, unread: bool) -> FileOutcome {
+    let gone = !dir.is_dir();
+    let listing = (unread && !gone).then(|| read_listing(&dir).ok()).flatten();
+    FileOutcome::FoundGone(Look {
+        side,
+        dir,
+        gone,
+        listing,
+    })
 }
 
 /// Read each column's directory for a [`FileOp::RelistColumns`].
@@ -326,12 +407,10 @@ pub fn run_file_op(op: FileOp) -> FileOutcome {
             side,
             dir,
             generation,
-        } => FileOutcome::ListingRefreshed {
-            side,
-            generation,
-            result: read_listing(&dir),
-        },
+        } => refreshed(side, &dir, generation),
         FileOp::RelistColumns { reads } => relist(reads),
+        FileOp::OpenFolder(open) => opened(*open),
+        FileOp::FindGone { side, dir, unread } => find_gone(side, dir, unread),
         FileOp::PipeContent {
             use_inventory,
             inventory_ids,
@@ -410,6 +489,10 @@ impl App {
         if landed.is_empty() {
             return (false, Vec::new());
         }
+        // That a folder hasn't gone changes nothing on screen.
+        let nothing =
+            |o: &FileOutcome| matches!(o, FileOutcome::FoundGone(look) if look.found_nothing());
+        let changed = !landed.iter().all(|(_, outcome)| nothing(outcome));
         let mut effects = Vec::new();
         for (origin, outcome) in landed {
             if origin == self.state.active {
@@ -418,7 +501,7 @@ impl App {
                 self.apply_file_outcome_elsewhere(origin, outcome);
             }
         }
-        (true, effects)
+        (changed, effects)
     }
 
     /// A result for a project the user isn't in. What it changes lands in
@@ -442,7 +525,8 @@ impl App {
                 self.land_in(origin, |app| {
                     let mut effects = Vec::new();
                     app.apply_one_file_outcome(other, &mut effects);
-                    debug_assert!(effects.is_empty(), "only a pipe's outcome returns effects");
+                    // A folder's next steps are the user's, in the project in view.
+                    debug_assert!(effects.is_empty(), "an outcome's effects out of view");
                 });
             }
         }
@@ -544,11 +628,13 @@ impl App {
                 generation,
                 result,
             } => self.apply_listing_refreshed(side, generation, result),
-            FileOutcome::ColumnsRelisted { reads } => {
-                if self.state.apply_relisted_columns(reads) {
-                    self.view.project_mut().context_dirty = true;
-                }
+            FileOutcome::FolderOpened { number, read } => {
+                effects.extend(self.land_folder(number, read));
             }
+            FileOutcome::ColumnsRelisted { reads } => {
+                self.view.project_mut().context_dirty |= self.state.apply_relisted_columns(reads);
+            }
+            FileOutcome::FoundGone(look) => self.land_look(look),
             FileOutcome::Stopped(message) => self
                 .state
                 .flash_error(format!("a file operation stopped unexpectedly: {message}")),
@@ -642,14 +728,14 @@ impl App {
         }
     }
 
-    /// Kick the watcher-driven listing refresh off the input thread. Does the
-    /// cheap self-heal inline (≤2 `is_dir` stats), then spawns a worker for the
-    /// heavy `Listing::read`. Single-in-flight: a request arriving while a read
+    /// Kick the watcher-driven listing refresh off the input thread: ask
+    /// whether a column's folder has gone, then spawn a worker for the heavy
+    /// `Listing::read`. Single-in-flight: a request arriving while a read
     /// is running just marks `dirty`, and the result handler re-spawns — so a
     /// burst of fs events can't pile up overlapping reads. The result is
     /// staleness-tagged with the focused column's `list_generation`.
     pub(crate) fn spawn_listing_refresh(&mut self) {
-        self.state.reset_orphaned_columns_to_home();
+        self.state.check_columns();
         if self.runtime.listing_refresh.inflight {
             self.runtime.listing_refresh.dirty = true;
             return;
@@ -657,6 +743,10 @@ impl App {
         let side = self.state.focused_side();
         let dir = self.state.col(side).listing.dir.clone();
         let generation = self.state.col(side).list_generation;
+        // One never read is read by its opening, or by the look flagged above.
+        if self.state.col(side).unread {
+            return;
+        }
         self.runtime.listing_refresh.inflight = true;
         self.spawn_file_op(FileOp::RefreshListing {
             side,
@@ -680,7 +770,9 @@ impl App {
             .file_results
             .sender(self.runtime.pane_wake_tx.clone(), Wake::FileOp);
         let stopped = stopped_outcome(&op);
-        let cooking = self.start_cooking();
+        // The user may have given a folder up, and its read may never end.
+        let cooks = !matches!(op, FileOp::OpenFolder(_) | FileOp::FindGone { .. });
+        let cooking = cooks.then(|| self.start_cooking());
         let copy_in = copies_to(&op).and_then(|dest| self.copy_in(dest));
         super::landing::spawn_worker(
             results,

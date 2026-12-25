@@ -22,7 +22,7 @@ use super::{
 ///
 /// `reason` codes: 0 = none, 1 = pane output, 2 = input/git, 3 = other
 /// (refresh / config / repaint / activity).
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct Draw {
     dirty: bool,
     reason: u8,
@@ -36,7 +36,7 @@ impl Draw {
     }
 
     #[cfg(test)]
-    pub(super) const fn is_dirty(&self) -> bool {
+    pub(super) const fn is_dirty(self) -> bool {
         self.dirty
     }
 
@@ -183,12 +183,12 @@ impl App {
         // channel; this forwarder bridges its results onto the unified channel
         // as `Message::GitResult`, so `recv` wakes on a fresh git status
         // instead of waiting out the poll. `.take()` here is the sole consumer
-        // of `git_result_rx`. The thread parks in `recv()` until the worker's
+        // of `git_worker.results`. The thread parks in `recv()` until the worker's
         // sender drops at App teardown (the loop has long exited by then) or
         // `msg_rx` drops (send errors → break). Because this sender keeps the
         // channel Connected after the input reader dies, reader-death is
         // detected via `reader_done` below, NOT channel disconnection.
-        if let Some(git_rx) = self.runtime.git_result_rx.take() {
+        if let Some(git_rx) = self.runtime.git_worker.results.take() {
             let gtx = msg_tx.clone();
             std::thread::spawn(move || {
                 while let Ok(r) = git_rx.recv() {
@@ -284,7 +284,7 @@ impl App {
     /// to `Continue` (AFTER recording `last_input_at` + `context_dirty`),
     /// reader death maps to `Exit(take_reader_result(..))`, and handler
     /// `?`-errors propagate through this method's own `Result`.
-    fn dispatch_effective(
+    pub(super) fn dispatch_effective(
         &mut self,
         effective: Result<Message, std::sync::mpsc::RecvTimeoutError>,
         terminal: &mut Tui,
@@ -322,6 +322,7 @@ impl App {
                 self.run_effects(effects, terminal, foreground_exec);
             }
             Ok(Message::Input(ev)) => {
+                let (draw, asked) = (ctx.draw, self.state.folders.asked);
                 ctx.draw.mark(2);
                 match ev {
                     Event::Key(key)
@@ -368,6 +369,11 @@ impl App {
                         self.run_effects(effects, terminal, foreground_exec);
                     }
                     _ => {}
+                }
+                // The frame waits for the folder this asked for, which most often
+                // lands at once. A slow one is drawn by `settle_folder_notice`.
+                if self.state.folders.asked != asked && self.folder_may_be_quick() {
+                    ctx.draw = draw;
                 }
             }
             // No input this tick: re-poll the still-polled sources; no redraw

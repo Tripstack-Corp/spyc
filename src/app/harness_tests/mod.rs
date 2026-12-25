@@ -306,7 +306,8 @@ fn jump_prompt_flashes_on_bad_path() {
         let mut app = App::test_app(tmp.path().to_path_buf());
         let mut p = Prompt::simple(PromptKind::Jump, "jump: ");
         p.buffer = "/no/such/path/xyz123".to_string();
-        app.dispatch_prompt(p);
+        let jump = app.dispatch_prompt(p);
+        app.open_folders(jump);
         assert!(
             app.flash_text().unwrap_or_default().contains("jump"),
             "a typo'd jump target must flash, not silently no-op"
@@ -535,6 +536,8 @@ mod cwd_file;
 mod disk_tree;
 mod esc_guard;
 mod focused_column;
+mod folder_opening;
+mod git_looks;
 mod handover;
 mod harpoon_columns;
 mod history_editor;
