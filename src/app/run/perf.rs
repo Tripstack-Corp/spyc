@@ -1,0 +1,163 @@
+//! The scenarios of [`crate::perf`] that need an `App`, a real one, built in
+//! the scenario's directory. The example gives it a state folder and a home
+//! of its own.
+//!
+//! `handover_fault`'s guard reads calls by name, and a local handed on as one
+//! too: a function here named as a local elsewhere (`wake`) reads as called there.
+
+use std::path::Path;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+use crate::app::find_picker::FindPicker;
+use crate::app::{App, PaneInput, PaneTarget};
+use crate::perf::{COLS, ROWS, Scenario, scenario, test_terminal};
+
+impl App {
+    pub(crate) fn perf_scenarios() -> Vec<Scenario> {
+        vec![
+            Scenario {
+                files: json_file,
+                ..scenario("json_open_formatted_1mb", 5, json_open)
+            },
+            scenario("capture_stream_1mb_chunks", 3, |_| capture_stream()),
+            Scenario {
+                files: many_files,
+                ..scenario("commander_pick_and_jk_10k_rows", 100, pick_and_step)
+            },
+            scenario("find_picker_stream_50k_paths", 3, |_| stream_paths()),
+            scenario("wake_quiet_8_tabs", 2_000, |dir| wake_tabs(dir, 8, "cat")),
+            scenario("wake_busy_tab", 2_000, |dir| wake_tabs(dir, 1, "yes")),
+            scenario("key_to_pane", 1_000, key_to_pane),
+            scenario("app_frame_200x60", 300, app_frame),
+        ]
+    }
+
+    /// An `App` on `dir`, its screen [`COLS`] by [`ROWS`], its tabs in no jar.
+    fn perf_app(dir: &Path) -> Self {
+        std::env::set_current_dir(dir).expect("the scenario's directory exists");
+        let mut app = Self::new(
+            false,
+            true,
+            crate::config::ColorMode::TrueColor,
+            &crate::ui::color_depth::Hints::default(),
+        );
+        app.state.active_project_mut().config.pane.jars = false;
+        app.view.term_size = (COLS, ROWS);
+        app
+    }
+
+    fn perf_tabs(dir: &Path, tabs: usize, cmd: &str) -> Self {
+        let mut app = Self::perf_app(dir);
+        for _ in 0..tabs {
+            assert!(app.open_pane_tab_in(cmd, dir), "the tab opens");
+        }
+        app
+    }
+}
+
+/// What a wake with nothing new in it costs, or one racing a parser at work.
+fn wake_tabs(dir: &Path, tabs: usize, cmd: &str) -> Box<dyn FnMut()> {
+    let mut app = App::perf_tabs(dir, tabs, cmd);
+    Box::new(move || {
+        std::hint::black_box(app.drain_pane_output());
+        std::hint::black_box(app.settle_key_event_types());
+    })
+}
+
+fn key_to_pane(dir: &Path) -> Box<dyn FnMut()> {
+    let mut app = App::perf_tabs(dir, 1, "cat");
+    Box::new(move || {
+        let key = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        app.execute_pane_input(PaneTarget::Active, PaneInput::Key(key), None, None);
+    })
+}
+
+/// One frame of a file list over a pane, nothing changed since the last.
+fn app_frame(dir: &Path) -> Box<dyn FnMut()> {
+    let mut app = App::perf_tabs(dir, 1, "cat");
+    let mut terminal = test_terminal();
+    Box::new(move || {
+        terminal
+            .draw(|frame| app.render(frame))
+            .expect("a test backend never fails");
+    })
+}
+
+fn many_files() -> Vec<(String, String)> {
+    (0..10_000)
+        .map(|i| (format!("file_{i:05}.txt"), String::new()))
+        .collect()
+}
+
+/// A pick, a step down and the frame that shows them, in [`many_files`].
+fn pick_and_step(dir: &Path) -> Box<dyn FnMut()> {
+    let mut app = App::perf_app(dir);
+    let mut terminal = test_terminal();
+    Box::new(move || {
+        app.state.toggle_pick_cursor();
+        let (rows, len) = (
+            app.state.cur().grid_dims.rows_per_col,
+            app.state.cur().rows.len(),
+        );
+        app.state.cursor_move_vertical(1, usize::from(rows), len);
+        terminal
+            .draw(|frame| app.render(frame))
+            .expect("a test backend never fails");
+    })
+}
+
+/// A walk of 50,000 paths arriving in the walker's batches under a query.
+fn stream_paths() -> Box<dyn FnMut()> {
+    let paths: Vec<_> = (0..50_000)
+        .map(|i| std::path::PathBuf::from(format!("src/dir_{:03}/module_{i:05}.rs", i % 500)))
+        .collect();
+    Box::new(move || {
+        let mut picker = FindPicker {
+            candidates: Vec::new(),
+            root: std::path::PathBuf::from("/"),
+            query: "mod42".into(),
+            filtered: Vec::new(),
+            selected: 0,
+            limit: 200,
+            walk_rx: None,
+            walk_complete: false,
+        };
+        for batch in paths.chunks(256) {
+            picker.candidates.extend_from_slice(batch);
+            picker.refilter();
+        }
+        std::hint::black_box(picker.filtered.len());
+    })
+}
+
+const JSON_FILE: &str = "formatted.json";
+
+fn json_file() -> Vec<(String, String)> {
+    let rows = (0..25_000).map(|i| (format!("key_{i:05}"), serde_json::Value::from(i)));
+    let value = serde_json::Value::Object(rows.collect());
+    let text = serde_json::to_string_pretty(&value).expect("a plain object serializes");
+    vec![(JSON_FILE.to_owned(), text)]
+}
+
+/// A formatted 1 MB JSON file opened in the pager.
+fn json_open(dir: &Path) -> Box<dyn FnMut()> {
+    let path = dir.join(JSON_FILE);
+    let mut app = App::perf_app(dir);
+    Box::new(move || {
+        std::hint::black_box(app.build_pager_view_for_file(&path, None).is_some());
+    })
+}
+
+/// 1 MB of coloured output re-parsed whole as each 8 KiB chunk arrives.
+fn capture_stream() -> Box<dyn FnMut()> {
+    let line = "\x1b[32m   Compiling\x1b[0m some-crate v1.2.3 (/home/user/src/some-crate)\r\n";
+    let output = line.repeat(1_048_576 / line.len());
+    Box::new(move || {
+        let mut buffer = Vec::new();
+        for chunk in output.as_bytes().chunks(8 * 1024) {
+            buffer.extend_from_slice(chunk);
+            std::hint::black_box(crate::app::util::buffer_to_lines(&buffer));
+        }
+    })
+}

@@ -5,6 +5,8 @@
 //! `term_title_effect` helper. `App::new` (the constructor) lives in
 //! `bootstrap.rs`.
 
+mod perf;
+
 use crate::spyc_debug;
 
 use super::proc::Ending;

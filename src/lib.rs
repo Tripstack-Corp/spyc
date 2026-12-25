@@ -47,6 +47,8 @@ mod paths;
 #[cfg(test)]
 mod patience;
 mod pause;
+#[doc(hidden)]
+pub mod perf;
 mod proc_cwd;
 mod proc_group;
 mod project_id;
