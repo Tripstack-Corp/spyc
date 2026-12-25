@@ -32,9 +32,126 @@ fn decode_within_limits(encoded: &[u8], format: ImageFormat) -> image::ImageResu
     DynamicImage::from_decoder(decoder)
 }
 
+/// Made-up pictures with an EXIF orientation, for the tests of what shows and
+/// copies them.
+#[cfg(test)]
+pub mod test_pictures {
+    use image::{ImageEncoder, Rgb, RgbImage};
+
+    /// The right way up: 48 by 32, its quarters red and green over blue and
+    /// white.
+    pub const UPRIGHT: (u32, u32) = (48, 32);
+    pub const QUARTERS: [[u8; 3]; 4] = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255; 3]];
+
+    /// The upright picture as a camera stores it for each EXIF `orientation`.
+    /// The tag names the sides the first stored row and column show.
+    pub fn stored(orientation: u16) -> RgbImage {
+        let (w, h) = UPRIGHT;
+        let sideways = (5..=8).contains(&orientation);
+        let (cols, rows) = if sideways { (h, w) } else { (w, h) };
+        RgbImage::from_fn(cols, rows, |col, row| {
+            let (x, y) = match orientation {
+                2 => (w - 1 - col, row),         // top, right
+                3 => (w - 1 - col, h - 1 - row), // bottom, right
+                4 => (col, h - 1 - row),         // bottom, left
+                5 => (row, col),                 // left, top
+                6 => (w - 1 - row, col),         // right, top
+                7 => (w - 1 - row, h - 1 - col), // right, bottom
+                8 => (row, h - 1 - col),         // left, bottom
+                _ => (col, row),                 // top, left
+            };
+            Rgb(QUARTERS[(usize::from(y >= h / 2)) * 2 + usize::from(x >= w / 2)])
+        })
+    }
+
+    /// An EXIF block whose one entry is this orientation.
+    pub fn exif(orientation: u16) -> Vec<u8> {
+        let mut block = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0".to_vec();
+        block.extend_from_slice(&orientation.to_le_bytes());
+        block.extend_from_slice(&[0; 6]);
+        block
+    }
+
+    /// `stored(orientation)` as `encoder` writes it, with `exif` beside it.
+    fn encoded<E: ImageEncoder>(mut encoder: E, orientation: u16, exif: Vec<u8>) {
+        encoder.set_exif_metadata(exif).expect("a format with EXIF");
+        stored(orientation).write_with_encoder(encoder).unwrap();
+    }
+
+    pub fn jpeg(orientation: u16, exif: Vec<u8>) -> Vec<u8> {
+        let mut out = Vec::new();
+        let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 95);
+        encoded(encoder, orientation, exif);
+        out
+    }
+
+    pub fn png(orientation: u16) -> Vec<u8> {
+        let mut out = Vec::new();
+        let encoder = image::codecs::png::PngEncoder::new(&mut out);
+        encoded(encoder, orientation, exif(orientation));
+        out
+    }
+
+    pub fn webp(orientation: u16) -> Vec<u8> {
+        let mut out = Vec::new();
+        let encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut out);
+        encoded(encoder, orientation, exif(orientation));
+        out
+    }
+
+    /// The colour in the middle of each quarter of `picture`, rounded to full
+    /// or none, as JPEG shifts it a little.
+    pub fn quarters(picture: &RgbImage) -> [[u8; 3]; 4] {
+        let (w, h) = picture.dimensions();
+        [(1, 1), (3, 1), (1, 3), (3, 3)].map(|(x, y)| {
+            let Rgb(colour) = picture.get_pixel(w * x / 4, h * y / 4);
+            colour.map(|part| if part > 127 { 255 } else { 0 })
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::test_pictures::{QUARTERS, UPRIGHT, exif, jpeg, png, quarters, stored, webp};
     use super::*;
+
+    /// #2484: a photo is stored as the sensor read it, with a tag for how the
+    /// camera was held. Each of the tag's eight values comes out upright.
+    #[test]
+    fn a_photo_comes_out_the_right_way_up_whatever_its_orientation() {
+        for orientation in 1..=8 {
+            let (picture, format) = decode(&jpeg(orientation, exif(orientation))).unwrap();
+            let picture = picture.to_rgb8();
+            assert_eq!(format, ImageFormat::Jpeg);
+            assert_eq!(picture.dimensions(), UPRIGHT, "orientation {orientation}");
+            assert_eq!(quarters(&picture), QUARTERS, "orientation {orientation}");
+        }
+    }
+
+    /// PNG and WebP files carry the same tag.
+    #[test]
+    fn a_png_and_a_webp_are_turned_by_their_tag_too() {
+        for encoded in [png(6), webp(6)] {
+            let (picture, format) = decode(&encoded).unwrap();
+            let picture = picture.to_rgb8();
+            assert_eq!(picture.dimensions(), UPRIGHT, "{format:?}");
+            assert_eq!(quarters(&picture), QUARTERS, "{format:?}");
+        }
+    }
+
+    /// A tag that means nothing, or a block cut short, leaves the picture as
+    /// it is stored.
+    #[test]
+    fn a_broken_orientation_shows_the_picture_as_it_is_stored() {
+        let mut cut = exif(6);
+        cut.truncate(12);
+        for broken in [exif(0), exif(9), exif(0x0601), cut, b"nonsense".to_vec()] {
+            let (picture, _) = decode(&jpeg(6, broken.clone())).unwrap();
+            let picture = picture.to_rgb8();
+            assert_eq!(picture.dimensions(), stored(6).dimensions(), "{broken:?}");
+            assert_eq!(quarters(&picture), quarters(&stored(6)), "{broken:?}");
+        }
+    }
 
     /// A PNG whose header promises 16,384 by 16,384 RGBA, a 1 GiB raster, and
     /// holds nothing: refused by its size, before the raster is made.

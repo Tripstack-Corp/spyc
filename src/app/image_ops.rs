@@ -744,6 +744,29 @@ mod tests {
         assert_eq!(dims, (2, 3), "dims are the image's own, not the cell box");
     }
 
+    /// The overlay's footer gives the size of the picture as it is shown, and
+    /// `s`, `o` and `b` keep the bytes as they came (#2484).
+    #[test]
+    fn a_turned_photo_reports_the_size_it_is_shown_at() {
+        use crate::fs::picture::test_pictures::{UPRIGHT, exif, jpeg};
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("photo.jpg");
+        let photo = jpeg(6, exif(6));
+        std::fs::write(&path, &photo).unwrap();
+        let op = ImageOpenOp {
+            path,
+            cols: 40,
+            rows: 20,
+        };
+        let ImageOutcome::Viewed { dims, encoded, .. } =
+            open_image_file(op, Some(Picker::halfblocks()))
+        else {
+            panic!("the photo opens");
+        };
+        assert_eq!(dims, UPRIGHT);
+        assert_eq!(encoded, photo);
+    }
+
     /// A file over the cap is refused from its stat, without being read — the
     /// guard exists to avoid the allocation, so reading first would defeat it.
     /// The fixture is a *sparse* file (`set_len` on a fresh file reserves no

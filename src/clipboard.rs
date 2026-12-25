@@ -726,6 +726,19 @@ mod tests {
     use crate::child_io::retry_text_busy;
     use std::fs;
 
+    /// The clipboard takes pixels and no tag, so a photo is copied the way it
+    /// is shown (#2484).
+    #[test]
+    fn a_photo_is_copied_the_right_way_up() {
+        use crate::fs::picture::test_pictures::{QUARTERS, UPRIGHT, exif, jpeg, quarters};
+        let copied = pixels_of(&jpeg(6, exif(6))).unwrap();
+        let (w, h) = (copied.width as u32, copied.height as u32);
+        assert_eq!((w, h), UPRIGHT);
+        let pixels = image::RgbaImage::from_raw(w, h, copied.bytes.into_owned()).unwrap();
+        let picture = image::DynamicImage::from(pixels).to_rgb8();
+        assert_eq!(quarters(&picture), QUARTERS);
+    }
+
     /// Generous budget for tests that must observe the helper's exit status or
     /// the file it wrote. Production's is deliberately too short for that (see
     /// `HELPER_REAP_BUDGET`), so those tests say so explicitly rather than
