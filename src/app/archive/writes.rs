@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use super::display_name;
 use super::edits::stat_file;
 use super::extracted::saved_since;
-use super::given::{added_again, is_saved};
+use super::given::{added_again, is_saved, named_in_another_case};
 use super::held::{HeldCopy, LateEdits, ReadBack, move_file, same_bytes};
 use crate::app::App;
 use crate::app::archive_ops::ArchiveOutcome;
@@ -52,6 +52,9 @@ struct Coming {
     staging: PathBuf,
     at: PathBuf,
     ended: bool,
+    /// The file is at `at`: this copy brought it, or it was there before. One
+    /// found there otherwise may be of a name that differs only by case.
+    there: bool,
 }
 
 /// One running copy, until it drops, a panic's unwind included.
@@ -80,9 +83,16 @@ impl CopiesIn {
         self.lock().retain(|file| !file.at.starts_with(at));
     }
 
-    /// The files whose copy ended, but for those another still copies.
+    /// The files whose copy ended, but for those another still copies. A file one
+    /// copy brought is there for each other copy of it.
     fn take_ended(&self) -> Vec<Coming> {
         let mut files = self.lock();
+        let there: Vec<PathBuf> = (files.iter().filter(|f| f.there))
+            .map(|f| f.at.clone())
+            .collect();
+        for file in files.iter_mut() {
+            file.there |= there.contains(&file.at);
+        }
         let (mut ended, running): (Vec<_>, Vec<_>) = files.drain(..).partition(|f| f.ended);
         ended.retain(|file| !running.iter().any(|other| other.at == file.at));
         *files = running;
@@ -114,12 +124,21 @@ impl CopyIn {
         private::look(at.parent().unwrap_or(at))?;
         private::make_dir(&self.apart)?;
         crate::fs::ops::copy_tree(from, made)?;
-        let files = self.copies.lock();
-        if files.iter().any(|f| f.copy == self.copy && f.at == at) {
+        let mut files = self.copies.lock();
+        let mut coming = files.iter_mut();
+        if let Some(file) = coming.find(|f| f.copy == self.copy && f.at == at) {
             private::rename(made, at)?;
+            file.there = true;
         }
         drop(files);
         Ok(())
+    }
+
+    /// The files at `places` were put there whole.
+    pub(in crate::app) fn brought(&self, places: &[PathBuf]) {
+        for file in self.copies.lock().iter_mut() {
+            file.there |= file.copy == self.copy && places.contains(&file.at);
+        }
     }
 }
 
@@ -145,9 +164,16 @@ impl App {
         let mount = mounts.find(|mount| dest.starts_with(&mount.staging_root))?;
         let (staging, copy) = (&mount.staging_root, NEXT.fetch_add(1, Ordering::Relaxed));
         let copies = self.runtime.archive_shared.copies.clone();
+        // A file brought in before has its record, and a new one gets its own only
+        // once its copy landed (`App::record_staged_additions`).
+        let recorded = |at: &Path| {
+            let rel = at.strip_prefix(staging).ok().and_then(Path::to_str);
+            rel.is_some_and(|rel| mount.staged.contains_key(rel))
+        };
         copies.lock().extend(places().into_iter().map(|at| Coming {
             copy,
             staging: staging.clone(),
+            there: recorded(&at),
             at,
             ended: false,
         }));
@@ -167,7 +193,10 @@ impl App {
         if ended.is_empty() {
             return;
         }
-        for Coming { staging, at, .. } in ended {
+        for file in ended {
+            let Coming {
+                staging, at, there, ..
+            } = file;
             let mounts = &mut self.state.mounts;
             let archive = mounts.iter().find(|m| m.staging_root == staging);
             let archive = archive.map(|m| m.archive().to_path_buf());
@@ -175,15 +204,21 @@ impl App {
                 continue;
             };
             let rel = at.strip_prefix(&staging).unwrap_or(&at);
-            let (added, found) = (rel.to_string_lossy(), private::look(&at).ok());
+            let added = rel.to_string_lossy();
+            let found = private::look(&at)
+                .ok()
+                .filter(|found| there || named_in_another_case(mount, rel, found.ino()).is_none());
             if mount.journal.is_addition(&added) {
                 if found.is_none() {
                     mount.journal.forget_addition(&added);
                     mount.staged.remove(&*added);
                 }
             } else if let Some(inner) = mount.placed_at(rel).map(|entry| entry.inner.clone())
-                && !found.is_some_and(|found| found.is_link())
-                && !stat_file(&at).is_some_and(|now| is_saved(mount, &inner, &now, &shared.placed))
+                && !found.is_some_and(|found| {
+                    let now = stat_file(&at);
+                    found.is_link()
+                        || now.is_some_and(|now| is_saved(mount, &inner, &now, &shared.placed))
+                })
             {
                 mount.journal.forget_replacement(&inner);
             }

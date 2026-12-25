@@ -58,6 +58,8 @@ pub enum InventoryOutcome {
     Cleared,
     Put {
         count: usize,
+        /// Where each file that was put is.
+        put: Vec<PathBuf>,
         /// The first item that wasn't put, and why.
         err: Option<String>,
         /// The first that was, but without its mode.
@@ -101,15 +103,15 @@ pub fn run_inventory_op(op: InventoryOp) -> InventoryOutcome {
             InventoryOutcome::Cleared
         }
         InventoryOp::Put { dest_dir, ids } => {
-            let mut count = 0;
+            let mut put = Vec::new();
             let mut removed = Vec::new();
             let mut first_err = None;
             let mut refused = None;
             for id in &ids {
                 match inv.put_item(id, &dest_dir) {
-                    Ok(put) => {
-                        refused = refused.or(put.refused);
-                        count += 1;
+                    Ok(file) => {
+                        refused = refused.or(file.refused);
+                        put.push(file.at);
                         removed.push(id.clone());
                     }
                     Err(e) => {
@@ -123,7 +125,8 @@ pub fn run_inventory_op(op: InventoryOp) -> InventoryOutcome {
                 inv.remove_by_id(id);
             }
             InventoryOutcome::Put {
-                count,
+                count: put.len(),
+                put,
                 err: first_err,
                 refused,
                 dest_dir,
@@ -165,10 +168,13 @@ impl App {
         };
         move || {
             let mut outcome = run_inventory_op(op);
-            if let (InventoryOutcome::Put { err: Some(e), .. }, Some(copy_in)) =
+            if let (InventoryOutcome::Put { put, err, .. }, Some(copy_in)) =
                 (&mut outcome, &copy_in)
             {
-                *e = format!("{e}, so not put into {}", copy_in.archive);
+                copy_in.brought(put);
+                if let Some(e) = err {
+                    *e = format!("{e}, so not put into {}", copy_in.archive);
+                }
             }
             drop(copy_in);
             outcome
@@ -232,6 +238,7 @@ impl App {
                 err,
                 refused,
                 dest_dir,
+                ..
             } => {
                 if count > 0 {
                     let dest = self.shown_dest(&dest_dir);

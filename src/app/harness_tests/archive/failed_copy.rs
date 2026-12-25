@@ -174,14 +174,17 @@ fn it_fails_while_another_project_is_in_view() {
 /// A copy of `k.txt` into the archive as `App::spawn_file_op` starts one, and what
 /// it copies.
 fn started(app: &mut App, archive: &Path) -> (CopyIn, [(PathBuf, PathBuf); 1]) {
-    let from = outside(archive, "k.txt");
+    started_of(app, archive, outside(archive, "k.txt"))
+}
+
+fn started_of(app: &mut App, archive: &Path, from: PathBuf) -> (CopyIn, [(PathBuf, PathBuf); 1]) {
     let op = Effect::FileOp(FileOp::Copy {
         paths: vec![from.clone()],
         dest: archive.to_path_buf(),
     });
     assert!(app.screen_archive_effect(op).is_some(), "copied");
     let staging = &app.state.mounts.get(archive).unwrap().staging_root;
-    let (dest, at) = (staging.clone(), staging.join("k.txt"));
+    let (dest, at) = (staging.clone(), staging.join(from.file_name().unwrap()));
     let copy = app.copy_in(&dest, || vec![at.clone()]).expect("in it");
     (copy, [(from, at)])
 }
@@ -333,6 +336,29 @@ fn a_file_named_as_another_but_for_case_that_arrived_stays_pending() {
         fails(app, archive, vec![held.clone()], &held, |_| {});
         assert_eq!(badge(app, archive), "+2", "{how}, after one that failed");
         assert_eq!(text(app, archive, "K.txt"), SAVED, "{how}");
+    });
+}
+
+/// Two copies of `K.txt` at once beside `k.txt`: the one that arrived counts, the
+/// other settled along with it or after it.
+#[test]
+fn a_file_named_as_another_but_for_case_that_one_of_two_copies_brought_is_pending() {
+    each(|app, archive, how| {
+        for together in [true, false] {
+            copy_in(app, outside(archive, "k.txt"), archive.to_path_buf());
+            let (brings, files) = started_of(app, archive, upper(archive));
+            let (fails, _) = started_of(app, archive, upper(archive));
+            assert_eq!(brings.copy(&files), Ok(()), "{how}");
+            drop(brings);
+            if !together {
+                app.settle_copies_in();
+            }
+            drop(fails);
+            app.settle_copies_in();
+            assert_eq!(badge(app, archive), "+2", "{how}, together {together}");
+            drop(app.cmd_archive("discard"));
+            assert_eq!(badge(app, archive), "", "{how}");
+        }
     });
 }
 
