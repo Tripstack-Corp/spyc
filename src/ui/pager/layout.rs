@@ -151,7 +151,9 @@ pub(super) fn prev_word_start(chars: &[char], col: usize) -> Option<usize> {
 /// at `width`. Mirrors `wrap_line`'s greedy hard-break policy
 /// **exactly** (cells filled left-to-right; a char that would overflow
 /// the current row starts a new one — wasting the leftover cells), but
-/// doesn't allocate — used by `scroll_max` on every keystroke.
+/// doesn't allocate — used by `scroll_max` on every keystroke. It stops at
+/// `cap` rows, so a line of a megabyte costs the screen it is measured for: the
+/// answer is exact below `cap`, and `cap` or more says only "at least `cap`".
 ///
 /// A simple `total_width.div_ceil(width)` *underestimates*: it assumes
 /// perfect packing, but a wide (CJK / emoji, 2-cell) char that doesn't
@@ -164,7 +166,12 @@ pub(super) fn prev_word_start(chars: &[char], col: usize) -> Option<usize> {
 /// short-circuit. A char wider than `width` is forced onto a row by
 /// itself (matching `wrap_line`'s "force at least one char" guard), so a
 /// row is never left empty.
-pub(super) fn visual_rows(line: &Line<'_>, width: usize, tab_width: usize) -> usize {
+pub(super) fn visual_rows_capped(
+    line: &Line<'_>,
+    width: usize,
+    tab_width: usize,
+    cap: usize,
+) -> usize {
     if width == 0 {
         return 1;
     }
@@ -176,6 +183,9 @@ pub(super) fn visual_rows(line: &Line<'_>, width: usize, tab_width: usize) -> us
     // undercount this function exists to avoid.
     // (A tab is a Control, so it is always its own cluster — GB4/GB5.)
     for g in line.spans.iter().flat_map(|s| s.content.graphemes(true)) {
+        if rows >= cap {
+            break;
+        }
         #[cfg(test)]
         text_read::add(1);
         // A tab expands to `tab_width` width-1 cells (see `expand_tabs`), and
@@ -207,6 +217,12 @@ pub(super) fn visual_rows(line: &Line<'_>, width: usize, tab_width: usize) -> us
         }
     }
     rows
+}
+
+/// [`visual_rows_capped`] of the whole line.
+#[cfg(test)]
+pub(super) fn visual_rows(line: &Line<'_>, width: usize, tab_width: usize) -> usize {
+    visual_rows_capped(line, width, tab_width, usize::MAX)
 }
 
 /// Split a styled line into 1+ visual rows, each at most `width`
@@ -437,7 +453,7 @@ fn fit_content_rows(box_w: u16, cap: u16, view: &PagerView) -> u16 {
     let cap = cap as usize;
     let mut rows = 0usize;
     for line in &view.lines {
-        rows = rows.saturating_add(visual_rows(line, body_w, view.tab_width));
+        rows += visual_rows_capped(line, body_w, view.tab_width, cap.saturating_sub(rows));
         if rows >= cap {
             break;
         }
