@@ -530,6 +530,20 @@ pub fn held_until(go: &Path) -> String {
     )
 }
 
+/// A program on a remote test host's `PATH` in place of a system one
+/// (`tests/common/ssh_host.rs`): capped, it runs `before`, a shell line given the
+/// program's input and output, touches `began`, waits for `go` as
+/// [`gated_jar`] does, and fails, as the step it stood in for.
+pub fn far_side_held(began: &Path, go: &Path, before: &str) -> String {
+    format!(
+        "#!/bin/sh\n{CAP_JOB}\n{before}\n: > '{began}' || exit 1\nwhile [ ! -e '{go}' ]; do [ -d '{dir}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.05; done\nkill $! 2>/dev/null\nexit 1\n",
+        began = began.display(),
+        go = go.display(),
+        dir = go.parent().expect("a directory").display(),
+        test = std::process::id(),
+    )
+}
+
 /// A `spyc-jar` that touches `began` (when given) and runs `jar` once `go`
 /// exists, giving up once `go`'s directory or the test process has gone.
 pub fn gated_jar(began: Option<&Path>, go: &Path, jar: &Path) -> String {
@@ -826,6 +840,11 @@ fn jars(dir: &Path) -> Vec<Program> {
     let jar = Path::new("/bin/true");
     vec![
         p("gated_jar", gated_jar(Some(&file), &go, jar), Dir),
+        p(
+            "far_side_held",
+            far_side_held(&file, &go, "head -c 16 >/dev/null || exit 1"),
+            Dir,
+        ),
         p(
             "jar_outliving_its_end",
             jar_outliving_its_end(&go, jar),
