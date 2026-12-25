@@ -77,6 +77,29 @@ fn a_key_sent_to_a_program_draws_no_frame_of_its_own() {
     });
 }
 
+/// Its echo is output, and output is drawn at a pace: not this one.
+#[test]
+fn the_output_after_a_key_a_program_took_is_drawn_at_once() {
+    with_pane("cat", |app| {
+        let mut ctx = RunCtx::for_test();
+        let start = app.view.started_at;
+        let at = |ms| start + Duration::from_millis(ms);
+        let draws = |ctx: &mut RunCtx, ms| {
+            ctx.draw.mark(1);
+            ctx.wait(at(ms));
+            ctx.draw.take(at(ms))
+        };
+        assert!(draws(&mut ctx, 0) && !draws(&mut ctx, 1), "output is paced");
+        for ev in [key(KeyCode::Char('a')), Event::Paste("text".into())] {
+            let mut ctx = RunCtx::for_test();
+            assert!(draws(&mut ctx, 0));
+            app.take_input(ev.clone(), at(1), &mut ctx, &mut |_, _| {})
+                .unwrap();
+            assert!(draws(&mut ctx, 2) && draws(&mut ctx, 3), "{ev:?}");
+        }
+    });
+}
+
 /// The wheel over a program that takes the mouse is the program's.
 #[test]
 fn a_wheel_tick_sent_to_a_program_draws_no_frame_of_its_own() {
