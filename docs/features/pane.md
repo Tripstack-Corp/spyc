@@ -370,7 +370,9 @@ Multiple tabs, each running an independent pty:
   shows the answer, and `:startup-tabs forget` clears it. Reference:
   [Startup tabs](../../CONFIGURATION.md#startup-tabs--pane-tabs)
 - When the tabs overflow the divider, labels crop so every tab stays visible
-  and clickable
+  and clickable. Labels that start alike crop to what tells them apart:
+  `watercooler-cloud` beside `watercooler-dashboard` shows as `…cloud`, or as
+  `water…cloud` when there is room
 - **Default command** for `^a c` resolves in this order:
   `$SPYC_PANE_CMD` env var → `[pane] default_command` in
   `.spycrc.toml` → built-in `"claude"` fallback. Switch your daily

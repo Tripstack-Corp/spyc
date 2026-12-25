@@ -13,6 +13,7 @@
 //! reads as "clicks are off by one sometimes" rather than as a width bug.
 
 use crate::pane::tabs::PaneTabs;
+use unicode_segmentation::UnicodeSegmentation;
 
 /// A tab's clickable extent on the divider: absolute screen columns
 /// `start..end`, end exclusive.
@@ -45,11 +46,13 @@ pub const NOT_ANSWERING: &str = "not answering";
 /// 💤 is two columns wide — the one deliberate width difference in the bar (a
 /// sticky toggle, unlike the per-frame flicker the reserved blank prevents).
 ///
-/// When the natural layout overflows, columns are reclaimed in two stages:
+/// When the natural layout overflows, columns are reclaimed in three stages:
 /// 1. **Padding spaces first** (trailing then leading, rightmost tab first) —
 ///    uneven spacing across tabs is accepted; only as many spaces go as needed.
 /// 2. **Then letters from the longest label**, one column at a time — which
 ///    converges the labels toward equal length, then shrinks them together.
+/// 3. **Then labels that read the same are told apart** (`tell_apart`), each
+///    within the columns the fit gave it.
 ///
 /// Only if the fixed chrome alone (`─[N]` + status cells) exceeds the bar do
 /// tabs still drop, via the overflow break in `tab_spans` / the renderer.
@@ -94,6 +97,7 @@ fn fit_tabs(items: Vec<(usize, String)>, bar_width: u16) -> Vec<TabCell> {
         lpad: bool,
         rpad: bool,
     }
+    let labels: Vec<String> = items.iter().map(|(_, label)| label.clone()).collect();
     let mut fits: Vec<Fit> = items
         .into_iter()
         .map(|(fixed, label)| Fit {
@@ -145,6 +149,12 @@ fn fit_tabs(items: Vec<(usize, String)>, bar_width: u16) -> Vec<TabCell> {
         let target = crate::ui::display_width(&longest.label).saturating_sub(1);
         longest.label = crate::ui::display_truncate(&longest.label, target).to_string();
     }
+    // Stage 3: the labels that now read the same, cropped to what differs.
+    let mut crops: Vec<String> = fits.iter().map(|f| f.label.clone()).collect();
+    tell_apart(&labels, &mut crops);
+    for (fit, crop) in fits.iter_mut().zip(crops) {
+        fit.label = crop;
+    }
     fits.into_iter()
         .map(|f| {
             let label_text = format!(
@@ -160,6 +170,164 @@ fn fit_tabs(items: Vec<(usize, String)>, bar_width: u16) -> Vec<TabCell> {
             }
         })
         .collect()
+}
+
+/// Between a label's words: where a crop would rather begin.
+const SEAMS: [&str; 6] = [" ", "-", "_", "/", ".", ":"];
+
+/// A head shorter than this many columns says too little to go before a tail
+/// that has room left over.
+const HEAD: usize = 3;
+
+/// A label the fit has cropped, or left whole.
+struct Label<'a> {
+    clusters: Vec<&'a str>,
+    /// How many of its clusters its crop shows, from the first. A space at the
+    /// end shows nothing.
+    kept: usize,
+    /// The columns its crop has.
+    width: usize,
+}
+
+impl<'a> Label<'a> {
+    fn new(label: &'a str, crop: &str) -> Self {
+        Self {
+            clusters: label.trim_end().graphemes(true).collect(),
+            kept: crop.trim_end().graphemes(true).count(),
+            width: crate::ui::display_width(crop),
+        }
+    }
+
+    /// How many clusters both begin with, whatever their case: a scrolled
+    /// tab's label is drawn in capitals.
+    fn shared(&self, other: &Self) -> usize {
+        let pairs = self.clusters.iter().zip(&other.clusters);
+        pairs
+            .take_while(|(a, b)| a.to_lowercase() == b.to_lowercase())
+            .count()
+    }
+
+    fn is_same(&self, other: &Self) -> bool {
+        let len = self.clusters.len();
+        len == other.clusters.len() && self.shared(other) == len
+    }
+
+    /// Whether the two differ and neither crop gets as far as where they part.
+    fn reads_as(&self, other: &Self) -> bool {
+        !self.is_same(other) && self.shared(other) >= self.kept.max(other.kept)
+    }
+
+    /// The first cluster that tells this label from `other`: where they part,
+    /// past the seams there. The last, when `other` goes on from its end.
+    fn parts_from(&self, other: &Self) -> usize {
+        let at = self.shared(other);
+        let past = self.clusters.iter().skip(at);
+        let seams = past.take_while(|c| SEAMS.contains(*c)).count();
+        (at + seams).min(self.clusters.len() - 1)
+    }
+
+    /// The start of the word cluster `at` is in, if a seam comes before it.
+    fn word_of(&self, at: usize) -> Option<usize> {
+        let before = self.clusters[..at].iter();
+        before
+            .enumerate()
+            .rev()
+            .find(|(_, c)| SEAMS.contains(*c))
+            .map(|(i, _)| i + 1)
+    }
+
+    /// The clusters from `start` on, as many as `width` columns hold.
+    fn tail(&self, start: usize, width: usize) -> String {
+        let rest = self.clusters[start..].concat();
+        crate::ui::display_truncate(&rest, width).to_string()
+    }
+
+    /// The crops that begin at one of `starts` and show cluster `far`, then
+    /// those with a little of the label's start before it, best first. A crop
+    /// of one or two columns has no room for the mark of what is left out.
+    fn crops(&self, starts: &[usize], far: usize) -> Vec<String> {
+        let mark = if self.width < HEAD { "" } else { "…" };
+        let room = self.width - crate::ui::display_width(mark);
+        let mut crops = Vec::new();
+        for &start in starts {
+            let tail = self.tail(start, room);
+            if start + tail.graphemes(true).count() <= far {
+                continue;
+            }
+            let spare = room - crate::ui::display_width(&tail);
+            let whole = start + tail.graphemes(true).count() == self.clusters.len();
+            let head = if whole && spare >= HEAD {
+                self.tail(0, spare)
+            } else {
+                String::new()
+            };
+            crops.push(format!("{head}{mark}{tail}"));
+        }
+        let mark = if self.width <= HEAD { "" } else { "…" };
+        for &start in starts {
+            for upto in 1..start {
+                let head = format!("{}{mark}", self.clusters[..upto].concat());
+                let room = self.width.saturating_sub(crate::ui::display_width(&head));
+                crops.push(format!("{head}{}", self.tail(start, room)));
+            }
+        }
+        // Two clusters brought together can join into a wider one.
+        crops.retain(|c| (1..=self.width).contains(&crate::ui::display_width(c)));
+        crops
+    }
+}
+
+/// Crop again the labels whose crops say the same, to what tells them apart.
+///
+/// Tabs named for one project start alike, and cut to one width they all show
+/// that start (#483). One that is itself the start the others share keeps its
+/// crop. Each of the others shows where it parts from them, from the start of
+/// that word when there is room, and with some of the label's start before it
+/// when there is more, or when another tab shows the same text already. No crop
+/// takes more columns than the one it replaces.
+fn tell_apart(labels: &[String], crops: &mut [String]) {
+    let all: Vec<Label> = labels
+        .iter()
+        .zip(&*crops)
+        .map(|(label, crop)| Label::new(label, crop))
+        .collect();
+    let (mut settled, mut alike) = (Vec::new(), Vec::new());
+    for (i, label) in all.iter().enumerate() {
+        let parts: Vec<usize> = all
+            .iter()
+            .filter(|other| label.reads_as(other) && label.shared(other) < label.clusters.len())
+            .map(|other| label.parts_from(other))
+            .collect();
+        if label.width == 0 || parts.is_empty() {
+            settled.push(i);
+        } else {
+            alike.push((i, parts));
+        }
+    }
+    for (i, parts) in alike {
+        let label = &all[i];
+        let near = parts.iter().copied().min().unwrap_or_default();
+        let far = parts.iter().copied().max().unwrap_or_default();
+        let starts: Vec<usize> = [
+            label.word_of(near),
+            Some(near),
+            label.word_of(far),
+            Some(far),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let is_free = |crop: &String| {
+            settled.iter().all(|&j| {
+                let same = crops[j].trim_end().to_lowercase() == crop.trim_end().to_lowercase();
+                !same || label.is_same(&all[j])
+            })
+        };
+        if let Some(crop) = label.crops(&starts, far).into_iter().find(is_free) {
+            crops[i] = crop;
+        }
+        settled.push(i);
+    }
 }
 
 /// Lay the tab bar out left-to-right from `origin_x`, dropping tabs that would
@@ -396,7 +564,10 @@ mod tests {
     #[test]
     fn labels_that_start_alike_stay_different() {
         for (bar, want) in [
-            (64, ["watercooler", "watercooler-cloud", "watercooler-dashboard"]),
+            (
+                64,
+                ["watercooler", "watercooler-cloud", "watercooler-dashboard"],
+            ),
             (48, ["watercooler", "water…cloud", "…dashboard"]),
             (36, ["waterco", "…cloud", "…dashbo"]),
             (24, ["wat", "…cl", "…da"]),
