@@ -517,11 +517,13 @@ mod tests {
         crate::state::with_state_root(root.path(), || {
             let project = Path::new("/tmp/myproj");
             let mut h = Harpoon::load(project);
-            let held = lock_lists().unwrap();
+            let held = lock_lists().unwrap().expect("a lock");
             let refused = h.change(|h| h.append(PathBuf::from("/a"))).unwrap_err();
             assert_eq!(refused.kind(), std::io::ErrorKind::WouldBlock);
             assert!(h.slots.is_empty(), "nothing changed: {:?}", h.slots);
-            drop(held);
+            // Unlocked, not closed: a process another test starts can hold a
+            // copy of the file, and with it the lock, until it execs.
+            rustix::fs::flock(&held, rustix::fs::FlockOperation::Unlock).unwrap();
             h.change(|h| h.append(PathBuf::from("/a"))).unwrap();
             assert_eq!(Harpoon::load(project).slots, [PathBuf::from("/a")]);
         });

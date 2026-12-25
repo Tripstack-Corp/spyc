@@ -258,6 +258,59 @@ fn a_jarless_tab_restored_into_a_jar_beside_what_it_left_starts_once_that_has_go
     restored_beside_what_a_jarless_tab_left(true);
 }
 
+/// A tab restored beside its gone program's child, which runs on in the
+/// program's group, and `^a R` refused there: the program.
+fn refused_beside_its_programs_child(
+    app: &mut App,
+    dir: &Path,
+) -> crate::state::sessions::JarProcess {
+    let family = crate::test_programs::outlives_its_terminal_with_a_family(dir);
+    let (first, saved) = outlived_its_spyc_and_jar(app, dir, &family);
+    end_it(first);
+    let shown = restored(app, dir, &saved, 1);
+    assert!(
+        tabs(app).active().detached(),
+        "premise: left [detached] beside the child: {shown}"
+    );
+    let shown = restart_shows(app, dir, 1);
+    assert_eq!(
+        starts(dir),
+        vec![first],
+        "a copy started beside what the program left: {shown}"
+    );
+    saved.jar_program.unwrap()
+}
+
+/// What a look finds left of `program`.
+fn left_of(program: crate::state::sessions::JarProcess) -> crate::proc_group::Left {
+    crate::proc_group::left_of_exactly(program.pid, program.started, program.exact)
+}
+
+/// Wait until `program`'s group, killed, has gone: no process is in it, so
+/// none can join it again. A look finding nothing left isn't that. macOS
+/// signals the members it listed, so a child one was forking lives on, and
+/// a look that lists only the parent, then reads it as ended, misses it too.
+fn group_has_gone(program: crate::state::sessions::JarProcess) {
+    let group = rustix::process::Pid::from_raw(i32::try_from(program.pid).unwrap()).unwrap();
+    eventually("the program's group to have gone", || {
+        rustix::process::test_kill_process_group(group) == Err(rustix::io::Errno::SRCH)
+    });
+    let left = left_of(program);
+    assert!(left.is_empty(), "premise: nothing of it runs: {left:?}");
+}
+
+/// `^a R` starts the tab, its `program`'s group gone; that copy's group is
+/// killed after.
+fn starts_once_its_group_has_gone(
+    app: &mut App,
+    dir: &Path,
+    program: crate::state::sessions::JarProcess,
+) {
+    starts_one_copy(app, dir, i32::try_from(program.pid).unwrap());
+    let again = rustix::process::Pid::from_raw(starts(dir)[1]).unwrap();
+    let _ = rustix::process::kill_process_group(again, rustix::process::Signal::KILL);
+}
+
 /// The program gone and its child running on in its group: `^a R` refuses
 /// while the child runs, and starts the tab once the whole group has gone.
 #[test]
@@ -265,30 +318,46 @@ fn a_tab_restored_beside_its_programs_child_starts_once_that_has_gone() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let family = crate::test_programs::outlives_its_terminal_with_a_family(dir.path());
-        let (first, saved) = outlived_its_spyc_and_jar(&mut app, dir.path(), &family);
-        let group = rustix::process::Pid::from_raw(first).unwrap();
-        let program = saved.jar_program.unwrap();
-        end_it(first);
-        let shown = restored(&mut app, dir.path(), &saved, 1);
-        assert!(
-            tabs(&mut app).active().detached(),
-            "premise: left [detached] beside the child: {shown}"
-        );
-        let shown = restart_shows(&mut app, dir.path(), 1);
-        assert_eq!(
-            starts(dir.path()),
-            vec![first],
-            "a copy started beside what the program left: {shown}"
-        );
+        let program = refused_beside_its_programs_child(&mut app, dir.path());
+        let group = rustix::process::Pid::from_raw(i32::try_from(program.pid).unwrap()).unwrap();
         let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
-        eventually("the program's group to have gone", || {
-            crate::proc_group::left_of_exactly(program.pid, program.started, program.exact)
-                .is_empty()
+        group_has_gone(program);
+        starts_once_its_group_has_gone(&mut app, dir.path(), program);
+    });
+}
+
+/// The same, one of the group escaping the kill and missed by a look, as
+/// macOS can miss one being forked: `^a R` starts the tab once that one has
+/// gone too. The escape is made: all but one are killed, and this thread is
+/// shown that one as ended until it is.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_tab_beside_a_child_that_escaped_the_groups_kill_starts_once_that_has_gone() {
+    use crate::proc_group::{SHOWN_STAT, stat_in_state};
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let program = refused_beside_its_programs_child(&mut app, dir.path());
+        let noted = std::fs::read_to_string(dir.path().join("grandchild")).unwrap();
+        let escaped: u32 = noted.trim().parse().unwrap();
+        eventually("the rest of the group to have gone", || {
+            let left = left_of(program).pids;
+            for pid in left.iter().filter(|p| **p != escaped) {
+                let pid = rustix::process::Pid::from_raw(i32::try_from(*pid).unwrap()).unwrap();
+                let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+            }
+            left == [escaped]
         });
-        starts_one_copy(&mut app, dir.path(), first);
-        let again = rustix::process::Pid::from_raw(starts(dir.path())[1]).unwrap();
-        let _ = rustix::process::kill_process_group(again, rustix::process::Signal::KILL);
+        SHOWN_STAT.set(Some((escaped, stat_in_state(escaped, 'Z', 1))));
+        assert!(left_of(program).is_empty(), "premise: a look misses it");
+        let ends = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(3));
+            end_it(i32::try_from(escaped).unwrap());
+        });
+        group_has_gone(program);
+        SHOWN_STAT.set(None);
+        starts_once_its_group_has_gone(&mut app, dir.path(), program);
+        ends.join().unwrap();
     });
 }
 

@@ -101,6 +101,37 @@ fn jar_sources() -> Vec<PathBuf> {
     found
 }
 
+/// A process that holds a pause point's FIFO open to write until dropped, as
+/// one another test forks holds a copy of a test's end until it execs (#2246).
+pub struct HeldElsewhere(std::process::Child);
+
+impl HeldElsewhere {
+    /// Hold `fifo`, at whose point a process stands.
+    pub fn hold(fifo: &Path) -> Self {
+        use crate::fork_lock::Fork as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let end = std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(fifo)
+            .expect("premise: a process stands at the pause point");
+        let holder = std::process::Command::new("sleep")
+            .arg("600")
+            .stdin(std::process::Stdio::null())
+            .stdout(end)
+            .fork_spawn()
+            .expect("the holder starts");
+        Self(holder)
+    }
+}
+
+impl Drop for HeldElsewhere {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// A directory under `/tmp`, short enough for a socket's path on macOS.
 pub struct TestDir(tempfile::TempDir);
 
