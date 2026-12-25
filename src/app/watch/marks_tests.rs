@@ -83,6 +83,8 @@ fn press(app: &mut App, code: KeyCode) {
         reader: std::thread::current(),
     };
     app.run_effects(effects, &mut terminal, &fg);
+    let follows = app.land_open_folders();
+    assert!(follows.is_empty(), "{follows:?}");
 }
 
 /// `u`: up to the parent folder.

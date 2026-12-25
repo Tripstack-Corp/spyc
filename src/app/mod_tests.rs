@@ -913,6 +913,7 @@ mod guard_tests {
             "sources",
             "state",
             "key_dispatch",
+            "navigate",
             "pager_handler",
             "harness_tests",
             "git_view_session",

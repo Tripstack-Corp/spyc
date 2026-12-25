@@ -90,6 +90,42 @@ impl App {
         Some((pager.title.clone(), text))
     }
 
+    /// Read the folders `effects` open here and now, and land each as the
+    /// worker's result is landed: for a test about what follows, not about
+    /// the wait. Returns the other effects.
+    pub(crate) fn open_folders(&mut self, effects: Vec<Effect>) -> Vec<Effect> {
+        let mut rest = Vec::new();
+        for effect in effects {
+            let Effect::FileOp(op @ file_ops::FileOp::OpenFolder(_)) = effect else {
+                rest.push(effect);
+                continue;
+            };
+            let file_ops::FileOutcome::FolderOpened { number, read } = file_ops::run_file_op(op)
+            else {
+                panic!("a folder read lands as one");
+            };
+            let then = self.land_folder(number, read);
+            rest.extend(self.open_folders(then));
+        }
+        rest
+    }
+
+    /// Wait for the folders being opened to land, as the loop's drain lands
+    /// them, and return what is to follow. Nothing when none is.
+    pub(crate) fn land_open_folders(&mut self) -> Vec<Effect> {
+        let mut follows = Vec::new();
+        while self.state.a_folder_is_opening() {
+            let results = &mut self.runtime.file_results;
+            crate::patience::until(
+                "a folder to land",
+                std::time::Duration::from_millis(1),
+                || !results.is_empty(),
+            );
+            follows.extend(self.apply_file_outcomes().1);
+        }
+        follows
+    }
+
     /// Flash message text, if any — compact assertion helper.
     pub(crate) fn flash_text(&self) -> Option<&str> {
         self.state.flash.as_ref().map(|f| f.text.as_str())

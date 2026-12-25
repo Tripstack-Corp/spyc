@@ -230,21 +230,19 @@ pub enum Effect {
         then: PaneTextSink,
     },
 
-    /// C-class (synchronous). A pure `apply()` Action arm must not call
-    /// `AppState::chdir` directly: chdir does unbounded blocking IO
-    /// (`canonicalize` + `Listing::read`). It emits this instead, and
-    /// `run_effects` runs the IO via the shared `AppState::change_dir` —
-    /// synchronously, same tick, *before* the next render, so the first
-    /// post-action frame already shows the new listing (there is no async
-    /// `ListingLoaded`). On success: focus `focus` (by path) then flash
-    /// `on_ok`; on failure: flash `"{err_prefix}: {e}"`.
+    /// Move the focused column to a folder. The read may block for as long as
+    /// the disk takes, so a worker makes it (`app/navigate/opening.rs`), and
+    /// the folder is in place in a later pass of the loop. The effects after
+    /// this one in its list wait for it. On success the cursor goes to
+    /// `focus`, by path, and `on_ok` is flashed. On failure the column stays
+    /// and `"{err_prefix}: {e}"` is flashed. A folder of a mounted archive
+    /// needs no read, and is in place at once.
     ///
     /// Scope: the pure-Model arms (`gh`/Home, `gs`/start, `gp`/project-home,
     /// `gw`, prev-dir, mark-jump, `..`/climb and `:cd`) route through this
-    /// effect. App-layer callers (harpoon / finder / pickers / prompts /
-    /// worktrees) call `chdir` directly: they already live in the executor
-    /// layer, so an effect buys no purity. The MCP `jump_to` is inline for its
-    /// synchronous read-after-write reply.
+    /// effect. The finder, the pickers, `gf`, worktrees and a harpoon slot
+    /// call `chdir` directly, which reads on the loop. So does the MCP
+    /// `jump_to`, for its read-after-write reply.
     ChangeDir {
         path: PathBuf,
         focus: Option<PathBuf>,
@@ -773,7 +771,8 @@ pub mod matchers {
                 | FileOp::FileType { .. }
                 | FileOp::OpenSpecialFile { .. }
                 | FileOp::RefreshListing { .. }
-                | FileOp::RelistColumns { .. } => false,
+                | FileOp::RelistColumns { .. }
+                | FileOp::OpenFolder(_) => false,
             },
             Effect::Archive(op) => held_back(op).is_some_and(types_at_a_child),
             #[cfg(unix)]

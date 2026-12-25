@@ -16,8 +16,13 @@ use super::format_age;
 
 impl AppState {
     pub fn focus_on_path(&mut self, path: &Path) {
-        if let Some(i) = self.cur().rows.iter().position(|r| r.path == path) {
-            self.cur_mut().cursor.index = i;
+        self.focus_on_path_in(self.focused_side(), path);
+    }
+
+    /// Put `side`'s cursor on `path`, when it is listed.
+    pub fn focus_on_path_in(&mut self, side: Side, path: &Path) {
+        if let Some(i) = self.col(side).rows.iter().position(|r| r.path == path) {
+            self.col_mut(side).cursor.index = i;
         }
     }
 
@@ -479,9 +484,22 @@ impl AppState {
     /// ([`Self::install_folder`]) touches no disk.
     pub fn chdir_side(&mut self, side: Side, path: &Path) -> Result<()> {
         let read = self.folder_request(side, path).read()?;
+        self.land_read(side, read, !self.in_background)
+    }
+
+    /// Put `side` in the folder that was read. A visit counts towards frecency
+    /// when it is the `user`'s, in the column they work in.
+    pub(in crate::app) fn land_read(
+        &mut self,
+        side: Side,
+        read: super::folder::FolderRead,
+        user: bool,
+    ) -> Result<()> {
         let on_disk = self.install_folder(side, read)?;
-        let users = self.focused_side() == side && !self.in_background;
-        if users && let Some(dir) = on_disk {
+        if let Some(dir) = on_disk
+            && user
+            && self.focused_side() == side
+        {
             self.frecency.record(&dir);
         }
         Ok(())
@@ -508,6 +526,7 @@ impl AppState {
             self.active_project_mut().prev_dir = Some(self.col(side).listing.dir.clone());
         }
         self.install_listing(side, listing);
+        self.drop_opening(side);
         self.col_mut(side)
             .git
             .set(None, std::collections::HashMap::new());
@@ -574,14 +593,9 @@ impl AppState {
         }
     }
 
-    /// Execute an [`Effect::ChangeDir`]: `chdir`, then on success focus
-    /// `focus` (by path) and flash `on_ok`; on failure flash
-    /// `"{err_prefix}: {e}"`. The single implementation shared by the
-    /// `run_effects` executor (the pure-Model `apply()` Action arms route
-    /// their chdirs through it via the deferred effect) — kept on `AppState`
-    /// so its behaviour is unit-testable without a `Tui`. Impure App-layer
-    /// callers that need bespoke post-chdir work (harpoon / finder /
-    /// inventory) stay on `chdir` directly.
+    /// Do at once what an [`Effect::ChangeDir`] asks for, read and all, for a
+    /// caller that goes on from there: stepping out of an archive that is
+    /// being unmounted.
     pub fn change_dir(
         &mut self,
         path: &Path,

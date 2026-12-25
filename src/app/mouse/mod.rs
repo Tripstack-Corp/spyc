@@ -764,6 +764,10 @@ impl super::App {
     fn open_menu_at(&mut self, at: MenuAt, region: Option<route::Region>) -> Vec<Effect> {
         match at {
             MenuAt::Row(side, row) => {
+                // The rows are about to be another folder's.
+                if self.folder_is_opening(side) {
+                    return Vec::new();
+                }
                 self.focus_region(region);
                 self.state.col_mut(side).cursor.index = row;
                 self.open_entry_menu()

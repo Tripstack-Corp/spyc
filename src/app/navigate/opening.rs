@@ -1,26 +1,351 @@
-//! Opening a folder off the loop (#60).
+//! Opening a folder off the loop (#60): asking for it, landing it, and what
+//! the user types in between.
+//!
+//! The read runs on a file-op worker, so a dead or slow folder holds nothing
+//! up: frames, panes, `^a` chords and other projects go on. Only the list
+//! waits. `Enter` then `dd` has to delete in the folder `Enter` opens, so the
+//! list's keys and pastes are held ([`App::held_for_folder`]) and given to it
+//! in order once the folder is open ([`App::settle_typed_ahead`]). They are
+//! dropped, never run in the folder being left, when the opening fails, is
+//! given up or is replaced, and when the user is no longer at that list.
 
-use std::time::Instant;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use crossterm::event::{Event, KeyCode};
 
 use crate::Tui;
-use crate::app::{App, ForegroundExec, RunCtx};
+use crate::app::file_ops::FileOp;
+use crate::app::route::{InputKind, InputSink, route_input};
+use crate::app::scheduler::Deadline;
+use crate::app::state::Side;
+use crate::app::state::folder::{After, DROPPED, FolderRead, Opening, TypedAhead, Want};
+use crate::app::{App, Effect, ForegroundExec, RunCtx};
+
+/// How long a folder may take before the prompt row says it is opening
+/// (DESIGN.md → "No spinners on the hot path").
+const NOTICE_AFTER: Duration = Duration::from_millis(50);
+
+const fn runs_a_program(effect: &Effect) -> bool {
+    matches!(effect, Effect::ForegroundExec { .. })
+}
 
 impl App {
-    /// Give the list the keys typed while its folder opened.
-    pub(in crate::app) fn settle_typed_ahead(
-        &mut self,
-        _ctx: &mut RunCtx,
-        _terminal: &mut Tui,
-        _fg: &ForegroundExec,
-    ) {
+    /// Move the focused column to a folder: the read to run on a worker, or
+    /// `None` for a folder of a mounted archive, which is open at once.
+    pub(in crate::app) fn ask_for_folder(&mut self, want: Want) -> Option<FileOp> {
+        let side = self.state.focused_side();
+        let path = self.state.col(side).listing.dir.join(&want.path);
+        if self.state.enter_mounted(side, &path) {
+            self.arrive(side, want.focus, want.on_ok);
+            return None;
+        }
+        let from_lua = self.runtime.lua_events.applying_requests;
+        // A half-typed `dd` ends here, or its other key would finish it on the
+        // rows being left. A `^a` chord isn't the list's.
+        let chord = self.state.resolver.pending_display();
+        if chord.is_some_and(|chord| !chord.contains('^')) {
+            self.state.resolver.cancel();
+            self.clear_chord_hint();
+        }
+        let open = self
+            .state
+            .begin_opening(side, want, Instant::now(), from_lua);
+        Some(FileOp::OpenFolder(Box::new(open)))
     }
 
-    /// Show that a folder is still opening. Whether the frame changed.
-    pub(in crate::app) fn settle_folder_notice(
+    /// Execute an [`Effect::ChangeDir`]. Whether the folder is still opening,
+    /// so that the effects after it are to wait ([`Self::after_folder`]).
+    pub(in crate::app) fn change_folder(&mut self, effect: Effect) -> bool {
+        let Effect::ChangeDir {
+            path,
+            focus,
+            on_ok,
+            err_prefix,
+        } = effect
+        else {
+            return false;
+        };
+        let want = Want {
+            path,
+            focus,
+            on_ok,
+            err_prefix,
+            after: After::Stay,
+        };
+        let Some(op) = self.ask_for_folder(want) else {
+            return false;
+        };
+        self.spawn_file_op(op);
+        true
+    }
+
+    /// Run `effects` once the folder the focused column is opening is open:
+    /// they were asked for as if it already were.
+    pub(in crate::app) fn after_folder(&mut self, effects: impl Iterator<Item = Effect>) {
+        if let Some(opening) = self.state.cur_mut().opening.as_mut() {
+            opening.effects.extend(effects);
+        }
+    }
+
+    /// `side` is in the folder asked for.
+    fn arrive(&mut self, side: Side, focus: Option<PathBuf>, on_ok: Option<String>) {
+        if let Some(path) = focus {
+            self.state.focus_on_path_in(side, &path);
+        }
+        if let Some(said) = on_ok {
+            self.state.flash_info(said);
+        }
+        // A selection is of row numbers, which now name other files.
+        if !self.state.in_background {
+            self.view.list_selection = None;
+        }
+        self.reconcile_harpoon();
+        self.view.project_mut().context_dirty = true;
+    }
+
+    /// Land the read of opening `number`, in the project that asked, and return
+    /// what is to follow. An opening that has ended is dropped.
+    pub(in crate::app) fn land_folder(
         &mut self,
-        _now: Instant,
-        _ctx: &mut RunCtx,
-    ) -> bool {
-        false
+        number: u64,
+        read: Result<FolderRead, String>,
+    ) -> Vec<Effect> {
+        let Some((side, opening)) = self.state.end_opening(number) else {
+            return Vec::new();
+        };
+        let has_waiting = opening.has_waiting();
+        let Opening {
+            want, mut typed, ..
+        } = opening;
+        let here = !self.state.in_background && self.state.focused_side() == side;
+        if here && opening.from_lua {
+            self.runtime.lua_events.applying_requests = true;
+        }
+        let to_pager = matches!(read, Ok(FolderRead::NotAFolder))
+            || matches!(want.after, After::OpenEntry(..));
+        let mut then = Vec::new();
+        let landed = match read {
+            Ok(FolderRead::NotAFolder) => {
+                if let (true, After::IfAFile(intent)) = (here, want.after) {
+                    then = self.activate_file(&want.path, intent);
+                }
+                Ok(())
+            }
+            Ok(read) => self
+                .state
+                .land_read(side, read, opening.users)
+                .map_err(|e| format!("{e:#}"))
+                .map(|()| {
+                    self.arrive(side, want.focus, want.on_ok);
+                    if let (true, After::OpenEntry(path, intent)) = (here, want.after) {
+                        then = self.activate_file(&path, intent);
+                    }
+                }),
+            Err(why) => Err(why),
+        };
+        if let Err(why) = landed {
+            self.state
+                .flash_error(format!("{}: {why}", want.err_prefix));
+            // As after any effect that failed. What was typed, and the rest of
+            // a script, are for a folder that isn't open.
+            return if here { opening.effects } else { then };
+        }
+        if !here {
+            if has_waiting {
+                self.say_dropped();
+            }
+            return then;
+        }
+        // An editor took the terminal: what was typed before it has nowhere to
+        // go once it ends, as in `dispatch_effective`.
+        if then.iter().any(runs_a_program) {
+            typed.clear();
+        }
+        then.extend(opening.effects);
+        then.extend(self.apply_lua_requests(opening.requests));
+        if !typed.is_empty() {
+            self.state.folders.typed_ahead = Some(TypedAhead {
+                project: self.state.active,
+                side,
+                dir: self.state.col(side).listing.dir.clone(),
+                events: typed,
+                to_pager,
+                after_a_chord: false,
+            });
+        }
+        then
+    }
+
+    fn say_dropped(&mut self) {
+        self.state.flash_info(DROPPED);
+    }
+
+    /// Whether a quit, a detach or a handover is asked for.
+    const fn is_leaving(&self) -> bool {
+        self.state.should_quit
+            || self.runtime.detach_pending
+            || self.runtime.handover_state.asked
+            || self.runtime.handover_state.held()
+    }
+
+    /// Whether an action on the list's selection has to wait, and say so: the
+    /// rows are about to be another folder's, and it isn't one of the list's
+    /// own keys, which are held.
+    pub(in crate::app) fn refused_while_opening(&mut self) -> bool {
+        let refused = self.state.cur().opening.is_some();
+        if refused {
+            self.state
+                .flash_error("a folder is opening: try again once it has, or Esc in the list");
+        }
+        refused
+    }
+
+    /// Whether `side`'s rows are about to give way to another folder's.
+    pub(in crate::app) fn folder_is_opening(&self, side: Side) -> bool {
+        self.state.col(side).opening.is_some()
+    }
+
+    /// Whether the frame can wait for the folder the focused column is
+    /// opening: the prompt row doesn't say so yet.
+    pub(in crate::app) fn folder_may_be_quick(&self) -> bool {
+        let opening = self.state.cur().opening.as_ref();
+        opening.is_some_and(|opening| !opening.shown)
+    }
+
+    /// Hold a key or paste meant for the list while its folder opens, and until
+    /// it has taken those typed before. `Esc` gives the folder up. A chord with
+    /// `^a` isn't the list's, so it goes on.
+    pub(in crate::app) fn held_for_folder(&mut self, event: &Event) -> bool {
+        if self.state.cur().opening.is_none() && self.state.folders.typed_ahead.is_none() {
+            return false;
+        }
+        if let Event::Key(key) = event {
+            let chord = self.state.resolver.is_pending();
+            if crate::app::util::is_spyc_meta_when_pane_focused(*key, chord, true) {
+                return false;
+            }
+            if key.code == KeyCode::Esc && key.modifiers.is_empty() {
+                self.give_up_folder();
+                return true;
+            }
+        }
+        if let Some(opening) = self.state.cur_mut().opening.as_mut() {
+            opening.typed.push(event.clone());
+        } else if let Some(ahead) = self.state.folders.typed_ahead.as_mut() {
+            ahead.events.push(event.clone());
+        }
+        true
+    }
+
+    /// Stay in the folder the column is in. The read may never end: its worker
+    /// is left to it, and what it lands is dropped.
+    fn give_up_folder(&mut self) {
+        self.state.folders.typed_ahead = None;
+        let Some(opening) = self.state.cur_mut().opening.take() else {
+            return;
+        };
+        let folder = crate::paths::display_tilde(&opening.want.path);
+        let mut said = format!("gave up opening {folder}");
+        // They were to run in it.
+        if !std::mem::take(&mut self.state.startup_commands).is_empty() {
+            said.push_str("; the `-c` commands after it were dropped");
+        }
+        self.state.flash_info(said);
+    }
+
+    /// Give the list what was typed while its folder opened, as if typed now.
+    /// A chord under way ends first, since a held key would end it instead.
+    pub(in crate::app) fn settle_typed_ahead(
+        &mut self,
+        ctx: &mut RunCtx,
+        terminal: &mut Tui,
+        fg: &ForegroundExec,
+    ) {
+        if self.state.resolver.is_pending() {
+            if let Some(ahead) = self.state.folders.typed_ahead.as_mut() {
+                ahead.after_a_chord = true;
+            }
+            return;
+        }
+        let Some(ahead) = self.state.folders.typed_ahead.take() else {
+            return;
+        };
+        ctx.draw.mark(2);
+        self.snapshot_pane_routing();
+        let sink = route_input(self.route_snapshot(), InputKind::Paste);
+        let theirs = if ahead.to_pager {
+            InputSink::PagerKey
+        } else {
+            InputSink::Resolver
+        };
+        let still_there = self.state.active == ahead.project
+            && self.state.focused_side() == ahead.side
+            && self.state.cur().listing.dir == ahead.dir
+            && sink == theirs;
+        let moves_on = self.state.cur().opening.is_some();
+        // A chord that opens another folder isn't what the keys before it were
+        // for. An effect that came with this one is.
+        if !still_there || (moves_on && ahead.after_a_chord) {
+            self.say_dropped();
+            return;
+        }
+        let mut events = ahead.events.into_iter();
+        loop {
+            // A key may open a folder too: those after it are for that one.
+            if let Some(opening) = self.state.cur_mut().opening.as_mut() {
+                let since = std::mem::take(&mut opening.typed);
+                opening.typed = events.chain(since).collect();
+                break;
+            }
+            let Some(event) = events.next() else { break };
+            let effects = match self.handle_input(event) {
+                Ok(effects) => effects,
+                Err(e) => {
+                    self.state.flash_error(format!("{e:#}"));
+                    break;
+                }
+            };
+            let ends_here = effects.iter().any(runs_a_program);
+            self.run_effects(effects, terminal, fg);
+            // What was typed before a program took the terminal, or after a quit
+            // or a detach was asked for, is dropped, as in `dispatch_effective`.
+            if ends_here || self.is_leaving() {
+                break;
+            }
+            self.snapshot_pane_routing();
+        }
+        // A question a key raised takes what was typed ahead, as ever.
+        ctx.question_up = self.question_up();
+    }
+
+    /// Say in the prompt row that a folder is still opening, once, when it has
+    /// taken [`NOTICE_AFTER`]. One wake, and none after it. Whether the frame
+    /// changed.
+    pub(in crate::app) fn settle_folder_notice(&mut self, now: Instant, ctx: &mut RunCtx) -> bool {
+        let opening = self.state.cur_mut().opening.as_mut();
+        let Some(opening) = opening.filter(|opening| !opening.shown) else {
+            ctx.scheduler.disarm(Deadline::FolderNotice);
+            return false;
+        };
+        let due = opening.asked + NOTICE_AFTER;
+        if now < due {
+            ctx.scheduler.arm(Deadline::FolderNotice, due);
+            return false;
+        }
+        opening.shown = true;
+        ctx.scheduler.disarm(Deadline::FolderNotice);
+        ctx.draw.mark(3);
+        true
+    }
+
+    /// The prompt row's line for a folder slow to open. How to leave comes
+    /// first, where a long path can't push it off.
+    pub(in crate::app) fn folder_notice(&self) -> Option<String> {
+        let opening = self.state.cur().opening.as_ref()?;
+        opening.shown.then(|| {
+            let folder = crate::paths::display_tilde(&opening.want.path);
+            format!("opening (Esc gives up): {folder}")
+        })
     }
 }

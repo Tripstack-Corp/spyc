@@ -35,7 +35,8 @@ impl App {
             "ForegroundExec must be the sole or last effect emitted in a tick"
         );
 
-        for effect in effects {
+        let mut effects = effects.into_iter();
+        while let Some(effect) = effects.next() {
             // Screen for archive members before executing: an op naming one is
             // held back until its bytes exist, and one that would write into a
             // container is refused. `run_effects` is the only route to the OS, so
@@ -116,26 +117,13 @@ impl App {
                 Effect::SetMouseMode { capture } => self.set_mouse_mode(terminal, capture),
                 Effect::SetKeyEventTypes { on } => self.set_key_event_types(terminal, on),
                 Effect::Notify { system, osc9, bell } => notify(system, osc9, bell),
-                // C-class: the chdir. The blocking listing read runs here in
-                // the executor — never in the pure `apply()` transition that
-                // emitted us — then focus + flash via the shared `change_dir`.
-                // Synchronous: it completes before the next render, so the
-                // first post-action frame shows the new dir (mark-jump / `..` /
-                // `gs` / `gp` / `gh` / prev-dir).
-                Effect::ChangeDir {
-                    path,
-                    focus,
-                    on_ok,
-                    err_prefix,
-                } => {
-                    self.state
-                        .change_dir(&path, focus.as_deref(), on_ok.as_deref(), err_prefix);
-                    // The chdir may have moved the focused column into a
-                    // different worktree → re-key its harpoon. This effect runs
-                    // in the executor AFTER `apply`'s reconcile, so without this
-                    // the swap would lag a frame (synchronous chdirs inside
-                    // `apply_inner` are already covered by that reconcile).
-                    self.reconcile_harpoon();
+                // The read runs on a worker (`navigate/opening.rs`). What follows
+                // in this list was asked for as if the folder were open, so it
+                // waits for that.
+                effect @ Effect::ChangeDir { .. } => {
+                    if self.change_folder(effect) {
+                        return self.after_folder(effects);
+                    }
                 }
                 // A-class: signal the group, then (on success) toggle the
                 // task's paused flag — re-found by id, same tick — and

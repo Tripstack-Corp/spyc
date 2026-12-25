@@ -275,7 +275,6 @@ impl App {
         let here = origin == self.state.active;
         let held = self.runtime.handover_state.held();
         let mut effects = Vec::new();
-        let mut applied_a_request = false;
         let mut dropped = false;
         let mut fire_startup = false;
         for outcome in outcomes {
@@ -300,10 +299,7 @@ impl App {
                 dropped |= !outcome.requests.is_empty();
                 continue;
             }
-            for req in outcome.requests {
-                applied_a_request = true;
-                effects.extend(self.apply_lua_request(req));
-            }
+            effects.extend(self.apply_lua_requests(outcome.requests));
         }
         if dropped && held {
             self.state.flash_info(format!(
@@ -315,19 +311,6 @@ impl App {
                 origin,
                 "lua: what the script asked for was dropped; run it again there",
             );
-        }
-        // Re-entrancy guard: a request applied this iteration may have changed
-        // the focused cwd / PROJECT_HOME (a handler that navigated). Mark it so
-        // `settle_lua_events` (loop-bottom, same iteration) re-baselines that
-        // change instead of firing `dir_changed`/`project_changed` — otherwise
-        // an `on("dir_changed")` handler that navigates would loop. The flag
-        // spans the deferred `run_effects(lua_fx)` in `run()` too (a `ChangeDir`
-        // effect applies there, after this returns) since `settle_lua_events`
-        // runs after that. Only set when a request actually ran — a
-        // registration-only `Load` drain changes no state, so it must not
-        // suppress a real user cwd change that lands the same iteration.
-        if applied_a_request {
-            self.runtime.lua_events.applying_requests = true;
         }
         // Fire `startup` once, AFTER the last load's `on` handlers are installed. Not
         // suppressed by the re-entrancy guard — it's the intended first fire,
@@ -379,6 +362,33 @@ impl App {
                     .push(fn_id);
             }
         }
+    }
+
+    /// Apply a script's requests in order. Those after one that opens a folder
+    /// wait until it is open ([`Self::land_folder`]). `:cd` and the like open theirs
+    /// in the effects returned, after every request has run.
+    ///
+    /// One may change the focused cwd or PROJECT_HOME, now or in the effects
+    /// returned, so `applying_requests` is set: `settle_lua_events`, later in
+    /// this pass of the loop, then re-baselines the change instead of firing
+    /// `dir_changed` or `project_changed`, or an `on("dir_changed")` handler
+    /// that navigates would loop. With no request nothing changed, and a move
+    /// the user makes in the same pass still fires.
+    pub(super) fn apply_lua_requests(&mut self, requests: Vec<LuaRequest>) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        self.runtime.lua_events.applying_requests |= !requests.is_empty();
+        let mut requests = requests.into_iter();
+        while let Some(request) = requests.next() {
+            let asked = self.state.folders.asked;
+            effects.extend(self.apply_lua_request(request));
+            if self.state.folders.asked != asked
+                && let Some(opening) = self.state.cur_mut().opening.as_mut()
+            {
+                opening.requests.extend(requests);
+                break;
+            }
+        }
+        effects
     }
 
     /// Translate one finished-script request into spyc's existing vocabulary,
@@ -455,7 +465,8 @@ impl App {
         };
         let repeats = count.unwrap_or(1).clamp(1, MAX_ACTION_REPEAT);
         let mut fx = Vec::new();
-        for _ in 0..repeats {
+        for done in 1..=repeats {
+            let asked = self.state.folders.asked;
             match self.apply(&action) {
                 Ok(e) => fx.extend(e),
                 Err(e) => {
@@ -463,6 +474,18 @@ impl App {
                         .flash_error(format!("lua: action '{name}': {e:#}"));
                     break;
                 }
+            }
+            // The next time is in the folder this one opens.
+            if self.state.folders.asked != asked
+                && let Some(opening) = self.state.cur_mut().opening.as_mut()
+            {
+                if done < repeats {
+                    opening.requests.push(LuaRequest::Action {
+                        name: name.to_string(),
+                        count: Some(repeats - done),
+                    });
+                }
+                break;
             }
         }
         fx

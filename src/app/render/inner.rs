@@ -17,11 +17,11 @@ use crate::app::{
 };
 
 /// What the prompt row shows: the open prompt, else a flash, else the
-/// chord-arming hint.
+/// chord-arming hint or a folder slow to open.
 enum PromptRow<'a> {
     Prompt(&'a crate::app::Prompt),
     Flash(&'a FlashMessage),
-    Arming(String),
+    Waiting(String),
 }
 
 impl App {
@@ -267,7 +267,10 @@ impl App {
         if let Some(flash) = &self.state.flash {
             return Some(PromptRow::Flash(flash));
         }
-        self.state.resolver.pending_display().map(PromptRow::Arming)
+        let arming = self.state.resolver.pending_display();
+        arming
+            .or_else(|| self.folder_notice())
+            .map(PromptRow::Waiting)
     }
 
     /// Where the prompt row goes while a full-screen `V` editor or `D` pager
@@ -326,7 +329,7 @@ impl App {
                 // exactly what someone pastes into a bug report.
                 self.draw_chrome_line(frame, rect, line);
             }
-            Some(PromptRow::Arming(pending)) => {
+            Some(PromptRow::Waiting(pending)) => {
                 let line = Line::from(Span::styled(
                     pending,
                     Style::default()
@@ -405,7 +408,8 @@ impl App {
     fn render_status_bar(&self, frame: &mut Frame, rect: ratatui::layout::Rect) {
         let prompt_row_occupied = matches!(self.state.mode, Mode::Prompting(_))
             || self.state.flash.is_some()
-            || self.state.resolver.pending_display().is_some();
+            || self.state.resolver.pending_display().is_some()
+            || self.folder_notice().is_some();
         if self.state.active_project().pane.zoom == state::ZoomTarget::BottomPane
             && prompt_row_occupied
         {

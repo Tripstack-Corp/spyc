@@ -6,6 +6,7 @@
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
+use super::state::folder::{FolderOpen, FolderRead};
 use super::state::{PagerRequest, ProjectId, Side};
 use super::{App, Effect, PaneInput, PaneTarget, Wake, pager_handler};
 use crate::fs::listing::Listing;
@@ -105,6 +106,8 @@ pub enum FileOp {
     RelistColumns {
         reads: Vec<(Side, PathBuf)>,
     },
+    /// Read the folder a column is opening ([`super::state::folder`]).
+    OpenFolder(Box<FolderOpen>),
 }
 
 // No `derive(Debug)`: `SpecialFileOpened` carries a `PagerView`, which isn't
@@ -168,25 +171,36 @@ pub enum FileOutcome {
     ColumnsRelisted {
         reads: Vec<(Side, PathBuf, Result<Listing, String>)>,
     },
+    /// The read of the opening `number`, landed by `App::land_folder`.
+    FolderOpened {
+        number: u64,
+        read: Result<FolderRead, String>,
+    },
     /// The operation's worker stopped before it finished (it panicked), with
     /// the panic's message: what it had done is on disk, the rest isn't.
     Stopped(String),
 }
 
-/// What a file operation whose worker stopped lands as: a listing read as a
-/// failed read, so the refresh in flight ends, and anything else as stopped.
+/// What a file operation whose worker stopped lands as: a listing or folder
+/// read as a failed read, so what waits for it ends, and anything else as
+/// stopped.
 fn stopped_outcome(op: &FileOp) -> impl FnOnce(String) -> FileOutcome + Send + 'static {
-    let listing = match op {
+    let read = match op {
         FileOp::RefreshListing {
             side, generation, ..
-        } => Some((*side, *generation)),
+        } => Some(Err((*side, *generation))),
+        FileOp::OpenFolder(open) => Some(Ok(open.number)),
         _ => None,
     };
-    move |message| match listing {
-        Some((side, generation)) => FileOutcome::ListingRefreshed {
+    move |message| match read {
+        Some(Err((side, generation))) => FileOutcome::ListingRefreshed {
             side,
             generation,
             result: Err(message),
+        },
+        Some(Ok(number)) => FileOutcome::FolderOpened {
+            number,
+            read: Err(message),
         },
         None => FileOutcome::Stopped(message),
     }
@@ -195,6 +209,15 @@ fn stopped_outcome(op: &FileOp) -> impl FnOnce(String) -> FileOutcome + Send + '
 /// Read `dir`'s listing: the heavy 50k-entry walk + sort, off the input thread.
 fn read_listing(dir: &Path) -> Result<Listing, String> {
     Listing::read(dir).map_err(|e| e.to_string())
+}
+
+/// Read a listing for a [`FileOp::RefreshListing`].
+fn refreshed(side: Side, dir: &Path, generation: u64) -> FileOutcome {
+    FileOutcome::ListingRefreshed {
+        side,
+        generation,
+        result: read_listing(dir),
+    }
 }
 
 /// Read each column's directory for a [`FileOp::RelistColumns`].
@@ -316,12 +339,12 @@ pub fn run_file_op(op: FileOp) -> FileOutcome {
             side,
             dir,
             generation,
-        } => FileOutcome::ListingRefreshed {
-            side,
-            generation,
-            result: read_listing(&dir),
-        },
+        } => refreshed(side, &dir, generation),
         FileOp::RelistColumns { reads } => relist(reads),
+        FileOp::OpenFolder(open) => FileOutcome::FolderOpened {
+            number: open.number,
+            read: open.read(),
+        },
         FileOp::PipeContent {
             use_inventory,
             inventory_ids,
@@ -432,7 +455,8 @@ impl App {
                 self.land_in(origin, |app| {
                     let mut effects = Vec::new();
                     app.apply_one_file_outcome(other, &mut effects);
-                    debug_assert!(effects.is_empty(), "only a pipe's outcome returns effects");
+                    // A folder's next steps are the user's, in the project in view.
+                    debug_assert!(effects.is_empty(), "an outcome's effects out of view");
                 });
             }
         }
@@ -534,10 +558,11 @@ impl App {
                 generation,
                 result,
             } => self.apply_listing_refreshed(side, generation, result),
+            FileOutcome::FolderOpened { number, read } => {
+                effects.extend(self.land_folder(number, read));
+            }
             FileOutcome::ColumnsRelisted { reads } => {
-                if self.state.apply_relisted_columns(reads) {
-                    self.view.project_mut().context_dirty = true;
-                }
+                self.view.project_mut().context_dirty |= self.state.apply_relisted_columns(reads);
             }
             FileOutcome::Stopped(message) => self
                 .state
@@ -670,7 +695,9 @@ impl App {
             .file_results
             .sender(self.runtime.pane_wake_tx.clone(), Wake::FileOp);
         let stopped = stopped_outcome(&op);
-        let cooking = self.start_cooking();
+        // The user may have given a folder up, and its read may never end.
+        let cooks = !matches!(op, FileOp::OpenFolder(_));
+        let cooking = cooks.then(|| self.start_cooking());
         super::landing::spawn_worker(
             results,
             move || {

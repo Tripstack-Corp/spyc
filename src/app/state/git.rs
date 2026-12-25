@@ -22,7 +22,7 @@ pub(super) type HeadBranch = (PathBuf, SystemTime, String);
 
 /// Where a repository's gitdir and shared config are, and whether its worktree
 /// is locked. Resolving it opens the repository.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(super) struct RepoPlace {
     pub gitdir: Option<PathBuf>,
     pub config_path: Option<PathBuf>,

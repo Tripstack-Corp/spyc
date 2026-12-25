@@ -400,9 +400,7 @@ impl App {
         // The keys typed for a folder that has opened, after the `spyc -c`
         // commands, which came first.
         self.settle_typed_ahead(ctx, terminal, foreground_exec);
-        if self.settle_folder_notice(now_pre, ctx) {
-            ctx.draw.mark(3);
-        }
+        self.settle_folder_notice(now_pre, ctx);
 
         // A project re-homed (`Space P`, `:project`, `gS`, a `spyc -c` one
         // just above, `-r`) reads the files that name its new place, before

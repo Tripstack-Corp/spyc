@@ -174,6 +174,7 @@ impl App {
             session_pick: None,
             taking_over: None,
             startup_commands: Vec::new(),
+            folders: state::folder::Folders::default(),
             last_search: None,
             quit_pending: None,
             history: History::load(),

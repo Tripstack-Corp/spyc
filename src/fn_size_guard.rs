@@ -32,7 +32,7 @@ const FUNCTION: Rule = Rule {
     pins: &[
         ("src/app/actions.rs::App::apply_inner", 260),
         ("src/app/archive_route.rs::classify", 102),
-        ("src/app/bootstrap.rs::App::new", 191),
+        ("src/app/bootstrap.rs::App::new", 163),
         ("src/app/effect/executor.rs::App::run_effects", 145),
         ("src/app/file_ops.rs::run_file_op", 162),
         ("src/app/key_dispatch/mod.rs::App::handle_key", 123),

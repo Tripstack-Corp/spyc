@@ -43,6 +43,7 @@ impl AppState {
                 },
             },
             walk: !self.git_worker_available,
+            may_be_a_file: false,
         }
     }
 
@@ -61,6 +62,7 @@ impl AppState {
                 Ok(None)
             }
             FolderRead::OnDisk(folder) => Ok(Some(self.install_on_disk(side, *folder))),
+            FolderRead::NotAFolder => bail!("not a folder"),
         }
     }
 
@@ -85,6 +87,7 @@ impl AppState {
             ));
         }
         self.install_listing(side, listing);
+        self.drop_opening(side);
         self.install_repo(side, &dir, repo, missed);
         self.col_mut(side).picks.clear();
         self.col_mut(side).temp_filter = None;

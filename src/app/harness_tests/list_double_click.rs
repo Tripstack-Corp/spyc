@@ -2,7 +2,7 @@
 //! gone into and a file opens in the pager. Each case draws the listing and
 //! presses where a row is drawn, through `handle_mouse`, as the user would.
 
-use super::clicks::{click_at, double_click, drawn_at, listing, paged};
+use super::clicks::{change_dirs, click_at, double_click, drawn_at, listing, paged};
 use super::*;
 
 /// A double-click on a directory goes into it, as `Enter` does.
@@ -11,7 +11,8 @@ fn double_clicking_a_directory_goes_into_it() {
     listing(|app, work| {
         let docs = drawn_at(app, "docs");
 
-        double_click(app, docs);
+        let effects = double_click(app, docs);
+        change_dirs(app, effects);
 
         assert_eq!(app.state.cur().listing.dir, work.join("docs"));
     });
@@ -46,7 +47,8 @@ fn double_clicking_a_directory_in_the_other_column_goes_into_it_there() {
             .focus = state::Side::Left;
         let inner = drawn_at(app, "inner");
 
-        double_click(app, inner);
+        let effects = double_click(app, inner);
+        change_dirs(app, effects);
 
         assert_eq!(app.state.cur().listing.dir, other.join("inner"));
         assert_eq!(
@@ -86,7 +88,8 @@ fn a_third_quick_click_after_going_into_a_directory_does_not_open_the_new_row() 
 
         let now = std::time::Instant::now();
         click_at(app, docs, now);
-        click_at(app, docs, now);
+        let effects = click_at(app, docs, now);
+        change_dirs(app, effects);
         let inner = drawn_at(app, "inner");
         click_at(app, inner, now);
 

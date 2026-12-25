@@ -15,6 +15,7 @@ use crate::shell;
 use crate::spyc_debug;
 
 use super::file_ops::PagerDest;
+use super::state::folder::{After, Want};
 use super::{ActivateIntent, App, Effect, EntryKind, View, state};
 
 mod opening;
@@ -57,6 +58,17 @@ pub(super) fn find_path_ref(
     bases: &[PathBuf],
 ) -> Option<crate::pane::pathref::PathRef> {
     crate::pane::pathref::extract_path_ref_under(lines, bases)
+}
+
+/// `Enter`'s request for a folder.
+const fn folder_to_open(path: PathBuf, focus: Option<PathBuf>, after: After) -> Want {
+    Want {
+        path,
+        focus,
+        on_ok: None,
+        err_prefix: "chdir",
+        after,
+    }
 }
 
 impl App {
@@ -245,45 +257,49 @@ impl App {
         // Inventory view: enter drills down to the containing directory and
         // focuses on the item, then continues with the intent on that item.
         if self.state.cur().view == View::Inventory {
-            let target_dir = if kind == EntryKind::Dir {
-                path.clone()
-            } else {
-                path.parent()
-                    .map_or_else(|| path.clone(), Path::to_path_buf)
+            let is_dir = kind == EntryKind::Dir;
+            let folder = match path.parent() {
+                Some(parent) if !is_dir => parent.to_path_buf(),
+                _ => path.clone(),
             };
-            if let Err(e) = self.state.chdir(&target_dir) {
-                self.state.flash_error(format!("chdir: {e:#}"));
-                return Vec::new();
-            }
-            self.state.cur_mut().view = View::Dir;
-            self.state.focus_on_path(&path);
-            self.state.rebuild_rows();
-            if kind == EntryKind::Dir {
-                return Vec::new();
-            }
+            let after = if is_dir {
+                After::Stay
+            } else {
+                After::OpenEntry(path.clone(), intent)
+            };
+            let want = folder_to_open(folder, Some(path.clone()), after);
+            return match self.ask_for_folder(want) {
+                Some(op) => vec![Effect::FileOp(op)],
+                None if is_dir => Vec::new(),
+                None => self.activate_file(&path, intent),
+            };
         }
 
         // Symlinks are classified by lstat (`DirEntry::metadata`),
-        // so a symlink-to-dir comes through as `Symlink`, not `Dir`.
-        // Resolve through to the target for navigation so Enter does
-        // the obvious thing on `node_modules/foo -> .pnpm/...`. We
-        // *don't* generalize this to every op — `R`, picks, etc.
-        // intentionally operate on the link itself.
-        let descend = kind == EntryKind::Dir
-            || (kind == EntryKind::Symlink && crate::fs::target_is_dir(&path));
+        // so a symlink-to-dir comes through as `Symlink`, not `Dir`. The
+        // worker follows it, so Enter does the obvious thing on
+        // `node_modules/foo -> .pnpm/...`. We *don't* generalize this to
+        // every op — `R`, picks, etc. intentionally operate on the link
+        // itself. One in a mounted archive is a member like any other.
+        let after = match kind {
+            EntryKind::Dir => After::Stay,
+            EntryKind::Symlink if !self.state.mounts.holds_member(&path) => After::IfAFile(intent),
+            _ => return self.activate_file(&path, intent),
+        };
+        self.ask_for_folder(folder_to_open(path, None, after))
+            .map(Effect::FileOp)
+            .into_iter()
+            .collect()
+    }
 
-        if descend {
-            if let Err(e) = self.state.chdir(&path) {
-                self.state.flash_error(format!("chdir: {e:#}"));
-            }
-            return Vec::new();
-        }
-
+    /// Open the file `path`: page it or edit it, as `intent` says, or walk into
+    /// it when it is an archive.
+    fn activate_file(&mut self, path: &Path, intent: ActivateIntent) -> Vec<Effect> {
         // A member of a mounted archive: its bytes aren't on disk yet, so read
         // it through the mount rather than opening a path that doesn't exist.
         // A *mounted archive* is not a member of itself — it falls through to the
         // container branch below, so leaving one and coming back re-enters it.
-        if self.state.mounts.holds_member(&path) {
+        if self.state.mounts.holds_member(path) {
             // A member that is itself a container: walk into it, the same as
             // `Enter` on an archive out on disk. Its bytes have to become a real
             // file first, so the mount rides the extraction.
@@ -294,16 +310,16 @@ impl App {
                     .is_some_and(|n| crate::archive::looks_mountable(&n.to_string_lossy()))
             {
                 return self.open_member(
-                    &path,
+                    path,
                     crate::app::archive_ops::MaterializeThen::Mount {
-                        at: path.clone(),
+                        at: path.to_path_buf(),
                         then: None,
                     },
                 );
             }
             return match intent {
                 ActivateIntent::Display => self.open_member(
-                    &path,
+                    path,
                     crate::app::archive_ops::MaterializeThen::OpenPager(PagerDest::Overlay {
                         scroll: None,
                     }),
@@ -311,7 +327,7 @@ impl App {
                 // Edit the extracted copy; the next write-back notices the
                 // change and puts it back.
                 ActivateIntent::Edit => self.open_member(
-                    &path,
+                    path,
                     crate::app::archive_ops::MaterializeThen::Edit { in_pane: false },
                 ),
             };
@@ -326,7 +342,7 @@ impl App {
                 .file_name()
                 .is_some_and(|n| crate::archive::looks_mountable(&n.to_string_lossy()))
         {
-            return self.request_mount(&path, false);
+            return self.request_mount(path, false);
         }
 
         // File: dispatch based on intent.
@@ -334,14 +350,14 @@ impl App {
             ActivateIntent::Display => {
                 // An image goes to the full-screen overlay instead of the pager
                 // — a hex dump of a PNG answers nothing the picture doesn't.
-                if let Some(effect) = self.plan_image_open(&path) {
+                if let Some(effect) = self.plan_image_open(path) {
                     return vec![effect];
                 }
                 // Regular file → built + installed inline; a special file (a
                 // device under the cursor in `/dev`) → read off-thread via the
                 // returned `OpenSpecialFile` effect, so a blocking read can't
                 // freeze the input thread.
-                self.plan_pager_open(&path, None, PagerDest::Overlay { scroll: None })
+                self.plan_pager_open(path, None, PagerDest::Overlay { scroll: None })
                     .map(Effect::FileOp)
                     .into_iter()
                     .collect()

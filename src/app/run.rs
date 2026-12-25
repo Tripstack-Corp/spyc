@@ -22,7 +22,7 @@ use super::{
 ///
 /// `reason` codes: 0 = none, 1 = pane output, 2 = input/git, 3 = other
 /// (refresh / config / repaint / activity).
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct Draw {
     dirty: bool,
     reason: u8,
@@ -36,7 +36,7 @@ impl Draw {
     }
 
     #[cfg(test)]
-    pub(super) const fn is_dirty(&self) -> bool {
+    pub(super) const fn is_dirty(self) -> bool {
         self.dirty
     }
 
@@ -322,6 +322,7 @@ impl App {
                 self.run_effects(effects, terminal, foreground_exec);
             }
             Ok(Message::Input(ev)) => {
+                let (draw, asked) = (ctx.draw, self.state.folders.asked);
                 ctx.draw.mark(2);
                 match ev {
                     Event::Key(key)
@@ -368,6 +369,11 @@ impl App {
                         self.run_effects(effects, terminal, foreground_exec);
                     }
                     _ => {}
+                }
+                // The frame waits for the folder this asked for, which most often
+                // lands at once. A slow one is drawn by `settle_folder_notice`.
+                if self.state.folders.asked != asked && self.folder_may_be_quick() {
+                    ctx.draw = draw;
                 }
             }
             // No input this tick: re-poll the still-polled sources; no redraw

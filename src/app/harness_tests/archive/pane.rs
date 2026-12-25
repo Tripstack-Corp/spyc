@@ -122,7 +122,8 @@ fn beside_a_mount(test: impl FnOnce(&Path, &mut App)) {
     inside_a_mount(|root, app| {
         climb_out_of_the_archive(app, root);
         app.state.focus_on_path(&root.join("work"));
-        app.apply(&Action::EnterOrDisplay).unwrap();
+        let fx = app.apply(&Action::EnterOrDisplay).unwrap();
+        app.open_folders(fx);
         assert_eq!(app.state.cur().listing.dir, root.join("work"));
         assert!(
             app.state.mounts.contains(&root.join("pkg.zip")),

@@ -7,7 +7,7 @@
 //! beside this one.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crossterm::event::Event;
 use ratatui::{Terminal, TerminalOptions, Viewport, backend::CrosstermBackend, layout::Rect};
@@ -102,6 +102,10 @@ impl Loop {
         self.app.state.focus_on_path(path);
         let col = self.app.state.cur();
         assert_eq!(col.rows[col.cursor.index].path, path, "premise: a row");
+    }
+
+    fn said(&self) -> &str {
+        self.app.flash_text().unwrap_or_default()
     }
 
     /// The files a `[y/N]` delete asks about.
@@ -275,6 +279,7 @@ fn a_newer_open_drops_the_older() {
         on.run(open(&on.sub.clone()));
         on.keys("dd");
         on.run(open(&other));
+        assert!(on.said().contains("dropped"), "{:?}", on.said());
 
         last.let_go();
         on.land();
@@ -295,6 +300,7 @@ fn a_move_made_meanwhile_drops_the_open_and_its_keys() {
         let other = on.here.parent().unwrap().join("other");
         on.keys("\ndd");
         on.app.state.chdir(&other).unwrap();
+        assert!(on.said().contains("dropped"), "{:?}", on.said());
         slow.let_go();
         on.land();
         assert_eq!(on.dir(), other);
@@ -462,7 +468,7 @@ fn a_startup_command_waits_for_the_cd_before_it() {
             };
             assert_eq!(on.dir(), dir);
             assert_eq!(on.app.state.cur().sort_order, sort);
-            assert!(on.app.state.startup_commands.is_empty());
+            assert_eq!(on.app.state.startup_commands, [""; 0]);
         });
     }
 }
@@ -508,7 +514,7 @@ fn a_fast_folder_is_drawn_once() {
 #[test]
 fn the_indicator_shows_once_for_a_slow_folder_only() {
     with_loop(|on| {
-        let now = Instant::now();
+        let now = on.ctx.last_refresh;
         assert!(!on.app.settle_folder_notice(now, &mut on.ctx));
         assert_eq!(on.ctx.scheduler.next(), None);
 
@@ -533,7 +539,11 @@ fn drawn(app: &mut App) -> String {
     let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 32)).unwrap();
     terminal.draw(|frame| app.render(frame)).unwrap();
     let buffer = terminal.backend().buffer();
-    buffer.content().iter().map(|cell| cell.symbol()).collect()
+    buffer
+        .content()
+        .iter()
+        .map(ratatui::buffer::Cell::symbol)
+        .collect()
 }
 
 /// `Enter` on a link asks the worker what it points at: a folder opens, and a
@@ -619,5 +629,160 @@ fn a_click_on_a_row_does_nothing_while_a_folder_opens() {
         slow.let_go();
         on.land();
         assert_eq!(on.dir(), on.sub);
+    });
+}
+
+/// `root/here/1file`, a link to a file, with the cursor on it.
+#[cfg(unix)]
+fn on_a_link_to_a_file(on: &mut Loop) {
+    let link = on.here.join("1file");
+    std::os::unix::fs::symlink(on.sub.join("inner.txt"), &link).unwrap();
+    on.app.state.refresh_listing();
+    on.on(&link);
+}
+
+/// Keys typed after `Enter` on a link are for what it opens: here `q` for the
+/// pager, not for the list under it.
+#[cfg(unix)]
+#[test]
+fn keys_typed_as_a_link_opens_a_file_are_for_its_pager() {
+    with_loop(|on| {
+        on_a_link_to_a_file(on);
+        on.keys("\nqG");
+        on.land();
+        assert!(on.app.view.project().pager.is_none(), "`q` closed it");
+        let col = on.app.state.cur();
+        assert_eq!(col.cursor.index, col.rows.len() - 1, "then `G`");
+    });
+}
+
+/// An editor takes the terminal, and what was typed before it did is dropped
+/// rather than run at the list once it ends.
+#[cfg(unix)]
+#[test]
+fn keys_typed_as_a_link_opens_in_an_editor_are_dropped() {
+    with_loop(|on| {
+        on_a_link_to_a_file(on);
+        on.keys("edd");
+        let results = &mut on.app.runtime.file_results;
+        crate::patience::until("the link's read", Duration::from_millis(1), || {
+            !results.is_empty()
+        });
+        // Not run: it would start the editor.
+        let (_, effects) = on.app.apply_file_outcomes();
+        assert!(
+            effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::ForegroundExec { .. })),
+            "premise: an editor"
+        );
+        on.settle();
+        assert_eq!(on.asked_to_delete(), None);
+    });
+}
+
+/// A script's requests after one that opens a folder see that folder, and a
+/// repeated one goes on from it. The move is the script's, not the user's.
+#[test]
+fn a_scripts_requests_wait_for_the_folder_it_opens() {
+    use crate::lua::LuaRequest;
+    with_loop(|on| {
+        std::fs::create_dir(on.sub.join("0deep")).unwrap();
+        std::fs::write(on.sub.join("0deep/a.txt"), "").unwrap();
+        let slow = ReadWatch::holding(&on.sub);
+        let requests = vec![
+            LuaRequest::Action {
+                name: "enter_or_display".into(),
+                count: Some(2),
+            },
+            LuaRequest::Pick(vec!["*".into()]),
+        ];
+        let effects = on.app.apply_lua_requests(requests);
+        on.run(effects);
+        on.app.runtime.lua_events.applying_requests = false;
+        assert_eq!(on.app.state.cur().picks.iter().count(), 0, "too soon");
+
+        slow.let_go();
+        on.land();
+        assert!(on.app.runtime.lua_events.applying_requests);
+        on.land();
+        let deep = on.sub.join("0deep");
+        assert_eq!(on.dir(), deep, "twice in");
+        let picks: Vec<_> = on.app.state.cur().picks.iter().collect();
+        assert_eq!(picks, [&deep.join("a.txt")]);
+    });
+}
+
+/// `^a s` sends the selection to the pane. While a folder opens there is none
+/// yet: the rows are the old folder's.
+#[test]
+fn the_old_folders_selection_is_not_sent_to_the_pane() {
+    with_loop(|on| {
+        let here = on.here.clone();
+        assert!(on.app.open_pane_tab_in("cat", &here), "premise: a tab");
+        on.app.set_pane_focus(false);
+        on.app.snapshot_pane_routing();
+        assert!(!on.app.send_selection_to_pane().is_empty(), "premise");
+        let slow = ReadWatch::holding(&on.sub);
+        on.keys("\n");
+        assert!(on.app.send_selection_to_pane().is_empty());
+        assert!(on.app.pipe_content_to_pane(false).is_empty());
+        assert!(on.said().contains("opening"), "{:?}", on.said());
+        slow.let_go();
+        on.land();
+        assert!(!on.app.send_selection_to_pane().is_empty());
+    });
+}
+
+/// The user moves to another project while `spyc -c 'cd sub'` opens: what
+/// follows it isn't run there instead.
+#[test]
+fn a_startup_command_waits_wherever_the_user_goes() {
+    use crate::fs::listing::SortMode;
+    with_loop(|on| {
+        let other = on.here.parent().unwrap().join("other");
+        let y = on.app.add_test_project(&other);
+        let slow = ReadWatch::holding(&on.sub);
+        let commands = ["cd sub", "sort mtime"].map(ToString::to_string);
+        on.app.queue_startup_commands(commands.to_vec());
+        on.pass();
+        on.app.make_active(y);
+        on.pass();
+        assert_eq!(on.app.state.cur().sort_order, SortMode::Name, "too soon");
+        slow.let_go();
+    });
+}
+
+/// A `dd` half typed as a script opens a folder doesn't end on the rows being
+/// left.
+#[test]
+fn a_chord_half_typed_at_the_list_ends_as_a_folder_opens() {
+    with_loop(|on| {
+        let slow = ReadWatch::holding(&on.sub);
+        on.keys("d");
+        on.run(vec![Effect::ChangeDir {
+            path: "sub".into(),
+            focus: None,
+            on_ok: None,
+            err_prefix: "chdir",
+        }]);
+        on.keys("d");
+        assert_eq!(on.asked_to_delete(), None);
+        slow.let_go();
+        on.land();
+        assert_eq!(on.asked_to_delete(), None);
+    });
+}
+
+/// Keys typed after a quit are dropped, as they are when no folder held them.
+#[test]
+fn keys_typed_after_a_quit_are_dropped() {
+    with_loop(|on| {
+        let slow = ReadWatch::holding(&on.sub);
+        on.keys("\n:q\ndd");
+        slow.let_go();
+        on.land();
+        assert!(on.app.state.should_quit, "premise: `:q` quits");
+        assert_eq!(on.asked_to_delete(), None);
     });
 }

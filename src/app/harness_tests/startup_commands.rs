@@ -27,7 +27,7 @@ fn app_with(dir: &Path, commands: &[&str]) -> App {
     app
 }
 
-/// Run `effects` through the loop's executor.
+/// Run `effects` through the loop's executor, and land the folder one opens.
 fn run(app: &mut App, effects: Vec<Effect>) {
     use ratatui::{Terminal, TerminalOptions, Viewport, backend::CrosstermBackend, layout::Rect};
     let mut terminal = Terminal::with_options(
@@ -44,6 +44,8 @@ fn run(app: &mut App, effects: Vec<Effect>) {
         reader: std::thread::current(),
     };
     app.run_effects(effects, &mut terminal, &fg);
+    let follows = app.land_open_folders();
+    assert!(follows.is_empty(), "{follows:?}");
 }
 
 /// The loop's `spyc -c` step, as `settle_before_recv` drives it.

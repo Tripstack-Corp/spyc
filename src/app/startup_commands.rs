@@ -5,9 +5,9 @@
 //! meant for it.
 //!
 //! They run in order, as if typed one after another. The loop runs each one's
-//! effects before it dispatches the next, so a `cd` has landed before the `!`
-//! after it starts, and the same wait holds before each: a prompt or a Lua run
-//! one of them starts holds the rest until it's done.
+//! effects before it dispatches the next, and waits for a folder one of them is
+//! opening, so a `cd` has landed before the `!` after it starts. A prompt or a
+//! Lua run one of them starts holds the rest until it's done too.
 
 use crate::app::{App, Effect, Mode};
 use crate::lua::LuaWorker;
@@ -33,7 +33,7 @@ impl App {
     /// effects before the next call; `Some` with its effects when one ran,
     /// since one can change the frame without returning any.
     pub(super) fn settle_startup_commands(&mut self) -> Option<Vec<Effect>> {
-        if self.state.startup_commands.is_empty() {
+        if self.state.startup_commands.is_empty() || self.state.a_folder_is_opening() {
             return None;
         }
         // The load and the `startup` handlers it fires as it lands, or a Lua

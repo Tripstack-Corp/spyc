@@ -420,6 +420,8 @@ pub struct AppState {
     /// `spyc -c` commands not yet run: they wait for startup to settle
     /// (`App::settle_startup_commands`).
     pub startup_commands: Vec<String>,
+    /// What the openings of folders keep between them (#60).
+    pub(in crate::app) folders: folder::Folders,
     pub frecency: Frecency,
     /// How much of the keymap the user has learned, global like `frecency`: what
     /// fades a menu's hint and retires the status bar's `. menu`. Written by
@@ -597,6 +599,14 @@ impl AppState {
                     .map(move |c| (p.id, c.listing.dir.clone()))
             })
             .collect()
+    }
+
+    /// Whether a column of any project is opening a folder.
+    pub(in crate::app) fn a_folder_is_opening(&self) -> bool {
+        self.projects.iter().any(|p| {
+            let mut columns = std::iter::once(&p.left).chain(p.right.as_ref());
+            columns.any(|column| column.opening.is_some())
+        })
     }
 
     /// Every live column of every open project, mutably.
@@ -875,6 +885,7 @@ impl AppState {
             harpoon_filter_set: std::collections::HashSet::new(),
             pending_ghosts: std::collections::HashSet::new(),
             restored_cursor: None,
+            opening: None,
         };
         let pane = PaneLayout {
             pane_height_pct: 30,
@@ -934,6 +945,7 @@ impl AppState {
             session_pick: None,
             taking_over: None,
             startup_commands: Vec::new(),
+            folders: folder::Folders::default(),
             frecency: Frecency::default(),
             learned: crate::state::Learned::load(),
         }

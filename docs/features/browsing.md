@@ -96,6 +96,23 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
   the pane stops working, and when something at the top of the listing changes.
   A note says once that a listing is too large.
 
+### A folder that is slow to open
+
+A folder on a disk or network share that answers slowly, or not at all, holds
+nothing else up: the panes, `^a` keys and other projects go on. The list stays
+on the folder you are in, and after a moment the prompt line says `opening`.
+
+- **What you type at the list waits** for the folder you asked for: `Enter`
+  then `dd` asks about a file in the new folder, never in the one you are
+  leaving. If the folder can't be opened, or you have moved to the pane, the
+  other column or another project before it opens, those keys are dropped.
+- **Esc** gives up and stays where you are. It drops the keys typed since and any
+  `spyc -c` command still waiting.
+
+This covers `Enter`, `e`, `u`, `:cd` and the keys that go to a known place
+(`gh`, `gs`, `gp`, `gw`, marks). A harpoon slot, `J`, `gf` and the pickers still
+wait for the folder.
+
 ## Two columns
 
 The file area can split in two: a preview of the file under the cursor, or a
