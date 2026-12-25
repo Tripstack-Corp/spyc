@@ -394,7 +394,8 @@ impl App {
 
 impl App {
     /// The history popup `Space` or `?` opens from the prompt in view, once
-    /// `Esc` has put its line editor in Normal mode: `J`'s jump history, the
+    /// `Esc` has put its line editor in Normal mode (not after `r`, whose
+    /// character the key is): `J`'s jump history, the
     /// shell's for a `!` or `;` prompt, `:`'s for `:`, and none for any other.
     fn prompt_history_popup(&self) -> Option<HistoryPopup> {
         let Mode::Prompting(prompt) = &self.state.mode else {
@@ -403,7 +404,7 @@ impl App {
         let normal = prompt
             .editor
             .as_ref()
-            .is_some_and(|e| e.mode == crate::ui::line_edit::Mode::Normal);
+            .is_some_and(|e| e.mode == crate::ui::line_edit::Mode::Normal && !e.awaits_character());
         match prompt.kind {
             _ if !normal => None,
             PromptKind::Jump => Some(HistoryPopup::Jump),
