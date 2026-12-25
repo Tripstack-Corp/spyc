@@ -353,9 +353,9 @@ pub(super) struct Runtime {
     /// `apply_watch_notes` drains it.
     pub(super) watch_notes: Landing<super::watch::WatchNote>,
     /// Where a look at a repository's files lands when it found something new
-    /// (`app::git_look`), waking the loop with `Wake::GitLook`, and a `None`,
-    /// waking nothing, when its worker ends; `apply_git_looks` drains it.
-    pub(super) git_looks: Landing<Option<super::state::GitLook>>,
+    /// (`app::git_look`), waking the loop with `Wake::GitLook`;
+    /// `apply_git_looks` drains it.
+    pub(super) git_looks: Landing<super::state::GitLook>,
     /// Recaps of tabs seen again after finishing out of view (`Effect::AwayRecap`),
     /// woken by `Message::Wake(Wake::AwayRecap)` and drained by `apply_away_recaps`.
     pub(super) away_recaps: super::away_recap::AwayRecaps,

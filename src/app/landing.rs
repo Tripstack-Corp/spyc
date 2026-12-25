@@ -196,7 +196,9 @@ impl super::App {
 /// Run `work` on a detached thread and send what it returns, or, if it panics,
 /// what `stopped` makes of the panic's message. A flight the loop waits on then
 /// always lands, so a bug in one worker fails that one task, visibly, rather
-/// than leaving its feature busy for the rest of the session.
+/// than leaving its feature busy for the rest of the session. So does one that
+/// no thread could be had for, at the user's limit on processes: the start says
+/// so to `stopped` here, and never panics on the loop.
 #[track_caller]
 pub fn spawn_worker<T: Send + 'static>(
     sender: WakingSender<T>,
@@ -211,17 +213,45 @@ pub fn spawn_worker<T: Send + 'static>(
     let thread = std::thread::Builder::new();
     #[cfg(test)]
     let thread = tests::to_be_had(thread);
+    let mut flight = Flight {
+        sender,
+        stopped: Some(stopped),
+    };
     let started = thread.spawn(move || {
         // The step closes inside the catch, so a write it ends with no point
         // after lands as the worker's failure, as any panic of its does.
         let value = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
             let _step = in_step.then(|| crate::handover_fault::step_at(caller));
             work()
-        }))
-        .unwrap_or_else(|payload| stopped(panic_message(payload.as_ref())));
-        let _ = sender.send(value);
+        }));
+        flight.land(value.map_err(|payload| panic_message(payload.as_ref())));
     });
-    started.expect("failed to spawn thread");
+    // A start that fails drops the flight, which lands it.
+    if let Err(e) = started {
+        crate::spyc_debug!("no thread for the worker started at {caller}: {e}");
+    }
+}
+
+/// A worker's landing, which it makes once however it ends: dropped with its
+/// work never begun, it lands as stopped.
+struct Flight<T, S: FnOnce(String) -> T> {
+    sender: WakingSender<T>,
+    stopped: Option<S>,
+}
+
+impl<T, S: FnOnce(String) -> T> Flight<T, S> {
+    /// Land what the work came to: its value, or why it stopped.
+    fn land(&mut self, came_to: Result<T, String>) {
+        if let Some(stopped) = self.stopped.take() {
+            let _ = self.sender.send(came_to.unwrap_or_else(stopped));
+        }
+    }
+}
+
+impl<T, S: FnOnce(String) -> T> Drop for Flight<T, S> {
+    fn drop(&mut self) {
+        self.land(Err("no thread could be started for it".to_owned()));
+    }
 }
 
 /// A panic's message, as `panic!` was given it.

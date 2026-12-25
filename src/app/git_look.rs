@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use super::landing::spawn_worker;
 use super::{App, Wake};
+use crate::fs::WakingSender;
 
 impl App {
     /// Start a thread for each look the Model asked for. With no git worker
@@ -20,19 +21,19 @@ impl App {
                 .runtime
                 .git_looks
                 .sender_waking(self.loop_waker(Wake::GitLook));
-            // A worker lands a value as it ends too, which is no news.
-            let ended = self.runtime.git_looks.sender_waking(Arc::new(|| {}));
+            // Nothing waits for its end, which so lands nowhere and wakes nothing.
+            let ended = WakingSender::new(std::sync::mpsc::channel().0, Arc::new(|| {}));
             // Detached: a quit doesn't wait for a look the disk holds.
             spawn_worker(
                 ended,
                 move || {
                     look.make(
-                        |look| drop(found.send(Some(look))),
+                        |look| drop(found.send(look)),
                         |request| drop(walks.send(request)),
                     );
-                    None
                 },
-                |_| None,
+                // A look that couldn't be made is asked for again by the poll.
+                drop,
             );
         }
     }
@@ -40,7 +41,7 @@ impl App {
     /// Take what the looks found. Whether a column's git changed.
     pub(super) fn apply_git_looks(&mut self) -> bool {
         let mut changed = false;
-        for look in self.runtime.git_looks.drain().into_iter().flatten() {
+        for look in self.runtime.git_looks.drain() {
             changed |= self.state.apply_git_look(&look);
         }
         if changed {
@@ -164,31 +165,29 @@ mod tests {
         });
     }
 
-    /// The thread a look is made on wakes the loop for what it found, and not
-    /// as it ends.
+    /// The thread a look is made on wakes the loop for what it found, and for
+    /// nothing else.
     #[test]
     fn a_looks_thread_wakes_the_loop_only_with_news() {
         with_scratch(|tmp| {
             let root = repository(tmp, "r");
             let mut app = browsing(&root);
-            let (walks, _asked) = std::sync::mpsc::channel();
+            let (walks, asked) = std::sync::mpsc::channel();
             app.runtime.git_worker.requests = Some(walks);
             let (tx, woken) = std::sync::mpsc::channel();
             app.runtime.pane_wake_tx = Some(tx);
-            let look = |app: &mut App| {
-                app.state.poll_git_state();
-                app.start_git_looks();
-                let mut landed = Vec::new();
-                while !landed.iter().any(Option::is_none) {
-                    app.runtime.git_looks.wait_for_one();
-                    landed.extend(app.runtime.git_looks.drain());
-                }
-                (landed.len() - 1, woken.try_iter().count())
-            };
-            assert_eq!(look(&mut app), (0, 0), "nothing new");
+            app.state.poll_git_state();
+            app.start_git_looks();
+            asked.recv().expect("the exclude files are looked at last");
+            assert_eq!(woken.try_iter().count(), 0, "nothing new");
+
+            app.state.git_looks = crate::app::state::GitLooks::default();
             later();
             run_git(&root, &["checkout", "-q", "-b", "other"]);
-            assert_eq!(look(&mut app), (1, 1), "a branch");
+            app.state.poll_git_state();
+            app.start_git_looks();
+            woken.recv().expect("a branch");
+            assert_eq!(app.runtime.git_looks.drain().len(), 1);
         });
     }
 
@@ -296,6 +295,71 @@ mod tests {
         });
     }
 
+    /// Polls while a look is out ask for none after it: it would only say again
+    /// what the next poll finds.
+    #[test]
+    fn a_poll_during_a_look_asks_for_no_other_after_it() {
+        with_scratch(|tmp| {
+            let mut app = browsing(&repository(tmp, "r"));
+            app.state.poll_git_state();
+            let held = app.state.git_looks.take().remove(0);
+            app.state.poll_git_state();
+            held.make(|look| panic!("said {look:?}"), |_| {});
+        });
+    }
+
+    /// A branch the column doesn't show is told of though the key is the same,
+    /// and so is one that had to be looked up, once, for the column to remember.
+    #[test]
+    fn a_branch_not_shown_or_not_remembered_is_told_of_once() {
+        with_scratch(|tmp| {
+            let mut app = browsing(&repository(tmp, "r"));
+            type Forget = fn(&mut crate::app::state::GitCache);
+            let forgets: [Forget; 2] = [
+                |cache| cache.branch = Some("stale".to_owned()),
+                |cache| cache.head_branch_cache = None,
+            ];
+            for forget in forgets {
+                forget(&mut app.state.cur_mut().git_cache);
+                app.state.poll_git_state();
+                let looks = found(&mut app);
+                assert_eq!(looks.len(), 1);
+                app.state.apply_git_look(&looks[0]);
+                assert_eq!(app.state.cur().git_cache.branch.as_deref(), Some("main"));
+                app.state.poll_git_state();
+                assert!(found(&mut app).is_empty(), "told of once");
+            }
+        });
+    }
+
+    /// Something that lands with the key as it was, a lock here, has the
+    /// exclude files looked at then, not a poll later.
+    #[test]
+    fn a_look_lands_with_its_look_at_the_exclude_files_over() {
+        with_scratch(|tmp| {
+            let root = repository(tmp, "r");
+            let mut app = browsing(&root);
+            std::fs::write(root.join(".git/locked"), "").unwrap();
+            app.state.poll_git_state();
+            let look = app.state.git_looks.take().remove(0);
+            look.make(|look| assert!(!app.state.apply_git_look(&look)), |_| {});
+            let asked = &app.state.cur().git_cache.pending_git_requests;
+            assert_eq!(asked.iter().filter(|r| r.look.is_some()).count(), 1);
+        });
+    }
+
+    /// A column that comes to another repository shows no branch until that
+    /// one's is read.
+    #[test]
+    fn the_last_repositorys_branch_isnt_shown_in_the_next() {
+        with_scratch(|tmp| {
+            let (root, other) = (repository(tmp, "r"), repository(tmp, "other"));
+            let mut app = browsing(&root);
+            app.state.update_repo_root(Side::Left, &other);
+            assert_eq!(app.state.shown_branch(Side::Left), None);
+        });
+    }
+
     /// Two columns in one repository share its look, and both take it.
     #[test]
     fn columns_in_one_repository_share_a_look() {
@@ -314,6 +378,10 @@ mod tests {
                 let info = app.state.col(side).git.info.as_deref();
                 assert_eq!(info, Some("other"), "{side:?}");
             }
+
+            app.land_git_looks();
+            app.state.refresh_git_state();
+            assert!(found(&mut app).is_empty(), "one look, and none after it");
         });
     }
 
@@ -352,6 +420,24 @@ mod tests {
             held.make(|look| looks.push(look), |_| {});
             assert_eq!(looks.len(), 1, "it answers, and says so");
             app.state.apply_git_look(&looks[0]);
+            assert_eq!(walks(&app, Side::Left), 1);
+        });
+    }
+
+    /// A listing read again while a look is out puts its walk off too, a linked
+    /// worktree on a good disk whose repository's is lost among them.
+    #[test]
+    fn a_listing_read_again_walks_once_the_look_answers() {
+        with_scratch(|tmp| {
+            let root = repository(tmp, "r");
+            let mut app = browsing(&root);
+            app.state.poll_git_state();
+            let held = app.state.git_looks.take().remove(0);
+            std::fs::write(root.join("a.txt"), "two\n").unwrap();
+            let listing = crate::fs::Listing::read(&root).unwrap();
+            app.state.apply_refreshed_listing(listing);
+            assert_eq!(walks(&app, Side::Left), 0);
+            held.make(|look| assert!(!app.state.apply_git_look(&look)), |_| {});
             assert_eq!(walks(&app, Side::Left), 1);
         });
     }

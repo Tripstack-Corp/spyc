@@ -211,10 +211,8 @@ impl AppState {
                     self.rebuild_rows_for(side);
                 }
                 any |= changed;
-            } else if self.awaits_a_look(side) {
-                self.ask_for_looks(true);
-            } else if self.take_rewalk(side) {
-                self.queue_status_walk(side);
+            } else if self.awaits_a_look(side) || self.take_rewalk(side) {
+                self.walk_once_answered(side);
             }
         }
         any
@@ -262,6 +260,18 @@ impl AppState {
         let cached = self.col(side).git_cache.git_status_cache.as_ref();
         cached
             .is_some_and(|c| c.repo_root == repo_root && key == Some((c.index_mtime, c.head_mtime)))
+    }
+
+    /// [`Self::queue_status_walk`], or, while a look at the repository is out,
+    /// put the walk off until it lands: on a lost disk it would hold the one git
+    /// worker for every repository.
+    fn walk_once_answered(&mut self, side: Side) {
+        if self.awaits_a_look(side) {
+            self.col_mut(side).git_cache.pending_worktree_rewalk = true;
+            self.ask_for_looks(true);
+        } else {
+            self.queue_status_walk(side);
+        }
     }
 
     /// Ask the git worker to walk the status of the repository `side` is in.
@@ -351,7 +361,7 @@ impl AppState {
     ) {
         if self.git_worker_available {
             if walk {
-                self.queue_status_walk(side);
+                self.walk_once_answered(side);
             }
             let files = self.listed_statuses(side, canonical);
             return (self.shown_branch(side), files);
