@@ -131,7 +131,8 @@ characters escaped. `get_file_content` gives the bytes.
   (survives `-r`), auto-released when your tab closes. Advisory — spyc never
   blocks a merge itself. Inspect in-TUI with `:agent list` / `:agent registry`.
 - **`navigate_to`** -- change directory or focus cursor on a file
-- **`set_filter`** -- set or clear the file listing filter (glob)
+- **`set_filter`** -- set or clear the file listing filter (glob). Refused
+  while a folder opens, as `pick_files` is
 - **`pick_files`** -- pick files matching glob patterns (additive)
 - **`clear_picks`** -- clear all picks
 - **`create_worktree(branch, [base], [open])`** -- create a git worktree off the

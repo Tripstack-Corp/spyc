@@ -21,6 +21,7 @@ use crate::app::scheduler::Deadline;
 use crate::app::state::Side;
 use crate::app::state::folder::{After, DROPPED, FolderRead, Opening, TypedAhead, Want};
 use crate::app::{App, Effect, ForegroundExec, RunCtx};
+use crate::mcp_cmd::McpResponse;
 
 /// How long a folder may take before the prompt row says it is opening
 /// (DESIGN.md → "No spinners on the hot path").
@@ -187,6 +188,16 @@ impl App {
             || self.runtime.detach_pending
             || self.runtime.handover_state.asked
             || self.runtime.handover_state.held()
+    }
+
+    /// Why an agent or a script may not pick or filter now: it would be in the
+    /// folder being left, and go as the other lands.
+    pub(in crate::app) fn no_picks_while_opening(&self) -> Option<McpResponse> {
+        let opening = self.state.cur().opening.as_ref()?;
+        let folder = crate::paths::display_tilde(&opening.want.path);
+        Some(McpResponse::Error {
+            message: format!("a folder is opening, {folder}: try again once it has"),
+        })
     }
 
     /// Whether an action on the list's selection has to wait, and say so: the

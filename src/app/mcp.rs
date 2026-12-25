@@ -396,6 +396,9 @@ impl App {
 
     /// `set_filter`: in the focused column.
     fn mcp_set_filter(&mut self, pattern: Option<String>) -> crate::mcp_cmd::McpResponse {
+        if let Some(refused) = self.no_picks_while_opening() {
+            return refused;
+        }
         match pattern {
             Some(ref p) if p.is_empty() => self.state.cur_mut().temp_filter = None,
             Some(p) => self.state.cur_mut().temp_filter = Some(p),
@@ -419,6 +422,9 @@ impl App {
 
     /// `pick_files`: in the focused column, among its folder's entries.
     fn mcp_pick_files(&mut self, patterns: &[String]) -> crate::mcp_cmd::McpResponse {
+        if let Some(refused) = self.no_picks_while_opening() {
+            return refused;
+        }
         // Collect matches first (immutable borrow of the focused
         // commander's entries), then insert — `cur()`/`cur_mut()` borrow
         // all of `state`, so iterating entries while inserting picks in
