@@ -171,6 +171,8 @@ fn restarted_without_jars(app: &mut App, dir: &Path) -> i32 {
     app.state.active_project_mut().config.pane.jars = false;
     // Its marks go beside this user's sessions, as such a program's do.
     app.runtime.jar_place = None;
+    // As one a spyc runs has, so a save with no tab left is still made.
+    app.state.session_id = Some(1);
     assert!(app.open_pane_tab_in(&hup_ignoring(dir), dir));
     eventually("its program started", || !starts(dir).is_empty());
     assert!(app.autosave_now());
