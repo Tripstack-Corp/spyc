@@ -3,6 +3,7 @@
 //! answers it. A question the user's own key raised takes what was typed ahead.
 
 use super::claude_home::tick;
+use super::jar_start::short_dir;
 use super::*;
 
 /// Where the apps here list. A pass of the loop moves the process there, and
@@ -46,11 +47,11 @@ fn drawn(app: &mut App) {
 /// The question `raise` leaves for the loop's next pass, which says `says`,
 /// isn't answered by `code` typed before a frame shows it, and is after.
 fn only_once_drawn(raise: impl Fn(&mut App), says: &str, code: KeyCode) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = crate_dir();
-        let mut app = App::test_app(dir.clone());
-        assert!(app.open_pane_tab_in("cat", &dir));
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+        assert!(app.open_landed_tab_in("cat", &dir));
         app.state.mode = Mode::Normal;
         raise(&mut app);
         tick(&mut app, &mut RunCtx::for_test());
@@ -158,11 +159,11 @@ fn an_archives_question_waits_to_be_drawn() {
 /// the loop between the two keys changes nothing.
 #[test]
 fn a_question_the_users_key_raised_takes_a_key_typed_ahead() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = crate_dir();
-        let mut app = App::test_app(dir.clone());
-        assert!(app.open_pane_tab_in("cat", &dir));
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+        assert!(app.open_landed_tab_in("cat", &dir));
         app.quit_command();
         assert!(
             question(&app).is_some_and(|q| q.contains("quit anyway?")),
@@ -180,14 +181,14 @@ fn a_question_the_users_key_raised_takes_a_key_typed_ahead() {
 #[test]
 fn keys_typed_to_an_agent_before_its_question_is_drawn_are_the_agents() {
     use crate::state::sessions::AgentKind;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let root = std::fs::canonicalize(tmp.path()).unwrap();
     crate::state::with_state_root(&root.join("state"), || {
         crate::wiring::with_env(super::shell_agents::wiring_env(&root), || {
             let bin = super::shell_agents::fake_agents(&root);
-            let mut app = App::test_app(crate_dir());
+            let mut app = App::test_app_in_jars(crate_dir(), &tmp);
             app.view.mcp_running = true;
-            assert!(app.open_pane_tab_in("sh", &root));
+            assert!(app.open_landed_tab_in("sh", &root));
             let line = super::shell_agents::run_fake_agent(&bin.join("claude"));
             (app.runtime.project_mut().pane_tabs.as_mut().unwrap())
                 .active_mut()
