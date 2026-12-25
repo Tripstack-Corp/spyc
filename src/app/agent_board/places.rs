@@ -14,7 +14,7 @@
 //! opened again.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::super::landing::{Landing, spawn_worker};
@@ -84,15 +84,16 @@ struct Look {
 }
 
 impl Look {
-    /// What its row says: nothing outside a repository.
+    /// What its row says: nothing outside a repository, nor in a folder that is
+    /// gone, whose parents may be another worktree's.
     fn read(self) -> Checkout {
         let own = self.pid.and_then(crate::proc_cwd::cwd_for_pid);
-        let resolved = |path: PathBuf| std::fs::canonicalize(&path).unwrap_or(path);
-        let Some(root) = find_repo_root(&resolved(own.unwrap_or(self.cwd))) else {
+        let root_of = |path: &Path| find_repo_root(&std::fs::canonicalize(path).ok()?);
+        let Some(root) = root_of(&own.unwrap_or(self.cwd)) else {
             return Checkout::default();
         };
         let branch = crate::git::discovery::head_branch(&root);
-        let elsewhere = find_repo_root(&resolved(self.project)).as_ref() != Some(&root);
+        let elsewhere = root_of(&self.project).as_ref() != Some(&root);
         let tree = root.file_name().filter(|_| elsewhere);
         let shown = |name: String| spyc_jar::clean::shown_name(&name);
         Checkout {
