@@ -292,7 +292,7 @@ fn opened(open: FolderOpen) -> FileOutcome {
 
 /// Look for a column's folder, for a [`FileOp::FindGone`].
 fn find_gone(side: Side, dir: PathBuf, unread: bool) -> FileOutcome {
-    let gone = !dir.is_dir();
+    let gone = !crate::fs::folder_is_there(&dir);
     let listing = (unread && !gone).then(|| read_listing(&dir).ok()).flatten();
     FileOutcome::FoundGone(Look {
         side,

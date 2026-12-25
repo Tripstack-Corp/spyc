@@ -27,6 +27,8 @@ struct Watch {
     owner: ThreadId,
     state: Mutex<State>,
     let_go: Condvar,
+    /// It sees each look for the folder too ([`super::folder_is_there`]).
+    looks: bool,
 }
 
 struct State {
@@ -46,15 +48,20 @@ pub struct ReadWatch(Arc<Watch>);
 impl ReadWatch {
     /// Count the reads of `dir`.
     pub fn counting(dir: &Path) -> Self {
-        Self::start(dir, false)
+        Self::start(dir, false, false)
     }
 
     /// Count the reads of `dir` and hold each until [`Self::let_go`].
     pub fn holding(dir: &Path) -> Self {
-        Self::start(dir, true)
+        Self::start(dir, true, false)
     }
 
-    fn start(dir: &Path, holding: bool) -> Self {
+    /// [`Self::holding`], with each look for the folder as one of the reads.
+    pub fn holding_looks(dir: &Path) -> Self {
+        Self::start(dir, true, true)
+    }
+
+    fn start(dir: &Path, holding: bool, looks: bool) -> Self {
         let watch = Arc::new(Watch {
             dir: canonical(dir),
             owner: std::thread::current().id(),
@@ -65,6 +72,7 @@ impl ReadWatch {
                 reads: Vec::new(),
             }),
             let_go: Condvar::new(),
+            looks,
         });
         lock(&WATCHES).push(Arc::clone(&watch));
         Self(watch)
@@ -118,7 +126,17 @@ impl Drop for ReadWatch {
 /// Panics when the read is to be held on the thread that made the watch,
 /// which would wait for itself: code meant to read off the loop read on it.
 pub(super) fn on_read(dir: &Path) {
-    let watches = lock(&WATCHES).clone();
+    pass(dir, |_| true);
+}
+
+/// A look for `dir` is about to begin on this thread.
+pub(super) fn on_look(dir: &Path) {
+    pass(dir, |watch| watch.looks);
+}
+
+fn pass(dir: &Path, sees: impl Fn(&Watch) -> bool) {
+    let mut watches = lock(&WATCHES).clone();
+    watches.retain(|watch| sees(watch));
     if watches.is_empty() {
         return;
     }

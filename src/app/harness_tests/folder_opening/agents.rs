@@ -209,7 +209,9 @@ fn an_agents_next_call_is_for_the_b_it_opens() {
         serve(on, worktree(&other), None);
         slow.until_held();
         let patterns = vec!["*".to_owned()];
-        let picks = on.app.execute_mcp_command(McpCommand::PickFiles { patterns });
+        let picks = on
+            .app
+            .execute_mcp_command(McpCommand::PickFiles { patterns });
         assert!(matches!(picks, McpResponse::Error { .. }), "{picks:?}");
         serve(on, navigate(&sub), None);
         land_all(on);

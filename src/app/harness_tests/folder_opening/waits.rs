@@ -17,6 +17,33 @@ fn a_folder_that_is_slow_does_not_cook() {
     });
 }
 
+/// Each change heard in a folder asks whether the folder is still there. On a
+/// disk that has died since, a worker waits for the answer and the list goes on;
+/// the folder gone, the column goes home once the worker says so.
+#[test]
+fn a_refresh_leaves_it_to_a_worker_whether_the_folder_is_there() {
+    with_loop(|on| {
+        let (here, home) = (on.here.clone(), on.here.parent().unwrap().to_path_buf());
+        on.app.state.active_project_mut().home = Some(home.clone());
+        let slow = ReadWatch::holding_looks(&here);
+        for _ in 0..3 {
+            on.app.spawn_listing_refresh();
+            on.settle();
+        }
+        slow.until_held();
+        on.keys("G");
+        assert_eq!(on.app.state.cur().cursor.index, 2, "the list answers");
+
+        std::fs::rename(&here, here.with_extension("moved")).unwrap();
+        slow.let_go();
+        crate::patience::until("the column home", Duration::from_millis(5), || {
+            on.pass();
+            on.dir() == home
+        });
+        assert_eq!(slow.reads_on_this_thread(), 0);
+    });
+}
+
 /// The folder has landed under a `^a`, which goes first, so the keys typed for
 /// it wait still. The chord ends with no key of its own, and `Esc` drops them.
 #[test]
