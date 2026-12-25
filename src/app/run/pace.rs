@@ -11,10 +11,11 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use super::RunCtx;
-use crate::app::{Deadline, Message};
+use crate::app::{Deadline, Message, Wake};
 
-/// The least time between a frame and the next that only output asks for.
-const PACE: Duration = Duration::ZERO;
+/// The least time between a frame and the next that only output asks for:
+/// 125 a second, a fast screen's own rate.
+const PACE: Duration = Duration::from_millis(8);
 
 /// How long after an input a program's output may be the answer to it. An
 /// answer later than this waits [`PACE`] at most, and only behind output that
@@ -118,16 +119,30 @@ impl RunCtx {
     }
 
     /// Wait up to `wait` for a message, without end for `None`.
+    ///
+    /// With a frame held, a pane's wake is let by: the pass that draws the
+    /// frame drains every pane first. Its edge stays set until then, so a
+    /// program at full speed wakes the loop once a frame and not once a chunk.
     pub(super) fn receive(
         &self,
         rx: &Receiver<Message>,
         wait: Option<Duration>,
     ) -> Result<Message, RecvTimeoutError> {
-        match wait {
-            Some(wait) => rx.recv_timeout(wait),
+        let Some(wait) = wait else {
             // A dead reader can't strand the loop: it sends `ReaderExited` on
             // death, and the loop-top `reader_done` check is the exit.
-            None => rx.recv().map_err(Into::into),
+            return rx.recv().map_err(Into::into);
+        };
+        if !self.draw.dirty || self.draw.ready {
+            return rx.recv_timeout(wait);
+        }
+        let until = Instant::now() + wait;
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            match rx.recv_timeout(left) {
+                Ok(Message::Wake(Wake::Pane { .. })) => {}
+                other => return other,
+            }
         }
     }
 }
