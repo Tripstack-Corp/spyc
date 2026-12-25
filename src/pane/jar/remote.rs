@@ -617,11 +617,6 @@ impl Reached<'_> {
                         self.start.size,
                     ))));
                 }
-                if self.start.reason == Why::Again && self.start.watch.is_some() {
-                    return Err(Unsettled::Unknown(
-                        "its program has ended, and its jar hasn't gone".into(),
-                    ));
-                }
                 if own && jar.asked {
                     let trouble = if jar.trouble.is_empty() {
                         String::new()
