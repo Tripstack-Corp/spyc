@@ -57,16 +57,18 @@ pub enum Failure {
 
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // `ssh`'s words and the far side's are another machine's text.
+        let clean = |said: &str| spyc_jar::clean::shown(said, spyc_jar::client::SHOWN_AT_MOST);
         match self {
-            Self::CantConnect(said) => write!(f, "can't connect: {said}"),
+            Self::CantConnect(said) => write!(f, "can't connect: {}", clean(said)),
             Self::Lost { step, said } if said.is_empty() => {
                 write!(f, "the connection was lost while {step}")
             }
             Self::Lost { step, said } => {
-                write!(f, "the connection was lost while {step}: {said}")
+                write!(f, "the connection was lost while {step}: {}", clean(said))
             }
             Self::NoBuild { uname } => {
-                write!(f, "it runs {uname}, and spyc has no build for it")
+                write!(f, "it runs {}, and spyc has no build for it", clean(uname))
             }
             Self::NotCarried { target, looked } => write!(
                 f,
@@ -84,17 +86,20 @@ impl fmt::Display for Failure {
                 at.display()
             ),
             Self::CantWrite { dir, said } => {
-                write!(f, "can't write spyc's store ({dir}): {said}")
+                write!(f, "can't write spyc's store ({dir}): {}", clean(said))
             }
-            Self::Untrusted(why) => write!(f, "spyc won't use its store there: {why}"),
+            Self::Untrusted(why) => {
+                write!(f, "spyc won't use its store there: {}", clean(why))
+            }
             Self::CantRun { entry, said } => write!(
                 f,
-                "spyc's build in {entry} can't run there ({said}): is it mounted noexec?"
+                "spyc's build in {entry} can't run there ({}): is it mounted noexec?",
+                clean(said)
             ),
             Self::NotThisBuild { entry, said } => {
-                write!(f, "{entry} says it is another build ({said})")
+                write!(f, "{entry} says it is another build ({})", clean(said))
             }
-            Self::Other(said) => f.write_str(said),
+            Self::Other(said) => f.write_str(&clean(said)),
         }
     }
 }
