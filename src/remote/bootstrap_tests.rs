@@ -89,6 +89,101 @@ fn a_line_break_in_a_far_variable_is_named() {
     );
 }
 
+/// A far variable ending in a carriage return names a directory of that
+/// name: it is kept, so the path is refused by its character, never made
+/// without it (#2294).
+#[test]
+fn a_carriage_return_ending_a_far_variable_is_kept_and_refused() {
+    for (var, given) in [("state=", "state=/s\r"), ("home=/home/me", "home=/h\r")] {
+        let said = LINUX.replace(var, given);
+        let far = Far::parse(&said).expect("read");
+        let refused = word(&far.state).expect_err("a control character");
+        assert!(
+            refused.to_string().contains("U+000D"),
+            "{given:?}: {refused}"
+        );
+    }
+}
+
+/// A character drawn as nothing, or that reorders or breaks the line it is
+/// in, is refused and named by its code point: what spyc says of the path
+/// would show another (#2295).
+#[test]
+fn a_far_path_holding_a_character_that_isnt_seen_is_refused_and_named() {
+    for c in [
+        '\u{AD}',
+        '\u{200B}',
+        '\u{200D}',
+        '\u{200F}',
+        '\u{2028}',
+        '\u{2029}',
+        '\u{202E}',
+        '\u{2060}',
+        '\u{206F}',
+        '\u{FEFF}',
+        '\u{E0041}',
+    ] {
+        let path = format!("/home/a{c}b");
+        let Err(failure) = word(&path) else {
+            panic!("{path:?} passed");
+        };
+        let said = failure.to_string();
+        assert!(!said.contains(c), "{c:?} raw in {said:?}");
+        let named = format!("U+{:04X}", u32::from(c));
+        assert!(said.contains(&named), "names {named}: {said:?}");
+    }
+}
+
+/// A far side whose only SHA-256 program is `openssl`: the script checks
+/// the entry with it, runs this build's `spyc-jar` and never another's
+/// (#2284). The script runs here, its `PATH` a directory holding the three
+/// programs it needs.
+#[test]
+fn a_far_side_with_openssl_alone_checks_the_entry() {
+    use crate::fork_lock::{Fork as _, tool, write_program};
+    let openssl = tool("openssl");
+    if !openssl.is_file() {
+        eprintln!("skipped: no openssl on PATH");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = std::fs::canonicalize(dir.path()).expect("its real path");
+    let bin = root.join("bin");
+    std::fs::create_dir(&bin).expect("a directory of programs");
+    for program in [openssl, tool("id"), tool("ls")] {
+        let name = program.file_name().expect("its name");
+        std::os::unix::fs::symlink(&program, bin.join(name)).expect("link a program");
+    }
+    let entry = root.join("state/jar-bin/entry");
+    std::fs::create_dir_all(&entry).expect("an entry");
+    for (name, says) in [("spyc-jar", "echo commit; echo built"), ("spyc", ":")] {
+        write_program(entry.join(name), format!("#!/bin/sh\n{says}\n")).expect("a binary");
+    }
+    let hash = |name| crate::pane::jar::store::file_sha256(&entry.join(name)).expect("its hash");
+    let shown = |path: &Path| path.display().to_string();
+    let mut wanted = Wanted {
+        state: shown(&root.join("state")),
+        store: shown(&root.join("state/jar-bin")),
+        entry: shown(&entry),
+        jar_sha256: hash("spyc-jar"),
+        spyc_sha256: hash("spyc"),
+    };
+    let found = |wanted: &Wanted| {
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", &found_script(wanted)])
+            .env("PATH", &bin)
+            .fork_output()
+            .expect("run the script");
+        parse_found(&String::from_utf8_lossy(&out.stdout))
+    };
+    assert_eq!(
+        found(&wanted),
+        Found::Build(("commit".into(), "built".into()))
+    );
+    wanted.spyc_sha256 = "0".repeat(64);
+    assert_eq!(found(&wanted), Found::Untrusted, "another spyc");
+}
+
 /// A far path with a character a shell reads, or white space, is refused;
 /// an ordinary one isn't.
 #[test]

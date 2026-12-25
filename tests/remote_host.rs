@@ -49,6 +49,9 @@ mod store_rules;
 #[path = "remote_host/forwards.rs"]
 mod forwards;
 
+#[path = "remote_host/old_tools.rs"]
+mod old_tools;
+
 use patience::Patience;
 
 /// The name the tests give the host, as `[remote.hosts]` would.
@@ -1000,6 +1003,13 @@ fn a_connect_spyc_ends_while_it_logs_in_says_why() {
 #[test]
 fn a_cut_off_pushs_temporary_file_is_swept_by_the_next_push() {
     let Some(far) = Far::start() else { return };
+    swept_by_the_next_push(&far);
+}
+
+/// Ready `far`, take its binaries away beside an old temporary file and a
+/// new one, and check that the next connect puts this build back, takes the
+/// old file away and leaves the new one.
+fn swept_by_the_next_push(far: &Far) {
     let first = far.connect().unwrap_or_else(|f| panic!("first: {f}"));
     let entry = PathBuf::from(&first.entry);
     for name in ["spyc-jar", "spyc"] {

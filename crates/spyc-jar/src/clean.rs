@@ -367,6 +367,14 @@ mod tests {
         }
     }
 
+    /// A line or paragraph separator breaks a line for some programs that
+    /// read what spyc prints: text whose spacing is kept shows it escaped
+    /// (#2295).
+    #[test]
+    fn a_line_separator_is_escaped_where_the_spacing_is_kept() {
+        assert_eq!(seen("a\u{2028}b\u{2029}c d"), "a\\u{2028}b\\u{2029}c d");
+    }
+
     #[test]
     fn a_long_name_is_cut_inside_its_bound_and_the_cut_counted() {
         let long = format!("x{}", "y".repeat(400));

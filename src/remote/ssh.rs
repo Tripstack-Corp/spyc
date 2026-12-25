@@ -91,14 +91,30 @@ impl Ssh {
     }
 
     fn base_command(&self) -> Command {
-        let mut command = Command::new(&self.program);
-        command.args(&self.args).stdin(Stdio::null());
-        for (key, value) in &self.env {
-            match value {
-                Some(v) => command.env(key, v),
-                None => command.env_remove(key),
-            };
-        }
+        ssh_command(&self.program, &self.args, &self.env)
+    }
+
+    /// The master's `ssh` for `alias`, its control socket `control`.
+    fn master_command(&self, alias: &str, control: &Path) -> Command {
+        let mut control_option = OsString::from("ControlPath=");
+        control_option.push(as_ssh_path(control));
+        let mut command = self.base_command();
+        command
+            .args(["-N", "-T", "-o", "RemoteCommand=none"])
+            .args(["-o", "ForkAfterAuthentication=no"])
+            .args(["-o", "ClearAllForwardings=yes"])
+            .args(["-o", "ControlMaster=yes", "-o", "ControlPersist=no"])
+            .arg("-o")
+            .arg(control_option)
+            .arg("-o")
+            .arg(format!("ServerAliveInterval={}", self.alive.interval_secs))
+            .arg("-o")
+            .arg(format!("ServerAliveCountMax={}", self.alive.count))
+            .arg("-o")
+            .arg(format!("ConnectTimeout={CONNECT_TIMEOUT_SECS}"))
+            .args(["-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes"])
+            .args(["-o", "StreamLocalBindUnlink=yes"])
+            .arg(alias);
         command
     }
 
@@ -107,6 +123,21 @@ impl Ssh {
         self.control_dir
             .join(control_name(name, std::process::id()))
     }
+}
+
+/// `program` with `args`; `env` laid over spyc's own environment (a
+/// variable with no value taken out); standard input `/dev/null`. Every
+/// `ssh` spyc runs is made here.
+fn ssh_command(program: &Path, args: &[OsString], env: &[(OsString, Option<OsString>)]) -> Command {
+    let mut command = Command::new(program);
+    command.args(args).stdin(Stdio::null());
+    for (key, value) in env {
+        match value {
+            Some(v) => command.env(key, v),
+            None => command.env_remove(key),
+        };
+    }
+    command
 }
 
 /// `path` for an `ssh` that expands it, as it does a `ControlPath` and a
@@ -210,14 +241,7 @@ impl Link {
     /// [`HELPER_OPTIONS`]) first, to the alias, its standard input
     /// `/dev/null`: the caller adds the far command.
     pub fn far_command(&self) -> Command {
-        let mut command = Command::new(&self.program);
-        command.args(&self.args).stdin(Stdio::null());
-        for (key, value) in &self.env {
-            match value {
-                Some(v) => command.env(key, v),
-                None => command.env_remove(key),
-            };
-        }
+        let mut command = ssh_command(&self.program, &self.args, &self.env);
         if let Some(control) = &self.control {
             command.arg("-S").arg(as_ssh_path(control));
         }
@@ -250,14 +274,7 @@ impl Link {
                 self.alias
             )));
         };
-        let mut command = Command::new(&self.program);
-        command.stdin(Stdio::null());
-        for (key, value) in &self.env {
-            match value {
-                Some(v) => command.env(key, v),
-                None => command.env_remove(key),
-            };
-        }
+        let mut command = ssh_command(&self.program, &[], &self.env);
         let (flag, spec) = match spec {
             ForwardSpec::Local(spec) => ("-L", spec),
             ForwardSpec::Remote(spec) => ("-R", spec),
@@ -319,27 +336,8 @@ impl Master {
         let _ = crate::state::private::remove(&control);
         let (said, theirs) = crate::child_io::output()
             .map_err(|e| Failure::Other(format!("a file for ssh: {e}")))?;
-        let mut control_option = OsString::from("ControlPath=");
-        control_option.push(as_ssh_path(&control));
-        let mut command = ssh.base_command();
-        command
-            .args(["-N", "-T", "-o", "RemoteCommand=none"])
-            .args(["-o", "ForkAfterAuthentication=no"])
-            .args(["-o", "ClearAllForwardings=yes"])
-            .args(["-o", "ControlMaster=yes", "-o", "ControlPersist=no"])
-            .arg("-o")
-            .arg(control_option)
-            .arg("-o")
-            .arg(format!("ServerAliveInterval={}", ssh.alive.interval_secs))
-            .arg("-o")
-            .arg(format!("ServerAliveCountMax={}", ssh.alive.count))
-            .arg("-o")
-            .arg(format!("ConnectTimeout={CONNECT_TIMEOUT_SECS}"))
-            .args(["-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes"])
-            .args(["-o", "StreamLocalBindUnlink=yes"])
-            .arg(alias)
-            .stdout(Stdio::null())
-            .stderr(theirs);
+        let mut command = ssh.master_command(alias, &control);
+        command.stdout(Stdio::null()).stderr(theirs);
         let child = crate::fork_lock::forking(|| command.spawn())
             .map_err(|e| Failure::CantConnect(format!("run {}: {e}", ssh.program.display())))?;
         Ok(Self {
@@ -802,6 +800,129 @@ mod tests {
             .forward_command(ForwardRequest::Forward, ForwardSpec::Local("1:h:2"))
             .expect("a link with a socket");
         assert_eq!(args(&forward)[2..4], ["-S", doubled]);
+    }
+
+    /// `command`'s arguments, as text.
+    fn args_of(command: &Command) -> Vec<String> {
+        command
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    /// Every `ssh` spyc runs, whatever it is for, asks for no agent and no
+    /// X11 forwarding before anything else on its command line: ssh keeps an
+    /// option's first value, so neither the user's ssh configuration nor a
+    /// later argument turns either on.
+    #[test]
+    fn every_ssh_spyc_runs_forwards_no_agent_and_no_x11() {
+        let ssh = Ssh {
+            args: vec!["-F".into(), "/home/me/.ssh/forwards-agent".into()],
+            ..Ssh::system(PathBuf::from("/run/user/1/spyc/ssh"))
+        };
+        let control = ssh.control_path("buildbox");
+        let link = Link {
+            program: ssh.program.clone(),
+            args: ssh.args.clone(),
+            env: Vec::new(),
+            control: Some(control.clone()),
+            alias: "buildbox".into(),
+        };
+        let forward = |request| {
+            link.forward_command(request, ForwardSpec::Remote("/f:/n"))
+                .expect("a link with a socket")
+        };
+        for (what, command) in [
+            ("the master", ssh.master_command("buildbox", &control)),
+            ("a check of the master", ssh.base_command()),
+            ("a helper", link.far_command()),
+            ("a forward", forward(ForwardRequest::Forward)),
+            ("a forward's cancel", forward(ForwardRequest::Cancel)),
+        ] {
+            let args = args_of(&command);
+            assert_eq!(
+                args.get(..4),
+                Some(&["-o", "ForwardAgent=no", "-o", "ForwardX11=no"].map(String::from)[..]),
+                "{what}: {args:?}"
+            );
+        }
+    }
+
+    /// What the user's ssh configuration asks for a host and spyc's own
+    /// connection must not take, as `ssh -G` itself reads the master's command
+    /// line: no agent, no X11, and a forward with no address of its own on
+    /// loopback alone (#2293).
+    #[test]
+    fn ssh_reads_spycs_master_as_forwarding_nothing_and_listening_on_loopback() {
+        let program = crate::fork_lock::tool("ssh");
+        if !program.is_file() {
+            eprintln!("skipped: no ssh on PATH");
+            return;
+        }
+        let dir = tempfile::tempdir().expect("a directory");
+        let config = dir.path().join("config");
+        crate::fork_lock::write_file(
+            &config,
+            "Host buildbox\n  ForwardAgent yes\n  ForwardX11 yes\n  GatewayPorts yes\n",
+        )
+        .expect("the user's configuration");
+        let ssh = Ssh {
+            program,
+            args: vec!["-F".into(), config.into()],
+            ..Ssh::system(dir.path().join("ctl"))
+        };
+        let read = |args: &[String]| -> String {
+            use crate::fork_lock::Fork as _;
+            let out = Command::new(&ssh.program)
+                .arg("-G")
+                .args(args)
+                .fork_output()
+                .expect("run ssh -G");
+            assert!(out.status.success(), "ssh -G {args:?}: {out:?}");
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        let keywords = ["forwardagent", "forwardx11", "gatewayports"];
+        let mut users = args_of(&ssh_command(&ssh.program, &ssh.args, &[]));
+        // Without the options `ssh_command` puts first.
+        users.drain(..users.iter().position(|a| a == "-F").expect("its -F"));
+        users.push("buildbox".into());
+        let asked = read(&users);
+        for keyword in keywords {
+            assert!(
+                asked.lines().any(|l| l == format!("{keyword} yes")),
+                "premise: the user's configuration asks for {keyword}: {asked}"
+            );
+        }
+        let control = ssh.control_path("buildbox");
+        let taken = read(&args_of(&ssh.master_command("buildbox", &control)));
+        for keyword in keywords {
+            assert!(
+                taken.lines().any(|l| l == format!("{keyword} no")),
+                "the master takes no {keyword}: {taken}"
+            );
+        }
+    }
+
+    /// A runtime directory holding `${` is refused, naming it and why: ssh
+    /// would read a variable there and put the socket somewhere else. Nothing
+    /// is made and no `ssh` runs (#2305).
+    #[test]
+    fn a_runtime_directory_ssh_would_expand_is_refused_before_any_ssh_runs() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let control_dir = dir.path().join("run${HOME}/spyc/ssh");
+        let ssh = Ssh {
+            program: dir.path().join("no-such-ssh"),
+            ..Ssh::system(control_dir.clone())
+        };
+        let Err(failure) = Hosts::default().master(&ssh, "far", "buildbox") else {
+            panic!("premise: there is no such ssh to connect with");
+        };
+        let said = failure.to_string();
+        assert!(
+            said.contains(&control_dir.display().to_string()) && said.contains("variable"),
+            "names the directory and why: {said}"
+        );
+        assert!(!control_dir.exists(), "nothing made");
     }
 
     /// The last line that says something is what a failure shows.

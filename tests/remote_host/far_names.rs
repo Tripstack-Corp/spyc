@@ -90,3 +90,30 @@ fn a_far_variable_holding_a_line_break_is_named_readably() {
         );
     }
 }
+
+/// A far `XDG_STATE_HOME` or `XDG_RUNTIME_DIR` ending in a carriage
+/// return: the connect names the character, and makes no directory of the
+/// name without it (#2294).
+#[test]
+fn a_far_variable_ending_in_a_carriage_return_is_refused_and_makes_nothing() {
+    for var in ["XDG_STATE_HOME", "XDG_RUNTIME_DIR"] {
+        let (_dir, root) = scratch();
+        let value = format!("{}/a\r", root.display());
+        let Some(mut far) = Far::start() else { return };
+        with_config(&mut far, &format!("  SendEnv {var}\n"));
+        far.ssh.env.push((var.into(), Some(value.into())));
+        let said = match far.connect() {
+            Err(failure) => failure.to_string(),
+            Ok(ready) => panic!("{var}: a carriage return is refused: {ready:?}"),
+        };
+        assert!(
+            said.contains("U+000D"),
+            "{var}: names the character: {said:?}"
+        );
+        assert_eq!(
+            names_in(&root),
+            Vec::<String>::new(),
+            "{var}: nothing made without it"
+        );
+    }
+}
