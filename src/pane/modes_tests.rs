@@ -9,8 +9,9 @@ use std::time::Duration;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use spyc_jar::proto::Msg;
 
-use super::engine::Engine as _;
+use super::engine::{Engine as _, MouseEncoding, MouseMode, ProgramEvent, TerminalScreen as _};
 use super::jar::fake::{FakeJar, Heard, host_in_fake_jar};
+use super::modes::Modes;
 use super::{Pane, PaneEngine};
 
 /// A pane whose program is `fg`'s group, in front.
@@ -100,4 +101,89 @@ fn a_legacy_key_takes_no_lock_and_follows_the_output_before_it() {
         assert_eq!(sent(&jar), key, "after {printed:?}");
         assert_eq!(taken, 0, "after {printed:?}");
     }
+}
+
+/// The modes the engine holds, asked of it one by one. Whether a report
+/// waits is taken as published: only taking it would tell.
+fn held(engine: &PaneEngine) -> Modes {
+    let screen = engine.screen();
+    Modes {
+        kitty_flags: engine.kitty_keyboard_flags(),
+        application_cursor: screen.application_cursor(),
+        bracketed_paste: screen.bracketed_paste(),
+        alternate_screen: screen.alternate_screen(),
+        mouse: screen.mouse_protocol(),
+        program_events: engine.modes().get().program_events,
+    }
+}
+
+/// Every way an engine's modes change publishes them before it returns, so
+/// before the lock its caller holds is let go: nobody sees a screen drawn
+/// after a mode change and the mode from before it.
+#[test]
+fn a_change_of_mode_is_published_by_what_made_it() {
+    let mut engine = PaneEngine::new(24, 80, 100);
+    let modes = engine.modes().clone();
+    for (printed, changed) in [
+        (&b"\x1b[?1h"[..], true),
+        (b"\x1b[?2004h", true),
+        (b"\x1b[?1002h\x1b[?1006h", true),
+        (b"\x1b[>3u", true),
+        (b"text", false),
+        (b"\x1b[?1049h", true),
+        (b"\x1b[?1049l", true),
+        (b"\x1b[?2026h\x1b[?1l", true),
+        (b"\x1bc", true),
+    ] {
+        let before = modes.get();
+        engine.process(printed);
+        assert_eq!(modes.get(), held(&engine), "after {printed:?}");
+        assert_eq!(modes.get() != before, changed, "after {printed:?}");
+    }
+    engine.process(b"\x1b[>1u");
+    assert_eq!(modes.get().kitty_flags, 1);
+    engine.end_kitty_keyboard();
+    assert_eq!(modes.get().kitty_flags, 0, "popped");
+}
+
+/// A snapshot put in an engine brings its modes with it.
+#[test]
+fn a_restored_snapshot_publishes_its_modes() {
+    let mut from = PaneEngine::new(24, 80, 100);
+    from.process(b"\x1b[?1h\x1b[?1003h\x1b[?1006h");
+    let blob = from.encode_snapshot().expect("a snapshot");
+    let mut to = PaneEngine::new(24, 80, 100);
+    let modes = to.modes().clone();
+    assert!(to.restore_snapshot(&blob));
+    assert_eq!(modes.get(), held(&to));
+    assert!(modes.get().application_cursor);
+    assert_eq!(
+        modes.get().mouse,
+        (MouseMode::AnyMotion, MouseEncoding::Sgr)
+    );
+}
+
+/// An engine rebuilt after a panic answers the pane that read the one before
+/// it: its modes off, and what the program asks from then on.
+#[test]
+fn a_rebuilt_engine_publishes_where_the_pane_reads() {
+    let mut engine = PaneEngine::new(24, 80, 100);
+    let modes = engine.modes().clone();
+    engine.process(b"\x1b[?1h\x1b[>1u");
+    super::rebuild_parser_preserving_size(&mut engine);
+    assert_eq!(modes.get(), Modes::default(), "the new engine's");
+    engine.process(b"\x1b[?1h");
+    assert!(modes.get().application_cursor, "and what follows");
+}
+
+/// What a program says about itself is taken once, and only then costs a lock.
+#[test]
+fn a_programs_report_is_taken_once() {
+    let (mut jar, mut pane) = pane(std::process::id());
+    let mut offset = 0;
+    prints(&mut jar, &pane, &mut offset, b"\x1b]133;A\x07$ ");
+    let (taken, events) = locks(&mut pane, |p| p.take_program_events());
+    assert_eq!((taken, events), (1, vec![ProgramEvent::PromptStart]));
+    let (taken, events) = locks(&mut pane, |p| p.take_program_events());
+    assert_eq!((taken, events), (0, Vec::new()));
 }

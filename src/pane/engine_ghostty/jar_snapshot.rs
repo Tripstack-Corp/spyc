@@ -101,6 +101,7 @@ impl GhosttyEngine {
         s.synchronized = s.mode(MODE_SYNCHRONIZED_OUTPUT);
         s.frame_live.set(false);
         s.invalidate();
+        self.publish_modes();
         true
     }
 
