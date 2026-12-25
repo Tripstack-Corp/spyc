@@ -375,6 +375,73 @@ mod tests {
         }
     }
 
+    /// What each tab named in `labels` shows of its label in a bar `bar` wide,
+    /// its padding left off.
+    fn shown(labels: &[&str], bar: u16) -> Vec<String> {
+        let cells = fit_tabs(labels.iter().map(|l| item(l)).collect(), bar);
+        assert!(bar_total(&cells) <= bar, "overflow at {bar}: {cells:?}");
+        for cell in &cells {
+            let drawn = 5 + crate::ui::display_width(&cell.label_text);
+            assert_eq!(usize::from(cell.width), drawn, "{cell:?}");
+        }
+        let text = |c: &TabCell| c.label_text.trim().to_string();
+        cells.iter().map(text).collect()
+    }
+
+    const WATERCOOLERS: [&str; 3] = ["watercooler", "watercooler-cloud", "watercooler-dashboard"];
+
+    /// #483: tabs whose labels start alike are cropped to what tells them
+    /// apart, cut at a word where there is one, not all to the start they
+    /// share.
+    #[test]
+    fn labels_that_start_alike_stay_different() {
+        for (bar, want) in [
+            (64, ["watercooler", "watercooler-cloud", "watercooler-dashboard"]),
+            (48, ["watercooler", "water…cloud", "…dashboard"]),
+            (36, ["waterco", "…cloud", "…dashbo"]),
+            (24, ["wat", "…cl", "…da"]),
+            (18, ["w", "c", "d"]),
+        ] {
+            assert_eq!(shown(&WATERCOOLERS, bar), want, "at {bar}");
+        }
+        assert_eq!(
+            shown(&["api-dash", "api-data", "zsh"], 23),
+            ["…sh", "…ta", "zs"],
+            "too narrow for the word, so from where they part"
+        );
+        assert_eq!(
+            shown(&["feat/log-in", "feat/log-out", "main"], 32),
+            ["feat…in", "…out", "main"]
+        );
+    }
+
+    /// Any labels, however alike, are told apart in any bar with room to: no
+    /// two that differ show the same text. Two that are the same may.
+    #[test]
+    fn different_labels_never_show_the_same_text() {
+        let sets: [&[&str]; 6] = [
+            &WATERCOOLERS,
+            &["alpha-cloud", "alpha-web", "beta-cloud", "beta-web"],
+            &["a-b-c", "a-b-d", "a-x", "a-b", "a"],
+            &["claude", "claude", "claude [not answering]", "CLAUDE-2"],
+            &["日本語-東京", "日本語-大阪", "日本語"],
+            &["worktree/one", "worktree/two", "worktree/three", "bash"],
+        ];
+        for labels in sets {
+            let tabs = labels.len() as u16;
+            // Four columns a label is room for a mark, a head and a tail.
+            for bar in (tabs * 9)..=160 {
+                let shown = shown(labels, bar);
+                for (i, a) in labels.iter().enumerate() {
+                    for (j, b) in labels.iter().enumerate().skip(i + 1) {
+                        let same = shown[i] == shown[j];
+                        assert!(a == b || !same, "{a} and {b} at {bar}: {shown:?}");
+                    }
+                }
+            }
+        }
+    }
+
     /// Below the fixed chrome floor (8 tabs × 5 cols = 40) the labels are gone
     /// and the old overflow-drop in `tab_spans` remains the backstop.
     #[test]
