@@ -39,7 +39,7 @@ impl ProjectAction {
             Self::Close => "close the project in view",
             Self::List => "list the open projects",
             Self::Attention => "go to the agent that needs you",
-            Self::Board => "list every agent, and why each needs you",
+            Self::Board => "list every agent and what it needs",
             Self::Last => "go to the last project",
             Self::Next => "go to the next project",
             Self::Prev => "go to the previous project",

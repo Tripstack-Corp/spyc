@@ -129,7 +129,7 @@ fn space_b_lists_every_agent_by_what_it_needs() {
                 &["\u{25cb}", "bproj:1", "waiting: CI"],
             ],
         );
-        says("Seen (1)", &[&["aproj:1", "idle"]]);
+        says("Nothing new (1)", &[&["aproj:1", "idle"]]);
         assert!(highlighted(t).contains("cproj:1"), "{}", highlighted(t));
     });
 }

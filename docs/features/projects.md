@@ -102,8 +102,7 @@ across its tabs.
 - **Needs you**: the agents `Space !` goes to, in the order it goes to them.
 - **Working**: those at work (`●`), and those waiting on background work of
   their own (`○`).
-- **Seen**: those with nothing new for you: idle, finished and seen, suspended
-  or ended.
+- **Nothing new**: the rest: idle, finished and seen, suspended or ended.
 
 Each row has the agent's tab dot, its tab's name, where it is (`web:2` is tab 2
 of the project `web`; `tab 2` with one project open), how long it has been so,

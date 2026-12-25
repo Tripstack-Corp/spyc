@@ -29,7 +29,7 @@ impl Group {
         match self {
             Self::NeedsYou => "Needs you",
             Self::Working => "Working",
-            Self::Seen => "Seen",
+            Self::Seen => "Nothing new",
         }
     }
 }
@@ -288,7 +288,10 @@ mod tests {
             .filter(|l| !l.starts_with(' '))
             .map(String::as_str)
             .collect();
-        assert_eq!(headings, ["Needs you (2)", "Working (1)", "Seen (1)"]);
+        assert_eq!(
+            headings,
+            ["Needs you (2)", "Working (1)", "Nothing new (1)"]
+        );
         let at = |pane| board().line_of(pane);
         assert_eq!(
             ["n1", "n2", "w", "s"].map(at),
