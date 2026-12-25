@@ -7,7 +7,7 @@ use anyhow::Result;
 use crossterm::event::{Event, KeyEventKind};
 
 use crate::Tui;
-use crate::config::{Config, StatusPosition};
+use crate::config::Config;
 use crate::fs::{Entry, EntryKind};
 use crate::keymap::UserKeymap;
 use crate::pane::{Pane, PaneTabs, TabEntry, TabInfo};

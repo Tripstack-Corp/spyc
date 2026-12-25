@@ -238,12 +238,9 @@ impl App {
             self.clear_pager();
         }
         let pane = &mut self.state.active_project_mut().pane;
-        if pane.pane_hidden || pane.zoom == state::ZoomTarget::RightColumn {
-            pane.pane_hidden = false;
-            if pane.zoom == state::ZoomTarget::RightColumn {
-                pane.zoom = state::ZoomTarget::None;
-            }
-            self.resize_panes_to_layout();
+        pane.pane_hidden = false;
+        if pane.zoom == state::ZoomTarget::RightColumn {
+            pane.zoom = state::ZoomTarget::None;
         }
     }
 }

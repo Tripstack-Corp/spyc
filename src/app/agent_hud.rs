@@ -18,18 +18,19 @@ impl App {
         if self.view.image_view.is_some() {
             return AgentHudMode::Off;
         }
-        let eligible = self
-            .runtime
-            .project()
-            .pane_tabs
-            .as_ref()
-            .is_some_and(|tabs| {
-                !tabs.active().is_closed() && feed(tabs.active_info().agent().kind()).is_some()
-            });
-        if eligible {
-            self.agent_hud_preference()
-        } else {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        tabs.map_or(AgentHudMode::Off, |tabs| {
+            self.tab_hud_mode(tabs.active_info().agent().kind(), tabs.active().is_closed())
+        })
+    }
+
+    /// The strip under a tab of the active project running `kind`, once the
+    /// tab is in view: none once its program is `closed`.
+    pub(super) fn tab_hud_mode(&self, kind: AgentKind, closed: bool) -> AgentHudMode {
+        if closed || feed(kind).is_none() {
             AgentHudMode::Off
+        } else {
+            self.agent_hud_preference()
         }
     }
 
