@@ -35,10 +35,7 @@ impl App {
         }
         self.runtime.pane_scroll_settle = None;
         self.set_active(id);
-        let reads = self.state.relist_columns();
-        if !reads.is_empty() {
-            self.spawn_file_op(FileOp::RelistColumns { reads });
-        }
+        self.relist_columns();
         self.state.refresh_git_state();
         let mono = self.view.theme.mono;
         self.view.theme =
@@ -47,5 +44,14 @@ impl App {
         self.kick_preview_reload();
         self.view.project_mut().context_dirty = true;
         self.view.needs_full_repaint = true;
+    }
+
+    /// Read every column of the project in view again, on a worker, and have
+    /// each walked for git at the next look.
+    pub(super) fn relist_columns(&mut self) {
+        let reads = self.state.relist_columns();
+        if !reads.is_empty() {
+            self.spawn_file_op(FileOp::RelistColumns { reads });
+        }
     }
 }
