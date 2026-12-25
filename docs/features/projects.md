@@ -113,8 +113,8 @@ of the project `web`; `tab 2` with one project open), how long it has been so,
 why, and the git branch it works on. One in a worktree that isn't its project's
 own names that too: `feat/login in web-login`. A narrow window cuts them, then
 leaves out the worktree, then the branch. They are read when the board opens,
-and again once the agent prints something; one whose folder is gone shows
-neither. An agent that finished again before
+and again once the agent, or another in the same checkout, prints something; one
+whose folder is gone shows neither. An agent that finished again before
 you looked shows the age of its last finish, and keeps the place its first one
 gave it:
 

@@ -10,11 +10,13 @@
 //! agent, and what the agent prints after that another, in a settle the loop
 //! was making anyway and at most one each [`LOOK_GAP`]. A landing wakes the
 //! loop, and without newer output starts nothing. So a branch the user
-//! switches under a silent agent shows once that agent prints, or the board is
-//! opened again.
+//! switches under a silent agent shows once an agent in that checkout prints,
+//! or the board is opened again: what one look reads of a checkout goes on the
+//! row of every agent in it.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use super::super::landing::{Landing, spawn_worker};
@@ -26,21 +28,36 @@ use crate::ui::agent_board::Checkout;
 /// The least time between two looks at one agent.
 const LOOK_GAP: Duration = Duration::from_secs(1);
 
+/// Numbers each read of a `HEAD` as it starts, so of two reads of one checkout
+/// the later is known whichever lands first.
+static READS: AtomicU64 = AtomicU64::new(0);
+
+/// What a look found.
+#[derive(Default)]
+struct Found {
+    /// The checkout's root and which read of it this is; `None` outside a
+    /// repository.
+    read: Option<(PathBuf, u64)>,
+    row: Checkout,
+}
+
 /// What has been read of the agents on the board in view.
 #[derive(Default)]
 pub(in crate::app) struct Places {
     /// A tab's pane id, and what its row says.
-    landed: Landing<(String, Checkout)>,
+    landed: Landing<(String, Found)>,
     /// The agents a worker is out for.
     out: HashSet<String>,
     looked: HashMap<String, Instant>,
-    found: HashMap<String, Checkout>,
+    found: HashMap<String, Found>,
 }
 
 impl Places {
     /// What the row of the agent in `pane` says; empty until it is known.
     pub(super) fn of(&self, pane: &str) -> Checkout {
-        self.found.get(pane).cloned().unwrap_or_default()
+        self.found
+            .get(pane)
+            .map_or_default(|found| found.row.clone())
     }
 
     /// Whether no worker is out.
@@ -54,11 +71,30 @@ impl Places {
     fn take_landed(&mut self, shown: bool) {
         for (pane, place) in self.landed.drain() {
             self.out.remove(&pane);
-            self.found.insert(pane, place);
+            self.found.insert(pane.clone(), place);
+            self.share_branch(&pane);
         }
         if !shown {
             self.found.clear();
             self.looked.clear();
+        }
+    }
+
+    /// Bring every row of the checkout that `pane`'s agent is in to the latest
+    /// branch read there.
+    fn share_branch(&mut self, pane: &str) {
+        let Some((root, _)) = self.found.get(pane).and_then(|f| f.read.clone()) else {
+            return;
+        };
+        let here = |found: &Found| found.read.as_ref().is_some_and(|(at, _)| *at == root);
+        let rows = self.found.values().filter(|found| here(found));
+        let latest = rows.max_by_key(|found| found.read.as_ref().map(|(_, read)| *read));
+        let Some((read, branch)) = latest.map(|f| (f.read.clone(), f.row.branch.clone())) else {
+            return;
+        };
+        for found in self.found.values_mut().filter(|found| here(found)) {
+            found.read.clone_from(&read);
+            found.row.branch.clone_from(&branch);
         }
     }
 
@@ -86,19 +122,24 @@ struct Look {
 impl Look {
     /// What its row says: nothing outside a repository, nor in a folder that is
     /// gone, whose parents may be another worktree's.
-    fn read(self) -> Checkout {
+    fn read(self) -> Found {
         let own = self.pid.and_then(crate::proc_cwd::cwd_for_pid);
         let root_of = |path: &Path| find_repo_root(&std::fs::canonicalize(path).ok()?);
         let Some(root) = root_of(&own.unwrap_or(self.cwd)) else {
-            return Checkout::default();
+            return Found::default();
         };
+        let read = READS.fetch_add(1, Ordering::Relaxed);
         let branch = crate::git::discovery::head_branch(&root);
         let elsewhere = root_of(&self.project).as_ref() != Some(&root);
         let tree = root.file_name().filter(|_| elsewhere);
         let shown = |name: String| spyc_jar::clean::shown_name(&name);
-        Checkout {
+        let row = Checkout {
             branch: branch.map_or_default(shown),
             worktree: tree.map_or_default(|tree| shown(tree.to_string_lossy().into_owned())),
+        };
+        Found {
+            read: Some((root, read)),
+            row,
         }
     }
 }
@@ -146,7 +187,7 @@ impl App {
                     .landed
                     .sender(self.runtime.pane_wake_tx.clone(), Wake::BoardPlaces),
                 move || (look.pane.clone(), look.read()),
-                move |_| (pane, Checkout::default()),
+                move |_| (pane, Found::default()),
             );
         }
     }
@@ -172,7 +213,11 @@ mod tests {
             branch: "main".to_owned(),
             worktree: String::new(),
         };
-        places.landed.land(("a".to_owned(), main.clone()));
+        let found = Found {
+            read: None,
+            row: main.clone(),
+        };
+        places.landed.land(("a".to_owned(), found));
         places.take_landed(true);
         assert_eq!(places.of("a"), main);
         assert!(!places.due("a", None, at(90_000)), "it printed nothing");
@@ -183,5 +228,30 @@ mod tests {
         let none = Checkout::default();
         assert_eq!(places.of("a"), none, "kept from a board now closed");
         assert!(places.due("a", None, at(1_001)));
+    }
+
+    /// Two agents in one checkout show the branch the later read found, though
+    /// the earlier read lands last, and one in another checkout keeps its own.
+    #[test]
+    fn a_checkout_has_the_branch_last_read_there() {
+        let found = |root: &str, read, branch: &str| Found {
+            read: Some((PathBuf::from(root), read)),
+            row: Checkout {
+                branch: branch.to_owned(),
+                worktree: String::new(),
+            },
+        };
+        let mut places = Places::default();
+        for (pane, what) in [
+            ("a", found("/r", 1, "old")),
+            ("c", found("/other", 2, "mine")),
+            ("b", found("/r", 4, "new")),
+            ("a", found("/r", 3, "old")),
+        ] {
+            places.landed.land((pane.to_owned(), what));
+            places.take_landed(true);
+        }
+        let branches = ["a", "b", "c"].map(|pane| places.of(pane).branch);
+        assert_eq!(branches, ["new", "new", "mine"]);
     }
 }
