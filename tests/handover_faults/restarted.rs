@@ -272,6 +272,7 @@ fn a_crash_of_the_restore_that_started_a_restarted_tab_starts_no_second_program(
         .iter()
         .find(|s| pid_of(s, "program_pid") == Some(second));
     let jar = answered_pid(jar.expect("the restarted tab's jar"), "pid");
+    marked_as_running(&world, second, &a);
     crash(&mut a);
     drop(held);
     for pid in [jar, second] {
@@ -548,6 +549,23 @@ fn restart_mark(world: &World) -> serde_json::Value {
         .map(|said| said["start"].clone())
         .find(|start| start["replaces"].is_array())
         .expect("a restart's mark")
+}
+
+/// Wait for a start's mark to name `program`, as the spyc `s` has it do once
+/// the jar's welcome has come. Killed before that, with the jar gone too, `s`
+/// leaves a tab `spyc -r` rightly refuses to start.
+fn marked_as_running(world: &World, program: i32, s: &Spyc) {
+    let named = || {
+        std::fs::read_dir(world.state().join("spyc/jar-tokens"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "starting"))
+            .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+            .filter_map(|said| serde_json::from_str::<serde_json::Value>(&said).ok())
+            .any(|said| said["start"]["program"]["pid"] == program)
+    };
+    eventually("a start's mark names the program", named, || s.tail());
 }
 
 /// The jar the mark `start` names.
@@ -828,6 +846,7 @@ fn a_restore_crashed_with_its_jar_starts_no_second_copy(point: &str, log_stays: 
     started(&world, 2, &r);
     let second = world.starts()[1].0;
     let jar = jar_of_program(&world, second);
+    marked_as_running(&world, second, &r);
     crash(&mut r);
     drop(held);
     kill_now(jar);
