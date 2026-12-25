@@ -1,14 +1,14 @@
-//! Jars no spyc owns (S2c): live jars whose owner went without a successor,
-//! whose token this spyc keeps, each as it describes itself (R31) and by
-//! what it holds (R18). A jar a running spyc is still starting has no owner
-//! yet either, and is left to that spyc (#1781, `start_mark`). One whose start
-//! failed was told to end, and is offered to nobody (#2050). One a
-//! running spyc's saved session lists is that spyc's (#1793), unless that
-//! spyc, asked (`spyc/holds`), answers that it doesn't hold it (#2037).
-//! Kept, it is found held by that spyc ([`Orphan::held_by`]), to be shown
-//! and never restored or discarded: one stopped past its lease, which answers
-//! nothing, or one taking it back. A spyc's start offers to restore or
-//! discard the rest (`app::orphan_jars`); a discard ends one and its program.
+//! Jars no spyc owns: live jars whose owner went without a successor, whose
+//! token this spyc keeps, each as it describes itself and by what it holds. A
+//! jar a running spyc is still starting has no owner yet either, and is left
+//! to that spyc (#1781, `start_mark`). One whose start failed was told to end,
+//! and is offered to nobody (#2050). One a running spyc's saved session lists
+//! is that spyc's (#1793), unless that spyc, asked (`spyc/holds`), answers
+//! that it doesn't hold it (#2037). Kept, it is found held by that spyc
+//! ([`Orphan::held_by`]), to be shown and never restored or discarded: one
+//! stopped past its lease, which answers nothing, or one taking it back. A
+//! spyc's start offers to restore or discard the rest (`app::orphan_jars`); a
+//! discard ends one and its program.
 
 use std::collections::HashMap;
 use std::ffi::OsString;

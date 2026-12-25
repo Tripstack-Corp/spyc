@@ -2,12 +2,11 @@
 // Helpers outside `#[test]` fns, where `.config/clippy.toml`'s test allowance stops.
 #![allow(clippy::unwrap_used)]
 
-//! S3: upgrades between this jar and one built to differ, both ways. The
-//! other jar is this source built with `--features differ`: wire and
-//! handover-blob version 2, and a frame version 1 doesn't know.
-//! `SPYC_JAR_DIFFER_BIN` names it; `make test-jar-differ` builds it and runs
-//! these, as `make test` and CI do. ("Meeting another version" in
-//! `docs/JAR_PROTOCOL.md`.)
+//! Upgrades between this jar and one built to differ, both ways. The other
+//! jar is this source built with `--features differ`: wire and handover-blob
+//! version 2, and a frame version 1 doesn't know. `SPYC_JAR_DIFFER_BIN` names
+//! it; `make test-jar-differ` builds it and runs these, as `make test` and CI
+//! do. ("Meeting another version" in `docs/JAR_PROTOCOL.md`.)
 
 use std::io::Write;
 use std::os::unix::net::UnixStream;

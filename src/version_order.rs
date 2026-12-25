@@ -1,7 +1,7 @@
 //! Which of two spyc versions is the older one: what is asked before an older
-//! build takes a session or a tab's jar over from a newer one (#1439, the
-//! owner's ruling), and nothing else. A build whose version can't be read is
-//! never called older, and the same version from other sources isn't either.
+//! build takes a session or a tab's jar over from a newer one (#1439), and
+//! nothing else. A build whose version can't be read is never called older,
+//! and the same version from other sources isn't either.
 //!
 //! The order is semver's, so `3.0.0-CURRENT` comes before `3.0.0-rc.1`, and
 //! that before `3.0.0`.

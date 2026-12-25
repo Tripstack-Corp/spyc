@@ -220,6 +220,27 @@ pub fn without_comments(src: &str) -> String {
     out.into_iter().collect()
 }
 
+/// Every comment line of `src`: its 1-based line and its text from the
+/// comment's start (a block comment's later lines whole).
+pub fn comment_lines(src: &str) -> Vec<(usize, String)> {
+    let chars: Vec<char> = src.chars().collect();
+    let (mut line, mut counted) = (1, 0);
+    let mut found = Vec::new();
+    for span in spans(&chars) {
+        line += chars[counted..span.from]
+            .iter()
+            .filter(|c| **c == '\n')
+            .count();
+        counted = span.from;
+        if span.inner.is_some() || chars[span.from] != '/' {
+            continue;
+        }
+        let text: String = chars[span.from..span.to].iter().collect();
+        found.extend((line..).zip(text.split('\n').map(str::to_string)));
+    }
+    found
+}
+
 /// Every string and raw string literal in `src`, outside comments: the
 /// 1-based line it starts on, and its text as source spells it, escapes
 /// and all.
@@ -756,9 +777,8 @@ mod tests {
     }
 
     /// Braces, and the attribute, inside a string, a char, a raw string or a
-    /// comment are text, not code: a `"}"` in a test module doesn't end it
-    /// (slice S's false hits, `src/app/tasks.rs`), and a `"{"` doesn't swallow
-    /// the production code after it (#1462).
+    /// comment are text, not code: a `"}"` in a test module doesn't end it,
+    /// and a `"{"` doesn't swallow the production code after it (#1462).
     #[test]
     fn braces_and_the_attribute_in_literals_and_comments_are_not_code() {
         for (what, inside) in [
@@ -792,8 +812,8 @@ mod tests {
                 "{what}: the test module ended early:\n{prod}"
             );
         }
-        // Production after a file's trailing test module is still read (slice
-        // P: a `Duration` constant there went unchecked).
+        // Production after a file's trailing test module is still read, a
+        // `Duration` constant there among it.
         let src = concat!(
             "fn before() {}\n",
             "#[cfg(test)]\n",

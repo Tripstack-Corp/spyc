@@ -88,7 +88,8 @@ pub struct Snapshot {
     pub mode: Option<Sample<Mode>>,
     pub compaction: Option<Sample<u64>>,
     pub limit_bucket: Option<Sample<String>>,
-    /// B1 verified neither current occupancy nor a populated rollout limit window.
+    /// Always `None`: no rollout is known to give the context in use, nor a
+    /// populated limit window.
     pub context_percent: Option<u8>,
     pub limits: Option<Sample<LimitState>>,
     pub tools: Vec<Tool>,

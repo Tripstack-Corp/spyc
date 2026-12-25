@@ -1,6 +1,6 @@
-//! A bracketed paste cut by its owner's going (#1843, R21): the jar writes
-//! the end of one whose start the program was given and whose end it wasn't,
-//! and types nothing otherwise.
+//! A bracketed paste cut by its owner's going (#1843): the jar writes the end
+//! of one whose start the program was given and whose end it wasn't, and types
+//! nothing otherwise.
 
 use super::*;
 
@@ -148,8 +148,8 @@ fn a_cut_pastes_end_outlives_the_next_owner_too() {
     assert_closed_once(&p.then_types(true), b"unread");
 }
 
-/// A paste goes as several frames when it is long (R14). An owner that goes
-/// between two leaves the program in a paste whose end was never sent.
+/// A paste goes as several frames when it is long. An owner that goes between
+/// two leaves the program in a paste whose end was never sent.
 #[test]
 fn a_paste_whose_last_frames_were_never_sent_is_closed() {
     let mut p = Pasted::new();

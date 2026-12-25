@@ -58,7 +58,7 @@ fn spyc_r_mid_attach_restores_only_a_copy(what: &str) {
     no_check_fired(&world, &format!("after the :attach {what}"));
 }
 
-/// The refuter's probe A2.
+/// With a project on its way by `:attach project`, not yet taken.
 #[test]
 fn spyc_r_mid_attach_project_restores_only_a_copy() {
     spyc_r_mid_attach_restores_only_a_copy("project");

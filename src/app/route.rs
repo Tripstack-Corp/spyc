@@ -323,8 +323,8 @@ impl App {
             pager_mount: self.focused_top_pager_mount(),
             has_scroll_pager: self.view.project().scroll_pager.is_some(),
             has_pane_tabs: self.runtime.project().pane_tabs.is_some(),
-            // MVU Phase 5: read from the Model snapshot (refreshed at
-            // loop-top), not the live host — decouples routing from Runtime.
+            // Read from the Model snapshot (refreshed at loop-top), not the
+            // live host — decouples routing from Runtime.
             pane_scrolling: self.state.active_project().pane.pane_snapshot.is_scrolling,
             pane_closed: self.state.active_project().pane.pane_snapshot.is_closed,
             resolver_pending: self.state.resolver.is_pending(),
@@ -1042,8 +1042,8 @@ mod tests {
     fn paste_into_scrollback_pager_never_reaches_bottom_pane() {
         // `^a v` scrollback: the sharp case, because `focus` is still `Pane`
         // (the scrollback replaces the pty's draw, not its focus) — so the
-        // pane-forward arm is one condition away, and the pre-campaign code
-        // took it. Searching that scrollback is the issue's own workflow.
+        // pane-forward arm is one condition away, and the code once took it.
+        // Searching that scrollback is the issue's own workflow.
         let snap = RouteSnapshot {
             has_scroll_pager: true,
             has_pane_tabs: true,

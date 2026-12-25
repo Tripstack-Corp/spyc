@@ -1,6 +1,6 @@
 //! The jar store's sweep and the entries running spycs start their jars
-//! from (the 3.0 review, C10): a long-lived spyc of another build keeps its
-//! entry however long it goes untouched, since it holds it.
+//! from (#1444): a long-lived spyc of another build keeps its entry however
+//! long it goes untouched, since it holds it.
 
 // A module of its own, which the jar's source scans read as a test's.
 #[cfg(test)]
@@ -51,10 +51,10 @@ mod checks {
         .unwrap();
     }
 
-    /// C10: a spyc of another build that has run past the sweep's age with no
-    /// live jar holds its entry (a shared lock on the entry's `held` file,
-    /// for its life), and another spyc's sweep leaves it, so that spyc's
-    /// next jar starts. An old entry nobody holds still goes.
+    /// A spyc of another build that has run past the sweep's age with no live
+    /// jar holds its entry (a shared lock on the entry's `held` file, for its
+    /// life), and another spyc's sweep leaves it, so that spyc's next jar
+    /// starts. An old entry nobody holds still goes.
     #[test]
     fn an_entry_a_running_spyc_holds_survives_another_spycs_sweep() {
         let dir = TestDir::new("jst");
@@ -130,10 +130,10 @@ mod checks {
         assert_eq!(sweep(), [this], "an entry let go and old goes");
     }
 
-    /// Refuter round 3 on #1721: a jar with no store keeps its copies in
-    /// `jar-bin` beside its socket, where one a jar kept after a busy
-    /// upgrade outlived it, swept by nothing. A session's sweep takes an old
-    /// copy there that no live jar runs, as it takes a store's entry.
+    /// #1721: a jar with no store keeps its copies in `jar-bin` beside its
+    /// socket, where one a jar kept after a busy upgrade outlived it, swept
+    /// by nothing. A session's sweep takes an old copy there that no live jar
+    /// runs, as it takes a store's entry.
     #[test]
     fn an_old_copy_beside_the_sockets_is_swept() {
         use std::os::unix::fs::PermissionsExt;
@@ -151,11 +151,10 @@ mod checks {
         assert!(fresh.join("spyc-jar").exists(), "a fresh copy was swept");
     }
 
-    /// The owner's ruling on refuter round 3's sweep: a copy an upgrade
-    /// made, in `jar-bin` beside the pane jars' sockets or the sessions',
-    /// goes only once the sweep can lock it. One its jar holds (kept after a
-    /// busy upgrade) stays however long untouched; an old one nobody holds
-    /// goes from either folder.
+    /// A copy an upgrade made, in `jar-bin` beside the pane jars' sockets or
+    /// the sessions', goes only once the sweep can lock it. One its jar holds
+    /// (kept after a busy upgrade) stays however long untouched; an old one
+    /// nobody holds goes from either folder.
     #[test]
     fn a_copy_goes_only_when_the_sweep_can_lock_it() {
         use std::os::unix::fs::PermissionsExt;
@@ -195,9 +194,9 @@ mod checks {
         );
     }
 
-    /// Refuter round 3's nit: a copy a jar was making when it was killed
-    /// keeps its hidden `.<name>.making` name; old and lockable alone, it
-    /// goes, and one a jar is making (locked) stays.
+    /// A copy a jar was making when it was killed keeps its hidden
+    /// `.<name>.making` name; old and lockable alone, it goes, and one a jar
+    /// is making (locked) stays.
     #[test]
     fn a_copy_left_half_made_goes_once_old_and_unlocked() {
         use std::os::unix::fs::PermissionsExt;

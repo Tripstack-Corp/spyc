@@ -1,7 +1,7 @@
-//! A jar that holds its lock and answers nothing (the 3.0 review, C3): its
-//! tab reads `[not answering]` within a few of spyc's pings, not once some
-//! buffer fills, and reads as live again once the jar answers, nothing typed.
-//! The jar is stopped with `SIGSTOP` and continued by the test.
+//! A jar that holds its lock and answers nothing (#1428): its tab reads
+//! `[not answering]` within a few of spyc's pings, not once some buffer
+//! fills, and reads as live again once the jar answers, nothing typed. The
+//! jar is stopped with `SIGSTOP` and continued by the test.
 
 use super::jar_start::{built_jar, jar_app, land, short_dir, shows, tabs};
 use super::*;
@@ -39,9 +39,8 @@ fn bar_says(app: &mut App, want: bool) {
     }
 }
 
-/// C3: a jarred tab whose jar is stopped reads `[not answering]` within a
-/// bound tied to spyc's pings (a few seconds; the review saw nothing for 20
-/// minutes idle on macOS, 10 on Linux), and its jar continued, the tab is
+/// A jarred tab whose jar is stopped reads `[not answering]` within a bound
+/// tied to spyc's pings (a few seconds), and its jar continued, the tab is
 /// live again with no key typed: its program's output shows.
 #[test]
 fn a_stopped_jars_tab_reads_not_answering_and_live_again_once_it_answers() {

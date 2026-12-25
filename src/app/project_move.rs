@@ -1,30 +1,29 @@
-//! `:detach project [name]` (S5): a project leaves this spyc for a session of
-//! its own, its tabs running on in their jars. spyc saves the project as a
-//! session under a new name, synced to disk before any jar is let go, so a
-//! crash at any point leaves the project's tabs running and a file that says
-//! where they are (finding 6). Then, as `^d` does (SPYC-TRAP
-//! `handover-ready-before-release`), it starts the session's own jar with a
-//! spyc in it at once, keys dropped meanwhile; only once that jar runs does it
-//! end its connection to each of the project's jars as a crash would and drop
-//! the project without signalling a program. That spyc restores the save made
-//! here, by its id, and takes each jar back as this spyc lets it go
-//! (`detach::restore_own_session`, `pane::jar::take`), and `spyc attach
-//! NAME` reaches it. It is started as a `^d`'s is (`detach::handover_argv`),
-//! told this spyc's pid: a jar that still names this spyc, which has ended its
-//! connection but runs on, is waited for until it lets go, never taken for
-//! another spyc's and left detached (#2133). When the jar doesn't start, the
-//! project stays, every jar still this spyc's, and the moved session's file
-//! goes (#2037).
+//! `:detach project [name]`: a project leaves this spyc for a session of its
+//! own, its tabs running on in their jars. spyc saves the project as a session
+//! under a new name, synced to disk before any jar is let go, so a crash at any
+//! point leaves the project's tabs running and a file that says where they are.
+//! Then, as `^d` does (SPYC-TRAP `handover-ready-before-release`), it starts
+//! the session's own jar with a spyc in it at once, keys dropped meanwhile;
+//! only once that jar runs does it end its connection to each of the project's
+//! jars as a crash would and drop the project without signalling a program.
+//! That spyc restores the save made here, by its id, and takes each jar back as
+//! this spyc lets it go (`detach::restore_own_session`, `pane::jar::take`), and
+//! `spyc attach NAME` reaches it. It is started as a `^d`'s is
+//! (`detach::handover_argv`), told this spyc's pid: a jar that still names this
+//! spyc, which has ended its connection but runs on, is waited for until it
+//! lets go, never taken for another spyc's and left detached (#2133). When the
+//! jar doesn't start, the project stays, every jar still this spyc's, and the
+//! moved session's file goes (#2037).
 //!
 //! What a save doesn't keep goes with the project too: its tabs' scope claims,
 //! and each tab's last status report (`SavedTab::live`), since an agent
 //! blocked on a prompt reports nothing until it's answered. An agent's MCP
-//! proxy follows its jar to the new spyc (R30a): this spyc answers the moved
-//! panes' next request "not run" and closes their connections
-//! (`mcp::panes_moved`), and the proxy sends that request on (#2107). It
-//! does so from the moment the move starts, so no call is answered here as
-//! a moving tab's own while the new session's jar starts; when that jar
-//! doesn't start, it answers them again (#2037).
+//! proxy follows its jar to the new spyc (`JAR_PROTOCOL.md` R30a): this spyc
+//! answers the moved panes' next request "not run" and closes their connections
+//! (`mcp::panes_moved`), and the proxy sends that request on (#2107). It does
+//! so from the moment the move starts, so no call is answered here as a moving
+//! tab's own while the new session's jar starts; when that jar doesn't start,
+//! it answers them again (#2037).
 //!
 //! `:attach project NAME` is the way back: another running session's projects
 //! come into this spyc. `:attach` lists the sessions there are. This spyc asks
@@ -828,8 +827,8 @@ pub(super) fn land_carried_status(info: &mut TabInfo, adopted: bool) {
     let Some(live) = info.carried_live.take().filter(|_| adopted) else {
         return;
     };
-    // A state a later spyc knows and this one doesn't lands as working,
-    // as a report of it would (#1449 H11).
+    // A state a later spyc knows and this one doesn't lands as working, as a
+    // report of it would (#1449).
     let Some(status) =
         crate::mcp_cmd::applied_status(&live.status).and_then(AgentActivity::reportable)
     else {
@@ -848,13 +847,13 @@ pub(super) fn land_carried_status(info: &mut TabInfo, adopted: bool) {
 mod tests {
     use super::*;
 
-    /// #1742, the owner's ruling, with #2037's held keys (owner ruling 55): a
-    /// detached session's jar that hasn't answered is said so, with how to
-    /// stop waiting; `^d`, typed while keys are held, stops it, its worker
-    /// ends that jar by its pid, and the detach says it stopped. A `^d`
-    /// before that note is dropped like any key. The jar here is held at
-    /// `lock-taken`, so it never answers, and writes its pid only after that
-    /// note shows, as a jar slow to start on a loaded machine does (#2322).
+    /// #1742, with #2037's held keys: a detached session's jar that hasn't
+    /// answered is said so, with how to stop waiting; `^d`, typed while keys
+    /// are held, stops it, its worker ends that jar by its pid, and the detach
+    /// says it stopped. A `^d` before that note is dropped like any key. The
+    /// jar here is held at `lock-taken`, so it never answers, and writes its
+    /// pid only after that note shows, as a jar slow to start on a loaded
+    /// machine does (#2322).
     #[test]
     fn a_detached_sessions_jar_that_hasnt_answered_is_stopped_by_ctrl_d() {
         let tmp = tempfile::Builder::new()
@@ -983,10 +982,10 @@ mod tests {
         pid.unwrap()
     }
 
-    /// The owner's ruling of 2026-12-10, at `:detach project`: the detached
-    /// session's name holds a crash's leftovers, a socket nothing listens at,
-    /// with a lock file nothing holds or with none. Its jar starts there;
-    /// held at `lock-taken`, it then hasn't answered, and `^d` stops it.
+    /// At `:detach project`, the detached session's name holds a crash's
+    /// leftovers, a socket nothing listens at, with a lock file nothing holds
+    /// or with none. Its jar starts there; held at `lock-taken`, it then hasn't
+    /// answered, and `^d` stops it.
     fn detach_project_at_a_dead_socket(lock_file: bool) {
         let tmp = tempfile::Builder::new()
             .prefix("md")
@@ -1127,8 +1126,8 @@ mod tests {
         assert!(info.carried_live.is_none());
     }
 
-    /// #1449 H11 on the move path: a project moved from a later spyc carries
-    /// a state this spyc doesn't know, and it lands as working.
+    /// #1449 on the move path: a project moved from a later spyc carries a
+    /// state this spyc doesn't know, and it lands as working.
     #[test]
     fn a_carried_state_this_spyc_doesnt_know_lands_as_working() {
         let mut info = carrying("a-later-state");

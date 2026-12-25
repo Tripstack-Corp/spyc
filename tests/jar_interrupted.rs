@@ -1,11 +1,11 @@
 #![cfg(unix)]
-//! B12: a read of a jar's connection that a signal interrupts goes on
+//! #1344: a read of a jar's connection that a signal interrupts goes on
 //! waiting, as an uninterrupted one does. An interrupted read is no lost
 //! connection: Linux fails a socket read that has a timeout with `EINTR`,
-//! whatever `SA_RESTART` says, both when a handled signal reaches the
-//! reading thread and when the process is stopped and continued; macOS
-//! restarts it. Each test reads from a jar of its own that welcomes the
-//! client and then says nothing until told.
+//! whatever `SA_RESTART` says, both when a handled signal reaches the reading
+//! thread and when the process is stopped and continued; macOS restarts it.
+//! Each test reads from a jar of its own that welcomes the client and then
+//! says nothing until told.
 // Helpers outside `#[test]` fns, where `.config/clippy.toml`'s test allowance stops.
 #![allow(clippy::unwrap_used)]
 

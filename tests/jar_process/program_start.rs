@@ -26,9 +26,9 @@ fn cwd_of(pid: u32) -> PathBuf {
     }
 }
 
-/// Review finding B6 (issue #1443): a jar works in `/`, so a volume that was
-/// open in a column when its tab started can be ejected while the jar runs;
-/// its program still starts where it was started.
+/// A jar works in `/`, so a volume that was open in a column when its tab
+/// started can be ejected while the jar runs; its program still starts where it
+/// was started (#1443).
 #[test]
 fn a_jar_holds_no_directory_and_its_program_starts_where_it_was_started() {
     let here = std::env::current_dir()
@@ -59,11 +59,11 @@ fn ignores_ttou(text: &str) -> bool {
     mask & (1 << 21) != 0
 }
 
-/// Review finding B6 (issue #1443): a program in a jar started by one that
-/// ignores `SIGTTOU`, as spyc does, treats `SIGTTOU` as a plain child of
-/// the test does, so `stty tostop` works for its background jobs. Only that
-/// signal is compared: on Alpine the shells between leave a plain child's
-/// inherited `SIGQUIT` and the program's apart, whatever the jar does.
+/// A program in a jar started by one that ignores `SIGTTOU`, as spyc does,
+/// treats `SIGTTOU` as a plain child of the test does, so `stty tostop` works
+/// for its background jobs. Only that signal is compared: on Alpine the shells
+/// between leave a plain child's inherited `SIGQUIT` and the program's apart,
+/// whatever the jar does (#1443).
 #[cfg(target_os = "linux")]
 #[test]
 fn a_jarred_program_ignores_what_a_plain_child_ignores() {
@@ -220,11 +220,11 @@ fn a_hangup_ends_a_program_whose_jars_starter_ignored_it() {
     );
 }
 
-/// Issue #1696's refuter: a program named by a path to a script with no `#!`
-/// line runs through `/bin/sh`, as `execvp` runs it on macOS and glibc.
-/// musl's `execvp` runs no shell for it, so neither does a jar built on
-/// musl. The script is written by a shell of its own, so no child this test
-/// process forks meanwhile holds it open for writing when the jar runs it.
+/// A program named by a path to a script with no `#!` line runs through
+/// `/bin/sh`, as `execvp` runs it on macOS and glibc. musl's `execvp` runs no
+/// shell for it, so neither does a jar built on musl. The script is written by
+/// a shell of its own, so no child this test process forks meanwhile holds it
+/// open for writing when the jar runs it (#1696).
 #[cfg(not(target_env = "musl"))]
 #[test]
 fn a_script_with_no_interpreter_line_runs_through_the_shell() {
@@ -246,9 +246,9 @@ fn a_script_with_no_interpreter_line_runs_through_the_shell() {
     read_until(&mut owner, true, |s| s.contains("no-interpreter-line-ran"));
 }
 
-/// Review finding B6, as its refuter found it: a jar starts while the
-/// directory its starter works in has been deleted (a column showing a
-/// directory something then removed), since it needs no directory of its own.
+/// A jar starts while the directory its starter works in has been deleted (a
+/// column showing a directory something then removed), since it needs no
+/// directory of its own.
 #[test]
 fn a_jar_starts_from_a_directory_since_deleted() {
     let gone = tempfile::Builder::new()
@@ -332,13 +332,12 @@ fn a_first_owner_is_welcomed_however_long_the_programs_start_takes() {
     });
 }
 
-/// Round 7 of slice J's refuter, on #1473: the jar's start notice never
-/// lands among the program's own output. The watch found the program not
-/// started, and the program started and printed before the line was
-/// written: the line came after the program's first words. The watch stands
-/// between its finding and its write (`start-checked`) while the program
+/// The jar's start notice never lands among the program's own output. A program
+/// that starts and prints after the watch found it not started, and before the
+/// line is written, would have the line follow its first words. The watch
+/// stands between its finding and its write (`start-checked`) while the program
 /// runs and prints; let go, no notice may follow, which a line the program
-/// prints later, once the watch is done (`start-watched`), shows.
+/// prints later, once the watch is done (`start-watched`), shows (#1473).
 #[test]
 fn a_start_notice_never_follows_the_programs_own_output() {
     let pause = Pause::new(&["program-start", "start-checked", "start-watched"]);

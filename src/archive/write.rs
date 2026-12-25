@@ -1598,7 +1598,7 @@ mod tests {
     /// The state root swapped for a link after spyc's start checked and held
     /// it, the folder it leads to holding another file at each staged place:
     /// `:archive write` packs the checked root's staged copies, an edited
-    /// member and an untouched one, never theirs (refuter round 3, finding 2).
+    /// member and an untouched one, never theirs.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_repack_after_a_root_swap_packs_the_checked_roots_copies() {

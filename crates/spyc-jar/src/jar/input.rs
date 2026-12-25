@@ -4,17 +4,17 @@
 //! A program that stops reading its terminal fills the PTY's buffer, and a
 //! write to it waits. Here only this thread waits, on the PTY and the
 //! park's bell, so it can still park for an upgrade, and the owner's
-//! connection goes on being heard: its pings, its signals, its going (review
-//! finding 4). When an owner goes, the program is handed what it takes at
-//! once of what that owner sent, in order: every line the owner sent before
-//! its end is acted on. What the program isn't taking goes with the owner, as
-//! a terminal's unsent keys go when the terminal closes, the chunk this
-//! thread holds included. A bracketed paste whose start the program was given
-//! and whose end went with its owner, or was never sent, is closed: the jar
-//! writes what is missing of its end before any later input (R21, #1843), or
-//! the next owner's keys would go into it. The jar follows the pastes it
-//! writes ([`Paste`]), so it types an end for no other; an upgrade carries
-//! nothing of it, and a paste an owner had begun before one is left open.
+//! connection goes on being heard: its pings, its signals, its going. When an
+//! owner goes, the program is handed what it takes at once of what that owner
+//! sent, in order: every line the owner sent before its end is acted on. What
+//! the program isn't taking goes with the owner, as a terminal's unsent keys go
+//! when the terminal closes, the chunk this thread holds included. A bracketed
+//! paste whose start the program was given and whose end went with its owner,
+//! or was never sent, is closed: the jar writes what is missing of its end
+//! before any later input (#1843), or the next owner's keys would go into it.
+//! The jar follows the pastes it writes ([`Paste`]), so it types an end for no
+//! other; an upgrade carries nothing of it, and a paste an owner had begun
+//! before one is left open.
 
 use std::collections::VecDeque;
 use std::fs::File;

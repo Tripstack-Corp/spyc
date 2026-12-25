@@ -11,11 +11,11 @@
 //! - [`jar`]: the jar itself: the program, the event log, the owner's lease.
 //! - [`pty`]: the program's PTY, opened and spawned without `unsafe`.
 //! - [`handover`] and [`upgrade`]: the jar replacing its own binary across
-//!   `exec` (R33), and the blob that carries it; [`store`]: the one file an
-//!   upgrade runs; `validation`: what the new binary's check answers;
-//!   `holder`: the child that keeps the sockets across the `exec`;
-//!   `resume`: the new image taking over; `held`: a new image that
-//!   couldn't resume, holding the program it was handed.
+//!   `exec`, and the blob that carries it; [`store`]: the one file an upgrade
+//!   runs; `validation`: what the new binary's check answers; `holder`: the
+//!   child that keeps the sockets across the `exec`; `resume`: the new image
+//!   taking over; `held`: a new image that couldn't resume, holding the program
+//!   it was handed.
 //! - [`lock`]: the lock a jar holds beside its socket for its life, which
 //!   tells a busy jar from a gone one; [`limits`]: the time limits a client
 //!   relies on.

@@ -1,11 +1,10 @@
-//! A new connection: who is at the other end (R26), its `hello`, and the
-//! lease an owner takes with it.
+//! A new connection: who is at the other end, its `hello`, and the lease an
+//! owner takes with it.
 //!
 //! Until its `hello` shows the token, and for as long as it lasts if it is a
 //! lookup, a connection is tokenless. At most [`MAX_TOKENLESS`] are open at
 //! once, the oldest closed to admit another, so they can't take the threads
-//! and descriptors that the jar's owner, its readers and an upgrade need
-//! (review finding 5).
+//! and descriptors that the jar's owner, its readers and an upgrade need.
 
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -22,7 +21,7 @@ const MAX_TOKENLESS: usize = 16;
 /// Whether a connection of `role` may join the `others` a handover would
 /// carry besides the owner's: at most [`crate::handover::MAX_CONNS`] in
 /// all, one place kept for an owner, so an upgrade's connections always
-/// fit (S7(b), #1723). A lookup isn't carried; an owner always has its place.
+/// fit (#1723). A lookup isn't carried; an owner always has its place.
 const fn room_for(role: Role, others: usize) -> Result<(), (u16, &'static str)> {
     match role {
         Role::Lookup | Role::Owner => Ok(()),
@@ -149,19 +148,19 @@ fn peer_creds(stream: &UnixStream) -> std::io::Result<nix::sys::socket::UnixCred
     )?)
 }
 
-/// R26: the user at the other end of `stream`.
+/// The user at the other end of `stream`.
 #[cfg(target_os = "linux")]
 fn peer_uid(stream: &UnixStream) -> std::io::Result<u32> {
     Ok(peer_creds(stream)?.uid())
 }
 
-/// R26: the user at the other end of `stream`.
+/// The user at the other end of `stream`.
 #[cfg(target_os = "macos")]
 fn peer_uid(stream: &UnixStream) -> std::io::Result<u32> {
     Ok(nix::unistd::getpeereid(stream)?.0.as_raw())
 }
 
-/// R26: no way to tell who connected, so nobody may.
+/// No way to tell who connected, so nobody may.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn peer_uid(_stream: &UnixStream) -> std::io::Result<u32> {
     Err(std::io::Error::other(
@@ -169,7 +168,8 @@ fn peer_uid(_stream: &UnixStream) -> std::io::Result<u32> {
     ))
 }
 
-/// R26: whether the peer on `stream` is `uid`. One that can't be told is not.
+/// Whether the peer on `stream` is `uid` (`JAR_PROTOCOL.md` R26). One that
+/// can't be told is not.
 pub fn peer_is(stream: &UnixStream, uid: u32) -> bool {
     peer_uid(stream).is_ok_and(|p| p == uid)
 }
@@ -205,7 +205,7 @@ pub fn peer_pid(_stream: &UnixStream) -> std::io::Result<u32> {
 
 /// Writing to a socket whose peer has gone answers `EPIPE` rather than raising
 /// `SIGPIPE`, whatever the jar's disposition: a failed `exec` leaves it at
-/// the default (review finding A1).
+/// the default.
 // SPYC-TRAP(jar-no-sigpipe): every socket the jar writes is made so here or
 // by std, and every `sendmsg` carries [`NO_SIGNAL`]; one write that isn't
 // ends the jar and its program after a failed upgrade.
@@ -312,7 +312,7 @@ pub(super) fn serve(shared: &Arc<Shared>, sock: Arc<UnixStream>, ticket: u64) {
         }
         Role::Owner | Role::Reader | Role::Lookup => Ok(()),
     };
-    // S7(b), #1723: no more connections than a handover carries.
+    // No more connections than a handover carries (#1723).
     let allowed = allowed.and_then(|()| room_for(role, others_carried(shared, &st)));
     if let Err((r, why)) = allowed {
         drop(st);
@@ -321,8 +321,8 @@ pub(super) fn serve(shared: &Arc<Shared>, sock: Arc<UnixStream>, ticket: u64) {
     }
     let id = st.next_conn;
     st.next_conn += 1;
-    // Decision M: the program held for its first owner starts now, before
-    // the welcome, which carries its pid.
+    // The program held for its first owner starts now, before the welcome,
+    // which carries its pid.
     if role == Role::Owner {
         match shared.start_program(&st) {
             Ok(Some(pid)) => super::life::watch_start(shared, pid, st.log.head),
@@ -438,8 +438,8 @@ fn spare() -> Option<std::fs::File> {
 
 #[cfg(test)]
 mod tests {
-    /// S7(b): readers and the program fill all but one of a handover's
-    /// places, which an owner always has; lookups aren't carried.
+    /// Readers and the program fill all but one of a handover's places, which
+    /// an owner always has; lookups aren't carried.
     #[test]
     fn a_handover_has_room_for_its_owner_whoever_came_first() {
         use super::room_for;
@@ -551,12 +551,12 @@ mod tests {
         ready.shared
     }
 
-    /// Review finding F6 (R26): a connection is served only when its peer is
-    /// the jar's user, as `serve` reads it from the jar (`Shared::uid`, set
-    /// once as the jar is set up). A jar set up as another user's must close
-    /// the test's own connection before a byte of it is read; one set up as
-    /// the test's user welcomes the same connection. Without the check, or
-    /// with `serve` asking anything but the jar's user, both are welcomed.
+    /// A connection is served only when its peer is the jar's user, as `serve`
+    /// reads it from the jar (`Shared::uid`, set once as the jar is set up). A
+    /// jar set up as another user's must close the test's own connection before
+    /// a byte of it is read; one set up as the test's user welcomes the same
+    /// connection. Without the check, or with `serve` asking anything but the
+    /// jar's user, both are welcomed.
     #[test]
     fn a_connection_from_another_user_is_closed_unheard() {
         let nanos = std::time::SystemTime::now()

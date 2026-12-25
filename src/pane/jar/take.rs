@@ -1,5 +1,5 @@
 //! Taking a running jar back, as a restored or lapsed tab's, and ending the
-//! program a jar holds before its tab starts again (review 3.0: C2, P1).
+//! program a jar holds before its tab starts again (#1344, #1396).
 //!
 //! A tab this spyc owned is taken back for as long as its jar runs. A jar
 //! that's silent is asked again, try after try, never given up on after one
@@ -7,8 +7,7 @@
 //! (the tab's own, closed a moment before) is asked again once the jar says
 //! that connection has gone. Only a jar another spyc owns, one this spyc has
 //! no token for, one that refuses it, or one the ownership check doesn't
-//! trust (the 3.0 review, E2) leaves the tab detached, its screen saying
-//! which.
+//! trust (#1404) leaves the tab detached, its screen saying which.
 //!
 //! A spyc a `^d` or a `:detach` started in a session's own jar, and one an
 //! `:attach` gives a session to, is told which spyc it took the session from
@@ -69,8 +68,8 @@ fn lock_is_free(socket: &Path) -> bool {
 /// Whether a fact shows that the jar at `socket` ended: the process its
 /// record names, `process`, doesn't run, or, for a record that names none,
 /// its lock file is there and nothing holds it. Without one, a jar whose
-/// socket and lock file are gone may run on (R4-1), so nothing says that it
-/// has gone (#2061).
+/// socket and lock file are gone may run on, so nothing says that it has gone
+/// (#2061).
 pub fn shown_ended(socket: &Path, process: Option<JarProcess>) -> bool {
     process.map_or_else(|| lock_is_free(socket), |jar| !super::runs(jar))
 }
@@ -143,9 +142,9 @@ pub(super) const OWNER_SPYC: &str = "owner_spyc";
 /// `PID#INSTANCE@HOST` ([`super::owner_word`]), its instance
 /// [`own_instance`]. Over an ssh forward the jar's peer is sshd, so the pid
 /// the jar gives for its owner names no spyc; and two spycs with one pid on
-/// one host are two owners by their instance (owner ruling 77). The pid and
-/// the instance stay across an `:upgrade` in place, an `exec`, as a jar's
-/// lease on a connection that `exec` closed does until the jar sees it gone.
+/// one host are two owners by their instance. The pid and the instance stay
+/// across an `:upgrade` in place, an `exec`, as a jar's lease on a connection
+/// that `exec` closed does until the jar sees it gone.
 pub fn own_spyc() -> &'static str {
     static OWN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     OWN.get_or_init(|| me().word())
@@ -288,8 +287,8 @@ const SINCE_OWNER_SPYC: [&str; 4] = [
 /// `owner_spyc`, when it gave one (#2182), else by the pid the jar gives
 /// for it. A spyc on another host is never this one, nor one this spyc took
 /// a session from; nor is one with this pid on this host but another
-/// instance this one (owner ruling 77). The pid the jar gives with no word
-/// is never judged gone: over an ssh forward it is another host's.
+/// instance this one. The pid the jar gives with no word is never judged
+/// gone: over an ssh forward it is another host's.
 ///
 /// SPYC-TRAP(session-gone-only-here): a spyc whose pid no process of this
 /// table has is gone (#2225), whatever instance its word names, only where
@@ -480,8 +479,8 @@ enum Try {
     Owned,
     Refused(String),
     NoToken,
-    /// The ownership check refused the jar's socket (the 3.0 review, E2):
-    /// evidence about the socket, so it isn't asked again.
+    /// The ownership check refused the jar's socket: evidence about the
+    /// socket, so it isn't asked again.
     Untrusted(String),
     /// No welcome in time, or the connection lost after one: the jar is
     /// asked again for as long as it runs.
@@ -760,8 +759,8 @@ fn met_tab(socket: &Path, met: UnknownKind, size: (u16, u16)) -> Jarred {
     link::detached(socket, &link::met_screen(met), size)
 }
 
-/// A detached tab whose jar `jar` runs but can't be reached at `socket`
-/// (R4-1): nothing started, and `^a R` takes it back once it can be.
+/// A detached tab whose jar `jar` runs but can't be reached at `socket`:
+/// nothing started, and `^a R` takes it back once it can be.
 fn unreached_tab(socket: &Path, jar: JarProcess, size: (u16, u16)) -> Jarred {
     let why = format!(
         "This tab's jar still runs (pid {}), but can't be reached: its socket at {} and its \
@@ -869,8 +868,8 @@ pub fn owned_elsewhere_now(socket: &Path, wait: Duration) -> Option<OtherSpyc> {
 }
 
 /// A jar that welcomed this spyc as its owner, taken: its snapshot chosen
-/// and its replay asked for, or, for a lapsed capture or task (C6), its
-/// replay asked for from `replay_from`, where its host had read to.
+/// and its replay asked for, or, for a lapsed capture or task, its replay
+/// asked for from `replay_from`, where its host had read to.
 fn take(
     mut client: Client,
     welcome: Msg,
@@ -1201,9 +1200,9 @@ mod tests {
         );
     }
 
-    /// R4-1, refuter round 3 (D2): a take-back learns its jar's pid from its
-    /// owner connection's peer, never from a lookup it would wait on, which
-    /// under load could leave the saved tab without it. Fails closed.
+    /// A take-back learns its jar's pid from its owner connection's peer,
+    /// never from a lookup it would wait on, which under load could leave the
+    /// saved tab without it. Fails closed.
     #[test]
     fn a_take_back_asks_its_jar_no_lookup_for_its_pid() {
         let src = crate::guard_support::production_half(include_str!("take.rs"));

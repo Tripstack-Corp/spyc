@@ -1,13 +1,13 @@
-//! Unit tests relocated from app/mod.rs (800-LoC campaign): registry/quit
-//! guards, refresh + post-chord timing, layout, history buckets, and the
-//! pure text/format helpers. Nested-module imports use `super::super::` to
-//! reach the `app` module from this child.
+//! Unit tests of the `app` module: registry/quit guards, refresh + post-chord
+//! timing, layout, history buckets, and the pure text/format helpers.
+//! Nested-module imports use `super::super::` to reach the `app` module from
+//! this child.
 
 #[cfg(test)]
 mod guard_tests {
-    /// Anti-monolith guardrail. `app/mod.rs` was a ~12k-line monolith;
-    /// REFACTOR_PLAN Phases 1–2 decomposed it into focused `src/app/`
-    /// modules. This test fails if `mod.rs` creeps back toward that —
+    /// Anti-monolith guardrail. `app/mod.rs` was a ~12k-line monolith and is
+    /// now split into focused `src/app/` modules. This test fails if
+    /// `mod.rs` creeps back toward that:
     /// new render/key/command/action/session logic belongs in the
     /// matching child module (or a new one), not appended here.
     ///
@@ -21,9 +21,9 @@ mod guard_tests {
     ///
     /// Ratcheted 4000 → 1500 after the impl-extraction sweep left mod.rs at
     /// ~1076 lines (a guard that allows tripling isn't guarding), then 1500 →
-    /// 1350 when the pre-2.1 review caught it at **1495 of 1500** — five lines
-    /// of headroom, which turns the next feature into a bump-or-extract
-    /// decision taken under deadline.
+    /// 1350 when it stood at **1495 of 1500**: five lines of headroom, which
+    /// turns the next feature into a bump-or-extract decision taken under
+    /// deadline.
     ///
     /// Then 1350 → 600, once the reason the file was large got addressed rather
     /// than accommodated: over half of it was `///` field docs on `Runtime` and
@@ -109,10 +109,10 @@ mod guard_tests {
 
     /// What a flash or a noted event says is written to the session's event
     /// log on disk (`app::events`), which outlives the session, so a value the
-    /// user meant to keep in memory must not be in it (G3, #1434): a tab's
-    /// command goes through `crate::shell::assignments::without_values`, and
-    /// `:setenv` names the variable without its value. The scan reads each
-    /// call whole, across rustfmt's line breaks.
+    /// user meant to keep in memory must not be in it (#1434): a tab's command
+    /// goes through `crate::shell::assignments::without_values`, and `:setenv`
+    /// names the variable without its value. The scan reads each call whole,
+    /// across rustfmt's line breaks.
     #[test]
     fn no_command_or_setenv_value_is_noted_raw() {
         const CALLS: &[&str] = &[
@@ -176,8 +176,8 @@ mod guard_tests {
 
     /// What is typed at a prompt is written to its history file (`History::push`), which
     /// outlives the session: a `:setenv` line goes there by its name alone
-    /// (`history_entry`, G3, #1434). Every write to a prompt history passes
-    /// through `history_entry`; `J`'s jump history keeps directories only.
+    /// (`history_entry`, #1434). Every write to a prompt history passes through
+    /// `history_entry`; `J`'s jump history keeps directories only.
     #[test]
     fn every_prompt_history_write_names_a_setenv_alone() {
         const ALLOW: &[(&str, &str)] = &[("pickers.rs", "jump_history.push(")];
@@ -218,7 +218,7 @@ mod guard_tests {
     /// Only the loop's drain (`App::drain_pane_output`, `streaming.rs`) calls
     /// `Pane::drain_output`: it takes a program's status reports only from
     /// output it hasn't seen, so any other caller that saw the output first
-    /// would leave a report unread (G4, #1435). Every other look calls
+    /// would leave a report unread (#1435). Every other look calls
     /// `Pane::catch_up`.
     #[test]
     fn only_the_loop_drains_a_panes_output() {
@@ -262,7 +262,7 @@ mod guard_tests {
 
     /// The loop never waits on a PTY child's exit (SPYC-TRAP
     /// `jar-off-the-loop`): a jarred child's `wait` waits on its jar, up to
-    /// `EXIT_WAIT` (G8g, #1448). A child to reap goes to a thread.
+    /// `EXIT_WAIT` (#1448). A child to reap goes to a thread.
     #[test]
     fn the_loop_never_waits_on_a_pty_childs_exit() {
         let needle = format!(".child.{}(", "wait");
@@ -464,10 +464,10 @@ mod guard_tests {
     /// is working in, `col(side)` / `get_col(side)` for a named one,
     /// `active_sides()` / `columns_mut()` for every open one — so what a column
     /// holds, or how many there are, changes in `state/mod.rs` rather than at
-    /// every caller (#40). The June-2026 vsplit review found six spawn/restore
-    /// sites stranded on `state.left.listing.dir`; widening this guard from that
-    /// one field found nine more (#502), among them a graveyard purge in `b`
-    /// that trashed the entry under `a`'s cursor.
+    /// every caller (#40). Six spawn/restore sites were once stranded on
+    /// `state.left.listing.dir`; widening this guard from that one field found
+    /// nine more (#502), among them a graveyard purge in `b` that trashed the
+    /// entry under `a`'s cursor.
     ///
     /// The columns live on `Project` (#99), so the scan counts a column reached
     /// through one — `state.active_project().left`, a local bound to
@@ -827,10 +827,10 @@ mod guard_tests {
     }
 
     /// Every top-level `src/app/<feature>.rs` module must be named in the
-    /// AGENTS.md module index — the June-2026 review found `worktree_clean.rs`,
-    /// `activity.rs`, and `git_view_session.rs` silently absent, so the "map of
-    /// the codebase" had holes. A new feature module → add its bullet in the
-    /// same PR. Test-only files (`mod_tests.rs` / `test_harness.rs`) are exempt.
+    /// AGENTS.md module index: `worktree_clean.rs`, `activity.rs` and
+    /// `git_view_session.rs` were once silently absent, so the "map of the
+    /// codebase" had holes. A new feature module → add its bullet in the same
+    /// PR. Test-only files (`mod_tests.rs` / `test_harness.rs`) are exempt.
     #[test]
     fn every_app_module_is_in_the_agents_index() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -881,10 +881,10 @@ mod guard_tests {
     /// A subdirectory the index documents **per file** must document all of them.
     ///
     /// The guard above skips every subdirectory of `src/app/`, which is what let
-    /// `mouse/tab_hit.rs` be added and never appear in the index — three reviewers
-    /// found it independently. Some groups are deliberately described as a whole
-    /// (`render/`, `state/`); others are enumerated file by file (`mouse/`), and
-    /// only the second kind can be checked this way.
+    /// `mouse/tab_hit.rs` be added and never appear in the index. Some groups are
+    /// deliberately described as a whole (`render/`, `state/`); others are
+    /// enumerated file by file (`mouse/`), and only the second kind can be checked
+    /// this way.
     ///
     /// Inferring which is which from the doc does not work: the index mentions
     /// files like `render/overlays.rs` and `state/archive.rs` incidentally in other
@@ -1417,9 +1417,9 @@ mod guard_tests {
         );
     }
 
-    /// No author-identity leak in source home-path literals. An audit flagged
-    /// ~a dozen fixtures that baked the author's username into a `/Users/<name>`
-    /// / `/home/<name>` path — it reads as careless and is brittle. Fixtures use
+    /// No author-identity leak in source home-path literals. About a dozen
+    /// fixtures once baked the author's username into a `/Users/<name>` /
+    /// `/home/<name>` path — it reads as careless and is brittle. Fixtures use
     /// the `x` placeholder (`/Users/x`) or `tempfile`. This is a **denylist** of
     /// the leaked name forms, not an allowlist of placeholders, so legitimate
     /// fixtures (`/home/me`, `/home/u`, the `/home/résumé` unicode test) pass —
@@ -1581,11 +1581,11 @@ mod refresh_debounce_tests {
         base + Duration::from_millis(ms)
     }
 
-    /// MVU Phase 2 pins the RefreshQuiet armed instant to the
-    /// `should_fire_refresh` predicate edge: it must be true AT the armed
-    /// instant and false 1 ms before, so the scheduler can never drive the
-    /// recv wait to zero by arming before the predicate can fire. The
-    /// `fire_at` here is the exact formula used to arm `Deadline::RefreshQuiet`.
+    /// The RefreshQuiet armed instant is pinned to the `should_fire_refresh`
+    /// predicate edge: it must be true AT the armed instant and false 1 ms
+    /// before, so the scheduler can never drive the recv wait to zero by arming
+    /// before the predicate can fire. The `fire_at` here is the exact formula
+    /// used to arm `Deadline::RefreshQuiet`.
     #[test]
     fn fires_exactly_at_the_armed_edge() {
         let base = Instant::now();

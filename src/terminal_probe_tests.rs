@@ -1,8 +1,7 @@
 //! The image-protocol probe against a pty that plays the terminal. The probe
 //! ends on the terminal's DA1 reply, keeps what was answered before it, and
-//! leaves no reader on stdin once it returns: stage 2b of the jar spike found
-//! the reader `ratatui-image` leaves behind taking a later terminal's first
-//! keys.
+//! leaves no reader on stdin once it returns: `ratatui-image`'s own probe
+//! leaves a reader behind, which takes a later terminal's first keys.
 //!
 //! Each test runs in a copy of the test binary whose stdin and stdout are a
 //! pty's, since the probe reads the process's own stdin. The copy reports over

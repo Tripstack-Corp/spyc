@@ -147,9 +147,9 @@ fn a_restart_whose_jar_lost_its_files_and_names_no_process_says_its_kill_went_if
     });
 }
 
-/// The refuter's M1, refused: while its jar can't be reached, the tab
-/// promises no restart `^a R` won't make, and `^a R` again refuses at
-/// once, saying why, and starts nothing.
+/// After a restart refused because its jar can't be reached, the tab promises
+/// no restart `^a R` won't make, and `^a R` again refuses at once, saying
+/// why, and starts nothing.
 #[test]
 fn a_restart_refused_as_its_jar_cant_be_reached_promises_nothing_r_wont_do() {
     let dir = short_dir();
@@ -235,10 +235,9 @@ fn says(shown: &str, needle: &str) -> bool {
 
 /// A second `^a R` while the first restart pings, over the tab's own
 /// connection, a stopped jar that lost its files and names no jar process
-/// (the refuter's R5) starts nothing beside it, and the tab never says its
-/// jar has gone while the jar runs and holds the program: it says the
-/// program still runs in its jar, and that `^a R` restarts it once the jar
-/// can be reached.
+/// starts nothing beside it, and the tab never says its jar has gone while
+/// the jar runs and holds the program: it says the program still runs in its
+/// jar, and that `^a R` restarts it once the jar can be reached.
 #[test]
 fn a_second_restart_while_the_first_pings_its_stopped_jar_never_says_the_jar_has_gone() {
     let dir = short_dir();
@@ -304,9 +303,9 @@ fn settle(app: &mut App, dir: &Path) {
 
 /// A restart whose jar lost its files and names no jar process, the jar
 /// stopped, then SIGKILLed while the restart waits for its answer over the
-/// tab's own connection (the refuter's R2): the program, which ignores the
-/// hangup, outlives the jar, and nothing starts beside it, then or on the
-/// next `^a R`. A connection that has closed holds nothing.
+/// tab's own connection: the program, which ignores the hangup, outlives the
+/// jar, and nothing starts beside it, then or on the next `^a R`. A
+/// connection that has closed holds nothing.
 #[test]
 fn a_jar_killed_while_its_restart_pings_over_its_own_connection_starts_no_second_copy() {
     let dir = short_dir();

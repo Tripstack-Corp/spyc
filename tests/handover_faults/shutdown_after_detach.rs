@@ -1,6 +1,6 @@
 //! #2583: `spyc shutdown` as soon as a `^d` has freed its terminal: the spyc
 //! in the session's jar is still taking its tabs back. Once the shutdown says
-//! the session has shut down, none of its programs runs on (owner ruling 93).
+//! the session has shut down, none of its programs runs on.
 
 use super::*;
 

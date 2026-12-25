@@ -1,5 +1,5 @@
-//! One observation of the foreground group from either position, and the S3
-//! summary over its members.
+//! One observation of the foreground group from either position, and the CPU
+//! and disk summary over its members.
 
 use std::os::fd::AsFd;
 use std::time::{Duration, Instant};
@@ -104,8 +104,8 @@ pub enum From<'a, F: AsFd> {
     Pid { shell: u32, slave: &'a str },
 }
 
-/// The foreground group, the settings, every member, the session's
-/// processes, and an S3 pair taken `pair` apart; the first read's cost.
+/// The foreground group, the settings, every member, the session's processes,
+/// and a CPU and disk pair taken `pair` apart; the first read's cost.
 pub fn snapshot<F: AsFd>(from: From<'_, F>, tty: &os::Tty, pair: Duration, with_ps: bool) -> Value {
     crate::count::take();
     mark("/sa-mark-begin");

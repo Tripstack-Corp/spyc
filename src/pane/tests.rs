@@ -114,7 +114,7 @@ fn quiet(sync_timeout: std::time::Duration) -> super::WorkerOpts {
 
 #[cfg(test)]
 mod wake_tests {
-    //! MVU Phase 3b: the parser worker's lost-wakeup-safe wake protocol.
+    //! The parser worker's lost-wakeup-safe wake protocol.
     use super::super::{PtyEvent, RxReturn, SYNC_TIMEOUT, Wake, parser_worker};
     use super::quiet;
     #[allow(unused_imports)]
@@ -629,12 +629,11 @@ mod kitty_answer_tests {
         }
     }
 
-    /// Decision B (G8h, #1448): a tab taken back whose jar hasn't said who
-    /// turned the kitty keyboard flags on drops the question once the pane has
-    /// replayed to where the jar was and finds the flags off there. A program
-    /// that pushes them afterwards gets its keys by them at once, rather than
-    /// the legacy way until a jar busy for seconds answers. Here the jar
-    /// never answers.
+    /// #1448: a tab taken back whose jar hasn't said who turned the kitty
+    /// keyboard flags on drops the question once the pane has replayed to
+    /// where the jar was and finds the flags off there. A program that pushes
+    /// them afterwards gets its keys by them at once, rather than the legacy
+    /// way until a jar busy for seconds answers. Here the jar never answers.
     #[test]
     fn a_kitty_answer_pending_past_a_replay_with_the_flags_off_is_dropped() {
         let (mut jar, host) = host_in_fake_jar(std::process::id());
@@ -670,14 +669,13 @@ mod kitty_answer_tests {
         );
     }
 
-    /// Decision B with the replay's end noted late (#2029): the parser worker
-    /// shows the replay's last bytes before it notes that the pane has
-    /// replayed to where the jar was, so the pane may look between the two.
-    /// Held there, the pane sees the replay with its end not yet noted, the
-    /// program pushes its flags past it, and the pane looks again only once
-    /// the push is parsed. The answer the replay made moot is dropped all the
-    /// same, and Shift+Enter goes by the flags at once. Here the jar never
-    /// answers.
+    /// The replay's end noted late (#2029): the parser worker shows the
+    /// replay's last bytes before it notes that the pane has replayed to
+    /// where the jar was, so the pane may look between the two. Held there,
+    /// the pane sees the replay with its end not yet noted, the program
+    /// pushes its flags past it, and the pane looks again only once the push
+    /// is parsed. The answer the replay made moot is dropped all the same,
+    /// and Shift+Enter goes by the flags at once. Here the jar never answers.
     #[test]
     fn a_kitty_answer_is_dropped_when_the_replays_end_is_noted_after_the_pane_saw_it() {
         let replay = b"replayed ";
@@ -1036,11 +1034,11 @@ mod kitty_answer_tests {
         )
     }
 
-    /// Decision A (G8h, #1448): what is typed while a tab taken back awaits
-    /// its jar's answer is held, and sent once the answer lands, each key
-    /// encoded by it. Shift+Enter typed in that window reaches the agent in
-    /// front that pushed the flags as `CSI 13;2u`, not as a plain Enter that
-    /// would submit its prompt.
+    /// #1448: what is typed while a tab taken back awaits its jar's answer is
+    /// held, and sent once the answer lands, each key encoded by it.
+    /// Shift+Enter typed in that window reaches the agent in front that
+    /// pushed the flags as `CSI 13;2u`, not as a plain Enter that would
+    /// submit its prompt.
     #[test]
     fn shift_enter_typed_while_the_answer_is_awaited_reaches_the_agent_by_its_flags() {
         let agent = own_group();
@@ -1055,9 +1053,9 @@ mod kitty_answer_tests {
         );
     }
 
-    /// Decision A's other side: the same Shift+Enter, held while the answer is
-    /// awaited, reaches a shell in front the legacy way once the answer names
-    /// a group that has gone (a job that left the flags on).
+    /// The same Shift+Enter, held while the answer is awaited, reaches a shell
+    /// in front the legacy way once the answer names a group that has gone (a
+    /// job that left the flags on).
     #[test]
     fn shift_enter_held_for_the_answer_reaches_a_shell_the_legacy_way() {
         let shell = own_group();
@@ -1122,10 +1120,9 @@ mod kitty_answer_tests {
         );
     }
 
-    /// The owner's ruling on the refuter's decision: a tab taken back again
-    /// while it holds input for its jar's answer hands it on, through the
-    /// stand-in, to the pane taken back, ahead of what that pane holds, and
-    /// the stand-in sends none of it.
+    /// A tab taken back again while it holds input for its jar's answer hands
+    /// it on, through the stand-in, to the pane taken back, ahead of what
+    /// that pane holds, and the stand-in sends none of it.
     #[test]
     fn input_held_when_a_tab_is_taken_back_again_reaches_the_next_pane_first() {
         let agent = own_group();

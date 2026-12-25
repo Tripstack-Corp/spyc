@@ -241,8 +241,7 @@ fn a_link_left_by_a_gone_tab_is_removed_at_start() {
 /// A restarted or restored tab keeps its id and its agent, so its link
 /// names that agent already, and may be old. Given to the tab again, while
 /// its jar is still starting, the link is young: another spyc's start,
-/// sweeping then, leaves it for the program it was just given to (#2301,
-/// the refuter's F1 and F2).
+/// sweeping then, leaves it for the program it was just given to (#2301).
 #[test]
 fn a_link_given_again_to_a_starting_tab_outlives_another_spycs_sweep() {
     let dir = short_dir();

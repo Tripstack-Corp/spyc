@@ -25,9 +25,9 @@ pub use running::RunningAgent;
 /// Activity state of a tab's process, shown as a coloured dot per **agent** tab
 /// in the divider (`App::settle_agent_activity`).
 ///
-/// Two sources feed it (`docs/archive/AGENT_AWARENESS_PLAN.md`): the coarse P0
+/// Two sources feed it (`docs/archive/AGENT_AWARENESS_PLAN.md`): the coarse
 /// *output-timing* signal (`Working` while output flows, else `Idle`), and the
-/// P1 *semantic self-report* over the `report_status` MCP tool, which a
+/// *semantic self-report* over the `report_status` MCP tool, which a
 /// cooperative agent uses to assert `Working` (even through a silent thinking
 /// pause), `Blocked` (waiting on the user — the founding "which agent needs me"
 /// signal), `Done`, or `Waiting`. A live report wins over timing (see
@@ -126,9 +126,9 @@ pub struct TabInfo {
     /// Cached activity state, recomputed OFF the draw path in
     /// `App::settle_agent_activity` (render is pure and can't read `now`).
     pub activity: AgentActivity,
-    /// The activity value the last P3-1 notification decision was made against —
-    /// the edge tracker for `Effect::Notify`. **Distinct from `activity`**: the
-    /// MCP `report_status` handler pre-sets `activity` for an instant dot, which
+    /// The activity value the last notification decision was made against — the
+    /// edge tracker for `Effect::Notify`. **Distinct from `activity`**: the MCP
+    /// `report_status` handler pre-sets `activity` for an instant dot, which
     /// would otherwise erase the Idle→Blocked edge before `settle_agent_activity`
     /// sees it (→ no notification). `settle_agent_activity` owns this field, so
     /// the pre-set can't hide the transition. Starts `Unknown`.
@@ -265,7 +265,7 @@ pub struct TabInfo {
     /// [`Self::codex_session_id`] instead (a spawn-ordered rollout claim, not a
     /// reported id); [`Self::pinned_session_id`] reads whichever is set.
     pub live_session_id: Option<String>,
-    /// P1-2 scrape-inferred status (state + `:why-status` hint) from the last
+    /// Scrape-inferred status (state + `:why-status` hint) from the last
     /// settled screen scan. Normally below a live report and above output
     /// timing. Codex's visible approval overrides a non-blocked report while
     /// retaining it for recovery; other live reports discard stale guesses.
@@ -280,8 +280,8 @@ pub struct TabInfo {
     /// First pending Codex scan. Repaints cannot postpone its deadline; other
     /// agents retain the quiet-window debounce from their last output.
     pub scrape_pending_at: Option<std::time::Instant>,
-    /// P2 scope-coordination owner key: a uuid assigned once, here, and —
-    /// unlike [`Self::id`] (the ephemeral `SPYC_PANE_ID`, fresh every spawn) —
+    /// Scope-coordination owner key: a uuid assigned once, here, and — unlike
+    /// [`Self::id`] (the ephemeral `SPYC_PANE_ID`, fresh every spawn) —
     /// **carried across `-r` restore** (`restore_session` copies the saved
     /// value onto the freshly-spawned tab). `register_scope` claims are keyed
     /// on this, so a claim correctly re-binds to its owning tab after a crash
@@ -957,10 +957,9 @@ impl PaneTabs {
     }
 
     /// Take the active `TabEntry` out of the container *without*
-    /// shutting down its pty. Used by v1.5 Phase 6c demotion
-    /// (`:pane-to-task`): the pty keeps running, the entry just
-    /// stops being a tab and becomes a `BackgroundTask`. Returns
-    /// `None` when there are no tabs.
+    /// shutting down its pty. Used by demotion (`:pane-to-task`): the pty
+    /// keeps running, the entry just stops being a tab and becomes a
+    /// `BackgroundTask`. Returns `None` when there are no tabs.
     ///
     /// Because the removed index is always `self.active`, the only fixup
     /// needed is clamping when it was the last tab — `remove_at`'s
@@ -1176,9 +1175,9 @@ mod tests {
         assert_eq!(strip_exit_suffix("claude [detached]"), "claude");
     }
 
-    /// #1792, the refuter's round on c86eef869: a jarred tab whose jar
-    /// couldn't learn how its program ended says so in place of an exit
-    /// code, and the label strips back as an exit's does.
+    /// #1792: a jarred tab whose jar couldn't learn how its program ended
+    /// says so in place of an exit code, and the label strips back as an
+    /// exit's does.
     #[test]
     fn a_tab_whose_programs_exit_is_unknown_says_so() {
         let status = portable_pty::ExitStatus::with_signal("exit unknown");

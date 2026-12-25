@@ -1372,9 +1372,9 @@ fn first_codex_consent_explains_restart_and_review_without_authorizing_hooks() {
     });
 }
 
-/// #1449 H11: a status hook from a later install may report a state this
-/// running spyc predates. It counts as `working`, the nearest known state,
-/// so the tab's dot moves rather than staying where it was.
+/// #1449: a status hook from a later install may report a state this running
+/// spyc predates. It counts as `working`, the nearest known state, so the
+/// tab's dot moves rather than staying where it was.
 #[test]
 fn a_report_of_a_state_this_spyc_doesnt_know_counts_as_working() {
     let dir = tempfile::tempdir().unwrap();

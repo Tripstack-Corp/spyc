@@ -1,6 +1,6 @@
 //! A program still being taken back as its tab closes is ended in its own jar
-//! (`jar::LeftJar`, owner ruling 93): only that tab's, in the jar its record
-//! names, never one another spyc owns or an open tab has.
+//! (`jar::LeftJar`): only that tab's, in the jar its record names, never one
+//! another spyc owns or an open tab has.
 
 use super::super::super::pane_tabs::TabSlot;
 use super::*;

@@ -33,10 +33,9 @@ def run(budgets, binaries, summary=None):
         written = Path(d, "summary").read_text(encoding="utf-8") if summary else ""
         return r, written
 
-# Every debug knob a release build must not carry, as the refuter of #1793's
-# rounds 2 and 3 found them: R1, a release pause point reading only
-# SPYC_PAUSE; R2, a point compiled in with the variable that asks for it.
-# Neither names a directory variable.
+# Every debug knob a release build must not carry (#1793). Each is looked for
+# by its own name, since a pause or fault point left in a release build can
+# read only its knob and name no directory variable.
 KNOBS_FOUND = (
     "SPYC_PAUSE", "SPYC_JAR_PAUSE", "SPYC_PANIC_AT", "SPYC_JAR_PANIC_AT",
 )
@@ -275,8 +274,8 @@ class BinarySizeBudget(unittest.TestCase):
     def test_a_knob_named_in_a_raw_string_is_found(self):
         # A knob read by its name in a raw string is found as one in a plain
         # string is, so a new one can't stay off the list the check looks for
-        # (#1793, rref45's X8). A raw string that is not a whole name is
-        # still emptied, its lines kept.
+        # (#1793). A raw string that is not a whole name is still emptied, its
+        # lines kept.
         for written in ('r"SPYC_NEW_KNOB"', 'r#"SPYC_NEW_KNOB"#'):
             s = cleaned(f"#[cfg(debug_assertions)]\nfn f() {{ std::env::var_os({written}); }}\n")
             self.assertIn('"SPYC_NEW_KNOB"', s, f"{written}: {s!r}")

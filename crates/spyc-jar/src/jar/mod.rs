@@ -3,7 +3,7 @@
 //!
 //! Threads, each blocking on one thing:
 //! - the PTY reader appends output to the log, and pauses while a live owner
-//!   is a window behind (R11);
+//!   is a window behind;
 //! - the child waiter records the exit;
 //! - the acceptor takes new connections;
 //! - one reader and one writer per connection, and a lookup's one thread;
@@ -20,20 +20,20 @@
 //! [`Handover`](crate::handover::Handover) and its descriptors.
 //!
 //! No thread blocks on a peer while it holds a lock, and none blocks for good
-//! on one that has stopped reading (review finding 4): only a connection's
-//! writer writes to its socket, with a timeout; anything else it is to send
-//! waits in its [`outbox`]; a socket is shut down through the connection's
-//! one handle, with no lock; and the program's input has a thread of its own
-//! ([`input`]). A connection without the token can't hold the jar (finding
-//! 5): a frame arrives whole by a deadline, few such connections are open at
-//! once, and none waits for or crosses an upgrade.
+//! on one that has stopped reading: only a connection's writer writes to its
+//! socket, with a timeout; anything else it is to send waits in its [`outbox`];
+//! a socket is shut down through the connection's one handle, with no lock; and
+//! the program's input has a thread of its own ([`input`]). A connection
+//! without the token can't hold the jar: a frame arrives whole by a deadline,
+//! few such connections are open at once, and none waits for or crosses an
+//! upgrade.
 //!
 //! - [`life`]: the program's life: its output, its exit, its linger.
 //! - [`accept`]: a new connection and its `hello`.
 //! - [`conn`]: a connection's loop, and the writer streaming it the log.
 //! - [`outbox`]: what a connection's writer sends ahead of the log.
 //! - [`input`]: the program's input, written off every connection's thread.
-//! - [`describe`]: what the jar says about itself (R31).
+//! - [`describe`]: what the jar says about itself.
 //!
 //! Debug hooks, read only by a debug build, for tests to set up a moment no
 //! clock can: the pause points (`pause.rs`), `SPYC_JAR_HOLD_WRITERS`
@@ -113,7 +113,7 @@ pub(crate) enum Who {
 }
 
 pub(crate) struct Shared {
-    /// The jar's user: the one user a connection is served for (R26).
+    /// The jar's user: the one user a connection is served for.
     pub(crate) uid: u32,
     pub(crate) state: Mutex<State>,
     pub(crate) cv: Condvar,
@@ -302,8 +302,8 @@ impl Shared {
 
     /// Wake every thread waiting on [`Self::cv`], after a change it waits
     /// for. Taking the state's lock first means a waiter that looked before
-    /// the change is waiting by now (review finding B9). Never called holding
-    /// the state's lock: [`Self::wake_held`] is for that.
+    /// the change is waiting by now. Never called holding the state's lock:
+    /// [`Self::wake_held`] is for that.
     pub(crate) fn wake(&self) {
         drop(self.lock());
         self.cv.notify_all();
@@ -406,10 +406,9 @@ fn poll_once(
     rustix::event::poll(&mut fds, Some(&ts)).map(|n| n > 0)
 }
 
-/// Wait until `until` for `poll`, given what's left, to say ready. B12: a
-/// poll a signal interrupts is asked again with what's left, never taken
-/// for a peer gone silent; any other failure is `TimedOut`, as running
-/// out of time is.
+/// Wait until `until` for `poll`, given what's left, to say ready. A poll a
+/// signal interrupts is asked again with what's left, never taken for a peer
+/// gone silent; any other failure is `TimedOut`, as running out of time is.
 fn ready_by(
     until: Instant,
     mut poll: impl FnMut(Duration) -> rustix::io::Result<bool>,
@@ -668,9 +667,9 @@ impl Ready {
     }
 
     /// Start the jar's threads, all or none: each waits at a gate until
-    /// every one has started, and a thread the OS refuses (review finding B1)
-    /// fails the start with the others gone untouched, so a new image still
-    /// holds what crossed. The acceptor is left to the caller.
+    /// every one has started, and a thread the OS refuses fails the start with
+    /// the others gone untouched, so a new image still holds what crossed. The
+    /// acceptor is left to the caller.
     pub(crate) fn launch(self) -> anyhow::Result<Arc<Shared>> {
         let Self {
             shared,
@@ -822,8 +821,8 @@ pub(crate) fn accept_loop(shared: &Arc<Shared>) -> ! {
             let sock = Arc::clone(&sock);
             crate::threads::start("jar-conn", move || accept::serve(&shared, sock, ticket))
         };
-        // A connection the jar has no thread for (review finding B1) is
-        // closed unanswered, and the jar takes the next.
+        // A connection the jar has no thread for is closed unanswered, and the
+        // jar takes the next.
         if started.is_err() {
             accept::let_go(shared, ticket);
             let _ = sock.shutdown(std::net::Shutdown::Both);
@@ -872,11 +871,10 @@ const fn first_socket_check() -> Duration {
 /// macOS removes what's left untouched in `$TMPDIR` for days, and a
 /// listening socket's file is never touched. A jar whose path has gone binds
 /// a new socket there; one whose path holds something else leaves it be.
-/// It binds only in a directory that is its user's alone, as at its start
-/// (finding 14, the 3.0 review's E2): one another user made where the jar's
-/// was, or can write in, could hold their socket at its address. It says so
-/// once, and looks again at the next check. Hands back the listener it
-/// bound, and whether the path holds something.
+/// It binds only in a directory that is its user's alone, as at its start: one
+/// another user made where the jar's was, or can write in, could hold their
+/// socket at its address. It says so once, and looks again at the next check.
+/// Hands back the listener it bound, and whether the path holds something.
 fn keep_socket(path: &Path, fds: Option<&Mutex<()>>) -> (Option<UnixListener>, bool) {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     static SAID: AtomicBool = AtomicBool::new(false);
@@ -931,10 +929,10 @@ pub(crate) fn check_address(
 }
 
 /// How soon a short check follows one that couldn't put the jar's files
-/// back (R3-1): a logout on Linux removes `$XDG_RUNTIME_DIR`, which the jar
-/// can't make again, and the next login brings it back empty. A spyc that
-/// looks before the jar's files are back starts the program again, so the
-/// jar looks this often until they are.
+/// back: a logout on Linux removes `$XDG_RUNTIME_DIR`, which the jar can't make
+/// again, and the next login brings it back empty. A spyc that looks before the
+/// jar's files are back starts the program again, so the jar looks this often
+/// until they are.
 const SOCKET_RETRY: Duration = Duration::from_secs(2);
 
 /// When the next socket check runs: a minute away with the jar's files in
@@ -954,9 +952,9 @@ pub(crate) fn next_socket_check(in_place: bool) -> Duration {
 mod tests {
     use super::*;
 
-    /// B12, the jar's half: a wait for an owner's frame that a signal
-    /// interrupts goes on to its deadline; a poll that finds nothing, or
-    /// fails any other way, ends it as the deadline does.
+    /// A wait for an owner's frame that a signal interrupts goes on to its
+    /// deadline; a poll that finds nothing, or fails any other way, ends it as
+    /// the deadline does.
     #[test]
     fn an_interrupted_poll_is_asked_again_within_the_deadline() {
         use std::io::ErrorKind::TimedOut;
@@ -984,10 +982,10 @@ mod tests {
         assert_eq!(kind(ready_by(Instant::now(), |_| Ok(true))), TimedOut);
     }
 
-    /// B12, the jar's half, through `By::read` itself: a read whose poll a
-    /// signal interrupts reads the frame's bytes once the poll answers,
-    /// rather than end as a deadline passed. The jar installs no handler, so
-    /// the interruption is a poll's of the test's.
+    /// Through `By::read` itself: a read whose poll a signal interrupts reads
+    /// the frame's bytes once the poll answers, rather than end as a deadline
+    /// passed. The jar installs no handler, so the interruption is a poll's of
+    /// the test's.
     #[test]
     fn a_read_whose_poll_is_interrupted_reads_what_comes() {
         use std::io::Write as _;

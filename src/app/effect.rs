@@ -1,14 +1,10 @@
-//! MVU Phase 4: the `Effect` vocabulary and the run-loop executor.
+//! The `Effect` vocabulary: what a handler asks the run loop to do, as data.
 //!
-//! Phase 1 proved a single side-effect seam: `PostAction::Spawn` flowed
-//! out of the handler chain to the event loop, which tore down the TUI,
-//! ran the child, and restored. Phase 4 generalizes that one arm into an
-//! `Effect` enum so `run_effects` becomes the **sole** side-effect
-//! executor. This first slice introduces only `Effect::ForegroundExec`
-//! (== the old `Spawn`) behind a `From<PostAction>` shim — behaviour is
-//! byte-identical; later slices add clipboard / signal / send / title
-//! variants. The Model/Runtime split (and class-D subscription effects
-//! like `SpawnPane`) stay in Phase 5.
+//! `run_effects` is the **sole** executor of `Effect`s. A handler asks for a side
+//! effect by returning one, so a test can check what was asked for without
+//! running it. `From<PostAction>` makes a `PostAction` an effect:
+//! `PostAction::Spawn` is [`Effect::ForegroundExec`], which tears down the TUI,
+//! runs the child and restores.
 //!
 //! `Effect` and its executor live under this module (not `mod.rs`) to keep
 //! the event loop under the anti-monolith ceiling
@@ -74,8 +70,8 @@ pub enum Effect {
     /// per-site success message reconstructed from `ok` — or a uniform
     /// `"yank failed: {e}"` on error (every status-bar yank site shares
     /// that one failure string, so it is not carried). `text` is
-    /// materialized in the producer (not a pane handle) — eager grid
-    /// copy-out is the regression Phase 5's `PaneSnapshot` avoids.
+    /// materialized in the producer (not a pane handle); a pane's text is read
+    /// only when asked for, by [`Self::ReadPaneText`].
     CopyToClipboard { text: String, ok: ClipMsg },
 
     /// A-class. Copy `text` to the system clipboard, then flash `ok_msg` (on
@@ -142,8 +138,8 @@ pub enum Effect {
     /// pane, then flash `on_ok` when accepted. Failures always show their cause,
     /// using `err_prefix` or the default "pane input" prefix. The
     /// target is resolved at executor time; safe because exactly one
-    /// `SendToPane` is emitted per key and no converted site switches
-    /// tabs in its own body (a `Tab`/`SinkId` target is Phase 5).
+    /// `SendToPane` is emitted per key and no converted site switches tabs in
+    /// its own body.
     SendToPane {
         target: PaneTarget,
         input: PaneInput,
@@ -204,55 +200,51 @@ pub enum Effect {
     /// (`App::run_tabs_without_jars`).
     RunTabsWithoutJars,
 
-    /// A-class. Fire a desktop notification and/or ring the terminal bell that an
-    /// agent pane changed to `Blocked` ("needs me") or `Done` — the P3-1 ping
-    /// (`docs/archive/AGENT_AWARENESS_PLAN.md`). Emitted by `settle_agent_activity` on the
-    /// status transition, gated by `[notify]` + focused-tab suppression (the pure
-    /// decision, incl. the SSH-aware `system`-vs-`osc9` routing, lives in
-    /// `agent_status.rs`, so this carries only the resolved channels).
-    /// `system` = `Some((summary, body))` → the OS notifier (`notifications::send`,
-    /// off-thread so the loop never blocks on the system / D-Bus round trip);
-    /// `osc9` = `Some(message)` → an OSC-9 terminal escape (client-side over SSH);
-    /// `bell` rings the terminal bell (a cheap inline stdout write). Each is
-    /// independent, so a bell-only or osc9-only config works without an empty popup.
+    /// A-class. Fire a desktop notification and/or ring the terminal bell that an agent
+    /// pane changed to `Blocked` ("needs me") or `Done`. Emitted by
+    /// `settle_agent_activity` on the status transition, gated by `[notify]` + focused-tab
+    /// suppression (the pure decision, incl. the SSH-aware `system`-vs-`osc9` routing,
+    /// lives in `agent_status.rs`, so this carries only the resolved channels). `system` =
+    /// `Some((summary, body))` → the OS notifier (`notifications::send`, off-thread so the
+    /// loop never blocks on the system / D-Bus round trip); `osc9` = `Some(message)` → an
+    /// OSC-9 terminal escape (client-side over SSH); `bell` rings the terminal bell (a
+    /// cheap inline stdout write). Each is independent, so a bell-only or osc9-only config
+    /// works without an empty popup.
     Notify {
         system: Option<(String, String)>,
         osc9: Option<String>,
         bell: bool,
     },
 
-    /// A-class. MVU Phase 5: read the active pane's text from the live host
-    /// (a bounded, yank-gated `&self` read — never per-frame) and route it
-    /// to `then`. The producer is pure-Model (it just emits this); the
-    /// live-`PtyHost` read + the no-pane / empty guards + the clipboard IO
-    /// all run in `run_effects`, decoupling the yank handlers from the
-    /// Runtime. PR 5b adds `PaneTextKind::Pickable` + `PaneTextSink::GotoFile`
-    /// for `gf`/`gF`: the executor reads the pickable lines (+ the pane's cwd)
-    /// and `goto_file_navigate` resolves the path reference and chdirs to it,
-    /// the whole chain synchronous in this one pass.
+    /// A-class. Read the active pane's text from the live host (a bounded,
+    /// yank-gated `&self` read — never per-frame) and route it to `then`. The
+    /// producer is pure-Model (it just emits this); the live-`PtyHost` read +
+    /// the no-pane / empty guards + the clipboard IO all run in `run_effects`,
+    /// decoupling the yank handlers from the Runtime. For `gf`/`gF`
+    /// (`PaneTextKind::Pickable` + `PaneTextSink::GotoFile`) the executor reads
+    /// the pickable lines (+ the pane's cwd) and `goto_file_navigate` resolves
+    /// the path reference and chdirs to it, the whole chain synchronous in this
+    /// one pass.
     ReadPaneText {
         kind: PaneTextKind,
         then: PaneTextSink,
     },
 
-    /// C-class (synchronous, MVU Phase 5 — the chdir de-IO fork). A pure
-    /// `apply()` Action arm must not call `AppState::chdir` directly: chdir
-    /// does unbounded blocking IO (`canonicalize` + `Listing::read`). It
-    /// emits this instead, and `run_effects` runs the IO via the shared
-    /// `AppState::change_dir` — synchronously, same tick, *before* the next
-    /// render, so the first post-action frame already shows the new listing
-    /// (the ratified "synchronous inline `ChangeDir`" decision — there is no
-    /// async `ListingLoaded`). On success: focus `focus` (by path) then flash
+    /// C-class (synchronous). A pure `apply()` Action arm must not call
+    /// `AppState::chdir` directly: chdir does unbounded blocking IO
+    /// (`canonicalize` + `Listing::read`). It emits this instead, and
+    /// `run_effects` runs the IO via the shared `AppState::change_dir` —
+    /// synchronously, same tick, *before* the next render, so the first
+    /// post-action frame already shows the new listing (there is no async
+    /// `ListingLoaded`). On success: focus `focus` (by path) then flash
     /// `on_ok`; on failure: flash `"{err_prefix}: {e}"`.
     ///
-    /// Scope (PR7): only the pure-Model Action arms (`gh`/Home, `gs`/start,
-    /// `gp`/project-home, prev-dir, mark-jump, `..`/climb) route through this
-    /// effect. Impure App-layer callers (harpoon / finder / inventory /
-    /// session-restore / pager jump-history) keep calling `chdir` directly —
-    /// they already live in the executor layer, so threading an effect buys
-    /// no purity. `:cd` and the worktree prompts await PR9's
-    /// `CommandResult`/`PromptResult` carrier widening; the MCP `jump_to`
-    /// stays inline for its synchronous read-after-write reply.
+    /// Scope: the pure-Model arms (`gh`/Home, `gs`/start, `gp`/project-home,
+    /// `gw`, prev-dir, mark-jump, `..`/climb and `:cd`) route through this
+    /// effect. App-layer callers (harpoon / finder / pickers / prompts /
+    /// worktrees) call `chdir` directly: they already live in the executor
+    /// layer, so an effect buys no purity. The MCP `jump_to` is inline for its
+    /// synchronous read-after-write reply.
     ChangeDir {
         path: PathBuf,
         focus: Option<PathBuf>,
@@ -260,13 +252,14 @@ pub enum Effect {
         err_prefix: &'static str,
     },
 
-    /// Tier 5. Run a graveyard mutation (archive / restore / purge-all) on a
-    /// detached worker thread — its tar+zstd / trash IO is proportional to the
-    /// tree size and must never block the event loop. The worker lands a
+    /// Run a graveyard mutation (archive / restore / purge-all) on a detached
+    /// worker thread — its tar+zstd / trash IO is proportional to the tree size
+    /// and must never block the event loop. The worker lands a
     /// `GraveyardOutcome` on `runtime.graveyard_results` and wakes the loop
-    /// with `Message::Wake(Wake::Graveyard)`; `apply_graveyard_outcomes` (pre-recv
-    /// scan) does the flash + listing/graveyard refresh. The cheap prep (which
-    /// paths, which entry, the in-memory entry list) is done by the producer.
+    /// with `Message::Wake(Wake::Graveyard)`; `apply_graveyard_outcomes`
+    /// (pre-recv scan) does the flash + listing/graveyard refresh. The cheap
+    /// prep (which paths, which entry, the in-memory entry list) is done by the
+    /// producer.
     Graveyard(graveyard_ops::GraveyardOp),
     /// Run an archive op (mount / materialize / clean staging) on a detached
     /// worker: indexing a compressed tar decompresses the whole stream, so it can
@@ -282,38 +275,38 @@ pub enum Effect {
     /// line. See `docs/archive/MERMAID_PAGER_PLAN.md`.
     RenderMermaid(mermaid_ops::MermaidRenderOp),
 
-    /// Tier 5. Read + decode an image file on a detached worker and show it
-    /// full-screen. Shares `RenderMermaid`'s landing and wake message —
-    /// same destination (the `ImageView` overlay), different producer.
+    /// Read + decode an image file on a detached worker and show it
+    /// full-screen. Shares `RenderMermaid`'s landing and wake message — same
+    /// destination (the `ImageView` overlay), different producer.
     OpenImage(image_ops::ImageOpenOp),
 
-    /// Tier 5. Stream an agent transcript into an image index (`^a g`). Multi-MB
-    /// and mostly base64, so never on the loop. Lands as `ImageOutcome::Indexed`.
+    /// Stream an agent transcript into an image index (`^a g`). Multi-MB and
+    /// mostly base64, so never on the loop. Lands as `ImageOutcome::Indexed`.
     IndexTranscriptImages(image_ops::TranscriptIndexOp),
 
-    /// Tier 5. Read whatever image is on the system clipboard, as the user
-    /// pastes it into an agent pane. Off-thread: `arboard` returns raw RGBA
-    /// (33 MB for a 4K screenshot) and this then encodes it.
+    /// Read whatever image is on the system clipboard, as the user pastes it
+    /// into an agent pane. Off-thread: `arboard` returns raw RGBA (33 MB for a
+    /// 4K screenshot) and this then encodes it.
     CaptureClipboardImage(image_ops::ClipboardCaptureOp),
 
-    /// Tier 5. Show bytes the caller already holds (an uncommitted pasted
-    /// image) full-screen. Same worker shape as the other image producers —
-    /// the decode and protocol encode are the cost, not the fetch.
+    /// Show bytes the caller already holds (an uncommitted pasted image)
+    /// full-screen. Same worker shape as the other image producers — the decode
+    /// and protocol encode are the cost, not the fetch.
     ShowImageBytes(image_ops::ImageBytesOp),
 
-    /// Tier 5. Re-read + decode one already-indexed transcript image and show it
+    /// Re-read + decode one already-indexed transcript image and show it
     /// full-screen. The index deliberately holds no bytes, so this is where they
     /// are actually read.
     OpenTranscriptImage(image_ops::TranscriptImageOpenOp),
 
-    /// Tier 5. Run a file operation (copy / move / pipe) on a detached worker
-    /// thread to avoid blocking the event loop. The worker lands its outcome
-    /// on `runtime.file_results` and wakes with `Message::Wake(Wake::FileOp)`.
+    /// Run a file operation (copy / move / pipe) on a detached worker thread to
+    /// avoid blocking the event loop. The worker lands its outcome on
+    /// `runtime.file_results` and wakes with `Message::Wake(Wake::FileOp)`.
     FileOp(file_ops::FileOp),
 
-    /// Tier 5. Run an inventory mutation (yank / remove / clear / put) on a
-    /// detached worker thread to avoid blocking the event loop. The worker
-    /// lands its outcome on `runtime.inventory_results` and wakes with
+    /// Run an inventory mutation (yank / remove / clear / put) on a detached
+    /// worker thread to avoid blocking the event loop. The worker lands its
+    /// outcome on `runtime.inventory_results` and wakes with
     /// `Message::Wake(Wake::Inventory)`.
     Inventory(inventory_ops::InventoryOp),
 
@@ -326,12 +319,11 @@ pub enum Effect {
     /// project's `pane_info` flight and wakes with `Wake::PaneInfo`.
     ReadPaneInfo(super::activity_diagnostics::pane_info::PaneInfoRead),
 
-    /// Tier 5. Interactive `W n`: create a worktree for `branch` off `base`,
-    /// discovering the repo from `dir`. The `gix` full-tree checkout runs on the
-    /// shared worktree worker (running it inline froze the input thread — the
-    /// code-review HIGH); `apply_worktree_outcomes` chdirs the focused column
-    /// into the new tree when it lands. The MCP `create_worktree` already used
-    /// this worker.
+    /// Interactive `W n`: create a worktree for `branch` off `base`,
+    /// discovering the repo from `dir`. The `gix` full-tree checkout runs on
+    /// the shared worktree worker (inline, it would freeze the input thread);
+    /// `apply_worktree_outcomes` chdirs the focused column into the new tree
+    /// when it lands. The MCP `create_worktree` uses this worker too.
     WorktreeCreateInteractive {
         dir: PathBuf,
         branch: String,
@@ -339,7 +331,7 @@ pub enum Effect {
     },
 }
 
-/// Which slice of the active pane's text to materialize (MVU Phase 5).
+/// Which slice of the active pane's text to materialize.
 #[derive(Debug, Clone, Copy)]
 pub enum PaneTextKind {
     /// The visible screen (`Pane::visible_lines`).
@@ -349,11 +341,11 @@ pub enum PaneTextKind {
     Scrollback(usize),
     /// The path-pickable text (`Pane::pickable_text`): the visible viewport
     /// while scrolling, else the last `n` lines. Used by `gf`/`gF` with
-    /// [`PaneTextSink::GotoFile`] (PR 5b).
+    /// [`PaneTextSink::GotoFile`].
     Pickable(usize),
 }
 
-/// Where a [`Effect::ReadPaneText`] result goes (MVU Phase 5).
+/// Where a [`Effect::ReadPaneText`] result goes.
 #[derive(Debug)]
 pub enum PaneTextSink {
     /// Copy to the system clipboard, flashing `ok` on success (same
@@ -712,15 +704,15 @@ impl From<PostAction> for Vec<Effect> {
 ///
 /// The pure `apply()` transitions return `Vec<Effect>`; a test wants to assert
 /// *what was requested* — a chdir to `/tmp`, a pane read — without pinning the
-/// effect's struct layout. Destructuring `Effect::ChangeDir { path, focus,
-/// on_ok, err_prefix }` inline in every test means a new field breaks them all:
-/// the refactoring paralysis the testing campaign targets. These matchers are
-/// the **single** place that destructures (with `..`, so new fields are
-/// transparent); tests read the fields they care about through the view.
+/// effect's struct layout. Destructuring
+/// `Effect::ChangeDir { path, focus, on_ok, err_prefix }` inline in every test
+/// means a new field breaks them all. These matchers are the **single** place
+/// that destructures (with `..`, so new fields are transparent); tests read the
+/// fields they care about through the view.
 ///
-/// Grow this as the campaign reaches each cluster — a boolean `requests_*` for
-/// "an intent was emitted" checks, a `*View` when a test asserts fields. Add
-/// the matcher the test needs, not a speculative shelf of unused helpers.
+/// A boolean `requests_*` is for "an intent was emitted" checks, a `*View` for
+/// a test that asserts fields. Add the matcher the test needs, not a
+/// speculative shelf of unused helpers.
 #[cfg(test)]
 pub mod matchers {
     use std::path::Path;

@@ -1,9 +1,7 @@
 //! Git status/worker plumbing: the off-thread request/result pair, the
 //! structured-status cache they carry, the display pair (`GitState`), and the
-//! per-column cache + worker outbox (`GitCache`) that wraps them. Extracted
-//! out of `state/mod.rs` (a cohesive, self-contained block — the file-size
-//! ratchet asked for a split once #99 step 1's `Project`/`ProjectId` additions
-//! pushed it over), so the Model field block there stays legible.
+//! per-column cache + worker outbox (`GitCache`) that wraps them. Apart from
+//! `state/mod.rs`, so the Model field block there stays legible.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
@@ -119,15 +117,14 @@ pub struct GitStatusCache {
     pub entries: Vec<crate::git::status::StatusEntry>,
 }
 
-/// MVU Phase 5: the git **display pair** — the top-bar `info` string and
-/// the basename-keyed-per-listing-dir `files` status map. The previously
-/// separate `git_info` / `git_files` fields drifted when one was written
-/// without the other ("files updated but not info"). Folding them here
-/// and routing the recompute sites through [`GitState::set`] makes the
-/// pair atomic: top-bar and per-file markers always reflect the same
-/// `git status` snapshot. (The git *caches* — `raw_cache`, `repo_root`,
-/// `generation`, … — are `AppState` fields; clustering them would be pure
-/// relocation, not a fix.)
+/// The git **display pair** — the top-bar `info` string and the
+/// basename-keyed-per-listing-dir `files` status map. The previously separate
+/// `git_info` / `git_files` fields drifted when one was written without the
+/// other ("files updated but not info"). Folding them here and routing the
+/// recompute sites through [`GitState::set`] makes the pair atomic: top-bar and
+/// per-file markers always reflect the same `git status` snapshot. (The git
+/// *caches* — `raw_cache`, `repo_root`, `generation`, … — are `AppState`
+/// fields; clustering them would be pure relocation, not a fix.)
 #[derive(Default)]
 pub struct GitState {
     pub info: Option<String>,

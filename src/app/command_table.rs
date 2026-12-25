@@ -54,11 +54,11 @@ impl CmdHandler {
 
 /// A registered `:command` base name.
 ///
-/// **THE single source of truth for the `:command` surface** (MVU Phase 6).
-/// Replaces the former hand-synced trio that bred the "unknown command"
-/// footgun (bit `:undo` in v1.41.1, `:limit`): the `NotHandled` allowlist in
-/// [`AppState::dispatch_command`], the matchers in `App::dispatch_command`,
-/// and the old `SPYC_COMMANDS` completion list. Now the routing, the App-layer
+/// **THE single source of truth for the `:command` surface**. Replaces the
+/// former hand-synced trio that bred the "unknown command" footgun (bit `:undo`
+/// in v1.41.1, `:limit`): the `NotHandled` allowlist in
+/// [`AppState::dispatch_command`], the matchers in `App::dispatch_command`, and
+/// the old `SPYC_COMMANDS` completion list. Now the routing, the App-layer
 /// handlers, and tab-completion all DERIVE from this table. With the handler
 /// fn-pointer carried inline, a missing App-layer arm is a compile error.
 ///

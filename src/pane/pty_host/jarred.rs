@@ -95,10 +95,10 @@ impl PtyHost {
     }
 
     /// The jar and the offset this host had read it to, when the jar ended
-    /// this spyc's lease while its program runs on (decision G, C6): what a
-    /// capture or task takes it back from. `None` for an exit, no jar, or a
-    /// jar the client rule closed the connection to, which spyc doesn't take
-    /// back on its own (SPYC-TRAP `jar-client-rule`).
+    /// this spyc's lease while its program runs on (#1431): what a capture or
+    /// task takes it back from. `None` for an exit, no jar, or a jar the
+    /// client rule closed the connection to, which spyc doesn't take back on
+    /// its own (SPYC-TRAP `jar-client-rule`).
     pub fn lapsed_lease(&mut self) -> Option<(std::path::PathBuf, u64)> {
         let jar = self.jar.as_ref().filter(|jar| jar.met().is_none())?;
         let status = self.child.try_wait().ok().flatten()?;
@@ -122,7 +122,7 @@ impl PtyHost {
     }
 
     /// Whether the program's jar has answered nothing for a while after a
-    /// ping (C3): the tab says so. Never without a jar.
+    /// ping: the tab says so. Never without a jar.
     pub fn jar_silent(&self) -> bool {
         self.jar
             .as_ref()
@@ -137,14 +137,14 @@ impl PtyHost {
     }
 
     /// What the program's jar refused of this connection since last asked,
-    /// for the user to hear (C4); nothing without a jar.
+    /// for the user to hear; nothing without a jar.
     pub fn take_jar_notes(&self) -> Vec<String> {
         self.jar
             .as_ref()
             .map_or_default(crate::pane::jar::Signals::take_notes)
     }
 
-    /// Tell the program's jar what it holds (R18); nothing without one.
+    /// Tell the program's jar what it holds; nothing without one.
     pub fn tell_jar(&self, info: &[(&str, &str)]) {
         if let Some(jar) = &self.jar {
             jar.tell(info);

@@ -1,8 +1,9 @@
-//! S2m and S3 on macOS, read by pid through `libproc`'s `proc_info` calls,
-//! the only process introspection a same-user, unprivileged, untraced caller
-//! has: no `task_for_pid`, no dtrace, no stackshot. Each call below is one
-//! `proc_info` syscall. The probe calls them through `libc`; the jar, which
-//! forbids `unsafe`, would go through the `libproc` crate (README, item 5).
+//! Each thread's state, and CPU and disk use, on macOS, read by pid through
+//! `libproc`'s `proc_info` calls, the only process introspection a same-user,
+//! unprivileged, untraced caller has: no `task_for_pid`, no dtrace, no
+//! stackshot. Each call below is one `proc_info` syscall. The probe calls
+//! them through `libc`; the jar, which forbids `unsafe`, would go through the
+//! `libproc` crate (README, item 5).
 
 use std::ffi::CStr;
 
@@ -239,7 +240,7 @@ fn kqueue_knotes(pid: i32, fd: i32, tty_fds: &[i32]) -> Value {
     json!({"returned": r, "knotes": knotes})
 }
 
-/// Everything S2m and S3 read for one process.
+/// One process: the state of each of its threads, its CPU and disk use.
 pub fn member(pid: u32, tty: &Tty, _with_ps: bool) -> Value {
     let p = pid as i32;
     let mut v = json!({"pid": pid});

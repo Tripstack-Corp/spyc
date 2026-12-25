@@ -1,4 +1,4 @@
-//! Which session files the prune spares (H8 of the 3.0 review, #1848).
+//! Which session files the prune spares (#1848).
 
 use super::{ProcessExact, manifest};
 

@@ -2,11 +2,10 @@
 //!
 //! These types are the structured foundation the in-house renderer
 //! ([`crate::ui::diff_render`] / [`crate::ui::blame_render`]) styles into pager
-//! lines, replacing the coloured-bytes-from-`git` subprocess path (deleted in
-//! PR 9). They are deliberately free of any gix types: every field is an owned
-//! `String` / number / plain enum, so the model is `Send`, comparable in
-//! tests, and carries no borrow back into the repository. The builders that
-//! populate them live in [`crate::git::diff_model`] (diff/show) and
+//! lines. They are deliberately free of any gix types: every field is an owned
+//! `String` / number / plain enum, so the model is `Send`, comparable in tests,
+//! and carries no borrow back into the repository. The builders that populate
+//! them live in [`crate::git::diff_model`] (diff/show) and
 //! [`crate::git::blame`].
 
 /// A whole diff: the per-file changes plus a flag for whether we stopped

@@ -488,10 +488,10 @@ pub fn crash(s: &mut Spyc) {
 }
 
 /// A `^d` hands the spyc it starts its own save, never the newest under its
-/// name (refuter round 2's h1): A and C go by one name; A's `^d` saves A's
-/// session and starts its jar, whose spyc stands at `app.new`; C then saves
-/// under the name, later, and crashes. Let go, the spyc in A's jar restores
-/// A's save and takes back A's jars.
+/// name: A and C go by one name; A's `^d` saves A's session and starts its
+/// jar, whose spyc stands at `app.new`; C then saves under the name, later,
+/// and crashes. Let go, the spyc in A's jar restores A's save and takes back
+/// A's jars.
 #[test]
 fn a_ctrl_d_restores_its_own_save_not_a_newer_crashed_one_under_its_name() {
     let _turn = Turn::take();
@@ -975,14 +975,13 @@ fn a_detach_lets_nothing_go_until_its_sessions_jar_runs() {
     no_check_fired(&world, "after the detach");
 }
 
-/// #2037 with #1742's stop (owner ruling 55): `:detach project alpha`
-/// whose moved session's jar holds its lock and never answers (held at
-/// `lock-taken`). Keys are held while it starts, `^d` among them until the
-/// status line says the jar hasn't answered, with `^d` as how to stop;
-/// `^d` then stops the wait. The stop ends only that session's jar, by its
-/// pid, and lands as a failed start: alpha stays, every jar still the
-/// detaching spyc's with the program it held, and the moved session's file
-/// goes.
+/// #2037 with #1742's stop: `:detach project alpha` whose moved session's jar
+/// holds its lock and never answers (held at `lock-taken`). Keys are held
+/// while it starts, `^d` among them until the status line says the jar hasn't
+/// answered, with `^d` as how to stop; `^d` then stops the wait. The stop
+/// ends only that session's jar, by its pid, and lands as a failed start:
+/// alpha stays, every jar still the detaching spyc's with the program it
+/// held, and the moved session's file goes.
 #[test]
 fn a_slow_detach_is_stopped_by_ctrl_d_and_its_project_stays() {
     let _turn = Turn::take();
@@ -1167,16 +1166,15 @@ fn keys_dropped(world: &World) -> usize {
         .sum()
 }
 
-/// #2037, #1965's F1: a running spyc's session names jars no spyc owns.
-/// `:detach project alpha` is killed at `move.released:2`, every moved jar
-/// let go, while the spyc in the moved session's own jar is held at
-/// `app.new`. `spyc -r` restores the killed spyc's session, a crash's, and
-/// takes every jar, alpha's too; the moved session's spyc comes up with
-/// alpha's tabs held by the `-r` spyc, which then ends as a crash would.
-/// Alpha's jars have no owner, named by the session of a running spyc that
-/// says it doesn't hold them, and beta's are named only by sessions whose spycs have
-/// gone. A new spyc offers all of them, and `r` there takes the same
-/// programs back.
+/// #2037, #1965: a running spyc's session names jars no spyc owns.
+/// `:detach project alpha` is killed at `move.released:2`, every moved jar let go,
+/// while the spyc in the moved session's own jar is held at `app.new`. `spyc -r`
+/// restores the killed spyc's session, a crash's, and takes every jar, alpha's too;
+/// the moved session's spyc comes up with alpha's tabs held by the `-r` spyc, which
+/// then ends as a crash would. Alpha's jars have no owner, named by the session of a
+/// running spyc that says it doesn't hold them, and beta's are named only by
+/// sessions whose spycs have gone. A new spyc offers all of them, and `r` there
+/// takes the same programs back.
 #[test]
 fn jars_a_running_session_names_and_no_spyc_owns_are_offered() {
     let _turn = Turn::take();
@@ -1459,12 +1457,11 @@ fn jars_saved_by(world: &World, pid: i32) -> Vec<PathBuf> {
         .collect()
 }
 
-/// #2037, the refuter's F1: `spyc -r` while `:detach project alpha` stands
-/// on its worker at `move.jar-starting`, the moved session saved as no
-/// running spyc's and its jar not started, every moved jar still the
-/// detaching spyc's. The picker marks the session `running` and restores
-/// only a copy, which names none of its jars; let go on, the moved session's
-/// own spyc takes every one.
+/// #2037: `spyc -r` while `:detach project alpha` stands on its worker at
+/// `move.jar-starting`, the moved session saved as no running spyc's and its
+/// jar not started, every moved jar still the detaching spyc's. The picker
+/// marks the session `running` and restores only a copy, which names none of
+/// its jars; let go on, the moved session's own spyc takes every one.
 #[test]
 fn spyc_r_before_the_moved_sessions_jar_starts_restores_only_a_copy() {
     let _turn = Turn::take();
@@ -1539,10 +1536,10 @@ fn spyc_r_before_the_moved_sessions_jar_starts_restores_only_a_copy() {
     kept_for(&world, &before, &moved, taker);
 }
 
-/// #2037, the refuter's F1 in `^d`: `spyc -r` while its worker stands at
-/// `detach.jar-starting`, the session saved as no running spyc's and its
-/// jar not started. The picker marks it `running`, and the session's own
-/// spyc takes every jar.
+/// #2037, in `^d`: `spyc -r` while its worker stands at
+/// `detach.jar-starting`, the session saved as no running spyc's and its jar
+/// not started. The picker marks it `running`, and the session's own spyc
+/// takes every jar.
 #[test]
 fn spyc_r_before_a_ctrl_d_jar_starts_restores_only_a_copy() {
     let _turn = Turn::take();
@@ -1599,11 +1596,11 @@ fn spyc_r_before_a_ctrl_d_jar_starts_restores_only_a_copy() {
     );
 }
 
-/// #2037, the refuter's F2: `:detach project alpha` killed at `point`, after
-/// the moved session's jar runs and before the detaching spyc saved its
-/// session without alpha. The moved session's spyc takes alpha's jars, and
-/// `spyc -r` of the killed spyc's session takes beta's and never brings
-/// alpha back a second time: its session names no jar of alpha's.
+/// #2037: `:detach project alpha` killed at `point`, after the moved
+/// session's jar runs and before the detaching spyc saved its session without
+/// alpha. The moved session's spyc takes alpha's jars, and `spyc -r` of the
+/// killed spyc's session takes beta's and never brings alpha back a second
+/// time: its session names no jar of alpha's.
 fn the_giver_restored_after(point: &'static str) {
     let _turn = Turn::take();
     let world = World::new();
@@ -1655,9 +1652,9 @@ fn the_giver_restored_after_move_jar_started_brings_alpha_back_once() {
     the_giver_restored_after("move.jar-started");
 }
 
-/// #2037 (MC1): the detaching spyc's own session, saved as it lets the
-/// project go, names none of the moved jars, read while it stands at
-/// `move.resaved`, before any later save could make up for one held back.
+/// #2037: the detaching spyc's own session, saved as it lets the project go,
+/// names none of the moved jars, read while it stands at `move.resaved`,
+/// before any later save could make up for one held back.
 #[test]
 fn a_detach_saves_its_session_without_the_moved_jars_as_it_lets_them_go() {
     let _turn = Turn::take();
@@ -1810,7 +1807,7 @@ fn no_frame_held_back(world: &World, name: &str, stopped: &[PathBuf]) -> Spyc {
     d
 }
 
-/// #2037, the refuter's C: one of a dead `^d`'s two jars stopped.
+/// #2037: one of a dead `^d`'s two jars stopped.
 #[test]
 fn a_stopped_jar_holds_no_frame_back() {
     let _turn = Turn::take();
@@ -1818,7 +1815,7 @@ fn a_stopped_jar_holds_no_frame_back() {
     no_frame_held_back(&world, &name, &jars[..1]);
 }
 
-/// #2037, the refuter's C: both of a dead `^d`'s jars stopped.
+/// #2037: both of a dead `^d`'s jars stopped.
 #[test]
 fn two_stopped_jars_hold_no_frame_back() {
     let _turn = Turn::take();
@@ -1826,9 +1823,9 @@ fn two_stopped_jars_hold_no_frame_back() {
     no_frame_held_back(&world, &name, &jars);
 }
 
-/// #2037, the refuter's C: a `^d` held at `detach.jar-starting`, its giver
-/// alive and owning every jar, the first stopped. Picked, the session is
-/// restored as a copy once its jars have answered.
+/// #2037: a `^d` held at `detach.jar-starting`, its giver alive and owning
+/// every jar, the first stopped. Picked, the session is restored as a copy
+/// once its jars have answered.
 #[test]
 fn a_stopped_jar_of_a_live_givers_session_holds_no_frame_back() {
     let _turn = Turn::take();
@@ -1853,11 +1850,10 @@ fn a_stopped_jar_of_a_live_givers_session_holds_no_frame_back() {
     drop(gate);
 }
 
-/// #2037, the refuter's B: `:detach project alpha` killed at
-/// `move.jar-started`, the moved session's spyc owning alpha's jars, one of
-/// them stopped while `spyc -r` restores the killed spyc's session. The
-/// jar that doesn't answer is left alone: the restore doesn't take it, and
-/// the picker says it didn't answer.
+/// #2037: `:detach project alpha` killed at `move.jar-started`, the moved
+/// session's spyc owning alpha's jars, one of them stopped while `spyc -r`
+/// restores the killed spyc's session. The jar that doesn't answer is left
+/// alone: the restore doesn't take it, and the picker says it didn't answer.
 #[test]
 fn a_moved_jar_that_doesnt_answer_is_left_to_its_owner() {
     let _turn = Turn::take();
@@ -1916,12 +1912,11 @@ fn a_moved_jar_that_doesnt_answer_is_left_to_its_owner() {
     );
 }
 
-/// #2037, the refuter's A: `:detach project alpha` killed at
-/// `move.jar-starting`, so the moved session is saved as no running spyc's
-/// with no session jar, and the killed spyc's own file still names alpha.
-/// `spyc -r` of that file takes all four jars. A second `spyc -r` of the
-/// moved session, which no spyc runs, doesn't mark it `running`, and starts
-/// none of alpha's programs again.
+/// #2037: `:detach project alpha` killed at `move.jar-starting`, so the moved
+/// session is saved as no running spyc's with no session jar, and the killed
+/// spyc's own file still names alpha. `spyc -r` of that file takes all four
+/// jars. A second `spyc -r` of the moved session, which no spyc runs, doesn't
+/// mark it `running`, and starts none of alpha's programs again.
 #[test]
 fn a_dead_detachers_moved_session_is_not_held_by_the_restore_of_its_file() {
     let _turn = Turn::take();
@@ -1998,10 +1993,10 @@ fn a_dead_detachers_moved_session_is_not_held_by_the_restore_of_its_file() {
     );
 }
 
-/// #2037, the refuter's A: a dead `^d`'s session, one of its jars owned by
-/// a live process that is no spyc on its way to the session (the test, as a
-/// spyc would be). `spyc -r` says only what is true of it: no session jar
-/// runs, so not that its own jar's spyc is taking it.
+/// #2037: a dead `^d`'s session, one of its jars owned by a live process that
+/// is no spyc on its way to the session (the test, as a spyc would be).
+/// `spyc -r` says only what is true of it: no session jar runs, so not that
+/// its own jar's spyc is taking it.
 #[test]
 fn a_restore_of_a_session_a_live_process_holds_a_jar_of_says_only_whats_true() {
     let _turn = Turn::take();
@@ -2049,9 +2044,9 @@ fn a_restore_of_a_session_a_live_process_holds_a_jar_of_says_only_whats_true() {
     );
 }
 
-/// #2037, M1's gap: a dead `^d`'s session, one of its two jars owned by a
-/// live process. The `-r` picker marks it `running`: any jar owned
-/// elsewhere holds it, not only every one.
+/// #2037: a dead `^d`'s session, one of its two jars owned by a live process.
+/// The `-r` picker marks it `running`: any jar owned elsewhere holds it, not
+/// only every one.
 #[test]
 fn one_jar_owned_elsewhere_marks_the_session_running() {
     let _turn = Turn::take();
@@ -2075,10 +2070,10 @@ fn one_jar_owned_elsewhere_marks_the_session_running() {
     );
 }
 
-/// #2037, M3's gap: a `^d`'d session whose own session jar was killed (its
-/// socket and lock file left, the lock free) before its spyc took anything,
-/// its giver gone. No spyc has it: the picker doesn't mark it `running`,
-/// and `-r` takes it whole.
+/// #2037: a `^d`'d session whose own session jar was killed (its socket and
+/// lock file left, the lock free) before its spyc took anything, its giver
+/// gone. No spyc has it: the picker doesn't mark it `running`, and `-r` takes
+/// it whole.
 #[test]
 fn a_killed_session_jar_holds_no_session() {
     let _turn = Turn::take();
@@ -2141,9 +2136,9 @@ fn a_killed_session_jar_holds_no_session() {
     );
 }
 
-/// #2037, the refuter's B: a plain spyc in alpha with its two tabs, saved,
-/// then killed, so its session file names its pid and every jar has no
-/// owner. The world, that session's name and its jars.
+/// #2037: a plain spyc in alpha with its two tabs, saved, then killed, so its
+/// session file names its pid and every jar has no owner. The world, that
+/// session's name and its jars.
 pub fn crashed_plain() -> (World, String, Vec<PathBuf>) {
     crashed_plain_in(World::new(), |_, _| ())
 }
@@ -2239,14 +2234,14 @@ fn a_crashed_spycs_save_names_every_program_however_late_a_tab_lands() {
     );
 }
 
-/// #2037, the refuter's B: a crashed spyc's session, the jar of its first
-/// tab killed (SIGKILL) and its socket left; with `lock_gone` its lock file
-/// is gone too, as a cleaner of `$TMPDIR` deletes it, so nothing says the
-/// jar is dead and it doesn't answer. `spyc -r` picks the session. Its file
-/// keeps the tab: with the lock file, the jar is known dead, its tab starts
-/// again, and the file, the restoring spyc's now, has both; without it, the
-/// tab is left alone, its jar neither taken nor started again, and the file
-/// keeps that tab alone for a later restore, as the restore says.
+/// #2037: a crashed spyc's session, the jar of its first tab killed (SIGKILL)
+/// and its socket left; with `lock_gone` its lock file is gone too, as a
+/// cleaner of `$TMPDIR` deletes it, so nothing says the jar is dead and it
+/// doesn't answer. `spyc -r` picks the session. Its file keeps the tab: with
+/// the lock file, the jar is known dead, its tab starts again, and the file,
+/// the restoring spyc's now, has both; without it, the tab is left alone, its
+/// jar neither taken nor started again, and the file keeps that tab alone for
+/// a later restore, as the restore says.
 fn a_dead_jars_tab_is_kept(lock_gone: bool) {
     let _turn = Turn::take();
     let (world, name, jars) = crashed_plain();
@@ -2331,9 +2326,9 @@ fn a_dead_jar_whose_lock_file_is_left_has_its_tab_restored() {
     a_dead_jars_tab_is_kept(false);
 }
 
-/// #2037, the refuter's MA: `:detach tab 1` held before its session's jar
-/// starts. The giver's own file still names the tab's jar, so only its
-/// handover lock tells `spyc -r` the session is being handed over.
+/// #2037: `:detach tab 1` held before its session's jar starts. The giver's
+/// own file still names the tab's jar, so only its handover lock tells
+/// `spyc -r` the session is being handed over.
 #[test]
 fn spyc_r_before_a_detached_tabs_jar_starts_restores_only_a_copy() {
     spyc_r_mid_move_restores_only_a_copy(b":detach tab 1\r", "move.jar-starting", false);
@@ -2573,12 +2568,11 @@ fn a_take_over_keeps_the_tab_of_a_jar_a_live_process_holds() {
     );
 }
 
-/// #2037 at #1848's take-over (refuter 9): the take-over's `[detached]` tab,
-/// whose jar a live process holds (the test, as a spyc would be), through a
-/// restart of the taker (killed, then `spyc -r` while the process still holds
-/// the jar) and a later `spyc -r` once it lets go. Every record names the tab
-/// while its jar may run, and the later restore takes the jar back, one tab
-/// for it.
+/// #2037 at #1848's take-over: the take-over's `[detached]` tab, whose jar a
+/// live process holds (the test, as a spyc would be), through a restart of
+/// the taker (killed, then `spyc -r` while the process still holds the jar)
+/// and a later `spyc -r` once it lets go. Every record names the tab while
+/// its jar may run, and the later restore takes the jar back, one tab for it.
 #[test]
 fn a_take_overs_detached_tab_survives_a_restart() {
     let _turn = Turn::take();

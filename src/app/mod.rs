@@ -408,12 +408,6 @@ impl RowData {
 }
 
 impl App {
-    // MVU Phase 5: `yank_pane_to_clipboard` / `yank_scrollback_to_clipboard`
-    // are gone — their live-pane read + guards + clipboard IO moved into
-    // `run_effects`'s `Effect::ReadPaneText` executor. The `yp`/`ya` action
-    // arms in `actions.rs` now emit `ReadPaneText { kind, then: Clipboard }`
-    // directly, so the handler stays pure-Model (no Runtime read).
-
     /// Title used for the help pager. Also used by the resize handler to
     /// detect when help is open and needs rebuilding for the new width.
     const HELP_TITLE: &'static str = "spyc — key bindings";

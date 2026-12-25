@@ -2,9 +2,9 @@
 
 use super::*;
 
-/// Review finding B7: output read a piece at a time joins the event before
-/// it, and an owner streaming meanwhile still gets every byte once, in order,
-/// however the joins fall between its batches.
+/// Output read a piece at a time joins the event before it, and an owner
+/// streaming meanwhile still gets every byte once, in order, however the joins
+/// fall between its batches.
 #[test]
 fn output_printed_a_byte_at_a_time_reaches_a_live_owner_whole() {
     let mut jar = Jar::start(&[], &sh(&test_programs::counts_to(3000)));
@@ -25,11 +25,11 @@ fn output_printed_a_byte_at_a_time_reaches_a_live_owner_whole() {
     );
 }
 
-/// #1497: what spyc's repaint after a gap (R12c) waits on before it sends
-/// the real size: the jar's word that the PTY took the row-off one. Each
-/// `resize` the jar applies comes back to its owner as a `resized` frame
-/// carrying that size, even from a program that prints nothing, and two
-/// sent back to back come back as two, in order, each where the PTY took it.
+/// What spyc's repaint after a gap waits on before it sends the real size: the
+/// jar's word that the PTY took the row-off one. Each `resize` the jar applies
+/// comes back to its owner as a `resized` frame carrying that size, even from a
+/// program that prints nothing, and two sent back to back come back as two, in
+/// order, each where the PTY took it (#1497).
 #[test]
 fn every_resize_the_jar_applies_comes_back_to_its_owner() {
     let mut jar = Jar::start(&[], &sh("exec sleep 100"));
@@ -63,10 +63,10 @@ fn every_resize_the_jar_applies_comes_back_to_its_owner() {
     );
 }
 
-/// #2090, F24: a replay asked for while the jar's writer is mid-write is
-/// served from where it asks, though that is before what is being written.
-/// The program's output is more than a socket holds, so the writer waits on
-/// the owner with all of it taken when the owner asks for it again.
+/// A replay asked for while the jar's writer is mid-write is served from where
+/// it asks, though that is before what is being written. The program's output
+/// is more than a socket holds, so the writer waits on the owner with all of it
+/// taken when the owner asks for it again (#2090).
 #[test]
 fn a_second_replay_from_earlier_is_served_from_there() {
     use super::last_frames::{raw_owner, readable};

@@ -1,4 +1,4 @@
-//! The one file an upgrade runs (decision L).
+//! The one file an upgrade runs (`JAR_PROTOCOL.md`, decision L).
 //!
 //! A jar validates, holds and `exec`s one file, in its store or a copy of its
 //! own, and never looks the named path up again, so a file replaced at that
@@ -15,7 +15,7 @@
 //! hashes nothing. Only a regular file of at most [`MAX_BINARY`] bytes is
 //! copied, opened without blocking (a FIFO would wait for a writer, a device
 //! never ends), and a copy for an upgrade that didn't happen is removed
-//! ([`remove_copy`]): review finding A3.
+//! ([`remove_copy`]).
 //!
 //! A debug build's first lock of a copy, or the open of its entry to lock,
 //! fails once with the error `SPYC_JAR_LOCK_FAULT` names ([`lock_fault`]); a
@@ -51,8 +51,8 @@ pub struct OneFile {
 /// A shared lock on a copy's entry, held by the jar that made or keeps it.
 ///
 /// It is held from the copy's making until its upgrade ends: spyc's sweep
-/// removes only a copy it can lock alone (the owner's ruling on refuter
-/// round 3's sweep). Let go when dropped, and at an `exec`.
+/// removes only a copy it can lock alone. Let go when dropped, and at an
+/// `exec`.
 #[derive(Debug)]
 pub struct CopyLock {
     _held: std::os::fd::OwnedFd,
@@ -227,8 +227,7 @@ pub enum Untrusted {
 ///
 /// Given what `lstat` or `fstat` says of it: a directory, not a link,
 /// owned by `uid` and closed to everyone else. spyc's state directory and
-/// the jars' socket directories are checked by it too (the owner's ruling of
-/// 2026-12-14, condition 2).
+/// the jars' socket directories are checked by it too.
 pub const fn trusted(is_dir: bool, owner: u32, mode: u32, uid: u32) -> Result<(), Untrusted> {
     if !is_dir {
         return Err(Untrusted::NotADirectory);
@@ -285,12 +284,11 @@ pub fn private_dir(dir: &Path) -> anyhow::Result<()> {
 
 /// Close `dir` to everyone else when it is this user's own directory, not a
 /// link, that others could reach: the copies directory of a jar with no
-/// store, opened by someone since (the owner's ruling on #1723). One that
-/// isn't this user's, or is a link, is left alone for [`private_dir`] to
-/// refuse, naming it, and so is one its owner can't read, which can't be
-/// opened to close. Opened without following a link, it is checked and
-/// closed through that one descriptor: a link put in its place meanwhile is
-/// never followed.
+/// store, opened by someone since (#1723). One that isn't this user's, or is a
+/// link, is left alone for [`private_dir`] to refuse, naming it, and so is one
+/// its owner can't read, which can't be opened to close. Opened without
+/// following a link, it is checked and closed through that one descriptor: a
+/// link put in its place meanwhile is never followed.
 fn close_if_own(dir: &Path) {
     use rustix::fs::{Mode, OFlags};
     let Ok(fd) = rustix::fs::open(
@@ -426,12 +424,11 @@ fn entry_file(file: &Path) -> anyhow::Result<()> {
 
 /// Whether `kept`, a copy kept after a busy upgrade, may run for `named`.
 ///
-/// The owner's ruling on refuter round 2's R2. It is checked as a store entry
-/// is (an entry of `dir`, `0700` and this user's, its file a regular one
-/// of this user's that nobody can write, no link anywhere), and the same
-/// bytes as `named` now. Content, not a file's times or size, says it's
-/// unchanged. A copy reused this way is one whose first run macOS has
-/// already checked.
+/// It is checked as a store entry is (an entry of `dir`, `0700` and this
+/// user's, its file a regular one of this user's that nobody can write, no link
+/// anywhere), and the same bytes as `named` now. Content, not a file's times or
+/// size, says it's unchanged. A copy reused this way is one whose first run
+/// macOS has already checked.
 pub fn still_a_copy_of(kept: &Path, named: &Path, dir: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     let Some(entry) = kept.parent() else {
@@ -678,9 +675,9 @@ mod tests {
         std::fs::write(path, b"#!/bin/sh\n").unwrap();
     }
 
-    /// Refuter round 4: only a file system's refusal of directory locks lets
-    /// a copy go unlocked. Any other failure fails the copy, which unlocked
-    /// would go by its age alone.
+    /// Only a file system's refusal of directory locks lets a copy go unlocked.
+    /// Any other failure fails the copy, which unlocked would go by its age
+    /// alone.
     #[test]
     fn a_copy_goes_unlocked_only_where_its_file_system_refuses_locks() {
         use rustix::io::Errno;
@@ -808,9 +805,9 @@ mod tests {
         );
     }
 
-    /// Review finding A3: only a regular file of at most `MAX_BINARY` bytes
-    /// is copied, and one that isn't is refused at once, leaving nothing: a
-    /// FIFO without blocking for a writer, a device without reading it.
+    /// Only a regular file of at most `MAX_BINARY` bytes is copied, and one
+    /// that isn't is refused at once, leaving nothing: a FIFO without blocking
+    /// for a writer, a device without reading it.
     #[test]
     fn only_a_regular_file_of_a_binarys_size_is_copied() {
         let tmp = Tmp::new("refused");
@@ -844,10 +841,9 @@ mod tests {
 
     /// A file of another user's, or one others can write, is never copied
     /// for an upgrade, into a store or a jar's own copies: a folder on its
-    /// path swapped for a link to another user's leads to a file of theirs
-    /// (refuter round 3, finding 1). Root's `/etc/passwd` is another user's;
-    /// a file open to others stands in for one a test can't make without
-    /// root.
+    /// path swapped for a link to another user's leads to a file of theirs.
+    /// Root's `/etc/passwd` is another user's; a file open to others stands in
+    /// for one a test can't make without root.
     #[test]
     fn a_file_of_another_user_or_open_to_others_is_never_copied() {
         let tmp = Tmp::new("theirs");

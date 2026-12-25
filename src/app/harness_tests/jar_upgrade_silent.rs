@@ -239,9 +239,9 @@ fn a_refusal_after_the_wait_is_said() {
     });
 }
 
-/// #1962's refuter: a new binary that passes its check and hangs once it is
-/// the jar's image takes one tab. No other jar is asked while that one says
-/// nothing; once it answers, the rest are.
+/// #1962: a new binary that passes its check and hangs once it is the jar's
+/// image takes one tab. No other jar is asked while that one says nothing;
+/// once it answers, the rest are.
 #[test]
 fn a_new_binary_that_hangs_after_the_exec_holds_the_other_jars_back_until_it_answers() {
     let dir = short_dir();

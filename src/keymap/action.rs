@@ -129,7 +129,7 @@ pub enum Action {
     // Config reload.
     ReloadConfig, // ^R — re-read ~/.spycrc.toml + project config
 
-    // Split pane (M8).
+    // Split pane.
     TogglePane,         // Ctrl-\ / F10 / ^a \ — open/close the pty pane
     ResumePane,         // F9 — open pane with `claude --resume`
     PaneFocusDown,      // ^W j — move focus down (to pane)
@@ -188,7 +188,7 @@ pub enum Action {
     HarpoonRemove,   // H x — remove cursor file from harpoon list
     HarpoonOpenMenu, // H h — open the harpoon menu (reorder, delete, jump)
 
-    // Git worktree (M11).
+    // Git worktree.
     WorktreeList,   // W l — list worktrees, pick to chdir
     WorktreeNew,    // W n — prompt for branch, create worktree
     WorktreeDelete, // W d — confirm, remove current worktree
@@ -196,7 +196,7 @@ pub enum Action {
     // Make.
     MakeMenu, // Space m — the make menu: the targets of a Makefile, to run one
 
-    // Git diff (M12).
+    // Git diff.
     GitDiff,       // g d — diff-vs-HEAD for cursor file / selection (staged + unstaged + new)
     GitDiffCached, // g D — staged (cached) diff
     GitDiffUnstaged, // g u — unstaged diff (index vs worktree — plain `git diff`)
@@ -212,7 +212,7 @@ pub enum Action {
     JumpNextPick,      // ] p — cursor to next picked entry (wraps)
     JumpPrevPick,      // [ p — cursor to prev picked entry (wraps)
 
-    // Path references (M13).
+    // Path references.
     GotoFile,     // g f — jump file list to path reference in pane output
     GotoFileLine, // g F — jump + open pager at line
 

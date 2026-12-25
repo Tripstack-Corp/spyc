@@ -1,9 +1,9 @@
-//! A program never runs twice (review 3.0: C1, C2, P1, C12). Every start
-//! whose record names a jar asks that jar first; a tab this spyc owned is
-//! taken back for as long as its jar runs, however long the jar is silent and
-//! whatever connection of this spyc's still holds it; `^a R` on a tab whose
-//! jar runs ends the program there before anything starts, or refuses when
-//! another spyc owns it; and a detached tab says why on its screen.
+//! A program never runs twice (#1344). Every start whose record names a jar
+//! asks that jar first; a tab this spyc owned is taken back for as long as
+//! its jar runs, however long the jar is silent and whatever connection of
+//! this spyc's still holds it; `^a R` on a tab whose jar runs ends the
+//! program there before anything starts, or refuses when another spyc owns
+//! it; and a detached tab says why on its screen.
 
 use crate::fork_lock::Fork;
 
@@ -281,11 +281,11 @@ fn restart_asked(app: &App) -> bool {
     matches!(&app.state.mode, Mode::Prompting(p) if matches!(p.kind, PromptKind::RestartPane))
 }
 
-/// P1 at the tab: a tab whose link ended while a connection of this spyc's
-/// still held its jar, as a stop and continue leaves one on Linux (the
-/// reader gone, its connection not yet closed), is taken back once that
-/// connection has gone, and never left detached for having met it. The test
-/// holds that connection open, so the retake meets it whatever the order.
+/// A tab whose link ended while a connection of this spyc's still held its
+/// jar, as a stop and continue leaves one on Linux (the reader gone, its
+/// connection not yet closed), is taken back once that connection has gone,
+/// and never left detached for having met it. The test holds that connection
+/// open, so the retake meets it whatever the order.
 #[test]
 fn a_retake_that_meets_this_spycs_old_connection_waits_for_it_to_go() {
     let dir = short_dir();
@@ -326,9 +326,9 @@ fn a_retake_that_meets_this_spycs_old_connection_waits_for_it_to_go() {
     });
 }
 
-/// C2, the lost retake: a tab whose jar is silent for longer than one
-/// welcome is waited for (`ADOPT_WAIT`, 20 s) stays this spyc's to take
-/// back, and is taken back once the jar answers, the same program.
+/// A tab whose jar is silent for longer than one welcome is waited for
+/// (`ADOPT_WAIT`, 20 s) stays this spyc's to take back, and is taken back
+/// once the jar answers, the same program.
 #[test]
 fn a_tab_whose_jar_is_silent_past_one_welcome_is_taken_back_once_it_answers() {
     use rustix::process::{Pid, Signal, kill_process};
@@ -376,9 +376,9 @@ fn a_tab_whose_jar_is_silent_past_one_welcome_is_taken_back_once_it_answers() {
     });
 }
 
-/// C2, the double run: `^a R` on a tab whose jar runs on (here one left
-/// detached, its other spyc gone since) asks, and ends the program in the
-/// jar before it starts it again: two never run at once.
+/// `^a R` on a tab whose jar runs on (here one left detached, its other spyc
+/// gone since) asks, and ends the program in the jar before it starts it
+/// again: two never run at once.
 #[test]
 fn restarting_a_tab_whose_jar_runs_ends_its_program_there_first() {
     let dir = short_dir();
@@ -407,8 +407,8 @@ fn restarting_a_tab_whose_jar_runs_ends_its_program_there_first() {
     });
 }
 
-/// C2: `^a R` on a tab whose jar another spyc owns is refused, saying who,
-/// and nothing starts.
+/// `^a R` on a tab whose jar another spyc owns is refused, saying who, and
+/// nothing starts.
 #[test]
 fn restarting_a_tab_another_spyc_owns_is_refused_and_says_who() {
     let dir = short_dir();
@@ -431,8 +431,8 @@ fn restarting_a_tab_another_spyc_owns_is_refused_and_says_who() {
     });
 }
 
-/// C12: a tab detached because another spyc owns its jar says so on its
-/// screen, naming that spyc.
+/// A tab detached because another spyc owns its jar says so on its screen,
+/// naming that spyc.
 #[test]
 fn a_tab_detached_for_another_spyc_says_so_on_its_screen() {
     let dir = short_dir();
@@ -446,9 +446,8 @@ fn a_tab_detached_for_another_spyc_says_so_on_its_screen() {
     });
 }
 
-/// C1's pattern, by another road: a restored tab whose saved id a live tab
-/// already holds keeps its record of the jar, and isn't started again beside
-/// the program that jar still runs.
+/// A restored tab whose saved id a live tab already holds keeps its record of
+/// the jar, and isn't started again beside the program that jar still runs.
 #[test]
 fn a_restored_tab_whose_id_a_live_tab_holds_is_not_started_again() {
     let dir = short_dir();
@@ -475,8 +474,8 @@ fn a_restored_tab_whose_id_a_live_tab_holds_is_not_started_again() {
     });
 }
 
-/// P1: a retake closes the tab's old connection itself. The test keeps the
-/// old link alive, as another of the pane's handles can, and ends the tab's
+/// A retake closes the tab's old connection itself. The test keeps the old
+/// link alive, as another of the pane's handles can, and ends the tab's
 /// reader with the connection still open, as an interrupted read leaves it:
 /// only the retake's own close lets the jar take the tab back.
 #[test]
@@ -560,9 +559,9 @@ fn a_lapsed_tab_whose_program_was_killed_shows_its_end() {
     });
 }
 
-/// The owner's decision 1: a restore with jars off and a live jar brings the
-/// tab back `[detached]`, never started again, its screen saying why and
-/// what to do, and its record of the jar kept for the next save.
+/// A restore with jars off and a live jar brings the tab back `[detached]`,
+/// never started again, its screen saying why and what to do, and its record
+/// of the jar kept for the next save.
 #[test]
 fn a_restore_with_jars_off_leaves_the_tab_detached_saying_why() {
     let dir = short_dir();
@@ -583,7 +582,7 @@ fn a_restore_with_jars_off_leaves_the_tab_detached_saying_why() {
     });
 }
 
-/// The owner's decision 2 with jars off: `^a R` on such a tab asks, ends the
+/// With jars off, `^a R` on a tab restored `[detached]` asks, ends the
 /// program in its jar and sees it gone, then starts it on a PTY of spyc's.
 #[test]
 fn restarting_with_jars_off_ends_the_program_in_its_jar_first() {
@@ -910,8 +909,8 @@ fn a_restart_that_looks_as_its_jar_ends_starts_once_the_jar_has_gone() {
 
 /// A live tab's restart confirmed once its jar runs on with neither socket
 /// nor lock file (stopped, its directory emptied, as a logout can leave it)
-/// waits the restart's while for the jar to go, then refuses: it says the
-/// jar can't be reached and starts nothing beside it (the refuter's M1).
+/// waits the restart's while for the jar to go, then refuses: it says the jar
+/// can't be reached and starts nothing beside it.
 #[test]
 fn a_restart_whose_jar_runs_on_unreached_refuses_once_its_wait_runs_out() {
     use std::os::unix::fs::PermissionsExt;
@@ -1232,8 +1231,7 @@ fn still_answers(scene: &Relogin, token: &Path) -> bool {
 
 /// A live tab's restart whose jar doesn't answer the tab's own connection
 /// (stopped, its socket in place) refuses before it sends its program
-/// anything (#1792, the refuter's RF-A): once the jar runs again, the
-/// program still answers.
+/// anything (#1792): once the jar runs again, the program still answers.
 #[test]
 fn a_restart_whose_jar_doesnt_answer_sends_its_program_nothing() {
     let dir = short_dir();
@@ -1260,8 +1258,7 @@ fn a_restart_whose_jar_doesnt_answer_sends_its_program_nothing() {
 }
 
 /// A restart whose tab is closed while it waits for its jar to answer starts
-/// nothing, and its program ends in its jar, as a closed tab's does (owner
-/// ruling 93).
+/// nothing, and its program ends in its jar, as a closed tab's does.
 #[test]
 fn a_restart_closed_before_its_jar_answers_ends_its_program_and_starts_nothing() {
     let dir = short_dir();
@@ -1369,8 +1366,7 @@ fn close_tab(app: &mut App) {
 
 /// `^a x` on a restart that has sent its kill closes the tab, the ordinary
 /// way, and starts nothing: the close says the program was told to end and
-/// its end wasn't seen, naming its jar, never only that a tab closed (the
-/// owner's ruling, #1792).
+/// its end wasn't seen, naming its jar, never only that a tab closed (#1792).
 #[test]
 fn a_restart_closed_once_its_kill_is_sent_says_so_and_names_its_jar() {
     let dir = short_dir();
@@ -1504,7 +1500,7 @@ fn told_and_outlived(app: &mut App, dir: &Path) -> (i32, PathBuf) {
 /// isn't labelled `[detached]`, as its jar has gone, and neither `^a R`
 /// again nor `:hooks on!`'s restart starts a second copy beside the
 /// program, whose end nothing saw: they refuse, naming the program and the
-/// `kill` that ends it (#1792, D3 and D5; #2025).
+/// `kill` that ends it (#1792, #2025).
 #[test]
 fn a_restart_after_a_kill_whose_end_wasnt_seen_starts_no_second_copy() {
     let dir = short_dir();
@@ -1611,9 +1607,8 @@ fn hold_a_jars_lock() {
 
 /// Once a restart's kill went and the program's end wasn't seen, while
 /// nothing can tell the jar has gone (its lock is held), neither what `^a R`
-/// asks nor what `:hooks on!`'s restart says claims the program still
-/// runs: each says it was told to end and its end wasn't seen (#1792, D2,
-/// client site C).
+/// asks nor what `:hooks on!`'s restart says claims the program still runs:
+/// each says it was told to end and its end wasn't seen (#1792).
 #[test]
 fn once_its_kill_went_neither_r_nor_hooks_says_its_program_still_runs() {
     let dir = short_dir();
@@ -1656,7 +1651,7 @@ fn once_its_kill_went_neither_r_nor_hooks_says_its_program_still_runs() {
 /// the tab, confirmed while nothing can tell its jar has gone (its lock is
 /// held) and the jar doesn't answer, starts nothing, and nothing it shows
 /// says the program still runs: it was told to end and its end wasn't seen
-/// (#1792, D6).
+/// (#1792).
 #[test]
 fn a_second_restart_once_a_kill_went_never_says_its_program_still_runs() {
     let dir = short_dir();
@@ -1793,7 +1788,7 @@ impl Drop for Ends {
 /// A restart that ends its program with this spyc's token, whose jar dies
 /// holding the kill unacted on, starts nothing beside the program, which
 /// outlives its jar: the tab says the program was told to end and its end
-/// wasn't seen, never that it still runs (the refuter's round 2, #1792).
+/// wasn't seen, never that it still runs (#1792).
 #[test]
 fn a_token_restart_whose_jar_dies_holding_its_kill_starts_nothing() {
     let dir = short_dir();
@@ -1840,8 +1835,8 @@ fn a_token_restart_whose_jar_dies_holding_its_kill_starts_nothing() {
 /// once the kill has gone, taking its socket and lock file with it as a jar
 /// that panics does, starts no second copy beside the program, which
 /// ignored the hangup and outlived the jar: it refuses, naming the tab's
-/// jar and `^a x`, since no welcome to this spyc named the program of a
-/// tab restored `[detached]` (#1792, option 1).
+/// jar and `^a x`, since no welcome to this spyc named the program of a tab
+/// restored `[detached]` (#1792).
 #[test]
 fn a_token_restart_whose_jar_dies_with_its_files_after_the_kill_starts_no_second_copy() {
     let dir = short_dir();
@@ -1893,10 +1888,10 @@ fn a_token_restart_whose_jar_dies_with_its_files_after_the_kill_starts_no_second
 
 /// A tab labelled `[detached]` whose jar has since died, its program, which
 /// ignored the hangup, outliving the jar: `^a R`, `:hooks on!` and `^a x`
-/// each act on the jar as it is, not on the label decided when the tab
-/// landed (#1792, D8). The restarts refuse, naming the tab's jar and `^a x`
-/// (no welcome here named the program, option 1), and start no second copy;
-/// the close starts nothing and leaves the program running.
+/// each act on the jar as it is, not on the label decided when the tab landed
+/// (#1792). The restarts refuse, naming the tab's jar and `^a x` (no welcome
+/// here named the program), and start no second copy; the close starts
+/// nothing and leaves the program running.
 #[test]
 fn r_hooks_and_x_on_a_detached_tab_whose_jar_died_act_on_the_jar_not_its_label() {
     let dir = short_dir();
@@ -2120,10 +2115,10 @@ fn restarting_a_tab_whose_other_spyc_let_go_asks() {
     });
 }
 
-/// R4-1's scene: a jar whose socket directory went and came back, empty,
-/// between two of its checks, as a logout and a login within a minute leave
-/// it on Linux. The jar runs, but there's no socket and no lock file. Its
-/// program's pid and the jar's are ended when the test is, however it ends.
+/// A jar whose socket directory went and came back, empty, between two of its
+/// checks, as a logout and a login within a minute leave it on Linux. The jar
+/// runs, but there's no socket and no lock file. Its program's pid and the
+/// jar's are ended when the test is, however it ends.
 struct Relogin {
     first: i32,
     socket: PathBuf,
@@ -2165,9 +2160,9 @@ fn checking_every(dir: &Path, ms: u64) -> PathBuf {
 const NO_CHECK_MS: u64 = 3_600_000;
 
 /// A jarred tab, saved, its spyc crashed, then its jar's socket directory
-/// removed and made again, empty and `0700`, before the jar looks again:
-/// the refuter's probe. With `stopped`, the jar is held stopped meanwhile, so
-/// it can't look again until the test lets it.
+/// removed and made again, empty and `0700`, before the jar looks again. With
+/// `stopped`, the jar is held stopped meanwhile, so it can't look again until
+/// the test lets it.
 fn relogin(app: &mut App, dir: &Path, stopped: bool) -> Relogin {
     let tab = marked_tab(app, dir);
     relogin_of(app, tab, stopped)
@@ -2235,9 +2230,9 @@ fn says_unreached(app: &mut App, jar: i32) {
     );
 }
 
-/// R4-1 at `spyc -r`: a restore that finds no socket and no lock file for a
-/// tab whose saved jar still runs leaves the tab detached, saying so, and
-/// never starts its program a second time.
+/// A restore that finds no socket and no lock file for a tab whose saved jar
+/// still runs leaves the tab detached, saying so, and never starts its
+/// program a second time.
 #[test]
 fn a_restore_after_a_quick_relogin_never_starts_the_program_twice() {
     let dir = short_dir();
@@ -2258,8 +2253,8 @@ fn a_restore_after_a_quick_relogin_never_starts_the_program_twice() {
     });
 }
 
-/// R4-1 at the session jar's own restore: spyc in its own jar restores the
-/// session it was handed the same way.
+/// A spyc in its session's own jar restores the session it was handed the
+/// same way.
 #[test]
 fn a_session_jars_restore_after_a_quick_relogin_never_starts_the_program_twice() {
     let dir = short_dir();
@@ -2289,9 +2284,9 @@ fn a_session_jars_restore_after_a_quick_relogin_never_starts_the_program_twice()
     });
 }
 
-/// R4-1 at `^a R`: on a restored tab whose jar runs but can't be reached,
-/// it refuses and starts nothing; once the jar answers again, it takes the
-/// tab back, its program untouched.
+/// `^a R` on a restored tab whose jar runs but can't be reached refuses and
+/// starts nothing; once the jar answers again, it takes the tab back, its
+/// program untouched.
 #[test]
 fn restarting_a_tab_whose_jar_cant_be_reached_retries_the_take_back() {
     let dir = short_dir();
@@ -2406,8 +2401,8 @@ fn settled_shows(app: &mut App, dir: &Path) -> String {
 }
 
 /// Whether `said` is a refusal naming the tab's jar at `socket` and the way
-/// out, `^a x`, as one beside a program nothing names says (#1792, option
-/// 1). Read without whitespace, so a screen's wrapping doesn't hide it.
+/// out, `^a x`, as one beside a program nothing names says (#1792). Read
+/// without whitespace, so a screen's wrapping doesn't hide it.
 fn names_its_jar(said: &str, socket: &Path) -> bool {
     let said: String = said.split_whitespace().collect();
     said.contains(&socket.display().to_string()) && said.contains("^ax")
@@ -2423,7 +2418,7 @@ fn names_what_outlived(said: &str, pid: i32) -> bool {
 
 /// `^a R` asked on a live tab whose jar then dies as one that panics does,
 /// its program outliving it: `y` starts no second copy beside the program,
-/// and refuses, naming it (#1792, #1582, the refuter's P1).
+/// and refuses, naming it (#1792, #1582).
 #[test]
 fn a_restart_confirmed_once_its_jar_died_starts_no_second_copy() {
     let dir = short_dir();
@@ -2453,8 +2448,8 @@ fn a_restart_confirmed_once_its_jar_died_starts_no_second_copy() {
 
 /// `^a R` asked on a tab whose restart's kill went, its end unseen, while
 /// nothing could tell its jar had gone (its lock held); the jar is seen
-/// gone before `y`, the program outliving it: `y` starts no second copy,
-/// and refuses, naming it (#1792, #1582, the refuter's P1b).
+/// gone before `y`, the program outliving it: `y` starts no second copy, and
+/// refuses, naming it (#1792, #1582).
 #[test]
 fn a_told_tabs_restart_confirmed_once_its_jar_is_seen_gone_starts_no_second_copy() {
     let dir = short_dir();
@@ -2532,20 +2527,19 @@ fn killed(_: &Path, jar: rustix::process::Pid) {
     let _ = rustix::process::kill_process(jar, rustix::process::Signal::KILL);
 }
 
-/// The refuter's P2: the jar ends as one that panics does.
+/// The jar ends as one that panics does.
 #[test]
 fn a_restart_whose_jar_panics_before_its_kill_starts_no_second_copy() {
     a_restart_whose_jar_goes_before_its_kill(false, panics_away);
 }
 
-/// The refuter's P2b: the jar is killed, its socket left stale.
+/// The jar is killed, its socket left stale.
 #[test]
 fn a_restart_whose_jar_is_killed_before_its_kill_starts_no_second_copy() {
     a_restart_whose_jar_goes_before_its_kill(false, killed);
 }
 
-/// The refuter's P3: `:hooks on!`'s restart, the jar ending as one that
-/// panics does.
+/// `:hooks on!`'s restart, the jar ending as one that panics does.
 #[test]
 fn a_hooks_restart_whose_jar_panics_before_its_kill_starts_no_second_copy() {
     a_restart_whose_jar_goes_before_its_kill(true, panics_away);
@@ -2623,8 +2617,8 @@ fn a_restart_whose_jar_went_first_never_runs_two_copies_and_then_starts() {
 
 /// A restart's worker that stops once its kill went (a test's fault, as a
 /// panic stops it) leaves the tab saying its program was told to end and
-/// its end wasn't seen, and keeping that the kill went, never
-/// `[not started]` (#1792, the refuter's P7).
+/// its end wasn't seen, and keeping that the kill went, never `[not started]`
+/// (#1792).
 #[test]
 fn a_restart_whose_worker_stops_once_its_kill_went_keeps_the_kill() {
     let dir = short_dir();
@@ -2658,7 +2652,7 @@ fn a_restart_whose_worker_stops_once_its_kill_went_keeps_the_kill() {
 
 /// `^a x` on a tab whose restart's kill went, its end unseen: it asks
 /// nothing, closes the tab, starts nothing, says nothing of the program
-/// running, and leaves the program as it was (#1792, the refuter's P4a).
+/// running, and leaves the program as it was (#1792).
 #[test]
 fn x_on_a_tab_whose_kill_went_unseen_closes_it_saying_nothing_runs() {
     let dir = short_dir();
@@ -2683,7 +2677,7 @@ fn x_on_a_tab_whose_kill_went_unseen_closes_it_saying_nothing_runs() {
 
 /// `^a x` on a live tab whose jar is stopped, held and silent: it asks,
 /// closes the tab, starts nothing, and says nothing of the program running
-/// (#1792, the refuter's P4b).
+/// (#1792).
 #[test]
 fn x_on_a_tab_whose_jar_is_held_and_silent_asks_and_closes_it() {
     let dir = short_dir();

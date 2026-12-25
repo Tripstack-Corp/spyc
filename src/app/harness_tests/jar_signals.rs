@@ -1,9 +1,9 @@
-//! SPYC-TRAP `jar-signals-through-the-jar` for tasks and captures (the
-//! 3.0 review, E3): every signal spyc sends a task's or a `!` capture's
-//! program in a jar goes as a frame to its jar, never to the pid the jar
-//! reported, which after the program's exit may be anyone's. Each case gives
-//! a fake jar a bystander's pid to report, does what the user does, and
-//! checks that the jar was asked and the bystander left alone.
+//! SPYC-TRAP `jar-signals-through-the-jar` for tasks and captures (#1400):
+//! every signal spyc sends a task's or a `!` capture's program in a jar goes
+//! as a frame to its jar, never to the pid the jar reported, which after the
+//! program's exit may be anyone's. Each case gives a fake jar a bystander's
+//! pid to report, does what the user does, and checks that the jar was asked
+//! and the bystander left alone.
 
 use crate::fork_lock::Fork;
 
@@ -404,8 +404,8 @@ fn a_killed_captures_exit_is_taken_past_output_nobody_read() {
 }
 
 /// A host whose jar has gone signals nothing at all, once the jar can't be
-/// asked: the pid it reported may be anyone's now (the refuter on E3, whose
-/// fallback to the pid when the jar's send failed passed every other test).
+/// asked: the pid it reported may be anyone's now, so a send the jar fails
+/// has no fallback to the pid.
 #[test]
 fn a_host_whose_jar_has_gone_signals_no_number() {
     let mut other = Bystander::new();

@@ -19,7 +19,7 @@ pub const REPORT_NOTE_CHARS: usize = 80;
 /// loop's reply, so the answer always arrives.
 pub const PANE_INFO_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// The state a `report_status` of `status` applies as (#1449 H11): `status`
+/// The state a `report_status` of `status` applies as (#1449): `status`
 /// itself when this spyc knows it, Codex's question signals included, and
 /// `working`, the nearest known state, for a name it doesn't, which a status
 /// hook of a later install may send a spyc that predates it. `None` for an
@@ -307,8 +307,8 @@ pub enum McpCommand {
     /// `CreateWorktree` returned — so a skill can work in it while `a` stays put.
     /// Re-targets `b` if it's already open. The "work in it in b" step.
     OpenWorktree { path: String },
-    /// Agent self-reports its activity for the per-tab dot (P1 semantic
-    /// channel). `status` is an activity name or a correlated Codex question signal. Targeting, in
+    /// Agent self-reports its activity for the per-tab dot. `status` is an
+    /// activity name or a correlated Codex question signal. Targeting, in
     /// priority order: `pane_id` (the stable `SPYC_PANE_ID` uuid — what the
     /// auto-hook sends, and the only target the socket thread sends for a
     /// connection bound to a tab, which acts for that tab alone), else `pane`
@@ -326,7 +326,7 @@ pub enum McpCommand {
         /// only on hook-driven reports; a direct agent `report_status` call (or
         /// the Lua binding) omits it, and the socket thread drops it from a
         /// connection bound to a tab. Lets `save_session` prefer the *live*
-        /// conversation over the spawn-proximity resolver (P1-3).
+        /// conversation over the spawn-proximity resolver.
         session_id: Option<String>,
         /// The Claude Code home the status hook ran in, its absolute
         /// `CLAUDE_CONFIG_DIR`, sent beside `session_id`: where a Claude tab's
@@ -337,12 +337,12 @@ pub enum McpCommand {
         claude_credential: Option<crate::agent::claude_credential::Credential>,
         hook_event: Option<crate::agent::status_hook::StatusHookEvent>,
     },
-    /// P2 merge/scope coordination (`docs/archive/AGENT_AWARENESS_PLAN.md`): declare
+    /// Merge/scope coordination (`docs/archive/AGENT_AWARENESS_PLAN.md`): declare
     /// the scope this agent is about to touch. Same targeting priority as
     /// `ReportStatus` (`pane_id` → `pane` → focused) — that tab's stable
     /// `claim_owner` key becomes the claim's `owner`. `intent` is
-    /// `editing`/`merging`; only `merging` claims block a
-    /// `wait_for_scope_clear`. Returns the new claim's id.
+    /// `editing`/`merging`; only `merging` claims block a `wait_for_scope_clear`.
+    /// Returns the new claim's id.
     RegisterScope {
         pane_id: Option<String>,
         pane: Option<usize>,
@@ -351,12 +351,12 @@ pub enum McpCommand {
         pr: Option<String>,
         note: Option<String>,
     },
-    /// P2: the full scope registry as JSON — what an agent checks before
-    /// merging, and what the orchestration screen renders.
+    /// The full scope registry as JSON — what an agent checks before merging,
+    /// and what the orchestration screen renders.
     ListScopes,
-    /// P2: drop a claim by id (no ownership check — advisory tooling; a lead
-    /// agent or the user may clean up a stale claim on someone else's behalf).
-    /// No-op (not an error) if `id` doesn't match any live claim.
+    /// Drop a claim by id (no ownership check — advisory tooling; a lead agent
+    /// or the user may clean up a stale claim on someone else's behalf). No-op
+    /// (not an error) if `id` doesn't match any live claim.
     ReleaseScope { id: u64 },
     /// `get_pane_info` (#2244): what a tab of the caller's project runs, as
     /// `:pane-info` shows it. The caller's own tab (the request's `pane_id`)
@@ -364,7 +364,7 @@ pub enum McpCommand {
     /// every tab of the project with `all`. Answered off the loop, once the
     /// jars have answered or a bound has passed.
     GetPaneInfo { pane_id: Option<String>, all: bool },
-    /// P2: block until no *other* owner's `Merging` claim overlaps `paths`, or
+    /// Block until no *other* owner's `Merging` claim overlaps `paths`, or
     /// `timeout_ms` elapses. Same targeting as `RegisterScope` (`pane_id` →
     /// `pane` → focused) resolves the caller's owner key so its own claims never
     /// block it. This request does NOT reply inline — the loop parks its reply
@@ -425,12 +425,12 @@ pub enum McpCommand {
     /// has returned, and none at all unless it wrote the answer (#1943).
     Release { answer: ReleaseAnswer },
     /// A control request (`spyc/shutdown` and its `spyc/unwritten`,
-    /// `spyc/release`, `spyc/upgrade`)
-    /// asks to be acted on (the 3.0 review, E1). The loop answers the socket
-    /// of the session jar this spyc runs in, whose own check of `token` the
-    /// socket thread then asks for, or refuses: a spyc in no session jar of its
-    /// own takes none, and a request with no token is refused. `refused`
-    /// tells the loop the jar refused the token, for it to say so.
+    /// `spyc/release`, `spyc/upgrade`) asks to be acted on (#1406). The loop
+    /// answers the socket of the session jar this spyc runs in, whose own check
+    /// of `token` the socket thread then asks for, or refuses: a spyc in no
+    /// session jar of its own takes none, and a request with no token is
+    /// refused. `refused` tells the loop the jar refused the token, for it to
+    /// say so.
     Authorize {
         method: String,
         token: Option<String>,

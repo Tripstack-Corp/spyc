@@ -11,50 +11,47 @@ use super::pane_wake::SinkId;
 use super::scheduler::Deadline;
 use super::state;
 
-/// Unified message stream consumed by `App::run` (MVU Phase 1,
-/// `docs/MVU_PLAN.md`). As of Phase 3d the loop is **fully event-driven** —
-/// every source wakes this one channel and `run()` blocks on `recv()` with
-/// no poll floor: the parkable crossterm reader feeds `Input` (+ `ReaderExited`
-/// on death); the notify watcher closure feeds `FsEvent`; the git forwarder
-/// feeds `GitResult` (3a); pane parser workers feed `PaneOutput` (3b); capture/
-/// task reader threads feed `SinkOutput` (3c); the MCP forwarder feeds `Mcp`;
-/// the finder feeds `FindOutput`; and pager-stream workers (grep / git-view /
-/// transcript) feed `PagerStreamOutput` (3d). The only
-/// remaining timed wakes are armed `Tick` deadlines (git poll, activity
-/// rollover, capture-timer, …) — and they only SHORTEN the wait; nothing armed
-/// means an unbounded block until a real message.
+/// Unified message stream consumed by `App::run`. The loop is **fully
+/// event-driven**: every source wakes this one channel and `run()` blocks on
+/// `recv()` with no poll floor. The parkable crossterm reader feeds `Input`
+/// (and `Wake::ReaderExited` on death); the notify watcher closure feeds
+/// `FsEvent`; the git forwarder feeds `GitResult`; pane parser workers feed
+/// `Wake::Pane`; capture and task reader threads feed `Wake::Sink`; the MCP
+/// forwarder feeds `Mcp`; the finder feeds `Wake::Find`; and pager-stream
+/// workers (grep / git-view / transcript) feed `Wake::PagerStream`. The only
+/// timed wakes are armed `Tick` deadlines (git poll, activity rollover,
+/// capture-timer, …) — and they only SHORTEN the wait; nothing armed means an
+/// unbounded block until a real message.
 pub enum Message {
     /// A crossterm input event. Every `Key` event is forwarded, a release
     /// included (`run.rs` hands it only to a program that asked for one); a
     /// buttonless mouse `Moved` is dropped.
     Input(Event),
-    /// MVU Phase 3a: a filesystem change from the notify watcher closure.
-    /// Carries a bare `notify::Event` — the closure drops `Err` at the
-    /// boundary, preserving the prior Ok-only drain contract. The recv arm
-    /// only *buffers* it into `fs_pending`; the unchanged pre-recv drain
-    /// stamps the debounce against `now_pre` (see `ingest_fs_event`).
+    /// A filesystem change from the notify watcher closure. Carries a bare
+    /// `notify::Event` — the closure drops `Err` at the boundary, so the drain
+    /// sees only events. The recv arm only *buffers* it into `fs_pending`; the
+    /// pre-recv drain stamps the debounce against `now_pre` (see
+    /// `ingest_fs_event`).
     FsEvent(notify::Event),
-    /// MVU Phase 3a: a git-worker result, routed via the forwarder thread
-    /// onto the unified channel. The recv arm only *buffers* it into
-    /// `git_pending`; the unchanged pre-recv drain applies it
-    /// (generation-gated) via `ingest_git_result`.
+    /// A git-worker result, routed via the forwarder thread onto the unified
+    /// channel. The recv arm only *buffers* it into `git_pending`; the pre-recv
+    /// drain applies it (generation-gated) via `ingest_git_result`.
     GitResult(state::GitWorkerResult),
-    /// MVU Phase 3d: a writable MCP request forwarded from the socket server.
-    /// Unlike the wake variants, this carries a payload (the command + its
-    /// one-shot reply Sender). Buffered into `mcp_pending` by the recv
-    /// pre-step + the coalesce drain; executed + replied at the pre-recv MCP
-    /// drain (`execute_mcp_command` writes the context file synchronously,
-    /// then `reply.send` — preserving single-connection read-after-write).
-    /// MUST NOT be dropped in coalesce (the reply Sender would strand the
-    /// client). Never surfaced as `Input`. Boxed: a request is several times
-    /// the size of every other message, and each one would pay for it.
+    /// A writable MCP request forwarded from the socket server. Unlike the wake
+    /// variants, this carries a payload (the command + its one-shot reply
+    /// Sender). Buffered into `mcp_pending` by the recv pre-step + the coalesce
+    /// drain; executed + replied at the pre-recv MCP drain
+    /// (`execute_mcp_command` writes the context file synchronously, then
+    /// `reply.send` — preserving single-connection read-after-write). MUST NOT
+    /// be dropped in coalesce (the reply Sender would strand the client). Never
+    /// surfaced as `Input`. Boxed: a request is several times the size of every
+    /// other message, and each one would pay for it.
     Mcp(Box<crate::mcp_cmd::McpRequest>),
-    /// MVU Phase 2: a timer/deadline elapsed. Derived by the loop's own
-    /// `Scheduler`, NOT a thread. The loop never actually sends itself a
-    /// `Tick` — `recv_timeout` returning `Err(Timeout)` IS the tick handler
-    /// (it re-evaluates every timer predicate against the fresh `now`). The
-    /// variant exists so later subscriptions can push real `Tick`s onto the
-    /// single channel without re-touching the enum.
+    /// A timer/deadline elapsed. Derived by the loop's own `Scheduler`, NOT a
+    /// thread. The loop never actually sends itself a `Tick` — `recv_timeout`
+    /// returning `Err(Timeout)` IS the tick handler (it re-evaluates every
+    /// timer predicate against the fresh `now`). Only a test builds one, to see
+    /// the coalesce drop it.
     #[allow(dead_code)]
     Tick(Deadline),
     /// Something off-thread finished, or a source has more to give. Carries no
@@ -87,14 +84,14 @@ pub enum Message {
 pub enum Wake {
     /// The bounded HUD startup slot or exact-rollout subscription has changed.
     AgentHud,
-    /// MVU Phase 3b: a pane PTY output WAKEUP — never carries bytes. A
-    /// lost-wakeup-safe edge from a parser worker's 0→1 `wake_pending` CAS
-    /// (the worker bumps `parser_gen` first). The loop treats it purely as
-    /// "wake and re-scan": it re-enters the pre-recv pane scan, which clears
-    /// each `wake_pending` and re-reads `parser_gen` via `drain_output`. The
-    /// `tab` labels which pane woke us (carried for 3c/Phase-5; in 3b the
-    /// scan re-drains all panes, so a stale id self-discards). Buffered +
-    /// collapsed in the coalesce pre-step, NEVER surfaced as `Input`.
+    /// A pane PTY output WAKEUP — never carries bytes. A lost-wakeup-safe edge
+    /// from a parser worker's 0→1 `wake_pending` CAS (the worker bumps
+    /// `parser_gen` first). The loop treats it purely as "wake and re-scan": it
+    /// re-enters the pre-recv pane scan, which clears each `wake_pending` and
+    /// re-reads `parser_gen` via `drain_output`. The `tab` labels which pane
+    /// woke us (the scan re-drains all panes, so a stale id self-discards).
+    /// Buffered + collapsed in the coalesce pre-step, NEVER surfaced as
+    /// `Input`.
     Pane {
         /// A trace label, read through the `{w:?}` wake log in `coalesce_recv`.
         /// The dead-code lint doesn't credit a derived `Debug`, hence the allow —
@@ -102,26 +99,26 @@ pub enum Wake {
         #[allow(dead_code)]
         tab: SinkId,
     },
-    /// MVU Phase 3c: a foreground `!` capture or a background task produced
-    /// output or hit EOF — the same lost-wakeup-safe edge as `PaneOutput`,
-    /// fired by the shared `PtyHost` reader thread (captures/tasks have no
-    /// parser worker; the main loop drains them). Carries no bytes and no
-    /// exit status: the woken pre-recv drain re-scans the capture + all
-    /// running tasks and observes `newly_closed`, harvesting exit inline
-    /// (the reader can't call `child.wait()` — `portable_pty` needs
-    /// `&mut self`). `sink` is a trace label only (the drain re-scans all,
-    /// so a stale id after a `:fg`/`^Z`/demote/promote self-discards).
-    /// Buffered/collapsed; never surfaced as `Input`.
+    /// A foreground `!` capture or a background task produced output or hit EOF
+    /// — the same lost-wakeup-safe edge as `Wake::Pane`, fired by the shared
+    /// `PtyHost` reader thread (captures/tasks have no parser worker; the main
+    /// loop drains them). Carries no bytes and no exit status: the woken
+    /// pre-recv drain re-scans the capture + all running tasks and observes
+    /// `newly_closed`, harvesting exit inline (the reader can't call
+    /// `child.wait()` — `portable_pty` needs `&mut self`). `sink` is a trace
+    /// label only (the drain re-scans all, so a stale id after a
+    /// `:fg`/`^Z`/demote/promote self-discards). Buffered/collapsed; never
+    /// surfaced as `Input`.
     Sink {
         /// A trace label, same contract as [`Wake::Pane`]'s `tab`.
         #[allow(dead_code)]
         sink: SinkId,
     },
-    /// MVU Phase 3d: the F-finder walker produced a candidate batch or
-    /// completed. Payloadless wake — the candidates ride `FindPicker.walk_rx`,
-    /// re-drained by `drain_walk` (a wake after the picker closed no-ops at
-    /// the `if let Some(picker)` guard). Collapsed in the coalesce pre-step;
-    /// never surfaced as `Input`.
+    /// The F-finder walker produced a candidate batch or completed. Payloadless
+    /// wake — the candidates ride `FindPicker.walk_rx`, re-drained by
+    /// `drain_walk` (a wake after the picker closed no-ops at the
+    /// `if let Some(picker)` guard). Collapsed in the coalesce pre-step; never
+    /// surfaced as `Input`.
     Find,
     /// A pager-stream worker (the unified `pager_stream` abstraction — grep /
     /// git-view / transcript collapse onto it) produced a batch / its one-shot
@@ -130,26 +127,26 @@ pub enum Wake {
     /// `stream_id`, so a wake for a replaced/closed stream self-discards).
     /// Collapsed in the coalesce pre-step; never surfaced as `Input`.
     PagerStream,
-    /// MVU Phase 3d: the input reader thread exited (fatal read/poll error or
-    /// clean stop), or on macOS and Linux the terminal closed while the
-    /// reader is held in crossterm's reads (#2242). Payloadless death-wake,
-    /// sent AFTER `reader_done.store` (store-then-send → the loop-top Acquire-load sees the error). With the
-    /// poll floor gone, this is what kicks a blocking `recv()`; the loop-top
-    /// `reader_done` check then exits. Collapses to a Timeout like the other
-    /// wakes; never surfaced as `Input`.
+    /// The input reader thread exited (fatal read/poll error or clean stop), or
+    /// on macOS and Linux the terminal closed while the reader is held in
+    /// crossterm's reads (#2242). Payloadless death-wake, sent AFTER
+    /// `reader_done.store` (store-then-send → the loop-top Acquire-load sees
+    /// the error). With no poll floor, this is what kicks a blocking `recv()`;
+    /// the loop-top `reader_done` check then exits. Collapses to a Timeout like
+    /// the other wakes; never surfaced as `Input`.
     ReaderExited,
-    /// MVU Phase 6: an off-thread `active_agent_status` resolve landed a result
-    /// in `agent_status_pending`. Like the git/MCP forwarders, the worker must
+    /// An off-thread `active_agent_status` resolve landed a result in
+    /// `agent_status_pending`. Like the git/MCP forwarders, the worker must
     /// WAKE the loop — the event-driven loop blocks on a bare `recv()` at idle,
     /// so a landed result would otherwise sit unread (and unrendered) until an
     /// unrelated event. Payloadless: collapses to a Timeout like the other
-    /// re-scan wakes (drop-safe in coalesce). The redraw + apply both happen
-    /// in the pre-recv scan: `apply_landed_agent_status` drains it into
-    /// the cache and `kick_agent_status_refresh` re-arms — NOT in the draw
+    /// re-scan wakes (drop-safe in coalesce). The redraw + apply both happen in
+    /// the pre-recv scan: `apply_landed_agent_status` drains it into the cache
+    /// and `kick_agent_status_refresh` re-arms — NOT in the draw
     /// (`active_agent_status` is a pure `&self` cache read since #346). Driven
     /// by the scan, not by this message surviving coalesce.
     AgentStatus,
-    /// Tier 5: an off-thread graveyard op (archive / restore / purge-all,
+    /// An off-thread graveyard op (archive / restore / purge-all,
     /// `Effect::Graveyard`) finished and landed its outcome on
     /// `runtime.graveyard_results`. Payloadless wake — the outcome rides the
     /// landing, drained unconditionally by `apply_graveyard_outcomes` in the
@@ -230,7 +227,7 @@ pub enum Wake {
     /// `runtime.ignored_events`. Payloadless, same shape as `JumpDefault`;
     /// `drop_gitignored_fs_events` drains it in the pre-recv scan.
     IgnoredEvents,
-    /// A terminal attached to spyc's own jar, or left it (S4). Payloadless:
+    /// A terminal attached to spyc's own jar, or left it. Payloadless:
     /// `settle_own_jar` reads which at the loop's top.
     OwnJar,
     /// spyc was continued after a stop from outside it (`kill -STOP`, then

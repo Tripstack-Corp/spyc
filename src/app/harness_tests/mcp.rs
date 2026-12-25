@@ -84,7 +84,7 @@ fn mcp_tool_called_tallies_per_tool_counts() {
 
 /// MCP follows focus: with a second commander focused, the context snapshot
 /// the agent reads reports `b`'s cwd, and a mutating MCP command (set_filter)
-/// targets `b` — not the left/primary column. (PR F: MCP focus-aware.)
+/// targets `b`, not the left/primary column.
 #[test]
 fn mcp_context_and_mutations_follow_the_focused_column() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1032,10 +1032,10 @@ fn mcp_open_worktree_rejects_non_dir() {
     });
 }
 
-/// P2 registry: register → list → release round-trips through the MCP apply
-/// path. register_scope resolves the claiming tab's stable owner key, returns
-/// the new claim id + any conflicting merges; list_scopes serializes the
-/// registry; release_scope drops the claim by id.
+/// The scope registry: register → list → release round-trips through the MCP
+/// apply path. register_scope resolves the claiming tab's stable owner key,
+/// returns the new claim id + any conflicting merges; list_scopes serializes
+/// the registry; release_scope drops the claim by id.
 #[test]
 fn register_list_release_scope_round_trip() {
     use crate::mcp_cmd::{McpCommand, McpResponse};
@@ -1083,8 +1083,8 @@ fn register_list_release_scope_round_trip() {
     });
 }
 
-/// P2 registry: closing the owning tab auto-releases its claims — a closed tab
-/// never leaves a stale claim behind (the owner key is unique per tab, so a
+/// Closing the owning tab auto-releases its scope claims: a closed tab never
+/// leaves a stale claim behind (the owner key is unique per tab, so a
 /// sibling's claims survive).
 #[test]
 fn closing_a_tab_auto_releases_its_scope_claims() {
@@ -1127,7 +1127,7 @@ fn other_merge_claim(paths: &[&str]) -> crate::state::scope_registry::ScopeClaim
     }
 }
 
-/// P2 wait_for_scope_clear: with no conflicting merge, the caller is answered
+/// `wait_for_scope_clear`: with no conflicting merge, the caller is answered
 /// `cleared` immediately — nothing parks.
 #[test]
 fn wait_for_scope_clear_immediate_when_no_conflict() {
@@ -1149,7 +1149,7 @@ fn wait_for_scope_clear_immediate_when_no_conflict() {
     });
 }
 
-/// P2 wait_for_scope_clear: a conflicting merge parks the caller; releasing it
+/// `wait_for_scope_clear`: a conflicting merge parks the caller; releasing it
 /// and settling resumes them with `cleared`.
 #[test]
 fn wait_for_scope_clear_parks_then_clears_on_release() {
@@ -1181,7 +1181,7 @@ fn wait_for_scope_clear_parks_then_clears_on_release() {
     });
 }
 
-/// P2 wait_for_scope_clear: a conflict that persists past the deadline resolves
+/// `wait_for_scope_clear`: a conflict that persists past the deadline resolves
 /// as `timed_out` (bounded — no unbounded block).
 #[test]
 fn wait_for_scope_clear_times_out_when_conflict_persists() {

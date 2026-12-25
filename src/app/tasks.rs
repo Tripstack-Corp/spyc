@@ -3,8 +3,7 @@
 //! per-task buffer with no pager attached; the task viewer / divider
 //! glyphs / `:fg` / pause-resume all read this state.
 //!
-//! Extracted verbatim from `app/mod.rs` (REFACTOR_PLAN Phase 1). The
-//! conversion logic (backgrounding, `:fg`, task viewer, divider render,
+//! The conversion logic (backgrounding, `:fg`, task viewer, divider render,
 //! pause/resume) stays in `app` and reads these fields directly, so the
 //! struct/enum and their fields are `pub`.
 
@@ -54,10 +53,9 @@ pub struct BackgroundTask {
     pub id: u32,
     pub title: String,
     pub cmd_display: String,
-    /// Shared pty kernel — same shape as PendingCapture and Pane
-    /// since v1.5 Phase 6a, which unblocks the task ↔ pane
-    /// migration coming in 6b/6c (the host moves between
-    /// containers; pty stays running).
+    /// Shared pty kernel, the same shape as `PendingCapture`'s and `Pane`'s, so
+    /// a task can become a pane and a pane a task (the host moves between
+    /// containers; the pty stays running).
     pub host: PtyHost,
     pub buffer: Vec<u8>,
     pub status: TaskStatus,
@@ -188,11 +186,10 @@ impl App {
             super::jar_info::capture_info(cmd_display, &title),
         ) {
             Ok((host, jar_start)) => {
-                // MVU Phase 3c: install the capture's channel wake (a generic
-                // SinkOutput edge — the loop re-scans on it). Survives the
-                // ^Z/:fg round-trip with the host, so no re-install there.
-                // Self-wake sweeps any bytes that landed during the install
-                // window now the floor is gone.
+                // Install the capture's channel wake (a generic `Wake::Sink`
+                // edge — the loop re-scans on it). Survives the ^Z/:fg
+                // round-trip with the host, so no re-install there. Self-wake
+                // sweeps any bytes that landed during the install window.
                 let wake = self.make_sink_wake();
                 host.set_wake(wake);
                 host.fire_wake_now();
@@ -384,16 +381,14 @@ impl App {
         }]
     }
 
-    /// `:task-to-pane [N]` — promote a backgrounded `!` task to a
-    /// new pane tab. v1.5 Phase 6b. The pty keeps running through
-    /// the transition; we resize it to the bottom-pane geometry
-    /// (capture spawned at terminal-rows × terminal-cols, the new
-    /// tab slot is usually smaller), replay the captured buffer
-    /// through a fresh terminal engine, wake the child if it was
-    /// paused, and register the resulting `Pane` in `pane_tabs`.
-    /// `BackgroundTask` lifecycle metadata (status, finished_at,
-    /// has_unread_output, viewed_in_task_viewer) is dropped — the
-    /// task is now a pane.
+    /// `:task-to-pane [N]` — promote a backgrounded `!` task to a new pane tab.
+    /// The pty keeps running through the transition; we resize it to the
+    /// bottom-pane geometry (capture spawned at terminal-rows × terminal-cols,
+    /// the new tab slot is usually smaller), replay the captured buffer through
+    /// a fresh terminal engine, wake the child if it was paused, and register
+    /// the resulting `Pane` in `pane_tabs`. `BackgroundTask` lifecycle metadata
+    /// (status, finished_at, has_unread_output, viewed_in_task_viewer) is
+    /// dropped — the task is now a pane.
     ///
     /// Already-exited tasks are not promoted: `:fg` is the right
     /// route for static output (one-shot view of the captured
@@ -479,10 +474,10 @@ impl App {
         let cwd = self.state.cur_real_dir().to_path_buf();
         let label = task.title.clone();
         let wake = self.make_pane_wake();
-        // MVU Phase 3c: clear the task's reader-thread sink wake BEFORE adopt
-        // installs the parser-worker PaneWake — the reader is shared, so a
-        // leftover sink wake would fire a spurious SinkOutput for what is now
-        // a pane (double-wake alongside PaneOutput).
+        // Clear the task's reader-thread sink wake BEFORE adopt installs the
+        // parser-worker PaneWake — the reader is shared, so a leftover sink
+        // wake would fire a spurious `Wake::Sink` for what is now a pane
+        // (double-wake alongside `Wake::Pane`).
         task.host.clear_wake_slot();
         let pane = Pane::adopt(task.host, parser, wake);
         let mut info = TabInfo::new(&cmd, &cwd);
@@ -504,10 +499,9 @@ impl App {
         self.state.flash_info(format!("task #{id} → tab '{shown}'"));
     }
 
-    /// `:pane-to-task` — demote the active pane tab to a
-    /// background task. v1.5 Phase 6c. Inverse of
-    /// `:task-to-pane`: same `PtyHost` moves between containers,
-    /// the pty keeps running through the transition.
+    /// `:pane-to-task` — demote the active pane tab to a background task.
+    /// Inverse of `:task-to-pane`: same `PtyHost` moves between containers, the
+    /// pty keeps running through the transition.
     ///
     /// Buffer recovery is the open design call — vim's `^z` to
     /// background loses visual context, and we follow the same
@@ -561,11 +555,11 @@ impl App {
         // The demoted tab's `stashed_scrollback_pager` was just dropped (`..`);
         // reclaim its parked stream (if any) so it doesn't leak in the map.
         self.prune_orphaned_pager_streams();
-        // MVU Phase 3c PR3: refuse to demote an already-exited pane. Its
-        // reader thread has already returned, so the resulting task would
-        // never wake or finalize — and with the poll floor gone, nothing
-        // would ever flip it out of `Running` (a stuck, invisible task).
-        // The tab's already been taken, so dropping `pane` here closes it.
+        // Refuse to demote an already-exited pane. Its reader thread has
+        // already returned, so the resulting task would never wake or finalize
+        // — and with no poll floor, nothing would ever flip it out of `Running`
+        // (a stuck, invisible task). The tab's already been taken, so dropping
+        // `pane` here closes it.
         if pane.is_closed() {
             self.state.flash_info("pane already exited — closed it");
             if self
@@ -590,10 +584,10 @@ impl App {
         // Stop the parser worker and reclaim the byte receiver so
         // the background task's drain still sees raw bytes.
         let host = pane.take_host();
-        // MVU Phase 3c: a pane host carries no sink wake (the pane woke via
-        // its now-stopped parser worker), so install one for the task — its
-        // reader thread is still alive and will fire SinkOutput on bytes/EOF.
-        // Self-wake sweeps any bytes delivered during the install window.
+        // A pane host carries no sink wake (the pane woke via its now-stopped
+        // parser worker), so install one for the task — its reader thread is
+        // still alive and will fire `Wake::Sink` on bytes/EOF. Self-wake sweeps
+        // any bytes delivered during the install window.
         let wake = self.make_sink_wake();
         host.set_wake(wake);
         host.fire_wake_now();
@@ -919,10 +913,9 @@ mod spill_tests {
         assert_eq!(mode(&spill.path), 0o600, "the spill file is open to others");
     }
 
-    /// A running `!` capture's output can't be read by a second user, at
-    /// the usual umask 022 (the owner's ruling R9). Root stands in for the
-    /// user, since only root can read as another; the container's R9 run
-    /// runs it.
+    /// A running `!` capture's output can't be read by a second user, at the
+    /// usual umask 022. Root stands in for the user, since only root can read
+    /// as another, so it runs only in the Linux container.
     #[test]
     #[ignore = "needs root, to read as a second user: the Linux container's R9 run"]
     fn a_second_user_cannot_read_a_running_capture() {

@@ -543,8 +543,8 @@ fn callees(
             Some(found) => out.push(found),
             // A method on a value the guard can't type: a possible write
             // when every function by its name reaches one, or any with a
-            // receiver does by calls the guard resolves (#1423, round 4),
-            // unless NAMES_NOT_WRITES names this call with why.
+            // receiver does by calls the guard resolves (#1423), unless
+            // NAMES_NOT_WRITES names this call with why.
             None if method => {
                 let hop = &idx.hops[purpose as usize];
                 out.extend(defs.iter().find(|d| every || hop.contains(d)));
@@ -1304,12 +1304,12 @@ fn unmarked(file: &str, src: &str) -> (Vec<String>, usize) {
     (found, writes)
 }
 
-/// G2 and #1423: every write and release in a handover is followed by a
-/// named point, so a test can crash spyc just after it. A write is known
-/// by what it reaches, in any file: the guard reads every function in
-/// `src/` and follows each call to the files that keep the sessions,
-/// tokens and jars. Fails closed: it must find the handover's steps and
-/// the writes it knows are there, and every kept site must still be one.
+/// #1423: every write and release in a handover is followed by a named point,
+/// so a test can crash spyc just after it. A write is known by what it
+/// reaches, in any file: the guard reads every function in `src/` and follows
+/// each call to the files that keep the sessions, tokens and jars. Fails
+/// closed: it must find the handover's steps and the writes it knows are
+/// there, and every kept site must still be one.
 #[test]
 fn every_handover_write_and_release_is_followed_by_a_fault_point() {
     let (found, writes, funcs, reach) = offenders(None, &[]);
@@ -1374,9 +1374,9 @@ fn sources() -> Vec<(String, String)> {
         .collect()
 }
 
-/// G2: every point is reached somewhere in the handovers' code, and the
-/// tests crash spyc at each one: a point nothing reaches, or no test
-/// kills spyc at, proves nothing.
+/// Every point is reached somewhere in the handovers' code, and the tests
+/// crash spyc at each one: a point nothing reaches, or no test kills spyc at,
+/// proves nothing.
 #[test]
 fn every_fault_point_is_placed_and_has_a_case() {
     let enum_body = include_str!("../handover_fault.rs");
@@ -1420,8 +1420,8 @@ fn every_fault_point_is_placed_and_has_a_case() {
 /// session helper no list names (`write_name`), through a helper in
 /// another file that ends a jar (`orphans::discard`), through a plain,
 /// nested, renamed or glob import of a function, a type or a module, a
-/// re-export, or a release passed as a value (the refuter's three rounds),
-/// each put in a handover with no point after it, is found.
+/// re-export, or a release passed as a value, each put in a handover with no
+/// point after it, is found.
 #[test]
 fn the_guard_finds_a_write_by_what_it_reaches() {
     let detach = crate::guard_support::production_half(include_str!("../app/detach.rs"));
@@ -1536,14 +1536,14 @@ fn the_guard_finds_a_write_by_what_it_reaches() {
     assert!(missed.is_empty(), "the guard missed: {missed:#?}");
 }
 
-/// The refuter's plant for rounds 4 and 9: a method that saves the
-/// session, by a name other functions have (`Marks::save`, …).
+/// What the tests below plant: a method that saves the session, by a name
+/// other functions have (`Marks::save`, …).
 const MANIFEST_SAVE: &str = "impl crate::state::sessions::Manifest {\n    \
     pub fn save(&self) -> std::io::Result<()> {\n        \
     crate::state::sessions::save_session_durably(self)\n    }\n}\n";
 
-/// #1423, refuter S's round 4: a method call that saves the session, by
-/// a name functions that write nothing also have, is a write.
+/// #1423: a method call that saves the session, by a name functions that
+/// write nothing also have, is a write.
 #[test]
 fn a_method_call_that_writes_is_a_write_whatever_shares_its_name() {
     let detach = crate::guard_support::production_half(include_str!("../app/detach.rs"));
@@ -1563,10 +1563,9 @@ fn a_method_call_that_writes_is_a_write_whatever_shares_its_name() {
     );
 }
 
-/// #1423, rounds 4 and 9 as the refuter planted them: the method in
-/// `manifest.rs`, the call in a handover's step. The guard can't type
-/// `manifest` or `late`, so each is a write by its one hop to a function
-/// by its name that writes.
+/// #1423: the method is planted in `manifest.rs`, the call in a handover's
+/// step. The guard can't type `manifest` or `late`, so each is a write by its
+/// one hop to a function by its name that writes.
 #[test]
 fn a_method_in_another_file_that_writes_is_a_write_by_its_name() {
     let manifest =
@@ -1642,9 +1641,9 @@ fn a_path_through_a_type_spyc_doesnt_define_is_read_as_a_method() {
     }
 }
 
-/// #1423, refuter S's round 9: work handed to a starter through a
-/// function pointer the guard can't follow, as a closure whose method
-/// call writes the session, is read as a write of the step that names it.
+/// #1423: work handed to a starter through a function pointer the guard can't
+/// follow, as a closure whose method call writes the session, is read as a
+/// write of the step that names it.
 #[test]
 fn a_closure_handed_through_a_stored_starter_is_the_steps_own_write() {
     let moved = crate::guard_support::production_half(include_str!("../app/project_move.rs"));

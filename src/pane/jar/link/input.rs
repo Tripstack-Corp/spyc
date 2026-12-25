@@ -31,7 +31,7 @@ use spyc_jar::proto::{Msg, reason};
 use super::Link;
 
 /// The most input one `Input` frame carries: well under the jar's frame
-/// limit, so a confirmed pipe of any size goes as frames in order (C5). A
+/// limit, so a confirmed pipe of any size goes as frames in order (#1430). A
 /// pipe is a bracketed paste, so the split changes nothing the program reads.
 const INPUT_CHUNK: usize = 1 << 20;
 const _: () = assert!(INPUT_CHUNK < spyc_jar::proto::MAX_FRAME / 2);
@@ -174,9 +174,9 @@ pub(super) struct JarWriter(pub Arc<Link>);
 
 impl JarWriter {
     /// Wait while the connection holds more unwritten than a tab's input
-    /// queue may (C4): the input worker's batch stays in flight meanwhile,
-    /// so its bound counts what waits here, as a PTY's blocked write does.
-    /// Over once the connection ends.
+    /// queue may: the input worker's batch stays in flight meanwhile, so its
+    /// bound counts what waits here, as a PTY's blocked write does. Over once
+    /// the connection ends.
     fn room(&self) -> io::Result<()> {
         while self.0.out.queued() > crate::pane::pty_host::MAX_INPUT_BYTES {
             if self

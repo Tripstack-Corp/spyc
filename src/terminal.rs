@@ -1209,10 +1209,10 @@ mod mouse_reporting_tests {
         undo
     }
 
-    /// D8 of the 3.0 review (#1445): spyc's restore string and the attach
-    /// client's fixed reset each end a synchronized update and undo every mode
-    /// spyc sets, and each pops the one kitty keyboard entry spyc pushes, no
-    /// more: a pop of ten takes the shell's entries with it.
+    /// #1445: spyc's restore string and the attach client's fixed reset each
+    /// end a synchronized update and undo every mode spyc sets, and each pops
+    /// the one kitty keyboard entry spyc pushes, no more: a pop of ten takes
+    /// the shell's entries with it.
     #[test]
     fn every_restore_undoes_every_mode_spyc_sets() {
         let sets = modes_spyc_sets();
@@ -1253,7 +1253,7 @@ mod mouse_reporting_tests {
     }
 
     /// Every path that gives the terminal back writes the one restore string
-    /// (D8): quit, a panic, a signal and `^d` in spyc's own jar.
+    /// (#1445): quit, a panic, a signal and `^d` in spyc's own jar.
     #[test]
     fn every_restore_path_writes_the_one_restore_string() {
         let production = crate::guard_support::production_half(include_str!("terminal.rs"));
@@ -1624,8 +1624,8 @@ mod capture_per_test_tests {
         uses.found
     }
 
-    /// The guard's reading: each way to reach the flag is found where it is,
-    /// the refuter's three among them (#1460, R3-1).
+    /// The guard's reading: each way to reach the flag is found where it is
+    /// (#1460).
     #[test]
     fn every_reach_of_the_capture_flag_is_found() {
         for (path, src, want) in [

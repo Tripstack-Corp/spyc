@@ -1,10 +1,10 @@
-//! A debug build's crash at a named point of a handover (the 3.0 review, G2).
+//! A debug build's crash at a named point of a handover (#1451).
 //! `SPYC_HANDOVER_FAULT=<point>` makes spyc end itself with `SIGKILL` the
 //! first time it reaches `<point>`, and `<point>:<n>` the `n`th time, as a
 //! crash or a `kill -9` would: no destructor, no save, no word to a jar. It
-//! says which point on its standard error first, so a test can tell the
-//! point from any other death. A release build reads no variable and its
-//! points do nothing, as `SPYC_JAR_RESUME_FAULT` is for the jar's resume.
+//! says which point on its standard error first, so a test can tell the point
+//! from any other death. A release build reads no variable and its points do
+//! nothing, as `SPYC_JAR_RESUME_FAULT` is for the jar's resume.
 //!
 //! A point follows each durable write and each release of a jar in the four
 //! handovers, `^d`, `:upgrade`, `:detach project` and `:attach project`,

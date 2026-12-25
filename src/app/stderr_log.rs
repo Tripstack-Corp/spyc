@@ -580,8 +580,7 @@ mod tests {
 
     /// The state root swapped for a link after spyc's start checked and held
     /// it, the folder it leads to holding a longer log of the same name: the
-    /// follower starts at the end of the checked root's log (refuter round 3's
-    /// surviving mutant M60).
+    /// follower starts at the end of the checked root's log.
     #[test]
     fn the_follower_starts_at_the_checked_roots_log_after_a_root_swap() {
         use std::os::unix::fs::PermissionsExt;

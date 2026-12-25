@@ -17,12 +17,11 @@ impl Drop for Leftover {
     }
 }
 
-/// Review finding B5 (issue #1443), Linux: a program that exits while a
-/// process it started in a group of its own still holds the PTY's slave is
-/// reported ended to its owner at once, the leftover can be signalled through
-/// the jar, and a capture's jar, which keeps its exit until read, ends once
-/// it is read. On Linux nothing revokes the terminal, so a jar that waits for
-/// end-of-file waits for the leftover.
+/// A program that exits while a process it started in a group of its own still
+/// holds the PTY's slave is reported ended to its owner at once, the leftover
+/// can be signalled through the jar, and a capture's jar, which keeps its exit
+/// until read, ends once it is read. On Linux nothing revokes the terminal, so
+/// a jar that waits for end-of-file waits for the leftover (#1443).
 #[test]
 fn a_program_that_leaves_a_process_on_its_terminal_is_reported_ended() {
     let mut jar = Jar::keeping_its_exit(&[], &sh(&test_programs::leaves_a_job_on_its_terminal()));

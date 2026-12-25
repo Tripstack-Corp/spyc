@@ -4,16 +4,16 @@
 //! A `spyc -r` pick acts on what its picker asked as it opened, and another
 //! spyc may have ended a jar that was silent then, or that answered with no
 //! owner or naming a spyc that has gone (#2225), or that another spyc held
-//! as the picker asked, before a pick asked again: a listing in an open
-//! picker is not a claim (#2380, owner ruling 92). The restore looks at
-//! each such jar again first ([`ended_since_asked`]); one gone is neither
-//! kept for a later restore nor said to be, its tab is restored as one whose
-//! jar has gone, and the flash says its program ended, not by this spyc,
-//! naming it as the offer of jars no spyc owns names it. It says neither who
-//! ended it nor when: a jar with no owner also goes once its program has
-//! ended, leaving the same evidence, and it keeps that program's exit a while
-//! first, so the program may have ended before its jar was asked. A jar
-//! already gone as the picker judged the row is said as nothing.
+//! as the picker asked, before a pick asked again: a listing in an open picker
+//! is not a claim (#2380). The restore looks at each such jar again first
+//! ([`ended_since_asked`]); one gone is neither kept for a later restore nor
+//! said to be, its tab is restored as one whose jar has gone, and the flash
+//! says its program ended, not by this spyc, naming it as the offer of jars no
+//! spyc owns names it. It says neither who ended it nor when: a jar with no
+//! owner also goes once its program has ended, leaving the same evidence, and
+//! it keeps that program's exit a while first, so the program may have ended
+//! before its jar was asked. A jar already gone as the picker judged the row is
+//! said as nothing.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -229,9 +229,9 @@ impl App {
 }
 
 /// Which spyc saved the file a restore adopted, from the version it was
-/// saved at when spyc 2.x restores it: the restore's next save rewrites it
-/// as this version, which 2.x skips (owner ruling 92). A copy adopts no
-/// file, so it says nothing of 2.x.
+/// saved at when spyc 2.x restores it: the restore's next save rewrites it as
+/// this version, which 2.x skips. A copy adopts no file, so it says nothing of
+/// 2.x.
 fn saved_by_2x(version: Option<u32>) -> Option<&'static str> {
     match version? {
         1 => Some("spyc 2.2 or older"),
@@ -243,10 +243,10 @@ fn saved_by_2x(version: Option<u32>) -> Option<&'static str> {
 mod tests {
     use super::*;
 
-    /// #2380, owner ruling 92: of the jars that didn't answer when the
-    /// picker asked, one whose socket has gone since, with no lock held,
-    /// has gone since it was asked: the restore doesn't keep it and names it as
-    /// the offer would. One still answering at its socket stays unanswered.
+    /// #2380: of the jars that didn't answer when the picker asked, one whose
+    /// socket has gone since, with no lock held, has gone since it was asked:
+    /// the restore doesn't keep it and names it as the offer would. One still
+    /// answering at its socket stays unanswered.
     #[test]
     fn a_jar_gone_since_it_was_asked_is_named_ended_not_kept() {
         let dir = tempfile::tempdir().expect("a directory for the jars");
@@ -275,10 +275,9 @@ mod tests {
         assert_eq!(now.unanswered, std::iter::once(live).collect());
     }
 
-    /// #2380, owner ruling 92: of the jars that answered the picker with no
-    /// owner, one whose socket has gone since is named as ended; one still
-    /// there stays answered. A jar the judge found gone as it asked, in
-    /// neither set, isn't named.
+    /// #2380: of the jars that answered the picker with no owner, one whose
+    /// socket has gone since is named as ended; one still there stays answered.
+    /// A jar the judge found gone as it asked, in neither set, isn't named.
     #[test]
     fn a_jar_that_answered_and_has_gone_since_is_named_ended() {
         let dir = tempfile::tempdir().expect("a directory for the jars");
@@ -308,11 +307,10 @@ mod tests {
         assert_eq!(now.answered, std::iter::once(live).collect());
     }
 
-    /// #2380 with #2225, owner ruling 92: a picker found a session's jars
-    /// held by its running spyc, and the pick, that spyc having gone, asked
-    /// them again. A jar the picker found there and gone by the pick, in no
-    /// set of the second ask, is named as ended. One the picker didn't find
-    /// there isn't named.
+    /// #2380 with #2225: a picker found a session's jars held by its running
+    /// spyc, and the pick, that spyc having gone, asked them again. A jar the
+    /// picker found there and gone by the pick, in no set of the second ask, is
+    /// named as ended. One the picker didn't find there isn't named.
     #[test]
     fn a_jar_a_held_back_picker_found_and_gone_by_the_pick_is_named_ended() {
         let dir = tempfile::tempdir().expect("a directory for the jars");
@@ -426,11 +424,10 @@ mod tests {
         assert_eq!(now.unanswered, HashSet::new());
     }
 
-    /// #2380, the refuter's `r9_3_pid_reused_before_picker`: a session's
-    /// spyc has gone, another process has its pid, and a jar still names it
-    /// as its owner. The picker found that jar on its way to the process,
-    /// which holds back nothing, so the pick acts on that verdict. The jar
-    /// gone by then is named as ended.
+    /// #2380: a session's spyc has gone, another process has its pid, and a jar
+    /// still names it as its owner. The picker found that jar on its way to the
+    /// process, which holds back nothing, so the pick acts on that verdict. The
+    /// jar gone by then is named as ended.
     #[test]
     fn a_jar_on_its_way_as_the_picker_asked_and_gone_by_the_pick_is_named_ended() {
         let dir = tempfile::tempdir().expect("a directory for the jars");

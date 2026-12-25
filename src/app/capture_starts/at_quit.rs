@@ -1,13 +1,13 @@
-//! A quit's end of the background tasks and the `!` capture (owner ruling
-//! 93): `:q`, and `spyc shutdown`, end each one's program as they end a
-//! tab's (`run::end_at_quit`), but wait only so long for one the kill
-//! doesn't end (`PtyHost::shutdown_or_leave`). One whose jar is still
-//! starting, or being taken back, is on a stand-in, whose end tells the start
-//! it isn't wanted (`jar::Watch::wanted`): a start not yet past its jar's welcome gives up
-//! and ends that jar itself. The teardown waits for each start to land, with
-//! no clock of its own, as it does for a tab's (`pane_starts::in_flight`),
-//! and ends what it started; what one was to take back, and didn't, it ends
-//! in its own jar (`jar::LeftJar`), whatever the start waited for.
+//! A quit's end of the background tasks and the `!` capture: `:q`, and
+//! `spyc shutdown`, end each one's program as they end a tab's
+//! (`run::end_at_quit`), but wait only so long for one the kill doesn't end
+//! (`PtyHost::shutdown_or_leave`). One whose jar is still starting, or being
+//! taken back, is on a stand-in, whose end tells the start it isn't wanted
+//! (`jar::Watch::wanted`): a start not yet past its jar's welcome gives up and
+//! ends that jar itself. The teardown waits for each start to land, with no
+//! clock of its own, as it does for a tab's (`pane_starts::in_flight`), and
+//! ends what it started; what one was to take back, and didn't, it ends in its
+//! own jar (`jar::LeftJar`), whatever the start waited for.
 //!
 //! What a quit ended then leaves the saved session, which was written before
 //! the teardown and lists it as running: a crash part-way through the

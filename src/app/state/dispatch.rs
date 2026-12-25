@@ -93,10 +93,10 @@ impl AppState {
             return CommandResult::Handled;
         }
 
-        // :cd [<path>] — chdir via the synchronous `Effect::ChangeDir` (PR9:
-        // the `CommandResult::Post` carrier keeps this pure-domain arm free of
-        // the blocking listing read; `run_effects` runs it via `change_dir`,
-        // flashing `"cd: {e}"` on failure — same as the former inline match).
+        // :cd [<path>] — chdir via the synchronous `Effect::ChangeDir` (the
+        // `CommandResult::Post` carrier keeps this pure-domain arm free of the
+        // blocking listing read; `run_effects` runs it via `change_dir`,
+        // flashing `"cd: {e}"` on failure).
         if input == "cd" {
             // Honour a `:setenv HOME=…` override (consistent with `gh`/Home and
             // the shell spawn); envset::var falls back to the real environment.
@@ -268,11 +268,10 @@ impl AppState {
             return CommandResult::NotHandled;
         }
 
-        // Named commands: the registry decides (MVU Phase 6 — replaces the
-        // former hand-maintained allowlist). An `App`-layer name passes
-        // through for `App::dispatch_command`; a `Pure`-layer name matched
-        // its arm above and already returned, so it can't reach here.
-        // Anything not in the table is genuinely unknown.
+        // Named commands: the registry decides. An `App`-layer name passes
+        // through for `App::dispatch_command`; a `Pure`-layer name matched its
+        // arm above and already returned, so it can't reach here. Anything not
+        // in the table is genuinely unknown.
         let name = input.split_whitespace().next().unwrap_or("");
         if matches!(command_layer(name), Some(CmdLayer::App)) {
             return CommandResult::NotHandled;

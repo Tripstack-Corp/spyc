@@ -11,15 +11,13 @@ use std::path::{Path, PathBuf};
 /// vertical-split column owns: the directory it shows, the cursor in it, its
 /// picks/masks/filter/sort, and its display rows + grid geometry.
 ///
-/// Extracted in PR A of the vsplit Stage 2 plan as a behaviour-preserving move.
-/// `left` is always present; `right` is `None` until a second column is opened
-/// (Stage 2 PR C, the feature). The pure-Model **update** path
-/// (`AppState::apply` / `dispatch_*` / cursor / selection / listing) reaches the
-/// **focused** column through [`super::AppState::cur`] / [`super::AppState::cur_mut`] — while
-/// `right` is `None` that always resolves to `left`, so the accessor is
-/// behaviour-preserving. Render addresses `left` / `right` explicitly (it draws
-/// both columns). (`git`/`git_cache` are per-column fields below — moved off
-/// `AppState` for dual git, so `b` in a different repo renders its own markers.)
+/// `left` is always present; `right` is `None` until a second column is opened. The
+/// pure-Model **update** path (`AppState::apply` / `dispatch_*` / cursor / selection /
+/// listing) reaches the **focused** column through [`super::AppState::cur`] /
+/// [`super::AppState::cur_mut`] — while `right` is `None` that always resolves to `left`.
+/// Render addresses `left` / `right` explicitly (it draws both columns). (`git`/`git_cache`
+/// are per-column fields below — moved off `AppState` for dual git, so `b` in a different
+/// repo renders its own markers.)
 pub struct Commander {
     /// The directory this browser is showing + its entries.
     pub listing: Listing,

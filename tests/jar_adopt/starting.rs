@@ -110,8 +110,8 @@ fn the_look_leaves_a_jar_another_running_spyc_is_starting() {
 /// spyc starting it.
 const LEFT_TO_ITS_STARTER: &str = "which is starting it";
 
-/// S2c: a tab's jar a `kill -9` of spyc left, which no `spyc -r` took back,
-/// is offered at the next spyc's start; `r` takes it back, the same program
+/// A tab's jar a `kill -9` of spyc left, which no `spyc -r` took back, is
+/// offered at the next spyc's start; `r` takes it back, the same program
 /// running, never started again.
 #[test]
 fn the_next_spyc_offers_a_jar_no_spyc_owns_and_takes_it_back() {

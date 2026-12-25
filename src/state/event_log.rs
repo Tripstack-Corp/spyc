@@ -616,8 +616,7 @@ mod tests {
 
     /// The state root swapped for a link after spyc's start checked and held
     /// it: an append lands in the checked root's log, and its check that the
-    /// file it locked is still the log looks there too, not through the link
-    /// (refuter round 2, F3).
+    /// file it locked is still the log looks there too, not through the link.
     #[test]
     fn an_append_lands_in_the_checked_root_not_through_a_link_swapped_in_for_it() {
         let tmp = tempfile::tempdir().unwrap();

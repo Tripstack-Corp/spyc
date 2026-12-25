@@ -2,10 +2,10 @@
 
 use super::*;
 
-/// Issue #1427 (review finding B2): a jar whose thread panics doesn't live on
-/// half-alive. It ends, with code 101, and its panic is in a log beside its
-/// socket that its description names (`record`), private to its user. Here the
-/// program's input thread panics as it takes the owner's first input.
+/// A jar whose thread panics doesn't live on half-alive. It ends, with code
+/// 101, and its panic is in a log beside its socket that its description names
+/// (`record`), private to its user. Here the program's input thread panics as
+/// it takes the owner's first input (#1427).
 #[test]
 fn a_jar_whose_thread_panics_ends_and_says_why() {
     let mut jar = Jar::start_env(
@@ -124,10 +124,10 @@ pub fn marked_kind(line: &str) -> Option<&str> {
     }
 }
 
-/// The owner's ruling on #1792: every line a jar writes to its record is
-/// marked with its kind, `failure` for why the jar failed, `program-end`
-/// for how its program ended and `note` for what happened as it ran on
-/// (`upgrade_claim.rs`), never left to its wording.
+/// Every line a jar writes to its record is marked with its kind, `failure` for
+/// why the jar failed, `program-end` for how its program ended and `note` for
+/// what happened as it ran on (`upgrade_claim.rs`), never left to its wording
+/// (#1792).
 #[test]
 fn every_line_of_a_record_is_marked_with_its_kind() {
     let mut jar = Jar::start_env(
@@ -157,10 +157,10 @@ fn every_line_of_a_record_is_marked_with_its_kind() {
     );
 }
 
-/// #1792, the refuter's round on c86eef869: a jar whose wait for its
-/// program finds no child, here because `SPYC_JAR_REAP_FAULT` reaped it
-/// first, doesn't know how its program ended, so its record says it failed
-/// to learn that, never a program-end it made up.
+/// A jar whose wait for its program finds no child, here because
+/// `SPYC_JAR_REAP_FAULT` reaped it first, doesn't know how its program ended,
+/// so its record says it failed to learn that, never a program-end it made up
+/// (#1792).
 #[test]
 fn a_jar_that_cant_reap_its_program_records_that_it_failed_to() {
     let jar = Jar::spawn_with(

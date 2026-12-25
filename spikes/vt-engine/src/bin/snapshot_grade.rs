@@ -1,4 +1,4 @@
-//! Gate criteria for the SNAPSHOT mechanism (Stage 5).
+//! Gate criteria for the SNAPSHOT mechanism.
 //!
 //! The spike graded rehydration through the VT formatter — emit escape
 //! sequences, replay them. The shipping pin also carries a purpose-built

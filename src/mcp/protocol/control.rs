@@ -1,13 +1,12 @@
-//! The control requests on spyc's MCP socket (the 3.0 review, E1):
-//! `spyc/shutdown`, the `spyc/unwritten` it asks first, `spyc/release` and
-//! `spyc/upgrade`. Every process of the
-//! user reaches that socket, a hosted agent's shell included, so each request
-//! must carry the token of the session jar spyc runs in, which the loop checks
-//! (`McpCommand::Authorize`) before the request is acted on; a spyc in no
-//! session jar of its own takes none. Each is a request, answered: a refusal
-//! with why, so the asking `spyc attach`, `spyc shutdown` or `:attach
-//! project` says it (`spyc/upgrade` was once a notification, whose refusal
-//! reached its sender as nothing: H7).
+//! The control requests on spyc's MCP socket (#1406): `spyc/shutdown`, the
+//! `spyc/unwritten` it asks first, `spyc/release` and `spyc/upgrade`. Every
+//! process of the user reaches that socket, a hosted agent's shell included,
+//! so each request must carry the token of the session jar spyc runs in, which
+//! the loop checks (`McpCommand::Authorize`) before the request is acted on; a
+//! spyc in no session jar of its own takes none. Each is a request, answered:
+//! a refusal with why, so the asking `spyc attach`, `spyc shutdown` or
+//! `:attach project` says it (a notification's refusal would reach its sender
+//! as nothing, #1408).
 
 use std::io::{self, Write};
 use std::sync::mpsc::Sender;
@@ -21,8 +20,8 @@ use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse, ReleaseAnswer, Unwritt
 
 /// The request `spyc attach` sends a spyc older than the one installed, once
 /// the user says yes, to have it `:upgrade`: answered `{"upgrading": true}`
-/// before it starts, or an error naming why it won't (H7). Its
-/// `params.token` is the session's (`control`).
+/// before it starts, or an error naming why it won't. Its `params.token` is
+/// the session's (`control`).
 pub(in crate::mcp) const UPGRADE_METHOD: &str = "spyc/upgrade";
 
 /// The request `spyc shutdown` sends a session's spyc, once the user says yes,

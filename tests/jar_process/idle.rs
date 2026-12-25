@@ -1,8 +1,8 @@
-//! An idle jar sleeps (issue #1425, review finding B4): each of its threads
-//! waits on what it waits for, with no timer, or with a timeout set by a
-//! deadline that can be named, a second or more away. Read on Linux from
-//! `/proc/PID/task/*/syscall`, the system call each thread waits in and its
-//! arguments, and from `/proc/PID/mem`, the timeout a `ppoll` was given.
+//! An idle jar sleeps (#1425): each of its threads waits on what it waits for,
+//! with no timer, or with a timeout set by a deadline that can be named, a
+//! second or more away. Read on Linux from `/proc/PID/task/*/syscall`, the
+//! system call each thread waits in and its arguments, and from
+//! `/proc/PID/mem`, the timeout a `ppoll` was given.
 
 use super::*;
 

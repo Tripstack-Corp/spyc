@@ -195,7 +195,7 @@ mod checks {
         sock
     }
 
-    /// #1602 (a): [`acked_as_its_lease_goes`], the client's socket living on
+    /// #1602: [`acked_as_its_lease_goes`], the client's socket living on
     /// past its close in a copy, as one leaked into another process does. The
     /// client ends its sending and closes, so the jar can tell it has gone, but
     /// the ping's answer, written after, lands on the copy.
@@ -385,16 +385,16 @@ mod checks {
         assert!(passed, "{said}");
     }
 
-    /// #1602, the refuter's second round: an ack read before the jar's writer
-    /// recorded the exit's sending, that writer writing to the closed
-    /// connection before the reader decides, still ends the jar.
+    /// #1602: an ack read before the jar's writer recorded the exit's
+    /// sending, that writer writing to the closed connection before the
+    /// reader decides, still ends the jar.
     #[test]
     fn an_exit_acknowledged_before_its_sending_is_recorded_ends_the_jar() {
         let (passed, said) = alone("before-its-record");
         assert!(passed, "{said}");
     }
 
-    /// #1602 (a): an owner that ended its connection while a copy of its
+    /// #1602: an owner that ended its connection while a copy of its
     /// socket lives on elsewhere (on macOS, one a process spawned between
     /// `socket()` and its close-on-exec took) keeps its lease until its reader
     /// reaches the end of what it sent, and its acknowledgement of the exit
@@ -405,9 +405,9 @@ mod checks {
         assert!(passed, "{said}");
     }
 
-    /// #1602 (a), the refuter's round: an owner that shuts its side as the
-    /// jar writes it the exit keeps its lease while its reader holds the
-    /// acknowledgement, which ends the jar.
+    /// #1602: an owner that shuts its side as the jar writes it the exit
+    /// keeps its lease while its reader holds the acknowledgement, which ends
+    /// the jar.
     #[test]
     fn an_exit_acknowledged_by_an_owner_that_shuts_its_side_as_it_is_sent_ends_the_jar() {
         let (passed, said) = alone("as-it-shuts-its-side");

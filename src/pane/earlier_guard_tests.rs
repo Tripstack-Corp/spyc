@@ -1,18 +1,17 @@
-//! Guard (#1792, the owner's option 1): only a start's welcome, or its
-//! spawn's pid, names a tab's program. The type closes it first: a
-//! `JarFacts`'s program and a `PtyHost`'s `jar_facts` are private, so no
-//! code outside `crate::pane` writes either, by any means (an assignment,
-//! `clone_from`, `Option::replace`, `mem::replace`, a write through a
-//! `&mut`), and a program comes only from `JarFacts::welcomed` or
-//! `JarFacts::spawned`. This scan reads the rest: each write of a
-//! `JarFacts` or a `Jarred` program in production code, or of a whole
-//! `jar_facts`, and each call of those two constructors, is one of the
-//! welcome's or the spawn's; a write of `None` names nothing and isn't
-//! counted. The program a refused start keeps looking for (#1910) is set only
-//! where a look has just found it, or what it left, running, or where a start
-//! failed before it looked (#2494); one whose end a restart never saw (#2025)
-//! is kept apart, to name and never to start by. Read with `syn` from
-//! `guard_support::production_half`'s copy of each file.
+//! Guard (#1792): only a start's welcome, or its spawn's pid, names a tab's
+//! program. The type closes it first: a `JarFacts`'s program and a
+//! `PtyHost`'s `jar_facts` are private, so no code outside `crate::pane`
+//! writes either, by any means (an assignment, `clone_from`,
+//! `Option::replace`, `mem::replace`, a write through a `&mut`), and a
+//! program comes only from `JarFacts::welcomed` or `JarFacts::spawned`. This
+//! scan reads the rest: each write of a `JarFacts` or a `Jarred` program in
+//! production code, or of a whole `jar_facts`, and each call of those two
+//! constructors, is one of the welcome's or the spawn's; a write of `None`
+//! names nothing and isn't counted. The program a refused start keeps looking
+//! for (#1910) is set only where a look has just found it, or what it left,
+//! running, or where a start failed before it looked (#2494); one whose end a
+//! restart never saw (#2025) is kept apart, to name and never to start by.
+//! Read with `syn` from `guard_support::production_half`'s copy of each file.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -278,8 +277,8 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
         "what has a tab look on for a program: a refusal that found it running, a start that \
          failed before it looked or once it had run one, or its own jar out of reach"
     );
-    // "Nothing ran" (the owner's (B)): at the spawn's own error, and where the
-    // jar ended with no owner having asked it (#2532).
+    // "Nothing ran": at the spawn's own error, and where the jar ended with no
+    // owner having asked it (#2532).
     ran_nothing.sort();
     let says: Vec<(String, String, bool)> = [
         ("pane/earlier.rs", "never_asked", false),

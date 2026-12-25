@@ -55,12 +55,11 @@ pub fn plain_in(world: &World, home: &Path, task: bool, vars: &[(&str, &str)]) -
     (a, before)
 }
 
-/// #1875, the owner's rule: a panic is a crash, not a quit. It leaves the
-/// tabs' jars running, as a `kill -9` of spyc does: spyc's links to its jars
-/// end and no jar is told to end its program, so every tab's and task's
-/// program runs on in its jar, and `spyc -r` takes each back.
-/// `SPYC_PANIC_AT=tui.command` panics the UI thread as it runs the first `:`
-/// command.
+/// #1875: a panic is a crash, not a quit. It leaves the tabs' jars running,
+/// as a `kill -9` of spyc does: spyc's links to its jars end and no jar is
+/// told to end its program, so every tab's and task's program runs on in its
+/// jar, and `spyc -r` takes each back. `SPYC_PANIC_AT=tui.command` panics the
+/// UI thread as it runs the first `:` command.
 #[test]
 fn a_panic_is_a_crash_not_a_quit_and_leaves_every_jar_running() {
     let _turn = Turn::take();
@@ -128,11 +127,10 @@ fn a_quit_ends_every_tabs_program() {
 /// F12, the key `tui.input` panics the input reader at.
 pub const F12: &[u8] = b"\x1b[24~";
 
-/// #1875, the owner's rule for every panic: a panic is a crash, not a quit.
-/// A panic of spyc's input reader ends spyc, and leaves the tabs' jars
-/// running as a panic on its UI thread does: no jar is told to end its
-/// program, and `spyc -r` takes each back. `SPYC_PANIC_AT=tui.input` panics
-/// the reader at the first F12 it reads.
+/// #1875: a panic is a crash, not a quit. A panic of spyc's input reader ends
+/// spyc, and leaves the tabs' jars running as a panic on its UI thread does:
+/// no jar is told to end its program, and `spyc -r` takes each back.
+/// `SPYC_PANIC_AT=tui.input` panics the reader at the first F12 it reads.
 #[test]
 fn an_input_reader_panic_is_a_crash_not_a_quit() {
     reader_panic(false);
@@ -849,10 +847,10 @@ fn spyc_starts(world: &World) -> usize {
         .sum()
 }
 
-/// #1875, the owner's ruling for an attached session: its jar may end with
-/// its spyc's panic, but `spyc attach` gives the terminal back as it found it
-/// (raw mode off, the alternate screen left, the keyboard flags spyc pushed
-/// popped) and says that `spyc -r` brings the session back.
+/// #1875, for an attached session: its jar may end with its spyc's panic, but
+/// `spyc attach` gives the terminal back as it found it (raw mode off, the
+/// alternate screen left, the keyboard flags spyc pushed popped) and says
+/// that `spyc -r` brings the session back.
 #[test]
 fn a_panic_in_an_attached_session_gives_the_terminal_back_and_names_spyc_r() {
     let _turn = Turn::take();
@@ -935,13 +933,13 @@ fn a_panic_puts_the_screen_back_after_the_frame_a_slow_terminal_takes() {
     );
 }
 
-/// #1875, the owner's ruling for an attached session: after its spyc's panic
-/// nothing restarts spyc by itself. Decided by facts: the client has gone,
-/// then the session's spyc, then its jar, which started that spyc, so nothing
-/// that could start a spyc of this session runs. Then no process of this
-/// world runs but the tabs' programs and their jars, no spyc has said it
-/// started, no session jar runs, and no jar is taken back: every tab's program
-/// runs on, in a jar no spyc owns, for `spyc -r`.
+/// #1875, for an attached session: after its spyc's panic nothing restarts
+/// spyc by itself. Decided by facts: the client has gone, then the session's
+/// spyc, then its jar, which started that spyc, so nothing that could start a
+/// spyc of this session runs. Then no process of this world runs but the tabs'
+/// programs and their jars, no spyc has said it started, no session jar runs,
+/// and no jar is taken back: every tab's program runs on, in a jar no spyc
+/// owns, for `spyc -r`.
 #[test]
 fn a_panic_in_an_attached_session_restarts_nothing() {
     let _turn = Turn::take();
@@ -1020,17 +1018,17 @@ fn processes_of(state: &Path, known: &[i32]) -> Vec<i32> {
         .collect()
 }
 
-/// #2050, the owner's ruling 45: a tab's start that fails or panics once
-/// the jar it started runs tells that jar to end, and no look offers it. Here the
-/// start fails (`point`, `tui.jar-parts.err`) or panics (`tui.jar-parts`)
-/// as its host takes the jar's parts, or fails as spyc connects to that jar
-/// (`tui.connect.err`), before the pane is made. Each fact is
-/// read once, at the point that settles it, never waited for: once spyc has
-/// noted the failure, the jar's mark says that it was told; the look for jars no
-/// spyc owns, held (`orphans-before-reads`) until then, offers none; and once
-/// spyc has quit and every jar has read its connection to the end, so has
-/// acted on any Kill spyc sent it, every program the start began has ended
-/// or has a SIGKILL pending (read from `/proc`, on Linux only).
+/// #2050: a tab's start that fails or panics once the jar it started runs tells
+/// that jar to end, and no look offers it. Here the start fails (`point`,
+/// `tui.jar-parts.err`) or panics (`tui.jar-parts`) as its host takes the jar's
+/// parts, or fails as spyc connects to that jar (`tui.connect.err`), before the
+/// pane is made. Each fact is read once, at the point that settles it, never
+/// waited for: once spyc has noted the failure, the jar's mark says that it was
+/// told; the look for jars no spyc owns, held (`orphans-before-reads`) until
+/// then, offers none; and once spyc has quit and every jar has read its
+/// connection to the end, so has acted on any Kill spyc sent it, every program
+/// the start began has ended or has a SIGKILL pending (read from `/proc`, on
+/// Linux only).
 fn a_start_that_fails_taking_its_jar(point: &str) {
     use super::detach_window::{LOOKED, looked};
     let _turn = Turn::take();
@@ -1185,12 +1183,12 @@ fn a_start_whose_connection_fails_ends_its_jar_and_offers_it_to_no_one() {
     a_start_that_fails_taking_its_jar("tui.connect.err");
 }
 
-/// #2050: the owner's ruling 45 covers only a jar the start itself started.
-/// A `spyc -r` whose take-back of a tab's program fails (`point`,
-/// `tui.jar-parts.err`) or panics (`tui.jar-parts`) as its host takes the
-/// jar's parts, or panics once its host is made (`tui.start`, #2134), leaves
-/// that program running in its jar and keeps the jar's token, so a spyc can
-/// still offer it or take it back.
+/// #2050: a start that fails ends only a jar it started itself. A `spyc -r`
+/// whose take-back of a tab's program fails (`point`, `tui.jar-parts.err`) or
+/// panics (`tui.jar-parts`) as its host takes the jar's parts, or panics once
+/// its host is made (`tui.start`, #2134), leaves that program running in its
+/// jar and keeps the jar's token, so a spyc can still offer it or take it
+/// back.
 fn a_take_back_that_fails(point: &str) {
     let _turn = Turn::take();
     let world = World::new();

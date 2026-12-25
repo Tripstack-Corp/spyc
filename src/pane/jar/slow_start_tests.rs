@@ -77,12 +77,12 @@ mod checks {
         }
     }
 
-    /// C11 after #1473 (the refuter's rebase probe): a jar killed after spyc's
-    /// hello reached it (held at its program's spawn, which it may have
-    /// started) fails its tab as a jar that ended unwelcomed, so the tab reads
-    /// `[jar lost]`, never `[not started]`: its connection closes before its
-    /// exit is collected, and the close counts. Twelve times, as the race
-    /// between the two isn't one a single run shows.
+    /// #1473: a jar killed after spyc's hello reached it (held at its
+    /// program's spawn, which it may have started) fails its tab as a jar that
+    /// ended unwelcomed, so the tab reads `[jar lost]`, never `[not started]`:
+    /// its connection closes before its exit is collected, and the close
+    /// counts. Twelve times, as the race between the two isn't one a single
+    /// run shows.
     #[test]
     fn a_jar_killed_after_the_hello_is_unwelcomed_every_time() {
         use std::os::unix::fs::PermissionsExt;
@@ -137,9 +137,9 @@ mod checks {
         assert!(said.iter().all(|s| s == "unwelcomed"), "{said:#?}");
     }
 
-    /// C11: only a read that met the connection's end counts as a jar ending
-    /// after its hello: a connect that never reached it, and a refusal, are
-    /// what they were.
+    /// Only a read that met the connection's end counts as a jar ending after
+    /// its hello: a connect that never reached it, and a refusal, are what
+    /// they were.
     #[test]
     fn only_a_close_after_the_hello_is_the_jar_ending() {
         let closed = anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::UnexpectedEof));
@@ -171,9 +171,9 @@ mod checks {
         slow
     }
 
-    /// #1473, refuter round 4 (D4): a jar slower to start than its own hold for
-    /// spyc (3 s here; its socket not bound for 9 s) is waited for while it
-    /// runs, never failed on time alone, and its program then runs.
+    /// #1473: a jar slower to start than its own hold for spyc (3 s here; its
+    /// socket not bound for 9 s) is waited for while it runs, never failed on
+    /// time alone, and its program then runs.
     #[test]
     fn a_jar_slower_to_start_than_its_hold_is_waited_for() {
         let dir = short_dir();
@@ -321,8 +321,8 @@ mod checks {
         assert!(ended.is_err(), "a closed tab's jar landed: {ended:?}");
     }
 
-    /// #1473, refuter round 4: a jar that dies while its program is slow to
-    /// start ends the tab's wait: the start fails, and nothing ran.
+    /// #1473: a jar that dies while its program is slow to start ends the
+    /// tab's wait: the start fails, and nothing ran.
     #[test]
     fn a_jar_that_dies_while_its_program_starts_fails_the_tab() {
         use std::os::unix::fs::PermissionsExt;

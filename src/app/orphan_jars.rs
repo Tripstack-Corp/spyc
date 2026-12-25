@@ -1,8 +1,8 @@
-//! Jars no spyc owns, offered back at a spyc's start (S2c). Once startup has
-//! settled (no `-r` picker, nor its question whether to take a session over,
-//! #2215) and every restored tab, capture and task has taken its jar back,
-//! a worker looks, once, for live jars with no owner whose token this spyc
-//! keeps (`jar::orphans`): what a crash left that no `spyc -r` took back.
+//! Jars no spyc owns, offered back at a spyc's start. Once startup has settled
+//! (no `-r` picker, nor its question whether to take a session over, #2215) and
+//! every restored tab, capture and task has taken its jar back, a worker looks,
+//! once, for live jars with no owner whose token this spyc keeps
+//! (`jar::orphans`): what a crash left that no `spyc -r` took back.
 //! A look that lands while a jar of this spyc's is starting is made again
 //! once none is (#2236): the look may have read that jar before its start
 //! took it.
@@ -32,9 +32,9 @@
 //! running, and the discard says which spyc holds it, naming the jar as the
 //! offer did. The jars are asked side by side. A `Y` while the picker is
 //! still open, before its pick, ends the jar: no spyc holds it then, as a
-//! listing is not a claim (owner ruling 92). The pick then finds it gone
-//! (`session_restore/flash.rs`) and says its program ended, not by that
-//! spyc, never that it kept the jar.
+//! listing is not a claim. The pick then finds it gone
+//! (`session_restore/flash.rs`) and says its program ended, not by that spyc,
+//! never that it kept the jar.
 //!
 //! The look removes, first, the SSH-agent links of tabs whose jars are gone
 //! (`pane::ssh_agent`), as a crash or a quit leaves them.
@@ -74,11 +74,11 @@
 //! spyc has taken since, as a taker takes a session's, isn't offered either.
 //!
 //! The pop-ups come up while the user may be typing into what they take for
-//! their session (D1 of the 3.0 review), so typing must not answer them. A
-//! pop-up takes only input the reader sent after the frame that first drew it
-//! was written (`note_frame_drawn`, against the counts `run` and `proc`
-//! keep), and ending programs takes a lowercase `d` followed by a capital
-//! `Y`, which no word typed at either case gives.
+//! their session, so typing must not answer them. A pop-up takes only input the
+//! reader sent after the frame that first drew it was written
+//! (`note_frame_drawn`, against the counts `run` and `proc` keep), and ending
+//! programs takes a lowercase `d` followed by a capital `Y`, which no word
+//! typed at either case gives.
 //!
 //! What this spyc has is left out when the offer goes up, not only when the
 //! look lands (#2229): a prompt can hold the offer back while a tab takes a
@@ -489,7 +489,7 @@ impl App {
         self.runtime.orphan_jars.discarding = (found.iter())
             .map(|o| (o.socket.clone(), named(o)))
             .collect();
-        // C13: ending them is the executor's.
+        // Ending them is the executor's.
         vec![Effect::DiscardOrphanJars {
             sockets: found.into_iter().map(|o| o.socket).collect(),
         }]
@@ -497,11 +497,10 @@ impl App {
 
     /// End the jars no spyc owns at `sockets`, and their programs, on a
     /// worker, as the executor runs it; each that couldn't be ended is said
-    /// when the worker lands (C11), never dropped, by the name the offer gave
-    /// it. Each is asked again first, and one a spyc holds since the look
-    /// offered it is left to that spyc, and said (#2380). The jars are asked
-    /// and ended side by side, so a silent holder's wait is paid once, not
-    /// once a jar.
+    /// when the worker lands, never dropped, by the name the offer gave it.
+    /// Each is asked again first, and one a spyc holds since the look offered
+    /// it is left to that spyc, and said (#2380). The jars are asked and ended
+    /// side by side, so a silent holder's wait is paid once, not once a jar.
     pub(super) fn discard_orphans(&self, sockets: Vec<PathBuf>) {
         let place = self.runtime.jar_place.clone();
         let offered = &self.runtime.orphan_jars.discarding;
@@ -835,9 +834,9 @@ fn named(o: &Orphan) -> String {
     }
 }
 
-/// What a failed discard of the jar at `socket` says (C11): its cause, and
-/// what the jar's socket shows now, the only evidence of whether it still
-/// runs; a connect that failed or a wait that ran out shows neither.
+/// What a failed discard of the jar at `socket` says: its cause, and what the
+/// jar's socket shows now, the only evidence of whether it still runs; a
+/// connect that failed or a wait that ran out shows neither.
 fn failed_discard(socket: &Path, e: &anyhow::Error) -> String {
     use crate::pane::jar::place::{SocketState, socket_state};
     let now = match socket_state(socket) {
@@ -1282,9 +1281,9 @@ mod tests {
         }
     }
 
-    /// #2380, the refuter's finding: a discard that leaves two jars to a
-    /// silent spyc names them as the offer did, never by their sockets'
-    /// paths, and says so on one 120-column row, holder and all.
+    /// #2380: a discard that leaves two jars to a silent spyc names them as the
+    /// offer did, never by their sockets' paths, and says so on one 120-column
+    /// row, holder and all.
     #[test]
     fn a_refusal_names_the_jars_as_the_offer_did_on_one_row() {
         let pid = u32::MAX;

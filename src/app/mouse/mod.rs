@@ -1487,9 +1487,9 @@ mod tests {
     // ── an open chord menu owns the pointer ──
     //
     // The which-key popup is painted over the layout, so a click on it must not
-    // reach what lies beneath (B1), and a click anywhere else must close it
-    // rather than act while the chord stays armed (B2): an armed leader takes
-    // the next key, where `p` changes directory and `x` closes the project.
+    // reach what lies beneath, and a click anywhere else must close it rather
+    // than act while the chord stays armed: an armed leader takes the next key,
+    // where `p` changes directory and `x` closes the project.
 
     pub(super) const FRAME: ratatui::layout::Rect = ratatui::layout::Rect::new(0, 0, 120, 24);
 
@@ -1628,9 +1628,9 @@ mod tests {
         r.contains(ratatui::layout::Position::new(col, row))
     }
 
-    /// The owner's report: right-click opens the leader, and a left click
-    /// anywhere else must close it. The click does nothing else — every menu
-    /// dismisses rather than acts on a click outside it.
+    /// Right-click opens the leader, and a left click anywhere else must close
+    /// it. The click does nothing else — every menu dismisses rather than acts
+    /// on a click outside it.
     #[test]
     fn a_left_click_outside_the_open_leader_menu_closes_it_and_does_nothing_else() {
         let _lock = crate::mouse_test_lock();
@@ -1671,9 +1671,8 @@ mod tests {
         });
     }
 
-    /// B2's repro from the clickable-menus draft: arm `g`, wait for its menu,
-    /// click a row. The chord must not survive the click, or the next `g`
-    /// completes `gg` and jumps to the top.
+    /// Arm `g`, wait for its menu, click a row. The chord must not survive the
+    /// click, or the next `g` completes `gg` and jumps to the top.
     #[test]
     fn a_click_while_a_keyboard_chord_is_armed_cancels_the_chord() {
         let _lock = crate::mouse_test_lock();
@@ -1719,9 +1718,9 @@ mod tests {
         });
     }
 
-    /// B1: the popup is painted over the list, so a click or a wheel tick on it
-    /// must not select or scroll the rows beneath. The menu stays open; its rows
-    /// are not clickable yet.
+    /// The popup is painted over the list, so a click or a wheel tick on it
+    /// must not select or scroll the rows beneath. The menu stays open: the
+    /// click is on its border, and only a row fires.
     #[test]
     fn a_click_on_the_open_menu_reaches_no_list_row_beneath_it() {
         let _lock = crate::mouse_test_lock();
@@ -1757,8 +1756,8 @@ mod tests {
         });
     }
 
-    /// B1 where it costs most: the popup over a mouse-aware agent. A click on
-    /// the menu must not be forwarded into the child under it.
+    /// The same where it costs most: the popup over a mouse-aware agent. A
+    /// click on the menu must not be forwarded into the child under it.
     #[test]
     fn a_click_on_the_open_menu_is_never_forwarded_to_the_pane_beneath() {
         let _lock = crate::mouse_test_lock();

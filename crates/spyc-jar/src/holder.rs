@@ -80,8 +80,8 @@ pub fn hold_stdin() -> anyhow::Result<()> {
     let blob = read_blob(&mut &sock)?;
     // The new image reads the blob as the holder writes it; a pipe holds far
     // less than a blob. The writer starts before the answer, so a holder the
-    // OS gives no thread for it (review finding B1) goes unanswered, and
-    // says why by its exit status: the upgrade is busy, not failed (A2).
+    // OS gives no thread for it goes unanswered, and says why by its exit
+    // status: the upgrade is busy, not failed.
     let started = crate::threads::start("jar-blob-out", move || {
         let mut pipe = pipe;
         let _ = pipe.write_all(&(blob.len() as u64).to_be_bytes());
@@ -267,9 +267,9 @@ pub enum HolderWent {
     /// It exited [`HOLDER_BUSY`]: the machine couldn't give it what it needs.
     Busy,
     /// A signal other than a crash's ended it, as an out-of-memory killer's
-    /// does: the machine's doing (#2070, owner ruling 76.6).
+    /// does: the machine's doing (#2070).
     Ended(i32),
-    /// It crashed: a signal [`a_crash`] names ended it (owner ruling 76.6).
+    /// It crashed: a signal [`a_crash`] names ended it.
     Crashed(i32),
     /// It exited otherwise, or its status can't be read.
     Failed,
@@ -393,9 +393,9 @@ mod tests {
         why
     }
 
-    /// Owner ruling 76.6: a holder that crashes (`SIGSEGV`, `SIGBUS`,
-    /// `SIGILL`, `SIGABRT`, `SIGFPE`, `SIGSYS`, `SIGTRAP`) before it answers
-    /// failed by its own doing, and fails the upgrade (7).
+    /// A holder that crashes (`SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGABRT`,
+    /// `SIGFPE`, `SIGSYS`, `SIGTRAP`) before it answers failed by its own
+    /// doing, and fails the upgrade (7).
     #[test]
     fn a_holder_that_crashes_fails_the_upgrade() {
         let wrong: Vec<String> = ["SEGV", "BUS", "ILL", "ABRT", "FPE", "SYS", "TRAP"]
@@ -407,9 +407,9 @@ mod tests {
         assert!(wrong.is_empty(), "a crash fails the upgrade (7): {wrong:?}");
     }
 
-    /// Owner ruling 76.6: any other signal that ends a holder before it
-    /// answers, named (`SIGTERM`, `SIGKILL`, an out-of-memory killer's) or
-    /// not (`SIGUSR1`), is the machine's doing, and the upgrade is busy (5).
+    /// Any other signal that ends a holder before it answers, named (`SIGTERM`,
+    /// `SIGKILL`, an out-of-memory killer's) or not (`SIGUSR1`), is the
+    /// machine's doing, and the upgrade is busy (5).
     #[test]
     fn a_holder_any_other_signal_ends_is_busy() {
         for s in ["TERM", "KILL", "USR1"] {

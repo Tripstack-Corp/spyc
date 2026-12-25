@@ -1,6 +1,6 @@
-//! The store's check of a `spyc-jar` copy, under load (the 3.0 review,
-//! C11): a copy whose `build-info` is slow to answer isn't broken, and is
-//! waited for while it runs (#1926).
+//! The store's check of a `spyc-jar` copy, under load: a copy whose
+//! `build-info` is slow to answer isn't broken, and is waited for while it
+//! runs (#1926).
 
 // A module of its own, which the jar's source scans read as a test's.
 #[cfg(test)]
@@ -8,10 +8,10 @@ mod checks {
     use super::super::store;
     use super::super::test_dir::TestDir;
 
-    /// #1926, the owner's ruling: no clock says a `spyc-jar` is broken. A
-    /// store copy whose `build-info` runs past the minute it was once given is
-    /// waited for while it runs, asked once, and is this session's jar when it
-    /// answers. Each run of the copy leaves a line in `runs`.
+    /// #1926: no clock says a `spyc-jar` is broken. A store copy whose
+    /// `build-info` runs past the minute it was once given is waited for while
+    /// it runs, asked once, and is this session's jar when it answers. Each
+    /// run of the copy leaves a line in `runs`.
     #[test]
     fn a_binary_slow_to_answer_is_waited_for_while_it_runs() {
         use std::os::unix::fs::PermissionsExt;

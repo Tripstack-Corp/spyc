@@ -1,4 +1,4 @@
-//! `spyc attach [NAME]` (S4): attach this terminal to a session's own jar
+//! `spyc attach [NAME]`: attach this terminal to a session's own jar
 //! (`super::session`), found in the sessions directory by the name the
 //! session goes by or by its address, the name it started as. With no name it
 //! takes the one session running, or asks which of several; with none, it
@@ -26,7 +26,7 @@
 //! that predates the question, or answers no path, is offered nothing, and
 //! the terminal attaches; the session's own `:upgrade` still takes an
 //! install. Its jar's command line (`program`) decides nothing: it is text
-//! for people to read (owner ruling 77).
+//! for people to read.
 //!
 //! A session whose spyc can't be reached at its MCP socket while its jar
 //! runs it may be between images, an upgrade in place having removed the
@@ -414,7 +414,7 @@ fn same_file(answered: &Path, here: &Path) -> bool {
 
 /// Have the session's spyc `:upgrade`, and wait for the new one before the
 /// terminal attaches, so no key is typed into a spyc as it restarts. The spyc
-/// answers first (H7): a refusal, with why, is this function's error, and the
+/// answers first: a refusal, with why, is this function's error, and the
 /// caller attaches at once. Once it has said it is upgrading, the old spyc
 /// removes its MCP socket before its `exec` and the new one makes it again: a
 /// socket newer than the one there now, taking a connection, is the new spyc.
@@ -1053,8 +1053,6 @@ mod tests {
         assert_eq!(running(true), NONE, "a session a spyc runs is named");
     }
 
-    /// The start_of refuter's m1: a live spyc whose start can't be read just
-    /// now hasn't gone, so `spyc attach` keeps its session's token rather
     /// #1708: `take_over` signals the client only while its pid reads the
     /// identity the jar named, exactly: a process that took the pid within
     /// the same second reads another exact start and isn't signalled.
@@ -1075,7 +1073,8 @@ mod tests {
         );
     }
 
-    /// than forget it.
+    /// A live spyc whose start can't be read just now hasn't gone, so
+    /// `spyc attach` keeps its session's token rather than forget it.
     #[test]
     fn a_live_spyc_whose_start_cant_be_read_isnt_gone() {
         let me = std::process::id();
@@ -1104,9 +1103,8 @@ mod tests {
         assert!(judged, "a spyc that has gone was taken to run its session");
     }
 
-    /// The refuter's finding on D3's fix: a session whose jar ended while
-    /// `spyc attach` asked which to take says so, rather than that it can't
-    /// tell which terminal is attached.
+    /// A session whose jar ended while `spyc attach` asked which to take says
+    /// so, rather than that it can't tell which terminal is attached.
     #[test]
     fn a_takeover_of_a_session_that_ended_meanwhile_says_it_ended() {
         let dir = tempfile::tempdir().unwrap();
@@ -1353,9 +1351,9 @@ mod tests {
     }
 
     /// A session whose socket file a cleaner removed, its jar holding its
-    /// lock, has not ended: `spyc attach` keeps its token (the refuter on
-    /// E7, against SPYC-TRAP jar-gone-on-evidence). The lock is held by a
-    /// process of the test's own, as a jar holds it.
+    /// lock, has not ended: `spyc attach` keeps its token (SPYC-TRAP
+    /// jar-gone-on-evidence). The lock is held by a process of the test's
+    /// own, as a jar holds it.
     #[test]
     fn a_session_whose_socket_file_went_but_whose_lock_is_held_has_not_ended() {
         let dir = super::super::test_dir::TestDir::new("al");
@@ -1386,7 +1384,7 @@ mod tests {
         assert!(!ended, "a session whose lock is held was taken for ended");
     }
 
-    /// H7: a session's spyc that refuses the upgrade says why, and
+    /// #1408: a session's spyc that refuses the upgrade says why, and
     /// `spyc attach` hears it at once, rather than waiting out its wait and
     /// saying the upgrade is late.
     #[test]
@@ -1637,12 +1635,12 @@ mod tests {
         }
     }
 
-    /// #1991 (B3): a session's spyc whose socket thread took `spyc/behind`
-    /// and whose loop didn't answer it (-32000, "spyc didn't answer") gave
-    /// no answer, never the word of a spyc that predates the question: while
-    /// its jar runs it, it is out of reach, and `spyc attach` waits for it;
-    /// once its jar holds its exit, it isn't. A spyc that predates the
-    /// question (-32601) still can't say.
+    /// #1991: a session's spyc whose socket thread took `spyc/behind` and
+    /// whose loop didn't answer it (-32000, "spyc didn't answer") gave no
+    /// answer, never the word of a spyc that predates the question: while its
+    /// jar runs it, it is out of reach, and `spyc attach` waits for it; once
+    /// its jar holds its exit, it isn't. A spyc that predates the question
+    /// (-32601) still can't say.
     #[test]
     fn a_look_the_spycs_loop_doesnt_answer_is_no_answer() {
         let dir = super::super::test_dir::TestDir::new("aq");
@@ -1685,10 +1683,10 @@ mod tests {
         });
     }
 
-    /// #1991 (B4): a look that failed in any way but no answer is out of
-    /// reach while the jar runs the spyc, never a pass: a request whose send
-    /// failed as its listener went (`EPIPE`, a reset), or that failed before
-    /// it could be sent. An upgrade whose send failed so is no refusal.
+    /// #1991: a look that failed in any way but no answer is out of reach
+    /// while the jar runs the spyc, never a pass: a request whose send failed
+    /// as its listener went (`EPIPE`, a reset), or that failed before it
+    /// could be sent. An upgrade whose send failed so is no refusal.
     #[test]
     fn a_look_that_fails_in_any_way_is_no_pass() {
         use std::io::ErrorKind::{BrokenPipe, ConnectionReset};
@@ -2027,10 +2025,9 @@ mod tests {
         (dir, made)
     }
 
-    /// Owner ruling 77 (a2) makes the handover's arguments moot: the answer
-    /// is a path, never a command line, so this tests that the installed
-    /// file is the installed file, and that a path with the arguments after
-    /// it, a `-old` sibling and another folder's spyc aren't.
+    /// The answer is a path, never a command line, so this tests that the
+    /// installed file is the installed file, and that a path with the
+    /// arguments after it, a `-old` sibling and another folder's spyc aren't.
     #[test]
     fn a_session_runs_the_installed_spyc_with_or_without_a_handovers_arguments() {
         let (_dir, made) = files(&[".local/bin/spyc", ".local/bin/spyc-old", "opt/spyc"]);
@@ -2042,8 +2039,8 @@ mod tests {
         assert!(!same_file(&made[2], here));
     }
 
-    /// Owner ruling 77 (a2): a path with a space is compared whole; its
-    /// first word, and a `-old` sibling, are other files.
+    /// A path with a space is compared whole; its first word, and a `-old`
+    /// sibling, are other files.
     #[test]
     fn a_session_runs_the_installed_spyc_from_a_path_with_a_space() {
         let (dir, made) = files(&["my tools/spyc", "my tools/spyc-old", "my"]);
@@ -2102,7 +2099,7 @@ mod tests {
         assert!(same_file(&target, &link));
     }
 
-    /// Owner ruling 77: a link into a versioned folder, `bin/spyc` naming
+    /// A link into a versioned folder, `bin/spyc` naming
     /// `versions/2.4.0/spyc`, moved to `versions/3.0.0/spyc` by the next
     /// install. A session's spyc started through the link runs from the
     /// link's path (`spyc_jar::started_by`): that path is the new
@@ -2142,11 +2139,11 @@ mod tests {
     }
 
     /// Two paths that differ only in bytes that aren't UTF-8, each shown with
-    /// U+FFFD in their place, are two files. Owner ruling 77: such a path
-    /// isn't sent at all (`mcp::behind`), so a session's spyc that runs from
-    /// one is offered nothing; and they are compared as files, never as shown.
-    /// Made where the file system takes such names (Linux; macOS's APFS
-    /// refuses them, so no spyc runs from one there).
+    /// U+FFFD in their place, are two files. Such a path isn't sent at all
+    /// (`mcp::behind`), so a session's spyc that runs from one is offered
+    /// nothing; and they are compared as files, never as shown. Made where the
+    /// file system takes such names (Linux; macOS's APFS refuses them, so no
+    /// spyc runs from one there).
     #[test]
     fn a_session_whose_spyc_path_differs_in_bytes_that_arent_utf8_runs_another() {
         use std::os::unix::ffi::OsStrExt as _;
@@ -2187,9 +2184,9 @@ mod tests {
         })
     }
 
-    /// Owner ruling 77 (a2): a session's spyc that answers it is behind,
-    /// running from the installed spyc's file by another path (a link to
-    /// it), is offered the upgrade, whatever its jar's command line says.
+    /// A session's spyc that answers it is behind, running from the installed
+    /// spyc's file by another path (a link to it), is offered the upgrade,
+    /// whatever its jar's command line says.
     #[test]
     fn a_session_whose_spyc_answers_the_installed_file_by_a_link_is_offered_the_upgrade() {
         let here = installed_here();
@@ -2207,10 +2204,10 @@ mod tests {
         }
     }
 
-    /// Owner ruling 77 (a2): a session's spyc whose answer names no path is
-    /// offered nothing, though its jar's command line runs the installed
-    /// spyc: a spyc that can't say where it runs from, as one whose path
-    /// isn't UTF-8 can't, can't be told to run from here.
+    /// A session's spyc whose answer names no path is offered nothing, though
+    /// its jar's command line runs the installed spyc: a spyc that can't say
+    /// where it runs from, as one whose path isn't UTF-8 can't, can't be told
+    /// to run from here.
     #[test]
     fn a_session_whose_spyc_answers_no_path_is_offered_nothing() {
         let here = installed_here();
@@ -2223,9 +2220,8 @@ mod tests {
         assert_eq!(offer, None);
     }
 
-    /// Owner ruling 77 (a2): a session's spyc that answers it runs from
-    /// another file is offered nothing, though its jar's command line runs
-    /// the installed spyc.
+    /// A session's spyc that answers it runs from another file is offered
+    /// nothing, though its jar's command line runs the installed spyc.
     #[test]
     fn a_session_whose_spyc_answers_another_file_is_offered_nothing() {
         let here = installed_here();
@@ -2237,10 +2233,9 @@ mod tests {
         assert_eq!(offered(999_022, Some(&program), answer), None);
     }
 
-    /// Owner ruling 77 (a2): a spyc that predates the question is offered
-    /// nothing, though its jar's command line runs the installed spyc and
-    /// its start came before that file was written: pid 1 started before
-    /// the test binary was built.
+    /// A spyc that predates the question is offered nothing, though its jar's
+    /// command line runs the installed spyc and its start came before that
+    /// file was written: pid 1 started before the test binary was built.
     #[test]
     fn a_session_whose_spyc_predates_the_question_is_offered_nothing() {
         let here = installed_here();

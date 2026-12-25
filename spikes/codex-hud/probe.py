@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""B1 one-shot field probe; no watcher, credential lookup or RPC connection."""
+"""One-shot field probe; no watcher, credential lookup or RPC connection."""
 import argparse
 import collections
 import datetime

@@ -225,9 +225,9 @@ pub enum Started {
 
 /// What a tab knows of the program a start in its place may have started:
 /// once [`start_program`] has found the tab's own ended, it names none, and only the start's
-/// welcome or its spawn's pid names one (#1792, owner's option 1); a spawn
-/// the OS refused ran nothing (the owner's (B)). The tab and the start share
-/// it, so a save taken meanwhile says it too.
+/// welcome or its spawn's pid names one (#1792); a spawn the OS refused ran
+/// nothing. The tab and the start share it, so a save taken meanwhile says it
+/// too.
 #[derive(Clone, Debug, Default)]
 pub struct Forget(
     std::sync::Arc<(

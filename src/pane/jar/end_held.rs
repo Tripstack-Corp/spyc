@@ -1,5 +1,5 @@
 //! Ending the program a tab's jar holds before the tab starts again: a
-//! restart (`^a R`) of a tab whose jar runs (review 3.0: C2; #1792).
+//! restart (`^a R`) of a tab whose jar runs (#1344, #1792).
 //!
 //! The program is ended through the jar, over the tab's own connection while
 //! it stands ([`OwnLink`]), or as the jar's owner with this spyc's token,
@@ -194,15 +194,15 @@ impl Ending<'_> {
 }
 
 /// End the program the jar at `socket` holds, through the jar, and see the
-/// jar go: what a restart of its tab does before it starts anything (C2).
+/// jar go: what a restart of its tab does before it starts anything.
 /// `process` is that jar as a process, when the tab's record names it: a jar
-/// that runs but can't be reached leaves the restart undone (R4-1), once its
-/// end, if it is ending (its files go before its process does), has been
-/// waited out. A jar whose socket has gone is waited for until it binds it
-/// again (#1638). `own` is the tab's own connection to the jar, which ends
-/// the program while it stands, as no other connection can. `watch` is the
-/// tab's stand-in: what the restart says goes on its screen, and the restart
-/// ends, starting nothing, once the tab has closed.
+/// that runs but can't be reached leaves the restart undone, once its end, if
+/// it is ending (its files go before its process does), has been waited out.
+/// A jar whose socket has gone is waited for until it binds it again (#1638).
+/// `own` is the tab's own connection to the jar, which ends the program while
+/// it stands, as no other connection can. `watch` is the tab's stand-in: what
+/// the restart says goes on its screen, and the restart ends, starting
+/// nothing, once the tab has closed.
 pub fn end_held(
     place: &Place,
     socket: &Path,
@@ -225,10 +225,9 @@ pub fn end_held(
         // A kill went, and a whole frame written is acted on: whatever
         // stopped the restart since, all the tab says is that the program
         // was told to end and its end wasn't seen. The cause goes, since a
-        // flash shows the whole chain (client site C). So for a kill an
-        // earlier restart sent (D6). A kind the jar sent that this spyc
-        // doesn't know is still named, as the client rule has it (SPYC-TRAP
-        // `jar-client-rule`).
+        // flash shows the whole chain. So for a kill an earlier restart sent.
+        // A kind the jar sent that this spyc doesn't know is still named, as
+        // the client rule has it (SPYC-TRAP `jar-client-rule`).
         Err(e)
             if (ending.killed || ending.told)
                 && e.downcast_ref::<ToldToEnd>().is_none()

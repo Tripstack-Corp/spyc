@@ -2,12 +2,11 @@
 //! the in-app pager overlay (search results, git show/diff/blame, help,
 //! task viewer, find/grep pickers, captured `!` output…).
 //!
-//! Extracted from `app/mod.rs` (REFACTOR_PLAN Phase 2). Like `render`,
-//! this is an `impl App` method in a child module, so it reads App's
-//! private state directly via the descendant-module rule — no field is
-//! made `pub`. It's `pub` because the key-routing path in `app` calls
-//! it. The many `self.*` helpers it delegates to (clear_pager,
-//! restore_session, start_capture, task pause/resume…) stay in `app`.
+//! Like `render`, this is an `impl App` method in a child module, so it reads
+//! App's private state directly via the descendant-module rule — no field is
+//! made `pub`. It's `pub` because the key-routing path in `app` calls it. The
+//! many `self.*` helpers it delegates to (clear_pager, restore_session,
+//! start_capture, task pause/resume…) stay in `app`.
 
 use std::path::Path;
 
@@ -660,12 +659,11 @@ impl App {
     /// Common workflow: `D` on a doc, `^a-j` into claude, work,
     /// `^a-k` back to scroll.
     ///
-    /// v1.5 Phase 5 swapped the implementation from
-    /// "spawn `\$PAGER` as a pty top overlay" to "use the in-app
-    /// pager." The pager is more capable on every axis we care about
-    /// (search, jump, syntax highlighting, range yank, markdown
-    /// render, hex dump for binaries), and uses the existing
-    /// `Mount::TopPane` rail laid in Phase 1.
+    /// It opens the in-app pager, and `$PAGER` in a pty top overlay only for a
+    /// file past `MAX_PAGER_BYTES` (`plan_display_in_pane`). The in-app pager is
+    /// more capable on every axis we care about (search, jump, syntax
+    /// highlighting, range yank, markdown render, hex dump for binaries), and
+    /// mounts at `Mount::TopPane`.
     pub fn display_in_pane(&mut self) -> Vec<Effect> {
         // Page the FOCUSED column's cursor file. From the right commander the
         // pager opens INSIDE `b` (its own `pager_right` slot), coexisting with a
@@ -730,8 +728,8 @@ impl App {
     /// Load a one-shot preview of the file under the cursor into the right
     /// column of a vertical split (`view.right_pager`, `Mount::RightPane`).
     /// Mirrors `display_in_pane`'s dir/size checks; a directory or oversized
-    /// file leaves the right region blank (the split still opens). PR5 makes
-    /// this re-render automatically when the file changes on disk.
+    /// file leaves the right region blank (the split still opens). It is
+    /// re-rendered when the file changes on disk (`preview_ops.rs`).
     /// The path under the cursor if it's previewable in the right split — a
     /// readable file, **not** a directory (huge files page truncated). `None`
     /// for a directory (or no row); the caller flashes the warning.

@@ -63,10 +63,9 @@ fn note_running(dir: &Path, most: &mut (Vec<i32>, Vec<i32>)) {
     }
 }
 
-/// An autosave taken while a tab restarts, the restart then landing, and
-/// spyc ending as a crash leaves it (the refuter's T3b): the restore takes
-/// the restart's program back, starting nothing, and `^a R` on it never
-/// has two copies running at once.
+/// An autosave taken while a tab restarts, the restart then landing, and spyc
+/// ending as a crash leaves it: the restore takes the restart's program back,
+/// starting nothing, and `^a R` on it never has two copies running at once.
 #[test]
 fn a_restore_of_a_save_taken_mid_restart_runs_one_copy() {
     let dir = short_dir();

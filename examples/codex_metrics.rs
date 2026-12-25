@@ -1,5 +1,6 @@
-//! Read-only B2 acceptance driver. It observes one explicitly selected rollout;
-//! it never launches/resumes Codex or writes its home. Ctrl+C ends the consumer.
+//! A read-only driver of `codex_metrics`' watch, for a person to run. It
+//! observes one explicitly selected rollout; it never launches/resumes Codex or
+//! writes its home. Ctrl+C ends the consumer.
 
 use std::path::PathBuf;
 use std::sync::mpsc;

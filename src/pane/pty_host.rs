@@ -2,10 +2,8 @@
 //!
 //! Both wrap the same kernel: spawn a pty, run a reader thread that
 //! pumps bytes into a channel, expose a writer for the user side, hold
-//! the master so we can resize and the child so we can reap. Pre-v1.5
-//! that machinery was duplicated across `pane::Pane::spawn_with_env`
-//! and `app::spawn_capture`; v1.5 Phase 6 hoists it here so both
-//! consumers reduce to a thin wrapper plus their own state (terminal
+//! the master so we can resize and the child so we can reap. It is here once,
+//! so both consumers reduce to a thin wrapper plus their own state (terminal
 //! engine for `Pane`, flat byte buffer + lifecycle metadata for
 //! `BackgroundTask`).
 //!
@@ -14,8 +12,8 @@
 //!
 //! A pane tab's program may run in a jar instead (`super::jar`), whose
 //! stand-ins for the master and the child take the place of the PTY's. Every
-//! signal to a jarred program then goes through its jar, never to a pid
-//! (finding 10).
+//! signal to a jarred program then goes through its jar, never to a pid,
+//! which may be another process's by then.
 
 use std::io::Read;
 use std::path::Path;
@@ -82,13 +80,13 @@ const REAP_GRACE: std::time::Duration = std::time::Duration::from_millis(200);
 /// reads on (`ending.rs`), so a `send` blocked there resolves.
 const READER_CHANNEL_CAP: usize = 512;
 
-/// MVU Phase 3b/3c: the wake half of a pty consumer — a lost-wakeup-safe
-/// edge flag plus the closure fired on its 0→1 transition. Used by Pane's
-/// parser worker (3b, via `adopt`) AND, in 3c, by the `PtyHost` reader
-/// thread for main-loop-drained captures/tasks (installed at runtime via
-/// [`PtyHost::set_wake`], so a `take_host`-reclaimed reader can be
-/// re-targeted). `fire` is type-erased (`Arc<dyn Fn()>`), so no `Message`
-/// leaks into the kernel — the `app → pane` layering stays one-directional.
+/// The wake half of a pty consumer — a lost-wakeup-safe edge flag plus the
+/// closure fired on its 0→1 transition. Used by Pane's parser worker (via
+/// `adopt`) AND by the `PtyHost` reader thread for main-loop-drained
+/// captures/tasks (installed at runtime via [`PtyHost::set_wake`], so a
+/// `take_host`-reclaimed reader can be re-targeted). `fire` is type-erased
+/// (`Arc<dyn Fn()>`), so no `Message` leaks into the kernel — the
+/// `app → pane` layering stays one-directional.
 #[derive(Clone)]
 pub struct Wake {
     pub pending: Arc<AtomicBool>,
@@ -155,7 +153,7 @@ pub struct PtySpec<'a> {
     /// restart replaces): a program it may still hold is never started on a
     /// PTY of spyc's beside it.
     pub record: Option<&'a Path>,
-    /// That jar as a process, when the record names it (R4-1).
+    /// That jar as a process, when the record names it.
     pub record_process: Option<super::jar::JarProcess>,
     /// The program the tab had before (`super::earlier`).
     pub earlier: super::earlier::Earlier,
@@ -186,9 +184,9 @@ pub struct PtyHost {
     snapshots: Option<super::jar::SnapshotSink>,
     /// The jar's socket, which a saved session records.
     jar_socket: Option<std::path::PathBuf>,
-    /// That jar as a process, whether it couldn't be reached (R4-1), and the
-    /// program it runs, which only a welcome or a spawn's pid names (#1792):
-    /// read through `jar_facts()`, never written outside this module.
+    /// That jar as a process, whether it couldn't be reached, and the program
+    /// it runs, which only a welcome or a spawn's pid names (#1792): read
+    /// through `jar_facts()`, never written outside this module.
     jar_facts: super::jar::JarFacts,
     /// The wait for the end of a jar that runs and couldn't be reached.
     unreached_exit: Option<super::jar::ExitWatch>,
@@ -229,14 +227,14 @@ pub struct PtyHost {
     pub exit_status: Option<portable_pty::ExitStatus>,
     pub last_size: (u16, u16),
     pub debug_dump: bool,
-    /// MVU Phase 3c: runtime-swappable wake slot the reader thread
-    /// re-loads each iteration. `None` for a `Pane` (its parser worker
-    /// wakes via its own `Wake`); `Some` for a main-loop-drained capture/
-    /// task, installed via [`Self::set_wake`]. A slot (not a spawn-time
-    /// closure) is required because `demote_pane_to_task` reclaims a host
-    /// whose reader is already blocked in `read()` — only a slot can
-    /// retro-target it. Cleared (`clear_wake_slot`) on promote / hard-kill
-    /// so a teardown-racing close-wake fires through `None`.
+    /// Runtime-swappable wake slot the reader thread re-loads each iteration.
+    /// `None` for a `Pane` (its parser worker wakes via its own `Wake`);
+    /// `Some` for a main-loop-drained capture/task, installed via
+    /// [`Self::set_wake`]. A slot (not a spawn-time closure) is required
+    /// because `demote_pane_to_task` reclaims a host whose reader is already
+    /// blocked in `read()` — only a slot can retro-target it. Cleared
+    /// (`clear_wake_slot`) on promote / hard-kill so a teardown-racing
+    /// close-wake fires through `None`.
     wake: Arc<Mutex<Option<Wake>>>,
 }
 
@@ -395,8 +393,8 @@ impl PtyHost {
         let bell = Bell::of(&tx);
         let closed_atomic = Arc::new(AtomicBool::new(false));
         let closed_flag = Arc::clone(&closed_atomic);
-        // MVU Phase 3c: the wake slot the reader re-loads each iteration.
-        // Starts empty; a capture/task installs its wake via `set_wake`.
+        // The wake slot the reader re-loads each iteration. Starts empty; a
+        // capture/task installs its wake via `set_wake`.
         let wake: Arc<Mutex<Option<Wake>>> = Arc::new(Mutex::new(None));
         let wake_reader = Arc::clone(&wake);
         let untaken = Arc::new(AtomicBool::new(false));
@@ -456,11 +454,11 @@ impl PtyHost {
         self.bell.clone()
     }
 
-    /// MVU Phase 3c: install (or replace) the reader-thread wake. Called
-    /// when a host enters a main-loop-drained container (capture/task) and
-    /// on each `:fg`/`^Z`/demote transition — a single atomic store
-    /// re-targets the already-running reader. The reader re-loads the slot
-    /// per iteration, so this takes effect on the next chunk/EOF.
+    /// Install (or replace) the reader-thread wake. Called when a host enters
+    /// a main-loop-drained container (capture/task) and on each
+    /// `:fg`/`^Z`/demote transition — a single atomic store re-targets the
+    /// already-running reader. The reader re-loads the slot per iteration, so
+    /// this takes effect on the next chunk/EOF.
     pub fn set_wake(&self, w: Wake) {
         *self
             .wake
@@ -468,10 +466,10 @@ impl PtyHost {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(w);
     }
 
-    /// MVU Phase 3c: fire the installed wake once, now. Called right after
-    /// `set_wake` so any bytes the reader delivered during the install window
-    /// (slot was `None`, so the reader fired nothing) get drained within one
-    /// wakeup rather than waiting out the `MAX_IDLE_CAP` ceiling. No-op when
+    /// Fire the installed wake once, now. Called right after `set_wake` so
+    /// any bytes the reader delivered during the install window (slot was
+    /// `None`, so the reader fired nothing) get drained within one wakeup
+    /// rather than waiting for the reader's next chunk or its end. No-op when
     /// no wake is set.
     pub fn fire_wake_now(&self) {
         // Clone the fire closure out and drop the guard before calling it
@@ -487,10 +485,10 @@ impl PtyHost {
         }
     }
 
-    /// MVU Phase 3c: clear the wake slot (back to `None`). Used on promote
-    /// (host → Pane, which installs its own parser-worker wake) and on
-    /// hard-kill, so a teardown-racing close-wake fires through `None` and
-    /// never targets a container the host just left.
+    /// Clear the wake slot (back to `None`). Used on promote (host → Pane,
+    /// which installs its own parser-worker wake) and on hard-kill, so a
+    /// teardown-racing close-wake fires through `None` and never targets a
+    /// container the host just left.
     pub fn clear_wake_slot(&self) {
         *self
             .wake
@@ -498,11 +496,11 @@ impl PtyHost {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
-    /// MVU Phase 3c: clear the wake edge flag (clear-before-read). The main
-    /// loop calls this as the FIRST statement before `drain()` at each
-    /// capture/task drain site — never inside `drain()` — so a chunk racing
-    /// the clear re-arms the producer CAS and re-sends (at most one
-    /// redundant wake, never a lost final chunk). No-op when no wake is set.
+    /// Clear the wake edge flag (clear-before-read). The main loop calls this
+    /// as the FIRST statement before `drain()` at each capture/task drain
+    /// site — never inside `drain()` — so a chunk racing the clear re-arms
+    /// the producer CAS and re-sends (at most one redundant wake, never a
+    /// lost final chunk). No-op when no wake is set.
     pub fn clear_wake_pending(&self) {
         // Clone the flag Arc out and drop the guard before the store
         // (clippy nursery significant-drop discipline; cheap refcount bump).
@@ -640,7 +638,7 @@ impl PtyHost {
     /// Queue an explicitly confirmed large file pipe without copying it. A
     /// jarred program takes no more at once than its jar's inbox holds,
     /// since nothing says what it has read: a larger pipe is refused whole,
-    /// none of it sent (C5).
+    /// none of it sent (#1430).
     pub(crate) fn write_confirmed_pipe(&mut self, bytes: Vec<u8>) -> anyhow::Result<()> {
         let most = spyc_jar::limits::INBOX_CAP;
         anyhow::ensure!(
@@ -1103,11 +1101,11 @@ mod tests {
         assert!(closed.load(std::sync::atomic::Ordering::Acquire));
     }
 
-    /// MVU Phase 3c: with a `Some` wake slot, the reader fires on the byte
-    /// 0→1 edge AND once on EOF — exactly two fires for one chunk (the
-    /// output edge coalesces; the close-wake is unconditional). This is the
-    /// wake that lets a main-loop-drained capture/task observe output + exit
-    /// without the poll floor.
+    /// With a `Some` wake slot, the reader fires on the byte 0→1 edge AND
+    /// once on EOF — exactly two fires for one chunk (the output edge
+    /// coalesces; the close-wake is unconditional). This is the wake that
+    /// lets a main-loop-drained capture/task observe output + exit without
+    /// polling.
     #[test]
     fn reader_loop_some_slot_fires_on_output_and_close() {
         use std::sync::atomic::AtomicUsize;
@@ -1200,11 +1198,11 @@ mod tests {
         assert!(host.process_id().is_some());
     }
 
-    /// MVU Phase 5 PR8: `digest_exit` (the logic `reap_exit` delegates to)
-    /// maps a clean status to `Ended(Code(0))`. Hermetic — constructs
-    /// `ExitStatus` directly, so it neither spawns through `$SHELL -i` nor
-    /// blocks on a real `wait()` (the spawn path here would reintroduce the
-    /// rc-file coupling the drain tests above deliberately dropped).
+    /// `digest_exit` (the logic `reap_exit` delegates to) maps a clean status
+    /// to `Ended(Code(0))`. Hermetic — constructs `ExitStatus` directly, so
+    /// it neither spawns through `$SHELL -i` nor blocks on a real `wait()`
+    /// (the spawn path here would reintroduce the rc-file coupling the drain
+    /// tests above deliberately dropped).
     #[test]
     fn digest_exit_clean() {
         match digest_exit(Ok(portable_pty::ExitStatus::with_exit_code(0))) {
@@ -1307,11 +1305,10 @@ mod launch_env_tests {
 
 #[cfg(test)]
 mod panic_drop_tests {
-    //! #1875, the owner's rule: a panic is a crash, not a quit. A host dropped
-    //! as a panic that ends spyc unwinds ends its jar's connection as a crash
-    //! would and leaves the jar running; one dropped otherwise, as a quit
-    //! drops a task's or a caught panic a start's, has its jar kill the
-    //! program.
+    //! #1875: a panic is a crash, not a quit. A host dropped as a panic that
+    //! ends spyc unwinds ends its jar's connection as a crash would and leaves
+    //! the jar running; one dropped otherwise, as a quit drops a task's or a
+    //! caught panic a start's, has its jar kill the program.
 
     use spyc_jar::proto::{JarSignal, Msg};
 

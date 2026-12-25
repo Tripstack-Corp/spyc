@@ -1,6 +1,6 @@
 //! The program's life in the jar: its output into the log, its exit, the
-//! linger that ends it when no owner comes back (R32a), and the signals an
-//! owner sends it.
+//! linger that ends it when no owner comes back, and the signals an owner sends
+//! it.
 
 use std::fs::File;
 use std::io::Read;
@@ -25,9 +25,9 @@ const END_POLL: Duration = Duration::from_millis(20);
 /// that spawned it connects within milliseconds.
 const FIRST_OWNER_GRACE: Duration = Duration::from_secs(10);
 
-/// Decision M: end the jar, having started nothing, when no owner has come
-/// within `wait`. Under the state's lock, so an owner being welcomed either
-/// started the program first or finds no jar.
+/// End the jar, having started nothing, when no owner has come within `wait`.
+/// Under the state's lock, so an owner being welcomed either started the
+/// program first or finds no jar.
 pub(super) fn await_first_owner(shared: &Shared, wait: Duration) {
     thread::sleep(wait);
     let st = shared.lock();
@@ -66,7 +66,7 @@ pub(super) fn pump_pty(shared: &Shared, mut reader: File) {
         let full = if st.owner.is_some() {
             unread >= shared.cfg.window
         } else {
-            // R12b: the next read must fit in the ring beside all that's unread.
+            // The next read must fit in the ring beside all that's unread.
             shared.cfg.blocks_when_full() && unread + PTY_READ as u64 > shared.cfg.ring_cap as u64
         };
         if full {
@@ -78,9 +78,8 @@ pub(super) fn pump_pty(shared: &Shared, mut reader: File) {
             continue;
         }
         // An exit with nothing left to read ends the output, as end-of-file
-        // would (review finding B5): on Linux a process the program left in
-        // a group of its own keeps the terminal open, and end-of-file never
-        // comes while it runs.
+        // would: on Linux a process the program left in a group of its own
+        // keeps the terminal open, and end-of-file never comes while it runs.
         // SPYC-TRAP(jar-exit-without-eof): the exit is sent once the program
         // is reaped and the PTY is empty, never only at end-of-file.
         if st.exit.is_some() && !readable(&reader, Duration::ZERO) {
@@ -114,10 +113,10 @@ pub(super) fn pump_pty(shared: &Shared, mut reader: File) {
             Err(_) => break,
         };
         let mut st = shared.lock();
-        // R4: a job's start shows as output, or as an owner's question.
+        // A job's start shows as output, or as an owner's question.
         read_foreground(shared, &mut st);
         // Who turned the kitty keyboard flags on: the group in front as the
-        // jar read them (review G8h).
+        // jar read them.
         kitty.read(&buf[..n], st.fg);
         kitty.note(&mut st.info);
         let at = st.log.head;
@@ -240,9 +239,9 @@ const fn kept(ended: Ended) -> (i32, bool) {
 /// End the jar once its program has ended and the exit was collected, or
 /// nobody came back for it within the linger time.
 ///
-/// That time runs from the later of the exit and the owner's going (R2,
-/// review finding 16): a program that ends long after spyc crashed keeps its
-/// exit and its last output for the spyc that comes back.
+/// That time runs from the later of the exit and the owner's going: a program
+/// that ends long after spyc crashed keeps its exit and its last output for the
+/// spyc that comes back.
 pub(super) fn reap(shared: &Shared) {
     // When this thread first saw the exit: an upgrade starts the hold again.
     let mut exited_at: Option<Instant> = None;
@@ -388,8 +387,8 @@ fn write_start_notice(slave: &std::path::Path, after: Duration) {
     }
 }
 
-/// R4: the PTY's foreground process group, read here because only the
-/// master's holder can, and the writers woken when it changed.
+/// The PTY's foreground process group, read here because only the master's
+/// holder can, and the writers woken when it changed.
 pub(super) fn read_foreground(shared: &Shared, st: &mut MutexGuard<'_, State>) {
     let fg = rustix::termios::tcgetpgrp(&shared.master)
         .ok()
@@ -402,7 +401,7 @@ pub(super) fn read_foreground(shared: &Shared, st: &mut MutexGuard<'_, State>) {
 }
 
 /// Whether the program has been without an owner for longer than its linger
-/// policy allows (R32a).
+/// policy allows.
 fn lingered(shared: &Shared, st: &State) -> bool {
     let (Some(linger), Some(since)) = (shared.cfg.linger, st.ownerless_since) else {
         return false;
@@ -464,11 +463,11 @@ pub(super) enum Sent {
 /// let go meanwhile by another thread sends nothing.
 ///
 /// Once the program has ended, the signal goes to what it left on its
-/// terminal (review finding B5): every process group of the program's session
-/// that holds the PTY's slave, so never a stranger's, even had the program's
-/// pid been taken again; Linux only, as macOS revokes a terminal whose session
-/// leader has gone. Those groups are read from `/proc` before the state's
-/// lock, which no file-system read is made under (review finding B8).
+/// terminal: every process group of the program's session that holds the PTY's
+/// slave, so never a stranger's, even had the program's pid been taken again;
+/// Linux only, as macOS revokes a terminal whose session leader has gone. Those
+/// groups are read from `/proc` before the state's lock, which no file-system
+/// read is made under.
 pub(super) fn deliver_for(shared: &Shared, id: u64, signal: i32) -> Sent {
     let exited = shared.lock().exit.is_some();
     // Looked at the exit, the state's lock not yet taken again.

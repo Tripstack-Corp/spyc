@@ -1,5 +1,6 @@
-"""Built to fool S2: one thread works while the main thread blocks reading the
-terminal for a single key, as a dev server with a "press h for help" key does."""
+"""Built to fool the signal read from the syscall a thread waits in: one thread
+works while the main thread blocks reading the terminal for a single key, as a
+dev server with a "press h for help" key does."""
 import os
 import sys
 import termios

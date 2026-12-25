@@ -87,11 +87,11 @@ percent-encoding = "2"
 # without a manager).
 arboard = "3"
 # Desktop notifications for agent status changes (src/notifications.rs, the
-# P3-1 "which agent needs me" ping). `default-features = false` + `z` keeps the
-# Linux backend pure-Rust (zbus + async-io, no C libdbus → static musl stays
-# clean) and drops the unused async/serde defaults; macOS uses
-# mac-notification-sys, Windows winrt. NOTE: notifies the machine spyc RUNS on —
-# over SSH that's the remote, not the client (documented in the [notify] config).
+# "which agent needs me" ping). `default-features = false` + `z` keeps the Linux
+# backend pure-Rust (zbus + async-io, no C libdbus → static musl stays clean) and
+# drops the unused async/serde defaults; macOS uses mac-notification-sys, Windows
+# winrt. NOTE: notifies the machine spyc RUNS on — over SSH that's the remote,
+# not the client (documented in the [notify] config).
 notify-rust = { version = "4", default-features = false, features = ["z"] }
 crossterm = "0.29"
 clap = { version = "4", features = ["derive"] }
@@ -217,8 +217,8 @@ rustix = { version = "1.1.4", features = ["process", "termios", "fs", "system", 
 # `SIGCONT` to the loop as a thread's iterator, with no `unsafe` of ours;
 # already built for crossterm.
 signal-hook = "0.4"
-# The jar binary store names each entry by its SHA-256 (decision L); already
-# built for termwiz and pest.
+# The jar binary store names each entry by its SHA-256; already built for
+# termwiz and pest.
 sha2 = "0.11"
 # Which of two spyc versions is older, asked before an older build takes over
 # (#1439); already built for the build scripts' `rustc_version`.

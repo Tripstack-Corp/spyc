@@ -25,23 +25,23 @@ pub struct Config {
     pub cols: u16,
     /// Bytes of output the log holds at most.
     pub ring_cap: usize,
-    /// How far a live owner may fall behind before the program waits (R11).
+    /// How far a live owner may fall behind before the program waits.
     pub window: u64,
-    /// How long an owner may stay silent before its lease lapses (R21).
+    /// How long an owner may stay silent before its lease lapses.
     pub deadline: Duration,
     /// How long an ended program's jar waits for an owner to collect the exit.
     pub linger_after_exit: Duration,
-    /// R32a: how long the program runs on with no owner before the jar ends
-    /// it, as a closed terminal would; `None` waits for an owner however long.
+    /// How long the program runs on with no owner before the jar ends it, as a
+    /// closed terminal would; `None` waits for an owner however long.
     pub linger: Option<Duration>,
-    /// R31: this jar's instance, random at its start and kept across
-    /// upgrades, and when it started, in seconds since the epoch.
+    /// This jar's instance, random at its start and kept across upgrades, and
+    /// when it started, in seconds since the epoch.
     pub instance: u64,
     pub created: u64,
-    /// Decision M: hold the program until the first owner's `hello` is
-    /// accepted, and end the jar, having started nothing, if none comes
-    /// within this. Not carried by an upgrade, which can't come before the
-    /// program has started.
+    /// Hold the program until the first owner's `hello` is accepted, and end
+    /// the jar, having started nothing, if none comes within this
+    /// (`JAR_PROTOCOL.md`, decision M). Not carried by an upgrade, which can't
+    /// come before the program has started.
     pub start_on_owner: Option<Duration>,
     /// The program's environment over the jar's own, as its start carried it
     /// (`--env`, #2182): a jar started through ssh has sshd's login
@@ -51,10 +51,10 @@ pub struct Config {
 }
 
 impl Config {
-    /// R12b: whether the program waits, with no owner and the log full,
-    /// rather than lose its oldest output. A jar that keeps its exit until
-    /// read, a `!` capture's, keeps every byte before it too, so the choice
-    /// needs nothing an upgrade doesn't already carry.
+    /// Whether the program waits, with no owner and the log full, rather than
+    /// lose its oldest output. A jar that keeps its exit until read, a `!`
+    /// capture's, keeps every byte before it too, so the choice needs nothing
+    /// an upgrade doesn't already carry.
     pub fn blocks_when_full(&self) -> bool {
         self.linger_after_exit == crate::cli::UNTIL_READ
     }
@@ -97,9 +97,9 @@ impl Log {
     /// Add `event` at the head. Output read in small pieces joins the output
     /// event before it, up to [`JOINED`] bytes, so a program that prints a
     /// byte at a time costs its log a small multiple of its cap rather than an
-    /// event per byte (review finding B7). The joined event takes the next
-    /// sequence number, so a writer whose cursor is past it as it was still
-    /// sends what joined it, from its offset.
+    /// event per byte. The joined event takes the next sequence number, so a
+    /// writer whose cursor is past it as it was still sends what joined it,
+    /// from its offset.
     pub(crate) fn push(&mut self, event: Event) {
         if let Event::Out(at, bytes) = &event {
             self.head += bytes.len() as u64;
@@ -164,8 +164,8 @@ pub struct State {
     pub owner: Option<u64>,
     /// The owner has parsed everything before this offset.
     pub acked: u64,
-    /// The latest snapshot of each format (R17a): the binary one for the same
-    /// build, the portable one for an upgrade across a pin bump.
+    /// The latest snapshot of each format: the binary one for the same build,
+    /// the portable one for an upgrade across a pin bump.
     pub snapshots: Vec<Snapshot>,
     /// The program's exit: its code, and whether a signal ended it.
     pub exit: Option<(i32, bool)>,
@@ -189,16 +189,15 @@ pub struct State {
     /// Whether an owner has connected since the jar started: until one has,
     /// a finite linger waits longer.
     pub had_owner: bool,
-    /// R26: what a `hello` must present for any role but `Lookup`. Its
-    /// starter hands it over on standard input.
+    /// What a `hello` must present for any role but `Lookup`. Its starter hands
+    /// it over on standard input.
     pub token: Vec<u8>,
-    /// R18: the owner's key/value store.
+    /// The owner's key/value store.
     pub info: Vec<(String, String)>,
 }
 
-/// The most pairs an owner keeps (S5, #1723, the owner's ruling): pairs
-/// can't be removed, and with no limit an owner could grow a handover's
-/// blob past what any new image reads.
+/// The most pairs an owner keeps (#1723): pairs can't be removed, and with no
+/// limit an owner could grow a handover's blob past what any new image reads.
 pub const MAX_PAIRS: usize = 256;
 /// The most bytes of keys and values an owner's pairs hold.
 pub const MAX_PAIR_BYTES: usize = 1 << 20;
@@ -265,8 +264,8 @@ pub const OWNER_LEFT: &str = "owner_left";
 /// The key of the pair naming who turned the kitty keyboard flags on.
 ///
 /// The jar keeps it among the owner's (`State::info`): the process group in
-/// front when the flags in force went on (review G8h), absent when none are
-/// on or the jar hasn't seen them change.
+/// front when the flags in force went on (#1448), absent when none are on or
+/// the jar hasn't seen them change.
 pub const KITTY_OWNER: &str = "kitty_owner";
 
 /// Why a jar's owner left, as [`OWNER_LEFT`] says it.
@@ -274,7 +273,7 @@ pub const KITTY_OWNER: &str = "kitty_owner";
 pub enum OwnerLeft {
     /// The program asked the jar to end its client (`Msg::Detach`).
     Detached,
-    /// It sent nothing for the jar's deadline (R21), and the jar closed it.
+    /// It sent nothing for the jar's deadline, and the jar closed it.
     Silent,
     /// Its connection closed, or sent what the jar couldn't read.
     Closed,
@@ -313,8 +312,9 @@ pub struct ConnState {
 
 #[cfg(test)]
 mod tests {
-    /// S5: 256 pairs and 1 MiB of them at most, a pair the owner has still
-    /// changeable, the jar's own pairs not counted and not the owner's to set.
+    /// An owner keeps 256 pairs and 1 MiB of them at most, a pair the owner has
+    /// still changeable, the jar's own pairs not counted and not the owner's to
+    /// set.
     #[test]
     fn the_owners_pairs_are_bounded_and_the_jars_own_are_not_counted() {
         use super::{KITTY_OWNER, MAX_PAIR_BYTES, MAX_PAIRS, OWNER_LEFT, pair_fits};
@@ -331,9 +331,9 @@ mod tests {
         assert!(pair_fits(&[], "k", &big[1..]).is_ok());
     }
 
-    /// Round 4: a jar already past a bound (pairs an older jar kept, carried
-    /// across an upgrade) still lets the owner change a pair, so long as the
-    /// change adds nothing to the measure past its bound.
+    /// A jar already past a bound (pairs an older jar kept, carried across an
+    /// upgrade) still lets the owner change a pair, so long as the change adds
+    /// nothing to the measure past its bound.
     #[test]
     fn a_change_that_adds_nothing_goes_through_past_a_bound() {
         use super::{MAX_PAIR_BYTES, MAX_PAIRS, pair_fits};
@@ -363,7 +363,7 @@ mod tests {
         );
     }
 
-    /// S5: 32 MiB of snapshots at most, of any formats, one of a format
+    /// A jar keeps 32 MiB of snapshots at most, of any formats, one of a format
     /// the jar has replaceable.
     #[test]
     fn the_snapshots_kept_are_bounded_by_their_bytes() {
@@ -402,9 +402,9 @@ mod tests {
             .sum()
     }
 
-    /// Review finding B7 (issue #1443): a program that prints a byte at a
-    /// time costs its jar a small multiple of the ring's cap, not the
-    /// fifty-odd times that one event per byte costs.
+    /// A program that prints a byte at a time costs its jar a small multiple of
+    /// the ring's cap, not the fifty-odd times that one event per byte costs
+    /// (#1443).
     #[test]
     fn a_log_fed_a_byte_at_a_time_costs_a_small_multiple_of_its_cap() {
         let cap = 256 << 10;

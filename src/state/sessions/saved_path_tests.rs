@@ -1,7 +1,7 @@
-//! A saved session whose paths aren't UTF-8 (#1720, boundary 9). The owner's
-//! ruling: each path's string field is always written, its exact bytes go in
-//! an optional field beside it, and a tab that can't be saved never costs the
-//! session. Across versions both ways, against 3.0's shapes (`frozen_v3.rs`).
+//! A saved session whose paths aren't UTF-8 (#1720). Each path's string field
+//! is always written, its exact bytes go in an optional field beside it, and
+//! a tab that can't be saved never costs the session. Across versions both
+//! ways, against 3.0's shapes (`frozen_v3.rs`).
 
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;

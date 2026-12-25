@@ -1,4 +1,4 @@
-//! #99 step 5e, pair 2b: closing a project from the leader (`Space x`).
+//! #99: closing a project from the leader (`Space x`).
 //!
 //! The fixtures are `projects_open.rs`'s: `x` is where the user starts, `y` is
 //! open beside it, and `zproj/` is a directory no project has yet.

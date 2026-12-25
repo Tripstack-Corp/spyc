@@ -533,9 +533,9 @@ pub enum Saved {
     Unconfirmed,
 }
 
-/// The one judge of a saved process (R4-1's jars, #1352's spycs): the
-/// process saved as `pid` started at `started`, as it is now, by its
-/// seconds alone (a record without an exact start).
+/// The one judge of a saved process, a jar or a spyc (#1352): the process
+/// saved as `pid` started at `started`, as it is now, by its seconds alone (a
+/// record without an exact start).
 #[cfg(test)]
 pub fn saved(pid: u32, started: u64) -> Saved {
     saved_exactly(pid, started, Exact::NONE)
@@ -1250,9 +1250,9 @@ mod tests {
         }
     }
 
-    /// The refuter's M1: a live program of this user's whose start can't be
-    /// read just now (a `su` reads `EPERM`) is no program gone, so it is
-    /// counted among what it left running: a restart beside it is refused.
+    /// A live program of this user's whose start can't be read just now (a
+    /// `su` reads `EPERM`) is no program gone, so it is counted among what it
+    /// left running: a restart beside it is refused.
     #[test]
     fn a_program_whose_start_cant_be_read_is_counted_as_left() {
         let mut child = std::process::Command::new("sh")

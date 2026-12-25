@@ -1,8 +1,7 @@
 //! The one tab a copy of a session saved elsewhere starts though spyc didn't
-//! build its command (#1848, the owner's ruling of 2026-12-14): the
-//! person's own shell, its saved command exactly `$SHELL` or `$SHELL`'s bare
-//! name, with nothing else on the line once spaces are trimmed from both
-//! ends. spyc parses no argument: anything else is held.
+//! build its command (#1848): the person's own shell, its saved command exactly
+//! `$SHELL` or `$SHELL`'s bare name, with nothing else on the line once spaces
+//! are trimmed from both ends. spyc parses no argument: anything else is held.
 //!
 //! What a copy starts by itself, that shell or a tab spyc built, is found in
 //! spyc's own environment: the shell is this machine's `$SHELL` path, and a
@@ -10,19 +9,17 @@
 //! the copy's project saved with `:setenv -p` where it ran. The tab records
 //! what it started, so `^a R` and a save run the same. Either, and its
 //! restarts, gets this machine's environment and none of the variables the
-//! project saved where it ran (the owner's ruling of 2026-12-15): the copy's
-//! project starts with none of them, and a held tab alone keeps them
-//! ([`start_env`]). It runs through this machine's `$SHELL` ([`wrapper`]),
-//! which is also its `SHELL`.
+//! project saved where it ran: the copy's project starts with none of them, and
+//! a held tab alone keeps them ([`start_env`]). It runs through this machine's
+//! `$SHELL` ([`wrapper`]), which is also its `SHELL`.
 //!
 //! A copy of a session another spyc on this process table still has holds
 //! those tabs too (#1997), since their programs run on in the original, but
 //! no agent's, which starts fresh, unless its command gives the agent a
-//! prompt or runs it once, as its profile reads it, which the original has
-//! done already (the owner's ruling of 2026-12-22), or goes to a session of
-//! the agent's that the original may have open. It starts what it does
-//! start as any restore does, in the environment its project saved here
-//! ([`CopyOf::elsewhere`], [`CopyOf::holds`]).
+//! prompt or runs it once, as its profile reads it, which the original has done
+//! already, or goes to a session of the agent's that the original may have
+//! open. It starts what it does start as any restore does, in the environment
+//! its project saved here ([`CopyOf::elsewhere`], [`CopyOf::holds`]).
 
 use crate::state::sessions::{Manifest, SavedTab};
 
@@ -51,11 +48,10 @@ impl CopyOf {
 
     /// Whether this copy of a session running here holds `tab`, an agent's,
     /// because its fresh start gives the agent a prompt or runs it once,
-    /// which the original has done (the owner's ruling of 2026-12-22): two
-    /// agents would do one job in one folder. Where spyc can't tell, it
-    /// holds: a held tab costs a `^a R`, a prompt sent twice can't be
-    /// taken back. So it does where the command goes to a session of the
-    /// agent's by name, which would then be open twice.
+    /// which the original has done: two agents would do one job in one folder.
+    /// Where spyc can't tell, it holds: a held tab costs a `^a R`, a prompt
+    /// sent twice can't be taken back. So it does where the command goes to a
+    /// session of the agent's by name, which would then be open twice.
     pub(super) fn holds_an_agent(&self, tab: &SavedTab, shell: Option<&str>) -> bool {
         !self.elsewhere && tab.is_an_agents() && self.holds(tab, shell)
     }
@@ -81,13 +77,13 @@ pub(super) fn copy_of(manifest: &Manifest, running: bool) -> Option<CopyOf> {
     })
 }
 
-/// Whether a copy of a session saved elsewhere leaves `tab` unstarted (the
-/// owner's rulings of 2026-12-14, #1848): every tab whose record doesn't say
-/// spyc built its command (`SavedTab::built_by_spyc`), since what it runs
-/// may still run where it was saved, except the person's own shell: a
-/// command exactly `shell`, this machine's `$SHELL`, or its bare name
-/// ([`is_the_users_shell`]). spyc reads no command's arguments. A copy of a
-/// session running here holds fewer ([`CopyOf::holds`]).
+/// Whether a copy of a session saved elsewhere leaves `tab` unstarted (#1848):
+/// every tab whose record doesn't say spyc built its command
+/// (`SavedTab::built_by_spyc`), since what it runs may still run where it was
+/// saved, except the person's own shell: a command exactly `shell`, this
+/// machine's `$SHELL`, or its bare name ([`is_the_users_shell`]). spyc reads no
+/// command's arguments. A copy of a session running here holds fewer
+/// ([`CopyOf::holds`]).
 pub(super) fn waits_in_a_copy(tab: &SavedTab, shell: Option<&str>) -> bool {
     !tab.built_by_spyc && !is_the_users_shell(&tab.command, shell)
 }
@@ -287,12 +283,12 @@ mod tests {
         check_rows(&rows);
     }
 
-    /// The owner's ruling of 2026-12-22: a copy of a session running here
-    /// holds an agent's tab whose command, as it would start fresh, gives
-    /// its agent a prompt, runs it once, or has a word spyc can't tell from
-    /// one; one with only flags, or none, still starts. A wrapper's words
-    /// aren't its agent's, so any word holds it. A copy of a session saved
-    /// elsewhere holds them all, and a tab spyc built starts in both.
+    /// A copy of a session running here holds an agent's tab whose command, as
+    /// it would start fresh, gives its agent a prompt, runs it once, or has a
+    /// word spyc can't tell from one; one with only flags, or none, still
+    /// starts. A wrapper's words aren't its agent's, so any word holds it. A
+    /// copy of a session saved elsewhere holds them all, and a tab spyc built
+    /// starts in both.
     #[test]
     fn a_copy_of_a_session_running_here_holds_an_agent_given_a_prompt() {
         use serde_json::json;
@@ -547,10 +543,10 @@ mod tests {
         }
     }
 
-    /// The owner's ruling of 2026-12-14 on #1848: with `$SHELL` `/bin/zsh`,
-    /// `zsh` and `/bin/zsh`, spaces around them or not, are the person's
-    /// shell; a shell with arguments, a second command, another shell, a
-    /// path that differs or a part of the name are not.
+    /// #1848: with `$SHELL` `/bin/zsh`, `zsh` and `/bin/zsh`, spaces around
+    /// them or not, are the person's shell; a shell with arguments, a second
+    /// command, another shell, a path that differs or a part of the name are
+    /// not.
     #[test]
     fn only_shell_or_its_bare_name_alone_is_the_users_shell() {
         let shell = Some("/bin/zsh");

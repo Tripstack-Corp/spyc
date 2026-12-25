@@ -1,7 +1,7 @@
 //! The terminal's answers to a jarred program's queries after an adoption
-//! (the 3.0 review, C7): a query the replay holds is never answered a second
-//! time, however long the parser takes to reach it, and a query the program
-//! asks at once, with nothing to replay, is answered.
+//! (#1432): a query the replay holds is never answered a second time, however
+//! long the parser takes to reach it, and a query the program asks at once,
+//! with nothing to replay, is answered.
 
 // A module of its own, which the jar's source scans read as a test's.
 #[cfg(test)]
@@ -39,12 +39,12 @@ mod checks {
         }
     }
 
-    /// C7: a replayed query still in the parser's queue when any grace a
-    /// clock could give has passed is not answered again. The test holds the
-    /// parser while the replay is handed over (acknowledged) and two seconds
-    /// beyond, as a loaded machine would; then a live query follows it. The
-    /// parser answers in order, so the first answer the program gets must
-    /// be the live query's.
+    /// A replayed query still in the parser's queue when any grace a clock
+    /// could give has passed is not answered again. The test holds the parser
+    /// while the replay is handed over (acknowledged) and two seconds beyond,
+    /// as a loaded machine would; then a live query follows it. The parser
+    /// answers in order, so the first answer the program gets must be the
+    /// live query's.
     #[test]
     fn a_replayed_query_still_in_the_parser_is_not_answered_again() {
         let head = DEVICE.len() as u64;
@@ -70,7 +70,7 @@ mod checks {
         );
     }
 
-    /// C7: after an adoption with nothing to replay (the jar's head at the
+    /// After an adoption with nothing to replay (the jar's head at the
     /// snapshot's offset), a query the program asks at once is answered.
     #[test]
     fn a_query_asked_at_once_with_nothing_to_replay_is_answered() {
@@ -88,10 +88,10 @@ mod checks {
         );
     }
 
-    /// C7: the jar coalesces adjacent output into one frame, so the replay's
-    /// last bytes and what the program printed during the takeover can come
-    /// in one frame. The replayed query in it is not answered again; the
-    /// live one is.
+    /// The jar coalesces adjacent output into one frame, so the replay's last
+    /// bytes and what the program printed during the takeover can come in one
+    /// frame. The replayed query in it is not answered again; the live one
+    /// is.
     #[test]
     fn a_frame_spanning_the_takeover_answers_only_the_live_query() {
         let head = DEVICE.len() as u64;

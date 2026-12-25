@@ -1,8 +1,8 @@
-//! #1991 (B5): a session whose spyc's loop waits on a foreground child, its
-//! `$` subshell here, can still be attached to and taken over: only a
-//! terminal attached to the session can end the child, so an attach that
-//! waits for the loop to answer locks the user out for as long as the child
-//! runs. `spyc/behind` is the socket thread's to answer, not the loop's.
+//! #1991: a session whose spyc's loop waits on a foreground child, its `$`
+//! subshell here, can still be attached to and taken over: only a terminal
+//! attached to the session can end the child, so an attach that waits for the
+//! loop to answer locks the user out for as long as the child runs.
+//! `spyc/behind` is the socket thread's to answer, not the loop's.
 
 use super::*;
 

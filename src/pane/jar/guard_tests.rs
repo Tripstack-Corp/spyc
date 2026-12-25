@@ -174,11 +174,11 @@ fn every_accept_in_the_jar_has_room_for_what_it_takes() {
     );
 }
 
-/// Review finding A5 (issue #1426), every site: after an upgrade's `exec`,
-/// nothing in the new image's `resume` returns early. Each failure there
-/// (receiving the descriptors, the head, the blob, decoding, starting) goes
-/// on to the held mode with whatever crossed; a `?`, `bail!` or `return`
-/// in its body would end the image, and the program with it.
+/// Issue #1426, every site: after an upgrade's `exec`, nothing in the new
+/// image's `resume` returns early. Each failure there (receiving the
+/// descriptors, the head, the blob, decoding, starting) goes on to the held
+/// mode with whatever crossed; a `?`, `bail!` or `return` in its body would
+/// end the image, and the program with it.
 #[test]
 fn a_new_image_holds_what_crossed_whatever_fails() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src/resume.rs");
@@ -207,18 +207,17 @@ fn a_new_image_holds_what_crossed_whatever_fails() {
     );
 }
 
-/// Review finding B9 (issue #1443), every site: a wake can't be lost. Every
-/// notify of the jar's condition variables (`cv`, `park_cv`, `inbox_cv`)
-/// goes through a `wake` that takes the variable's lock first, or one that
-/// is handed the guard of a lock already held: a waiter looks at what it
-/// waits for under that lock and then waits, so a change made outside it and
-/// notified in between wakes nobody (a `replay` once waited out the writer's
-/// tick so). Found by `grep -rn notify_ crates/spyc-jar/src`. The other
-/// condition variables are notified only after a change made under their
-/// own lock: the start's gate (`Gate::settle`), the held mode's
-/// `childless` (`held.rs`'s `reap`) and a bounded step's slot
-/// (`threads::within`), and so is what is typed into an attach client
-/// (`Typed::change`).
+/// Issue #1443, every site: a wake can't be lost. Every notify of the jar's
+/// condition variables (`cv`, `park_cv`, `inbox_cv`) goes through a `wake`
+/// that takes the variable's lock first, or one that is handed the guard of a
+/// lock already held: a waiter looks at what it waits for under that lock and
+/// then waits, so a change made outside it and notified in between wakes
+/// nobody (a `replay` once waited out the writer's tick so). Found by
+/// `grep -rn notify_ crates/spyc-jar/src`. The other condition variables are
+/// notified only after a change made under their own lock: the start's gate
+/// (`Gate::settle`), the held mode's `childless` (`held.rs`'s `reap`) and a
+/// bounded step's slot (`threads::within`), and so is what is typed into an
+/// attach client (`Typed::change`).
 #[test]
 fn every_wake_in_the_jar_takes_its_waiters_lock() {
     const ALLOWED: [(&str, &str); 9] = [
@@ -470,11 +469,11 @@ fn the_client_sets_a_jar_sockets_timeouts_in_one_place() {
     );
 }
 
-/// The v1 inventory's F2: `JAR_PROTOCOL.md`'s version-1 text names every key
-/// a version-1 jar's description carries, each in the list it belongs to, so
-/// a client knows what it may read: the `("key", …)` pairs `describe.rs`
-/// builds in the paragraph that lists a jar's keys, and those `held.rs`
-/// builds in "Contain, as built"'s bullet for a held jar's `describe`.
+/// `JAR_PROTOCOL.md`'s version-1 text names every key a version-1 jar's
+/// description carries, each in the list it belongs to, so a client knows
+/// what it may read: the `("key", …)` pairs `describe.rs` builds in the
+/// paragraph that lists a jar's keys, and those `held.rs` builds in "Contain,
+/// as built"'s bullet for a held jar's `describe`.
 #[test]
 fn the_protocol_names_every_key_a_jar_describes() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -1636,13 +1635,13 @@ fn reaching(krate: &JarCrate) -> BTreeMap<(String, String), String> {
     }
 }
 
-/// Issue #1742, the refuter's point (f), every site: no code a jar runs opens
-/// its lock file but the lock's own. An `fcntl` lock is the process's, so a
-/// descriptor of the file opened and closed anywhere in the jar lets go of
-/// its lock. In `lock.rs` only [`LOCK_FILE_FNS`] name the file; elsewhere
-/// only [`LOCK_FILE_CLIENTS`] reach it, by name: through a call of a
-/// [`LOCK_FILE_READS`] function by any path or `use` alias, or a call of a
-/// function that reaches it, followed through the crate.
+/// Issue #1742, every site: no code a jar runs opens its lock file but the
+/// lock's own. An `fcntl` lock is the process's, so a descriptor of the file
+/// opened and closed anywhere in the jar lets go of its lock. In `lock.rs`
+/// only [`LOCK_FILE_FNS`] name the file; elsewhere only [`LOCK_FILE_CLIENTS`]
+/// reach it, by name: through a call of a [`LOCK_FILE_READS`] function by any
+/// path or `use` alias, or a call of a function that reaches it, followed
+/// through the crate.
 ///
 /// What the scan doesn't see: a lock path built by hand (the socket's path
 /// with `.lock` pushed on, then opened), and a call through a method, a
@@ -1742,7 +1741,7 @@ fn an_upgrades_holder_waits_on_an_event_never_a_clock() {
 /// a listener at once. A child another test's thread forks meanwhile holds
 /// that listener until it execs, and a connection to the "dead" socket is
 /// taken; `spyc_jar::dead_socket` never listens. The site listed is in a
-/// handover test, whose changes are the owner's to clear.
+/// handover test, and is left as it is.
 #[test]
 fn no_test_makes_a_dead_socket_by_closing_a_listener() {
     const LISTED: [&str; 1] = ["tests/handover_faults.rs"];

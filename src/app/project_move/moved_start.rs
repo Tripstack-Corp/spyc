@@ -1,10 +1,9 @@
-//! A detached project's or tab's session jar, started on a worker, and the
-//! wait for it (#1742, the owner's ruling): a jar that hasn't answered after
-//! a few seconds is said so, with how to stop; `^d` then stops each such
-//! wait, and its worker ends its own jar by that jar's pid and says so.
-//! What moves stays this spyc's until that jar runs, and stays here when it
-//! doesn't start; keys are held meanwhile, `^d` among them until the wait is
-//! said to be slow (#2037, owner ruling 55).
+//! A detached project's or tab's session jar, started on a worker, and the wait
+//! for it (#1742): a jar that hasn't answered after a few seconds is said so,
+//! with how to stop; `^d` then stops each such wait, and its worker ends its
+//! own jar by that jar's pid and says so. What moves stays this spyc's until
+//! that jar runs, and stays here when it doesn't start; keys are held
+//! meanwhile, `^d` among them until the wait is said to be slow (#2037).
 
 use std::path::PathBuf;
 use std::sync::Arc;

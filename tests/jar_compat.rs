@@ -1,7 +1,7 @@
-//! Released binaries beside this build (the 3.0 review's A8 and F4). A jar
-//! released with version 1 runs, and speaks version 1, for as long as its
-//! program does, across every spyc installed after it, and a released spyc
-//! runs on beside a later install. Three rules, each driven here:
+//! Released binaries beside this build (#1361). A jar released with version 1
+//! runs, and speaks version 1, for as long as its program does, across every
+//! spyc installed after it, and a released spyc runs on beside a later
+//! install. Three rules, each driven here:
 //!
 //! 1. This build drives a released jar: starts one, talks to it (every request
 //!    spyc sends a jar it owns), and upgrades it to its own build.

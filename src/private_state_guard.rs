@@ -1,9 +1,8 @@
 //! Guard: every create in the crate, a socket bound or a link made among
-//! them, goes through [`crate::state::private`],
-//! or is listed here with why it may not (the owner's ruling of 2026-12-14,
-//! condition 4). Private state is `0700` and `0600` whatever the umask; a
-//! file written for the user in their own directory keeps the user's umask,
-//! and is listed.
+//! them, goes through [`crate::state::private`], or is listed here with why
+//! it may not. Private state is `0700` and `0600` whatever the umask; a file
+//! written for the user in their own directory keeps the user's umask, and is
+//! listed.
 //!
 //! It reads the production code of every file under `src` and the jar's
 //! `crates/spyc-jar/src`
@@ -21,7 +20,7 @@ use crate::size_guard::{is_test_module, rust_sources};
 const HELPER: &str = "src/state/private.rs";
 
 /// The jar's crate, which can't reach [`HELPER`]: each create there is
-/// listed, its store's by line (refuter round 3, finding 1).
+/// listed, its store's by line.
 const JAR_SRC: &str = "crates/spyc-jar/src/";
 
 /// What makes a file or directory.
@@ -122,9 +121,9 @@ fn calls(line: &str, call: &str) -> bool {
 }
 
 /// What makes a temporary directory, or a path in the shared one. A whole
-/// file's exception never excuses one, only an exception naming its line
-/// (the owner's ruling of 2026-12-14, R6): a temporary directory goes
-/// through `state::private::temp_dir`, `0700` whatever the umask.
+/// file's exception never excuses one, only an exception naming its line: a
+/// temporary directory goes through `state::private::temp_dir`, `0700`
+/// whatever the umask.
 const TEMP_CREATES: &[&str] = &[
     "tempfile::tempdir(",
     "tempfile::Builder::new(",
@@ -497,8 +496,7 @@ fn the_scan_reads_a_bind_and_a_link_as_creates() {
 }
 
 /// A create named without a call, a function passed as a value, is read as
-/// one, and a name that only holds one of theirs isn't (refuter round 2,
-/// G1).
+/// one, and a name that only holds one of theirs isn't.
 #[test]
 fn the_scan_reads_a_create_named_without_a_call() {
     for line in [

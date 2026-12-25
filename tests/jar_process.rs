@@ -143,8 +143,7 @@ impl Jar {
         Self::spawn(None, env, None, extra, argv)
     }
 
-    /// [`Jar::start`], its program held for a first owner for `ms`
-    /// (decision M).
+    /// [`Jar::start`], its program held for a first owner for `ms`.
     fn holding(ms: u64, extra: &[&str], argv: &[&str]) -> Self {
         Self::spawn(None, &[], Some(ms), extra, argv)
     }
@@ -210,11 +209,11 @@ impl Jar {
             .expect("the jar's stderr file");
         let jar = env!("CARGO_BIN_EXE_spyc-jar");
         warm(jar);
-        // R26: the token goes on stdin, here a file the jar reads to its end.
-        // Not a pipe: macOS makes a pipe's ends close-on-exec only after it
-        // has made them, so a jar another test starts in between inherits
-        // this one's write end and holds its start open for its whole life,
-        // and this jar never binds its socket.
+        // The token goes on stdin, here a file the jar reads to its end. Not a
+        // pipe: macOS makes a pipe's ends close-on-exec only after it has made
+        // them, so a jar another test starts in between inherits this one's
+        // write end and holds its start open for its whole life, and this jar
+        // never binds its socket.
         let start_at = dir.path().join("start");
         std::fs::write(
             &start_at,
@@ -636,8 +635,8 @@ fn input_reaches_the_program_and_its_output_comes_back() {
     assert_eq!(seen.first_offset, Some(0));
 }
 
-/// R11: a live owner that stops acknowledging holds the program a window
-/// behind, and nothing is lost when it catches up.
+/// A live owner that stops acknowledging holds the program a window behind, and
+/// nothing is lost when it catches up.
 #[test]
 fn a_live_owner_paces_the_program_and_loses_nothing() {
     let window = 65_536u64;
@@ -722,8 +721,8 @@ fn a_new_owner_replays_from_what_the_last_one_acknowledged() {
     );
 }
 
-/// R12/R12a: with no owner, a full log drops its oldest bytes, and a later
-/// replay is told which.
+/// With no owner, a full log drops its oldest bytes, and a later replay is told
+/// which.
 #[test]
 fn an_ownerless_jar_drops_the_oldest_bytes_and_says_which() {
     let mut jar = Jar::start(
@@ -759,9 +758,9 @@ fn an_ownerless_jar_drops_the_oldest_bytes_and_says_which() {
     assert_eq!(described(&jar, "overflow"), "drop");
 }
 
-/// R12b: a jar that keeps its exit until read, a `!` capture's, keeps all its
-/// output too. With no owner and its log full, the program waits to print
-/// more, and the next owner is replayed every byte from the first.
+/// A jar that keeps its exit until read, a `!` capture's, keeps all its output
+/// too. With no owner and its log full, the program waits to print more, and
+/// the next owner is replayed every byte from the first.
 #[test]
 fn a_captures_jar_with_no_owner_holds_its_program_rather_than_drop_output() {
     let mut jar = Jar::keeping_its_exit(
@@ -863,9 +862,9 @@ fn the_exit_is_reported_and_collecting_it_ends_the_jar() {
     assert!(!jar.socket.exists(), "and removes its socket");
 }
 
-/// S2c: a `!` capture's jar keeps its output and exit, once its program has
-/// ended with nobody there, until an owner collects them, however long past
-/// the jar's own exit linger; then it ends.
+/// A `!` capture's jar keeps its output and exit, once its program has ended
+/// with nobody there, until an owner collects them, however long past the jar's
+/// own exit linger; then it ends.
 #[test]
 fn a_captures_exit_is_kept_until_an_owner_collects_it() {
     let mut jar = Jar::keeping_its_exit(&["--linger-ms", "300"], &sh("echo RESULT=42; exit 7"));
@@ -889,7 +888,7 @@ fn a_captures_exit_is_kept_until_an_owner_collects_it() {
     );
 }
 
-/// R9a: a resize is logged at the offset it took effect.
+/// A resize is logged at the offset it took effect.
 #[test]
 fn a_resize_is_logged_where_it_happened() {
     let mut jar = Jar::start(&[], &sh("read go; stty size; sleep 1"));
@@ -945,8 +944,8 @@ fn a_stored_snapshot_is_handed_to_the_next_client() {
     assert_eq!(reply, Some(Msg::Snapshot(Some(snap))));
 }
 
-/// R21: an owner that goes silent past the deadline loses its lease, even
-/// though its socket is still open, and another can take the jar.
+/// An owner that goes silent past the deadline loses its lease, even though its
+/// socket is still open, and another can take the jar.
 #[test]
 fn a_silent_owner_loses_the_jar() {
     let mut jar = Jar::start(&["--deadline-ms", "300"], &["/bin/cat"]);
@@ -1038,8 +1037,8 @@ fn a_newer_client_is_welcomed_at_version_1() {
     ));
 }
 
-/// R4: the jar reports the PTY's foreground process group, which only it can
-/// read: the shell's at first, then a job's while the shell runs one.
+/// The jar reports the PTY's foreground process group, which only it can read:
+/// the shell's at first, then a job's while the shell runs one.
 #[test]
 fn the_foreground_process_group_is_reported_as_it_changes() {
     let mut jar = Jar::start(&[], &["/bin/sh", "-i"]);
@@ -1082,12 +1081,12 @@ fn the_foreground_process_group_is_reported_as_it_changes() {
     }
 }
 
-// Stage 3 (R33): the jar replaces its own binary under a running program.
+// The jar replaces its own binary under a running program.
 
 /// A program that counts forever and echoes back each line it's sent, so a
 /// lost or repeated byte shows as a broken count and input as `got=`. The
 /// terminal doesn't echo what's typed: an echo lands inside a count's line
-/// under load (refute-B, B13), which reads as a count missing.
+/// under load, which reads as a count missing.
 fn counter() -> Vec<&'static str> {
     static PROGRAM: std::sync::LazyLock<String> =
         std::sync::LazyLock::new(test_programs::counts_and_echoes);
@@ -1432,7 +1431,7 @@ fn an_upgrade_survives_unix_sockets_closing_elsewhere() {
     assert_unbroken(&seen);
 }
 
-// Stage 4: how a jar ends (R32a), and how it describes itself (R31).
+// How a jar ends, and how it describes itself.
 
 fn field(fields: &[(String, String)], key: &str) -> String {
     fields
@@ -1521,7 +1520,7 @@ fn a_jar_describes_itself_and_keeps_its_identity_across_an_upgrade() {
     assert!(field(&after, "build").starts_with("jar-next"));
 }
 
-// Stage 6: the token every role but a lookup presents (R26).
+// The token every role but a lookup presents.
 
 #[test]
 fn without_the_token_a_client_can_only_ask_what_the_jar_is() {
@@ -1661,7 +1660,7 @@ fn a_jar_whose_socket_was_deleted_binds_it_again() {
         .expect("the owner's connection is untouched");
 }
 
-// The reopened version 1, after the review of 2026-11-12.
+// What a jar refuses, and what it tells its program.
 
 fn refusal(r: anyhow::Result<Client>) -> u16 {
     let e = r.err().expect("refused");
@@ -1674,7 +1673,7 @@ fn try_connect(jar: &Jar, role: Role, token: &[u8]) -> anyhow::Result<Client> {
     answered_at(&jar.socket, role, token).map(|(c, _)| c)
 }
 
-/// Finding 2: a refusal says why, as a reason a client can act on.
+/// A refusal says why, as a reason a client can act on.
 #[test]
 fn a_refusal_says_why() {
     use spyc_jar::proto::reason;
@@ -1733,8 +1732,8 @@ fn a_refusal_says_why() {
     );
 }
 
-/// Finding 1: a jar asked for a wire version it doesn't speak, or for none,
-/// exits with 75 before it binds its socket or starts the program.
+/// A jar asked for a wire version it doesn't speak, or for none, exits with 75
+/// before it binds its socket or starts the program.
 #[test]
 fn a_jar_asked_for_a_wire_version_it_doesnt_speak_exits_75() {
     for wire in [Some("2"), Some("0"), None] {
@@ -1768,8 +1767,8 @@ fn a_jar_asked_for_a_wire_version_it_doesnt_speak_exits_75() {
     }
 }
 
-/// Finding 14: a jar listens only in a directory of its user's own, `0700`
-/// and not a link; anywhere else it starts nothing.
+/// A jar listens only in a directory of its user's own, `0700` and not a link;
+/// anywhere else it starts nothing.
 #[test]
 fn a_jar_refuses_a_socket_directory_others_could_reach() {
     use std::os::unix::fs::PermissionsExt;
@@ -1820,7 +1819,7 @@ fn a_jar_refuses_a_socket_directory_others_could_reach() {
 }
 
 /// A program in a jar, and whatever it starts, finds the jar by
-/// `SPYC_JAR_SOCKET`, not by working the path out again (finding 14).
+/// `SPYC_JAR_SOCKET`, not by working the path out again.
 #[test]
 fn a_program_knows_its_jars_socket() {
     let mut jar = Jar::start(&[], &sh("echo \"sock=$SPYC_JAR_SOCKET.\"; exec cat"));
@@ -1830,8 +1829,8 @@ fn a_program_knows_its_jars_socket() {
     read_until(&mut owner, true, |s| s.contains(&want));
 }
 
-/// Finding 12: the program hears an owner attach and go, and can ask the jar
-/// to detach its owner once what it printed has gone out.
+/// The program hears an owner attach and go, and can ask the jar to detach its
+/// owner once what it printed has gone out.
 #[test]
 fn the_program_hears_attaches_and_detaches_its_owner() {
     let program = [env!("CARGO_BIN_EXE_spyc-jar"), "program-events"];
@@ -1883,10 +1882,10 @@ fn the_program_hears_attaches_and_detaches_its_owner() {
     });
 }
 
-/// Finding 12: a program hears one `attached` for each owner, however its own
-/// connection and the owner's race. An owner that connects as the program
-/// does, here at once, used to be told to it twice: once by the owner's
-/// arrival and once by the program's, both read after either had registered.
+/// A program hears one `attached` for each owner, however its own connection
+/// and the owner's race. An owner that connects as the program does, here at
+/// once, must not be told to it twice: once by the owner's arrival and once by
+/// the program's, both read after either had registered.
 #[test]
 fn a_program_hears_one_attached_per_owner_however_the_connections_race() {
     let program = [env!("CARGO_BIN_EXE_spyc-jar"), "program-events"];
@@ -1951,7 +1950,7 @@ fn a_programs_last_words_reach_a_slow_owner_before_it_is_detached() {
     );
 }
 
-/// Finding 5, in part: a lookup is answered once and closed.
+/// A lookup is answered once and closed.
 #[test]
 fn a_lookup_is_answered_once_and_closed() {
     // At once, not when its idle limit would close it: with that limit an
@@ -1978,8 +1977,8 @@ fn a_lookup_is_answered_once_and_closed() {
     assert!(idled.is_err(), "the jar kept an idle lookup: {idled:?}");
 }
 
-/// Finding 15: a jar refuses what its own upgrade would reject, so it can
-/// still be upgraded after.
+/// A jar refuses what its own upgrade would reject, so it can still be upgraded
+/// after.
 #[test]
 fn a_snapshot_past_the_head_is_refused_and_the_jar_still_upgrades() {
     use spyc_jar::proto::reason;
@@ -2018,7 +2017,8 @@ fn a_snapshot_past_the_head_is_refused_and_the_jar_still_upgrades() {
     assert!(matches!(m, Msg::Upgraded { .. }), "{m:?}");
 }
 
-/// Finding 10: once the program's exit is recorded, a signal reaches no one.
+/// Once the program's exit is recorded and it left nothing on its terminal, a
+/// signal reaches no one.
 #[test]
 fn a_signal_after_the_exit_is_refused() {
     use spyc_jar::proto::reason;
@@ -2040,8 +2040,8 @@ fn a_signal_after_the_exit_is_refused() {
     );
 }
 
-/// Finding 11: an `exec` that fails after the new binary accepted the
-/// handover leaves a jar that a later refusing validator can't kill.
+/// An `exec` that fails after the new binary accepted the handover leaves a jar
+/// that a later refusing validator can't kill.
 #[test]
 fn a_failed_exec_leaves_a_jar_that_survives_the_next_refusal() {
     // An owner deadline past any stall of this process under load: a lease
@@ -2190,10 +2190,9 @@ mod upgrade_claim;
 #[path = "jar_process/upgrade_states.rs"]
 mod upgrade_states;
 
-// The review's probes, as requirements. A jar can't be wedged by a client
-// that stops reading or a program that stops reading (finding 4), nor held by
-// connections without its token (finding 5), and it keeps what an owner yet
-// to come will need (findings 16 and 18).
+// A jar can't be wedged by a client that stops reading or a program that stops
+// reading, nor held by connections without its token, and it keeps what an
+// owner yet to come will need.
 
 /// [`try_connect`], giving up after `wait`.
 fn connect_within(jar: &Jar, role: Role, token: &[u8], wait: Duration) -> anyhow::Result<Client> {
@@ -2404,14 +2403,13 @@ fn sent_a_lookup_out_of_time(
     sent
 }
 
-/// The refuter on #1789: whether a lookup on `socket`'s jar that sends
-/// critical frames of a kind the jar doesn't know, late in its 5 s, and never
-/// reads the `unsupported` answers, is still open when the jar closes,
-/// unasked, a lookup it welcomed 2 s after it. That the flooder's 5 s have
-/// passed is the fact the later lookup's end reports. A jar that gives each
-/// answer a whole write timeout of its own keeps the flooder open up to that
-/// timeout past its deadline: past the later lookup's end, though the
-/// flooder's deadline came first.
+/// Whether a lookup on `socket`'s jar that sends critical frames of a kind the
+/// jar doesn't know, late in its 5 s, and never reads the `unsupported`
+/// answers, is still open when the jar closes, unasked, a lookup it welcomed 2
+/// s after it. That the flooder's 5 s have passed is the fact the later
+/// lookup's end reports. A jar that gives each answer a whole write timeout of
+/// its own keeps the flooder open up to that timeout past its deadline: past
+/// the later lookup's end, though the flooder's deadline came first (#1789).
 fn a_lookup_that_wont_read_outlives_a_later_one(socket: &std::path::Path) -> bool {
     let flooder = raw_lookup(socket);
     // The two lookups' 5 s end 2 s apart, the flooder's first.
@@ -2459,8 +2457,8 @@ fn cpu_seconds(pid: u32) -> f64 {
     })
 }
 
-/// Finding 4 (R21): an owner gone silent while its program prints loses the
-/// lease at its deadline, though the jar's writes to it are stuck.
+/// An owner gone silent while its program prints loses the lease at its
+/// deadline, though the jar's writes to it are stuck.
 #[test]
 fn a_silent_owner_loses_the_lease_while_its_program_prints() {
     let mut jar = Jar::start(
@@ -2489,8 +2487,8 @@ fn a_silent_owner_loses_the_lease_while_its_program_prints() {
     drop(silent);
 }
 
-/// Finding 5: a connection without the token can't hold off an upgrade by
-/// sending a frame a byte at a time.
+/// A connection without the token can't hold off an upgrade by sending a frame
+/// a byte at a time.
 #[test]
 fn a_lookup_trickling_a_frame_does_not_block_an_upgrade() {
     let mut jar = Jar::start(&[], &["/bin/cat"]);
@@ -2518,8 +2516,8 @@ fn a_lookup_trickling_a_frame_does_not_block_an_upgrade() {
     );
 }
 
-/// Finding 5: a frame that has begun arrives whole by its deadline, however
-/// its bytes trickle, or the jar closes the connection.
+/// A frame that has begun arrives whole by its deadline, however its bytes
+/// trickle, or the jar closes the connection.
 #[test]
 fn a_frame_that_trickles_is_cut_off() {
     let jar = Jar::start(&[], &["/bin/cat"]);
@@ -2542,8 +2540,8 @@ fn a_frame_that_trickles_is_cut_off() {
     assert!(read.is_ok(), "the jar closed it: {read:?}");
 }
 
-/// Finding 5: idle connections without the token, more than a handover
-/// carries, neither hold off an upgrade nor cross it.
+/// Idle connections without the token, more than a handover carries, neither
+/// hold off an upgrade nor cross it.
 #[test]
 fn idle_lookups_neither_block_nor_cross_an_upgrade() {
     let mut jar = Jar::start(&[], &["/bin/cat"]);
@@ -2573,9 +2571,9 @@ fn idle_lookups_neither_block_nor_cross_an_upgrade() {
     );
 }
 
-/// Finding 5: connections without the token can't take every descriptor the
-/// jar may open. A token holder is still welcomed, the upgrade goes ahead,
-/// and the jar doesn't spin.
+/// Connections without the token can't take every descriptor the jar may open.
+/// A token holder is still welcomed, the upgrade goes ahead, and the jar
+/// doesn't spin.
 #[test]
 fn tokenless_connections_cannot_exhaust_the_jars_descriptors() {
     let mut jar = Jar::start_limited(Some(64), &[], &["/bin/cat"]);
@@ -2608,10 +2606,9 @@ fn tokenless_connections_cannot_exhaust_the_jars_descriptors() {
     drop(held);
 }
 
-/// Finding 4: a large paste into a program that reads nothing doesn't stop
-/// the jar hearing its owner. A ping is answered; once the owner has gone, its
-/// paste goes with it, so the next owner can upgrade the jar and end the
-/// program.
+/// A large paste into a program that reads nothing doesn't stop the jar hearing
+/// its owner. A ping is answered; once the owner has gone, its paste goes with
+/// it, so the next owner can upgrade the jar and end the program.
 #[test]
 fn a_paste_the_program_never_reads_does_not_block_its_owner() {
     let mut jar = Jar::start(&[], &sh("stty raw -echo; echo READY; exec sleep 1000"));
@@ -2649,8 +2646,8 @@ fn a_paste_the_program_never_reads_does_not_block_its_owner() {
     );
 }
 
-/// Finding 18 (R11): a window the ring can't hold, plus one read, is refused
-/// at the start; a live owner's bytes are never dropped from under it.
+/// A window the ring can't hold, plus one read, is refused at the start; a live
+/// owner's bytes are never dropped from under it.
 #[test]
 fn a_window_must_fit_inside_the_ring() {
     let dir = socket_dir();
@@ -2688,7 +2685,7 @@ fn a_window_must_fit_inside_the_ring() {
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     // The program prints once its owner is there: with none, the jar drops
-    // the oldest bytes by design (R12).
+    // the oldest bytes by design.
     owner
         .send(&Msg::Input {
             bytes: b"go\n".to_vec(),
@@ -2716,8 +2713,8 @@ fn a_window_must_fit_inside_the_ring() {
     );
 }
 
-/// Finding 16 (R2): a program that ends while nobody is there keeps its exit
-/// for the hold, counted from the exit, not from when its owner left.
+/// A program that ends while nobody is there keeps its exit for the hold,
+/// counted from the exit, not from when its owner left.
 #[test]
 fn an_exit_with_nobody_there_is_kept_from_the_exit() {
     let mut jar = Jar::start(
@@ -2752,9 +2749,9 @@ fn an_exit_with_nobody_there_is_kept_from_the_exit() {
     );
 }
 
-// The review's smaller items: an exit says which signal ended it, a reader
-// that falls behind is told what it missed, input is never written to a file,
-// and a frame too big to send is refused before it is sent.
+// An exit says which signal ended it, a reader that falls behind is told what
+// it missed, input is never written to a file, and a frame too big to send is
+// refused before it is sent.
 
 /// A program ended by a signal is reported with that signal as its code, as
 /// the frozen `exited` fixture has it.
@@ -2774,8 +2771,8 @@ fn a_signalled_exit_reports_its_signal() {
     assert_eq!(described(&jar, "exit"), "signal 15");
 }
 
-/// R12a: a reader that falls behind the ring is told which bytes it missed,
-/// as a replay from before the ring would be, never handed a jump.
+/// A reader that falls behind the ring is told which bytes it missed, as a
+/// replay from before the ring would be, never handed a jump.
 #[test]
 fn a_reader_that_falls_behind_is_told_what_it_missed() {
     use spyc_jar::proto::{self, VERSION};

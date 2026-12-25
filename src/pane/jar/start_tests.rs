@@ -1,14 +1,13 @@
-//! A jar's start reaches it whatever else this spyc starts meanwhile (slice
-//! A's finding, in slice B). spyc hands each jar its start on its standard
-//! input, and the jar reads it to its end. On a pipe, that end comes only
-//! once every copy of the pipe's writer is closed, and Rust on macOS makes a
-//! pipe with `pipe`, marking it close-on-exec a moment later: a child
-//! another thread spawns in that moment keeps a writer for its life, the jar
-//! never sees the end of its start, never binds, and its tab fails "didn't
-//! answer". The test does by construction what that race does: while a
-//! jar's start is under way it hands every pipe writer this process holds to
-//! a long-lived child of its own, in a process of its own so no other test's
-//! pipes are touched.
+//! A jar's start reaches it whatever else this spyc starts meanwhile (#1350).
+//! spyc hands each jar its start on its standard input, and the jar reads it
+//! to its end. On a pipe, that end comes only once every copy of the pipe's
+//! writer is closed, and Rust on macOS makes a pipe with `pipe`, marking it
+//! close-on-exec a moment later: a child another thread spawns in that moment
+//! keeps a writer for its life, the jar never sees the end of its start,
+//! never binds, and its tab fails "didn't answer". The test does by
+//! construction what that race does: while a jar's start is under way it
+//! hands every pipe writer this process holds to a long-lived child of its
+//! own, in a process of its own so no other test's pipes are touched.
 
 // A module of its own, which the jar's source scans read as a test's.
 #[cfg(test)]

@@ -8,7 +8,7 @@ use super::JarProcess;
 /// shows the jar ended: the process its record names doesn't run, or its
 /// lock file is there and nothing holds it. Otherwise nothing there says
 /// whether it runs: its socket and lock file are gone, as a logout's cleanup
-/// leaves a jar that runs on (R4-1).
+/// leaves a jar that runs on.
 #[derive(Debug)]
 pub struct NoJarToTake {
     pub socket: PathBuf,

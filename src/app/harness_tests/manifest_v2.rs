@@ -1,6 +1,6 @@
-//! The recovery manifest, version 2 (#99 step 4, `docs/archive/PROJECTS_PLAN.md`
-//! §3): one file holding every project, column `a`'s directory, and the pid of
-//! the spyc writing it.
+//! The recovery manifest, version 2 (#99, `docs/archive/PROJECTS_PLAN.md` §3):
+//! one file holding every project, column `a`'s directory, and the pid of the
+//! spyc writing it.
 //!
 //! These read and write the file on disk as JSON, never through the Rust types,
 //! and drive the picker as the user does. Every restore lands column `a` in the
@@ -198,8 +198,8 @@ fn read_by_2_4_0(saved: &Value) -> bool {
     }
 }
 
-/// H1: a session this build saves, whose tabs' programs may run in jars, is
-/// one 2.4.0 skips by its own rule for a newer spyc's file, rather than
+/// #1348: a session this build saves, whose tabs' programs may run in jars,
+/// is one 2.4.0 skips by its own rule for a newer spyc's file, rather than
 /// restores by starting each program again beside its jar.
 #[test]
 fn a_saved_session_is_one_2_4_0_skips() {
@@ -733,9 +733,9 @@ fn a_restored_projects_config_error_is_named() {
     });
 }
 
-/// #99 step 7a: a project out of view whose home a file under `projects/`
-/// names is configured by that file as it opens, named for it, though its
-/// start directory is below its home.
+/// A project out of view whose home a file under `projects/` names is
+/// configured by that file as it opens, named for it, though its start
+/// directory is below its home.
 #[test]
 fn a_restored_project_out_of_view_is_configured_by_its_file() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1561,10 +1561,9 @@ fn a_restored_project_with_a_broken_repo_rc_keeps_the_users_own_settings() {
     });
 }
 
-/// Owner ruling 92: a restore that adopts a session spyc 2.x saved, whose
-/// file the next save rewrites as this version, says so once, since 2.x can't
-/// restore the file after that. A restore of the rewritten file says nothing
-/// more of 2.x.
+/// A restore that adopts a session spyc 2.x saved, whose file the next save
+/// rewrites as this version, says so once, since 2.x can't restore the file
+/// after that. A restore of the rewritten file says nothing more of 2.x.
 #[test]
 fn restoring_a_session_2_x_saved_says_2_x_can_no_longer_restore_it() {
     let tmp = tempfile::tempdir().unwrap();

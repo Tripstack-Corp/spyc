@@ -644,13 +644,12 @@ fn an_accepted_upgrade_whose_new_spyc_doesnt_show_attaches_nothing() {
     assert!(said(&at).contains(AGAIN), "{}", said(&at));
 }
 
-/// #1991 (the refuter's q1): `spyc attach` reached the session's spyc,
-/// found it behind and asks whether to upgrade it; meanwhile another hand
-/// upgrades it, and it stands between its images. Answered `n`, `spyc
-/// attach` looks again just before it attaches, and while the spyc stands
-/// there it attaches nothing: it waits, then ends, saying to attach again in
-/// a moment, the spyc having left no word that it restarts
-/// ([`Unreached::unmark`]).
+/// #1991: `spyc attach` reached the session's spyc, found it behind and asks
+/// whether to upgrade it; meanwhile another hand upgrades it, and it stands
+/// between its images. Answered `n`, `spyc attach` looks again just before it
+/// attaches, and while the spyc stands there it attaches nothing: it waits,
+/// then ends, saying to attach again in a moment, the spyc having left no
+/// word that it restarts ([`Unreached::unmark`]).
 #[test]
 fn an_attach_answered_n_as_the_session_went_between_spycs_attaches_nothing() {
     let _turn = Turn::take();
@@ -684,14 +683,13 @@ fn an_attach_answered_n_as_the_session_went_between_spycs_attaches_nothing() {
     );
 }
 
-/// #1991 (the refuter's q2): `spyc attach` reached the session's spyc,
-/// then waits for the client attached elsewhere to let go; meanwhile the
-/// session upgrades, and its spyc stands between its images. Once the
-/// client has gone, `spyc attach` looks again before it attaches: it waits
-/// for the new image, and attaches to it once it runs. Linux only: the test
-/// tells that the client's TERM is pending from `/proc`. On macOS the look
-/// just before attaching, which closes this window and the question's, is
-/// covered by `an_attach_answered_n_as_the_session_went_between_spycs_attaches_nothing`.
+/// #1991: `spyc attach` reached the session's spyc, then waits for the client attached
+/// elsewhere to let go; meanwhile the session upgrades, and its spyc stands between its
+/// images. Once the client has gone, `spyc attach` looks again before it attaches: it
+/// waits for the new image, and attaches to it once it runs. Linux only: the test tells
+/// that the client's TERM is pending from `/proc`. On macOS the look just before
+/// attaching, which closes this window and the question's, is covered by
+/// `an_attach_answered_n_as_the_session_went_between_spycs_attaches_nothing`.
 #[cfg(target_os = "linux")]
 #[test]
 fn an_attach_that_took_a_client_over_as_the_session_went_between_spycs_waits_for_the_new_one() {
@@ -763,11 +761,11 @@ fn term_pending(pid: i32) -> bool {
     })
 }
 
-/// #1991 (the refuter's q3): a terminal is attached, and the session's
-/// spyc loses its MCP socket (#2052). Another `spyc attach`, from another
-/// install or the session's own, waits for the spyc and ends when the wait
-/// runs out: it never takes the attached terminal over, which would leave
-/// the session with no client at all.
+/// #1991: a terminal is attached, and the session's spyc loses its MCP socket
+/// (#2052). Another `spyc attach`, from another install or the session's own,
+/// waits for the spyc and ends when the wait runs out: it never takes the
+/// attached terminal over, which would leave the session with no client at
+/// all.
 #[test]
 fn an_attach_whose_wait_runs_out_leaves_the_attached_client_be() {
     let _turn = Turn::take();
@@ -802,12 +800,12 @@ fn an_attach_whose_wait_runs_out_leaves_the_attached_client_be() {
     }
 }
 
-/// #1991 (the refuter's q6): the session's spyc has `exec`ed its new image,
-/// which hasn't bound its MCP socket: a wrapper at the path it runs from
-/// holds it before the real spyc starts, and no word is left that it
-/// restarts ([`Unreached::unmark`]). `spyc attach` waits, attaches
-/// nothing, and ends, saying to attach again in a moment; once the new
-/// spyc runs, an attach gets in.
+/// #1991: the session's spyc has `exec`ed its new image, which hasn't bound
+/// its MCP socket: a wrapper at the path it runs from holds it before the
+/// real spyc starts, and no word is left that it restarts
+/// ([`Unreached::unmark`]). `spyc attach` waits, attaches nothing, and ends,
+/// saying to attach again in a moment; once the new spyc runs, an attach gets
+/// in.
 #[test]
 fn an_attach_after_the_exec_before_the_bind_attaches_nothing() {
     let _turn = Turn::take();
@@ -868,10 +866,10 @@ fn an_attach_after_the_exec_before_the_bind_attaches_nothing() {
     );
 }
 
-/// #1991 (the refuter's F2): the session's spyc's `exec` of its new image
-/// fails, the binary gone, while `spyc attach` waits for it. The spyc
-/// ends and its tabs run on in their jars: `spyc attach` ends unattached
-/// and says that `spyc -r` brings the session back.
+/// #1991: the session's spyc's `exec` of its new image fails, the binary
+/// gone, while `spyc attach` waits for it. The spyc ends and its tabs run on
+/// in their jars: `spyc attach` ends unattached and says that `spyc -r`
+/// brings the session back.
 #[test]
 fn an_attach_to_a_session_whose_exec_failed_names_spyc_r() {
     let _turn = Turn::take();
@@ -933,12 +931,12 @@ fn a_client_attached_during_the_last_wait_is_taken_over() {
     );
 }
 
-/// #1991 (the refuter's rz_p1): `spyc attach` reached the session's spyc
-/// and asks whether to upgrade it; meanwhile another hand upgrades it, and
-/// its loop ends, its MCP socket still bound until `finish` removes it
-/// (held at `upgrade.left-loop`). Answered `n`, `spyc attach` looks again
-/// just before it attaches, and the spyc answers nothing: no answer is no
-/// pass, and it waits, never attaching to a spyc on its way out.
+/// #1991: `spyc attach` reached the session's spyc and asks whether to
+/// upgrade it; meanwhile another hand upgrades it, and its loop ends, its MCP
+/// socket still bound until `finish` removes it (held at
+/// `upgrade.left-loop`). Answered `n`, `spyc attach` looks again just before
+/// it attaches, and the spyc answers nothing: no answer is no pass, and it
+/// waits, never attaching to a spyc on its way out.
 #[test]
 fn a_last_look_the_spyc_doesnt_answer_attaches_nothing() {
     let _turn = Turn::take();
@@ -1012,12 +1010,12 @@ fn an_attach_to_a_spyc_that_never_answers_ends_after_one_wait() {
     );
 }
 
-/// #1991 (the refuter's rz_p3): after the last wait, `spyc attach` takes
-/// over a terminal that attached meanwhile; as it does, the session is out
-/// of reach again (its new image's socket file removed, as #2052's case
-/// looks). `spyc attach` looks again after each takeover: it waits once
-/// more, and never attaches there. Linux only: the test tells that the
-/// other terminal's TERM is pending from `/proc`.
+/// #1991: after the last wait, `spyc attach` takes over a terminal that
+/// attached meanwhile; as it does, the session is out of reach again (its new
+/// image's socket file removed, as #2052's case looks). `spyc attach` looks
+/// again after each takeover: it waits once more, and never attaches there.
+/// Linux only: the test tells that the other terminal's TERM is pending from
+/// `/proc`.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_takeover_after_the_last_wait_looks_again() {
@@ -1156,12 +1154,12 @@ fn hold_at(fifo: &Path, at: &Spyc) -> Gate {
     held.expect("the wait ends once the FIFO is open")
 }
 
-/// #1991 (the refuter's B4): `spyc attach`'s last look has connected to the
-/// session's spyc and not yet sent (held at `look.2`) when another hand's
-/// `:upgrade` in place `exec`s the spyc, whose new image is held before it
-/// binds: the connection goes with the old image, and the send fails. A
-/// look that fails in any way is no pass: `spyc attach` waits, never
-/// attaching to a spyc between its images. Linux only, where it was found.
+/// #1991: `spyc attach`'s last look has connected to the session's spyc and
+/// not yet sent (held at `look.2`) when another hand's `:upgrade` in place
+/// `exec`s the spyc, whose new image is held before it binds: the connection
+/// goes with the old image, and the send fails. A look that fails in any way
+/// is no pass: `spyc attach` waits, never attaching to a spyc between its
+/// images. Linux only, where it was found.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_last_look_whose_send_fails_attaches_nothing() {

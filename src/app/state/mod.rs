@@ -68,9 +68,8 @@ pub enum CommandResult {
     /// breaks the build instead of silently regressing `:q` to an
     /// "unknown command" path.
     Quit,
-    /// Effects for the event loop to execute (MVU Phase 5 PR9: the
-    /// carrier-unification that lets a pure-domain `:`-command emit an
-    /// `Effect` — e.g. `:cd` → `Effect::ChangeDir` — instead of doing the
+    /// Effects for the event loop to execute (a pure-domain `:`-command emits
+    /// an `Effect`, e.g. `:cd` → `Effect::ChangeDir`, instead of doing the
     /// blocking chdir IO inline, matching `ApplyResult::Post`). Empty ==
     /// nothing to do.
     Post(Vec<Effect>),
@@ -214,15 +213,13 @@ pub enum Focus {
 /// even though the bytes it describes live on disk.
 pub type Mounts = crate::archive::Mounts;
 
-/// MVU Phase 5: a cheap Model-side snapshot of the active pane's
-/// routing-relevant flags, refreshed once per loop iteration (after the
-/// tab drain + `mark_exited`, before `recv`). `route_snapshot` reads these
-/// instead of the live `PtyHost` so key routing decouples from the
-/// Runtime. Behaviour-equivalent: refreshed from the live pane at the same
-/// loop point the old live read would have observed, and the only mutator
-/// of `is_scrolling`/`is_closed` (key handlers / child-exit drain) runs
-/// either before this refresh or after `route_snapshot`. (Render keeps its
-/// own live reads; the richer per-tab snapshot for render purity is Phase 6.)
+/// A cheap Model-side snapshot of the active pane's routing-relevant flags,
+/// refreshed once per loop iteration (after the tab drain + `mark_exited`,
+/// before `recv`). `route_snapshot` reads these instead of the live `PtyHost`
+/// so key routing decouples from the Runtime. It is what a live read there
+/// would give: the only mutator of `is_scrolling`/`is_closed` (key handlers /
+/// child-exit drain) runs either before this refresh or after `route_snapshot`.
+/// (Render keeps its own live reads.)
 #[derive(Default, Clone, Copy)]
 pub struct PaneSnapshot {
     pub is_scrolling: bool,
@@ -339,7 +336,7 @@ pub struct AppState {
     pub mode: Mode,
     pub session_name: Option<String>,
     /// Stable per-process session file id (`sessions::new_id`), assigned once at
-    /// startup and carried through restore, so every save (quit + P3-2 autosave)
+    /// startup and carried through restore, so every save (quit + autosave)
     /// overwrites the same `<id>.json` instead of spawning a new file per save.
     pub session_id: Option<u64>,
     /// Whether the session's file is one a quit always leaves (#2501): this
@@ -394,11 +391,11 @@ pub struct AppState {
     /// view; the rebuild_rows path keys off `view` so we don't pay
     /// the disk read except when the user is looking at it.
     pub graveyard: Vec<crate::state::graveyard::Entry>,
-    /// P2 merge/scope coordination registry (`docs/archive/AGENT_AWARENESS_PLAN.md`):
-    /// what each agent tab has declared it's touching, via the `register_scope`
-    /// MCP tool. In-memory + session-persisted (rides P3-2's autosave and
-    /// `spyc -r`), never file-backed — every agent pane in one spyc shares this
-    /// one registry. Advisory only: nothing here blocks a merge.
+    /// Merge/scope coordination registry: what each agent tab has declared it's
+    /// touching, via the `register_scope` MCP tool. In-memory +
+    /// session-persisted (rides the autosave and `spyc -r`), never file-backed
+    /// — every agent pane in one spyc shares this one registry. Advisory only:
+    /// nothing here blocks a merge.
     pub scope_registry: Vec<crate::state::scope_registry::ScopeClaim>,
     /// Pure question correlation keyed by ephemeral pane id; never persisted.
     pub codex_recovery:
@@ -564,10 +561,8 @@ impl AppState {
     /// The **focused** file-commander — the column action handlers operate on.
     /// Resolves to `right` only when a right column exists *and* the vsplit
     /// focus is on it; otherwise `left`. While `right` is `None` (the
-    /// single-column default, and all of Stage 1) this is always `left`, which
-    /// is what makes the `self.left.…` → `self.cur().…` conversion
-    /// behaviour-preserving. Render does **not** use this — it draws `left` /
-    /// `right` explicitly as fixed visual identities.
+    /// single-column default) this is always `left`. Render does **not** use
+    /// this — it draws `left` / `right` explicitly as fixed visual identities.
     pub fn cur(&self) -> &Commander {
         let p = self.active_project();
         match p.right.as_ref() {
@@ -728,7 +723,7 @@ impl AppState {
         self.active_sides().any(|s| self.col(s).git.info.is_some())
     }
 
-    // --- Cursor/navigation (Phase 1) ---
+    // --- Cursor/navigation ---
 
     /// Set the active project's `start_dir` (the `` ` `` jump target) by
     /// reference, reusing the existing allocation where possible. Named so
@@ -854,7 +849,7 @@ pub(super) fn count_files_in_dir_capped(dir: &Path, cap: u64) -> u64 {
 #[cfg(test)]
 impl AppState {
     /// Canonical test `AppState` for a given cwd — the single fixture
-    /// builder (REFACTOR_PLAN Phase -1 intent). `test_state()` and the
+    /// builder. `test_state()` and the
     /// `App` test harness (`App::test_app`) both go through this, so
     /// adding an `AppState` field touches exactly one place. History
     /// buckets use `harness_*` names; wrap callers in

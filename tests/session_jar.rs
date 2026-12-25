@@ -1,9 +1,9 @@
 #![cfg(unix)]
-//! spyc in its own jar (S4): a session's jar lives in the sessions directory,
-//! and spyc running in one sets each terminal that attaches up again, probes
-//! it and repaints, while a spyc that is a pane jar's program does none of it.
-//! Driven through the binaries: a real `spyc-jar` running spyc, and the test
-//! as the terminal that attaches, answering spyc's queries as a terminal would.
+//! spyc in its own jar: a session's jar lives in the sessions directory, and
+//! spyc running in one sets each terminal that attaches up again, probes it and
+//! repaints, while a spyc that is a pane jar's program does none of it. Driven
+//! through the binaries: a real `spyc-jar` running spyc, and the test as the
+//! terminal that attaches, answering spyc's queries as a terminal would.
 // Helpers outside `#[test]` fns, where `.config/clippy.toml`'s test allowance stops.
 #![allow(clippy::unwrap_used)]
 
@@ -980,9 +980,9 @@ fn spyc_attach_shows_the_session_and_a_second_attach_takes_it_over() {
     second.quit_spyc();
 }
 
-/// D3 of the 3.0 review: `spyc attach` looks at the session again after its
-/// question and takes it over from the terminal attached then, not the one
-/// attached when it asked, which may have gone and its pid with it.
+/// #1385: `spyc attach` looks at the session again after its question and
+/// takes it over from the terminal attached then, not the one attached when
+/// it asked, which may have gone and its pid with it.
 #[test]
 fn a_takeover_after_the_question_ends_the_client_attached_then() {
     let dirs = Dirs::new();
@@ -1162,9 +1162,9 @@ fn a_detach_whose_name_another_session_bound_detaches_under_another_name() {
     );
 }
 
-/// #1742, the refuter's second round: a `^d` that takes another name, its
-/// own going by another running session, leaves that name's event log to
-/// that session, and writes its own under the name it takes.
+/// #1742: a `^d` that takes another name, its own going by another running
+/// session, leaves that name's event log to that session, and writes its own
+/// under the name it takes.
 #[test]
 fn a_detach_that_takes_another_name_leaves_the_names_log_to_its_session() {
     let dirs = Dirs::new();
@@ -1327,7 +1327,7 @@ fn a_launch_draws_no_name_a_running_spyc_goes_by() {
     }
 }
 
-/// D2, as #1742 relies on it: a `^d` whose session jar can't be bound (the
+/// #1381, as #1742 relies on it: a `^d` whose session jar can't be bound (the
 /// sessions directory here takes no new socket) leaves spyc running, its
 /// tab's program with it, and says why.
 #[test]
@@ -1738,9 +1738,9 @@ fn each_terminal_that_attaches_to_spycs_own_jar_is_set_up_probed_and_drawn_on() 
     );
 }
 
-/// D1 of the 3.0 review, in the session's own jar (#1328's rename): `:name`
-/// refuses a name whose socket couldn't be bound, though this jar keeps its
-/// own socket, since the name is the next jar's address after `spyc -r`.
+/// #1379, in the session's own jar (#1328's rename): `:name` refuses a name
+/// whose socket couldn't be bound, though this jar keeps its own socket,
+/// since the name is the next jar's address after `spyc -r`.
 #[test]
 fn a_name_too_long_for_a_socket_is_refused_in_the_sessions_own_jar() {
     let dirs = Dirs::new();
@@ -1894,8 +1894,8 @@ fn token_file(dirs: &Dirs, name: &str) -> PathBuf {
     dirs.state.join("spyc/jar-tokens").join(name)
 }
 
-/// A session shut down forgets its token (the 3.0 review, E7): once
-/// `spyc shutdown` has seen it end, no token file is left for it.
+/// A session shut down forgets its token (#1402): once `spyc shutdown` has
+/// seen it end, no token file is left for it.
 #[test]
 fn a_session_shut_down_forgets_its_token() {
     let dirs = Dirs::new();
@@ -1988,12 +1988,11 @@ fn open_to_others(dir: &Path) {
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o777)).unwrap();
 }
 
-/// `spyc attach` trusts no sessions directory another user could have made
-/// or can write in (the 3.0 review, E2, and its addendum's P3-9): it says
-/// why and attaches to nothing, so no token and no key leaves this user, and
-/// it signals no pid it read there. The session here has a client attached,
-/// whose pid its jar names, as a planted socket names a pid of its choosing:
-/// that client must not be ended.
+/// `spyc attach` trusts no sessions directory another user could have made or
+/// can write in (#1404): it says why and attaches to nothing, so no token and
+/// no key leaves this user, and it signals no pid it read there. The session
+/// here has a client attached, whose pid its jar names, as a planted socket
+/// names a pid of its choosing: that client must not be ended.
 #[test]
 fn spyc_attach_refuses_a_sessions_directory_open_to_others() {
     let dirs = Dirs::new();
@@ -2029,7 +2028,7 @@ fn spyc_attach_refuses_a_sessions_directory_open_to_others() {
 }
 
 /// `spyc shutdown` asks no spyc named by a socket in a sessions directory
-/// open to others (the 3.0 review, E2).
+/// open to others (#1404).
 #[test]
 fn spyc_shutdown_refuses_a_sessions_directory_open_to_others() {
     let dirs = Dirs::new();
@@ -2049,8 +2048,8 @@ fn spyc_shutdown_refuses_a_sessions_directory_open_to_others() {
     assert_eq!(jar.described("exit"), None, "the session ended");
 }
 
-/// `spyc --jars` lists no jar from a directory open to others, and says
-/// why (the 3.0 review, E2).
+/// `spyc --jars` lists no jar from a directory open to others, and says why
+/// (#1404).
 #[test]
 fn spyc_jars_refuses_a_directory_open_to_others() {
     let dirs = Dirs::new();
@@ -2144,9 +2143,9 @@ fn token_text() -> String {
     String::from_utf8(TOKEN.to_vec()).unwrap()
 }
 
-/// `spyc/shutdown` ends a session only with the session's token (the 3.0
-/// review, E1): any process of this user's reaches spyc's MCP socket, and
-/// one request would otherwise end spyc and every tab.
+/// `spyc/shutdown` ends a session only with the session's token (#1406): any
+/// process of this user's reaches spyc's MCP socket, and one request would
+/// otherwise end spyc and every tab.
 #[test]
 fn a_shutdown_without_the_sessions_token_is_refused() {
     let dirs = Dirs::new();
@@ -2177,7 +2176,7 @@ fn a_shutdown_without_the_sessions_token_is_refused() {
     eventually("the session ends", || jar.described("exit").is_some());
 }
 
-/// `spyc/release` lets a session go only with the session's token (E1).
+/// `spyc/release` lets a session go only with the session's token (#1406).
 #[test]
 fn a_release_without_the_sessions_token_is_refused() {
     let dirs = Dirs::new();
@@ -2199,9 +2198,9 @@ fn a_release_without_the_sessions_token_is_refused() {
     assert_eq!(jar.described("exit"), None, "the session ended");
 }
 
-/// `spyc/upgrade` is acted on only with the session's token (E1), and is
-/// answered either way (H7): without the token, refused for it; with it, by
-/// what `:upgrade` needs, here a newer spyc this test never installs.
+/// `spyc/upgrade` is acted on only with the session's token (#1406), and is
+/// answered either way (#1408): without the token, refused for it; with it,
+/// by what `:upgrade` needs, here a newer spyc this test never installs.
 #[test]
 fn an_upgrade_without_the_sessions_token_is_refused() {
     let dirs = Dirs::new();
@@ -2232,7 +2231,7 @@ fn an_upgrade_without_the_sessions_token_is_refused() {
 }
 
 /// A spyc that runs in no session jar of its own takes no control request,
-/// whatever it carries (E1).
+/// whatever it carries.
 #[test]
 fn a_spyc_outside_a_session_jar_takes_no_control_request() {
     let dirs = Dirs::new();
@@ -2257,10 +2256,10 @@ fn a_spyc_outside_a_session_jar_takes_no_control_request() {
 }
 
 /// A control request is checked against the session jar's own token, never
-/// the token file (the 3.0 review's refuter on E1): a token written into the
-/// file by another process of the user's opens nothing. The file is
-/// `spyc attach`'s only copy, so it locks the user out of attaching
-/// (SECURITY.md says how to get back in); the session runs on.
+/// the token file: a token written into the file by another process of the
+/// user's opens nothing. The file is `spyc attach`'s only copy, so it locks
+/// the user out of attaching (SECURITY.md says how to get back in); the
+/// session runs on.
 #[test]
 fn a_token_written_into_the_token_file_is_refused() {
     let dirs = Dirs::new();
@@ -2291,8 +2290,7 @@ fn a_token_written_into_the_token_file_is_refused() {
 
 /// The session jar is asked as a reader, which a terminal attached as its
 /// owner doesn't keep out: a control request with the right token is taken
-/// while a terminal is attached, and the terminal stays (the refuter on E1,
-/// whose mutation asking as the owner passed every other test).
+/// while a terminal is attached, and the terminal stays.
 #[test]
 fn a_control_request_with_the_token_is_taken_while_a_terminal_is_attached() {
     let dirs = Dirs::new();
@@ -2344,9 +2342,8 @@ fn an_empty_or_partial_token_is_refused() {
 }
 
 /// `spyc shutdown` from inside spyc, a pane or a shell a spyc started,
-/// refuses as `spyc attach` does (the owner's word on the refuter's E1
-/// finding): it says why, and that a terminal outside spyc can run it. The
-/// session runs on.
+/// refuses as `spyc attach` does: it says why, and that a terminal outside
+/// spyc can run it. The session runs on.
 #[test]
 fn spyc_shutdown_from_inside_spyc_is_refused() {
     let dirs = Dirs::new();
@@ -2371,8 +2368,7 @@ fn spyc_shutdown_from_inside_spyc_is_refused() {
 
 /// `spyc shutdown` refuses in a shell a spyc tab started, known by
 /// `SPYC_JAR_SOCKET` naming a live jar though `SPYC_PANE_ID` is unset: the
-/// check is `spyc attach`'s own, not a copy reading one variable (the
-/// refuter on the owner's decision).
+/// check is `spyc attach`'s own, not a copy reading one variable.
 #[test]
 fn spyc_shutdown_refuses_with_only_a_live_jar_socket_in_its_env() {
     let dirs = Dirs::new();
@@ -2393,7 +2389,7 @@ fn spyc_shutdown_refuses_with_only_a_live_jar_socket_in_its_env() {
 }
 
 /// A session left running keeps its token when `spyc attach` detaches from
-/// it (the refuter on E7: a forget on every return passed every test).
+/// it: only a session seen to end is forgotten.
 #[test]
 fn a_session_left_running_keeps_its_token() {
     let dirs = Dirs::new();

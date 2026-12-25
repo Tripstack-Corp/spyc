@@ -1,4 +1,4 @@
-//! S1, the terminal settings: `tcgetattr` through rustix, the call the jar
+//! The terminal's settings: `tcgetattr` through rustix, the call the jar
 //! would make, cross-checked against the C library's on the same descriptor.
 
 use std::os::fd::{AsFd, AsRawFd};

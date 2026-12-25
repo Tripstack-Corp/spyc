@@ -3,9 +3,9 @@
 use super::*;
 use crate::fork_lock::{copy_program, write_program};
 
-/// The owner's ruling: an older install is called older and asked about, and
-/// the default answer is no. The session stays on its spyc after an Enter, and
-/// goes to the installed one after a `y`, its tab's program running on.
+/// An older install is called older and asked about, and the default answer is
+/// no. The session stays on its spyc after an Enter, and goes to the installed
+/// one after a `y`, its tab's program running on.
 #[test]
 fn an_older_install_is_called_older_and_asked() {
     let dirs = dirs();

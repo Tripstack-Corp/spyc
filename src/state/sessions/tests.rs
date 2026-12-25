@@ -758,9 +758,9 @@ fn pruning_keeps_the_session_just_saved_and_drops_the_least_recently_saved() {
     });
 }
 
-/// H8 of the 3.0 review (#1441): a running session left idle is the least
-/// recently written file, and twenty newer saves by other spycs leave it;
-/// once its spyc has gone, it is the restore point `spyc -r` finds.
+/// #1441: a running session left idle is the least recently written file, and
+/// twenty newer saves by other spycs leave it; once its spyc has gone, it is
+/// the restore point `spyc -r` finds.
 #[test]
 fn a_running_sessions_file_outlives_any_number_of_newer_saves() {
     let tmp = tempdir().unwrap();
@@ -1259,7 +1259,7 @@ fn session_round_trips_through_disk_preserving_tabs_in_order() {
         assert_eq!(p.tabs[1].agent_session_id.as_deref(), Some("sid-B"));
         assert_eq!(p.tabs[1].cwd, PathBuf::from("/tmp/proj/sub"));
         assert_eq!(p.tabs[1].claim_owner, "", "a tab with no claim omits it");
-        // P2: the scope registry round-trips through disk too.
+        // The scope registry round-trips through disk too.
         assert_eq!(s.scope_claims.len(), 1);
         assert_eq!(s.scope_claims[0].owner, "owner-A");
         assert_eq!(
@@ -1270,7 +1270,7 @@ fn session_round_trips_through_disk_preserving_tabs_in_order() {
     });
 }
 
-// ── back-compat & wire-format pins (testing campaign, cluster 3) ──
+// ── back-compat & wire-format pins ──
 
 /// A pre-name / pre-project_home session (both fields added later, both
 /// `#[serde(default)]`) carrying legacy tabs (`claude_session_id`, no
@@ -1307,7 +1307,8 @@ fn legacy_session_json_without_name_or_project_home_loads() {
         p.tabs[0].agent_session_id.as_deref(),
         Some("22222222-2222-2222-2222-222222222222")
     );
-    // P2 fields predate this save too: both must default, not fail to parse.
+    // The scope registry and its owner key postdate this save too: both must
+    // default, not fail to parse.
     assert_eq!(p.tabs[0].claim_owner, "");
     assert_eq!(
         s.scope_claims,
@@ -1449,8 +1450,8 @@ fn short_id_distinguishes_timestamp_ordered_ids_sharing_a_head() {
     assert_ne!(a, b);
 }
 
-/// R4-1: a tab's jar process is saved beside its socket and read back, and a
-/// save without it (an older spyc's) reads as naming none.
+/// A tab's jar process is saved beside its socket and read back, and a save
+/// without it (an older spyc's) reads as naming none.
 #[test]
 fn a_tabs_jar_process_is_saved_and_an_older_save_names_none() {
     let older: SavedTab = serde_json::from_value(serde_json::json!({

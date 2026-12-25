@@ -24,9 +24,9 @@ fn upgraded(answer: Option<&Msg>) -> bool {
     matches!(answer, Some(Msg::Upgraded { .. }))
 }
 
-/// S1: asked before its program starts (decision M's hold), a jar is busy
-/// and copies or runs nothing; once its first owner has started the
-/// program, the next request upgrades it.
+/// Asked before its program starts, held for its first owner, a jar is busy and
+/// copies or runs nothing; once its first owner has started the program, the
+/// next request upgrades it.
 #[test]
 fn s01_a_jar_asked_before_its_program_starts_upgrades_once_it_has() {
     let mut jar = Jar::holding(600_000, &[], &counter());
@@ -52,7 +52,7 @@ fn s01_a_jar_asked_before_its_program_starts_upgrades_once_it_has() {
     assert_program_survives(&mut jar, owner, "an upgrade after the hold");
 }
 
-/// S3: a jar whose token is lost can still be found and ended: a lookup's
+/// A jar whose token is lost can still be found and ended: a lookup's
 /// description names the jar's pid and its program's, before an upgrade and
 /// after. The jar itself stays askable by whoever holds the token.
 #[test]
@@ -89,11 +89,11 @@ fn kept_until_refused(owner: &mut Client, budget: u64, send: impl Fn(u64) -> Msg
 /// One MiB.
 const MIB: usize = 1 << 20;
 
-/// S5, the owner's pairs (#1723, the owner's ruling): `set_info` keys can't
-/// be removed and there was no limit on them, so an owner could grow the
-/// blob past what any new image reads, and every upgrade after was refused
-/// for the jar's life. The jar keeps 256 pairs at most and refuses the next,
-/// though a pair it has may still change; the jar upgrades after.
+/// The owner's pairs (#1723): `set_info` keys can't be removed, so with no
+/// limit on them an owner could grow the blob past what any new image reads,
+/// and every upgrade after would be refused for the jar's life. The jar keeps
+/// 256 pairs at most and refuses the next, though a pair it has may still
+/// change; the jar upgrades after.
 #[test]
 fn s05_the_owner_keeps_256_pairs_at_most() {
     let mut jar = Jar::start(&[], &["/bin/cat"]);
@@ -111,8 +111,8 @@ fn s05_the_owner_keeps_256_pairs_at_most() {
     upgrade(&jar, &mut owner).expect("the jar upgrades after the refusal");
 }
 
-/// S5, the owner's pairs by size: 1 MiB of keys and values at most. Pairs
-/// of 64 KiB: 15 fit, the 16th doesn't.
+/// The owner's pairs by size: 1 MiB of keys and values at most. Pairs of 64
+/// KiB: 15 fit, the 16th doesn't.
 #[test]
 fn s05_the_owners_pairs_hold_1_mib_at_most() {
     let mut jar = Jar::start(&[], &["/bin/cat"]);
@@ -126,10 +126,9 @@ fn s05_the_owners_pairs_hold_1_mib_at_most() {
     upgrade(&jar, &mut owner).expect("the jar upgrades after the refusal");
 }
 
-/// S5, round 4: `owner_left` and `kitty_owner` are the jar's to set. Set
-/// by the owner, they were never counted, so each could hold 16 MiB, and the
-/// owner could overwrite the kitty flags' owner that the jar keeps. The
-/// owner's set of either is refused.
+/// `owner_left` and `kitty_owner` are the jar's to set. They aren't counted, so
+/// one the owner set could hold 16 MiB, and the owner could overwrite the kitty
+/// flags' owner that the jar keeps. The owner's set of either is refused.
 #[test]
 fn s05_the_owner_cant_set_the_jars_own_pairs() {
     let mut jar = Jar::start(&[], &["/bin/cat"]);
@@ -147,11 +146,10 @@ fn s05_the_owner_cant_set_the_jars_own_pairs() {
     upgrade(&jar, &mut owner).expect("the jar upgrades after the refusals");
 }
 
-/// S5, the snapshots: one is kept for each format, and a format can be any
-/// u16, so their number had no limit either. The jar keeps twice a frame's
-/// worth of snapshots (32 MiB) at most, of any formats, since it never
-/// reads one: of 1 MiB each, 32. One of a format it has may still be
-/// replaced.
+/// The snapshots: one is kept for each format, and a format can be any u16, so
+/// that alone is no limit. The jar keeps twice a frame's worth of snapshots (32
+/// MiB) at most, of any formats, since it never reads one: of 1 MiB each, 32.
+/// One of a format it has may still be replaced.
 #[test]
 fn s05_the_snapshots_kept_hold_32_mib_at_most() {
     let mut jar = Jar::start(&[], &["/bin/cat"]);
@@ -183,11 +181,11 @@ fn allow_open_files(n: u64) {
     }
 }
 
-/// S7: a handover carries at most 200 connections (`handover::MAX_CONNS`),
-/// and the jar admits no more than that, one place kept for its owner, so
-/// an upgrade's connections always fit (S7(b), #1723). With 199 readers the
-/// 200th reader is refused, saying why; an owner is welcomed; and the
-/// upgrade carries all 200, each reader hearing it and answered after it.
+/// A handover carries at most 200 connections (`handover::MAX_CONNS`), and the
+/// jar admits no more than that, one place kept for its owner, so an upgrade's
+/// connections always fit (#1723). With 199 readers the 200th reader is
+/// refused, saying why; an owner is welcomed; and the upgrade carries all 200,
+/// each reader hearing it and answered after it.
 #[test]
 fn s07_the_jar_admits_what_a_handover_carries_its_owner_included() {
     allow_open_files(2048);
@@ -235,11 +233,11 @@ fn threads_of(pid: u32) -> usize {
     }
 }
 
-/// S10: a validator whose child leaves its group (`setsid`), keeping the
-/// validator's output open, and which refuses. The jar answers, and is asked
-/// again, but its threads reading that output, and a copy of the blob,
-/// lived as long as the child: each refusal leaked more. After three, the
-/// jar runs no more threads than before.
+/// A validator whose child leaves its group (`setsid`), keeping the validator's
+/// output open, and which refuses. The jar answers, and can be asked again. Its
+/// threads reading that output, and a copy of the blob, don't live as long as
+/// the child, or each refusal would leak more: after three, the jar runs no
+/// more threads than before.
 #[test]
 fn s10_a_validators_child_that_leaves_its_group_leaks_no_thread() {
     let (mut jar, mut owner, mut seen) = counting();
@@ -272,10 +270,10 @@ fn s10_a_validators_child_that_leaves_its_group_leaks_no_thread() {
     assert_program_survives(&mut jar, owner, "a validator's child out of its group");
 }
 
-/// S12: after an `exec` that failed (the new binary lost its execute bit
-/// while it held the sockets), the jar upgrades, and its new image upgrades
-/// again: `SIGPIPE` at its default, the signal mask cleared and standard
-/// input on `/dev/null` cost it nothing.
+/// After an `exec` that failed (the new binary lost its execute bit while it
+/// held the sockets), the jar upgrades, and its new image upgrades again:
+/// `SIGPIPE` at its default, the signal mask cleared and standard input on
+/// `/dev/null` cost it nothing.
 #[test]
 fn s12_a_jar_whose_exec_failed_upgrades_after() {
     let (mut jar, mut owner, mut seen) = counting();
@@ -301,9 +299,9 @@ fn s12_a_jar_whose_exec_failed_upgrades_after() {
     assert_program_survives(&mut jar, owner, "upgrades after a failed exec");
 }
 
-/// S17: parked and unparked again and again, by a validator that refuses
-/// each parked validation, the jar wakes every thread each time: the
-/// program counts on unbroken after each, and the last request upgrades.
+/// Parked and unparked again and again, by a validator that refuses each parked
+/// validation, the jar wakes every thread each time: the program counts on
+/// unbroken after each, and the last request upgrades.
 #[test]
 fn s17_a_jar_parked_and_unparked_again_and_again_still_upgrades() {
     let (mut jar, mut owner, mut seen) = counting();
@@ -332,10 +330,10 @@ fn s17_a_jar_parked_and_unparked_again_and_again_still_upgrades() {
     assert_program_survives(&mut jar, owner, "five parks");
 }
 
-/// S18: a capture's program that has ended, its exit kept until an owner
-/// collects it (an exit linger of 2^64 - 1). The jar upgrades, the blob
-/// carrying the exit; the new image replays the output and the exit, and
-/// collecting the exit ends the jar.
+/// A capture's program that has ended, its exit kept until an owner collects it
+/// (an exit linger of 2^64 - 1). The jar upgrades, the blob carrying the exit;
+/// the new image replays the output and the exit, and collecting the exit ends
+/// the jar.
 #[test]
 fn s18_a_jar_whose_program_has_ended_upgrades() {
     let mut jar = Jar::keeping_its_exit(&[], &sh("echo bye"));
@@ -352,7 +350,7 @@ fn s18_a_jar_whose_program_has_ended_upgrades() {
     assert!(jar.ended(), "collecting the exit ends the jar");
 }
 
-/// S19: a second request while one runs is busy ("already under way"),
+/// A second request while one runs is busy ("already under way"),
 /// the first goes ahead, and a third, after it, upgrades the new image.
 #[test]
 fn s19_a_second_request_is_busy_and_the_first_goes_ahead() {
@@ -399,7 +397,7 @@ fn copies_dir(jar: &Jar) -> PathBuf {
 
 /// A jar with no store keeps its copies in a `0700` directory beside its
 /// socket. One of this user's that someone opened to others is closed again
-/// (the owner's ruling on #1723), and the upgrade runs.
+/// (#1723), and the upgrade runs.
 #[test]
 fn a_copies_directory_others_could_reach_is_closed_and_the_upgrade_runs() {
     use std::os::unix::fs::PermissionsExt;
@@ -418,10 +416,10 @@ fn a_copies_directory_others_could_reach_is_closed_and_the_upgrade_runs() {
     assert_program_survives(&mut jar, owner, "a copies directory closed again");
 }
 
-/// Refuter round 3: the copies directory is closed through what was
-/// checked. Swapped for a link between the check and the close (held at
-/// `copies-closing`), the link's target is left as it was, where a close
-/// by name followed the link and changed the target's mode.
+/// The copies directory is closed through what was checked. Swapped for a link
+/// between the check and the close (held at `copies-closing`), the link's
+/// target is left as it was, where a close by name would follow the link and
+/// change the target's mode.
 #[test]
 fn a_copies_directory_swapped_for_a_link_as_it_is_closed_leaves_the_target_alone() {
     use std::os::unix::fs::PermissionsExt;
@@ -611,9 +609,9 @@ fn kept_after_busy(
     kept[0].clone()
 }
 
-/// The owner's ruling on refuter round 3's sweep: a jar holds a lock on the
-/// copy it keeps after a busy upgrade, so a sweep that may remove only a
-/// copy it can lock leaves it, however long it goes untouched.
+/// A jar holds a lock on the copy it keeps after a busy upgrade, so a sweep
+/// that may remove only a copy it can lock leaves it, however long it goes
+/// untouched.
 #[test]
 fn a_kept_copy_is_locked_while_the_jar_keeps_it() {
     use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
@@ -727,9 +725,9 @@ fn a_copys_lock_that_a_signal_interrupts_is_taken_again() {
     assert_program_survives(&mut jar, owner, "a copy's lock interrupted");
 }
 
-/// Refuter round 3's nit: an upgrade that took a kept copy and panicked
-/// (here at its second validation, the first upgrade's being the first)
-/// removes the copy as the panic unwinds, where it was left for a sweep.
+/// An upgrade that took a kept copy and panicked (here at its second
+/// validation, the first upgrade's being the first) removes the copy as the
+/// panic unwinds, rather than leave it for a sweep.
 #[test]
 fn a_panic_after_taking_a_kept_copy_removes_it() {
     let at: &std::path::Path = "upgrade-validated#2".as_ref();
@@ -753,11 +751,10 @@ fn a_panic_after_taking_a_kept_copy_removes_it() {
     assert_program_survives(&mut jar, owner, "a panic after taking a kept copy");
 }
 
-/// The owner's ruling on the storeless copy (refuter round 2's R2): a busy
-/// upgrade keeps its copy, and the next request naming the same file,
+/// A busy upgrade keeps its copy, and the next request naming the same file,
 /// unchanged by content, runs that copy, so a new file's first-run check on
-/// macOS is paid once. Each request copied anew, and a check slower than
-/// `FIRST_START` made every one busy.
+/// macOS is paid once. Were each request to copy anew, a check slower than
+/// `FIRST_START` would make every one busy (#1721).
 #[test]
 fn a_busy_upgrades_copy_runs_the_next_request_for_the_same_file() {
     let (mut jar, mut owner, mut seen) = counting();

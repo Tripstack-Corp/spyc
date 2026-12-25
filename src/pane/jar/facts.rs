@@ -1,11 +1,11 @@
 //! What a tab knows of its jar as a process, and of the program the jar or
-//! a PTY of spyc's runs (#1792, the owner's option 1). The program field is
-//! private: only a welcome ([`JarFacts::welcomed`]) or a native spawn's pid
-//! ([`JarFacts::spawned`]) names one, so nothing copies another tab's, or a
-//! record's, into a tab (`only_a_welcome_or_a_spawns_pid_names_a_tabs_program`).
-//! The program a start was refused beside is kept apart from it (#1910): the
-//! next start looks for it, and nothing says the tab runs it. So is what a
-//! start that failed before it looked had to look for (#2494).
+//! a PTY of spyc's runs (#1792). The program field is private: only a welcome
+//! ([`JarFacts::welcomed`]) or a native spawn's pid ([`JarFacts::spawned`])
+//! names one, so nothing copies another tab's, or a record's, into a tab
+//! (`only_a_welcome_or_a_spawns_pid_names_a_tabs_program`). The program a start
+//! was refused beside is kept apart from it (#1910): the next start looks for
+//! it, and nothing says the tab runs it. So is what a start that failed before
+//! it looked had to look for (#2494).
 
 use super::{JarProcess, Jarred};
 use crate::pane::earlier::Earlier;
@@ -22,9 +22,9 @@ enum Unnamed {
     Starting,
 }
 
-/// What a pane knows of its jar as a process (R4-1): which it is, and
-/// whether the tab is detached because it runs but couldn't be reached, so
-/// `^a R` takes it back once it can be.
+/// What a pane knows of its jar as a process: which it is, and whether the
+/// tab is detached because it runs but couldn't be reached, so `^a R` takes
+/// it back once it can be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct JarFacts {
     pub process: Option<JarProcess>,

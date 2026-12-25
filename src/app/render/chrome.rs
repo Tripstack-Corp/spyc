@@ -499,11 +499,11 @@ impl App {
         ratatui::style::Color::Rgb(r, g, b)
     }
 
-    /// P3-1 visual-bell colour: a point on spyc's spice-heat gradient
+    /// Visual-bell colour: a point on spyc's spice-heat gradient
     /// (pepper→ember→orange→spark) at `frac` (0..1 around the border), swept by
     /// the animation `frame`. Truecolor walks the smooth gradient
-    /// (`spice_gradient`); a 256-colour terminal still animates via a 3-colour warm
-    /// cycle; mono falls back to the popup-border accent.
+    /// (`spice_gradient`); a 256-colour terminal still animates via a 3-colour
+    /// warm cycle; mono falls back to the popup-border accent.
     pub(super) fn spice_pulse_color(&self, frac: f32, frame: u64) -> ratatui::style::Color {
         use ratatui::style::Color;
         if self.view.theme.mono {

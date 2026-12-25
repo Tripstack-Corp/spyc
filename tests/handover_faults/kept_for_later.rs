@@ -676,15 +676,15 @@ fn a_discard_ends_no_jar_a_pick_kept_while_its_question_stood() {
 /// kept, and no word of when they ended.
 const ENDED: &str = "ended,notbythisspyc";
 
-/// #2380, owner ruling 92: a `-r` spyc's picker (D) asks a crashed
-/// session's jars as it opens; the first tab's jar, stopped, doesn't answer,
-/// and its row says `no answer`. The jar then answers while the picker is
-/// open, and a spyc started meanwhile (C) offers both tabs' jars as no
-/// spyc's. Before any pick, C's user types `d` then `Y`, and C ends both
-/// programs: no spyc holds them, as a listing is not a claim. D's user then
-/// picks the row. The pick names both programs as ended, as the offer named
-/// them: the one whose jar didn't answer the picker and the one whose jar
-/// did. It never says it kept either jar, both gone, for a later restore.
+/// #2380: a `-r` spyc's picker (D) asks a crashed session's jars as it opens;
+/// the first tab's jar, stopped, doesn't answer, and its row says
+/// `no answer`. The jar then answers while the picker is open, and a spyc
+/// started meanwhile (C) offers both tabs' jars as no spyc's. Before any
+/// pick, C's user types `d` then `Y`, and C ends both programs: no spyc holds
+/// them, as a listing is not a claim. D's user then picks the row. The pick
+/// names both programs as ended, as the offer named them: the one whose jar
+/// didn't answer the picker and the one whose jar did. It never says it kept
+/// either jar, both gone, for a later restore.
 #[test]
 fn a_pick_says_each_program_ended_since_its_picker_asked() {
     let _turn = Turn::take();
@@ -723,12 +723,11 @@ fn a_pick_says_each_program_ended_since_its_picker_asked() {
     );
 }
 
-/// #2380, owner ruling 92, the refuter's probe 7: every jar of a crashed
-/// session answers the picker of a `-r` spyc (D), with no owner. A spyc
-/// started while the picker is open (C) offers them, and its `d` then `Y`
-/// end both programs. D's pick then names both as ended, and keeps neither
-/// jar: it never says `session restored` alone of programs another spyc
-/// ended.
+/// #2380: every jar of a crashed session answers the picker of a `-r` spyc
+/// (D), with no owner. A spyc started while the picker is open (C) offers
+/// them, and its `d` then `Y` end both programs. D's pick then names both as
+/// ended, and keeps neither jar: it never says `session restored` alone of
+/// programs another spyc ended.
 #[test]
 fn a_pick_says_the_programs_ended_whose_jars_answered_its_picker() {
     let _turn = Turn::take();
@@ -792,10 +791,10 @@ fn a_pick_says_nothing_of_a_jar_gone_before_its_picker_asked() {
     );
 }
 
-/// #2380, the refuter's `k1`: a crashed session's program ends, and its jar,
-/// keeping the exit, still answers as a `-r` spyc's picker (D) asks. The jar
-/// has gone by the pick, which names the program as ended and says nothing of
-/// when: it had ended before its jar was asked.
+/// #2380: a crashed session's program ends, and its jar, keeping the exit,
+/// still answers as a `-r` spyc's picker (D) asks. The jar has gone by the
+/// pick, which names the program as ended and says nothing of when: it had
+/// ended before its jar was asked.
 #[test]
 fn a_pick_claims_no_time_for_a_program_ended_before_its_picker_asked() {
     let _turn = Turn::take();
@@ -826,11 +825,11 @@ fn a_pick_claims_no_time_for_a_program_ended_before_its_picker_asked() {
     );
 }
 
-/// #2380, the refuter's probe 5a: of two jars that didn't answer a `-r`
-/// spyc's picker (D), one has gone by the pick and one is still silent. The
-/// pick is a copy, kept for a later restore, under a name of its own. On a
-/// 120-column screen the program that ended is named right after what the
-/// pick kept, before the copy's name, which would push it off the line.
+/// #2380: of two jars that didn't answer a `-r` spyc's picker (D), one has
+/// gone by the pick and one is still silent. The pick is a copy, kept for a
+/// later restore, under a name of its own. On a 120-column screen the program
+/// that ended is named right after what the pick kept, before the copy's
+/// name, which would push it off the line.
 #[test]
 fn a_pick_names_an_ended_program_before_the_copys_name() {
     let _turn = Turn::take();
@@ -1034,15 +1033,15 @@ fn pick(world: &World, d: &Spyc, number: u8, jars: &[PathBuf]) -> String {
     squeezed(d.text().get(asked..).unwrap_or_default())
 }
 
-/// #2380 with #2225, owner ruling 92, the refuter's `r9_5`: a plain spyc
-/// (A) runs its session, with `two` projects (alpha, beta) or one, and a
-/// `-r` spyc's picker (D) marks its row `running`. A then crashes, and its
-/// jars read the close and have no owner. A spyc started then (C) offers
-/// them, and its `d` then `Y` end every program, or with `!all` every one
-/// but the last tab's, whose jar is stopped while C looks. D's pick asks the
-/// jars again, A having gone, and restores the session whole: it takes back
-/// the jar C didn't end, starts each ended tab again, once, and names each
-/// program C ended as ended, not by this spyc.
+/// #2380 with #2225: a plain spyc (A) runs its session, with `two` projects
+/// (alpha, beta) or one, and a `-r` spyc's picker (D) marks its row
+/// `running`. A then crashes, and its jars read the close and have no owner.
+/// A spyc started then (C) offers them, and its `d` then `Y` end every
+/// program, or with `!all` every one but the last tab's, whose jar is stopped
+/// while C looks. D's pick asks the jars again, A having gone, and restores
+/// the session whole: it takes back the jar C didn't end, starts each ended
+/// tab again, once, and names each program C ended as ended, not by this
+/// spyc.
 fn a_pick_of_a_running_row_names_what_ended_since(two: bool, all: bool) {
     let _turn = Turn::take();
     let world = World::new();
@@ -1164,13 +1163,13 @@ fn a_pick_of_a_running_row_names_what_ended_since_two_projects_some() {
     a_pick_of_a_running_row_names_what_ended_since(true, false);
 }
 
-/// #2380, the refuter's `r10_2`: a program of a running spyc's session (A)
-/// ends, and A keeps its tab, so its saved session goes on naming the jar,
-/// which has gone. A `-r` spyc's picker (D) opens after that and marks the
-/// row `running`; then A is killed. With `another_since`, a spyc started
-/// then (C) ends the other program. D's pick restores the session whole, each
-/// ended tab started again, once, and names only what C ended: the program
-/// that ended before the picker opened is said as nothing.
+/// #2380: a program of a running spyc's session (A) ends, and A keeps its
+/// tab, so its saved session goes on naming the jar, which has gone. A `-r`
+/// spyc's picker (D) opens after that and marks the row `running`; then A is
+/// killed. With `another_since`, a spyc started then (C) ends the other
+/// program. D's pick restores the session whole, each ended tab started
+/// again, once, and names only what C ended: the program that ended before
+/// the picker opened is said as nothing.
 fn a_pick_of_a_running_row_whose_program_ended_before(another_since: bool) {
     let _turn = Turn::take();
     let world = World::new();

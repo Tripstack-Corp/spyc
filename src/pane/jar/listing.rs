@@ -1,7 +1,7 @@
-//! `spyc --jars`: this user's jars, each as it describes itself (R31) and by
-//! what it holds (R18), the sockets whose jars are gone, and the records
-//! failed jars left (#1427). Nothing is started, ended or removed; a record
-//! it names is marked shown, which lets a later sweep take it.
+//! `spyc --jars`: this user's jars, each as it describes itself and by what
+//! it holds, the sockets whose jars are gone, and the records failed jars
+//! left (#1427). Nothing is started, ended or removed; a record it names is
+//! marked shown, which lets a later sweep take it.
 
 use std::path::Path;
 
@@ -126,8 +126,8 @@ fn described(id: &str, socket: &Path, fields: &[(String, String)], now: u64) -> 
             format!("{}h{:02}m", s / 3600, s / 60 % 60)
         },
     );
-    // C12: the jar's own pid, the one a user ends a hung jar by, and the
-    // owning spyc's.
+    // The jar's own pid, the one a user ends a hung jar by, and the owning
+    // spyc's.
     let owner_pid = match get("owner_pid").as_str() {
         "" => String::new(),
         pid => format!(" (pid {pid})"),
@@ -284,10 +284,10 @@ mod tests {
         assert!(!alone.exists(), "a lone record spyc has shown was left");
     }
 
-    /// #1427, the refuter's round-2 probe: a tab's next jar takes the same
-    /// socket (`^a R`, or a restore that starts afresh). The first jar's
-    /// record was shown; the second fails while no spyc runs and adds why to
-    /// the same record. The sweep keeps what nobody was shown.
+    /// #1427: a tab's next jar takes the same socket (`^a R`, or a restore
+    /// that starts afresh). The first jar's record was shown; the second
+    /// fails while no spyc runs and adds why to the same record. The sweep
+    /// keeps what nobody was shown.
     #[test]
     fn a_failure_added_to_a_record_after_it_was_shown_is_kept_until_shown() {
         let dir = super::super::test_dir::TestDir::new("jpa");
@@ -375,10 +375,10 @@ mod tests {
         }
     }
 
-    /// #1792, the refuter's case: a jar whose program ended with no spyc
-    /// there, then which its user ended with `SIGTERM`, failed in nothing:
-    /// its record says how its program ended. Set aside as the tab's next jar
-    /// starts, `spyc --jars` lists it as that, never as a failure.
+    /// #1792: a jar whose program ended with no spyc there, then which its
+    /// user ended with `SIGTERM`, failed in nothing: its record says how its
+    /// program ended. Set aside as the tab's next jar starts, `spyc --jars`
+    /// lists it as that, never as a failure.
     #[test]
     fn a_record_set_aside_after_its_program_ended_is_listed_as_how_it_ended() {
         use crate::pane::pty_host::{PtyEvent, PtyHost, PtySpec};
@@ -457,9 +457,9 @@ mod tests {
         );
     }
 
-    /// #1427, refuter round 3 (D3): at most 64 records are set aside at one
-    /// socket; past that the oldest goes, never the newest, and the newest
-    /// says how many went, so the loss is told.
+    /// #1427: at most 64 records are set aside at one socket; past that the
+    /// oldest goes, never the newest, and the newest says how many went, so
+    /// the loss is told.
     #[test]
     fn past_64_records_set_aside_the_oldest_goes_and_the_newest_says_so() {
         let dir = super::super::test_dir::TestDir::new("jas");
@@ -491,9 +491,8 @@ mod tests {
         );
     }
 
-    /// The owner's ruling on the record's kinds (#1792): a record set aside
-    /// that holds only notes, or lines spyc doesn't know, is listed as a
-    /// record an earlier jar left, never as a failure.
+    /// #1792: a record set aside that holds only notes, or lines spyc doesn't
+    /// know, is listed as a record an earlier jar left, never as a failure.
     #[test]
     fn a_set_aside_record_of_notes_or_unknown_lines_isnt_listed_as_failed() {
         let dir = super::super::test_dir::TestDir::new("jan");

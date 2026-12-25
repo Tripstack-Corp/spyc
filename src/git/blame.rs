@@ -6,9 +6,8 @@
 //! date of the commit that introduced it. The blame is taken against the
 //! current `HEAD` commit (matching plain `git blame <file>`).
 //!
-//! Wired into the live UI by PR 8b (`app/git_view_session.rs` builds this
-//! model off-thread and renders it in-house via [`crate::ui::blame_render`]);
-//! the old `git blame` subprocess path was deleted in PR 9.
+//! `app/git_view_session.rs` builds this model off-thread and renders it via
+//! [`crate::ui::blame_render`].
 
 use crate::git::model::{BlameLine, BlameModel};
 use std::collections::HashMap;

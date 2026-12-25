@@ -1,5 +1,5 @@
-//! The jar's lock (R32b in `docs/JAR_PROTOCOL.md`): an `fcntl` lock on
-//! a file beside the socket, held for as long as the jar lives.
+//! The jar's lock (`JAR_PROTOCOL.md` R32b): an `fcntl` lock on a file beside the
+//! socket, held for as long as the jar lives.
 //!
 //! A client reads it to tell a jar that is only busy (parked, stopped, its
 //! backlog full) from one that is gone, without connecting: macOS refuses a
@@ -259,11 +259,11 @@ pub(crate) fn keep(socket: &Path) -> bool {
     path(socket).symlink_metadata().is_ok() || remake(socket).is_ok()
 }
 
-/// Make the lock file again, locked before it appears at its path (review
-/// finding A10): made and locked under a name of its own, then linked into
-/// place, since the lock belongs to the file and not to its name. A client
-/// meanwhile finds no file, which says nothing, never an unlocked one, which
-/// says the jar is gone. A file put there meanwhile is left alone.
+/// Make the lock file again, locked before it appears at its path: made and
+/// locked under a name of its own, then linked into place, since the lock
+/// belongs to the file and not to its name. A client meanwhile finds no file,
+/// which says nothing, never an unlocked one, which says the jar is gone. A
+/// file put there meanwhile is left alone.
 // SPYC-TRAP(jar-lock-remade-locked): the file is locked before it has the
 // lock's name; made there first, a client could read a live jar as gone.
 fn remake(socket: &Path) -> anyhow::Result<()> {
@@ -296,13 +296,13 @@ fn remake(socket: &Path) -> anyhow::Result<()> {
 /// earlier `exec` and isn't named here crosses every one.
 ///
 /// So after an upgrade the lock's descriptor isn't close-on-exec, and every
-/// validator and holder the new image starts inherits it (review finding A7).
-/// The new image leaves it so: it doesn't know the descriptor's number, and
-/// a descriptor can be made from a number only with `unsafe`, which the jar
-/// forbids. It costs a child one descriptor and nothing else: an `fcntl`
-/// lock is the jar process's and no child's, and a child closing its copy
-/// doesn't let go of it. The jar makes the file again only once it is gone,
-/// and then holds that descriptor here, close-on-exec.
+/// validator and holder the new image starts inherits it. The new image leaves
+/// it so: it doesn't know the descriptor's number, and a descriptor can be made
+/// from a number only with `unsafe`, which the jar forbids. It costs a child
+/// one descriptor and nothing else: an `fcntl` lock is the jar process's and no
+/// child's, and a child closing its copy doesn't let go of it. The jar makes
+/// the file again only once it is gone, and then holds that descriptor here,
+/// close-on-exec.
 pub(crate) fn cross_exec(cross: bool) {
     use rustix::io::FdFlags;
     if let Some(file) = HELD.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
@@ -319,8 +319,8 @@ pub(crate) fn cross_exec(cross: bool) {
 /// written once made, and a cleaner removes what has gone untouched for days
 /// (macOS's `dirhelper` in `$TMPDIR`, three days; `systemd-tmpfiles` in
 /// `/tmp`, ten): gone together, they would let a spyc start the program
-/// again beside this jar before its next check put them back (R2-1). A link
-/// at either path is not followed.
+/// again beside this jar before its next check put them back. A link at either
+/// path is not followed.
 // SPYC-TRAP(jar-files-stay-fresh): each socket check sets both files' times;
 // a cleaner that found them old would remove both, and the tab's program
 // could be started twice.

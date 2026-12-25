@@ -573,15 +573,15 @@ pub const fn mid_start(tab: &SavedTab) -> bool {
 }
 
 /// A start from when its jar has welcomed it until its pane is made, or a
-/// capture's host is ready to land (#2050, the owner's ruling 45; #2137).
-/// Dropped before then, because the start failed or panicked on its worker, it
-/// tells the jar to end its program, over another connection where its own is
-/// what failed. The jar's token and the start's mark stay
-/// until the jar is known gone, the mark saying that it was told, so no look
-/// offers it; where the jar and its program have gone by now, both go at once.
-/// A capture's follow the same rule. A jar the start took back is not its own:
-/// it is left running, its token kept. A panic that ends spyc is a crash and
-/// does neither (SPYC-TRAP `panic-severs-jars`).
+/// capture's host is ready to land (#2050, #2137). Dropped before then,
+/// because the start failed or panicked on its worker, it tells the jar to end
+/// its program, over another connection where its own is what failed. The
+/// jar's token and the start's mark stay until the jar is known gone, the mark
+/// saying that it was told, so no look offers it; where the jar and its
+/// program have gone by now, both go at once. A capture's follow the same
+/// rule. A jar the start took back is not its own: it is left running, its
+/// token kept. A panic that ends spyc is a crash and does neither (SPYC-TRAP
+/// `panic-severs-jars`).
 #[must_use = "dropping it ends the jar it holds at once"]
 pub struct Unfinished(Option<Started>);
 

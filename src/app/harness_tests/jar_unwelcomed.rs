@@ -1,15 +1,15 @@
-//! A new tab's jar that takes spyc's `hello` but never welcomes it (the
-//! 3.0 review, C11): spyc waits for it while it runs, never on time alone
-//! (#1473), and once it ends, the tab says its jar was lost, since it may
-//! have started the program, never that nothing was started. The jar here is
-//! a stand-in that only waits, and the test listens at the tab's socket for
-//! it, taking connections and answering none.
+//! A new tab's jar that takes spyc's `hello` but never welcomes it (#1444):
+//! spyc waits for it while it runs, never on time alone (#1473), and once it
+//! ends, the tab says its jar was lost, since it may have started the
+//! program, never that nothing was started. The jar here is a stand-in that
+//! only waits, and the test listens at the tab's socket for it, taking
+//! connections and answering none.
 
 use super::jar_start::{eventually, jar_app, land, script, short_dir, tabs};
 use std::time::Duration;
 
-/// C11: a jar that ends between a `hello` it took and its welcome isn't
-/// reported as nothing started: the tab says the jar was lost.
+/// A jar that ends between a `hello` it took and its welcome isn't reported
+/// as nothing started: the tab says the jar was lost.
 #[test]
 fn a_jar_that_ends_without_welcoming_spyc_is_said_lost_not_unstarted() {
     let dir = short_dir();

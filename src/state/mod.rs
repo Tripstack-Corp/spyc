@@ -581,8 +581,7 @@ mod state_writes_are_atomic {
     //! dance prevents.
     //!
     //! A one-time grep proves today is clean and nothing else; this scan is
-    //! what stops the next straggler. It found three on the day it was written
-    //! (`inventory`, `harpoon`, `skill_prompt`) that a hand-audit had missed.
+    //! what stops the next straggler.
     //!
     //! Scoped to the directories that hold persistent-state writers, which is
     //! **not** just `src/state/`: it was, and two writers then landed outside it

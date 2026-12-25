@@ -1,10 +1,10 @@
 //! SPYC-TRAP `jar-outwait`, as a guard: every time constant in the code
 //! that waits on a jar (spyc's jar code, the app's jar modules, and the jar
 //! client spyc calls) is either a wait asserted to outlast a parked jar, or
-//! listed, by file and name, with the reason it may be shorter (the 3.0
-//! review, C8). A new one fails the guard until it is one or the other, and
-//! a listed one that's gone fails it too. A reason says what running out
-//! costs; none excuses a clock that decides a fact.
+//! listed, by file and name, with the reason it may be shorter (#1444). A new
+//! one fails the guard until it is one or the other, and a listed one that's
+//! gone fails it too. A reason says what running out costs; none excuses a
+//! clock that decides a fact.
 
 // A module of its own, which the jar's source scans read as a test's.
 #[cfg(test)]
@@ -539,9 +539,9 @@ mod checks {
         found
     }
 
-    /// C8: a wait on a pane's end anywhere in `src/app` is a named one in a
-    /// file the guard reads, or listed inline with its reason. Fails closed:
-    /// it must find both inline waits and the named ones.
+    /// A wait on a pane's end anywhere in `src/app` is a named one in a file
+    /// the guard reads, or listed inline with its reason. Fails closed: it
+    /// must find both inline waits and the named ones.
     #[test]
     fn every_wait_on_a_panes_end_in_the_app_is_read_or_listed() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -618,7 +618,7 @@ mod checks {
     }
 
     /// A production file in a subdirectory of a source directory the guard
-    /// reads whole is read too (the refuter's round-2 probe).
+    /// reads whole is read too.
     #[test]
     fn a_wait_in_a_subdirectory_is_seen() {
         let dir = super::super::test_dir::TestDir::new("jwp");

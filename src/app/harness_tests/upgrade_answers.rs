@@ -1,6 +1,6 @@
-//! `spyc/upgrade` is answered before anything starts (H7): the session's spyc
-//! checks what an upgrade needs and says why it won't, rather than take the
-//! request and fail where only its own screen shows it.
+//! `spyc/upgrade` is answered before anything starts (#1408): the session's
+//! spyc checks what an upgrade needs and says why it won't, rather than take
+//! the request and fail where only its own screen shows it.
 
 use super::jar_start::eventually;
 use super::*;

@@ -1,12 +1,11 @@
-//! A `!` capture's program in a jar (S2c), started off the loop as a tab's
-//! is (`app::pane_starts`): the capture opens at once on a stand-in host that
+//! A `!` capture's program in a jar, started off the loop as a tab's is
+//! (`app::pane_starts`): the capture opens at once on a stand-in host that
 //! prints nothing, a worker starts its jar, and the jar's host takes the
 //! stand-in's place when it lands ([`App::apply_capture_starts`]), in the
-//! capture or in the task it was sent to meanwhile. A capture closed
-//! meanwhile takes nothing: the host that lands for it is ended at once, and a
-//! program it was to take back is ended in its own jar (`jar::LeftJar`). A quit
-//! ends every capture's and task's program, one still starting once it lands
-//! (`at_quit`, ruling 93).
+//! capture or in the task it was sent to meanwhile. A capture closed meanwhile
+//! takes nothing: the host that lands for it is ended at once, and a program it
+//! was to take back is ended in its own jar (`jar::LeftJar`). A quit ends every
+//! capture's and task's program, one still starting once it lands (`at_quit`).
 //!
 //! A capture's jar keeps its output and exit until spyc collects them
 //! (`spyc_jar::cli::UNTIL_READ`): with spyc there, the jar ends as its
@@ -102,12 +101,11 @@ impl App {
     }
 
     /// Take back the jar `host` drove, which ended this spyc's lease with its
-    /// program running (C6), or let it go: `host`'s connection is closed
-    /// first (P1), a stand-in takes its place while a worker takes the jar
-    /// back from `from`, the offset `host` had read it to, or from the oldest
-    /// byte it holds, and the start's id is returned for the capture or task
-    /// to wait on. `None` when no worker could start, and
-    /// `host` is left as it was.
+    /// program running, or let it go: `host`'s connection is closed first, a
+    /// stand-in takes its place while a worker takes the jar back from `from`,
+    /// the offset `host` had read it to, or from the oldest byte it holds, and
+    /// the start's id is returned for the capture or task to wait on. `None`
+    /// when no worker could start, and `host` is left as it was.
     pub(super) fn retake_lapsed_host(
         &mut self,
         host: &mut PtyHost,
@@ -228,14 +226,14 @@ impl App {
                     // before (a restored task, or a host whose lease lapsed).
                     // Its jar is lost only where a fact shows the jar ended;
                     // otherwise it can't be found or reached, and its program
-                    // may run on (R4-1).
+                    // may run on.
                     if jar::take_back_found_ended(&e, socket) {
                         jar::Lost::Gone
                     } else {
                         jar::Lost::Unreached
                     }
                 } else if e.downcast_ref::<jar::Unwelcomed>().is_some() {
-                    // Ended unwelcomed, perhaps with its program (C11).
+                    // Ended unwelcomed, perhaps with its program.
                     jar::Lost::Gone
                 } else {
                     jar::Lost::Unstarted

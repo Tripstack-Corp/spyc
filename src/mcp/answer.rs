@@ -289,8 +289,8 @@ mod tests {
         assert_eq!(handed_back(&json!({"path": 3})), json!({"path": 3}));
     }
 
-    /// Ruling 7: one or two joiners between seen characters are kept; three
-    /// in a row, or one at either end, are escaped.
+    /// One or two joiners between seen characters are kept; three in a row,
+    /// or one at either end, are escaped.
     #[test]
     fn a_joiner_between_seen_characters_is_kept() {
         for kept in [

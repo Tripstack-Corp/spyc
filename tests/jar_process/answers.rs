@@ -1,13 +1,12 @@
-//! What an upgrade answers, and what it leaves, when it doesn't happen:
-//! review findings A2 (running out of time, and a transient error, is busy,
-//! reason 5, never rejected, reason 6: spyc stops upgrading for the session
-//! on a 6), A3 (the copy step takes only a regular file, without blocking,
-//! and removes what it refused) and A9 (a validator's process group ends
-//! with it, whatever the outcome). A machine that ends a validator with a
-//! signal other than a crash's (owner ruling 76.6), or refuses an upgrade's
-//! `exec` for now, is busy too, and a binary
-//! whose interpreter can't be run (`ELIBBAD`) is rejected at its validator's
-//! start and fails the upgrade only at its `exec` (#2070).
+//! What an upgrade answers, and what it leaves, when it doesn't happen. Running
+//! out of time, or a transient error, is busy (reason 5), never rejected
+//! (reason 6): spyc stops upgrading for the session on a 6. The copy step takes
+//! only a regular file, without blocking, and removes what it refused. A
+//! validator's process group ends with it, whatever the outcome. A machine that
+//! ends a validator with a signal other than a crash's, or refuses an upgrade's
+//! `exec` for now, is busy too, and a binary whose interpreter can't be run
+//! (`ELIBBAD`) is rejected at its validator's start and fails the upgrade only
+//! at its `exec` (#2070).
 
 use super::*;
 use crate::fork_lock::{Fork, write_program};
@@ -62,10 +61,10 @@ fn copies(jar: &Jar) -> Vec<String> {
     )
 }
 
-/// A2: a validator that exits 0 at once while a child of it prints the proof
-/// after the parked validation's deadline has run out of time: the upgrade is
-/// busy, and the next one runs. The old image called it rejected (6), and
-/// spyc then stopped upgrading every jar for the session.
+/// A validator that exits 0 at once while a child of it prints the proof after
+/// the parked validation's deadline has run out of time: the upgrade is busy,
+/// and the next one runs. Called rejected (6), it would have spyc stop
+/// upgrading every jar for the session.
 #[test]
 fn a_proof_that_comes_after_the_deadline_is_busy_and_the_next_upgrade_runs() {
     let mut jar = Jar::start(&[], &sh("cat"));
@@ -91,9 +90,9 @@ fn a_proof_that_comes_after_the_deadline_is_busy_and_the_next_upgrade_runs() {
     );
 }
 
-/// A3: an upgrade naming a FIFO is refused at once, not left waiting in
-/// `open` with the jar's upgrade claimed for as long as nothing writes to it;
-/// the next upgrade runs.
+/// An upgrade naming a FIFO is refused at once, not left waiting in `open` with
+/// the jar's upgrade claimed for as long as nothing writes to it; the next
+/// upgrade runs.
 #[test]
 fn an_upgrade_naming_a_fifo_is_refused_and_the_next_one_runs() {
     let mut jar = Jar::start(&[], &sh("cat"));
@@ -115,9 +114,9 @@ fn an_upgrade_naming_a_fifo_is_refused_and_the_next_one_runs() {
     assert!(again.is_ok(), "the next upgrade runs: {again:?}");
 }
 
-/// A3: a copy the jar made for an upgrade that didn't happen is removed,
-/// after the answer (#1721: a removal a hung file system holds must hold
-/// neither the answer nor the claim).
+/// A copy the jar made for an upgrade that didn't happen is removed, after the
+/// answer (#1721: a removal a hung file system holds must hold neither the
+/// answer nor the claim).
 #[test]
 fn a_refused_upgrade_leaves_no_copy_behind() {
     let mut jar = Jar::start(&[], &sh("cat"));
@@ -133,9 +132,8 @@ fn a_refused_upgrade_leaves_no_copy_behind() {
     eventually("the refused copy to go", || copies(&jar).is_empty());
 }
 
-/// A9: a child a validator leaves behind is ended with the validator's
-/// process group once the validation is over, however it ended: only a
-/// validator that ran out of time had its group ended.
+/// A child a validator leaves behind is ended with the validator's process
+/// group once the validation is over, however it ended, out of time or not.
 #[test]
 fn a_validators_children_end_with_the_validation() {
     let mut jar = Jar::start(&[], &sh("cat"));
@@ -217,7 +215,7 @@ fn free_descriptors(jar: &Jar, n: usize) -> Vec<u64> {
     (0..).filter(|fd| !open.contains(fd)).take(n).collect()
 }
 
-/// A2: an upgrade whose copy of the new binary can't open it for want of a
+/// An upgrade whose copy of the new binary can't open it for want of a
 /// descriptor (`EMFILE`, as a disk that is full is `ENOSPC`) is busy, not
 /// rejected; with descriptors again, the next one runs.
 #[cfg(target_os = "linux")]
@@ -288,10 +286,9 @@ fn an_upgraded_jar_holds_its_lifeline_and_an_upgrade_short_of_a_descriptor_is_bu
     );
 }
 
-/// A2: an upgrade whose validator can't start for want of a descriptor is
-/// busy, not rejected: the copy takes two descriptors and gives them back,
-/// the socketpair to the validator takes the same two, and its pipes find
-/// none.
+/// An upgrade whose validator can't start for want of a descriptor is busy, not
+/// rejected: the copy takes two descriptors and gives them back, the socketpair
+/// to the validator takes the same two, and its pipes find none.
 #[cfg(target_os = "linux")]
 #[test]
 fn an_upgrade_whose_validator_cant_start_for_want_of_a_descriptor_is_busy() {
@@ -338,12 +335,11 @@ fn give_back(jar: &Jar, resource: rustix::process::Resource) {
     let _ = rustix::process::prlimit(Some(pid), resource, ours);
 }
 
-/// A2, after the parked validation: a handover short of a descriptor for its
-/// pipe is the machine's for now, so busy (5), as one short at the copy or
-/// the validator's start is; with descriptors again, the next upgrade runs.
-/// The parked validator proves, then lowers the jar's soft `RLIMIT_NOFILE`
-/// to 3 before it exits, so the jar's next descriptor is refused by
-/// construction (the refuter's test of slice C).
+/// After the parked validation, a handover short of a descriptor for its pipe
+/// is the machine's for now, so busy (5), as one short at the copy or the
+/// validator's start is; with descriptors again, the next upgrade runs. The
+/// parked validator proves, then lowers the jar's soft `RLIMIT_NOFILE` to 3
+/// before it exits, so the jar's next descriptor is refused by construction.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_handover_short_of_a_descriptor_is_busy() {
@@ -366,12 +362,12 @@ fn a_handover_short_of_a_descriptor_is_busy() {
     assert!(again.is_ok(), "the next upgrade runs: {again:?}");
 }
 
-/// A2, after the parked validation: a holder the OS won't start (`EAGAIN`
-/// at the process limit) is the machine's for now, so busy (5); with
-/// processes again, the next upgrade runs. The parked validator proves, then
-/// sets the jar's soft `RLIMIT_NPROC` to 0 before it exits, so the next
-/// process the jar starts, its holder, is refused by construction: nothing
-/// between the parked validation and the holder starts a thread.
+/// After the parked validation, a holder the OS won't start (`EAGAIN` at the
+/// process limit) is the machine's for now, so busy (5); with processes again,
+/// the next upgrade runs. The parked validator proves, then sets the jar's soft
+/// `RLIMIT_NPROC` to 0 before it exits, so the next process the jar starts, its
+/// holder, is refused by construction: nothing between the parked validation
+/// and the holder starts a thread.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_holder_the_os_wont_start_is_busy() {
@@ -394,10 +390,10 @@ fn a_holder_the_os_wont_start_is_busy() {
     assert!(again.is_ok(), "the next upgrade runs: {again:?}");
 }
 
-/// A2: a binary that can never run on this machine is rejected (6), not
-/// busy: asking again can't help, and spyc would ask three times more. A
-/// 64-bit Mach-O header for a PowerPC: macOS refuses it with `EBADARCH`,
-/// Linux with `ENOEXEC`.
+/// A binary that can never run on this machine is rejected (6), not busy:
+/// asking again can't help, and spyc would ask three times more. A 64-bit
+/// Mach-O header for a PowerPC: macOS refuses it with `EBADARCH`, Linux with
+/// `ENOEXEC`.
 #[test]
 fn a_binary_for_another_machine_is_rejected() {
     let mut jar = Jar::start(&[], &sh("cat"));
@@ -417,10 +413,10 @@ fn a_binary_for_another_machine_is_rejected() {
     );
 }
 
-/// A2, the owner's choice: a holder that goes before it answers for a
-/// reason of its own (its binary's failure, here an exit of 3) still fails
-/// the upgrade (7). Only the holder that says the machine refused it (its
-/// exit status `HOLDER_BUSY`) makes it busy.
+/// A holder that goes before it answers for a reason of its own (its binary's
+/// failure, here an exit of 3) still fails the upgrade (7). Only the holder
+/// that says the machine refused it (its exit status `HOLDER_BUSY`) makes it
+/// busy.
 #[test]
 fn a_holder_that_fails_on_its_own_fails_the_upgrade() {
     let mut jar = Jar::start(&[], &sh("cat"));
@@ -437,11 +433,10 @@ fn a_holder_that_fails_on_its_own_fails_the_upgrade() {
     recv_matching(&mut owner, |m| matches!(m, Msg::Pong { n: 6 }));
 }
 
-/// A2: a holder from a binary that doesn't know `hold-handover` (a later
-/// one that drops it) exits as any unknown subcommand does,
-/// `WIRE_NOT_SERVED`, and the upgrade fails (7). Were that status the
-/// holder's busy one, every jar of this build would read such a binary as
-/// busy and retry it for the session.
+/// A holder from a binary that doesn't know `hold-handover` (a later one that
+/// drops it) exits as any unknown subcommand does, `WIRE_NOT_SERVED`, and the
+/// upgrade fails (7). Were that status the holder's busy one, every jar of this
+/// build would read such a binary as busy and retry it for the session.
 #[test]
 fn a_holder_that_doesnt_know_its_subcommand_fails_the_upgrade() {
     let mut jar = Jar::start(&[], &sh("cat"));
@@ -458,12 +453,11 @@ fn a_holder_that_doesnt_know_its_subcommand_fails_the_upgrade() {
     recv_matching(&mut owner, |m| matches!(m, Msg::Pong { n: 8 }));
 }
 
-/// #2070: a validator ended by a signal other than a crash's (the kernel's
+/// A validator ended by a signal other than a crash's (the kernel's
 /// out-of-memory killer, macOS's jetsam) is the machine's doing, not the
-/// binary's (owner ruling 76.6): the upgrade is
-/// busy (5), never rejected (6), and the next one runs. The first
-/// validation is killed with `SIGKILL`, and in a second jar the parked one
-/// is ended with `SIGTERM`.
+/// binary's (#2070): the upgrade is busy (5), never rejected (6), and the next
+/// one runs. The first validation is killed with `SIGKILL`, and in a second jar
+/// the parked one is ended with `SIGTERM`.
 #[test]
 fn a_validator_ended_by_a_signal_is_busy_and_the_next_upgrade_runs() {
     for (at, signal) in [(1, "KILL"), (2, "TERM")] {
@@ -517,9 +511,9 @@ fn an_exec_the_machine_refuses_for_now_is_busy_and_the_next_upgrade_runs() {
     }
 }
 
-/// #2070, the holder: one ended by a signal other than a crash's before it
-/// answers (an out-of-memory killer's) is the machine's doing, so busy (5),
-/// not failed (7), and the next upgrade runs (owner ruling 76.6).
+/// A holder ended by a signal other than a crash's before it answers (an
+/// out-of-memory killer's) is the machine's doing, so busy (5), not failed (7),
+/// and the next upgrade runs (#2070).
 #[test]
 fn a_holder_ended_by_a_signal_is_busy_and_the_next_upgrade_runs() {
     let mut jar = Jar::start(&[], &sh("cat"));
@@ -595,7 +589,7 @@ mod linux {
     /// A holder that exits 71, then is ended by `SIGUSR1`, then crashes
     /// (`SIGSEGV`), then holds: busy, busy, failed, then upgraded to that
     /// same binary. Any signal but a crash's is the machine's, not `SIGKILL`
-    /// alone, and a crash is the holder's own (owner ruling 76.6).
+    /// alone, and a crash is the holder's own.
     #[test]
     fn a_holder_that_exits_71_then_is_signalled_then_crashes_is_busy_twice_then_failed() {
         let (jar, mut owner) = started();
@@ -682,10 +676,9 @@ mod linux {
         path
     }
 
-    /// The owner's ruling: a binary whose interpreter can't be run is the
-    /// binary's fault, and the upgrade fails (7). The holder puts such a
-    /// binary in place of the jar's copy, so the jar's real `exec` of it
-    /// fails `ELIBBAD`.
+    /// A binary whose interpreter can't be run is the binary's fault, and the
+    /// upgrade fails (7). The holder puts such a binary in place of the jar's
+    /// copy, so the jar's real `exec` of it fails `ELIBBAD`.
     #[test]
     fn an_exec_refused_elibbad_fails_the_upgrade() {
         let (jar, mut owner) = started();
@@ -703,9 +696,9 @@ mod linux {
         assert_eq!(r, reason::UPGRADE_FAILED, "ELIBBAD at the exec: {why}");
     }
 
-    /// The owner's ruling, at the validator's start: the same binary named
-    /// in the upgrade can't start its validator (`ELIBBAD`), and the
-    /// upgrade is rejected (6), as for any binary that can't start there.
+    /// At the validator's start, the same binary named in the upgrade can't
+    /// start its validator (`ELIBBAD`), and the upgrade is rejected (6), as for
+    /// any binary that can't start there.
     #[test]
     fn a_validator_refused_elibbad_is_rejected() {
         let (jar, mut owner) = started();
@@ -723,9 +716,9 @@ mod linux {
     }
 }
 
-/// #2090, F22: an ack of the exit sent before there is one isn't taken for
-/// it. The jar still sends its owner the exit when it comes, runs on until
-/// that is acknowledged, and then ends.
+/// An ack of the exit sent before there is one isn't taken for it. The jar
+/// still sends its owner the exit when it comes, runs on until that is
+/// acknowledged, and then ends (#2090).
 #[test]
 fn an_ack_before_the_exit_is_not_taken_for_it() {
     let mut jar = Jar::start(&[], &sh("read go; exit 3"));

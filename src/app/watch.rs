@@ -82,10 +82,10 @@ pub enum WatchCommand {
     SyncListing {
         dir: PathBuf,
         gitdir: Option<PathBuf>,
-        /// The **second** commander's (column `b`) listing dir + gitdir, watched
-        /// the same way as the primary's so `b`'s git markers refresh on
-        /// fs-events too (not just the ≤1 s poll PR E left). `None` when no
-        /// second commander is open.
+        /// The **second** commander's (column `b`) listing dir + gitdir,
+        /// watched the same way as the primary's so `b`'s git markers refresh
+        /// on fs-events too (not just the ≤1 s poll). `None` when no second
+        /// commander is open.
         dir_right: Option<PathBuf>,
         gitdir_right: Option<PathBuf>,
         /// The vertical-split preview's source file (`None` when no split is

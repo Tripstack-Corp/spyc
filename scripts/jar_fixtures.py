@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drive every released `spyc` and `spyc-jar` with this build (the 3.0 review's A8, F4).
+"""Drive every released `spyc` and `spyc-jar` with this build (#1361).
 
 A released jar is an old image for as long as its program runs, and a
 released spyc, its MCP proxy and its `spyc attach` run on beside a later

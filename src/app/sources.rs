@@ -1,5 +1,4 @@
-//! Non-input event sources feeding `App::run` (MVU Phase 3a,
-//! `docs/MVU_PLAN.md`).
+//! Non-input event sources feeding `App::run`.
 //!
 //! The fs-watcher and git worker push onto the unified `Message` channel
 //! (the watcher via a closure `EventHandler`, the git worker via a
@@ -33,12 +32,12 @@ mod ignored;
 
 pub(super) use ignored::IgnoredEvents;
 
-/// MVU Phase 3a: drain every immediately-available message into the
-/// pending buffers, returning the FIRST `Input` encountered (if any).
-/// `FsEvent`/`GitResult` are buffered (processed by the next iteration's
-/// unchanged pre-recv drains); `Tick` is dropped (advisory). Stops at the
-/// first `Input` so Input stays one-per-iteration and FIFO — any messages
-/// after it remain queued for the next `recv`.
+/// Drain every immediately-available message into the pending buffers,
+/// returning the FIRST `Input` encountered (if any). `FsEvent`/`GitResult` are
+/// buffered (processed by the next iteration's pre-recv drains); `Tick` is
+/// dropped (advisory). Stops at the first `Input` so Input stays
+/// one-per-iteration and FIFO — any messages after it remain queued for the
+/// next `recv`.
 pub fn coalesce_pending(
     rx: &std::sync::mpsc::Receiver<Message>,
     fs_pending: &mut Vec<notify::Event>,
@@ -49,9 +48,9 @@ pub fn coalesce_pending(
         match m {
             Message::FsEvent(e) => fs_pending.push(e),
             Message::GitResult(r) => git_pending.push(r),
-            // MVU Phase 3d: an MCP request carries its reply Sender — it MUST
-            // be buffered (dropping it strands the client on its 5s timeout),
-            // never join the no-op drop arm below.
+            // An MCP request carries its reply Sender — it MUST be buffered
+            // (dropping it strands the client on its 5s timeout), never join
+            // the no-op drop arm below.
             Message::Mcp(req) => mcp_pending.push(*req),
             // Every wake collapses to nothing here: the outcome rides a
             // `runtime.*` slot (or the producer's own channel) and the pre-recv
@@ -84,19 +83,18 @@ fn coalesce_tail(
     })
 }
 
-/// MVU Phase 3a: having received, *coalesce* — buffer every
-/// immediately-available FsEvent/GitResult/Mcp into the pending Vecs
-/// (drained at the top of the next iteration) and surface only an
-/// Input (or a Tick/Timeout/Disconnected) to the dispatch match.
-/// This collapses a burst into a single wakeup and bounds Input
-/// latency to one iteration. Input is NEVER handled inside the
-/// coalesce loop (an `Effect::ForegroundExec` parks the reader /
-/// re-inits the TUI), only surfaced for the arm — and the coalesce stops at
-/// the first one, so Input stays one-per-iteration and FIFO.
+/// Having received, *coalesce* — buffer every immediately-available
+/// FsEvent/GitResult/Mcp into the pending Vecs (drained at the top of the next
+/// iteration) and surface only an Input (or a Tick/Timeout/Disconnected) to the
+/// dispatch match. This collapses a burst into a single wakeup and bounds Input
+/// latency to one iteration. Input is NEVER handled inside the coalesce loop
+/// (an `Effect::ForegroundExec` parks the reader / re-inits the TUI), only
+/// surfaced for the arm — and the coalesce stops at the first one, so Input
+/// stays one-per-iteration and FIFO.
 ///
-/// Lives next to [`coalesce_pending`] so the recv-arm buffering and the
-/// drain can never diverge (H9): the arms here push the just-received
-/// payload, then `coalesce_pending` drains the rest of the burst.
+/// Lives next to [`coalesce_pending`] so the recv-arm buffering and the drain
+/// can never diverge: the arms here push the just-received payload, then
+/// `coalesce_pending` drains the rest of the burst.
 pub fn coalesce_recv(
     recvd: Result<Message, std::sync::mpsc::RecvTimeoutError>,
     rx: &std::sync::mpsc::Receiver<Message>,
@@ -111,9 +109,9 @@ pub fn coalesce_recv(
             ctx.git_pending.push(r);
             coalesce_tail(rx, ctx)
         }
-        // MVU Phase 3d: buffer the MCP request (carries its reply
-        // Sender), collapse companions, synthesize Timeout so the
-        // pre-recv MCP drain executes it + replies.
+        // Buffer the MCP request (carries its reply Sender), collapse
+        // companions, synthesize Timeout so the pre-recv MCP drain executes it +
+        // replies.
         Ok(Message::Mcp(req)) => {
             ctx.mcp_pending.push(*req);
             coalesce_tail(rx, ctx)
@@ -134,11 +132,11 @@ pub fn coalesce_recv(
     }
 }
 
-/// MVU Phase 3a: the run loop's reader-death exit decision, shared by the
-/// Timeout arm (gated on `reader_done`) and the Disconnected arm. Drains a
-/// recorded fatal reader error into an `Err` (preserving the prior
-/// `event::read()?` contract); `Ok(())` means a clean stop. Receiving the
-/// error consumes it, so it isn't propagated twice.
+/// The run loop's reader-death exit decision, shared by the Timeout arm (gated
+/// on `reader_done`) and the Disconnected arm. Drains a recorded fatal reader
+/// error into an `Err` (preserving the prior `event::read()?` contract);
+/// `Ok(())` means a clean stop. Receiving the error consumes it, so it isn't
+/// propagated twice.
 pub fn take_reader_result(read_err: &Receiver<std::io::Error>) -> Result<()> {
     match read_err.try_recv() {
         Ok(e) => Err(super::proc::reader_error(e)),
@@ -158,12 +156,12 @@ const fn is_arrival(kind: notify::EventKind) -> bool {
 }
 
 impl App {
-    /// MVU Phase 3a: fold one buffered watcher event into the
-    /// listing-refresh debounce state. Extracted verbatim from the old
-    /// pre-recv `rx.try_recv()` drain so the recv-arm buffering and this
-    /// drain can never diverge. Stamps against the caller's `now_pre` (the
-    /// per-iteration clock), matching the old per-event read position;
-    /// bumps `activity.live.watcher_events` once per event (not per path).
+    /// Fold one buffered watcher event into the listing-refresh debounce state.
+    /// Extracted verbatim from the old pre-recv `rx.try_recv()` drain so the
+    /// recv-arm buffering and this drain can never diverge. Stamps against the
+    /// caller's `now_pre` (the per-iteration clock), matching the old per-event
+    /// read position; bumps `activity.live.watcher_events` once per event (not
+    /// per path).
     pub fn ingest_fs_event(
         &mut self,
         ev: &notify::Event,
@@ -197,12 +195,11 @@ impl App {
         }
     }
 
-    /// MVU Phase 6 PR-C: the pre-recv filesystem step — drain the buffered
-    /// `fs_pending` FsEvents (via `ingest_fs_event`), reload config on a config
-    /// hit, then run the trailing-debounce/max-defer listing refresh
-    /// (`should_fire_refresh`) and keep the advisory `RefreshQuiet` deadline
-    /// armed at the predicate edge. Verbatim move of the old inline block; the
-    /// debounce state (`last_event_at` / `first_event_after_refresh` /
+    /// The pre-recv filesystem step — drain the buffered `fs_pending` FsEvents
+    /// (via `ingest_fs_event`), reload config on a config hit, then run the
+    /// trailing-debounce/max-defer listing refresh (`should_fire_refresh`) and
+    /// keep the advisory `RefreshQuiet` deadline armed at the predicate edge.
+    /// The debounce state (`last_event_at` / `first_event_after_refresh` /
     /// `last_refresh`) is threaded as `&mut` so it persists across iterations.
     /// Returns whether a redraw is needed (the caller uses `draw_reason = 3`).
     pub(crate) fn ingest_fs_and_maybe_refresh(
@@ -318,14 +315,13 @@ impl App {
         needs_draw
     }
 
-    /// MVU Phase 3d: whether the ~1 Hz `CaptureTick` deadline should be armed
-    /// — i.e. a streaming view whose elapsed-timer title must keep advancing
-    /// now that `MAX_IDLE_CAP` is gone. True for a live `!cmd` capture, or a
-    /// `:task N` viewer whose *viewed* task is genuinely still running
-    /// (Running AND its host hasn't hit EOF — a closed-but-not-yet-finalized
-    /// task must NOT re-pin the tick, or idle CPU never settles). Disarmed the
-    /// instant the capture finishes / the viewed task exits, so idle draws
-    /// stay at 0.
+    /// Whether the ~1 Hz `CaptureTick` deadline should be armed — i.e. a
+    /// streaming view whose elapsed-timer title must keep advancing. True for a
+    /// live `!cmd` capture, or a `:task N` viewer whose *viewed* task is
+    /// genuinely still running (Running AND its host hasn't hit EOF — a
+    /// closed-but-not-yet-finalized task must NOT re-pin the tick, or idle CPU
+    /// never settles). Disarmed the instant the capture finishes / the viewed
+    /// task exits, so idle draws stay at 0.
     pub(crate) fn capture_tick_should_arm(&self) -> bool {
         if self.runtime.pending_capture.is_some() {
             return true;
@@ -342,15 +338,13 @@ impl App {
             })
     }
 
-    /// MVU Phase 3a: apply one buffered git-worker result — the SOLE
-    /// apply/count/take site (the recv arm + coalesce only buffer). Bumps
-    /// `activity.live.git_results` per delivered result (before the generation
-    /// gate), records the request roundtrip on the first result after a
-    /// request, then applies it (generation-/repo-gated inside
-    /// `apply_git_worker_result`). Returns `true` when the apply changed
-    /// state — the caller then redraws and marks the context dirty.
-    /// Extracted verbatim from the old pre-recv `git_result_rx.try_recv()`
-    /// drain.
+    /// Apply one buffered git-worker result — the SOLE apply/count/take site
+    /// (the recv arm + coalesce only buffer). Bumps `activity.live.git_results`
+    /// per delivered result (before the generation gate), records the request
+    /// roundtrip on the first result after a request, then applies it
+    /// (generation-/repo-gated inside `apply_git_worker_result`). Returns
+    /// `true` when the apply changed state — the caller then redraws and marks
+    /// the context dirty.
     pub fn ingest_git_result(&mut self, result: state::GitWorkerResult) -> bool {
         self.view.activity.live.git_results = self.view.activity.live.git_results.saturating_add(1);
         // Roundtrip duration: when the requesting column sent it (set by
@@ -436,13 +430,13 @@ mod tests {
         tx.send(Message::GitResult(git_result(0, state::ProjectId::new())))
             .unwrap();
         tx.send(Message::Tick(Deadline::GitPoll)).unwrap();
-        // MVU Phase 3d: pager-stream/finder wakes collapse to nothing buffered
-        // (the data rides their own channels; the loop re-drains on re-entry).
+        // Pager-stream/finder wakes collapse to nothing buffered (the data
+        // rides their own channels; the loop re-drains on re-entry).
         tx.send(Message::Wake(Wake::PagerStream)).unwrap();
         tx.send(Message::Wake(Wake::PagerStream)).unwrap();
         tx.send(Message::Wake(Wake::Find)).unwrap();
-        // MVU Phase 3d: an MCP request carries its reply Sender — it MUST be
-        // buffered into mcp_pending, NEVER dropped (else the client strands).
+        // An MCP request carries its reply Sender — it MUST be buffered into
+        // mcp_pending, NEVER dropped (else the client strands).
         let (reply, _reply_rx) = mpsc::channel();
         tx.send(Message::Mcp(Box::new(crate::mcp_cmd::McpRequest {
             command: crate::mcp_cmd::McpCommand::ClearPicks,
@@ -626,8 +620,8 @@ mod tests {
         crate::state::with_state_root(tmp.path(), || {
             let app = App::test_app(tmp.path().to_path_buf());
             // No capture, no task viewer → nothing streams, so CaptureTick
-            // stays disarmed. With MAX_IDLE_CAP gone (3d), this is what keeps
-            // a fully-idle loop blocked on recv() with 0 wakes/sec.
+            // stays disarmed. This is what keeps a fully-idle loop blocked on
+            // recv() with 0 wakes/sec.
             assert!(!app.capture_tick_should_arm());
         });
     }

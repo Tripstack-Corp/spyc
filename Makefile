@@ -140,21 +140,21 @@ test-shard: target-cap ## Run one part of the tests (SHARD=docs|guards|lib|progr
 test-shards-check: target-cap ## Check that CI's parts hold each test of `make test` once
 	scripts/test-shard.sh --check
 
-# S3: upgrades both ways between this jar and one built to differ (wire and
-# blob version 2, a frame version 1 doesn't know), built apart so the feature
-# never reaches this build's own jar.
+# Upgrades both ways between this jar and one built to differ (wire and blob
+# version 2, a frame version 1 doesn't know), built apart so the feature never
+# reaches this build's own jar.
 .PHONY: test-jar-differ
 test-jar-differ: ## Upgrade tests against a jar built to differ (part of make test)
 	cargo build --locked --bin spyc-jar --features spyc-jar/differ --target-dir $(TARGET_DIR)/differ
 	SPYC_JAR_DIFFER_BIN=$(TARGET_DIR)/differ/debug/spyc-jar cargo test --locked --test jar_differ -- --include-ignored
 	SPYC_JAR_DIFFER_BIN=$(TARGET_DIR)/differ/debug/spyc-jar cargo test --locked --test jar_compat -- --include-ignored
 
-# A8: every release's spyc and spyc-jar from 3.0.0-rc.1 on, rcs included,
-# beside this build (tests/jar_compat.rs, with SPYC_OLD_BIN and SPYC_JAR_OLD_BIN
-# naming them). scripts/jar_fixtures.py fetches each from its release's tarball
-# into the build directory once; a release tag with no release, or a tarball it
-# can't have, fails the run. With no release yet it runs the tests once against
-# this build's own. Needs `gh` and the network. CI runs it on Linux and macOS.
+# Every release's spyc and spyc-jar from 3.0.0-rc.1 on, rcs included, beside
+# this build (tests/jar_compat.rs, with SPYC_OLD_BIN and SPYC_JAR_OLD_BIN naming
+# them). scripts/jar_fixtures.py fetches each from its release's tarball into
+# the build directory once; a release tag with no release, or a tarball it can't
+# have, fails the run. With no release yet it runs the tests once against this
+# build's own. Needs `gh` and the network. CI runs it on Linux and macOS.
 .PHONY: test-jar-compat
 test-jar-compat: target-cap ## Drive each released spyc and spyc-jar (3.0.0-rc.1 on) with this build (needs gh)
 	cargo build --locked --bin spyc-jar --features spyc-jar/differ --target-dir $(TARGET_DIR)/differ

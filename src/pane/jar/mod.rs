@@ -3,24 +3,23 @@
 //! [`Jarred`]'s stand-ins for the PTY master and the child.
 //!
 //! - [`place`]: where the sockets, tokens and the binary are, and the sweep of
-//!   sockets whose jars are gone (R32).
-//! - `tokens`: each jar's token, on its standard input and in a `0600` file
-//!   (R26).
+//!   sockets whose jars are gone.
+//! - `tokens`: each jar's token, on its standard input and in a `0600` file.
 //! - [`attach`]: `spyc attach`, a terminal attached to a session's own jar.
 //! - `exit_watch`: the end of a jar that can't be reached, heard from the
 //!   kernel (#1800).
 //! - `link`: the connection, its reader thread and the `portable-pty` traits.
 //! - [`listing`]: `spyc --jars`.
-//! - `offsets`: the jar offset of what the pane has parsed (finding 8).
+//! - `offsets`: the jar offset of what the pane has parsed.
 //! - [`orphans`]: jars no spyc owns, found and discarded.
 //! - `quit_ended`: a jar a restore finds as the quit before it ends it.
-//! - `repaint`: the program made to draw its screen again after a gap (R12c).
-//! - [`session`]: a session's own jar, the one spyc itself runs in (S4).
+//! - `repaint`: the program made to draw its screen again after a gap.
+//! - [`session`]: a session's own jar, the one spyc itself runs in.
 //! - [`snapshots`]: when a pane's engine is snapshotted, and its storing.
 //! - `spec`: a pane's jar, asked for.
 //! - `start_token`: a start's token, in place before its jar runs and given
 //!   back if it doesn't, one start of a jar at a time (#2512).
-//! - [`store`]: the jar binaries every jar starts from (decision L).
+//! - [`store`]: the jar binaries every jar starts from.
 //! - `take`: a running jar taken back, and a program ended in its jar before
 //!   its tab starts again.
 //! - `welcome`: why a new jar's start failed before it welcomed spyc.
@@ -39,10 +38,10 @@
 //! the pane starts from the jar's snapshot and the jar replays what the
 //! program printed since. A jar that won't take it (another spyc owns it, or
 //! this one has no token for it) leaves the tab `[detached]`, its screen
-//! saying why, and nothing is started in its place (finding 7). Every start
-//! whose record names a jar asks [`held`] first: a program that jar may
-//! still hold is taken back or ended there, never started beside it
-//! (SPYC-TRAP `jar-never-twice`).
+//! saying why, and nothing is started in its place. Every start whose record
+//! names a jar asks [`held`] first: a program that jar may still hold is
+//! taken back or ended there, never started beside it (SPYC-TRAP
+//! `jar-never-twice`).
 
 pub mod attach;
 mod closing;
@@ -210,9 +209,9 @@ impl std::error::Error for NoUsableJar {}
 // SPYC-TRAP(jar-never-twice): every start whose record names a jar asks here
 // first; no start of a program reaches a PTY around it.
 //
-// R4-1: a record that names the jar's process too (`process`) is held while
-// that process runs, whatever its files say: a logout and a login between two
-// of the jar's checks leave a running jar with no socket and no lock file.
+// A record that names the jar's process too (`process`) is held while that
+// process runs, whatever its files say: a logout and a login between two of
+// the jar's checks leave a running jar with no socket and no lock file.
 pub fn held(record: Option<&Path>, process: Option<JarProcess>) -> Option<&Path> {
     record.filter(|s| match socket_state(s) {
         SocketState::Live | SocketState::Unknown => true,
@@ -221,8 +220,8 @@ pub fn held(record: Option<&Path>, process: Option<JarProcess>) -> Option<&Path>
 }
 
 /// Whether the jar `process` names still runs, as the one judge of a saved
-/// process (`proc_group::saved`, which #1352's spycs share) says: this
-/// user's, alive, started when it did, or alive and this user's with a start
+/// process (`proc_group::saved_exactly`, whose rule #1352's spycs share)
+/// says: this user's, alive, started when it did, or alive and this user's with a start
 /// that can't be read just now, which is held rather than started beside.
 /// Another user's process is no jar of this user's.
 pub fn runs(process: JarProcess) -> bool {
@@ -324,7 +323,7 @@ pub struct Jarred {
     pub child: Box<dyn Child + Send + Sync>,
     /// The start a stand-in stands in for, `None` for anything else.
     pub start: Option<Watch>,
-    /// Where the terminal's replies to the program's queries go (R15).
+    /// Where the terminal's replies to the program's queries go.
     pub replies: Box<dyn Write + Send>,
     /// `None` for a detached tab, whose jar answers to someone else.
     pub signals: Option<Signals>,
@@ -337,7 +336,7 @@ pub struct Jarred {
     /// The jar as a process, which a saved session records with `socket`.
     pub process: Option<JarProcess>,
     /// A detached tab's whose jar runs but couldn't be reached: `^a R`
-    /// takes it back once it can be (R4-1).
+    /// takes it back once it can be.
     pub unreached: bool,
     /// The program the jar runs, as a process: what a restart looks for once
     /// the jar is lost, since a program that ignores the hangup outlives it
@@ -408,13 +407,13 @@ fn as_screen(text: &str) -> String {
     text.replace('\n', "\r\n")
 }
 
-/// The jar's key for its owner's MCP socket (R30a).
+/// The jar's key for its owner's MCP socket.
 const OWNER_MCP: &str = "owner_mcp";
 
-/// R30a: the MCP socket of the spyc that owns the jar at `socket`, as the jar
-/// says; `None` while no spyc owns it, or when it doesn't answer. Asked as a
-/// lookup, which needs no token, of a socket of this user's in a directory
-/// that is this user's alone (finding 14, the 3.0 review's E2).
+/// `JAR_PROTOCOL.md` R30a: the MCP socket of the spyc that owns the jar at
+/// `socket`, as the jar says; `None` while no spyc owns it, or when it
+/// doesn't answer. Asked as a lookup, which needs no token, of a socket of
+/// this user's in a directory that is this user's alone (#1404).
 pub fn owner_mcp(socket: &Path) -> Option<std::path::PathBuf> {
     owner_mcp_answered(socket).ok().flatten()
 }
@@ -436,9 +435,9 @@ const _: () = assert!(UPGRADE_WAIT.as_millis() > spyc_jar::limits::UPGRADE_AT_MO
 pub struct Signals(Arc<Link>);
 
 impl Signals {
-    /// Ask the jar to run `binary`, a store entry, in place (R33), named to
-    /// it through the held state root (`state::private::jar_path`), and wait
-    /// for its answer. The connection's own threads go on pinging and taking
+    /// Ask the jar to run `binary`, a store entry, in place, named to it
+    /// through the held state root (`state::private::jar_path`), and wait for
+    /// its answer. The connection's own threads go on pinging and taking
     /// output meanwhile.
     pub fn upgrade(&self, binary: &std::path::Path, wait: Duration) -> UpgradeAnswer {
         let link = &self.0;
@@ -523,7 +522,7 @@ impl Signals {
             .reached()
     }
 
-    /// Whether the jar has answered nothing for a while after a ping (C3).
+    /// Whether the jar has answered nothing for a while after a ping.
     pub fn silent(&self) -> bool {
         self.0.silent.load(std::sync::atomic::Ordering::Acquire)
     }
@@ -541,7 +540,7 @@ impl Signals {
         self.0.met.get().copied()
     }
 
-    /// What the jar refused of this connection since last asked (C4).
+    /// What the jar refused of this connection since last asked.
     pub fn take_notes(&self) -> Vec<String> {
         std::mem::take(&mut *self.0.notes.lock().unwrap_or_else(PoisonError::into_inner))
     }
@@ -570,12 +569,12 @@ impl Signals {
         self.0.severed.load(std::sync::atomic::Ordering::Acquire)
     }
 
-    /// Tell the jar what it holds (R18): each key whose value it hasn't been
-    /// sent yet. The jar keeps them when its owner goes, and needs none once
-    /// its program has ended (#2498). A value refused is refused for good, over
-    /// the frame limit or on a connection that has ended, so it isn't sent
-    /// again: the loop tells each jar on every pass, and each one an ended
-    /// connection refuses is counted among what the jar never took (#2206).
+    /// Tell the jar what it holds: each key whose value it hasn't been sent
+    /// yet. The jar keeps them when its owner goes, and needs none once its
+    /// program has ended (#2498). A value refused is refused for good, over the
+    /// frame limit or on a connection that has ended, so it isn't sent again:
+    /// the loop tells each jar on every pass, and each one an ended connection
+    /// refuses is counted among what the jar never took (#2206).
     pub fn tell(&self, info: &[(&str, &str)]) {
         if self.0.program_ended() {
             return;
@@ -634,8 +633,7 @@ pub const WRITE_STALL: Duration = Duration::from_secs(20);
 
 /// Whether a wait on a jar outlasts the longest it can be silent, so giving
 /// up on a busy jar never ends a connection, leaves a tab detached or fails a
-/// start (finding 7). Whether a jar has gone is its lock's to say, never a
-/// wait's.
+/// start. Whether a jar has gone is its lock's to say, never a wait's.
 const fn outwaits_a_parked_jar(wait: Duration) -> bool {
     wait.as_millis() > spyc_jar::limits::PARKED_AT_MOST.as_millis()
 }
@@ -926,7 +924,7 @@ fn answer(
         Some(status) if status.code() == Some(spyc_jar::cli::WIRE_NOT_SERVED) => {
             Err(jar_ended(status))
         }
-        // Past its hello, the jar may have started the program (C11); its
+        // Past its hello, the jar may have started the program; its
         // connection closing then is its end, whether or not its exit has
         // been collected yet.
         Some(status) => Err(Unwelcomed(Some(status)).into()),
@@ -959,9 +957,9 @@ fn connect(
         .split_queued(PING_EVERY, WRITE_STALL)
         .map_err(|unsplit| unsplit.error)?;
     out.send(&Msg::Replay { from: from.replay })?;
-    // R30a: the jar names its owner's MCP socket to the pane's proxy and hooks,
-    // which follow it to this spyc after a crash, a handover or an upgrade.
-    // The jar forgets it when this connection goes.
+    // The jar names its owner's MCP socket to the pane's proxy and hooks, which
+    // follow it to this spyc after a crash, a handover or an upgrade. The jar
+    // forgets it when this connection goes.
     if let Some(mcp) = crate::mcp::socket_path() {
         out.send(&Msg::SetInfo {
             key: OWNER_MCP.into(),

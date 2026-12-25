@@ -80,7 +80,7 @@ pub struct Spec {
     /// A restored tab's: the socket its jar was at, whose jar, still running,
     /// it takes back rather than start its program again.
     pub adopt: Option<PathBuf>,
-    /// That jar as a process, when the record names it (R4-1).
+    /// That jar as a process, when the record names it.
     pub adopt_process: Option<JarProcess>,
     /// A live tab's whose jar ended its lease: its jar is taken back, or the
     /// tab ends, its program never started afresh.
@@ -93,9 +93,9 @@ pub struct Spec {
     /// save names, this one, left has ended too. Any other take-back, such as
     /// an orphan's (#2131), shows how its program ended.
     pub after_quit: Option<Earlier>,
-    /// A lapsed capture's or task's (C6): the jar offset its host had read
-    /// to, from which the replay starts rather than at the jar's oldest
-    /// byte, so what it already shows isn't shown twice.
+    /// A lapsed capture's or task's: the jar offset its host had read to,
+    /// from which the replay starts rather than at the jar's oldest byte, so
+    /// what it already shows isn't shown twice.
     pub replay_from: Option<u64>,
     /// How long the jar keeps its program's output and exit for an owner
     /// that isn't there (`spyc_jar::cli::Start::exit_linger`).
@@ -147,7 +147,7 @@ impl Spec {
     }
 
     /// This spec for a lapsed capture or task whose host had read its jar's
-    /// output up to `offset` (C6).
+    /// output up to `offset`.
     #[must_use]
     pub const fn replaying_from(mut self, offset: Option<u64>) -> Self {
         self.replay_from = offset;

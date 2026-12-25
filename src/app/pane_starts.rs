@@ -1,21 +1,20 @@
-//! A jarred tab's start, off the loop (finding 5). Starting a jar, or taking
-//! a restored tab's back, waits on it: the store's check of the first jar,
-//! a jar's first run, an upgrade it's parked in. So the tab opens at once on
-//! a stand-in that says so, a worker launches its pane, and the pane takes
-//! the stand-in's place when it lands ([`App::apply_pane_starts`], in the
-//! pre-recv drain). A jar that never started its program leaves the tab
-//! `[not started]`, why on its screen, and `^a R` starts it again, unless
-//! the start had run: then nothing names what it started (option 1), and
-//! `^a x` closes the tab. One refused beside what the tab's program left
-//! started nothing, and `^a R` starts the tab once that has gone (#1910); one
-//! that failed before it looked leaves the program for `^a R` to look for
-//! (#2494).
+//! A jarred tab's start, off the loop. Starting a jar, or taking a restored
+//! tab's back, waits on it: the store's check of the first jar, a jar's first
+//! run, an upgrade it's parked in. So the tab opens at once on a stand-in that
+//! says so, a worker launches its pane, and the pane takes the stand-in's place
+//! when it lands ([`App::apply_pane_starts`], in the pre-recv drain). A jar
+//! that never started its program leaves the tab `[not started]`, why on its
+//! screen, and `^a R` starts it again, unless the start had run: then nothing
+//! names what it started (#1792), and `^a x` closes the tab. One refused beside
+//! what the tab's program left started nothing, and `^a R` starts the tab once
+//! that has gone (#1910); one that failed before it looked leaves the program
+//! for `^a R` to look for (#2494).
 //!
 //! A live tab whose jar ended this spyc's lease, as a spyc stopped past its
-//! jars' deadline finds, is taken back the same way (S2b): it stays labelled
-//! `[detached]` on a stand-in while a worker takes the jar back, and the
-//! pane starts from the jar's snapshot and replay, losing nothing the jar's
-//! ring held.
+//! jars' deadline finds, is taken back the same way: it stays labelled
+//! `[detached]` on a stand-in while a worker takes the jar back, and the pane
+//! starts from the jar's snapshot and replay, losing nothing the jar's ring
+//! held.
 //!
 //! Every start whose record names a jar (a restored tab's saved one, the
 //! one a restart replaces) asks that jar first ([`jar::held`], SPYC-TRAP
@@ -23,15 +22,15 @@
 //! or, for a restart, ends it there and sees the jar go before anything
 //! starts; with jars off, a restored tab whose jar runs comes back
 //! `[detached]`, saying why and what to do. A retake closes the tab's old
-//! connection before it asks for the lease (P1).
+//! connection before it asks for the lease.
 //!
 //! What's typed into a starting tab is dropped: nothing runs to read it, and
 //! keys held back would reach a program that has drawn a prompt they weren't
 //! typed for. A tab closed or restarted while it starts takes nothing: the
 //! pane that lands for it is ended at once. A quit waits for every start in
-//! flight and ends what it started (`in_flight`, ruling 93). A landing lands only on the
-//! stand-in of the start that launched it, never on a later start that took
-//! the tab's id back, as a restore does (#1792).
+//! flight and ends what it started (`in_flight`). A landing lands only on the
+//! stand-in of the start that launched it, never on a later start that took the
+//! tab's id back, as a restore does (#1792).
 
 use std::path::{Path, PathBuf};
 
@@ -134,7 +133,7 @@ impl<'a> Record<'a> {
         }
     }
 
-    /// That jar as a process, when the record names it (R4-1).
+    /// That jar as a process, when the record names it.
     pub(super) const fn process(self) -> Option<jar::JarProcess> {
         match self {
             Self::None | Self::Lost(..) => None,
@@ -452,8 +451,8 @@ impl App {
                     launched => launched,
                 };
             }
-            // C1: with jars off, a restored tab whose jar runs is left to it,
-            // keeping what the tab knew of its program (the table's D9).
+            // With jars off, a restored tab whose jar runs is left to it,
+            // keeping what the tab knew of its program (#1792).
             (
                 false,
                 Some(socket),
@@ -513,10 +512,11 @@ impl App {
         )
     }
 
-    /// Take back each live tab whose jar ended this spyc's lease (decision
-    /// G), and each whose jar, running where it couldn't be reached, has ended
-    /// since, which the take-back then says (#1800): its pane in a stand-in's
-    /// hands while a worker does. Whether any.
+    /// Take back each live tab whose jar ended this spyc's lease
+    /// (`JAR_PROTOCOL.md`, decision G), and each whose jar, running where it
+    /// couldn't be reached, has ended since, which the take-back then says
+    /// (#1800): its pane in a stand-in's hands while a worker does. Whether
+    /// any.
     pub(crate) fn retake_lapsed_tabs(&mut self) -> bool {
         let lapsed: Vec<_> = self
             .runtime
@@ -537,7 +537,7 @@ impl App {
 
     /// Take back the jar of `project`'s tab `tab`, its pane in a stand-in's
     /// hands while a worker does: a tab whose jar ended its lease, or one
-    /// detached because its jar couldn't be reached (R4-1).
+    /// detached because its jar couldn't be reached.
     fn retake_tab(&mut self, project: ProjectId, tab: &str) {
         let Some(entry) = self
             .runtime
@@ -559,7 +559,7 @@ impl App {
         // doesn't: another spyc may have had that jar since.
         let unreached = entry.pane.host.jar_facts().unreached;
         let kept = Some(had).filter(|had| unreached && matches!(had, Earlier::Ran { .. }));
-        // P1: the old connection closes before the lease is asked for.
+        // The old connection closes before the lease is asked for.
         entry.pane.host.sever_jar();
         let (rows, cols) = entry.pane.host.last_size;
         let launch = JarredLaunch {
@@ -637,8 +637,8 @@ impl App {
             .socket()
             .map(Path::to_path_buf)
             .or_else(|| lost.as_ref().map(|l| l.0.clone()));
-        // The jar a start asks for, which the tab keeps once the start has
-        // made it forget its program (option 1): a save taken meanwhile says it.
+        // The jar a start asks for, which the tab keeps once the start has made
+        // it forget its program (#1792): a save taken meanwhile says it.
         if matches!(taking, Taking::Start { .. }) {
             launch
                 .forget
@@ -1007,11 +1007,10 @@ mod tests {
         );
     }
 
-    /// P1: a retake closes the tab's old connection before it asks for the
-    /// lease, so the jar it asks has let that connection go or is letting it.
-    /// No test can see the order from outside (the worker's request and the
-    /// loop's close race), so this reads it in `retake_lapsed_tabs`. Fails
-    /// closed.
+    /// A retake closes the tab's old connection before it asks for the lease,
+    /// so the jar it asks has let that connection go or is letting it. No test
+    /// can see the order from outside (the worker's request and the loop's
+    /// close race), so this reads it in `retake_lapsed_tabs`. Fails closed.
     #[test]
     fn a_retake_closes_its_old_connection_before_it_asks() {
         let starts = crate::guard_support::production_half(include_str!("pane_starts.rs"));

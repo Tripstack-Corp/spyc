@@ -160,12 +160,12 @@ fn kept(world: &World, a: &Spyc, (giver, name): (i32, &str), gave: &[PathBuf], b
     );
 }
 
-/// The owner's ruling on #1943: a spyc whose answer to `spyc/release` isn't
-/// written within its wait (its socket thread held before the write, the
-/// wait cut to a second) closes the asking connection and keeps its
-/// session: every jar its own, connected, the spyc running, saying the
-/// handover wasn't confirmed. The asking spyc takes nothing; when it asks
-/// again, the answer written, it takes the session whole.
+/// #1943: a spyc whose answer to `spyc/release` isn't written within its wait
+/// (its socket thread held before the write, the wait cut to a second) closes
+/// the asking connection and keeps its session: every jar its own, connected,
+/// the spyc running, saying the handover wasn't confirmed. The asking spyc
+/// takes nothing; when it asks again, the answer written, it takes the
+/// session whole.
 #[test]
 fn a_release_whose_answer_isnt_written_in_time_keeps_the_session() {
     let _turn = Turn::take();
@@ -193,9 +193,9 @@ fn a_release_whose_answer_isnt_written_in_time_keeps_the_session() {
     no_check_fired(&world, "after the release");
 }
 
-/// The owner's ruling on #1943: a spyc whose answer to `spyc/release` fails
-/// to be written (`probe.release-unwritten`) keeps its session as above,
-/// and the asking spyc takes nothing.
+/// #1943: a spyc whose answer to `spyc/release` fails to be written
+/// (`probe.release-unwritten`) keeps its session as above, and the asking
+/// spyc takes nothing.
 #[test]
 fn a_release_whose_answer_fails_to_be_written_keeps_the_session() {
     let _turn = Turn::take();
@@ -303,12 +303,12 @@ fn a_release_written_part_way_closes_the_asking_connection_itself() {
     no_check_fired(&world, "after the release");
 }
 
-/// The owner's ruling on #1943, on a write that really fails: the asking
-/// spyc is killed while the giving spyc's socket thread stands before the
-/// write of its answer to `spyc/release` (`release.answer`), so the write
-/// meets a closed connection. The giving spyc keeps its session: every jar
-/// its own, connected, the spyc running, saying the write failed, and the
-/// session saved as its own, never as released.
+/// #1943, on a write that really fails: the asking spyc is killed while the
+/// giving spyc's socket thread stands before the write of its answer to
+/// `spyc/release` (`release.answer`), so the write meets a closed connection.
+/// The giving spyc keeps its session: every jar its own, connected, the spyc
+/// running, saying the write failed, and the session saved as its own, never
+/// as released.
 #[test]
 fn a_release_whose_asker_is_gone_when_its_answer_is_written_keeps_the_session() {
     let _turn = Turn::take();
@@ -377,12 +377,12 @@ fn a_release_whose_asker_is_gone_when_its_answer_is_written_keeps_the_session() 
     no_check_fired(&world, "after the release");
 }
 
-/// The owner's ruling on #1943, at the end of the wait: a spyc that keeps its
-/// session because its answer to `spyc/release` wasn't written in time (its
-/// socket thread held at `release.answer`, the wait cut to a second) closes
-/// the asking connection, so the answer, written after while the asking
-/// spyc still waits, never reaches it. The asking spyc takes nothing, and
-/// saves none of the kept session's jars as its own.
+/// #1943, at the end of the wait: a spyc that keeps its session because its
+/// answer to `spyc/release` wasn't written in time (its socket thread held at
+/// `release.answer`, the wait cut to a second) closes the asking connection,
+/// so the answer, written after while the asking spyc still waits, never
+/// reaches it. The asking spyc takes nothing, and saves none of the kept
+/// session's jars as its own.
 #[test]
 fn an_answer_written_after_its_release_was_kept_is_taken_by_no_one() {
     let _turn = Turn::take();

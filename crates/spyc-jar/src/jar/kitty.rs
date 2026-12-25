@@ -1,9 +1,8 @@
-//! Which process group turned on the kitty keyboard flags in force (review
-//! G8h, issue #1448), for a spyc that takes the pane back: its own record of
-//! who pushed them went with the spyc that read the push, and taking the
-//! group in front for their owner sends kitty-encoded keys to a shell in
-//! front of a stopped program that left them on (spyc's SPYC-TRAP
-//! `kitty-keys-follow-the-owner`).
+//! Which process group turned on the kitty keyboard flags in force (#1448), for
+//! a spyc that takes the pane back: its own record of who pushed them went with
+//! the spyc that read the push, and taking the group in front for their owner
+//! sends kitty-encoded keys to a shell in front of a stopped program that left
+//! them on (spyc's SPYC-TRAP `kitty-keys-follow-the-owner`).
 //!
 //! The PTY pump runs every byte the program prints through [`KittyKeys`],
 //! which follows the flags as spyc's terminal engine (libghostty-vt) does:

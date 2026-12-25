@@ -281,12 +281,11 @@ fn a_statusline_report_reaches_the_loop_bounded_and_unlisted() {
 }
 
 /// `spyc shutdown`'s request: a spyc that knows it asks its loop for its
-/// session jar, and that jar whether the token is its own (the 3.0 review,
-/// E1); refused by either, or by a jar that doesn't answer, it answers why
-/// and tells the loop nothing more. One that predates it answers "Method not
-/// found", and the command says that rather than waiting for a quit that
-/// never comes. A token the jar takes is `tests/session_jar.rs`'s, with a
-/// real jar.
+/// session jar, and that jar whether the token is its own (#1406); refused by
+/// either, or by a jar that doesn't answer, it answers why and tells the loop
+/// nothing more. One that predates it answers "Method not found", and the
+/// command says that rather than waiting for a quit that never comes. A token
+/// the jar takes is `tests/session_jar.rs`'s, with a real jar.
 #[test]
 fn a_shutdown_is_answered_and_an_old_spyc_says_it_cannot() {
     let (sender, receiver) = mpsc::channel::<McpRequest>();
@@ -392,9 +391,9 @@ fn a_shutdown_is_answered_and_an_old_spyc_says_it_cannot() {
     assert!(got.is_empty(), "an old spyc's loop hears nothing: {got:?}");
 }
 
-/// #1449 H11: a status hook reaches spyc over its socket, so a state a
-/// later install added counts as working on that path too, not only once
-/// the loop has it: the socket passes the report on rather than refusing it.
+/// #1449: a status hook reaches spyc over its socket, so a state a later
+/// install added counts as working on that path too, not only once the loop
+/// has it: the socket passes the report on rather than refusing it.
 #[test]
 fn a_hooks_state_this_spyc_doesnt_know_reaches_the_loop_over_the_socket() {
     let (sender, receiver) = mpsc::channel::<McpRequest>();

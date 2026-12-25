@@ -1,8 +1,8 @@
 //! The control requests on spyc's MCP socket reach the loop only once it has
-//! said the token they carry is the session's (the 3.0 review, E1). Driven
-//! through `dispatch` with a loop of the test's own, which refuses every
-//! token, and a marker request sent after each, so what the loop heard
-//! before the marker is everything the request asked of it.
+//! said the token they carry is the session's (#1406). Driven through
+//! `dispatch` with a loop of the test's own, which refuses every token, and a
+//! marker request sent after each, so what the loop heard before the marker
+//! is everything the request asked of it.
 
 use super::*;
 use crate::mcp_cmd::{McpRequest, McpResponse};
@@ -116,8 +116,8 @@ fn answer_to(msg: &Value, loop_answer: impl Fn(&str) -> McpResponse + Send + 'st
     serde_json::from_str(body).unwrap_or(Value::Null)
 }
 
-/// `spyc/upgrade` is a request (H7): one whose token is refused is answered
-/// with why, so `spyc attach` hears the refusal rather than nothing.
+/// `spyc/upgrade` is a request (#1408): one whose token is refused is
+/// answered with why, so `spyc attach` hears the refusal rather than nothing.
 #[test]
 fn an_upgrade_request_with_a_refused_token_is_answered_why() {
     let msg = json!({"jsonrpc":"2.0", "id":1, "method":"spyc/upgrade", "params":{"token":"nope"}});
@@ -224,8 +224,8 @@ fn jar_with_token(
     (dir, socket)
 }
 
-/// The jar, not the loop, decides a token (the refuter on E1): one the jar
-/// refuses is refused, though the loop named the jar, and the loop is told.
+/// The jar, not the loop, decides a token: one the jar refuses is refused,
+/// though the loop named the jar, and the loop is told.
 #[test]
 fn a_token_the_jar_refuses_is_refused_and_the_loop_told() {
     let (_dir, socket) = jar_with_token(b"the-jars-own-token");
@@ -254,13 +254,13 @@ fn a_token_the_jar_refuses_is_refused_and_the_loop_told() {
     );
 }
 
-/// #1492, the refuter's case: the loop takes the upgrade up after the socket
-/// thread's own wait for it has ended, and upgrades all the same
-/// (`accept_upgrade` sets `upgrade_pending` whoever still waits). The
-/// answer the socket thread writes carries its own code, -32001, which
-/// `spyc attach` reads as no answer: never -32000's refusal, on which it
-/// attaches. A `spyc attach` of a later install reads this code from an
-/// earlier spyc, so the number is fixed.
+/// #1492: the loop takes the upgrade up after the socket thread's own wait
+/// for it has ended, and upgrades all the same (`accept_upgrade` sets
+/// `upgrade_pending` whoever still waits). The answer the socket thread
+/// writes carries its own code, -32001, which `spyc attach` reads as no
+/// answer: never -32000's refusal, on which it attaches. A `spyc attach` of a
+/// later install reads this code from an earlier spyc, so the number is
+/// fixed.
 #[test]
 fn an_upgrade_the_loop_takes_up_late_is_answered_as_no_answer_not_a_refusal() {
     let (_dir, socket) = jar_with_token(b"tok");

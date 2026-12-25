@@ -1,9 +1,8 @@
 //! Leaf helper functions with no `App`/`Runtime` dependency: time/byte/text
 //! formatting, path + user/host display, a process-group kill, an
 //! untracked-file diff, the pure key/refresh predicates the loop consults, and
-//! the pty cursor placement the render pass calls. Relocated from `app/mod.rs`
-//! (800-LoC campaign); the app-domain glue (`sh_c` → `Effect`,
-//! `row_from_entry` → `RowData`) stays in mod.rs.
+//! the pty cursor placement the render pass calls. The app-domain glue (`sh_c`
+//! → `Effect`, `row_from_entry` → `RowData`) stays in mod.rs.
 
 use std::time::Duration;
 

@@ -1,11 +1,10 @@
 //! The `!` captures and background tasks whose programs run in jars, as a
-//! session saves them and a restore takes them back (S2c). A capture's jar
-//! keeps its output until a spyc reads it, so after a crash `spyc -r`
-//! reopens each as a background task, its jar taken back on a worker
-//! (`app::capture_starts`) and its output replayed from the oldest byte the
-//! jar holds. Its program is never started again: a jar that's gone ends the
-//! task saying so. A restore of a session another spyc still runs takes
-//! none: they're that spyc's.
+//! session saves them and a restore takes them back. A capture's jar keeps its
+//! output until a spyc reads it, so after a crash `spyc -r` reopens each as a
+//! background task, its jar taken back on a worker (`app::capture_starts`) and
+//! its output replayed from the oldest byte the jar holds. Its program is never
+//! started again: a jar that's gone ends the task saying so. A restore of a
+//! session another spyc still runs takes none: they're that spyc's.
 //!
 //! A task whose program may run on without this spyc
 //! ([`TaskStatus::let_go`]), its jar having let spyc go (#1806) or out of

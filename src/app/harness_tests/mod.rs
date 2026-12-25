@@ -1,5 +1,4 @@
-//! Harness-driven tests for the App event loop / lifecycle, relocated from
-//! mod.rs (800-LoC campaign).
+//! Harness-driven tests for the App event loop / lifecycle.
 //!
 //! Each file here opens with `use super::*`, so these imports are the vocabulary
 //! every harness file shares. A name one or two files need, they import.
@@ -223,9 +222,9 @@ fn handle_key_routes_j_to_cursor_down() {
     });
 }
 
-/// PR4: the term-title compose + dedup stay loop-side. First call
-/// emits a `SetTerminalTitle` effect; an unchanged title dedups to
-/// `None` (so `term_title::set` only runs when the title changed).
+/// The term-title compose + dedup stay loop-side. First call emits a
+/// `SetTerminalTitle` effect; an unchanged title dedups to `None` (so
+/// `term_title::set` only runs when the title changed).
 #[test]
 fn term_title_effect_emits_then_dedups() {
     let tmp = tempfile::tempdir().unwrap();
@@ -245,8 +244,8 @@ fn term_title_effect_emits_then_dedups() {
     });
 }
 
-/// PR4: the send/pipe pre-pane guards still short-circuit with no
-/// effect (and flash inline) when no pane is open.
+/// The send/pipe pre-pane guards short-circuit with no effect (and flash
+/// inline) when no pane is open.
 #[test]
 fn send_and_pipe_no_pane_emit_no_effect() {
     let tmp = tempfile::tempdir().unwrap();

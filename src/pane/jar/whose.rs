@@ -8,7 +8,7 @@ use super::{OWNER_MCP, place};
 
 /// What the jar at a proxy's `SPYC_JAR_SOCKET` says of itself.
 pub struct Whose {
-    /// The MCP socket of the spyc that owns it (R30a); `None` while none does.
+    /// The MCP socket of the spyc that owns it; `None` while none does.
     pub owner: Option<PathBuf>,
     /// The tab it holds; `None` for a capture's, or one not told yet.
     pane: Option<String>,

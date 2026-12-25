@@ -1,10 +1,10 @@
-//! A session's own jar (S4, decision D): the jar spyc itself runs in, so a
-//! spyc outlives the terminal it was started from. It is a jar like a pane's,
-//! kept apart by where it lives: `<runtime>/spyc/sessions/<SESSION_NAME>.sock`,
-//! beside the pane jars' directory, named by the session it started as. That
-//! name is its address and never changes; `:name` gives the session another
-//! to go by, kept under spyc's state by its address ([`shown_name`]), and
-//! `spyc attach` finds the session by either.
+//! A session's own jar: the jar spyc itself runs in, so a spyc outlives the
+//! terminal it was started from. It is a jar like a pane's, kept apart by where
+//! it lives: `<runtime>/spyc/sessions/<SESSION_NAME>.sock`, beside the pane
+//! jars' directory, named by the session it started as. That name is its
+//! address and never changes; `:name` gives the session another to go by, kept
+//! under spyc's state by its address ([`shown_name`]), and `spyc attach` finds
+//! the session by either.
 //!
 //! spyc is in its own jar when `SPYC_JAR_SOCKET` names a socket in that
 //! directory and the jar takes spyc as its program, which the jar knows by
@@ -312,11 +312,11 @@ pub fn gone_on_evidence(socket: &Path) -> bool {
 }
 
 /// Whether `token` opens the session jar at `socket`, as the jar itself
-/// answers (the 3.0 review, E1): a control request on spyc's MCP socket must
-/// carry it. The jar compares it with the only copy that counts, its own, in
-/// time that doesn't depend on where they differ, and refuses an empty or
-/// partial one. Asked as a reader that closes at once. An error when the jar
-/// doesn't answer.
+/// answers (#1406): a control request on spyc's MCP socket must carry it. The
+/// jar compares it with the only copy that counts, its own, in time that
+/// doesn't depend on where they differ, and refuses an empty or partial one.
+/// Asked as a reader that closes at once. An error when the jar doesn't
+/// answer.
 pub fn admits(socket: &Path, token: &[u8], wait: Duration) -> anyhow::Result<bool> {
     match super::place::connect(socket, Role::Reader, wait, token) {
         Ok(_) => Ok(true),
@@ -333,9 +333,9 @@ pub fn token_of(socket: &Path) -> Option<Vec<u8>> {
 }
 
 /// Forget the token of the session whose jar is at `socket`, once its jar
-/// has ended or is ending (the 3.0 review, E7): it opens nothing any more,
-/// and a token kept for a name is what a socket planted under that name
-/// would collect. What its last terminal was goes with it.
+/// has ended or is ending (#1402): it opens nothing any more, and a token
+/// kept for a name is what a socket planted under that name would collect.
+/// What its last terminal was goes with it.
 pub fn forget_token(socket: &Path) {
     terminal_file::forget_terminal(socket);
     if let Ok(dir) = super::place::tokens_dir() {
@@ -634,19 +634,18 @@ pub(super) fn start_in(
 }
 
 /// Whether the name at `socket` is free for this start's jar, or whose it
-/// is (#1742). spyc removes nothing here, whatever the name's lock says (the
-/// owner's rulings of 2026-12-10): only the jar holding the name's lock
-/// removes a dead socket at it, and only a socket of its own directory,
-/// never through a link. A live process holding the name's lock has it. With
-/// the lock free, a socket of this user's at the name, in a directory that
-/// passes the ownership check, is left for this start's jar to ask once it
-/// holds the lock. With no lock file, a socket there is asked now: one that
-/// refuses a connection (`ECONNREFUSED`) is a dead jar's, left for this
-/// start's jar, and one that answers is a jar's from before the lock: taken.
-/// Anything else (a link, a file that isn't a socket, a directory that fails
-/// the ownership check, any other answer), or a lock whose holder can't be
-/// read, can't be told: neither another session's nor free, and the refusal
-/// names the path.
+/// is (#1742). spyc removes nothing here, whatever the name's lock says: only
+/// the jar holding the name's lock removes a dead socket at it, and only a
+/// socket of its own directory, never through a link. A live process holding
+/// the name's lock has it. With the lock free, a socket of this user's at the
+/// name, in a directory that passes the ownership check, is left for this
+/// start's jar to ask once it holds the lock. With no lock file, a socket
+/// there is asked now: one that refuses a connection (`ECONNREFUSED`) is a
+/// dead jar's, left for this start's jar, and one that answers is a jar's
+/// from before the lock: taken. Anything else (a link, a file that isn't a
+/// socket, a directory that fails the ownership check, any other answer), or
+/// a lock whose holder can't be read, can't be told: neither another
+/// session's nor free, and the refusal names the path.
 pub(super) fn clear_for(socket: &Path, name: &str) -> anyhow::Result<()> {
     use super::place::Reach;
     use spyc_jar::lock::Holder;
@@ -776,11 +775,11 @@ impl Slow {
 }
 
 /// Wait for this start's own jar to hold the name at `socket` and welcome
-/// it, with no time limit (#1742, the owner's ruling: a clock may bound a
-/// wait, never conclude a fact). Only facts end it: the jar exited (it
-/// didn't start), another live process holds its lock (taken), the holder
-/// can't be read (can't tell), or the asker stopped waiting, which ends the
-/// jar. `notes` is told when the jar is slow ([`Slow`]).
+/// it, with no time limit (#1742: a clock may bound a wait, never conclude a
+/// fact). Only facts end it: the jar exited (it didn't start), another live
+/// process holds its lock (taken), the holder can't be read (can't tell), or
+/// the asker stopped waiting, which ends the jar. `notes` is told when the
+/// jar is slow ([`Slow`]).
 fn await_own(
     place: &super::place::Place,
     socket: &Path,
@@ -1535,10 +1534,10 @@ mod tests {
         assert!(socket_in(&deep, "CORIANDER_CLOVE").is_err());
     }
 
-    /// Refuter round 3's l5: a start lock made open to others, or linked
-    /// twice, while one start holds it is set aside by the next start, which
-    /// goes past it. Two starts both past the lock: the bind decides, and
-    /// never do both count one jar as their own.
+    /// A start lock made open to others, or linked twice, while one start
+    /// holds it is set aside by the next start, which goes past it. Two
+    /// starts both past the lock: the bind decides, and never do both count
+    /// one jar as their own.
     #[test]
     fn two_starts_past_a_start_lock_replaced_while_held_never_own_one_jar() {
         use rustix::fs::{FlockOperation, OFlags, flock};
@@ -1676,9 +1675,9 @@ mod tests {
         errors
     }
 
-    /// Refuter round 4's q7: a panic's report followed by more than
-    /// [`SAID_READ`] bytes of its backtrace's frames is read from further
-    /// back, and the start shows the panic, not a frame.
+    /// A panic's report followed by more than [`SAID_READ`] bytes of its
+    /// backtrace's frames is read from further back, and the start shows the
+    /// panic, not a frame.
     #[test]
     fn a_panic_whose_backtrace_runs_past_the_first_read_is_shown() {
         let errors = panic_then_frames(2 * usize::try_from(SAID_READ).unwrap());
@@ -1711,10 +1710,9 @@ mod tests {
         out
     }
 
-    /// Refuter round 3's s1: a report the furthest read starts inside shows
-    /// whole or not at all, never a fragment of it: a panic's message
-    /// without where it panicked, an assertion's last line, or an error's
-    /// cause without its path.
+    /// A report the furthest read starts inside shows whole or not at all,
+    /// never a fragment of it: a panic's message without where it panicked,
+    /// an assertion's last line, or an error's cause without its path.
     #[test]
     fn a_report_cut_by_the_furthest_read_shows_no_fragment() {
         let wide = usize::try_from(SAID_WIDE).unwrap();
@@ -1743,8 +1741,8 @@ mod tests {
         );
     }
 
-    /// Refuter round 3's s2: standard error of only a backtrace's frames, in
-    /// each form Rust writes them, shows nothing of them at any length.
+    /// Standard error of only a backtrace's frames, in each form Rust writes
+    /// them, shows nothing of them at any length.
     #[test]
     fn stderr_of_only_frames_shows_nothing() {
         use std::fmt::Write as _;
@@ -1777,8 +1775,7 @@ mod tests {
         assert!(bad.is_empty(), "stderr of only frames showed: {bad:#?}");
     }
 
-    /// Refuter round 3's s3: a character a read cuts at its start is never
-    /// shown broken (U+FFFD).
+    /// A character a read cuts at its start is never shown broken (U+FFFD).
     #[test]
     fn a_character_cut_at_a_reads_start_is_never_shown_broken() {
         let mut bad = Vec::new();
@@ -2201,8 +2198,7 @@ mod tests {
     }
 
     /// A read with no line end in it that starts past the file's start is
-    /// all cut: a last line too long for any read (refuter round 4's q3)
-    /// shows the jar's exit alone.
+    /// all cut: a last line too long for any read shows the jar's exit alone.
     #[test]
     fn a_read_with_no_line_end_in_it_shows_nothing() {
         let errors = "x".repeat(2 * usize::try_from(SAID_WIDE).unwrap());

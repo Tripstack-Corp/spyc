@@ -36,7 +36,7 @@ class Spyc < Formula
 
   on_macos do
     # One universal binary (arm64 + x86_64) serves both Macs. Both arch blocks
-    # name it because `on_macos` itself may not carry a url/sha256 (brew audit).
+    # name it because `on_macos` itself may not carry a url/sha256 (`brew audit`).
     on_arm do
       url "https://example.invalid/v#{version}/spyc-v#{version}-macos-universal.tar.gz"
       sha256 "0000000000000000000000000000000000000000000000000000000000000001"

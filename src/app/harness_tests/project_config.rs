@@ -1,7 +1,6 @@
-//! #99 step 7a: a project's own config file under
-//! `$XDG_CONFIG_HOME/spyc/projects/`, matched by its `home` key, trusted as
-//! `~/.spycrc.toml` is, layered over the repo's own `.spycrc.toml`, and naming
-//! the project.
+//! #99: a project's own config file under `$XDG_CONFIG_HOME/spyc/projects/`,
+//! matched by its `home` key, trusted as `~/.spycrc.toml` is, layered over the
+//! repo's own `.spycrc.toml`, and naming the project.
 //!
 //! The fixtures are `projects_open.rs`'s, with spyc's config directory pinned
 //! to a temp dir: `x` is where the user starts, `y` is open beside it, and
@@ -438,7 +437,7 @@ fn a_move_onto_a_home_no_file_names_reads_nothing() {
     });
 }
 
-// ── #99 step 7b: `:project config` ───────────────────────────────────────────
+// ── `:project config` ───────────────────────────────────────────────────────
 
 /// The control: `./config` still reaches a directory named `config`, as any
 /// relative path does.

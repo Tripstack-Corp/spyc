@@ -69,8 +69,7 @@ class ReleaseShipsSpycJar(unittest.TestCase):
 
     def test_a_deb_of_a_release_that_ships_spyc_jar_needs_it(self):
         """From 3.0.0 every release ships spyc-jar, and spyc without it runs
-        no tab: a deb built without it fails rather than ship (the 3.0
-        review's F8)."""
+        no tab: a deb built without it fails rather than ship (#1359)."""
         for version in ("3.0.0-rc.1", "3.0.0", "3.1.2"):
             with self.subTest(version=version), tempfile.TemporaryDirectory() as d:
                 built = Path(d, "built")

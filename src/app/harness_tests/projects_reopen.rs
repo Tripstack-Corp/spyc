@@ -1,6 +1,6 @@
-//! #99 step 8b: the switcher (`Space j`) lists the projects closed lately, in
-//! this spyc and in earlier ones that have quit, and reopens the one picked
-//! with its tabs.
+//! #99: the switcher (`Space j`) lists the projects closed lately, in this
+//! spyc and in earlier ones that have quit, and reopens the one picked with
+//! its tabs.
 //!
 //! The fixtures are `projects_open.rs`'s: `x` is where the user starts, `y` is
 //! open beside it, and `zproj/` is a directory no project has yet. Saved

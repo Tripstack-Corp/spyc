@@ -655,8 +655,8 @@ fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
     mcp::cleanup_socket();
     // Restore the terminal BEFORE teardown so `run_teardown`'s "waiting for …"
     // lines land on the normal screen instead of behind the alt-screen. A
-    // restore error is deferred so teardown still runs unconditionally (the
-    // PR8b guarantee that pane children are always SIGTERM-graced on exit).
+    // restore error is deferred so teardown still runs unconditionally (pane
+    // children are always SIGTERM-graced on exit).
     let lost = App::lost_its_terminal(&result);
     let restore = if lost {
         terminal::restore_screen(terminal)
@@ -868,6 +868,9 @@ mod lifeline_guard;
 
 #[cfg(test)]
 mod shown_guard;
+
+#[cfg(test)]
+mod comment_label_guard;
 
 #[cfg(test)]
 mod label_guard;

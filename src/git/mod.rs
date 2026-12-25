@@ -119,10 +119,10 @@ mod no_subprocess_git_in_production {
                 // Skip whole-file test modules — those reached via
                 // `#[cfg(test)] mod …;` carry no in-file `#[cfg(test)]` marker,
                 // so the split heuristic below would misread them as production.
-                // The campaign's convention: `tests.rs`, `*_tests.rs`, or any
-                // file under a `tests/` directory — or a `*_tests/` directory
-                // (e.g. `harness_tests/` split into thematic submodules, whose
-                // fixtures legitimately spawn `git`). Test fixtures may use `git`.
+                // The convention: `tests.rs`, `*_tests.rs`, or any file under a
+                // `tests/` directory — or a `*_tests/` directory (e.g.
+                // `harness_tests/` split into thematic submodules, whose fixtures
+                // legitimately spawn `git`). Test fixtures may use `git`.
                 let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
                 let in_tests_dir = path
                     .parent()
@@ -164,10 +164,10 @@ mod no_subprocess_git_in_production {
     /// A test-side git spawn must not be redirectable by the ambient
     /// environment. `GIT_DIR` overrides `-C`, so a `cargo test` launched from
     /// the pre-commit hook otherwise retargets every scratch-repo command at
-    /// the developer's real repository — which is exactly what happened on
-    /// 2026-08-07 (`core.bare = true` written into the checkout, the worktree
-    /// index corrupted, 99 tests failed). Scans ALL source, tests included:
-    /// unlike the guard above, test code is precisely the subject here.
+    /// the developer's real repository: `core.bare = true` written into its
+    /// checkout, its worktree's index corrupted (#248). Scans ALL source,
+    /// tests included: unlike the guard above, test code is precisely the
+    /// subject here.
     ///
     /// A site satisfies this by going through `test_support::git_command`, or by
     /// carrying `GIT-ENV-EXEMPT` with a reason.

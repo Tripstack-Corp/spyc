@@ -32,7 +32,7 @@ pub struct TabCell {
     pub label_text: String,
 }
 
-/// What a tab's label adds while its jar answers nothing (C3).
+/// What a tab's label adds while its jar answers nothing.
 pub const NOT_ANSWERING: &str = "not answering";
 
 /// Fit every tab into `bar_width` display columns — the bar never overflows
@@ -68,7 +68,7 @@ pub fn tab_layout(tabs: &PaneTabs, is_scrolling: bool, bar_width: u16) -> Vec<Ta
             } else {
                 entry.info.shown_label()
             };
-            // C3: a live tab whose jar answers nothing says so.
+            // A live tab whose jar answers nothing says so.
             let label = if entry.pane.not_answering() {
                 format!("{label} [{NOT_ANSWERING}]")
             } else {

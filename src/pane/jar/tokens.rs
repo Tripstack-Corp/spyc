@@ -1,7 +1,7 @@
-//! A jar's token (R26): 32 random bytes as hex, handed to the jar on its
-//! standard input and kept `0600` under spyc's state, by the socket's name, so
-//! a spyc after a crash can take its jars back. Never in an argument or the
-//! environment, where any process of the user's can read it.
+//! A jar's token (`JAR_PROTOCOL.md` R26): 32 random bytes as hex, handed to
+//! the jar on its standard input and kept `0600` under spyc's state, by the
+//! socket's name, so a spyc after a crash can take its jars back. Never in an
+//! argument or the environment, where any process of the user's can read it.
 //!
 //! Forgetting a token takes the jar's start mark with it (`start_mark`).
 //!
@@ -489,7 +489,7 @@ mod tests {
 
     /// The state root swapped for a link after spyc's start checked it: a
     /// token saved after that goes into the directory spyc checked, never
-    /// through the link (refuter round 1, F1).
+    /// through the link.
     #[test]
     fn a_token_goes_into_the_checked_state_root_not_through_a_link() {
         let tmp = tempfile::tempdir().unwrap();
@@ -522,9 +522,9 @@ mod tests {
     }
 
     /// The state root swapped for a link after spyc's start checked it, to a
-    /// folder of the user's with a `jar-tokens/` in it (refuter round 2, F3):
-    /// a token is neither read nor forgotten through the link, and the one
-    /// saved in the root spyc checked is.
+    /// folder of the user's with a `jar-tokens/` in it: a token is neither
+    /// read nor forgotten through the link, and the one saved in the root
+    /// spyc checked is.
     #[test]
     fn a_token_is_read_and_forgotten_in_the_checked_state_root_not_through_a_link() {
         let tmp = tempfile::tempdir().unwrap();

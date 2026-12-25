@@ -1,8 +1,8 @@
-//! spyc's store of jar binaries (decision L): every jar starts from an entry
-//! here, `<state>/jar-bin/<version>-<hash>/spyc-jar`, never from the
-//! `spyc-jar` beside spyc, which an install may replace while spyc runs.
-//! `<hash>` is the first 12 hex digits of the binary's SHA-256, so two builds
-//! of one version differ, and `ps` shows which version a jar runs.
+//! spyc's store of jar binaries (`JAR_PROTOCOL.md`, decision L): every jar
+//! starts from an entry here, `<state>/jar-bin/<version>-<hash>/spyc-jar`,
+//! never from the `spyc-jar` beside spyc, which an install may replace while
+//! spyc runs. `<hash>` is the first 12 hex digits of the binary's SHA-256, so
+//! two builds of one version differ, and `ps` shows which version a jar runs.
 //!
 //! At spyc's start a worker off the loop copies the `spyc-jar` beside spyc in,
 //! hashing as it writes and writing the entry whole, then runs the copy once
@@ -20,8 +20,8 @@
 //! reports it as its `build`, it isn't this spyc's, no running spyc holds it,
 //! and it has gone a day untouched; when any live jar won't describe itself
 //! (one mid-upgrade, say), nothing goes. A spyc holds the entry it starts
-//! jars from for its life, a shared lock on the entry's `held` file (C10), so
-//! a long-lived session's spyc of another build keeps its entry with no jar
+//! jars from for its life, a shared lock on the entry's `held` file, so a
+//! long-lived session's spyc of another build keeps its entry with no jar
 //! running and however long since it was touched.
 
 use std::io::{Read, Write};
@@ -321,8 +321,8 @@ pub fn touch(dir: &Path) {
 /// reports. Nothing goes when a live jar won't say what it runs. The copies
 /// an upgrade made in `jar-bin`, beside the pane jars' sockets and the
 /// sessions', are swept alike, when that folder is a private one: a copy a
-/// jar keeps after a busy upgrade is locked, and stays (the owner's ruling
-/// on refuter round 3's sweep). Returns the entries removed.
+/// jar keeps after a busy upgrade is locked, and stays. Returns the entries
+/// removed.
 pub fn sweep(root: &Path, sockets: &Path, ours: &Path, untouched: Duration) -> Vec<PathBuf> {
     let sessions = sockets
         .parent()

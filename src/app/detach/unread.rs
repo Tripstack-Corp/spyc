@@ -1,12 +1,12 @@
 //! Input a program hasn't read as spyc leaves it in its jar (#2613). A jar
 //! holds what its program's terminal has no room for, and drops it as its
-//! owner goes (R21 in `docs/JAR_PROTOCOL.md`), so a paste into a program that
-//! isn't reading would go unsaid. `^d` and `:upgrade` ask first, naming the tab
+//! owner goes (`JAR_PROTOCOL.md` R21), so a paste into a program that isn't
+//! reading would go unsaid. `^d` and `:upgrade` ask first, naming the tab
 //! ([`App::unread_input`]); `spyc attach`'s upgrade, another spyc's `:attach`,
-//! `:detach project` and `:detach tab` refuse. A program seen to read
-//! gets time to finish before the jars are let go ([`App::wait_for_reads`]);
-//! one that reads slowly may not be seen to, and is left as one that reads
-//! nothing is, and named.
+//! `:detach project` and `:detach tab` refuse. A program seen to read gets time
+//! to finish before the jars are let go ([`App::wait_for_reads`]); one that
+//! reads slowly may not be seen to, and is left as one that reads nothing is,
+//! and named.
 
 use std::time::{Duration, Instant};
 

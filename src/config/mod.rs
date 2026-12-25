@@ -488,11 +488,11 @@ pub enum PaneScrollView {
 #[derive(Debug, Clone)]
 pub struct MouseConfig {
     /// Ask the terminal for real mouse reporting (wheel + buttons) so spyc can
-    /// scroll whatever is under the pointer. Default ON as of the #226–#234
-    /// campaign (wheel routing, drag-select in the pager/list/chrome/pane,
-    /// per-agent scroll keys). Costs native click-drag selection while on —
-    /// the terminal's bypass modifier (Shift on most, Option/Fn on iTerm2) or
-    /// `:mouse off` reclaims it.
+    /// scroll whatever is under the pointer. On by default, for wheel routing,
+    /// drag-select in the pager/list/chrome/pane and per-agent scroll keys
+    /// (#234). Costs native click-drag selection while on — the terminal's
+    /// bypass modifier (Shift on most, Option/Fn on iTerm2) or `:mouse off`
+    /// reclaims it.
     pub capture: bool,
     /// Lines per wheel tick for the surfaces spyc scrolls itself. A pane
     /// forwarding to a mouse-aware child is unaffected: the child gets one event
@@ -727,7 +727,7 @@ pub enum DesktopVia {
 }
 
 /// `[notify]` — desktop notification + bell behaviour when an agent pane's
-/// status changes (P3-1, `docs/archive/AGENT_AWARENESS_PLAN.md`). Channels are
+/// status changes (`docs/archive/AGENT_AWARENESS_PLAN.md`). Channels are
 /// independent; the desktop ping and the visual flash are on by default.
 ///
 /// Each channel decides *which* transitions it fires on. `Blocked` ("needs me")

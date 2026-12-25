@@ -114,11 +114,10 @@ pub fn root_marker_path_in(state_dir: &Path, pid: u32) -> PathBuf {
     state_dir.join(format!("mcp-{pid}.root"))
 }
 
-/// Socket path for the current process. `None` when [`state_dir`] is.
-/// Ask the spyc with `pid` to `:upgrade`: `spyc attach` from a newer
-/// install, once the user said yes, with the session's `token`, waiting up
-/// to `wait` for the answer. `Ok` once it has said it is upgrading; an
-/// error says why it won't, or that it predates the question (H7).
+/// Ask the spyc with `pid` to `:upgrade`: `spyc attach` from a newer install,
+/// once the user said yes, with the session's `token`, waiting up to `wait`
+/// for the answer. `Ok` once it has said it is upgrading; an error says why
+/// it won't, or that it predates the question (#1408).
 pub fn ask_upgrade(pid: u32, token: &[u8], wait: std::time::Duration) -> anyhow::Result<()> {
     use anyhow::Context as _;
     let sock = socket_path_for(pid).context("no state directory for spyc's socket")?;
@@ -154,7 +153,7 @@ pub fn ask_upgrade(pid: u32, token: &[u8], wait: std::time::Duration) -> anyhow:
 pub const UPGRADE_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// A control request's parameters: the session's `token`, which its spyc
-/// requires (the 3.0 review, E1).
+/// requires (#1406).
 fn control_params(token: &[u8]) -> serde_json::Value {
     serde_json::json!({ "token": String::from_utf8_lossy(token) })
 }
@@ -207,7 +206,7 @@ pub fn ask_shutdown(
 /// `spyc/behind` from what the loop publishes (`behind`).
 const SHUTDOWN_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// A spyc's answer to `spyc/behind` (owner ruling 77).
+/// A spyc's answer to `spyc/behind`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Behind {
     /// Whether it finds a newer spyc installed where it runs from, as
@@ -490,7 +489,7 @@ struct PaneEnv {
     sock: Option<PathBuf>,
     pane_id: Option<String>,
     context: Option<PathBuf>,
-    /// The pane's jar, which names the spyc that owns it now (R30a).
+    /// The pane's jar, which names the spyc that owns it now.
     jar: Option<PathBuf>,
 }
 
@@ -573,9 +572,8 @@ fn effective_report_state<'a>(configured: &'a str, hook_payload: &str) -> &'a st
 
 /// Extract the agent's live conversation UUID from a status-hook stdin payload.
 /// `None` when the payload is empty / unparseable / lacks the field — the
-/// reporter then simply omits it. The P1-3 piggyback: a live-reported id lets
-/// `save_session` resume the exact conversation instead of guessing by spawn
-/// proximity.
+/// reporter then simply omits it. A live-reported id lets `save_session` resume
+/// the exact conversation instead of guessing by spawn proximity.
 ///
 /// Two spellings, because the agents disagree: claude puts `session_id` in every
 /// hook event, agy uses camelCase `conversationId` (protojson — its whole payload
@@ -603,13 +601,13 @@ pub fn reach(sock: &Path) -> std::io::Result<UnixStream> {
     })
 }
 
-/// Where a status report goes: the spyc that owns the pane's `jar` now (R30a),
-/// else the socket the launching spyc named, else the
-/// live spyc rooted above `cwd`, found the way the proxy finds it. The named
-/// socket is dead when spyc restarted under an agent that outlived it, and the
-/// restored tab kept the agent's pane id. Discovery needs that id: without one
-/// the report would land on whatever tab is focused. No named socket means
-/// spyc didn't launch this agent, so nothing is reported.
+/// Where a status report goes: the spyc that owns the pane's `jar` now, else
+/// the socket the launching spyc named, else the live spyc rooted above `cwd`,
+/// found the way the proxy finds it. The named socket is dead when spyc
+/// restarted under an agent that outlived it, and the restored tab kept the
+/// agent's pane id. Discovery needs that id: without one the report would land
+/// on whatever tab is focused. No named socket means spyc didn't launch this
+/// agent, so nothing is reported.
 fn report_stream(
     env_sock: &str,
     pane_id: Option<&str>,
@@ -619,7 +617,7 @@ fn report_stream(
     if env_sock.is_empty() {
         return None;
     }
-    // R30a: the pane's jar names the spyc that owns it now, which a crash, a
+    // The pane's jar names the spyc that owns it now, which a crash, a
     // handover or an upgrade may have changed since the agent's env was set.
     // Like discovery, only for a report that names its pane.
     let named = pane_id.is_some_and(|id| !id.is_empty());
@@ -760,8 +758,8 @@ pub fn report_status_to_socket(state: &str, trace: bool) {
     if let Some(event) = hook_event.as_mut() {
         event.detail = detail;
     }
-    // P1-3: piggyback the agent's live session id (from the same hook stdin) so
-    // spyc can pin this pane's exact conversation for `-r` restore.
+    // Piggyback the agent's live session id (from the same hook stdin) so spyc
+    // can pin this pane's exact conversation for `-r` restore.
     let session_id = session_id_from_hook_payload(&payload);
     let (claude_home, claude_credential) = claude_environment(&trace_log);
     if trace {

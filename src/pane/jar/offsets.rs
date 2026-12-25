@@ -1,4 +1,4 @@
-//! Which jar offset the bytes a pane has parsed reach (finding 8).
+//! Which jar offset the bytes a pane has parsed reach.
 //!
 //! The pane counts the bytes it parses; the jar numbers the bytes it logged.
 //! The two drift apart at a gap, where the jar dropped bytes the pane never

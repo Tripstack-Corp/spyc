@@ -120,7 +120,7 @@ impl App {
         frame.render_widget(Paragraph::new(Span::styled(said, style)), row);
     }
 
-    /// P3-1 visual bell: paint spyc's spice-heat gradient border pulse over the
+    /// Visual bell: paint spyc's spice-heat gradient border pulse over the
     /// outermost ring of cells — a non-destructive bg tint, no reflow / layout
     /// change. Reads `view.visual_bell.frame` (advanced off the draw in
     /// `settle_visual_bell`, so this pure pass never reads the clock) to sweep the

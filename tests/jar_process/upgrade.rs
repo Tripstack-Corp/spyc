@@ -248,12 +248,12 @@ fn an_upgrade_runs_the_image_it_validated_though_the_file_is_replaced() {
     assert_program_survives(&mut jar, owner, "swap");
 }
 
-/// What an upgrade validates is the file it runs (decision L): every start
-/// of the binary it is handed, its validations, its holder and the `exec`
-/// that resumes the jar, is of one file, the jar's own copy, and the named
-/// file never starts. The binary writes down the path each start ran from
-/// (`$0`, the path the jar started it by), so a start of the named file
-/// shows though its bytes are the copy's and nothing replaces it.
+/// What an upgrade validates is the file it runs: every start of the binary it
+/// is handed, its validations, its holder and the `exec` that resumes the jar,
+/// is of one file, the jar's own copy, and the named file never starts. The
+/// binary writes down the path each start ran from (`$0`, the path the jar
+/// started it by), so a start of the named file shows though its bytes are the
+/// copy's and nothing replaces it.
 #[test]
 fn an_upgrade_starts_only_the_file_it_validated() {
     let mut jar = Jar::start(&[], &counter());
@@ -528,8 +528,8 @@ fn a_jars_name_crosses_an_upgrade() {
     );
 }
 
-/// R12b across an upgrade: a capture's jar still holds its program rather
-/// than drop output, since the exit linger that says so crosses in the blob.
+/// Across an upgrade, a capture's jar still holds its program rather than drop
+/// output, since the exit linger that says so crosses in the blob.
 #[test]
 fn a_captures_jar_still_loses_no_output_after_an_upgrade() {
     let mut jar = Jar::keeping_its_exit(
@@ -554,9 +554,9 @@ fn a_captures_jar_still_loses_no_output_after_an_upgrade() {
 
 /// A new binary's first run is slow (about 263 ms on macOS for a new file):
 /// the jar pays it while it still serves the program, validating once before
-/// anything parks, and again, parked, on the real blob (decision L, part 7).
-/// The first validation is held until the program has counted on, so it is
-/// paid with the program served however long it takes.
+/// anything parks, and again, parked, on the real blob. The first validation is
+/// held until the program has counted on, so it is paid with the program served
+/// however long it takes.
 #[test]
 fn a_slow_first_validation_never_stalls_the_program() {
     let mut jar = Jar::start(&[], &counter());
@@ -819,9 +819,9 @@ pub fn parked_then_let_go(
     Err("the jar never parked for the upgrade".to_string())
 }
 
-// Decision M: a pane's jar starts its program when its first owner's `hello`
-// is accepted (the start's hold), so a program's start-up probes are
-// answered by an owner that is there, never lost before one connects.
+// A pane's jar starts its program when its first owner's `hello` is accepted
+// (the start's hold), so a program's start-up probes are answered by an owner
+// that is there, never lost before one connects.
 
 /// Until its first owner, a jar whose start has a hold runs nothing
 /// and says so (`program_pid` 0); the owner's welcome carries the program it
@@ -951,17 +951,17 @@ fn upgrade_past_a_holder_that_lingers(case: &str, what: &str) {
     assert_program_survives(&mut jar, owner, what);
 }
 
-/// Review finding A6 (issue #1442): the new image ends its holder whatever
-/// the holder does with `SIGTERM`, and resumes: here the holder ignores it.
+/// The new image ends its holder whatever the holder does with `SIGTERM`, and
+/// resumes: here the holder ignores it (#1442).
 #[test]
 fn a_new_image_resumes_past_a_holder_that_ignores_sigterm() {
     upgrade_past_a_holder_that_lingers("trap '' TERM", "a holder ignoring SIGTERM");
 }
 
-/// Review finding A6 (issue #1442): a holder stopped once the new image has
-/// its blob doesn't keep the new image from resuming. It ignores `SIGTERM`
-/// too, so whether the new image's signal comes before its stop or after,
-/// only one that ends a stopped process ends it.
+/// A holder stopped once the new image has its blob doesn't keep the new image
+/// from resuming. It ignores `SIGTERM` too, so whether the new image's signal
+/// comes before its stop or after, only one that ends a stopped process ends
+/// it.
 #[test]
 fn a_new_image_resumes_past_a_stopped_holder() {
     upgrade_past_a_holder_that_lingers(

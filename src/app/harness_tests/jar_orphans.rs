@@ -1,7 +1,7 @@
-//! S2c: jars no spyc owns, offered back at a spyc's start
-//! (`app::orphan_jars`): restored, a pane comes back as a tab with the same
-//! program, never started again; discarded, it ends with its program; a jar
-//! this spyc holds is never offered, and the look is made once.
+//! Jars no spyc owns, offered back at a spyc's start (`app::orphan_jars`):
+//! restored, a pane comes back as a tab with the same program, never started
+//! again; discarded, it ends with its program; a jar this spyc holds is never
+//! offered, and the look is made once.
 
 use super::jar_start::{
     built_jar, end, eventually, jar_app, jar_says, land, live_tab, short_dir, shows, tabs,
@@ -274,10 +274,10 @@ enum Ends {
     By(rustix::process::Signal),
 }
 
-/// #2131, the owner's ruling: a jar whose program ended with no spyc there
-/// is restored as a tab showing the program's last screen and how it
-/// exited, `shown`. Its exit is collected once, as a live tab's is, so its
-/// jar ends, and `^a R` there starts the program again.
+/// #2131: a jar whose program ended with no spyc there is restored as a tab
+/// showing the program's last screen and how it exited, `shown`. Its exit is
+/// collected once, as a live tab's is, so its jar ends, and `^a R` there
+/// starts the program again.
 fn restored_showing_its_end(ends: Ends, shown: &str) {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
@@ -571,7 +571,7 @@ fn run(app: &mut App, fx: Vec<Effect>) {
     app.run_effects(fx, &mut terminal, &fg);
 }
 
-/// C13: the answer that ends jars no spyc owns is work for the executor, an
+/// The answer that ends jars no spyc owns is work for the executor, an
 /// effect, never OS work in the key handler.
 #[test]
 fn ending_jars_no_spyc_owns_is_an_effect() {
@@ -600,8 +600,8 @@ fn ending_jars_no_spyc_owns_is_an_effect() {
     });
 }
 
-/// C11: a discard that fails says why: here the jar's token has gone, so
-/// this spyc can't end it, and the jar runs on.
+/// A discard that fails says why: here the jar's token has gone, so this spyc
+/// can't end it, and the jar runs on.
 #[test]
 fn a_discard_that_fails_says_why() {
     let dir = short_dir();
@@ -638,9 +638,9 @@ fn a_discard_that_fails_says_why() {
     });
 }
 
-/// C11: a discard whose jar has gone meanwhile (its program ended while
-/// the user read the pop-up) says so, never that it still runs: the
-/// connect's failure is no evidence it does.
+/// A discard whose jar has gone meanwhile (its program ended while the user
+/// read the pop-up) says so, never that it still runs: the connect's failure
+/// is no evidence it does.
 #[test]
 fn a_discard_of_a_jar_already_gone_never_says_it_still_runs() {
     let dir = short_dir();
@@ -799,9 +799,9 @@ fn a_jar_this_spyc_holds_is_not_offered() {
     });
 }
 
-/// The refuter's finding on the orphan fix: ordinary typing at a normal pace,
-/// one key after each frame, into what looks like the session never ends a
-/// program. `body` has a `d` and then a `y`, and caps lock gives `BODY`.
+/// Ordinary typing at a normal pace, one key after each frame, into what
+/// looks like the session never ends a program. `body` has a `d` and then a
+/// `y`, and caps lock gives `BODY`.
 #[test]
 fn typing_a_word_at_the_offer_ends_nothing() {
     let dir = short_dir();

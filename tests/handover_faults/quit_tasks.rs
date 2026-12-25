@@ -1,7 +1,7 @@
-//! Ruling 93: a quit ends the background tasks and the `!` capture as it ends
-//! the tabs: asked to end, given a moment to, then killed, one whose jar is
-//! still starting too, once its start lands. `:q`, `Q`, `ZZ` and
-//! `spyc shutdown` all do. The session a quit saves lists no task it ended.
+//! A quit ends the background tasks and the `!` capture as it ends the tabs:
+//! asked to end, given a moment to, then killed, one whose jar is still
+//! starting too, once its start lands. `:q`, `Q`, `ZZ` and `spyc shutdown`
+//! all do. The session a quit saves lists no task it ended.
 //!
 //! Each task's program answers a poke (`test_programs::answers_pokes_at`),
 //! so one that runs on after its jar let spyc go fails the test on that fact

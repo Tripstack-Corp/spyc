@@ -64,9 +64,9 @@ pub(super) struct ProjectRuntime {
         std::collections::HashMap<u32, Box<dyn pager_stream::PagerStream>>,
 }
 
-/// A parked `wait_for_scope_clear` MCP call (P2): the caller's resolved owner
-/// key + queried paths, the deadline it times out at, and the one-shot reply
-/// sender the loop fires once its scope clears / the deadline passes. Held in
+/// A parked `wait_for_scope_clear` MCP call: the caller's resolved owner key +
+/// queried paths, the deadline it times out at, and the one-shot reply sender
+/// the loop fires once its scope clears / the deadline passes. Held in
 /// `Runtime` (an OS handle + a clock instant, not domain state).
 pub(super) struct PendingScopeWait {
     pub(super) owner: String,
@@ -95,8 +95,8 @@ pub(super) struct HandoverState {
     pub(super) starting: bool,
     /// A `:detach project` or `:detach tab`'s session jar is starting on a
     /// worker (`App::start_moved_session`): input and what changes the
-    /// session are held as while `starting`, and `^d` stops a wait said to
-    /// be slow (#2037, owner ruling 55).
+    /// session are held as while `starting`, and `^d` stops a wait said to be
+    /// slow (#2037).
     pub(super) moving: bool,
     /// How many names this `^d` found another session's jar bound at.
     pub(super) names_taken: u8,
@@ -141,15 +141,13 @@ pub(super) struct ListingRefresh {
     pub(super) dirty: bool,
 }
 
-/// MVU Phase 5: the **Runtime** cluster — IO handles (channels, worker
-/// endpoints, pty hosts, threads) held disjointly from the domain Model
-/// (`App.state`) and the render/derived `ViewState`. Fields migrate in
-/// over Phase-5 PRs; PR 1 seeds it with the git worker-result receiver
-/// (the App-side half of the previously-torn git channel).
+/// The **Runtime** cluster — IO handles (channels, worker endpoints, pty hosts,
+/// threads) held disjointly from the domain Model (`App.state`) and the
+/// render/derived `ViewState`.
 pub(super) struct Runtime {
     /// Git worker → main thread results, generation-gated, applied via
-    /// `apply_git_worker_result`. The Phase-3a forwarder thread takes this
-    /// once in `run()` and bridges it onto the unified `Message` channel.
+    /// `apply_git_worker_result`. The forwarder thread takes this once in
+    /// `run()` and bridges it onto the unified `Message` channel.
     pub(super) git_result_rx: Option<std::sync::mpsc::Receiver<super::state::GitWorkerResult>>,
     /// Main thread → git worker requests. The Model records desired
     /// requests in `state.git_cache.pending_git_requests` (it owns no channel); the
@@ -162,7 +160,7 @@ pub(super) struct Runtime {
     /// Clone of the unified-channel sender; pane wake closures clone it to push
     /// `Wake::Pane`. `None` before `run()` / in the test harness.
     pub(super) pane_wake_tx: Option<std::sync::mpsc::Sender<Message>>,
-    /// spyc's link to its own jar, when it runs in one (S4).
+    /// spyc's link to its own jar, when it runs in one.
     pub(super) own_jar: Option<crate::pane::jar::session::OwnJar>,
     /// Where sessions' own jars are, for `:name` to refuse a name another
     /// session goes by. `None` in the test harness.
@@ -216,7 +214,7 @@ pub(super) struct Runtime {
     /// user can act in — switching tabs mid-window must abandon the snapshot
     /// rather than mount a different pane's history.
     pub(super) pane_scroll_settle: Option<(std::time::Instant, usize)>,
-    /// P2 `wait_for_scope_clear`: parked MCP waiters, each holding the one-shot
+    /// `wait_for_scope_clear`: parked MCP waiters, each holding the one-shot
     /// reply sender the loop fires (from `settle_scope_waiters`) once its scope
     /// clears or its deadline passes. In `Runtime` — it owns OS handles (the
     /// reply channel) + a clock instant, never the pure Model.
@@ -292,12 +290,12 @@ pub(super) struct Runtime {
     /// assigns session uuids to unpinned codex tabs.
     pub(super) codex_pin_pending: Landing<Vec<super::codex_pin::HomeSnapshot>>,
     pub(super) codex_scan_in_flight: bool,
-    /// Tier 5: where off-thread graveyard ops (archive / restore / purge-all)
-    /// land. Each `Effect::Graveyard` worker lands its `GraveyardOutcome` here,
+    /// Where off-thread graveyard ops (archive / restore / purge-all) land.
+    /// Each `Effect::Graveyard` worker lands its `GraveyardOutcome` here,
     /// tagged with the project that started it, and wakes the loop with
-    /// `Message::Wake(Wake::Graveyard)`;
-    /// `apply_graveyard_outcomes` drains it every pre-recv scan. Concurrent ops
-    /// each land their own outcome, so no in-flight guard is needed.
+    /// `Message::Wake(Wake::Graveyard)`; `apply_graveyard_outcomes` drains it
+    /// every pre-recv scan. Concurrent ops each land their own outcome, so no
+    /// in-flight guard is needed.
     pub(super) graveyard_results:
         Landing<(super::state::ProjectId, graveyard_ops::GraveyardOutcome)>,
     /// Where each `-r` picker session's worker lands what its jars said
@@ -645,8 +643,8 @@ impl Runtime {
         self.projects.remove(&id)
     }
 
-    /// The active project's runtime (pane tabs, overlay slots). `active`
-    /// always names a live entry (#99 step 1).
+    /// The active project's runtime (pane tabs, overlay slots). `active` always
+    /// names a live entry (#99).
     pub(super) fn project(&self) -> &ProjectRuntime {
         self.projects
             .get(&self.active)

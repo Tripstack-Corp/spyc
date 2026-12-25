@@ -4,9 +4,9 @@
 //! deadline. What its failures answer: only what the binary did rejects it
 //! (reason 6), a crash of the validator ([`a_crash`]) among them; the
 //! machine's shortages, any other signal that ends the validator and running
-//! out of time are busy (reason 5), review finding A2, #2070 and owner ruling
-//! 76.6, as is an `exec` of the new binary the machine refuses for now. Its
-//! process group ends with it, whatever the outcome (finding A9).
+//! out of time are busy (reason 5, #2070), as is an `exec` of the new binary
+//! the machine refuses for now. Its process group ends with it, whatever the
+//! outcome.
 
 use std::io::{BufRead, Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
@@ -49,10 +49,10 @@ pub fn start_late(binary: &Path, subcommand: &str, check: bool) -> (u16, anyhow:
 
 /// Whether `e`, from copying or starting the new binary, is the binary's
 /// own doing: it isn't there, can't be read or run, names an interpreter
-/// that can't be run, or isn't a file at all (reason 6). Anything else (no descriptor, no process, no room on the
-/// disk, no memory) is the machine's for now, and only defers the upgrade
-/// (reason 5): review finding A2. A refusal that is no `io::Error` (not a
-/// regular file, too big) is the binary's.
+/// that can't be run, or isn't a file at all (reason 6). Anything else (no
+/// descriptor, no process, no room on the disk, no memory) is the machine's for
+/// now, and only defers the upgrade (reason 5). A refusal that is no
+/// `io::Error` (not a regular file, too big) is the binary's.
 pub fn the_binarys_fault(e: &std::io::Error) -> bool {
     use rustix::io::Errno;
     use std::io::ErrorKind::{
@@ -67,9 +67,8 @@ pub fn the_binarys_fault(e: &std::io::Error) -> bool {
 }
 
 /// Whether `e` is Linux's `ELIBBAD`: the binary names an interpreter that
-/// can't be run. The binary's fault, so by the owner's ruling (#2070) a
-/// rejected upgrade (reason 6) at its validator's start, and a failed one
-/// (reason 7) only at its `exec`.
+/// can't be run. The binary's fault, so a rejected upgrade (reason 6) at its
+/// validator's start, and a failed one (reason 7) only at its `exec` (#2070).
 #[cfg(target_os = "linux")]
 fn bad_interpreter(e: &std::io::Error) -> bool {
     rustix::io::Errno::from_io_error(e) == Some(rustix::io::Errno::LIBBAD)
@@ -101,7 +100,7 @@ const fn cant_run_here(_errno: i32) -> bool {
 /// `SIGTRAP`): the binary's fault, which rejects the upgrade at the
 /// validator (reason 6) and fails it at the holder (reason 7). Any other
 /// signal, named or not, came from outside it (an out-of-memory killer's, a
-/// person's), and only defers the upgrade (reason 5): owner ruling 76.6.
+/// person's), and only defers the upgrade (reason 5, #2070).
 pub fn a_crash(signal: i32) -> bool {
     use rustix::process::Signal;
     [
@@ -167,10 +166,9 @@ pub const fn exec_fault() -> Option<std::io::Error> {
 /// the proof. Running out of time, its proof included, a validator the
 /// machine can't start now, and one any other signal ends (an out-of-memory
 /// killer's, #2070), make the upgrade busy (reason 5): a loaded machine
-/// defers an upgrade and never fails a good binary (review finding A2, owner
-/// ruling 76.6). Whatever the outcome, the
-/// validator's whole process group is ended (finding A9): a child it left
-/// would hold a copy of the blob for as long as it lives.
+/// defers an upgrade and never fails a good binary. Whatever the outcome, the
+/// validator's whole process group is ended: a child it left would hold a copy
+/// of the blob for as long as it lives.
 pub fn validate(
     binary: &Path,
     blob: &[u8],
@@ -196,11 +194,11 @@ pub fn validate(
     crate::pause::at("validating");
     // Shut down when the validation ends, however it ends: a thread still
     // writing the blob or reading the output, for a child of the validator
-    // that keeps either open, ends then rather than with that child (S10).
+    // that keeps either open, ends then rather than with that child.
     let ends = Ends([blob_ours, out_ours, err_ours].map(Arc::new));
     let [blob_ours, out, err] = ends.0.clone();
-    // A thread the OS refuses (review finding B1) makes the upgrade busy,
-    // the validator ended with its group.
+    // A thread the OS refuses makes the upgrade busy, the validator ended with
+    // its group.
     let no_thread = |child: crate::upgrade::Group, e: std::io::Error| {
         child.end();
         busy(anyhow!("no thread to validate {}: {e}", binary.display()))
@@ -405,9 +403,9 @@ fn blob_from(input: &impl AsFd) -> std::io::Result<Vec<u8>> {
 mod tests {
     use super::*;
 
-    /// Review finding A2: a start or copy short of a descriptor, a process,
-    /// memory or room is the machine's for now (busy); a binary that isn't
-    /// there or can never run is its own (rejected).
+    /// A start or copy short of a descriptor, a process, memory or room is the
+    /// machine's for now (busy); a binary that isn't there or can never run is
+    /// its own (rejected).
     #[test]
     fn a_shortage_is_the_machines_and_a_binary_that_cant_run_is_its_own() {
         use rustix::io::Errno;
@@ -537,9 +535,9 @@ mod tests {
         }
     }
 
-    /// Owner ruling 76.6: a validator that crashes (`SIGSEGV`, `SIGBUS`,
-    /// `SIGILL`, `SIGABRT`, `SIGFPE`, `SIGSYS`, `SIGTRAP`) failed by its own
-    /// doing, and rejects the upgrade (6).
+    /// A validator that crashes (`SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGABRT`,
+    /// `SIGFPE`, `SIGSYS`, `SIGTRAP`) failed by its own doing, and rejects the
+    /// upgrade (6).
     #[test]
     fn a_validator_that_crashes_rejects_the_upgrade() {
         let stubs = Stubs::new("crash");
@@ -552,9 +550,9 @@ mod tests {
         assert!(wrong.is_empty(), "a crash is rejected (6): {wrong:?}");
     }
 
-    /// Owner ruling 76.6: any other signal that ends a validator, named
-    /// (`SIGTERM`, `SIGKILL`, an out-of-memory killer's) or not (`SIGUSR1`),
-    /// is the machine's doing, and the upgrade is busy (5).
+    /// Any other signal that ends a validator, named (`SIGTERM`, `SIGKILL`, an
+    /// out-of-memory killer's) or not (`SIGUSR1`), is the machine's doing, and
+    /// the upgrade is busy (5).
     #[test]
     fn a_validator_any_other_signal_ends_is_busy() {
         let stubs = Stubs::new("other");

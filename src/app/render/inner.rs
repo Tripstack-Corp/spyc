@@ -38,17 +38,15 @@ impl App {
             return;
         }
 
-        // v1.5 Phase 5: a `TopPane`-mounted pager (today: only `D`
-        // opening a file in-pager) replaces the status + list +
-        // prompt area, just like the `;cmd` top overlay does, so the
-        // bottom pane (claude / zsh) keeps running visibly below.
-        // The pager's own title bar provides the visual identity;
-        // status / prompt rows aren't drawn behind it.
-        // While the pager-help overlay is open, the underlying
-        // pager (stashed for restore on dismiss) still owns its
-        // slot — peek into the stash so the user doesn't see the
-        // pane "jump" back to live-pty / file-list rendering for
-        // the lifetime of the help overlay.
+        // A `TopPane`-mounted pager (today: only `D` opening a file in-pager)
+        // replaces the status + list + prompt area, just like the `;cmd` top
+        // overlay does, so the bottom pane (claude / zsh) keeps running visibly
+        // below. The pager's own title bar provides the visual identity; status
+        // / prompt rows aren't drawn behind it. While the pager-help overlay is
+        // open, the underlying pager (stashed for restore on dismiss) still
+        // owns its slot — peek into the stash so the user doesn't see the pane
+        // "jump" back to live-pty / file-list rendering for the lifetime of the
+        // help overlay.
         let in_help = self.pager_help_is_open();
         if self.top_pane_pager_is_open() {
             // Same spyc-unit region as the `;cmd` overlay above (see the
@@ -120,11 +118,11 @@ impl App {
         // Right column of a vertical split (the live-reloading preview): its
         // own slot (`view.right_pager`) painted into `layout.right`, coexisting
         // with the top/bottom region pagers, plus the 1-column vertical
-        // divider. Both are `None` until a split is open (PR4) — single-column
-        // is a no-op here, so this stays byte-identical today.
+        // divider. Both are `None` until a split is open, so single-column is a
+        // no-op here.
         self.render_right_split(frame, &layout);
 
-        // v1.5 Phase 3: the bottom region is the `^a v` scrollback pager
+        // The bottom region is the `^a v` scrollback pager
         // (`view.scroll_pager`, a `LowerPane` snapshot) when one is open — it
         // replaces the pty widget while the pty runs off-screen — else the live
         // pane. Drawn by the shared `render_bottom_region` helper so it works
@@ -768,7 +766,7 @@ impl App {
         // off-screen and panics with `status_position = "bottom"`.
         let overlay_area = layout.top_unit;
         // Overlay resize/drain + the dismissal flag are settled in
-        // `prepare_panes` before this draw (MVU Stage 2).
+        // `prepare_panes` before this draw.
         // Visual focus tracks `state.pane_focused`: false ⇒
         // overlay focused (cursor block, full colour); true ⇒
         // bottom pane focused (overlay dims to half-lightness via

@@ -105,7 +105,7 @@ fn csi(params: &[u8], end: u8) -> Option<KeyEvent> {
     }
     let code = match end {
         b'~' => numbered(number.parse().ok()?)?,
-        // `CSI 1;5R` may be a cursor's place, and none is asked for F3.
+        // `CSI 1;5R` may be a cursor's place, and none is asked for `F3`.
         _ if end != b'R' && matches!(number, "" | "1") => named(end)?,
         _ => return None,
     };

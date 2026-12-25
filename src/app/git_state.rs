@@ -103,8 +103,7 @@ impl App {
 
     /// Apply a git worker result to domain state, returning whether the
     /// displayed git info/files changed (so the loop can redraw). Honours
-    /// the generation + repo-root drop gates. Moved verbatim from the run
-    /// loop (MVU Phase 5 PR 0).
+    /// the generation + repo-root drop gates.
     pub(super) fn apply_git_worker_result(&mut self, result: state::GitWorkerResult) -> bool {
         // Only the active project is polled, so a walk for another one is
         // stale by the time it could be shown.
@@ -186,8 +185,8 @@ impl App {
 
     /// `git show <sha>` into the pager. Uppercase action for a
     /// matched git SHA — the value of the picker for a
-    /// commit-discussion workflow. PR 8b: builds the structured model
-    /// off-thread (gix) and renders it in-house via the git-view session.
+    /// commit-discussion workflow. Builds the structured model off-thread (gix)
+    /// and renders it in-house via the git-view session.
     pub fn open_git_show_pager(&mut self, sha: &str) {
         let Some(root) = self.state.cur().git_cache.current_repo_root.clone() else {
             self.state.flash_error("git show: not a git repository");
@@ -226,10 +225,9 @@ impl App {
     /// anything different from HEAD. `gD` ([`DiffScope::Cached`], `--cached`)
     /// keeps the staged-only "what would commit" view. `gu`
     /// ([`DiffScope::IndexToWorktree`], plain `git diff`) shows only the
-    /// unstaged delta — "what changed since you staged". PR 8b builds the
-    /// structured model off-thread (gix) and renders it in-house; the gix diff
-    /// already surfaces untracked files, so the old `untracked_bytes` synthesis
-    /// is gone.
+    /// unstaged delta — "what changed since you staged". The structured model
+    /// is built off-thread (gix) and rendered in-house; the gix diff surfaces
+    /// untracked files too.
     pub fn open_git_diff(&mut self, scope: DiffScope) {
         let Some((root, rel)) = self.selection_in_repo() else {
             return;
@@ -318,8 +316,8 @@ impl App {
     }
 
     /// g b — `git blame` on the cursor file. Selection is ignored
-    /// (blame on multiple files / a directory is meaningless). PR 8b:
-    /// builds the blame model off-thread (gix) and renders it in-house.
+    /// (blame on multiple files / a directory is meaningless). Builds the blame
+    /// model off-thread (gix) and renders it in-house.
     pub fn open_git_blame(&mut self) {
         let Some(row) = self.state.cur().rows.get(self.state.cur().cursor.index) else {
             self.state.flash_error("git blame: no cursor file");

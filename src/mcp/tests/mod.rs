@@ -584,9 +584,9 @@ fn search_content_tool_returns_matches() {
     assert_eq!(arr[0]["line"], 1);
 }
 
-/// Owner's ruling (#1977): a search hit's `text` is a preview of up to 400
-/// characters, and the answer says when the line was cut: `cut` is true for
-/// a line past 400 and false for one of exactly 400 or fewer.
+/// #1977: a search hit's `text` is a preview of up to 400 characters, and the
+/// answer says when the line was cut: `cut` is true for a line past 400 and
+/// false for one of exactly 400 or fewer.
 #[test]
 fn a_search_hit_says_when_its_line_was_cut() {
     let tmp = tempfile::tempdir().unwrap();
@@ -653,10 +653,10 @@ fn a_search_hit_says_when_its_line_was_cut() {
     assert_eq!(hit(3)["cut"], false, "{}", hit(3));
 }
 
-/// Owner's rulings (#1977, #2003): each content search tool's description says
-/// its hits' `text` is the line as the file has it, tabs included, cut at 400
-/// characters (`cut` says so), control characters escaped, and that
-/// `get_file_content` returns the bytes.
+/// #1977, #2003: each content search tool's description says its hits' `text`
+/// is the line as the file has it, tabs included, cut at 400 characters (`cut`
+/// says so), control characters escaped, and that `get_file_content` returns
+/// the bytes.
 #[test]
 fn a_search_hits_line_is_described_as_it_comes() {
     let mut output = Vec::new();

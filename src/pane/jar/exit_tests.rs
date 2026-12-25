@@ -1,6 +1,6 @@
-//! The jar binary's exit statuses, each with one meaning (review finding
-//! A2): the guard that keeps the holder's busy status apart from every
-//! other exit of `spyc-jar`.
+//! The jar binary's exit statuses, each with one meaning (#1372): the guard
+//! that keeps the holder's busy status apart from every other exit of
+//! `spyc-jar`.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -228,16 +228,16 @@ fn scan(file: &str, text: &str) -> Scan {
     scan
 }
 
-/// Each exit status the jar's binary gives means one thing (review finding
-/// A2): a jar reads a holder that exits [`spyc_jar::upgrade::HOLDER_BUSY`]
-/// before it answers as busy (reason 5), and any other early exit as failed
-/// (7). A binary that exits with that status for another reason (an unknown
-/// subcommand exits `WIRE_NOT_SERVED`, so a later binary without
-/// `hold-handover` would) would be read as busy by every jar of this build.
-/// So the holder's status is used at one `exit` only, and it differs from
-/// every other status the binary gives: each `std::process::exit(..)` in
-/// `crates/spyc-jar/src` and `src/bin/spyc-jar.rs`, 1 for `main`'s error,
-/// 101 for a panic, and the shell's 126 and up.
+/// Each exit status the jar's binary gives means one thing: a jar reads a
+/// holder that exits [`spyc_jar::upgrade::HOLDER_BUSY`] before it answers as
+/// busy (reason 5), and any other early exit as failed (7). A binary that
+/// exits with that status for another reason (an unknown subcommand exits
+/// `WIRE_NOT_SERVED`, so a later binary without `hold-handover` would) would
+/// be read as busy by every jar of this build. So the holder's status is used
+/// at one `exit` only, and it differs from every other status the binary
+/// gives: each `std::process::exit(..)` in `crates/spyc-jar/src` and
+/// `src/bin/spyc-jar.rs`, 1 for `main`'s error, 101 for a panic, and the
+/// shell's 126 and up.
 ///
 /// Read from each file's syntax (`syn`), production code only. An exit is a
 /// call of `process::exit` (`std::process` under any name a `use` gives

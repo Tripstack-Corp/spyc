@@ -2,11 +2,11 @@
 //! ([`super::kitty`]), and raw bytes (a paste, a mouse report). A tab taken
 //! back from its jar holds both, in the order they came, while it waits for
 //! the jar to say who turned the kitty keyboard flags on, and sends them once
-//! the answer lands, each key encoded by it (G8h, decision A, #1448): a
-//! Shift+Enter meant for an agent never goes out as a plain Enter that
-//! submits its prompt. The loop goes on drawing meanwhile. The wait is the
-//! jar's own describe bound; past it the pane takes the group in front, as it
-//! does with no answer, and says so for the event log.
+//! the answer lands, each key encoded by it (#1448): a Shift+Enter meant for
+//! an agent never goes out as a plain Enter that submits its prompt. The loop
+//! goes on drawing meanwhile. The wait is the jar's own describe bound; past
+//! it the pane takes the group in front, as it does with no answer, and says
+//! so for the event log.
 //!
 //! A paste waits for the replay too, and what follows it waits behind it:
 //! whether the program asked for pastes to be marked is known once the pane

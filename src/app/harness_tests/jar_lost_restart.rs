@@ -416,10 +416,10 @@ fn noted(dir: &Path, name: &str) -> i32 {
         .expect("premise: the program noted the pid")
 }
 
-/// #2048, the refuter's break 1: `spyc -r` once the program had gone, what
-/// it started still running under its group. That reads as a later process's
-/// group on its pid would, so the tab is left `[detached]` saying so, never
-/// that the program ran on, naming no pid and giving the way out.
+/// #2048: `spyc -r` once the program had gone, what it started still running
+/// under its group. That reads as a later process's group on its pid would,
+/// so the tab is left `[detached]` saying so, never that the program ran on,
+/// naming no pid and giving the way out.
 #[test]
 fn a_restore_after_the_program_has_gone_never_says_it_ran_on() {
     let dir = short_dir();
@@ -472,10 +472,10 @@ fn a_restore_after_the_program_has_gone_never_says_it_ran_on() {
     });
 }
 
-/// #1582 at `spyc -r` (the refuter's probe): spyc crashed, then the tab's jar
-/// was killed while its program, ignoring the hangup, ran on. The restore
-/// starts no second copy: the tab stays `[detached]`, saying its program
-/// outlived its jar, and its screen, written once, names no pid (#2048).
+/// #1582 at `spyc -r`: spyc crashed, then the tab's jar was killed while its
+/// program, ignoring the hangup, ran on. The restore starts no second copy:
+/// the tab stays `[detached]`, saying its program outlived its jar, and its
+/// screen, written once, names no pid (#2048).
 #[test]
 fn a_restore_after_a_lost_jar_starts_no_second_copy_beside_what_outlived_it() {
     let dir = short_dir();
@@ -508,12 +508,11 @@ fn a_restored_tabs_screen_shows_nothing_a_survivor_calls_itself() {
     );
 }
 
-/// #1792, the refuter's round on c86eef869: a tab whose jar couldn't learn
-/// how its program ended, here because `SPYC_JAR_REAP_FAULT` reaped the
-/// program first, says so, never the code 1 an exit it doesn't know reads
-/// as, and shows what the jar's record says. The pane's parser is held from
-/// before the program ends until the tab is marked, as a parser thread that
-/// has fallen behind holds it (#2020).
+/// #1792: a tab whose jar couldn't learn how its program ended, here because
+/// `SPYC_JAR_REAP_FAULT` reaped the program first, says so, never the code 1
+/// an exit it doesn't know reads as, and shows what the jar's record says.
+/// The pane's parser is held from before the program ends until the tab is
+/// marked, as a parser thread that has fallen behind holds it (#2020).
 #[test]
 fn a_tab_whose_jar_couldnt_reap_its_program_says_its_exit_is_unknown() {
     use crate::fork_lock::Fork;
@@ -591,11 +590,10 @@ fn a_tab_whose_jar_couldnt_reap_its_program_says_its_exit_is_unknown() {
     });
 }
 
-/// #1792, the refuter's case at `spyc -r`: spyc crashed, the tab's program
-/// then ended with no spyc there, and its user ended its jar with `SIGTERM`.
-/// Nothing failed, and the jar's record says how the program ended, so the
-/// restore, starting the tab afresh, says that, never that its last jar
-/// failed.
+/// #1792 at `spyc -r`: spyc crashed, the tab's program then ended with no
+/// spyc there, and its user ended its jar with `SIGTERM`. Nothing failed, and
+/// the jar's record says how the program ended, so the restore, starting the
+/// tab afresh, says that, never that its last jar failed.
 #[test]
 fn a_restore_after_a_jar_ended_by_hand_says_how_its_program_ended() {
     use rustix::process::{Pid, Signal, kill_process};
@@ -688,11 +686,11 @@ fn a_tab_whose_jar_started_with_sigchld_ignored_says_its_programs_exit_code() {
     });
 }
 
-/// #2071, the owner's ruling: a restored `[detached]` tab whose program
-/// still runs names it at `^a R`, with the `kill` that ends it, by the pid
-/// and start its save recorded, which that look finds running. Its screen,
-/// written once, names no pid, and says what is true: the program outlived
-/// its jar, and the tab can't be restarted until that has ended (#1910).
+/// #2071: a restored `[detached]` tab whose program still runs names it at
+/// `^a R`, with the `kill` that ends it, by the pid and start its save
+/// recorded, which that look finds running. Its screen, written once, names
+/// no pid, and says what is true: the program outlived its jar, and the tab
+/// can't be restarted until that has ended (#1910).
 #[test]
 fn a_restored_tab_beside_its_running_program_names_it_at_a_restart_by_its_saved_start() {
     let dir = short_dir();

@@ -179,16 +179,15 @@ impl App {
         let config_parents = self.config_parents();
         let watch_tx = self.start_watching(msg_tx, config_parents.clone());
 
-        // MVU Phase 3a: the git-status worker (spawned in `new()`) keeps
-        // sending onto its own channel; this forwarder bridges its results
-        // onto the unified channel as `Message::GitResult`, so `recv` wakes
-        // on a fresh git status instead of waiting out the poll. `.take()`
-        // here is the sole consumer of `git_result_rx`. The thread parks in
-        // `recv()` until the worker's sender drops at App teardown (the loop
-        // has long exited by then) or `msg_rx` drops (send errors → break).
-        // Because this sender keeps the channel Connected after the input
-        // reader dies, reader-death is detected via `reader_done` below, NOT
-        // channel disconnection.
+        // The git-status worker (spawned in `new()`) keeps sending onto its own
+        // channel; this forwarder bridges its results onto the unified channel
+        // as `Message::GitResult`, so `recv` wakes on a fresh git status
+        // instead of waiting out the poll. `.take()` here is the sole consumer
+        // of `git_result_rx`. The thread parks in `recv()` until the worker's
+        // sender drops at App teardown (the loop has long exited by then) or
+        // `msg_rx` drops (send errors → break). Because this sender keeps the
+        // channel Connected after the input reader dies, reader-death is
+        // detected via `reader_done` below, NOT channel disconnection.
         if let Some(git_rx) = self.runtime.git_result_rx.take() {
             let gtx = msg_tx.clone();
             std::thread::spawn(move || {
@@ -200,14 +199,14 @@ impl App {
             });
         }
 
-        // MVU Phase 3d: the MCP socket server (spawned in `new()`) keeps
-        // sending requests onto its own channel; this forwarder bridges them
-        // onto the unified channel as `Message::Mcp`, so `recv` wakes on an
-        // MCP request instead of waiting out the poll. `.take()` here is the
-        // sole consumer of `mcp_cmd_rx`. Same shape as the git forwarder; the
-        // socket server (`start_socket_server`) is unchanged and never names
-        // `Message`. The request carries its one-shot reply Sender, executed
-        // + replied on the main loop (read-after-write preserved).
+        // The MCP socket server (spawned in `new()`) keeps sending requests
+        // onto its own channel; this forwarder bridges them onto the unified
+        // channel as `Message::Mcp`, so `recv` wakes on an MCP request instead
+        // of waiting out the poll. `.take()` here is the sole consumer of
+        // `mcp_cmd_rx`. Same shape as the git forwarder; the socket server
+        // (`start_socket_server`) never names `Message`. The request carries
+        // its one-shot reply Sender, executed + replied on the main loop
+        // (read-after-write preserved).
         if let Some(mcp_rx) = self.runtime.mcp_cmd_rx.take() {
             let mtx = msg_tx.clone();
             std::thread::spawn(move || {
@@ -219,12 +218,11 @@ impl App {
             });
         }
 
-        // MVU Phase 3b: install the channel sender so pane wake closures
-        // (built by `make_pane_wake` at every spawn site) can push
-        // `Wake::Pane`. Set BEFORE the reader moves `msg_tx` and
-        // before the loop processes any user action — so every pane spawned
-        // during the session (including session-restore tabs) gets a live
-        // wake, not the pre-run no-op.
+        // Install the channel sender so pane wake closures (built by
+        // `make_pane_wake` at every spawn site) can push `Wake::Pane`. Set
+        // BEFORE the reader moves `msg_tx` and before the loop processes any
+        // user action — so every pane spawned during the session (including
+        // session-restore tabs) gets a live wake, not the pre-run no-op.
         self.runtime.pane_wake_tx = Some(msg_tx.clone());
         let _ = self.runtime.loop_wake.set(msg_tx.clone());
         self.follow_stderr_log(msg_tx.clone());
@@ -237,14 +235,14 @@ impl App {
             watched_preview: None,
             watched_config: config_parents,
             watched_config_gen: 0,
-            // MVU Phase 2: advisory deadline scheduler — computes the
-            // recv_timeout wait from armed timers; the loop still fires each
-            // timer via its own predicate against the threaded `now`.
+            // Advisory deadline scheduler — computes the recv_timeout wait from
+            // armed timers; the loop still fires each timer via its own
+            // predicate against the threaded `now`.
             scheduler: Scheduler::new(),
-            // MVU Phase 3a/3d: buffers the recv arm pushes into (zero state
-            // mutation); the pre-recv drains process them against `now_pre`,
-            // keeping the timing-sensitive debounce / generation-gate logic
-            // exactly where it was — recv only changes *when* the loop wakes.
+            // Buffers the recv arm pushes into (zero state mutation); the
+            // pre-recv drains process them against `now_pre`, keeping the
+            // timing-sensitive debounce / generation-gate logic in one place:
+            // recv only changes *when* the loop wakes.
             fs_pending: Vec::new(),
             git_pending: Vec::new(),
             mcp_pending: Vec::new(),
@@ -263,8 +261,7 @@ impl App {
             // of continuous activity instead of starving. Cleared on refresh.
             first_event_after_refresh: None,
             unheard: false,
-            // Last keypress instant. MVU Phase 3b PR2 retired its poll-cadence
-            // use; it survives for the context-write debounce suppressor,
+            // Last keypress instant, for the context-write debounce suppressor,
             // which holds off the MCP context mtime bump for 300 ms after a
             // keystroke so claude's input echo isn't yanked mid-type.
             last_input_at: None,
@@ -284,9 +281,9 @@ impl App {
     /// Tick/Timeout reader-death gate, the Disconnected fallback, and the
     /// `unreachable!` for buffered variants). Returns a [`DispatchFlow`] so the
     /// loop keeps the actual control flow: the scroll-throttle early-out maps
-    /// to `Continue` (AFTER recording `last_input_at` + `context_dirty`, H3),
-    /// reader death maps to `Exit(take_reader_result(..))` (H4), and handler
-    /// `?`-errors propagate through this method's own `Result` (H5).
+    /// to `Continue` (AFTER recording `last_input_at` + `context_dirty`),
+    /// reader death maps to `Exit(take_reader_result(..))`, and handler
+    /// `?`-errors propagate through this method's own `Result`.
     fn dispatch_effective(
         &mut self,
         effective: Result<Message, std::sync::mpsc::RecvTimeoutError>,
@@ -346,10 +343,9 @@ impl App {
                             // Early-out: skip the rest of this iteration.
                             return Ok(DispatchFlow::Continue);
                         }
-                        // MVU Phase 4: the handler returns a list of
-                        // effects; `run_effects` is the sole executor
-                        // (the ForegroundExec arm carries the former
-                        // inline spawn + its after-work).
+                        // The handler returns a list of effects; `run_effects`
+                        // is the sole executor (the ForegroundExec arm carries
+                        // the former inline spawn + its after-work).
                         let effects = self.handle_input(Event::Key(key))?;
                         self.run_effects(effects, terminal, foreground_exec);
                         // An executor's flash (e.g. `SignalGroup`'s "task #N
@@ -382,14 +378,13 @@ impl App {
             // lands (it synthesizes Timeout) and where a dead reader is
             // detected every ~wait — see the reader_done gate.
             Ok(Message::Tick(_)) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                // MVU Phase 3a: the watcher closure + git forwarder each
-                // hold a `msg_tx` clone, so the channel stays Connected
-                // after the input reader dies — the `Disconnected` arm
-                // below no longer fires on reader death (it would spin on
-                // Timeout forever and never surface the fatal read error).
-                // Detect reader death here instead, preserving the prior
-                // `event::read()?` contract: propagate a recorded fatal
-                // error, else exit cleanly.
+                // The watcher closure + git forwarder each hold a `msg_tx`
+                // clone, so the channel stays Connected after the input reader
+                // dies — the `Disconnected` arm below no longer fires on reader
+                // death (it would spin on Timeout forever and never surface the
+                // fatal read error). Detect reader death here instead,
+                // preserving the prior `event::read()?` contract: propagate a
+                // recorded fatal error, else exit cleanly.
                 if reader_done.load(std::sync::atomic::Ordering::Acquire) {
                     return Ok(DispatchFlow::Exit(take_reader_result(read_err)));
                 }
@@ -436,9 +431,9 @@ impl App {
     /// effect, wraps the draw in a DEC 2026 synchronized update, honours the
     /// per-iteration `pending_clear`, times the build/whole-frame for the
     /// activity monitor, and counts the draw (skipping `activity_only` frames
-    /// so the stats don't oscillate — H6). Resets `ctx.draw` for the next
-    /// iteration. `?`-propagates `terminal.draw` / `clear` (`run_effects` is
-    /// infallible — a failed foreground spawn flashes, never aborts).
+    /// so the stats don't oscillate). Resets `ctx.draw` for the next iteration.
+    /// `?`-propagates `terminal.draw` / `clear` (`run_effects` is infallible —
+    /// a failed foreground spawn flashes, never aborts).
     fn render_frame(
         &mut self,
         terminal: &mut Tui,
@@ -546,9 +541,10 @@ impl App {
     ///
     /// Called from `main` *after* `restore_terminal`, so it runs on the normal
     /// screen: a child that doesn't exit promptly gets a `spyc: waiting for …`
-    /// line naming it, instead of a silent freeze behind the alt-screen. Must
-    /// run on every exit path (the PR8b guarantee) — `main` calls it
-    /// unconditionally regardless of the run loop's result.
+    /// line naming it, instead of a silent freeze behind the alt-screen.
+    /// [`Self::end_loop`] calls it after a quit or an error of spyc's own. A
+    /// crash leaves every jar running instead, and a `^d` or an `:upgrade`
+    /// that hands the session over ends in `App::hand_over`.
     pub fn run_teardown(&mut self) {
         for path in self.view.context_paths() {
             crate::context::remove_context_file(path);
@@ -573,10 +569,10 @@ impl App {
             }
         }
         if ends_jars {
-            // Ruling 93: each task's and capture's program is ended as a tab's
-            // is, and one still starting once it lands. Before the queues are
-            // sent, which closes each jar's connection: a kill asked for
-            // later, by a host's drop, would reach no jar.
+            // Each task's and capture's program is ended as a tab's is, and one
+            // still starting once it lands. Before the queues are sent, which
+            // closes each jar's connection: a kill asked for later, by a host's
+            // drop, would reach no jar.
             self.end_starts_and_tasks_at_quit();
             self.send_each_jar_its_queue(&mut std::io::stderr());
         }
@@ -711,11 +707,10 @@ impl App {
     pub fn run(&mut self, terminal: &mut Tui) -> Result<()> {
         use std::sync::mpsc;
 
-        // MVU Phase 3a: the single message channel. The parkable input
-        // reader, the notify watcher closure, and the git forwarder all
-        // feed `msg_tx`; the loop `recv_timeout`s on `msg_rx`. Created
-        // first so the watcher/forwarder can clone a sender before the
-        // reader takes ownership of the original.
+        // The single message channel. The parkable input reader, the notify
+        // watcher closure, and the git forwarder all feed `msg_tx`; the loop
+        // `recv_timeout`s on `msg_rx`. Created first so the watcher/forwarder
+        // can clone a sender before the reader takes ownership of the original.
         let (msg_tx, msg_rx) = mpsc::channel::<Message>();
 
         // All run()-scoped scratch (the fs-watch worker's command sender + its
@@ -725,7 +720,7 @@ impl App {
         // threads and installs `pane_wake_tx` (all needing a `msg_tx` clone).
         // Declared BEFORE `reader_handle` so `ctx` — and thus `watch_tx` —
         // drops AFTER the reader thread is joined; dropping `watch_tx` signals
-        // the watch worker to exit and drop its `RecommendedWatcher` (H8).
+        // the watch worker to exit and drop its `RecommendedWatcher`.
         let mut ctx = self.run_setup(&msg_tx);
 
         // Load `~/.config/spyc/init.lua` now that `pane_wake_tx` is wired (so
@@ -735,20 +730,20 @@ impl App {
         // the worker needs the wake channel `run_setup` just installed.
         self.load_init_lua();
 
-        // MVU Phase 1: the parkable input reader runs on its own thread
-        // and feeds `msg_tx`; the loop `recv_timeout`s on `msg_rx` instead
-        // of calling `event::poll`/`event::read` directly. `reader_handle`
-        // is a run()-scoped local so its `Drop` (stop + unpark + join)
-        // tears the thread down when run() returns. Phase 3a/3b: the watcher,
-        // git forwarder, and pane workers (via `pane_wake_tx`) also feed the
-        // channel; tasks / MCP stay polled until 3c/3d.
+        // The parkable input reader runs on its own thread and feeds `msg_tx`;
+        // the loop `recv_timeout`s on `msg_rx` instead of calling
+        // `event::poll`/`event::read` directly. `reader_handle` is a
+        // run()-scoped local so its `Drop` (stop + unpark + join) tears the
+        // thread down when run() returns. The watcher, the git and MCP
+        // forwarders, and the pane, capture and task readers (via
+        // `pane_wake_tx`) also feed the channel.
         let reader_handle = spawn_input_reader(msg_tx, self.runtime.inputs_read.clone());
         let read_err = &reader_handle.read_err;
-        // Phase 3a: extra senders (watcher/forwarder) keep the channel
-        // Connected after the reader thread dies, so the `Err(Disconnected)`
-        // arm no longer fires on reader death. Gate the loop-exit on this
-        // flag instead (set true when the reader returns, or on macOS and
-        // Linux when the terminal closes: `proc::watch_for_close`).
+        // Extra senders (watcher/forwarder) keep the channel Connected after
+        // the reader thread dies, so the `Err(Disconnected)` arm doesn't fire
+        // on reader death. Gate the loop-exit on this flag instead (set true
+        // when the reader returns, or on macOS and Linux when the terminal
+        // closes: `proc::watch_for_close`).
         let reader_done = reader_handle.reader_done.clone();
         let foreground_exec = ForegroundExec {
             park: reader_handle.park.clone(),
@@ -774,7 +769,7 @@ impl App {
 
         // Single exit funnel: every termination path (normal quit, reader
         // death, a `DispatchFlow::Exit`, or a `?` error from dispatch/render)
-        // `break`s its result out of this loop so `run_teardown` ALWAYS runs.
+        // `break`s its result out of this loop, so what follows it always runs.
         // The early `return`s that used to live here skipped teardown,
         // orphaning pane children (no graceful SIGTERM) and leaking the
         // context file on reader-death / handler-error exits.
@@ -782,11 +777,10 @@ impl App {
             if let Some(end) = self.quit_ending() {
                 break end;
             }
-            // MVU Phase 3d: authoritative reader-death exit. With the poll
-            // floor gone, the loop blocks on `recv()`; the reader sends a
-            // `ReaderExited` wake on death to kick that recv, but this
-            // level-triggered check is what actually exits — it can't be
-            // consumed by `coalesce_pending` (which drops the wake), so it
+            // Authoritative reader-death exit. The loop blocks on `recv()`; the
+            // reader sends a `ReaderExited` wake on death to kick that recv,
+            // but this level-triggered check is what actually exits — it can't
+            // be consumed by `coalesce_pending` (which drops the wake), so it
             // catches death even when the edge wake races a real message.
             if reader_done.load(std::sync::atomic::Ordering::Acquire) {
                 break take_reader_result(read_err);
@@ -815,16 +809,15 @@ impl App {
             self.drain_landed_work(&mut ctx, terminal, &foreground_exec);
             self.settle_before_recv(&mut ctx, terminal, &foreground_exec);
 
-            // MVU Phase 3c/3d: the poll floor AND the `MAX_IDLE_CAP` poll
-            // ceiling are both GONE. Every event source now wakes the channel —
-            // input, fs, git (3a), panes (`PaneOutput`), captures/tasks
-            // (`SinkOutput`), MCP, finder, grep (3d), and reader-death. The
-            // loop blocks on `recv()` when no deadline is armed; an armed
-            // deadline only SHORTENS the wait (it never lengthens it, and
-            // there's no ceiling clamp — the 1s GitPoll drives a 1s wait, a
-            // farther-out deadline a longer wait). Fresh clock JUST before recv so a
-            // deadline-driven sleep lands on the deadline, not deadline +
-            // body-cost.
+            // There is no poll floor and no poll ceiling. Every event source
+            // wakes the channel: input, fs, git, panes (`Wake::Pane`),
+            // captures/tasks (`Wake::Sink`), MCP, finder, grep and
+            // reader-death. The loop blocks on `recv()` when no deadline is
+            // armed; an armed deadline only SHORTENS the wait (it never
+            // lengthens it, and there's no ceiling clamp — the 1s GitPoll
+            // drives a 1s wait, a farther-out deadline a longer wait). Fresh
+            // clock JUST before recv so a deadline-driven sleep lands on the
+            // deadline, not deadline + body-cost.
             let wait_now = std::time::Instant::now();
             // If the pre-recv drains already dirtied the frame, DON'T block —
             // a zero-timeout recv falls straight through to the ctx.draw this
@@ -851,10 +844,10 @@ impl App {
                     .map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected),
             };
 
-            // MVU Phase 3a: having received, *coalesce* — buffer the burst into
-            // the pending Vecs and surface only an Input (or Tick/Timeout/
-            // Disconnected) to the dispatch match below. See `coalesce_recv`
-            // (in sources.rs, next to `coalesce_pending`).
+            // Having received, *coalesce* — buffer the burst into the pending
+            // Vecs and surface only an Input (or Tick/Timeout/Disconnected) to
+            // the dispatch match below. See `coalesce_recv` (in sources.rs,
+            // next to `coalesce_pending`).
             let effective = coalesce_recv(recvd, &msg_rx, &mut ctx);
             // Dispatch the coalesced message (Input → Key/Paste/Resize, or a
             // Tick/Timeout/Disconnected reader-death check). The returned
@@ -887,10 +880,9 @@ impl App {
                 Err(e) => break Err(e),
             }
 
-            // MVU Phase 2: clock for POST-recv timers (activity rollover,
-            // context-write), captured AFTER the recv sleep — matching
-            // their old live `.elapsed()` read position (a stale top-of-loop
-            // clock would defer them by up to the full wait).
+            // Clock for POST-recv timers (activity rollover, context-write),
+            // captured AFTER the recv sleep (a stale top-of-loop clock would
+            // defer them by up to the full wait).
             let now_post = std::time::Instant::now();
 
             // Activity monitor: roll over the 1-second window (snapshot +

@@ -213,7 +213,7 @@ fn sample_view() -> PagerView {
     PagerView::new_plain("v", (0..20).map(|i| format!("line {i}")).collect())
 }
 
-// ── v1.5 Phase 3 polish ────────────────────────────────────────
+// ── Scroll to the bottom, the lower-pane mount ──────────────────────────────
 
 #[test]
 fn pending_scroll_to_bottom_default_is_false() {
@@ -245,7 +245,7 @@ fn lower_pane_mount_renders_borderless() {
     assert_eq!(pager_inner_area(slot, &view), slot);
 }
 
-// ── v1.5 Phase 1: Mount enum & rect dispatch ───────────────────
+// ── Mount enum & rect dispatch ───────────────────────────────────
 
 #[test]
 fn mount_default_is_overlay() {
@@ -796,11 +796,10 @@ fn indicator_is_measured_against_the_same_viewport_as_the_body() {
     );
 }
 
-// ---- PR4: scroll math (u16 saturation, wrap-row reachability) -----------
+// ---- Scroll math (u16 saturation, wrap-row reachability) -----------
 
-/// Finding `ui/pager/mod.rs:141` / `pager_handler/mod.rs:311`: `scroll` was a
-/// `u16`, so any pager over 65 535 lines (a big log, a generated file) could
-/// not scroll past line 65 536. With `scroll: usize`, the bottom of a 70k-line
+/// `scroll` is a `usize`: a `u16` would stop any pager over 65 535 lines (a
+/// big log, a generated file) at line 65 536. The bottom of a 70k-line
 /// document is reachable.
 #[test]
 fn scroll_reaches_beyond_u16_max_lines() {
@@ -816,11 +815,10 @@ fn scroll_reaches_beyond_u16_max_lines() {
     assert_eq!(view.scroll, 69_991);
 }
 
-/// Finding `ui/pager/layout.rs:131`: `visual_rows` underestimated wrapped rows
-/// because `total_width.div_ceil(width)` assumes perfect packing. A wide
-/// (2-cell) glyph that doesn't fit the last cell of a row is pushed whole to
-/// the next row, so the true count is higher. The greedy walk must match
-/// `wrap_line`.
+/// `visual_rows` can't count wrapped rows as `total_width.div_ceil(width)`,
+/// which assumes perfect packing. A wide (2-cell) glyph that doesn't fit the
+/// last cell of a row is pushed whole to the next row, so the true count is
+/// higher. The greedy walk must match `wrap_line`.
 #[test]
 fn visual_rows_counts_wide_char_greedy_waste() {
     // FULLWIDTH 'A' is 2 cells. 5 of them = 10 cells. div_ceil(10,5)=2, but

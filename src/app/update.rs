@@ -1,13 +1,12 @@
-//! MVU Stage 3: the single input-derived `update` entry point.
+//! The single input-derived `update` entry point.
 //!
 //! `handle_key` resolves a keystroke (or prompt submission) into a [`UiMsg`]
 //! and calls [`App::update`], which routes to the per-kind handler — `apply`
 //! for resolver actions, `apply_user` for user-keymap bindings,
 //! `dispatch_prompt` for submitted prompts. Each handler normalizes its
 //! pure-domain producer result into `state::Update` and returns the
-//! `Vec<Effect>` the run loop executes (MVU Stage 3C). This replaces the three
-//! separate `handle_key` dispatch sites with one entry: "where do I handle
-//! this?" now has a single answer.
+//! `Vec<Effect>` the run loop executes. One entry for all three, so "where do I
+//! handle this?" has a single answer.
 
 use anyhow::Result;
 

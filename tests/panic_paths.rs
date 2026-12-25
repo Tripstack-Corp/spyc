@@ -187,7 +187,7 @@ fn the_input_reader_panics_where_it_is_asked() {
     spyc.wait_shown("the input reader panicked");
 }
 
-/// G8d: a panic in the input reader ends the TUI, and leaves a crash report
+/// #1448: a panic in the input reader ends the TUI, and leaves a crash report
 /// as any panic that ends the TUI does.
 #[test]
 fn an_input_reader_panic_leaves_a_crash_report() {
@@ -221,9 +221,9 @@ fn spyc_waits_at_a_pause_until_let_go() {
     spyc.wait_drawn();
 }
 
-/// G8i: keys typed while spyc starts, its terminal already taken (here, while
-/// it stands at `app.new`), reach it. `:q` and Enter typed then quit it;
-/// were they lost, a `?` typed after its first frame would open the help
+/// #1448: keys typed while spyc starts, its terminal already taken (here,
+/// while it stands at `app.new`), reach it. `:q` and Enter typed then quit
+/// it; were they lost, a `?` typed after its first frame would open the help
 /// while it ran on.
 #[test]
 fn keys_typed_while_spyc_starts_reach_it() {

@@ -717,12 +717,12 @@ impl Drop for Proxy {
     }
 }
 
-/// R30a: an agent's MCP proxy follows its pane's jar. After a `kill -9` of
-/// spyc and `spyc -r`, the next tool call through the same proxy is answered
-/// by the spyc that took the jar back: the proxy asks its jar where its owner's
-/// MCP socket is now, rather than ending with the spyc that launched it. An
-/// agent mid-turn keeps spyc's tools across a crash, and across the handover
-/// `^d` and an upgrade make.
+/// An agent's MCP proxy follows its pane's jar. After a `kill -9` of spyc and
+/// `spyc -r`, the next tool call through the same proxy is answered by the spyc
+/// that took the jar back: the proxy asks its jar where its owner's MCP socket
+/// is now, rather than ending with the spyc that launched it. An agent mid-turn
+/// keeps spyc's tools across a crash, and across the handover `^d` and an
+/// upgrade make.
 #[test]
 fn an_agents_mcp_proxy_follows_its_jar_to_the_spyc_that_takes_it_back() {
     let probe = tempfile::NamedTempFile::new_in("/tmp").unwrap();
@@ -913,10 +913,11 @@ fn a_terminal_read_slowly_is_still_told_how_to_come_back() {
     detach_plain(&mut first, &dirs, &mut left);
 }
 
-/// S4: `^d` in a plain spyc hands it over to a spyc in its session's own jar
-/// and frees the terminal, as any `^d` does: the jar's spyc runs on with no
-/// terminal, holding the same tab, its program never restarted, and `spyc
-/// attach` from another terminal brings it back. `:q` quits it, ending its tabs.
+/// `^d` in a plain spyc hands it over to a spyc in its session's own jar and
+/// frees the terminal, as any `^d` does: the jar's spyc runs on with no
+/// terminal, holding the same tab, its program never restarted, and
+/// `spyc attach` from another terminal brings it back. `:q` quits it, ending its
+/// tabs.
 #[test]
 fn ctrl_d_hands_spyc_to_its_jar_and_spyc_attach_brings_it_back() {
     let dirs = dirs();
@@ -981,11 +982,11 @@ fn ctrl_d_hands_spyc_to_its_jar_and_spyc_attach_brings_it_back() {
     eventually("quitting ends the tab's program", || !alive(agent));
 }
 
-/// D1: a session's own jar is found by the path it was given, not that path
-/// resolved. The runtime directory here is a link to a directory whose own
-/// path is too long for a socket: the jar binds at the short path, and the
-/// spyc it starts must link to it there, take the session back and own the
-/// tab's jar, rather than starting as another session that owns nothing.
+/// #1379: a session's own jar is found by the path it was given, not that
+/// path resolved. The runtime directory here is a link to a directory whose
+/// own path is too long for a socket: the jar binds at the short path, and
+/// the spyc it starts must link to it there, take the session back and own
+/// the tab's jar, rather than starting as another session that owns nothing.
 #[test]
 fn ctrl_d_hands_over_when_the_runtime_directory_is_a_link_to_a_long_path() {
     use std::os::unix::fs::PermissionsExt;
@@ -1334,11 +1335,10 @@ fn an_autosave_due_while_the_session_jar_starts_leaves_the_session_to_it() {
     );
 }
 
-/// D2 and P3-9 of the 3.0 review: `^d` whose session jar can't start keeps
-/// spyc in its loop with its tabs, and says why, rather than letting every
-/// jar go and quitting with a message that its tabs run on in their jars.
-/// Here the sessions' directory is open to others, so no jar is trusted
-/// there.
+/// #1381: `^d` whose session jar can't start keeps spyc in its loop with its
+/// tabs, and says why, rather than letting every jar go and quitting with a
+/// message that its tabs run on in their jars. Here the sessions' directory
+/// is open to others, so no jar is trusted there.
 #[test]
 fn ctrl_d_with_no_place_for_the_sessions_jar_keeps_spyc_and_its_tabs() {
     use std::os::unix::fs::PermissionsExt;
@@ -1356,9 +1356,9 @@ fn ctrl_d_with_no_place_for_the_sessions_jar_keeps_spyc_and_its_tabs() {
     assert!(session_jar(&dirs).is_none(), "a session jar started");
 }
 
-/// D6 of the 3.0 review: `^d` whose save of the session fails keeps spyc
-/// in its loop with its tabs, and says why: the spyc a session jar starts
-/// would find nothing to restore, and offer the tabs as no spyc's.
+/// #1381: `^d` whose save of the session fails keeps spyc in its loop with
+/// its tabs, and says why: the spyc a session jar starts would find nothing
+/// to restore, and offer the tabs as no spyc's.
 #[test]
 fn ctrl_d_whose_save_fails_keeps_spyc_and_its_tabs() {
     let dirs = dirs();
@@ -1370,8 +1370,8 @@ fn ctrl_d_whose_save_fails_keeps_spyc_and_its_tabs() {
     assert!(session_jar(&dirs).is_none(), "a session jar started");
 }
 
-/// D6 of the 3.0 review, in the session's own jar: `:upgrade` whose save
-/// fails keeps this spyc, its tabs with it, and says why.
+/// #1381, in the session's own jar: `:upgrade` whose save fails keeps this
+/// spyc, its tabs with it, and says why.
 #[test]
 fn upgrade_whose_save_fails_keeps_the_session_in_its_jar() {
     let dirs = dirs();
@@ -1431,10 +1431,10 @@ fn upgrade_whose_save_fails_keeps_the_session_in_its_jar() {
     assert!(alive(agent), "the tab's program ended");
 }
 
-/// D5 of the 3.0 review: `^d` carries each tab's last status report into
-/// the session's own jar, as a move does: a Claude blocked on a prompt
-/// reports nothing until it's answered, so the spyc the jar starts would
-/// otherwise show it as needing nothing.
+/// #1381: `^d` carries each tab's last status report into the session's own
+/// jar, as a move does: a Claude blocked on a prompt reports nothing until
+/// it's answered, so the spyc the jar starts would otherwise show it as
+/// needing nothing.
 #[test]
 fn ctrl_d_keeps_a_tabs_last_status_report() {
     let probe = tempfile::NamedTempFile::new_in("/tmp").unwrap();
@@ -1513,10 +1513,9 @@ fn ctrl_d_keeps_a_tabs_last_status_report() {
     });
 }
 
-/// The refuter's finding on the handover fix (SPYC-TRAP `jar-off-the-loop`):
-/// `^d` starts the session's jar off the loop. While a slow `spyc-jar` hasn't
-/// started, spyc goes on drawing and answering its agents; once the jar runs,
-/// the handover goes through.
+/// SPYC-TRAP `jar-off-the-loop`: `^d` starts the session's jar off the loop.
+/// While a slow `spyc-jar` hasn't started, spyc goes on drawing and answering
+/// its agents; once the jar runs, the handover goes through.
 #[test]
 fn ctrl_d_with_a_slow_session_jar_keeps_spyc_drawing_and_answering() {
     let dirs = dirs();
@@ -1748,10 +1747,10 @@ fn squeezed(text: &str) -> String {
     out
 }
 
-/// S4: `:upgrade` in spyc's own jar hands the session to a newly installed
-/// spyc in place: the same jar and pid, the terminal still attached, the
-/// session restored and its tab taken back, its program never restarted. With
-/// nothing new installed it says so and does nothing.
+/// `:upgrade` in spyc's own jar hands the session to a newly installed spyc
+/// in place: the same jar and pid, the terminal still attached, the session
+/// restored and its tab taken back, its program never restarted. With nothing
+/// new installed it says so and does nothing.
 #[test]
 fn upgrade_in_a_session_jar_runs_the_new_spyc_with_the_same_tabs() {
     let dirs = dirs();
@@ -1851,9 +1850,9 @@ fn upgrade_in_a_session_jar_runs_the_new_spyc_with_the_same_tabs() {
     eventually("quitting ends the tab's program", || !alive(agent));
 }
 
-/// S4: `spyc attach` from an install the session's spyc hasn't taken offers
-/// the upgrade, and a yes has that spyc `:upgrade` in place before the
-/// terminal attaches. With nothing new installed it asks nothing.
+/// `spyc attach` from an install the session's spyc hasn't taken offers the
+/// upgrade, and a yes has that spyc `:upgrade` in place before the terminal
+/// attaches. With nothing new installed it asks nothing.
 #[test]
 fn spyc_attach_from_a_newer_install_offers_the_upgrade() {
     let dirs = dirs();
@@ -2032,9 +2031,9 @@ fn spyc_shutdown_ends_a_detached_session_and_its_tabs() {
     );
 }
 
-/// S3: agents started on one install run on under the next. A spyc started
-/// after an install takes each tab's jar back and upgrades it to its own
-/// build: the same jar and the same program, now running the new build.
+/// Agents started on one install run on under the next. A spyc started after
+/// an install takes each tab's jar back and upgrades it to its own build: the
+/// same jar and the same program, now running the new build.
 #[test]
 fn spyc_upgrades_the_jars_it_takes_back_to_its_own_build() {
     let dirs = dirs();
@@ -2292,7 +2291,7 @@ fn tab_jar(dirs: &Dirs) -> PathBuf {
     socket.expect("the wait saw it")
 }
 
-/// S2b: a spyc stopped past its jars' deadline loses their leases; resumed, it
+/// A spyc stopped past its jars' deadline loses their leases; resumed, it
 /// takes its tabs back, the same program, and what it printed meanwhile shows,
 /// since it fit the jar's ring.
 #[test]
@@ -2497,9 +2496,9 @@ fn a_spyc_with_no_spyc_jar_beside_it_offers_to_run_tabs_without_jars() {
     );
 }
 
-/// `spyc --jars` lists this user's jars by what each holds (R18): a tab's
-/// by its label and project, with its owner; after a `kill -9` of spyc, with
-/// none, so a jar no spyc takes back can be found.
+/// `spyc --jars` lists this user's jars by what each holds: a tab's by its
+/// label and project, with its owner; after a `kill -9` of spyc, with none,
+/// so a jar no spyc takes back can be found.
 #[test]
 fn spyc_jars_lists_each_jar_by_its_tab_and_owner() {
     let dirs = dirs();
@@ -2534,7 +2533,7 @@ fn saved_task_socket(state: &Path) -> Option<PathBuf> {
         .find_map(|v| Some(PathBuf::from(v["tasks"][0]["jar_socket"].as_str()?)))
 }
 
-/// S2c: a `!` capture running in a jar when spyc is killed comes back with
+/// A `!` capture running in a jar when spyc is killed comes back with
 /// `spyc -r` as a background task: its jar taken back by the new spyc, the
 /// same program still running, never started again.
 #[test]
@@ -2584,9 +2583,9 @@ fn spyc_r_after_a_kill_takes_a_running_capture_back() {
     );
 }
 
-/// The orphan offer of the 3.0 review: discarding jars no spyc owns ends
-/// their programs, so `d` asks first, and only `Y` (shift-y) ends them. A key
-/// read before a pop-up's frame is written is dropped by design (`Spyc::answer`).
+/// #1383: discarding jars no spyc owns ends their programs, so `d` asks first,
+/// and only `Y` (shift-y) ends them. A key read before a pop-up's frame is
+/// written is dropped by design (`Spyc::answer`).
 #[test]
 fn discarding_a_jar_no_spyc_owns_asks_first() {
     let dirs = dirs();

@@ -2,7 +2,7 @@
 
 use super::ProgramEnd;
 
-/// MVU Phase 5 PR8: the digested outcome of a bounded exit reap
+/// The digested outcome of a bounded exit reap
 /// ([`super::PtyHost::reap_exit`]), as the capture/task finalizers show it.
 #[derive(Debug)]
 pub enum ExitOutcome {
@@ -14,11 +14,10 @@ pub enum ExitOutcome {
     Errored(String),
 }
 
-/// MVU Phase 5 PR8: pure digest of a reaped child status into an
-/// [`ExitOutcome`] — split out of [`super::PtyHost::reap_exit`] so the
-/// mapping is unit-testable without spawning a subprocess (the
-/// reap itself just supplies the `try_wait`-cached status or one
-/// `wait()`).
+/// Pure digest of a reaped child status into an [`ExitOutcome`] — split out
+/// of [`super::PtyHost::reap_exit`] so the mapping is unit-testable without
+/// spawning a subprocess (the reap itself just supplies the `try_wait`-cached
+/// status or one `wait()`).
 pub(super) fn digest_exit(reaped: std::io::Result<portable_pty::ExitStatus>) -> ExitOutcome {
     match reaped {
         Ok(status) => ExitOutcome::Ended(ProgramEnd::of(&status)),

@@ -1,6 +1,6 @@
-//! #2075, the owner's ruling (2026-12-16): a closed terminal is a crash, not a
-//! quit. Every jar is kept, however spyc sees the loss first (a read or draw
-//! error, or `SIGHUP`), so `spyc -r` takes every tab back.
+//! #2075: a closed terminal is a crash, not a quit. Every jar is kept, however
+//! spyc sees the loss first (a read or draw error, or `SIGHUP`), so `spyc -r`
+//! takes every tab back.
 
 use super::*;
 

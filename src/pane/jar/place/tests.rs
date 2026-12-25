@@ -27,8 +27,8 @@ fn stale_socket(path: &Path) {
     assert_eq!(socket_state(path), SocketState::Stale, "premise");
 }
 
-/// A session's jar that has gone is swept as a pane's is (the 3.0 review,
-/// E7): its socket, its lock file and its token.
+/// A session's jar that has gone is swept as a pane's is (#1402): its socket,
+/// its lock file and its token.
 #[test]
 fn a_gone_sessions_socket_and_token_are_swept() {
     let dir = super::super::test_dir::TestDir::new("ps");
@@ -1291,8 +1291,8 @@ fn eventually(what: &str, done: impl FnMut() -> bool) {
 }
 
 /// A jar's directory another user could have made, or could write in, holds
-/// no orphan of this spyc's (the 3.0 review, E2): the orphan finder reads
-/// it as it reads none.
+/// no orphan of this spyc's (#1404): the orphan finder reads it as it reads
+/// none.
 #[test]
 fn the_orphan_finder_trusts_no_directory_open_to_others() {
     let dir = super::super::test_dir::TestDir::new("pt");
@@ -1321,9 +1321,9 @@ fn the_orphan_finder_trusts_no_directory_open_to_others() {
 }
 
 /// A retake of a tab whose jar is in a directory another user could write in
-/// leaves the tab detached at once, saying why (the 3.0 review, E2): the
-/// ownership check's refusal is evidence about the socket, not a silence, so
-/// the retake doesn't ask it again for as long as the jar runs (#1399).
+/// leaves the tab detached at once, saying why (#1404): the ownership check's
+/// refusal is evidence about the socket, not a silence, so the retake doesn't
+/// ask it again for as long as the jar runs (#1399).
 #[test]
 fn a_retake_under_a_directory_open_to_others_is_detached_at_once() {
     use std::io::Read;
@@ -1394,7 +1394,7 @@ fn a_retake_under_a_directory_open_to_others_is_detached_at_once() {
 
 /// An agent's MCP proxy follows its pane's jar only from a place that is
 /// this user's alone, the runtime directory's `spyc` included, as spawn
-/// requires (the 3.0 review, E2).
+/// requires (#1404).
 #[test]
 fn the_mcp_proxy_follows_no_jar_under_a_directory_open_to_others() {
     let dir = super::super::test_dir::TestDir::new("pt");
@@ -1422,7 +1422,7 @@ fn the_mcp_proxy_follows_no_jar_under_a_directory_open_to_others() {
 }
 
 /// A link in the sessions directory names no session, whatever it points at:
-/// only a socket of this user's does (the 3.0 review, E2).
+/// only a socket of this user's does (#1404).
 #[test]
 fn a_link_in_the_sessions_directory_names_no_session() {
     let dir = super::super::test_dir::TestDir::new("pt");
@@ -1505,9 +1505,9 @@ fn every_owners_hello_clears_the_start_mark_first() {
 }
 
 /// Every contact with a jar's socket goes through the one ownership check in
-/// `place` (the 3.0 review, E2): no production code outside it connects,
-/// looks a jar up or attaches by itself. Fails closed: `place` must hold
-/// each call it wraps, and the scan must have read spyc's sources.
+/// `place` (#1404): no production code outside it connects, looks a jar up or
+/// attaches by itself. Fails closed: `place` must hold each call it wraps,
+/// and the scan must have read spyc's sources.
 #[test]
 fn every_jar_socket_is_reached_through_the_ownership_check() {
     const CALLS: &[&str] = &[
@@ -1558,7 +1558,7 @@ fn every_jar_socket_is_reached_through_the_ownership_check() {
 
 /// A socket its jar hasn't made yet, in a directory this user holds alone,
 /// is waited for, as `Client::connect` waits, not refused at once: a jar's
-/// start and a retake ask before the jar binds (the refuter on E2's fix).
+/// start and a retake ask before the jar binds.
 #[test]
 fn a_socket_not_made_yet_in_a_trusted_directory_is_waited_for() {
     use spyc_jar::proto::{self, Msg, Role};
@@ -1605,11 +1605,11 @@ fn saved_session(name: &str, pid: u32, started: u64) {
 }
 
 /// A session token is forgotten at the next sweep once its session is gone
-/// on evidence, though nothing is left of its jar to judge (the refuter on
-/// E7): a crash with nobody attached, or a logout or reboot that emptied the
-/// runtime directory. The evidence is the session's saved spyc, gone by its
-/// start time. One whose spyc runs, or with no saved session, keeps its token,
-/// and so its name (#1572).
+/// on evidence, though nothing is left of its jar to judge: a crash with
+/// nobody attached, or a logout or reboot that emptied the runtime directory.
+/// The evidence is the session's saved spyc, gone by its start time. One whose
+/// spyc runs, or with no saved session, keeps its token, and so its name
+/// (#1572).
 #[test]
 fn a_gone_sessions_token_is_forgotten_though_its_jar_left_nothing() {
     let dir = super::super::test_dir::TestDir::new("pg");

@@ -52,8 +52,7 @@ const ATTACH_PING: Duration = Duration::from_secs(2);
 const WRITE_STALL: Duration = Duration::from_secs(20);
 
 /// When a client the jar dropped, asking it what became of it, says that it
-/// waits: past the longest a jar answers nothing, parked for an upgrade
-/// (review finding B11).
+/// waits: past the longest a jar answers nothing, parked for an upgrade.
 const DESCRIBE_PATIENCE: Duration = Duration::from_secs(20);
 
 // SPYC-TRAP(jar-outwait): the client is heard from inside the jar's deadline,
@@ -122,8 +121,8 @@ impl Drop for GiveBack {
     }
 }
 
-/// The key the attached client sets in its jar (R18): `ssh` when this
-/// terminal reaches its machine over SSH, else `local`.
+/// The key the attached client sets in its jar: `ssh` when this terminal
+/// reaches its machine over SSH, else `local`.
 pub const TERMINAL_KEY: &str = "terminal";
 
 /// [`TERMINAL_KEY`]'s value for a terminal that is, or isn't, over SSH.
@@ -424,10 +423,9 @@ fn relay_input(link: &Link, ended: mpsc::Sender<Ended>) -> anyhow::Result<()> {
 /// that doesn't answer while its lock says it runs is asked again for as long
 /// as that takes: one parked for an upgrade, or stopped, answers nothing for a
 /// while, and a client that took that for an end left its user at a shell
-/// (review finding B11, #1925). The terminal says so after
-/// [`DESCRIBE_PATIENCE`], and `^\` leaves. A jar whose lock is free, or gone,
-/// is gone. An answer that met a critical kind this client doesn't know is the
-/// client rule's, and asks no more.
+/// (#1925). The terminal says so after [`DESCRIBE_PATIENCE`], and `^\` leaves.
+/// A jar whose lock is free, or gone, is gone. An answer that met a critical
+/// kind this client doesn't know is the client rule's, and asks no more.
 fn described(
     socket: &Path,
     ended: &mpsc::Receiver<Ended>,

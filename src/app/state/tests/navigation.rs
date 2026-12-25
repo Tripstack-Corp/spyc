@@ -340,7 +340,7 @@ fn pick_jumps_with_no_picked_row_flash_and_stay() {
     }
 }
 
-// ── property tests (testing campaign, cluster 2) ──────────────
+// ── property tests ────────────────────────────────────────────
 // These assert *invariants* over the whole input space rather than one
 // hand-picked example: the cursor can never escape the listing under any
 // move sequence, and the incremental finder is sound + panic-free.

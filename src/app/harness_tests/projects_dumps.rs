@@ -1,6 +1,5 @@
-//! #99 step 6d: the coordination dumps cover every open project, each
-//! project's tabs under its label: `:activity dump`, `:agent list` and
-//! `:agent registry`.
+//! #99: the coordination dumps cover every open project, each project's tabs
+//! under its label: `:activity dump`, `:agent list` and `:agent registry`.
 //!
 //! Two projects in one `App`, `x` (opened first) and `y`, the user in `y`, each
 //! with a `claude` tab.

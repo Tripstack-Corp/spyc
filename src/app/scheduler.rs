@@ -1,4 +1,4 @@
-//! MVU Phase 2: the timer/deadline scheduler for `App::run`.
+//! The timer/deadline scheduler for `App::run`.
 //!
 //! Extracted from `app/mod.rs` to keep the event-loop file under the
 //! anti-monolith ceiling (`app::guard_tests::mod_rs_stays_decomposed`).
@@ -10,11 +10,11 @@ use std::time::Instant;
 
 use crate::pane::PaneTabs;
 
-/// MVU Phase 2 timer/deadline kinds — one per loop-cadence timer in
-/// `App::run`. An armed deadline is *advisory*: its only contract is
-/// "the loop woke at or before the armed instant". The loop always
-/// re-evaluates each timer's own fire predicate against the freshly
-/// captured `now`, so an armed deadline never blindly fires work.
+/// Timer/deadline kinds, one per loop-cadence timer in `App::run`. An armed
+/// deadline is *advisory*: its only contract is "the loop woke at or before the
+/// armed instant". The loop always re-evaluates each timer's own fire predicate
+/// against the freshly captured `now`, so an armed deadline never blindly fires
+/// work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Deadline {
     /// 1 Hz git safety-net poll (1 s). Armed only while
@@ -41,20 +41,19 @@ pub enum Deadline {
     /// submitted and retry the `\r` if not. Per-tab in
     /// `pending_resume_send`. PRE-recv.
     ResumeVerify,
-    /// MVU Phase 3d: ~1 Hz tick for a streaming capture / running-`:task`
-    /// viewer's elapsed-timer title. Armed only while such a view is live
-    /// (`capture_tick_should_arm`), disarmed the instant it finishes. With
-    /// `MAX_IDLE_CAP` gone (3d), nothing else wakes the loop to advance the
-    /// displayed seconds on a quiet child. POST-recv (like `ActivityRollover`).
+    /// ~1 Hz tick for a streaming capture / running-`:task` viewer's
+    /// elapsed-timer title. Armed only while such a view is live
+    /// (`capture_tick_should_arm`), disarmed the instant it finishes. Nothing
+    /// else wakes the loop to advance the displayed seconds on a quiet child.
+    /// POST-recv (like `ActivityRollover`).
     CaptureTick,
-    /// Agent-activity (P0): wake to flip a Working tab to Idle once its
-    /// `last_output_at` is older than `AGENT_ACTIVE_WINDOW`. Armed at the
-    /// earliest such flip across agent tabs, disarmed when none is Working.
-    /// PRE-recv (`settle_agent_activity`).
+    /// Wake to flip a Working tab to Idle once its `last_output_at` is older
+    /// than `AGENT_ACTIVE_WINDOW`. Armed at the earliest such flip across agent
+    /// tabs, disarmed when none is Working. PRE-recv (`settle_agent_activity`).
     AgentIdle,
-    /// Agent-activity (P0): ~4 Hz tick that advances the "spicy pulse"
-    /// animation frame while ≥1 agent tab is Working. Disarmed when all tabs
-    /// are quiet, so idle stays 0 dps. PRE-recv (`settle_agent_activity`).
+    /// ~4 Hz tick that advances the "spicy pulse" animation frame while ≥1
+    /// agent tab is Working. Disarmed when all tabs are quiet, so idle stays 0
+    /// dps. PRE-recv (`settle_agent_activity`).
     AgentAnim,
     /// which-key chord-hint popup: wake once, `chord_hint_delay_ms` after a
     /// chord is armed, to show the continuations popup if it's still pending.
@@ -66,21 +65,21 @@ pub enum Deadline {
     /// while a job is in-flight and un-prompted, so idle stays 0 dps. PRE-recv
     /// (`settle_lua_runaway`).
     LuaRunaway,
-    /// P3-1 visual bell: ~short tick that advances the spice-heat border
-    /// pulse while a flash is active, then clears it. Armed only while
+    /// Visual bell: a short tick that advances the spice-heat border pulse
+    /// while a flash is active, then clears it. Armed only while
     /// `view.visual_bell.is_some()`, disarmed the instant it decays — so idle
     /// stays 0 dps. PRE-recv (`settle_visual_bell`).
     VisualBell,
-    /// P3-2 crash-sufficient autosave: debounced session save. Armed
-    /// `AUTOSAVE_DEBOUNCE` after a session-relevant change (tab/cwd/vsplit/
-    /// project-home/geometry); fires once when the quiet window elapses, then
-    /// disarms. Never armed while the session is clean, so idle stays 0 dps.
-    /// PRE-recv (`settle_autosave`).
+    /// Crash-sufficient autosave: debounced session save. Armed
+    /// `AUTOSAVE_DEBOUNCE` after a session-relevant change
+    /// (tab/cwd/vsplit/project-home/geometry); fires once when the quiet window
+    /// elapses, then disarms. Never armed while the session is clean, so idle
+    /// stays 0 dps. PRE-recv (`settle_autosave`).
     Autosave,
-    /// P1-2 scrape-fallback: wake to run a one-shot screen scan after an
-    /// agent tab with detection rules has been quiet for `SCRAPE_QUIET_WINDOW`.
-    /// Re-armed on output; disarmed when scan fires or no dirty tab remains.
-    /// PRE-recv (`settle_scrape_quiet`).
+    /// Scrape fallback: wake to run a one-shot screen scan after an agent tab
+    /// with detection rules has been quiet for `SCRAPE_QUIET_WINDOW`. Re-armed
+    /// on output; disarmed when scan fires or no dirty tab remains. PRE-recv
+    /// (`settle_scrape_quiet`).
     ScrapeQuiet,
     /// Deferred terminal scrollback snapshot: wake `SCROLL_SETTLE` after `^a v`
     /// (or a `spyc_history` wheel gesture) so in-flight pty bytes land before
@@ -88,7 +87,7 @@ pub enum Deadline {
     /// from an input event. Armed only while a snapshot is pending. PRE-recv
     /// (`settle_pane_scroll`).
     PaneScrollSettle,
-    /// P2 `wait_for_scope_clear`: wake at the earliest parked scope-waiter's
+    /// `wait_for_scope_clear`: wake at the earliest parked scope-waiter's
     /// deadline so a timeout fires with no other activity. Armed only while a
     /// waiter is parked, disarmed when none remain — idle stays 0 dps. PRE-recv
     /// (`settle_scope_waiters`).
@@ -117,10 +116,10 @@ pub enum Deadline {
     SshLinks,
 }
 
-/// Run()-local deadline scheduler (MVU Phase 2). **Advisory** — it only
-/// computes the `recv_timeout` wait from the set of armed deadlines; it
-/// never fires a timer (the loop's existing predicates do, against the
-/// threaded `now`). No thread, no channel. Each consumer disarms its deadline when inactive.
+/// Run()-local deadline scheduler. **Advisory** — it only computes the
+/// `recv_timeout` wait from the set of armed deadlines; it never fires a timer
+/// (the loop's existing predicates do, against the threaded `now`). No thread,
+/// no channel. Each consumer disarms its deadline when inactive.
 pub struct Scheduler {
     armed: Vec<(Instant, Deadline)>,
 }

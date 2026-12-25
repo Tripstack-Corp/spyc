@@ -71,22 +71,20 @@ use waits::LOOK_AGAIN;
 #[cfg(test)]
 use waits::Waits;
 
-/// MVU Phase 3b: an opaque wake callback the parser worker fires when new
-/// output arrives, so the unified event loop can sleep instead of polling
-/// the pane at the old 16/100 ms floor. `crate::app` builds the closure
-/// (capturing its `msg_tx` clone + the pane's `SinkId`) and hands it in at
-/// `adopt`; the worker only ever sees `dyn Fn()` and never names
-/// `app::Message` — the pane → app layering stays one-directional. Tests
-/// pass `Arc::new(|| {})`.
+/// An opaque wake callback the parser worker fires when new output arrives,
+/// so the unified event loop can sleep instead of polling the pane.
+/// `crate::app` builds the closure (capturing its `msg_tx` clone + the pane's
+/// `SinkId`) and hands it in at `adopt`; the worker only ever sees `dyn Fn()`
+/// and never names `app::Message` — the pane → app layering stays
+/// one-directional. Tests pass `Arc::new(|| {})`.
 pub type PaneWake = Arc<dyn Fn() + Send + Sync>;
 
 /// A hosted subprocess + its terminal emulator state.
 ///
-/// v1.5 Phase 6a: pty kernel (master/writer/child/reader thread/
-/// event channel/last_size/closed/exit_status/debug_dump)
-/// lives in `host: PtyHost`. `Pane` is the terminal-engine shell on top.
-/// Same struct shape `BackgroundTask` will adopt in 6a step 3, which
-/// is what unlocks promotion / demotion in 6b/6c.
+/// The pty kernel (master/writer/child/reader thread/event
+/// channel/last_size/closed/exit_status/debug_dump) lives in `host: PtyHost`.
+/// `Pane` is the terminal-engine shell on top. A `BackgroundTask` holds a
+/// `PtyHost` too, so one can move between the two (promotion / demotion).
 pub struct Pane {
     /// Shared pty kernel. Owns master/writer/child/reader-thread/
     /// event channel/closed/exit_status/last_size/debug_dump.
@@ -114,13 +112,13 @@ pub struct Pane {
     /// The generation a test holds every drain at ([`Pane::hold_output`]).
     #[cfg(test)]
     held_gen: Option<u64>,
-    /// MVU Phase 3b: lost-wakeup-safe edge flag. The worker CASes it
-    /// `false → true` after bumping `parser_gen` and fires the wake only on
-    /// the 0→1 transition (so a byte storm collapses to one channel
-    /// message). The main loop CLEARS it (`clear_wake`) at the top of its
-    /// pre-recv scan, BEFORE `drain_output`'s gen load — so a chunk racing
-    /// the clear re-arms and re-sends (at most one redundant wakeup, never a
-    /// lost final echo). Cleared by the consumer, set by the producer.
+    /// Lost-wakeup-safe edge flag. The worker CASes it `false → true` after
+    /// bumping `parser_gen` and fires the wake only on the 0→1 transition (so
+    /// a byte storm collapses to one channel message). The main loop CLEARS
+    /// it (`clear_wake`) at the top of its pre-recv scan, BEFORE
+    /// `drain_output`'s gen load — so a chunk racing the clear re-arms and
+    /// re-sends (at most one redundant wakeup, never a lost final echo).
+    /// Cleared by the consumer, set by the producer.
     wake_pending: Arc<AtomicBool>,
     /// Owns the parser worker thread and its stop-flag. Its `Drop`
     /// guarantees the thread is stopped and joined on every teardown
@@ -165,22 +163,22 @@ pub struct Pane {
 
 impl Pane {
     /// Build a `Pane` around an already-spawned `PtyHost` and a
-    /// terminal engine. v1.5 Phase 6 promotion path: a backgrounded
-    /// task hands over its `PtyHost`, we wrap it in a fresh parser
-    /// (or one pre-fed with the task's captured output), and the
-    /// pty keeps running through the transition.
+    /// terminal engine. The promotion path: a backgrounded task hands over
+    /// its `PtyHost`, we wrap it in a fresh parser (or one pre-fed with the
+    /// task's captured output), and the pty keeps running through the
+    /// transition.
     ///
-    /// v1.50.84: takes the byte-event receiver out of the host and
-    /// spawns a parser worker thread. The thread owns the receiver
-    /// and consumes bytes into the (mutex-wrapped) parser. Main
-    /// thread reads grid state via `with_screen` / `with_screen_mut`.
+    /// Takes the byte-event receiver out of the host and spawns a parser
+    /// worker thread. The thread owns the receiver and consumes bytes into
+    /// the (mutex-wrapped) parser. Main thread reads grid state via
+    /// `with_screen` / `with_screen_mut`.
     pub fn adopt(mut host: PtyHost, parser: PaneEngine, wake: PaneWake) -> Self {
         let parser = Arc::new(Mutex::new(parser));
         let parser_gen = Arc::new(AtomicU64::new(0));
         let stop = Arc::new(AtomicBool::new(false));
-        // MVU Phase 3b: edge flag shared with the worker. Fresh per
-        // `adopt`, so a re-promoted (demote→promote) pane gets a new flag
-        // and the old worker's wake can never re-arm this one.
+        // Edge flag shared with the worker. Fresh per `adopt`, so a
+        // re-promoted (demote→promote) pane gets a new flag and the old
+        // worker's wake can never re-arm this one.
         let wake_pending = Arc::new(AtomicBool::new(false));
         let event_rx = host
             .take_event_rx()
@@ -252,8 +250,8 @@ impl Pane {
         }
     }
 
-    /// MVU Phase 3b: clear the wake edge flag. Called by the main loop at
-    /// the top of its pre-recv pane scan, BEFORE `drain_output`'s gen load
+    /// Clear the wake edge flag. Called by the main loop at the top of its
+    /// pre-recv pane scan, BEFORE `drain_output`'s gen load
     /// (clear-before-read). MUST NOT be folded into `drain_output` — that
     /// runs from render's `drain_all` every frame and would re-clear the
     /// flag mid-stream, defeating the worker-side CAS coalescer.
@@ -413,8 +411,8 @@ impl Pane {
         !self.starting && self.host.detached()
     }
 
-    /// Whether the program's jar has answered nothing for a while (C3): its
-    /// tab reads `[not answering]` until the jar's next frame.
+    /// Whether the program's jar has answered nothing for a while: its tab
+    /// reads `[not answering]` until the jar's next frame.
     pub fn not_answering(&self) -> bool {
         self.host.jar_silent()
     }
@@ -424,16 +422,16 @@ impl Pane {
         self.host.take_jar_silence_change()
     }
 
-    /// What the program's jar refused of what this tab sent, since last asked
-    /// (C4): each a sentence for the user.
+    /// What the program's jar refused of what this tab sent, since last
+    /// asked: each a sentence for the user.
     pub fn take_jar_notes(&self) -> Vec<String> {
         self.host.take_jar_notes()
     }
 
-    /// Whether the program's jar ended this spyc's lease while it ran (decision
-    /// G), as it does a spyc stopped past its deadline: the jar holds the
-    /// program still, for this spyc to take back. Never once the client rule
-    /// closed the connection (SPYC-TRAP `jar-client-rule`).
+    /// Whether the program's jar ended this spyc's lease while it ran, as it
+    /// does a spyc stopped past its deadline: the jar holds the program still,
+    /// for this spyc to take back. Never once the client rule closed the
+    /// connection (SPYC-TRAP `jar-client-rule`).
     pub fn lease_lapsed(&self) -> bool {
         self.host.jarred()
             && self.host.closed
@@ -682,7 +680,7 @@ struct WorkerOpts {
 }
 
 /// `replies`, unless they answer a jarred pane's replayed tail, whose
-/// queries were answered before the takeover (R15a, C7).
+/// queries were answered before the takeover (#1432).
 fn passed(opts: &WorkerOpts, replies: Vec<u8>) -> Vec<u8> {
     if opts
         .snapshots
@@ -711,11 +709,11 @@ fn parser_worker(
     // receiver-less `PtyHost` — the demoted task drains nothing forever,
     // and a later `Pane::adopt` panics on the missing rx. The guard's
     // `Drop` runs during the unwind, so the receiver always makes it home.
-    // MVU Phase 3b: fire the wake once for the close transition too, so the
-    // loop runs `drain_output` (and sees `closed`) within one wakeup after
-    // the floor is gone — but ONLY on a natural EOF, never a deliberate
-    // stop (close/demote/restart sets `stop` then enqueues/observes Closed;
-    // waking then would target a just-removed pane).
+    // Fire the wake once for the close transition too, so the loop runs
+    // `drain_output` (and sees `closed`) within one wakeup — but ONLY on a
+    // natural EOF, never a deliberate stop (close/demote/restart sets `stop`
+    // then enqueues/observes Closed; waking then would target a just-removed
+    // pane).
     let wake_on_close = || {
         if !stop.load(Ordering::Acquire) {
             (wake.fire)();
@@ -727,10 +725,10 @@ fn parser_worker(
         // wake so a woken loop that Acquire-loads the gen always
         // sees these bytes.
         parser_gen.fetch_add(1, Ordering::Release);
-        // MVU Phase 3b: wake the loop only on the 0→1 edge, so a
-        // byte storm collapses to one channel message. The loop
-        // clears the flag (clear-before-read) before its gen load,
-        // so a chunk racing the clear re-arms and re-sends.
+        // Wake the loop only on the 0→1 edge, so a byte storm collapses to
+        // one channel message. The loop clears the flag (clear-before-read)
+        // before its gen load, so a chunk racing the clear re-arms and
+        // re-sends.
         if wake
             .pending
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
@@ -940,11 +938,10 @@ impl Pane {
     }
 }
 
-// Drop and reader_loop moved into `pty_host.rs` in Phase 6a — Pane
-// no longer owns the pty kernel directly, so the safety-net SIGKILL
-// and the byte-pump thread live with the kernel. PtyHost::Drop
-// fires when a Pane is dropped (PtyHost is the only field that
-// owns the child).
+// `Drop` is in `pty_host.rs` and `reader_loop` in `pty_host/reader.rs`:
+// `Pane` doesn't own the pty kernel directly, so the safety-net SIGKILL and
+// the byte-pump thread live with the kernel. PtyHost::Drop fires when a Pane
+// is dropped (PtyHost is the only field that owns the child).
 
 /// Human-readable preview of bytes for `key_trace::log_tx`. ASCII
 /// printables stay as-is; controls render with `^X` notation

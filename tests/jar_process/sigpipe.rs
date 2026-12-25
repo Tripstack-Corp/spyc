@@ -1,8 +1,7 @@
-//! Review finding A1: a failed upgrade `exec` leaves the jar with `SIGPIPE`
-//! at its default for the rest of its life (std's `exec` sets it so for the
-//! image it starts), so from then on any send to a peer that has gone must
-//! answer `EPIPE` rather than raise the signal, or the jar ends and its
-//! program with it.
+//! A failed upgrade `exec` leaves the jar with `SIGPIPE` at its default for the
+//! rest of its life (std's `exec` sets it so for the image it starts), so from
+//! then on any send to a peer that has gone must answer `EPIPE` rather than
+//! raise the signal, or the jar ends and its program with it.
 //!
 //! Each test fails an `exec` first, then has the jar send to a peer that is
 //! gone before the send by construction, never by chance.
@@ -16,9 +15,8 @@
 use super::*;
 use crate::fork_lock::write_program;
 
-/// Fail an upgrade's `exec` on `owner`, as finding 11's test does: a new
-/// binary that loses its execute bit while it holds the sockets. The jar runs
-/// on, its `SIGPIPE` at the default.
+/// Fail an upgrade's `exec` on `owner`: a new binary that loses its execute bit
+/// while it holds the sockets. The jar runs on, its `SIGPIPE` at the default.
 fn fail_an_exec(jar: &Jar, owner: &mut Client) {
     let flaky = script(
         jar,
@@ -60,12 +58,12 @@ fn script(jar: &Jar, name: &str, arm: &str) -> PathBuf {
     path
 }
 
-/// Review finding F7: after a failed `exec`, a validator that goes without
-/// reading the blob leaves the jar's write of it answering `EPIPE`, and the
-/// jar refuses the upgrade (reason 6) and runs on. The blob carries the
-/// program's 2 MB of output, far more than a socket holds, so the write is
-/// still waiting when the validator goes. On macOS it is the socketpair's
-/// `SO_NOSIGPIPE` that keeps the jar alive (SPYC-TRAP `jar-no-sigpipe`).
+/// After a failed `exec`, a validator that goes without reading the blob leaves
+/// the jar's write of it answering `EPIPE`, and the jar refuses the upgrade
+/// (reason 6) and runs on. The blob carries the program's 2 MB of output, far
+/// more than a socket holds, so the write is still waiting when the validator
+/// goes. On macOS it is the socketpair's `SO_NOSIGPIPE` that keeps the jar
+/// alive (SPYC-TRAP `jar-no-sigpipe`).
 #[test]
 fn a_validator_gone_mid_blob_does_not_end_a_jar_whose_exec_failed() {
     let mut jar = Jar::start(&[], &sh("head -c 2000000 /dev/zero | tr '\\0' a; cat"));
@@ -131,8 +129,8 @@ fn the_tracer_takes_a_thread_it_already_traces() {
 
 /// The holder of an upgrade after a failed `exec` has gone before the jar's
 /// handshake with it: the handshake answers `EPIPE`, the upgrade fails
-/// (reason 7) and the jar runs on. It was killed by `SIGPIPE`, since the
-/// handshake's `sendmsg` went without `MSG_NOSIGNAL` (the addendum's P3-6).
+/// (reason 7) and the jar runs on. Were the handshake's `sendmsg` sent without
+/// `MSG_NOSIGNAL`, `SIGPIPE` would end the jar there.
 ///
 /// The holder's exit comes first by construction: the test traces the jar,
 /// and holds the thread that started the holder at that start until the

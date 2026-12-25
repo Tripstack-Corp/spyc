@@ -398,10 +398,10 @@ impl App {
             })
     }
 
-    /// Persist the open vertical split's shape + its content key: a
-    /// second *commander*'s cwd (`right_cwd`, reopened on restore — PR G)
-    /// or a Stage-1 *preview* file (`preview_path`). The two are mutually
-    /// exclusive (a commander clears `right_pager`).
+    /// Persist the open vertical split's shape + its content key: a second
+    /// *commander*'s cwd (`right_cwd`, reopened on restore) or a *preview* file
+    /// (`preview_path`). The two are mutually exclusive (a commander clears
+    /// `right_pager`).
     fn saved_vsplit(&self) -> Option<SavedVsplit> {
         self.state.active_project().vsplit.map(|v| SavedVsplit {
             width_pct: v.width_pct,
@@ -498,8 +498,8 @@ impl App {
         }
         self.state.active.hash(&mut h);
         self.state.session_name.hash(&mut h);
-        // P2: a scope-registry mutation (register/release) is session-relevant
-        // — it's exactly what must survive a crash mid-merge-train.
+        // A scope-registry mutation (register/release) is session-relevant —
+        // it's exactly what must survive a crash mid-merge-train.
         self.state.scope_registry.hash(&mut h);
         self.hash_saved_tasks(&mut h);
         // A take-back's mark goes only with a save that lists its jar (#1793).

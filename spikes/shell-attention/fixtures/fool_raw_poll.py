@@ -1,4 +1,5 @@
-"""Built to fool S1 and S2: holds the terminal in raw mode and polls it every
+"""Built to fool the signals read from the terminal's settings and from the
+syscall a thread waits in: holds the terminal in raw mode and polls it every
 50 ms while it works, as a full-screen tool with a progress view does."""
 import os
 import select

@@ -38,10 +38,10 @@ fn too_long_a_directory(app: &mut App, dir: &Path) -> crate::pane::jar::Place {
     short
 }
 
-/// The refuter's P2: a tab restored beside its program, which runs on, by a
-/// spyc whose socket directory has too long a path. Nothing starts beside
-/// the program: not at the restore, nor at a restore of the save that tab
-/// makes, by a spyc whose directory will do, nor at `^a R`.
+/// A tab restored beside its program, which runs on, by a spyc whose socket
+/// directory has too long a path. Nothing starts beside the program: not at
+/// the restore, nor at a restore of the save that tab makes, by a spyc whose
+/// directory will do, nor at `^a R`.
 #[test]
 fn a_start_refused_for_its_long_directory_never_runs_a_second_copy() {
     let dir = short_dir();
@@ -115,11 +115,11 @@ fn refused_by_a_silent_jar(app: &mut App, jar: rustix::process::Pid) {
     rustix::process::kill_process(jar, rustix::process::Signal::CONT).unwrap();
 }
 
-/// The refuter's P4: a restart refused by a silent jar leaves the jar
-/// running without this spyc; another spyc takes the tab back, restarts it,
-/// and then loses that jar, the new copy running on. `then`, given the first
-/// spyc and its save of the tab as refused, starts nothing beside that copy;
-/// it returns what the tab shows.
+/// A restart refused by a silent jar leaves the jar running without this
+/// spyc; another spyc takes the tab back, restarts it, and then loses that
+/// jar, the new copy running on. `then`, given the first spyc and its save of
+/// the tab as refused, starts nothing beside that copy; it returns what the
+/// tab shows.
 fn beside_another_spycs_copy(then: impl FnOnce(&mut App, &Path, &SavedTab) -> String) {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {

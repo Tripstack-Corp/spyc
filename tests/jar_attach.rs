@@ -771,12 +771,11 @@ fn let_go_unreached(fifo: &std::path::Path) {
         .open(fifo);
 }
 
-/// Review finding B11 (issue #1443): a client the jar dropped for silence
-/// that comes back while its jar is parked for an upgrade attaches again
-/// once the park ends. A parked jar answers no lookup, so the client's first
-/// `describe` goes unanswered (its pause `describe-unanswered`); the jar is
-/// held parked (`upgrade-parked`) until then, and let go before the client
-/// asks again.
+/// #1443: a client the jar dropped for silence that comes back while its jar
+/// is parked for an upgrade attaches again once the park ends. A parked jar
+/// answers no lookup, so the client's first `describe` goes unanswered (its
+/// pause `describe-unanswered`); the jar is held parked (`upgrade-parked`)
+/// until then, and let go before the client asks again.
 #[test]
 fn a_client_back_while_its_jar_is_parked_attaches_once_the_park_ends() {
     use rustix::process::{Pid, Signal, kill_process};
@@ -977,12 +976,11 @@ fn keys_read_as_the_client_attaches_again_never_reach_the_new_connection() {
 /// A client that attached again, with keys it had seen waiting dropped as
 /// typed blind, still relays: its input never blocks with the connection's
 /// lock held, so a resize goes out and a second drop attaches again with
-/// nothing typed (#1459, the refuter's second drop). The debug hold keeps the
-/// keys seen until the jar has the new connection and its new size, then says
-/// it has let them go. The client sees keys, and holds them, before it is
-/// dropped: keys typed only while it is stopped race the reconnect, which
-/// drops what waits before the client's input can see it, and then nothing is
-/// held to let go (#1588).
+/// nothing typed (#1459). The debug hold keeps the keys seen until the jar
+/// has the new connection and its new size, then says it has let them go. The
+/// client sees keys, and holds them, before it is dropped: keys typed only
+/// while it is stopped race the reconnect, which drops what waits before the
+/// client's input can see it, and then nothing is held to let go (#1588).
 #[test]
 fn a_client_dropped_again_after_dropping_blind_keys_attaches_with_nothing_typed() {
     use rustix::process::{Pid, Signal, kill_process};
@@ -1372,7 +1370,7 @@ fn the_attach_client_panics_where_it_is_asked() {
     let _ = child.kill();
 }
 
-/// G8b: a panic in the attach client, its terminal raw, gives the terminal
+/// #1448: a panic in the attach client, its terminal raw, gives the terminal
 /// back as it found it: the shell after it reads lines again.
 #[test]
 fn a_panicking_attach_client_gives_the_terminal_back() {
@@ -1388,7 +1386,7 @@ fn a_panicking_attach_client_gives_the_terminal_back() {
     let _ = child.kill();
 }
 
-/// G8c: the attach client's output thread panicking ends the client, saying
+/// #1448: the attach client's output thread panicking ends the client, saying
 /// why, rather than leaving it waiting with nothing on the screen.
 #[test]
 fn an_attach_client_whose_output_relay_dies_ends_and_says_why() {

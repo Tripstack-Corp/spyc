@@ -306,7 +306,7 @@ fn any_ask() -> impl Strategy<Value = Ask> {
 /// No sequence answers a replayed query: the program's terminal queries
 /// are replayed, from anywhere, to owners old and new and to readers, and
 /// the program receives nothing but what an owner typed. Whether an
-/// owner answers what it replays is spyc's half (R15a).
+/// owner answers what it replays is spyc's half.
 #[test]
 fn no_sequence_answers_a_replayed_query() {
     const QUERIES: &[u8] = b"\x1b[c\x1b[6n\x1b]11;?\x07";

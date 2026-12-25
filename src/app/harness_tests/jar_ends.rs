@@ -839,9 +839,9 @@ fn sweep_as_another_spyc() {
 
 /// A task a session restores, whose jar runs on: the restoring spyc's first
 /// jar start sweeps while the jar's socket is old and its lock held, then a
-/// logout's cleanup empties the socket directory (R4-1). A sweep keeps
-/// nothing of a live jar, so nothing shows that the jar ended: `jar
-/// unreachable`, never `jar lost`.
+/// logout's cleanup empties the socket directory. A sweep keeps nothing of a
+/// live jar, so nothing shows that the jar ended: `jar unreachable`, never
+/// `jar lost`.
 #[test]
 fn a_restored_task_whose_live_jar_a_sweep_passed_over_never_says_jar_lost() {
     use crate::pane::jar::place::{SocketState, socket_state};
@@ -895,7 +895,7 @@ fn a_restored_task_whose_live_jar_a_sweep_passed_over_never_says_jar_lost() {
 }
 
 /// A foreground capture whose jar runs on where its take-back can't find or
-/// reach it (its socket and lock file gone, R4-1), its lease lapsed: the
+/// reach it (its socket and lock file gone), its lease lapsed: the
 /// take-back's text names the capture, never a task or a tab.
 #[test]
 fn a_lapsed_capture_whose_jar_cant_be_found_names_the_capture() {

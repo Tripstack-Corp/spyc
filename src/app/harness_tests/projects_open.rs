@@ -1,7 +1,6 @@
-//! #99 step 5e, pair 2: opening a project, and moving between projects, from
-//! the leader (`Space n`, `Space Space`, `Space 1-9`, `Space ]` / `Space [`).
-//! Closing one (`Space x`) is `projects_close.rs`'s, which shares these
-//! fixtures.
+//! #99: opening a project, and moving between projects, from the leader
+//! (`Space n`, `Space Space`, `Space 1-9`, `Space ]` / `Space [`). Closing
+//! one (`Space x`) is `projects_close.rs`'s, which shares these fixtures.
 //!
 //! `x` is where the user starts, `y` is open beside it, and `zproj/` is a
 //! directory no project has yet. `$HOME` is a temp dir of its own, so no test

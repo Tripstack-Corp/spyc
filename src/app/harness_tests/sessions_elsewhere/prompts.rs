@@ -1,7 +1,6 @@
-//! The owner's ruling of 2026-12-22: a copy of a session another spyc on
-//! this machine still runs holds an agent's tab whose command gives it a
-//! prompt or runs it once, as it holds a plain program, and starts the rest
-//! fresh (#1997).
+//! A copy of a session another spyc on this machine still runs holds an
+//! agent's tab whose command gives it a prompt or runs it once, as it holds a
+//! plain program, and starts the rest fresh (#1997).
 
 use super::*;
 use crate::state::sessions::AgentKind;

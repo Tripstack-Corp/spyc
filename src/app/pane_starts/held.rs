@@ -1,7 +1,7 @@
-//! A restart of a tab whose jar may still hold its program (C2): what `^a R`
-//! and `:hooks on!` ask, or refuse, before the start ends that program
-//! there. A jar holds no program once the tab has seen its program exit,
-//! though its files and process are there until it has ended (#2177).
+//! A restart of a tab whose jar may still hold its program: what `^a R` and
+//! `:hooks on!` ask, or refuse, before the start ends that program there. A jar
+//! holds no program once the tab has seen its program exit, though its files
+//! and process are there until it has ended (#2177).
 
 use std::path::{Path, PathBuf};
 
@@ -12,10 +12,10 @@ use crate::pane::{Pane, jar};
 use super::super::{App, Mode, Prompt, PromptKind};
 use super::{ASK_OWNER, LastJar, Record, unended_refusal, unseen_refusal};
 
-/// A restart of a tab whose jar may still hold its program (C2): `^a R`
-/// asks before it ends that program, and refuses, naming the other spyc,
-/// where another spyc owns the jar. A restart nobody confirmed (`:hooks
-/// on!`) never ends a program a detached tab's jar holds.
+/// A restart of a tab whose jar may still hold its program: `^a R` asks before
+/// it ends that program, and refuses, naming the other spyc, where another spyc
+/// owns the jar. A restart nobody confirmed (`:hooks on!`) never ends a program
+/// a detached tab's jar holds.
 impl App {
     /// Whether the active project's tab at `idx` has seen its program exit.
     /// Its jar then holds none, whatever `jar::held` says: a jar sends the
@@ -164,8 +164,8 @@ impl App {
             return true;
         }
         if pane.host.jar_facts().unreached {
-            // R4-1: its jar answers again; the restore's take-back is tried
-            // again, its program untouched.
+            // Its jar answers again; the restore's take-back is tried again,
+            // its program untouched.
             let tab = tabs.active_info().id.clone();
             self.retake_tab(self.state.active, &tab);
             return true;

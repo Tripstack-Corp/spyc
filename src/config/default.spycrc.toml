@@ -309,8 +309,8 @@
 # snapshot_max_mb = 64
 
 # ── notify ────────────────────────────────────────────────────────────
-# Notifications when an agent pane changes status (P3-1 "which agent needs
-# me"). Fires on the transition itself (0 delay), not a timer.
+# Notifications when an agent pane changes status, so you know which agent
+# needs you. Fires on the transition itself (0 delay), not a timer.
 #   desktop      (default true)  notify when an agent goes Blocked.
 #   desktop_via  (default "auto") how to deliver it:
 #                  "auto"   — OSC-9 escape over SSH (pops on your *client*

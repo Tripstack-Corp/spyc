@@ -230,7 +230,7 @@ fn find_pinned(home: &Path, thread: &str, cancelled: &AtomicBool) -> Option<Path
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
             if name.starts_with("rollout-") && name.ends_with(&suffix) {
-                // The bounded B2 reader verifies containment and session_meta.
+                // The bounded reader verifies containment and session_meta.
                 if matched.is_some() {
                     return None;
                 }

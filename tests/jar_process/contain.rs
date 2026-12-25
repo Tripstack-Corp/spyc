@@ -314,10 +314,9 @@ fn a_new_image_that_never_reads_the_blob_holds_the_program() {
     assert_held(&mut h, "an unread blob");
 }
 
-/// Review finding A5 (#1426): a new image that fails before it has read
-/// the handover's head, its descriptors already come, holds them rather than
-/// exit and take the program with it. Not knowing the holder, it can't end
-/// it at once.
+/// A new image that fails before it has read the handover's head, its
+/// descriptors already come, holds them rather than exit and take the program
+/// with it. Not knowing the holder, it can't end it at once (#1426).
 #[test]
 fn a_new_image_that_cant_read_the_handovers_head_holds_the_program() {
     let mut h = held_by("head");
@@ -390,9 +389,9 @@ fn a_held_jars_lookup_keeps_the_frame_rule() {
     recv_matching(&mut refused, |m| matches!(m, Msg::Description { .. }));
 }
 
-/// The refuter on #1788: a held jar's lookup is closed unasked once its
-/// welcome is 5 s old, as `JAR_PROTOCOL.md` says, however many frames it
-/// is sent that aren't its question.
+/// A held jar's lookup is closed unasked once its welcome is 5 s old, as
+/// `JAR_PROTOCOL.md` says, however many frames it is sent that aren't its
+/// question (#1788).
 #[test]
 fn a_held_jars_lookup_is_closed_however_long_it_sends_what_isnt_its_question() {
     let mut h = held_by("error");
@@ -406,9 +405,9 @@ fn a_held_jars_lookup_is_closed_however_long_it_sends_what_isnt_its_question() {
     }
 }
 
-/// The refuter on #1789: a held jar's lookup that sends frames the jar
-/// answers and never takes the answers is closed at its deadline, whatever
-/// its answers are doing: before a lookup welcomed after it is.
+/// A held jar's lookup that sends frames the jar answers and never takes the
+/// answers is closed at its deadline, whatever its answers are doing: before a
+/// lookup welcomed after it is (#1789).
 #[test]
 fn a_held_jars_lookup_that_wont_take_its_answers_is_closed_at_its_deadline() {
     let h = held_by("error");
@@ -433,9 +432,9 @@ fn a_held_jars_lookup_out_of_time_as_its_answer_is_ready_is_sent_nothing() {
     );
 }
 
-/// The refuter on #1788, a question that trickles: a held jar's lookup is
-/// closed unasked once its welcome is 5 s old, though its question comes a
-/// byte at a time, each well inside the wait, and is whole only past it.
+/// A held jar's lookup is closed unasked once its welcome is 5 s old, though
+/// its question comes a byte at a time, each well inside the wait, and is whole
+/// only past it (#1788).
 #[test]
 fn a_held_jars_lookup_is_closed_though_its_question_trickles() {
     let h = held_by("error");
@@ -528,12 +527,12 @@ fn a_held_jar_ends_its_program_once_nobody_is_connected() {
     eventually("the program's end", || !running(program));
 }
 
-/// Round 3 of slice J's refuter: a held jar keeps its socket and lock file
-/// as a running one does, else a cleaner of `$TMPDIR`, or a logout on Linux,
-/// takes both from a held jar left for days, and a spyc that looks then
-/// starts its program again beside it. Deleted, both come back, and the jar
-/// answers a lookup there; back-dated past any cleaner's age, both are
-/// freshened. (A debug build checks every 100 ms here.)
+/// A held jar keeps its socket and lock file as a running one does, else a
+/// cleaner of `$TMPDIR`, or a logout on Linux, takes both from a held jar left
+/// for days, and a spyc that looks then starts its program again beside it.
+/// Deleted, both come back, and the jar answers a lookup there; back-dated past
+/// any cleaner's age, both are freshened. (A debug build checks every 100 ms
+/// here.)
 #[test]
 fn a_held_jar_keeps_its_socket_and_lock_file() {
     use super::cleaner::{LONG_AGO, back_date, oldest_time};
@@ -556,12 +555,11 @@ fn a_held_jar_keeps_its_socket_and_lock_file() {
     });
 }
 
-/// Round 4 of slice J's refuter: a held jar whose socket is bound again
-/// replaces its acceptor rather than add one. The acceptor on the socket
-/// that went kept blocking on a listener nobody can reach, holding it and
-/// its spare descriptor, so each rebind cost a thread and two descriptors.
-/// Deleted and bound again three times, the held jar has as many
-/// descriptors open as before.
+/// A held jar whose socket is bound again replaces its acceptor rather than add
+/// one. One left on the socket that went would block on a listener nobody can
+/// reach, holding it and its spare descriptor, and each rebind would cost a
+/// thread and two descriptors. Deleted and bound again three times, the held
+/// jar has as many descriptors open as before.
 #[test]
 fn a_held_jar_bound_again_keeps_one_acceptor() {
     use super::timers::open_fds;
@@ -644,10 +642,10 @@ fn a_held_jar_keeps_a_connection_that_stops_reading() {
     );
 }
 
-/// #2090, F20: a held jar's record says how its program ended, and never
-/// calls another child's end its program's. A resume that fails at the
-/// handover's head doesn't know its holder, so the holder is left for the
-/// held jar to reap.
+/// A held jar's record says how its program ended, and never calls another
+/// child's end its program's. A resume that fails at the handover's head
+/// doesn't know its holder, so the holder is left for the held jar to reap
+/// (#2090).
 #[test]
 fn a_held_jar_records_only_its_programs_end() {
     use crate::fork_lock::Fork as _;

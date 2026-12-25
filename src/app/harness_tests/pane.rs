@@ -1,12 +1,11 @@
 use super::*;
 use crate::app::tasks::TaskStatus;
 
-// ── pane/pty workflow smoke tests (testing campaign, cluster 4) ──
+// ── pane/pty workflow smoke tests ──
 // These spawn a real `cat` pane (the established pattern — cat blocks on
 // stdin, keeping the pty alive for the test) and drive the App-level pane
-// handlers. A handful of smoke tests per the charter; the pure decision
-// logic (decide_scroll_source, PaneTabs index math) is unit-tested in
-// src/pane.
+// handlers. A handful of smoke tests; the pure decision logic
+// (decide_scroll_source, PaneTabs index math) is unit-tested in src/pane.
 
 /// `new_tab_cwd = worktree_root`: a bare pane tab spawns at the focused
 /// column's worktree root — `gw`'s target — not wherever the file list has
@@ -656,7 +655,7 @@ fn rapid_pane_next_prev_chords_each_switch_tabs() {
     });
 }
 
-// ── background-task workflow smoke tests (testing campaign, cluster 5) ──
+// ── background-task workflow smoke tests ──
 // `BackgroundTask` owns a live PtyHost (can't be built without forking), so
 // these drive the real `! `-capture path with `cat` (blocks on stdin, stays
 // Running). The pure helpers (id alloc, glyph, counts) are unit-tested in
@@ -898,7 +897,7 @@ fn cycle_task_viewer_wraps_across_tasks() {
     });
 }
 
-// ── quick-select dispatch + path-jump (testing campaign, cluster 6) ──
+// ── quick-select dispatch + path-jump ──
 // The scanner is unit-tested in src/pane/quick_select.rs and the kind ×
 // intent action matrix in src/app/quick_select.rs; these cover the overlay
 // state machine + the path leaf's *not-found* branch. The yank / URL-open /

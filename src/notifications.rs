@@ -1,8 +1,8 @@
 //! Desktop notifications + terminal bell for agent status changes.
 //!
-//! The P3-1 "which agent needs me" ping (`docs/archive/AGENT_AWARENESS_PLAN.md`): when an
-//! agent pane transitions to `Blocked` / `Done`, `App::settle_agent_activity`
-//! emits a `Notify` effect and `run_effects` routes it here.
+//! The "which agent needs me" ping (`docs/archive/AGENT_AWARENESS_PLAN.md`): when an
+//! agent pane transitions to `Blocked` / `Done`, `App::settle_agent_activity` emits a
+//! `Notify` effect and `run_effects` routes it here.
 //!
 //! `send` is **fire-and-forget on a detached thread** — a desktop notification is
 //! a system / D-Bus round trip that must never block the single event loop (the

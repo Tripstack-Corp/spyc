@@ -1,11 +1,9 @@
-//! MVU Phase 6 PR-C: small, self-contained steps lifted out of the `App::run`
-//! event-loop body, in the established descendant-module `impl App` pattern
-//! (like `streaming.rs` / `sources.rs` / `agent_status.rs`). Each is a verbatim
-//! move of a contiguous loop slice — behaviour-equivalent; the loop still calls
-//! them in the same order, so the loop's ordering invariants are unchanged.
-//! Methods that drive a redraw return a `bool`/tuple the caller folds into
-//! `needs_draw` / `draw_reason` (kept loop-side so the draw-reason precedence
-//! stays visible at the call sites).
+//! Small, self-contained steps of the `App::run` event loop, in the
+//! descendant-module `impl App` pattern (like `streaming.rs` / `sources.rs` /
+//! `agent_status.rs`). The order the loop calls them in is one of its
+//! invariants. Methods that drive a redraw return a `bool`/tuple the caller
+//! folds into `needs_draw` / `draw_reason` (kept loop-side so the draw-reason
+//! precedence stays visible at the call sites).
 
 use std::time::{Duration, Instant};
 
@@ -32,13 +30,12 @@ impl App {
         (pager_just_opened || pending_clear, pending_clear)
     }
 
-    /// MVU Phase 5: snapshot the active pane's routing flags into the Model,
-    /// AFTER the drain + `mark_exited` finalized `is_closed` and BEFORE `recv`.
-    /// `route_snapshot` reads this instead of the live host, decoupling key
-    /// routing from the Runtime. Behaviour-equivalent: the only mutators of
-    /// these flags (scroll-mode key handlers / child-exit drain) run either
-    /// before this point or strictly after `route_snapshot`, so the value
-    /// matches what the old live read observed.
+    /// Snapshot the active pane's routing flags into the Model, AFTER the drain +
+    /// `mark_exited` finalized `is_closed` and BEFORE `recv`. `route_snapshot`
+    /// reads this instead of the live host, decoupling key routing from the
+    /// Runtime. The only mutators of these flags (scroll-mode key handlers /
+    /// child-exit drain) run either before this point or strictly after
+    /// `route_snapshot`, so the value is what a live read there would give.
     pub(crate) fn snapshot_pane_routing(&mut self) {
         self.state.active_project_mut().pane.pane_snapshot =
             self.runtime.project().pane_tabs.as_ref().map_or_else(
@@ -208,8 +205,8 @@ impl App {
         }
     }
 
-    /// MVU Phase 6 PR-C: pre-recv session-restore handling. Send any deferred
-    /// `/resume <sid>` for restored tabs whose banner has settled, and arm the
+    /// Pre-recv session-restore handling. Send any deferred `/resume <sid>` for
+    /// restored tabs whose banner has settled, and arm the
     /// RestoreSettle/ResumeEnter deadlines.
     pub(crate) fn handle_restore_resumes(&mut self, now_pre: Instant, ctx: &mut RunCtx) {
         self.send_pending_resumes(now_pre);
@@ -221,12 +218,11 @@ impl App {
         );
     }
 
-    /// MVU Phase 6 PR-C: post-recv MCP context-file write. Event-driven via
-    /// `context_dirty`, throttled by a 150 ms min-interval and SUPPRESSED
-    /// during the 300 ms typing-burst window (so claude's input echo isn't
-    /// yanked by an mtime change mid-keystroke). Also arms/disarms the advisory
-    /// `ContextWrite` deadline at the predicate edge. No redraw (the write is
-    /// invisible).
+    /// Post-recv MCP context-file write. Event-driven via `context_dirty`,
+    /// throttled by a 150 ms min-interval and SUPPRESSED during the 300 ms
+    /// typing-burst window (so claude's input echo isn't yanked by an mtime
+    /// change mid-keystroke). Also arms/disarms the advisory `ContextWrite`
+    /// deadline at the predicate edge. No redraw (the write is invisible).
     pub(crate) fn maybe_write_context(&mut self, now_post: Instant, ctx: &mut RunCtx) {
         let typing_burst = ctx
             .last_input_at

@@ -1,5 +1,5 @@
-//! #99 step 5e, pair 3a: the project switcher (`Space j`), which lists the open
-//! projects and goes to the one picked.
+//! #99: the project switcher (`Space j`), which lists the open projects and
+//! goes to the one picked.
 //!
 //! The fixtures are `projects_open.rs`'s: `x` is where the user starts and `y`
 //! is open beside it.

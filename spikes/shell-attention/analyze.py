@@ -51,8 +51,9 @@ def s2_read(row):
 
 
 def s2_wait(row):
-    """S2-read, or a wait whose visible descriptor set is the terminal's: an
-    epoll set holding it, or a select whose descriptors below nfds are all it."""
+    """A read on the terminal, or a wait whose visible descriptor set is the
+    terminal's: an epoll set holding it, or a select whose descriptors below
+    nfds are all it."""
     if s2_read(row):
         return True
     for _, th in threads(row):
@@ -118,7 +119,8 @@ def canon(row):
 
 
 def job(row):
-    """A job, not the shell, holds the foreground (`tcgetpgrp`, R4's other half)."""
+    """A job, not the shell, holds the foreground (`tcgetpgrp`).
+    Some rules on quiet output ask this too."""
     return row["cmd_running"]
 
 

@@ -1,9 +1,8 @@
-//! Each of a jar's upgrade timers sized by what its expiry costs (the
-//! owner's decision of 2026-11-15, before `spyc-jar`'s first publish): a
-//! jar starved by load defers an upgrade, and never loses its program, a
-//! connection or a byte, nor reports a good binary as rejected. Slowness is
-//! injected, never measured: a wrapper binary stalls at a chosen step of a
-//! chosen call, or a client stops reading.
+//! Each of a jar's upgrade timers sized by what its expiry costs: a jar starved
+//! by load defers an upgrade, and never loses its program, a connection or a
+//! byte, nor reports a good binary as rejected. Slowness is injected, never
+//! measured: a wrapper binary stalls at a chosen step of a chosen call, or a
+//! client stops reading.
 
 use std::io::Write;
 use std::os::unix::net::UnixStream;
@@ -575,7 +574,7 @@ fn a_slow_holder_is_busy_leaks_nothing_and_the_next_upgrade_works() {
     let after = fds(jar_pid);
     let new: Vec<&String> = after.iter().filter(|f| !before.contains(f)).collect();
     // The one the jar keeps on purpose: its lock on the copy it keeps for
-    // the next request (the owner's ruling on refuter round 3's sweep).
+    // the next request.
     let kept = new
         .iter()
         .filter(|f| f.contains(&format!("/{}/", spyc_jar::store::COPIES)))

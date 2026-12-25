@@ -1,7 +1,7 @@
 //! What an agent's tools read and reach in spyc's state directory is this
-//! user's own (the owner's ruling of 2026-12-14, condition 3): no context
-//! file that is a link or another user's is read, and no socket another user
-//! bound, or one in a directory the trust check refuses, is connected to.
+//! user's own: no context file that is a link or another user's is read, and
+//! no socket another user bound, or one in a directory the trust check
+//! refuses, is connected to.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;

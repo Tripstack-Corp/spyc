@@ -1,7 +1,7 @@
 //! What a jarred tab's input survives, as a tab without a jar survives it:
-//! a confirmed file pipe larger than one of the jar's frames (the 3.0
-//! review, C5), and a paste sent while the jar's inbox is past its cap,
-//! which reaches the program whole or not at all (#2073).
+//! a confirmed file pipe larger than one of the jar's frames (#1430), and a
+//! paste sent while the jar's inbox is past its cap, which reaches the
+//! program whole or not at all (#2073).
 
 // A module of its own, which the jar's source scans read as a test's.
 #[cfg(test)]
@@ -55,9 +55,9 @@ mod checks {
         }
     }
 
-    /// C5: a confirmed pipe over the jar's frame limit (16 MiB) into a jarred
-    /// tab leaves its input working, as it does without a jar: whatever
-    /// becomes of the pipe, what is typed after it reaches the program.
+    /// A confirmed pipe over the jar's frame limit (16 MiB) into a jarred tab
+    /// leaves its input working, as it does without a jar: whatever becomes
+    /// of the pipe, what is typed after it reaches the program.
     #[test]
     fn a_pipe_over_the_frame_limit_leaves_a_jarred_tabs_input_working() {
         let dir = short_dir();
@@ -69,11 +69,10 @@ mod checks {
         host.shutdown(END);
     }
 
-    /// C5, as the owner decided: a jar's inbox holds one frame's worth (16
-    /// MiB), and no version 1 frame says what the program has read, so a
-    /// larger pipe can't reach a jarred program whole. None of it is sent:
-    /// the pipe is refused naming the limit, and the program reads nothing of
-    /// it.
+    /// A jar's inbox holds one frame's worth (16 MiB), and no version 1 frame
+    /// says what the program has read, so a larger pipe can't reach a jarred
+    /// program whole. None of it is sent: the pipe is refused naming the
+    /// limit, and the program reads nothing of it.
     #[test]
     fn a_pipe_over_the_jars_inbox_is_refused_whole_naming_its_limit() {
         let dir = short_dir();
@@ -131,7 +130,7 @@ mod checks {
         host.shutdown(END);
     }
 
-    /// C4: what spyc holds for a jar that has stopped reading its socket is
+    /// What spyc holds for a jar that has stopped reading its socket is
     /// bounded: past the input queue's bound a write is refused "input was
     /// not sent", as a tab without a jar refuses one, and stays refused while
     /// the jar is stopped, rather than spyc's queue growing without end. The

@@ -1,5 +1,5 @@
-//! Guard: no new fixed-deadline verdict in a test (the owner's rule: a clock
-//! may bound a wait, never conclude a fact).
+//! Guard: no new fixed-deadline verdict in a test (a clock may bound a wait,
+//! never conclude a fact).
 //!
 //! A test that waits for a state polls it through `crate::patience`, which
 //! fails only at a hang guard, or waits on an event. What this counts, in test
