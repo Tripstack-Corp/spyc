@@ -75,6 +75,15 @@ pub(super) struct PendingScopeWait {
     pub(super) reply: std::sync::mpsc::Sender<crate::mcp_cmd::McpResponse>,
 }
 
+/// The requests of which only the newest counts, each numbered as it is made.
+#[derive(Default)]
+pub(super) struct Latest {
+    /// The newest `J` default request; an answer to any other is stale.
+    pub(super) jump_default: u64,
+    /// The switcher opened last; rows read for any other are stale.
+    pub(super) closed_rows: u64,
+}
+
 /// One `^d`'s handover, from its ask to the handover once its session jar
 /// is bound: what it carries across the names it tries and the starts it
 /// waits on; whether a `:detach`'s session jar starts; which archives'
@@ -383,7 +392,7 @@ pub(super) struct Runtime {
     pub(super) clipboard_paste_results: Landing<std::io::Result<String>>,
     /// Where `J`'s off-thread default lands (`spawn_jump_default`).
     /// Drained by `apply_jump_defaults`, which keeps only the answer to
-    /// `jump_default_seq`.
+    /// `latest.jump_default`.
     pub(super) jump_default_results: Landing<super::jump_default::JumpDefaultAnswer>,
     /// Where a jarred tab's pane lands once a worker launched it
     /// (`start_jarred_pane`); `apply_pane_starts` puts it in its tab.
@@ -424,17 +433,15 @@ pub(super) struct Runtime {
     /// Whether this session runs tabs without jars, there being no usable
     /// one, and the tabs waiting on the user's answer (`app::jarless`).
     pub(super) jarless: super::jarless::Jarless,
-    /// The newest `J` default request; an answer to any other is stale.
-    pub(super) jump_default_seq: u64,
+    /// The newest of each kind of request only the newest of which counts.
+    pub(super) latest: Latest,
     /// The watcher's events a worker judges by the exclude files, and those
     /// it kept. Drained by `drop_gitignored_fs_events`.
     pub(super) ignored_events: super::sources::IgnoredEvents,
     /// Where the switcher's closed rows land (`spawn_closed_rows`).
     /// Drained by `apply_closed_rows`, which keeps only the rows for
-    /// `closed_rows_seq`, the switcher opened last.
+    /// `latest.closed_rows`, the switcher opened last.
     pub(super) closed_rows_results: Landing<super::recently_closed::ClosedRows>,
-    /// The switcher opened last; rows read for any other are stale.
-    pub(super) closed_rows_seq: u64,
     /// `W l`'s worktrees, read and dated off the loop (`worktree_list`).
     pub(super) worktree_rows: super::worktree_picker::RowReads,
     /// The make menu's Makefile reads.
@@ -614,11 +621,10 @@ impl Runtime {
             release_on_quit: None,
             jar_place: None,
             jarless: super::jarless::Jarless::default(),
-            jump_default_seq: 0,
+            latest: Latest::default(),
             ignored_events: super::sources::IgnoredEvents::default(),
             closed_rows_results: Landing::default(),
             makefile_reads: super::make_menu::MakefileReads::default(),
-            closed_rows_seq: 0,
             worktree_rows: super::worktree_picker::RowReads::default(),
             clipboard_copy_results: Landing::default(),
             listing_refresh: ListingRefresh::default(),
