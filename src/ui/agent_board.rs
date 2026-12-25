@@ -73,8 +73,8 @@ pub struct Row {
     pub age: String,
     /// Why it is listed where it is: `permission: Bash`, `finished`.
     pub why: String,
-    /// Its tab has closed. It stays while it is highlighted, so the highlight
-    /// never passes to another agent by itself.
+    /// Its tab has closed, or runs no agent any more. It stays while it is
+    /// highlighted, so the highlight never passes to another agent by itself.
     pub gone: bool,
 }
 
@@ -144,8 +144,9 @@ impl Board {
     }
 
     /// This board with `old`'s row for `pane`, marked as gone, where it was in
-    /// its group, if the agent is on this one no longer.
-    pub fn keeping(mut self, old: &Self, pane: &str) -> Self {
+    /// its group, if the agent is on this one no longer. `open`: its tab is
+    /// still there, what ran in it having ended.
+    pub fn keeping(mut self, old: &Self, pane: &str, open: bool) -> Self {
         if self.rows.iter().any(|row| row.pane == pane) {
             return self;
         }
@@ -164,7 +165,7 @@ impl Board {
             gone: true,
             dot: None,
             age: String::new(),
-            why: "tab closed".to_owned(),
+            why: if open { "ended" } else { "tab closed" }.to_owned(),
             ..row.clone()
         };
         self.rows.insert((start + place).min(end), gone);
@@ -329,16 +330,24 @@ mod tests {
             let rows = old.rows.iter().filter(|r| !gone.contains(&r.pane.as_str()));
             Board::new(rows.cloned().collect())
         };
-        let kept = without(&["n2"]).keeping(&old, "n2");
+        let kept = without(&["n2"]).keeping(&old, "n2", false);
         assert_eq!(kept.line_of("n2"), old.line_of("n2"));
         assert!(
             kept.row_at(2)
                 .is_some_and(|r| r.gone && r.why == "tab closed")
         );
-        let alone = without(&["n1", "n2", "w", "s"]).keeping(&old, "w");
+        let ended = without(&["n2"]).keeping(&old, "n2", true);
+        assert!(ended.row_at(2).is_some_and(|r| r.gone && r.why == "ended"));
+        let alone = without(&["n1", "n2", "w", "s"]).keeping(&old, "w", false);
         assert_eq!(alone.line_of("w"), Some(1), "the only row left");
-        assert_eq!(without(&["n2"]).keeping(&old, "n1"), without(&["n2"]));
-        assert_eq!(without(&["n2"]).keeping(&old, "nobody"), without(&["n2"]));
+        assert_eq!(
+            without(&["n2"]).keeping(&old, "n1", false),
+            without(&["n2"])
+        );
+        assert_eq!(
+            without(&["n2"]).keeping(&old, "nobody", false),
+            without(&["n2"])
+        );
     }
 
     /// In a narrow terminal a long name and place are cut, not why it needs

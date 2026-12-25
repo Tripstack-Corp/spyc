@@ -123,7 +123,8 @@ and why:
 while it is open: a row moves when its agent blocks or finishes, and the
 highlight moves with it. If the highlighted agent's tab closes, its row stays
 and says `tab closed` until you move off it, so `Enter` never goes to another
-agent in its place. A turn that ends while the board covers its tab counts as
+agent in its place. If only the agent ended, as one started in a shell's tab
+can, its row says `ended` and `Enter` goes to the tab. A turn that ends while the board covers its tab counts as
 unseen. An agent whose [status hooks](agents.md) aren't set up shows the state
 its dot has, read from its screen and output.
 

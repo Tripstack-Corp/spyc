@@ -13,9 +13,9 @@
 //! kept anywhere else could come to belong to another project's lines. While it
 //! is in view [`App::settle_agent_board`] brings it up to date before every
 //! wait, the highlight staying on its agent: a row is a pane id, and one whose
-//! tab has closed stays, marked, until the highlight leaves it. One
-//! [`Deadline`] is armed, for when an age next reads differently; with the
-//! board closed there is none.
+//! tab has closed or whose agent has ended stays, marked, until the highlight
+//! leaves it. One [`Deadline`] is armed, for when an age next reads
+//! differently; with the board closed there is none.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -244,7 +244,8 @@ impl App {
         let on = old.and_then(|old| Some((old, old.row_at(cursor)?.pane.clone())));
         let (board, line) = match on {
             Some((old, pane)) => {
-                let board = board.keeping(old, &pane);
+                let open = self.runtime.tab_of_pane(&pane).is_some();
+                let board = board.keeping(old, &pane, open);
                 let line = board.line_of(&pane);
                 (board, line)
             }
