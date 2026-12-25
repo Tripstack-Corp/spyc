@@ -162,10 +162,12 @@ fn two_agents_that_claimed_one_file_are_both_named() {
         assert_eq!(
             rows(t),
             [
-                "go to claude (tab 1), which claimed this",
-                "go to codex (bproj:1), which claimed this"
+                "claimed by claude (tab 1): go to it",
+                "claimed by codex (bproj:1): go to it"
             ]
         );
+        let hint = t.app.view.chord_hint.as_ref().expect("a menu");
+        assert!(hint.rows[0].1.starts_with("claimed"), "first, always drawn");
     });
 }
 
@@ -256,6 +258,31 @@ fn a_claimers_name_is_shown_cleaned_and_cut() {
         assert!(said.chars().count() <= 26, "{said:?}");
         let rows = rows(t).concat();
         assert!(!rows.contains(['\u{202e}', '\x1b']), "{rows:?}");
+    });
+}
+
+/// Claims with no room leave the bar the rest of what it says: a hidden file
+/// shows at every width it would with nothing claimed.
+#[test]
+fn claims_never_push_the_other_flags_off_the_bar() {
+    files(|t| {
+        let home = t.home(0);
+        t.app.state.chdir(&home).unwrap();
+        on(t, "top.md");
+        t.agent(0);
+        let id = t.ids[1];
+        agent_tab_in(&mut t.app, id, &home, "codex");
+        settle(t);
+        let hidden = |t: &mut Many| -> Vec<u16> {
+            let shows = |bar: String| bar.contains("hidden:1") || bar.contains("h:1");
+            (40..200).filter(|w| shows(bar(t, *w))).collect()
+        };
+        let before = hidden(t);
+        assert!(before.len() > 80, "premise: {before:?}");
+        claims(t, 0, 0, &["top.md"]);
+        claims(t, 1, 0, &["*.md"]);
+        assert!(said(t).is_some(), "premise");
+        assert_eq!(hidden(t), before);
     });
 }
 

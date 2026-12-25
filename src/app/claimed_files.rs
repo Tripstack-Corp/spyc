@@ -564,13 +564,10 @@ mod tests {
         let (a, b, c) = (who("claude", "2"), who("codex", "web:1"), who("agy", "3"));
         assert_eq!(
             field(&[a.clone(), b.clone()]),
-            both("claimed:claude@2,codex@web:1", "c:claude@2,codex@web:1")
+            both("claimed:claude@2,codex@web:1", "c:@2,@web:1")
         );
-        assert_eq!(
-            field(&[a, b, c]).1,
-            "c:claude@2,codex@web:1,+1",
-            "the third is counted"
-        );
+        assert_eq!(field(std::slice::from_ref(&a)).1, "c:claude@2");
+        assert_eq!(field(&[a, b, c]).1, "c:@2,@web:1,+1", "a third is counted");
         assert_eq!(super::field(&[]), None);
     }
 }
