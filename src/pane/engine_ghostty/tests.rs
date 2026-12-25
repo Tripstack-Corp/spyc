@@ -301,6 +301,36 @@ mod htop_golden {
     }
 }
 
+/// How much of the engine a frame reads.
+#[cfg(test)]
+mod frame_cost {
+    use super::super::*;
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ratatui::widgets::Widget as _;
+
+    use crate::pane::PaneWidget;
+
+    /// A draw goes to the screen for a row, not for each cell of one.
+    #[test]
+    fn a_draw_goes_to_the_screen_once_a_row() {
+        let mut e = <GhosttyEngine as Engine>::new(10, 40, 0);
+        e.process("\x1b[31mred\x1b[0m \u{3042} plain".as_bytes());
+        let area = Rect::new(0, 0, 40, 10);
+        let mut buf = Buffer::empty(area);
+        let before = e.screen().frame_reads.get();
+        PaneWidget {
+            screen: e.screen(),
+            focused: true,
+            dimmed: false,
+            selection: None,
+        }
+        .render(area, &mut buf);
+        assert_eq!(e.screen().frame_reads.get() - before, 10);
+        assert_eq!(buf[(4, 0)].symbol(), "\u{3042}", "and it drew the row");
+    }
+}
+
 /// Grapheme clustering (DEC mode 2027), pinned against `ui::display_width`.
 ///
 /// Ghostty-scoped rather than part of the `E: Engine` conformance suite, as

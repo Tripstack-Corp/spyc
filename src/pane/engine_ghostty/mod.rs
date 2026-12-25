@@ -136,6 +136,9 @@ pub struct GhosttyScreen {
     /// A raw heap pointer, so moving the engine never moves what the callback's
     /// userdata points at.
     replies: *mut replies::Sink,
+    /// How often a reader has gone through [`Self::with_frame`].
+    #[cfg(test)]
+    frame_reads: Cell<usize>,
 }
 
 pub struct GhosttyEngine {
@@ -639,6 +642,8 @@ impl GhosttyScreen {
     }
 
     fn with_frame<R>(&self, f: impl FnOnce(&Frame) -> R) -> R {
+        #[cfg(test)]
+        self.frame_reads.set(self.frame_reads.get() + 1);
         self.ensure_frame();
         f(&self.frame.borrow())
     }
@@ -875,6 +880,8 @@ impl Engine for GhosttyEngine {
                 frame_live: Cell::new(false),
                 synchronized: false,
                 replies,
+                #[cfg(test)]
+                frame_reads: Cell::new(0),
             },
             modes: SharedModes::default(),
         }
