@@ -163,6 +163,9 @@ pub(super) fn tick(app: &mut App, ctx: &mut RunCtx) {
     };
     app.drain_landed_work(ctx, &mut terminal, &fg);
     app.settle_before_recv(ctx, &mut terminal, &fg);
+    // A tab that landed has the session saved at once, on a worker, which
+    // would otherwise write it after the test's directory has gone.
+    app.finish_autosave();
 }
 
 /// Settle the loop until the agent HUD reads the reported session's transcript
