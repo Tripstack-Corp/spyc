@@ -54,7 +54,7 @@ mod unseen;
 
 pub(super) use codex::note_codex_launch;
 use held::held_by_its_saves_jar;
-use taking::{Taking, carry_over};
+use taking::{SeesItsExit, Taking, carry_over};
 use unseen::{
     LastJar, failed_start, left_behind, refused_at, refused_beside, restored_beside_survivors,
     said, unended_refusal, unseen_refusal,
@@ -700,6 +700,7 @@ impl App {
         spawn_worker(
             results,
             move || {
+                let _exit = SeesItsExit(&taking, &watch);
                 before_launch(&tab, socket.as_deref());
                 let pane = launch.run(&tab, place, &taking, program, &watch, wake);
                 // A test holds a start here, its jar owned and its program
@@ -833,7 +834,7 @@ impl App {
         let adopted = pane.adopted();
         if adopted {
             self.state.note_event(&format!(
-                "{}: taken back from its jar, still running",
+                "{}: taken back from its jar",
                 crate::pane::tabs::shown_label(&crate::pane::tabs::strip_exit_suffix(
                     entry.info.label.as_given(AsGiven::TakenBackNote)
                 ))

@@ -159,6 +159,34 @@ impl Taking {
     }
 }
 
+/// Dropped as a start ends, however it does. The exit of the program it was to
+/// end first, once it has come over the tab's own connection, says that the
+/// program ended, though the start failed before it looked (#2532): that
+/// connection goes with the start, and nothing says it again. Once a kill has
+/// gone, the tab says that instead (#1792).
+pub(super) struct SeesItsExit<'a>(pub(super) &'a Taking, pub(super) &'a jar::Watch);
+
+impl Drop for SeesItsExit<'_> {
+    fn drop(&mut self) {
+        let Self(taking, watch) = self;
+        let Some(own) = taking.own().filter(|_| watch.told_to_end_at().is_none()) else {
+            return;
+        };
+        // A jar that has gone may have sent it only just now.
+        let wait = match jar::held(taking.socket(), taking.process()) {
+            Some(_) => std::time::Duration::ZERO,
+            None => LAST_WORDS,
+        };
+        if own.saw_exit(wait) {
+            watch.saw_exit();
+        }
+    }
+}
+
+/// How long a gone jar's exit is waited for: a bound only, since its
+/// connection, closed with it, ends the wait.
+const LAST_WORDS: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// What the start `watch` watches takes over from the tab it replaces, which
 /// knew `replaced` of its jar at `socket` and `earlier` of its program: a
 /// kill an earlier restart sent, its end unseen, which is this start's to say
@@ -176,7 +204,9 @@ pub(super) fn carry_over(
     if let Some(program) = replaced.and_then(|f| f.unended()) {
         watch.end_unseen(program);
     }
-    if matches!(earlier, Earlier::None | Earlier::Ended) {
-        watch.found_ended();
+    match earlier {
+        Earlier::Ended => watch.saw_exit(),
+        Earlier::None => watch.found_ended(),
+        Earlier::Ran { .. } | Earlier::Unknown { .. } | Earlier::Starting { .. } => {}
     }
 }
