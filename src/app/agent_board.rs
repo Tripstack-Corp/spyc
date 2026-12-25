@@ -262,8 +262,9 @@ impl App {
         if let Some(view) = self.view.project_mut().pager.as_mut() {
             view.lines = lines;
             view.agent_board = Some(board);
-            view.clamp_state_to_lines();
             view.picker_cursor = line;
+            view.find_matches_again();
+            view.clamp_state_to_lines();
             if shown {
                 view.picker_move(0, viewport);
             } else {

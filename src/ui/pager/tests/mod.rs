@@ -1110,3 +1110,46 @@ fn the_position_after_c_is_measured_at_the_new_width() {
     let shown = footer(&view);
     assert!(shown.contains(" All "), "{shown}");
 }
+
+/// After a list's rows are replaced under a search, `n` goes from the cursor
+/// to the nearest match in the search's direction, by the rows as they are
+/// now, whether or not the cursor's own row matches. With no match left the
+/// search ends.
+#[test]
+fn a_search_goes_on_over_replaced_lines() {
+    let lines = |rows: &[&str]| -> Vec<Line<'static>> {
+        rows.iter().map(|r| Line::from((*r).to_owned())).collect()
+    };
+    let old = ["hit", "miss", "hit", "miss"];
+    let new = ["miss", "hit", "miss", "HIT", "hit"];
+    for (backward, on, lands) in [
+        (false, 1, 3),
+        (false, 2, 3),
+        (false, 0, 1),
+        (true, 3, 1),
+        (true, 2, 1),
+        (true, 0, 4),
+    ] {
+        let mut view = PagerView::new_plain("list", old.map(str::to_owned).to_vec());
+        view.picker_cursor = Some(0);
+        if backward {
+            view.begin_search_backward();
+        } else {
+            view.begin_search();
+        }
+        "hit".chars().for_each(|c| view.search_push_char(c));
+        assert!(view.commit_search(10), "premise");
+        view.lines = lines(&new);
+        view.picker_cursor = Some(on);
+        view.find_matches_again();
+        view.search_repeat(10);
+        assert_eq!(
+            view.picker_cursor,
+            Some(lands),
+            "from {on}, back: {backward}"
+        );
+        view.lines = lines(&["miss"]);
+        view.find_matches_again();
+        assert!(matches!(view.search, Search::Off));
+    }
+}
