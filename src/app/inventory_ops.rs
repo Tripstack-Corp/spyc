@@ -386,6 +386,33 @@ mod tests {
     }
 
     #[test]
+    fn a_put_whose_mode_is_refused_leaves_the_file_whole_and_says_so() {
+        let root = tempdir().unwrap();
+        crate::state::with_state_root(root.path(), || {
+            let work = tempdir().unwrap();
+            let mut inv = Inventory::load();
+            inv.yank(&write_file(work.path(), "a.txt", "all of it"))
+                .unwrap();
+            let dest_dir = work.path().join("dest");
+            std::fs::create_dir(&dest_dir).unwrap();
+            let put = InventoryOp::Put {
+                dest_dir: dest_dir.clone(),
+                ids: inv.selected_ids(),
+            };
+            let mut app = App::test_app(root.path().to_path_buf());
+            let work = app.inventory_work(put);
+            app.file_inventory_outcome(crate::state::inventory::refusing_modes(work));
+            app.apply_inventory_outcomes();
+            let there = std::fs::read_to_string(dest_dir.join("a.txt"));
+            assert_eq!(there.ok().as_deref(), Some("all of it"));
+            let said = app.flash_text().unwrap();
+            assert!(said.contains("a.txt is put, but its mode"), "{said}");
+            assert!(said.contains("not permitted"), "{said}");
+            assert_eq!(Inventory::load().len(), 0, "it is put, so not kept");
+        });
+    }
+
+    #[test]
     fn apply_inventory_outcome_drains_slot_and_flashes() {
         let root = tempdir().unwrap();
         crate::state::with_state_root(root.path(), || {

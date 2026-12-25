@@ -233,3 +233,136 @@ fn a_copy_whose_worker_panics_leaves_nothing_pending() {
         assert_eq!(badge(app, archive), "", "{how}");
     });
 }
+
+/// Two copies of one name at once, and the first to end brought nothing.
+#[test]
+fn a_copy_that_fails_while_another_of_that_name_runs_leaves_it_pending() {
+    each(|app, archive, how| {
+        let (first, _) = started(app, archive);
+        let (second, files) = started(app, archive);
+        drop(first);
+        app.settle_copies_in();
+        assert_eq!(badge(app, archive), "+1", "{how}, one still runs");
+        assert_eq!(second.copy(&files), Ok(()), "{how}");
+        drop(second);
+        app.settle_copies_in();
+        assert_eq!(badge(app, archive), "+1", "{how}");
+        assert_eq!(text(app, archive, "k.txt"), NEW, "{how}");
+    });
+}
+
+/// The file taken back was of an older copy, which ends after the newer one.
+#[test]
+fn a_copy_taken_back_doesnt_go_over_the_file_copied_in_again() {
+    each(|app, archive, how| {
+        let (old, files) = started(app, archive);
+        remove(app, archive, "k.txt");
+        let (new, _) = started(app, archive);
+        assert_eq!(new.copy(&files), Ok(()), "{how}");
+        std::fs::write(&files[0].0, "of the older copy\n").unwrap();
+        assert_eq!(old.copy(&files), Ok(()), "{how}");
+        drop((old, new));
+        app.settle_copies_in();
+        assert_eq!(badge(app, archive), "+1", "{how}");
+        assert_eq!(text(app, archive, "k.txt"), NEW, "{how}");
+    });
+}
+
+/// Whether the disk has one file for two names that differ only by case.
+fn ignores_case(app: &App, archive: &Path) -> bool {
+    let staging = &app.state.mounts.get(archive).unwrap().staging_root;
+    std::fs::write(staging.join("case"), "").unwrap();
+    let one = staging.join("CASE").exists();
+    std::fs::remove_file(staging.join("case")).unwrap();
+    one
+}
+
+/// A file `K.txt` in a folder of its own beside the archive, holding [`SAVED`].
+fn upper(archive: &Path) -> PathBuf {
+    let folder = archive.with_file_name("upper");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("K.txt"), SAVED).unwrap();
+    folder.join("K.txt")
+}
+
+/// A copy of `K.txt` fails beside `k.txt`, brought in before it or by the same
+/// copy, and one of `A.txt` beside the member `a.txt`, read before. On a disk that
+/// ignores case the other file is found at its name.
+#[test]
+fn a_file_named_as_another_but_for_case_that_didnt_arrive_isnt_pending() {
+    each(|app, archive, how| {
+        let member = opened(app, archive, "a.txt");
+        let held = fifo(archive, "A.txt");
+        fails(app, archive, vec![held.clone()], &held, |_| {});
+        assert_eq!(badge(app, archive), "", "{how}, beside a member");
+        assert_eq!(std::fs::read_to_string(member).unwrap(), "original a\n");
+
+        let held = fifo(archive, "K.txt");
+        let both = vec![outside(archive, "k.txt"), held.clone()];
+        fails(app, archive, both, &held, |_| {});
+        assert_eq!(badge(app, archive), "+1", "{how}, in one copy");
+        assert_eq!(text(app, archive, "k.txt"), NEW, "{how}");
+
+        fails(app, archive, vec![held.clone()], &held, |_| {});
+        assert_eq!(badge(app, archive), "+1", "{how}, brought in before");
+        write_back(app);
+        assert_eq!(badge(app, archive), "", "{how}");
+        let mount = app.state.mounts.get(archive).unwrap();
+        assert!(mount.index.get("k.txt").is_some(), "{how}");
+        assert!(mount.index.get("K.txt").is_none(), "{how}");
+    });
+}
+
+/// One that arrived stays, though a later copy of it fails.
+#[test]
+fn a_file_named_as_another_but_for_case_that_arrived_stays_pending() {
+    each(|app, archive, how| {
+        copy_in(app, outside(archive, "k.txt"), archive.to_path_buf());
+        let copy = Effect::FileOp(FileOp::Copy {
+            paths: vec![upper(archive)],
+            dest: archive.to_path_buf(),
+        });
+        let Some(Effect::FileOp(op)) = app.screen_archive_effect(copy) else {
+            panic!("not copied: {:?}", app.flash_text());
+        };
+        app.spawn_file_op(op);
+        app.runtime.file_results.wait_for_one();
+        app.apply_file_outcomes();
+        assert_eq!(badge(app, archive), "+2", "{how}");
+        let held = fifo(archive, "K.txt");
+        fails(app, archive, vec![held.clone()], &held, |_| {});
+        assert_eq!(badge(app, archive), "+2", "{how}, after one that failed");
+        assert_eq!(text(app, archive, "K.txt"), SAVED, "{how}");
+    });
+}
+
+/// `p` of two items whose names differ only by case: a disk that ignores case
+/// has room for the first of them.
+#[test]
+fn of_two_items_named_the_same_but_for_case_the_one_put_is_pending() {
+    use crate::app::inventory_ops::{InventoryOp, YankSource};
+    each(|app, archive, how| {
+        let sources = [outside(archive, "k.txt"), upper(archive)];
+        let sources = sources.map(YankSource::plain).to_vec();
+        settle(app, vec![Effect::Inventory(InventoryOp::Yank { sources })]);
+        let ids: Vec<_> = app.state.inventory.items().map(|i| i.id.clone()).collect();
+        assert_eq!(ids.len(), 2, "{how}");
+        let put = Effect::Inventory(InventoryOp::Put {
+            dest_dir: archive.to_path_buf(),
+            ids,
+        });
+        let Some(Effect::Inventory(op)) = app.screen_archive_effect(put) else {
+            panic!("not put: {:?}", app.flash_text());
+        };
+        let outcome = app.inventory_work(op)();
+        app.file_inventory_outcome(outcome);
+        app.apply_inventory_outcomes();
+        let arrived = if ignores_case(app, archive) {
+            "+1"
+        } else {
+            "+2"
+        };
+        let said = app.flash_text().unwrap_or_default().to_string();
+        assert_eq!(badge(app, archive), arrived, "{how}: {said}");
+    });
+}

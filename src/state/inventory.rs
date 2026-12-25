@@ -166,8 +166,7 @@ impl Inventory {
             Err(e) => return Err(format!("put failed: {}: {e}", dst.display())),
         };
         crate::pause::at_once_made("copy.begun");
-        let put = std::io::copy(&mut from, &mut to)
-            .and_then(|_| give_mode(&to, mode & 0o7777));
+        let put = std::io::copy(&mut from, &mut to).and_then(|_| give_mode(&to, mode & 0o7777));
         if let Err(e) = put {
             // No part of it is left, to be taken for the file.
             let _ = std::fs::remove_file(&dst);
@@ -343,6 +342,14 @@ thread_local! {
     /// Whether this thread's puts are to a disk that refuses a file's mode, as
     /// one mounted as another user may.
     static REFUSES_MODES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Test-only: run `body` with every put's mode refused.
+#[cfg(test)]
+pub fn refusing_modes<R>(body: impl FnOnce() -> R) -> R {
+    REFUSES_MODES.set(true);
+    let _g = std::mem::DropGuard::new((), |()| REFUSES_MODES.set(false));
+    body()
 }
 
 fn give_mode(file: &std::fs::File, mode: u32) -> std::io::Result<()> {
