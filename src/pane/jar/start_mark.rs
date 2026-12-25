@@ -46,6 +46,7 @@ use super::JarProcess;
 use super::place::Place;
 use crate::pane::earlier::{Forget, LeftToEnd};
 use crate::proc_group::Exact;
+use crate::proc_group::table::{self, Table, Whereabouts};
 use crate::state::sessions::{Manifest, SavedProgramState, SavedTab};
 
 /// What a mark says of the spyc starting a jar: its pid, its start in
@@ -60,6 +61,10 @@ struct Starter {
     /// Absent on a mark an older spyc wrote, which an older spyc ignores.
     #[serde(default)]
     start: Start,
+    /// The process table the pid above is in, none on an older spyc's mark:
+    /// only a pid of this one can be told to have gone (#1848).
+    #[serde(flatten)]
+    table: Table,
 }
 
 impl Starter {
@@ -70,6 +75,24 @@ impl Starter {
             started: crate::proc_group::own_start_secs(),
             exact: crate::proc_group::own_exact(),
             start,
+            table: table::here(),
+        }
+    }
+
+    /// Whether a fact shows that the spyc that made it has gone: it ran in this
+    /// process table, or in an earlier boot of this machine.
+    fn starter_gone(&self) -> bool {
+        match table::judge(&self.table, &table::here()) {
+            Whereabouts::Here => {
+                !self.is_this()
+                    && !crate::state::sessions::another_spyc_runs(
+                        Some(self.pid),
+                        self.started,
+                        self.exact,
+                    )
+            }
+            Whereabouts::EarlierBoot => true,
+            Whereabouts::Elsewhere => false,
         }
     }
 
@@ -135,7 +158,7 @@ impl Start {
     /// Whether it may have started anything: a spyc that crashed between the
     /// mark and the jar started nothing, and the tab is still the one the
     /// save names. A jar it had no time to name has bound its socket since.
-    fn began(&self) -> bool {
+    pub fn began(&self) -> bool {
         let bound = |s: &PathBuf| super::socket_state(s) != super::SocketState::Missing;
         self.jar.is_some()
             || self.program.is_some()
@@ -156,14 +179,27 @@ impl Start {
     /// leaves no socket and no record, one killed with its program running
     /// leaves its socket, and one that failed its record.
     pub fn ran_nothing(&self) -> bool {
+        self.jar.is_some_and(|jar| !super::runs(jar)) && self.left_no_trace()
+    }
+
+    /// Whether the start got no further than its mark: it names no jar, and
+    /// none is where its jar would be. The mark is written once the program the
+    /// tab had is found ended, so nothing of the tab runs, once the spyc that
+    /// made the mark has gone too, as it has for a start [`left_in`] gives
+    /// (#2563).
+    pub fn got_no_further(&self) -> bool {
+        let locked = |s: &PathBuf| spyc_jar::lock::state(s) == spyc_jar::lock::LockState::Held;
+        self.jar.is_none() && self.left_no_trace() && !self.socket.as_ref().is_some_and(locked)
+    }
+
+    /// Whether no spyc asked its jar for a program, and no jar's socket or
+    /// record is where it would be.
+    fn left_no_trace(&self) -> bool {
         let no_trace = |s: &PathBuf| {
             super::socket_state(s) == super::SocketState::Missing
                 && spyc_jar::record::path(s).symlink_metadata().is_err()
         };
-        self.unasked
-            && self.program.is_none()
-            && self.jar.is_some_and(|jar| !super::runs(jar))
-            && self.socket.as_ref().is_some_and(no_trace)
+        self.unasked && self.program.is_none() && self.socket.as_ref().is_some_and(no_trace)
     }
 }
 
@@ -386,28 +422,45 @@ pub(super) fn mark_taken(place: &Place, socket: &Path) -> Marked {
     marked
 }
 
-/// Mark a restart whose program runs on a PTY of spyc's, by its tab's id:
-/// `None` for a start that is no restart, which the session on disk already
-/// names, or never did.
-pub(in crate::pane) fn mark_native(forget: &Forget) -> Option<Marked> {
-    let tab = forget.tab()?;
-    let path = path_of_tab(&super::place::tokens_dir().ok()?, tab);
+/// Mark a start whose program runs on a PTY of spyc's, by its tab's id: a
+/// restart, or one in the place of a start marked before. `None` for any other,
+/// which the session on disk already names, or never did.
+///
+/// SPYC-TRAP(jar-start-marked-first): a mark there may be the last word of a
+/// program that runs, so a start that is refused or fails puts it back, and one
+/// that can't replace it doesn't go ahead: read as it is, it would tell of the
+/// start before this one.
+pub(in crate::pane) fn mark_native(forget: &Forget) -> anyhow::Result<Option<Marked>> {
+    let (Some(tab), Ok(dir)) = (forget.tab(), super::place::tokens_dir()) else {
+        return Ok(None);
+    };
+    let path = path_of_tab(&dir, tab);
+    let before = super::tokens::read_own(&path);
+    let said = before.as_deref().and_then(starter_in);
     let mut replaces = forget.replaced();
     also(
         &mut replaces,
-        read(&path).map_or_else(Vec::new, |s| s.start.replaces),
+        said.map_or_else(Vec::new, |s| s.start.replaces),
     );
-    if replaces.is_empty() {
-        return None;
+    if replaces.is_empty() && before.is_none() {
+        return Ok(None);
     }
     let start = Start {
         tab: tab.to_string(),
         replaces,
         ..Start::default()
     };
-    let marked = Marked::new(Some(path), start, None);
-    marked.write();
-    Some(marked)
+    let replacing = before.is_some();
+    let mut marked = Marked::new(Some(path), start, before);
+    if let Err(e) = marked.written()
+        && replacing
+    {
+        // The mark there now is the earlier start's still.
+        marked.before = None;
+        marked.keep();
+        return Err(e.context("the tab wasn't started, as spyc can't note that it is"));
+    }
+    Ok(Some(marked))
 }
 
 /// Note in `forget` the ids its tab had before, as the marks of its last jar,
@@ -445,7 +498,8 @@ fn starter_in(said: &[u8]) -> Option<Starter> {
 }
 
 /// Every start the marks beside the saved sessions in `sessions` say, those
-/// of a spyc that crashed before a save named them among them.
+/// of a spyc that crashed before a save named them among them: each that may
+/// have started something, and each that shows it started nothing.
 pub fn left_beside(sessions: &Path) -> Vec<Start> {
     left_in(&sessions.with_file_name("jar-tokens"))
 }
@@ -453,8 +507,10 @@ pub fn left_beside(sessions: &Path) -> Vec<Start> {
 /// [`left_beside`], in the tokens directory `dir`.
 pub fn left_in(dir: &Path) -> Vec<Start> {
     (marks_in(dir).iter())
-        .filter_map(|path| Some(read(path)?.start))
-        .filter(|start| !start.tab.is_empty() && start.began())
+        .filter_map(|path| read(path))
+        .filter(|said| !said.start.tab.is_empty())
+        .filter(|said| said.start.began() || (said.start.got_no_further() && said.starter_gone()))
+        .map(|said| said.start)
         .collect()
 }
 
@@ -503,8 +559,9 @@ fn taken_by_a_save(dir: &Path, manifest: &Manifest) {
     for task in &manifest.tasks {
         forget_in(dir, &task.jar_socket);
     }
-    // A failed start's whose tab no save lists, closed since. A save made
-    // before the start failed says nothing of it.
+    // A failed start's whose tab no save lists, closed since, or one's with no
+    // jar, once the program it names has ended. A save made before the start
+    // failed says nothing of it.
     let before = |start: &Start| {
         tabs().any(|t| {
             start.replaces.contains(&t.pane_id) || (t.pane_id == start.tab && mid_start(t))
@@ -515,9 +572,11 @@ fn taken_by_a_save(dir: &Path, manifest: &Manifest) {
         let said = read(&path).filter(|s| {
             // One whose jar `jar::spawn` reaped has no token.
             let failed = |at: &PathBuf| super::tokens::load_in(dir, at).is_none();
-            s.is_this()
-                && (s.start.told || s.start.socket.as_ref().is_some_and(failed))
-                && !before(&s.start)
+            let over = match &s.start.socket {
+                Some(at) => failed(at),
+                None => s.start.program.is_some_and(ended),
+            };
+            s.is_this() && (s.start.told || over) && !before(&s.start)
         });
         if said.is_some() {
             take_mark(dir, &path, said);
@@ -842,6 +901,7 @@ mod tests {
                 started: Some(started),
                 exact,
                 start: super::Start::default(),
+                table: super::table::here(),
             };
             std::fs::write(&mark, serde_json::to_vec(&starter).unwrap()).unwrap();
         };

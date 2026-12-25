@@ -568,6 +568,12 @@ impl OwnLink {
             .clone()
     }
 
+    /// Whether the program's exit came over it, waited for at most `wait`; not
+    /// the connection's loss, which says nothing of the program.
+    pub fn saw_exit(&self, wait: Duration) -> bool {
+        self.exit_within(wait, false).is_some_and(|s| !lost(&s))
+    }
+
     /// The program's exit or the connection's loss, waited for at most
     /// `wait`, and with `answer` only until the jar answers the restart's
     /// ping.

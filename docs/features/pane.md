@@ -411,7 +411,8 @@ does then depends on the program the tab had before:
   ended.
 - **Nothing names it:** `^a R` never starts the tab, even if the program has
   ended, and the tab's screen says it can't be restarted. That is a tab
-  restored from a save that names no program, or one whose jar, not the one its
+  restored from a save that names no program (unless spyc noted that the start
+  the save caught got no further, when `spyc -r` starts it), or one whose jar, not the one its
   session recorded, still ran as `spyc -r` began and had gone before spyc could
   take it back. The way out is `^a x`, which closes the tab, then `^a c` with
   the same command.
@@ -464,7 +465,7 @@ while the program runs it refuses, giving its pid and the `kill` that ends
 it, and it starts the tab once nothing of the program runs, in a later
 session too. A tab restored from a save that names no
 program spyc can look for, as one taken while the tab was starting, can't be
-restarted: `^a x` closes it. A
+restarted: `^a x` closes it, and `^a c` opens a new one. A
 command is shown as the process gives it, so wherever spyc names a
 process, a tab or a program it didn't name itself, a control or invisible
 character in it (a bidi override, a zero-width space) is shown escaped,
