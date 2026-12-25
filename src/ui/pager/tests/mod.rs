@@ -9,6 +9,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::Span;
 
+mod scroll_cost;
 mod selection;
 mod selection_render;
 
