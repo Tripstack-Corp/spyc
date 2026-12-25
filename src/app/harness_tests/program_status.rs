@@ -1,24 +1,27 @@
 //! A program reports its own status (OSC 7501, #927), end to end through a real
 //! pane: a shell tab running a script that says it is blocked shows the red
 //! square and pings with what it waits on, a reported error shows the `✕` and
-//! pings, and the user's Enter acknowledges both. Nothing in these tabs is an
+//! pings, and the user's Enter acknowledges both. The tabs run in stand-in jars. Nothing in these tabs is an
 //! agent spyc knows, so before #927 they had no dot at all.
 
+use super::jar_start::short_dir;
 use super::*;
 use crate::app::effect::{PaneInput, PaneTarget};
 use crate::pane::AgentActivity;
+use crate::pane::jar::test_dir::TestDir;
 use std::time::{Duration, Instant};
 
-/// A shell tab running `report`, a `printf` format, then sleeping.
-fn reporting_tab(dir: &std::path::Path, report: &str) -> App {
+/// A shell tab running `report`, a `printf` format, then sleeping, its jar in
+/// `jars`.
+fn reporting_tab(jars: &TestDir, dir: &std::path::Path, report: &str) -> App {
     let script = dir.join("report.sh");
     std::fs::write(
         &script,
         format!("printf '{report}'\nexec tail -f /dev/null\n"),
     )
     .unwrap();
-    let mut app = App::test_app(dir.to_path_buf());
-    assert!(app.open_pane_tab_in(&format!("sh {}", script.display()), dir));
+    let mut app = App::test_app_in_jars(dir.to_path_buf(), jars);
+    assert!(app.open_landed_tab_in(&format!("sh {}", script.display()), dir));
     app
 }
 
@@ -84,10 +87,11 @@ fn enter(app: &mut App) {
 
 #[test]
 fn a_shell_tab_shows_a_blocked_report_and_pings_until_answered() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let mut app = reporting_tab(
+            &tmp,
             &dir,
             r"\033]7501;state=blocked:kind=permission:app=deploy\033\\",
         );
@@ -102,10 +106,10 @@ fn a_shell_tab_shows_a_blocked_report_and_pings_until_answered() {
 
 #[test]
 fn a_shell_tab_shows_a_reported_error_and_pings() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = reporting_tab(&dir, r"\033]7501;state=error:app=build\033\\");
+        let mut app = reporting_tab(&tmp, &dir, r"\033]7501;state=error:app=build\033\\");
         let pings = settle_until(&mut app, AgentActivity::Error);
         assert_eq!(pings, ["sh failed"]);
 
@@ -125,10 +129,11 @@ fn a_shell_tab_shows_a_reported_error_and_pings() {
 /// drain runs once the frame's drain has seen the output (#1987).
 #[test]
 fn a_report_seen_first_by_the_frames_drain_still_lands() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let mut app = reporting_tab(
+            &tmp,
             &dir,
             r"\033]7501;state=blocked:kind=permission:app=deploy\033\\reported",
         );
@@ -181,7 +186,7 @@ fn a_report_seen_first_by_the_frames_drain_still_lands() {
 /// so the tab doesn't go on showing it working, and animating, for good.
 #[test]
 fn a_job_that_ends_takes_its_working_report_with_it() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let job = dir.join("job.sh");
@@ -190,8 +195,8 @@ fn a_job_that_ends_takes_its_working_report_with_it() {
             "printf '\\033]7501;state=working:app=job\\033\\\\'\necho job-started\nexec cat\n",
         )
         .unwrap();
-        let mut app = App::test_app(dir.clone());
-        assert!(app.open_pane_tab_in("sh", &dir));
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+        assert!(app.open_landed_tab_in("sh", &dir));
         let front = |app: &App| {
             let pane = &app.runtime.project().pane_tabs.as_ref().unwrap().tabs()[0].pane;
             (pane.process_id(), pane.foreground_pgrp())
@@ -340,7 +345,7 @@ fn a_job_stopped_before_any_look_takes_its_working_report_with_it() {
 /// see is the one the jar last reported, not the PTY's own.
 #[test]
 fn a_jarred_job_stopped_before_any_look_takes_its_working_report_with_it() {
-    use super::jar_start::{built_jar, end, jar_app, land, short_dir};
+    use super::jar_start::{built_jar, end, jar_app, land};
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
@@ -357,7 +362,7 @@ fn a_jarred_job_stopped_before_any_look_takes_its_working_report_with_it() {
     });
 }
 
-/// The shell tab of `dir`, a send of `bytes` to it, and a pass that drains
+/// The shell tab of `dir`, its jar in `jars`, a send of `bytes` to it, and a pass that drains
 /// its output and runs the looks due by a clock that runs ahead of the real
 /// one, so the look the output asked for is due at once.
 struct ShellTab {
@@ -366,9 +371,9 @@ struct ShellTab {
 }
 
 impl ShellTab {
-    fn open(dir: &std::path::Path) -> Self {
-        let mut app = App::test_app(dir.to_path_buf());
-        assert!(app.open_pane_tab_in("sh", dir));
+    fn open(jars: &TestDir, dir: &std::path::Path) -> Self {
+        let mut app = App::test_app_in_jars(dir.to_path_buf(), jars);
+        assert!(app.open_landed_tab_in("sh", dir));
         Self { app, clock: now() }
     }
 
@@ -428,7 +433,7 @@ impl Drop for EndsJob {
 /// the job there.
 #[test]
 fn a_background_jobs_report_stays_while_it_runs() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let job = dir.join("job.sh");
@@ -438,7 +443,7 @@ fn a_background_jobs_report_stays_while_it_runs() {
         )
         .unwrap();
         let _ends = EndsJob(dir.join("job.pid"));
-        let mut tab = ShellTab::open(&dir);
+        let mut tab = ShellTab::open(&tmp, &dir);
         tab.send(format!("sh {} &\n", job.display()).as_bytes());
         // A pass's look runs after its drain, so a pass that shows the report
         // has judged it.

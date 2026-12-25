@@ -45,6 +45,41 @@ impl App {
         app
     }
 
+    /// [`Self::test_app`], its tabs in stand-in jars in `jars`, which ends what
+    /// they leave running ([`crate::pane::jar::stand_in_tests`]).
+    pub(crate) fn test_app_in_jars(
+        cwd: std::path::PathBuf,
+        jars: &crate::pane::jar::test_dir::TestDir,
+    ) -> Self {
+        let mut app = Self::test_app(cwd);
+        app.state.active_project_mut().config.pane.jars = true;
+        app.runtime.jar_place = Some(crate::pane::jar::stand_in_tests::place(jars));
+        app
+    }
+
+    /// [`Self::open_pane_tab_in`], its pane landed: one in a jar starts off the
+    /// loop.
+    pub(crate) fn open_landed_tab_in(&mut self, cmd: &str, cwd: &std::path::Path) -> bool {
+        let opened = self.open_pane_tab_in(cmd, cwd);
+        if opened {
+            self.land_started_pane();
+        }
+        opened
+    }
+
+    /// Land a tab's pane as the loop's drain does, once its start is done.
+    pub(crate) fn land_started_pane(&mut self) {
+        let mut patience = crate::patience::Patience::new("the tab's pane to land");
+        while !self
+            .runtime
+            .pane_starts
+            .wait(std::time::Duration::from_millis(50))
+        {
+            patience.tick(|| "no pane has landed".to_string());
+        }
+        assert!(self.apply_pane_starts());
+    }
+
     /// Seed the listing with fake file rows (no real fs), mirroring the
     /// `state_with_rows` pattern; clamps the cursor into range.
     pub(crate) fn seed_rows(&mut self, names: &[&str]) {
