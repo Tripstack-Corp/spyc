@@ -157,7 +157,7 @@ fn prompts_typed_ahead_leave_the_pages_as_they_would_have() {
 #[cfg(unix)]
 #[test]
 fn pages_typed_ahead_of_a_file_are_its_pagers() {
-    for keys in ["↓", "↓↓", "G", "G↑"] {
+    for keys in ["↓", "↓↓", "G", "G↑", ":490\n"] {
         let left = same_either_way(on_a_link_to_a_file, keys);
         assert!(left.pager_at > Some(0), "premise: {left:?}");
     }
