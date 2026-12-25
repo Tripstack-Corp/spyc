@@ -291,10 +291,11 @@ fn both_columns_are_read_again_once_events_were_dropped() {
 
 #[cfg(target_os = "linux")]
 mod real {
-    use super::super::{WatchCommand, WatchNote, spawn_watch_worker};
+    use super::super::{WatchCommand, WatchNote, listening_for, spawn_watch_worker};
     use crate::app::Message;
     use crate::fs::WakingSender;
     use crate::patience;
+    use notify::{RecommendedWatcher, RecursiveMode, Watcher};
     use std::collections::HashSet;
     use std::os::unix::fs::MetadataExt;
     use std::path::{Path, PathBuf};
@@ -434,6 +435,42 @@ mod real {
         let mut told: Vec<_> = worker.notes.try_iter().collect();
         told.retain(|note| matches!(note, WatchNote::TooLarge(_)));
         assert_eq!(told, [WatchNote::TooLarge(root)], "told once");
+    }
+
+    /// What spyc reads itself takes no room in inotify's queue.
+    #[test]
+    fn a_read_is_never_reported() {
+        let tree = tempfile::tempdir().unwrap();
+        let root = canonical(&tree);
+        std::fs::write(root.join("old"), "").unwrap();
+        let (tx, heard) = std::sync::mpsc::channel();
+        let mut watcher = RecommendedWatcher::new(tx, listening_for()).unwrap();
+        watcher.watch(&root, RecursiveMode::Recursive).unwrap();
+        assert_eq!(std::fs::read(root.join("old")).unwrap(), b"");
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+        std::fs::write(root.join("new"), "").unwrap();
+        let first = heard.recv().unwrap().unwrap();
+        assert_eq!(first.paths, [root.join("new")], "{first:?}");
+    }
+
+    /// Counting a tree close to the bound fills no queue, which would ask for
+    /// the next count.
+    #[test]
+    fn a_count_asks_for_no_other() {
+        let tree = tempfile::tempdir().unwrap();
+        let root = canonical(&tree);
+        fill(&root, MOST - 100);
+        let mut worker = Worker::start();
+        worker.show(&root);
+        for _ in 0..3 {
+            let _ = worker.tx.send(WatchCommand::Recount);
+        }
+        worker.settle();
+        std::fs::write(root.join("new"), "").unwrap();
+        worker.hears_one("the new file, and nothing dropped", |ev| {
+            assert!(!ev.need_rescan(), "dropped events");
+            names(ev, &root.join("new"))
+        });
     }
 
     /// A small tree is watched whole: a change far down is heard.

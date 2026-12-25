@@ -30,8 +30,9 @@ content, so re-opening the same diagram reuses its file rather than littering.
 <!-- SPYC-TRAP: fs-watch-readonly-access -->
 The watch worker's notify callback drops read-only access events —
 `Access(Open(_))`, `Access(Read)`, `Access(Close(Read))` — before they
-reach the loop (`app/watch.rs`, `is_readonly_access`). Load-bearing on
-Linux: notify's inotify mask includes `IN_OPEN` / `IN_CLOSE_NOWRITE`, so
+reach the loop (`app/watch.rs`, `is_readonly_access`), and asks notify for
+none of them (`listening_for`). Load-bearing on
+Linux: notify's own inotify mask includes `IN_OPEN`, so
 every file *open* fires an event. spyc's own git-status + gitignore-excludes
 machinery opens every `.gitignore` in the tree to build the ignore stack;
 under the recursive listing watch those opens fire `Access(Open)` events,
@@ -41,6 +42,11 @@ FSEvents never reports opens, so it's invisible in local dev — the reason
 this went unnoticed until a WSL user hit it. `Access(Close(Write))` (a real
 write completion) and every Create / Modify / Remove event still pass
 through. Removing the filter silently reintroduces the storm on Linux/WSL.
+
+inotify's queue holds 16,384 events and drops what comes past them, saying only
+that it did. spyc then reads both columns again and counts the trees it watches
+whole again. Opens would fill that queue as the trees are counted or walked for
+git, and each answer would ask for the next, so they are never asked for.
 
 ## Repaint strategy: event-driven, dirty-frame
 

@@ -120,6 +120,9 @@ pub struct RunCtx {
     pub(super) last_event_at: Option<std::time::Instant>,
     /// First listing event since the last refresh (fixed, not bumped) — caps refresh deferral.
     pub(super) first_event_after_refresh: Option<std::time::Instant>,
+    /// Something may have changed unheard since the last refresh, so the next
+    /// one reads both columns.
+    pub(super) unheard: bool,
     /// Last keypress instant — suppresses the MCP context-write for 300ms after a keystroke.
     pub(super) last_input_at: Option<std::time::Instant>,
     /// The question up as the loop's pass began (`unseen_ends`).
@@ -149,6 +152,7 @@ impl RunCtx {
             last_git_poll: std::time::Instant::now(),
             last_event_at: None,
             first_event_after_refresh: None,
+            unheard: false,
             last_input_at: None,
             question_up: None,
             draw: Draw::default(),
@@ -258,6 +262,7 @@ impl App {
             // per event) so the debounce can still fire after `max_refresh_defer`
             // of continuous activity instead of starving. Cleared on refresh.
             first_event_after_refresh: None,
+            unheard: false,
             // Last keypress instant. MVU Phase 3b PR2 retired its poll-cadence
             // use; it survives for the context-write debounce suppressor,
             // which holds off the MCP context mtime bump for 300 ms after a
