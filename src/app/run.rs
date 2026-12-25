@@ -580,7 +580,7 @@ impl App {
             // drop, would reach no jar.
             self.end_starts_and_tasks_at_quit();
             self.send_each_jar_its_queue(&mut std::io::stderr());
-            drop(far);
+            self.end_far_tabs(far);
         }
         // Released jars no quit let go: a loop that ended another way. With
         // no word that the answer was written, they stay this session's.
