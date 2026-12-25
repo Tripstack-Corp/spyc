@@ -47,33 +47,97 @@ fn users_session_outlives_a_quit(persist: &str) {
     spyc.type_keys(b":remote connect far\r");
     spyc.wait_shown("ready, ");
     assert!(shared.exists(), "premise: the jump's ssh keeps a master");
-    let config = root.join("ssh_config_of_the_user");
+    let session = users_session(&host, &root, &shared);
+    spyc.type_keys(b":q\r");
+    spyc.wait_shown(ENDED);
+    assert_eq!(status_of(session), Some(7), "the user's session was cut");
+}
+
+/// A session of the user's own on the jump host through the master at
+/// `shared`, running: it ends by itself with status 7 after 20 s.
+fn users_session(host: &SshHost, root: &Path, shared: &Path) -> std::process::Child {
     let began = root.join("began");
-    let mut session = Command::new(&host.client().program)
+    let session = Command::new(&host.client().program)
         .arg("-F")
-        .arg(&config)
+        .arg(root.join("ssh_config_of_the_user"))
         .arg("-S")
-        .arg(&shared)
+        .arg(shared)
         .args(["-o", "ProxyCommand=false", "jumpbox"])
         .arg(format!("touch {}; sleep 20; exit 7", began.display()))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::null())
         .fork_spawn()
         .expect("the user's own session");
     patience::until_seen(
         "the user's session to run on the jump host",
         Duration::from_millis(50),
         || began.exists(),
-        || format!("{:?}", sshs_under(&root)),
+        || format!("{:?}", sshs_under(root)),
     );
-    spyc.type_keys(b":q\r");
-    spyc.wait_shown(ENDED);
-    let out = session.wait().expect("the user's session's end");
-    let mut said = String::new();
-    std::io::Read::read_to_string(&mut session.stderr.take().expect("its stderr"), &mut said)
-        .expect("what it said");
-    assert_eq!(out.code(), Some(7), "the user's session was cut: {said}");
+    session
+}
+
+fn status_of(mut session: std::process::Child) -> Option<i32> {
+    session.wait().expect("the user's session's end").code()
+}
+
+/// What `ssh` itself does to that session, with no spyc: a plain `ssh` to the
+/// host through the shared jump ends, by itself or by `SIGTERM`.
+#[test]
+fn what_a_plain_ssh_does_to_a_session_through_its_shared_jump() {
+    let mut cut = Vec::new();
+    for by_signal in [false, true] {
+        let Some(host) = SshHost::start() else { return };
+        let (_dir, root) = scratch();
+        let _ends = EndsSshs(&root);
+        let shared = root.join("jump.sock");
+        let jump = through_jumpbox(
+            &host,
+            &format!("  ControlMaster auto\n  ControlPath {}\n", shared.display()),
+        );
+        let harness = std::fs::read_to_string(&host.client().args[1]).expect("its configuration");
+        let (first, rest) = harness.split_once('\n').expect("its Host line first");
+        fork_lock::write_file(
+            root.join("ssh_config_of_the_user"),
+            format!("{first}\n{jump}{rest}"),
+        )
+        .expect("write the configuration");
+        let (on, go) = (root.join("on"), root.join("go"));
+        let mut plain = Command::new(&host.client().program)
+            .arg("-F")
+            .arg(root.join("ssh_config_of_the_user"))
+            .args(["-S", "none", "spyc-test-remote"])
+            .arg(format!(
+                "touch {}; while ! test -e {}; do sleep 0.1; done",
+                on.display(),
+                go.display()
+            ))
+            .stdin(Stdio::null())
+            .fork_spawn()
+            .expect("a plain ssh");
+        patience::until_seen(
+            "the plain ssh to log in",
+            Duration::from_millis(50),
+            || on.exists() && shared.exists(),
+            || format!("{:?}", sshs_under(&root)),
+        );
+        let session = users_session(&host, &root, &shared);
+        if by_signal {
+            let pid = i32::try_from(plain.id()).expect("a pid");
+            let pid = rustix::process::Pid::from_raw(pid).expect("a pid");
+            rustix::process::kill_process(pid, rustix::process::Signal::TERM).expect("signal it");
+        } else {
+            fork_lock::write_file(&go, "").expect("let it end");
+        }
+        plain.wait().expect("the plain ssh's end");
+        let code = status_of(session);
+        eprintln!("plain ssh, by signal {by_signal}: the user's session ended {code:?}");
+        if code != Some(7) {
+            cut.push(by_signal);
+        }
+    }
+    assert_eq!(cut, Vec::<bool>::new(), "cut by a plain ssh's end (by signal)");
 }
 
 #[test]
