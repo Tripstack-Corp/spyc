@@ -166,6 +166,7 @@ impl Inventory {
             }
             Err(e) => return Err(format!("put failed: {}: {e}", dst.display())),
         };
+        crate::pause::at_once_made("copy.begun");
         std::io::copy(&mut from, &mut to).map_err(|e| format!("put failed: {e}"))?;
         to.set_permissions(std::fs::Permissions::from_mode(mode & 0o7777))
             .map_err(|e| format!("put failed: {}: {e}", dst.display()))?;

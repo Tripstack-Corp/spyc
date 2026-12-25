@@ -404,8 +404,13 @@ pub fn calls_itself(name: &str, pid: &Path, dir: &Path) -> String {
 
 /// A wait until `dir` goes, or the cap: looks 0.1 s apart.
 fn until_gone(dir: &Path) -> String {
+    each_look_until_gone(dir, "")
+}
+
+/// [`until_gone`], with `then` run at each look, before its sleep.
+fn each_look_until_gone(dir: &Path, then: &str) -> String {
     format!(
-        "n=0; while [ -d {dir} ] && [ $n -lt {looks} ]; do n=$((n+1)); sleep 0.1; done",
+        "n=0; while [ -d {dir} ] && [ $n -lt {looks} ]; do n=$((n+1)); {then}sleep 0.1; done",
         dir = dir.display(),
         looks = looks(10)
     )
@@ -425,12 +430,22 @@ pub fn leaves_a_job_on_its_terminal() -> String {
 /// exists, the job left running until `dir` goes. The job has no terminal
 /// and notes its pid in `dir/job`; it adds `ready` to `dir/said` once it
 /// listens, then `hup` for each hangup it takes and `usr1` for each
-/// `SIGUSR1`. The program itself ignores the hangup.
+/// `SIGUSR1`, the hangups that came before it first. The program itself
+/// ignores the hangup.
+///
+/// Its traps only count, and its loop notes. A trap's action can't check a
+/// write: when a second signal comes during it, busybox's `sh` and dash give
+/// its command the status of the one the first signal interrupted, here a
+/// `sleep` the hangup killed.
 pub fn leaves_a_job_in_its_group(dir: &Path) -> String {
     let d = dir.display();
+    let note = format!(
+        "t=$u; while [ $i -lt $h ]; do i=$((i+1)); echo hup >> {d}/said || exit 1; done; \
+         while [ $j -lt $t ]; do j=$((j+1)); echo usr1 >> {d}/said || exit 1; done; "
+    );
     format!(
-        "(trap 'echo hup >> {d}/said || exit 1' HUP; trap 'echo usr1 >> {d}/said || exit 1' USR1; echo ready >> {d}/said || exit 1; {gone}) </dev/null >/dev/null 2>&1 & echo $! > {d}/job || exit 1; trap '' HUP; {wait}",
-        gone = until_gone(dir),
+        "(h=0; u=0; i=0; j=0; trap 'h=$((h+1))' HUP; trap 'u=$((u+1))' USR1; echo ready >> {d}/said || exit 1; {gone}) </dev/null >/dev/null 2>&1 & echo $! > {d}/job || exit 1; trap '' HUP; {wait}",
+        gone = each_look_until_gone(dir, &note),
         wait = held_until(&dir.join("go")),
     )
 }
@@ -559,11 +574,11 @@ pub fn jar_outliving_its_end(told: &Path, jar: &Path) -> String {
 }
 
 /// A `spyc-jar` that runs `jar` for anything but a start (`--wire`); a
-/// start notes its pid in `waiting` and waits for `go`, giving up once
-/// `root` or the test process has gone.
+/// start notes its pid in `waiting`, which appears with the pid in it, and
+/// waits for `go`, giving up once `root` or the test process has gone.
 pub fn jar_starting_on_go(waiting: &Path, go: &Path, root: &Path, jar: &Path) -> String {
     format!(
-        "#!/bin/sh\ncase \"$1\" in --wire) ;; *) exec '{jar}' \"$@\";; esac\n{CAP_JOB}\necho $$ > '{waiting}' || exit 1\nwhile [ ! -e '{go}' ]; do [ -d '{root}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.05; done\nkill $! 2>/dev/null\nexec '{jar}' \"$@\"\n",
+        "#!/bin/sh\ncase \"$1\" in --wire) ;; *) exec '{jar}' \"$@\";; esac\n{CAP_JOB}\necho $$ > '{waiting}.new' && mv '{waiting}.new' '{waiting}' || exit 1\nwhile [ ! -e '{go}' ]; do [ -d '{root}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.05; done\nkill $! 2>/dev/null\nexec '{jar}' \"$@\"\n",
         jar = jar.display(),
         waiting = waiting.display(),
         go = go.display(),

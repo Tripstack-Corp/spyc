@@ -584,8 +584,10 @@ fn start_sshd(tools: &Tools, root: &Path, said: &Said) -> Child {
             }
             if let Ok(Some(status)) = sshd.try_wait() {
                 let text = heard();
+                // OpenSSH 10 says "Address in use", earlier ones "Address
+                // already in use".
                 assert!(
-                    text.contains("Address already in use"),
+                    text.contains("Address already in use") || text.contains("Address in use"),
                     "sshd ended ({status}): {text}"
                 );
                 break false;
