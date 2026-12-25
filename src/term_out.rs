@@ -38,6 +38,10 @@ impl Write for TermOut {
     /// of its own would have been.
     fn flush(&mut self) -> io::Result<()> {
         let bytes = std::mem::take(&mut self.held);
+        #[cfg(test)]
+        if watched(&bytes) {
+            return Ok(());
+        }
         let w = writer();
         let failed = {
             let mut queue = w.lock();
@@ -175,12 +179,45 @@ fn write_all(mut bytes: &[u8]) -> io::Result<()> {
 /// written them all. A frame that waits is drawn after: the loop asks again
 /// when `then` wakes it.
 pub fn frame_waits(then: impl FnOnce() + Send + 'static) -> bool {
+    #[cfg(test)]
+    if watched(&[]) {
+        return false;
+    }
     let mut queue = writer().lock();
     if queue.idle() {
         return false;
     }
     queue.then = Some(Box::new(then));
     true
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What this thread hands over, a flush each, while [`handed_over`] watches.
+    static HANDED: std::cell::RefCell<Option<Vec<Vec<u8>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Whether [`handed_over`] watches this thread, which then keeps `bytes` from
+/// the writer.
+#[cfg(test)]
+fn watched(bytes: &[u8]) -> bool {
+    HANDED.with_borrow_mut(|handed| {
+        let Some(handed) = handed else { return false };
+        if !bytes.is_empty() {
+            handed.push(bytes.to_vec());
+        }
+        true
+    })
+}
+
+/// What `f` hands to the writer on this thread, one entry a flush that had
+/// something to hand over. None of it reaches the terminal.
+#[cfg(test)]
+pub fn handed_over(f: impl FnOnce()) -> Vec<Vec<u8>> {
+    HANDED.set(Some(Vec::new()));
+    f();
+    HANDED.take().expect("nothing else ends the watch")
 }
 
 /// Whether the writer has written everything handed to it.

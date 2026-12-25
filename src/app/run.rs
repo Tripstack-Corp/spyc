@@ -5,6 +5,8 @@
 //! `term_title_effect` helper. `App::new` (the constructor) lives in
 //! `bootstrap.rs`.
 
+#[cfg(test)]
+mod frame_tests;
 mod input;
 mod perf;
 
