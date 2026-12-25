@@ -138,6 +138,12 @@ it opens.
 - **A folder an agent opens** takes no key from you. What you type at the list
   is for the rows you see until it opens, and `Esc` there gives it up. If you
   open a folder first, the agent is told to try again once it has opened.
+- **Some things still wait for a disk that doesn't answer**, and all of spyc
+  with them: a start in a folder there, before spyc has drawn anything, and
+  restoring a session with a folder or a tab there. A project on a healthy disk
+  can wait too, for one open or closed lately on the dead one, but `Esc` gives
+  it up. `Space j` lists no closed project while the disk of any of them is
+  dead.
 - **A folder that is removed** while a column shows it sends that column to
   PROJECT_HOME, or to the nearest folder above that is still there.
 
