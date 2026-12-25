@@ -54,10 +54,15 @@ impl TabInfo {
     /// A done report that decays to idle ends nothing: the agent has been at
     /// rest since its turn finished. A new state ends a "later"
     /// ([`super::Later`]), and a second request or finish begins a state of its
-    /// own, though no walk saw the agent leave the first. Returns whether a
-    /// state began.
-    pub fn settle_state(&mut self, new: AgentActivity, now: Instant) -> bool {
+    /// own, though no walk saw the agent leave the first. `guessed`: `new` was
+    /// read from output alone, which a redraw makes too, so over a finish the
+    /// user hasn't seen it begins nothing. Returns whether a state began.
+    pub fn settle_state(&mut self, new: AgentActivity, guessed: bool, now: Instant) -> bool {
         use AgentActivity::{Blocked, Done, Error, Idle};
+        let rests = matches!(self.state_since, Some((Done | Idle, _)));
+        if guessed && rests && self.unseen_done.is_some() {
+            return false;
+        }
         let again = matches!(new, Blocked | Done | Error) && self.state_news != self.later.news();
         match self.state_since {
             Some((was, since)) if (was == new && !again) || (was, new) == (Done, Idle) => {
@@ -195,7 +200,7 @@ mod tests {
             (30, Idle, 20),
             (31, Working, 31),
         ] {
-            info.settle_state(state, at(secs));
+            info.settle_state(state, false, at(secs));
             assert_eq!(info.state_began(), Some(at(began)), "{state:?} at {secs}");
         }
     }
