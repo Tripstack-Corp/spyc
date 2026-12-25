@@ -329,6 +329,9 @@ pub(super) struct Runtime {
     /// Recaps of tabs seen again after finishing out of view (`Effect::AwayRecap`),
     /// woken by `Message::Wake(Wake::AwayRecap)` and drained by `apply_away_recaps`.
     pub(super) away_recaps: super::away_recap::AwayRecaps,
+    /// The branch and worktree of each agent on the board in view, landed with
+    /// `Wake::BoardPlaces`; `settle_agent_board` drains it.
+    pub(super) board_places: super::agent_board::places::Places,
     /// Where off-thread archive ops (`Effect::Archive`) land: mount,
     /// materialize, clean. Same shape as `graveyard_results` — the worker lands
     /// and wakes with `Message::Wake(Wake::Archive)`, `apply_archive_outcomes` drains.
@@ -579,6 +582,7 @@ impl Runtime {
             image_results: Landing::default(),
             watch_notes: Landing::default(),
             away_recaps: super::away_recap::AwayRecaps::default(),
+            board_places: super::agent_board::places::Places::default(),
             archive_results: Landing::default(),
             archive_shared: super::archive::Shared::default(),
             archive_mount_then: None,

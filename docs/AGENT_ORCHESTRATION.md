@@ -458,8 +458,11 @@ what it needs (`src/app/agent_board.rs`). The agents that need the user are
 `attention::in_order`'s, so the board and `Space !` can't disagree. Why is
 `TabInfo::waiting_for` with its kind in front (`permission: Bash`, `question`,
 `plan`, `error: rate limit`), and an agent's own `blocked` or `waiting` note,
-which stays on the screen here. Nothing is read for it that the dot didn't
-need: no screen, no transcript.
+which stays on the screen here. Nothing is read for that which the dot didn't
+need: no screen, no transcript. A row's branch and worktree are the tab's, as
+`get_spyc_context` gives them, read on a worker for each agent when the board
+opens and after the agent prints (`src/app/agent_board/places.rs`), never on a
+timer.
 
 **Seen and later (#2426).** `s` on the board clears a finished turn as a look at
 its tab would, with no recap. `<` puts an agent off: `attention::needs_user`

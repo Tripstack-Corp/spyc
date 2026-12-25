@@ -60,6 +60,43 @@ impl Dot {
     }
 }
 
+/// The checkout an agent works in, its text cleaned already. Each part is
+/// empty where there is none to say.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Checkout {
+    pub branch: String,
+    /// The worktree's name, when it isn't the project's own.
+    pub worktree: String,
+}
+
+impl Checkout {
+    /// As a row says it in `room` columns: `main`, `feat/rows in spyc-rows`,
+    /// each part cut to share what there is, then the branch alone, then
+    /// nothing where too little of that would show.
+    fn shown(&self, room: usize) -> Option<String> {
+        let Self { branch, worktree } = self;
+        let alone = match (branch.is_empty(), worktree.is_empty()) {
+            (true, true) => return None,
+            (true, false) => format!("in {worktree}"),
+            (false, _) => branch.clone(),
+        };
+        if !branch.is_empty() && !worktree.is_empty() {
+            let whole = format!("{branch} in {worktree}");
+            if display_width(&whole) <= room {
+                return Some(whole);
+            }
+            if room >= BOTH_MIN {
+                let room = room - " in ".len();
+                let rest = room.saturating_sub(display_width(branch));
+                let worktree = cut(worktree, rest.max(room / 2));
+                let branch = cut(branch, room - display_width(&worktree));
+                return Some(format!("{branch} in {worktree}"));
+            }
+        }
+        (room >= display_width(&alone).min(BRANCH_MIN)).then(|| cut(&alone, room))
+    }
+}
+
 /// One agent on the board, its text cleaned already.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
@@ -79,6 +116,8 @@ pub struct Row {
     pub age: String,
     /// Why it is listed where it is: `permission: Bash`, `finished`.
     pub why: String,
+    /// The branch it works on and the worktree, as far as they are known.
+    pub checkout: Checkout,
     /// Its tab has closed, or runs no agent any more. It stays while it is
     /// highlighted, so the highlight never passes to another agent by itself.
     pub gone: bool,
@@ -184,6 +223,7 @@ impl Board {
             dot: None,
             age: String::new(),
             why: if open { "ended" } else { "tab closed" }.to_owned(),
+            checkout: Checkout::default(),
             ..row.clone()
         };
         self.rows.insert((start + place).min(end), gone);
@@ -191,8 +231,9 @@ impl Board {
     }
 
     /// The board drawn for `room` columns: each group's heading, and a row for
-    /// each agent with its glyph, name, place and age, then why. The name and
-    /// the place are cut in a narrow terminal, so what the agent needs shows.
+    /// each agent with its glyph, name, place and age, then why and its checkout.
+    /// The name and the place are cut in a narrow terminal, and the checkout cut
+    /// then dropped, so what the agent needs shows.
     pub fn lines(&self, room: usize, theme: &Theme) -> Vec<Line<'static>> {
         let cap = (room.saturating_sub(FIXED_COLS + WHY_COLS) / 2).clamp(NAME_MIN, NAME_MAX);
         let widest = |text: fn(&Row) -> &str| {
@@ -201,6 +242,8 @@ impl Board {
         };
         let agent_w = widest(|row| &row.agent);
         let place_w = widest(|row| &row.place);
+        let whys = self.rows.iter().map(|row| display_width(&row.why));
+        let why_w = whys.filter(|w| *w <= WHY_ALIGNED).max().unwrap_or(0);
         let heading = Style::default()
             .fg(theme.prompt_prefix)
             .add_modifier(Modifier::BOLD);
@@ -219,19 +262,31 @@ impl Board {
                     };
                     let agent = display_pad_right(&cut(&row.agent, agent_w), agent_w);
                     let place = display_pad_right(&cut(&row.place, place_w), place_w);
+                    let text = format!(" {agent}  {place}  {:>3}  {}", row.age, row.why);
+                    let left = room.saturating_sub(2 + display_width(&text));
+                    let pad = why_w.saturating_sub(display_width(&row.why));
+                    let checkout = beside(&row.checkout, left, pad);
                     Line::from(vec![
                         Span::raw(" "),
                         row.dot
                             .map_or_else(|| Span::raw(" "), |dot| dot.span(theme)),
-                        Span::styled(
-                            format!(" {agent}  {place}  {:>3}  {}", row.age, row.why),
-                            style,
-                        ),
+                        Span::styled(text, style),
+                        Span::styled(checkout, style.add_modifier(Modifier::DIM)),
                     ])
                 }
             })
             .collect()
     }
+}
+
+/// `checkout` as it follows why in the `left` columns a row still has: past
+/// `pad` more, so that branches line up, where it fits so.
+fn beside(checkout: &Checkout, left: usize, pad: usize) -> String {
+    let after = |gap: usize| {
+        let shown = checkout.shown(left.checked_sub(gap)?)?;
+        Some(format!("{:gap$}{shown}", ""))
+    };
+    after(pad + 2).or_else(|| after(2)).unwrap_or_default()
 }
 
 /// A row's columns beside its name, its place and why: the glyph with a blank
@@ -240,6 +295,15 @@ const FIXED_COLS: usize = 12;
 
 /// The columns kept for why: `permission`.
 const WHY_COLS: usize = 10;
+
+/// The longest why the branches line up past; a longer one pushes its own on.
+const WHY_ALIGNED: usize = 24;
+
+/// The fewest columns a branch is cut to: it goes before it says less.
+const BRANCH_MIN: usize = 8;
+
+/// The fewest a branch and a worktree share: with less the branch is alone.
+const BOTH_MIN: usize = 20;
 
 /// The fewest and the most columns a name and a place each get.
 const NAME_MIN: usize = 6;
@@ -280,6 +344,7 @@ mod tests {
             place: "web:1".to_owned(),
             age: "5m".to_owned(),
             why: "why".to_owned(),
+            checkout: Checkout::default(),
             gone: false,
         }
     }
@@ -399,6 +464,55 @@ mod tests {
         }
         let wide = board.lines(100, &Theme::default())[1].to_string();
         assert!(wide.contains("a-long-name-for-an-agent  a-long-project:12"));
+    }
+
+    /// The branch follows why, in line from row to row. A narrower terminal
+    /// cuts it, then drops it, and shows why whole for as long as it fits.
+    #[test]
+    fn a_narrow_board_drops_the_branch_before_why() {
+        let on = |pane, why: &str, branch: &str, worktree: &str| Row {
+            why: why.to_owned(),
+            checkout: Checkout {
+                branch: branch.to_owned(),
+                worktree: worktree.to_owned(),
+            },
+            ..row(pane, Group::NeedsYou)
+        };
+        let board = Board::new(vec![
+            on(
+                "a",
+                "permission: Bash",
+                "feat/agent-board-rows",
+                "spyc-wide",
+            ),
+            on("b", "finished", "main", ""),
+        ]);
+        let drawn = |room| -> Vec<String> {
+            let lines = board.lines(room, &Theme::default());
+            lines[1..].iter().map(ToString::to_string).collect()
+        };
+        let wide = drawn(100);
+        assert!(wide[0].ends_with("permission: Bash  feat/agent-board-rows in spyc-wide"));
+        assert!(wide[1].ends_with("finished          main"), "{wide:?}");
+        let mut shown = usize::MAX;
+        for room in (39..=100).rev() {
+            let rows = drawn(room);
+            for row in &rows {
+                assert!(display_width(row) <= room, "{room}: {row:?}");
+            }
+            assert!(rows[0].contains("permission: Bash"), "{room}: {rows:?}");
+            assert_eq!(
+                rows[0].contains("wide"),
+                rows[0].contains(" in "),
+                "{room}: a worktree run into the branch: {rows:?}"
+            );
+            let branch = display_width(&rows[0]);
+            assert!(branch <= shown, "{room}: {rows:?}");
+            shown = branch;
+        }
+        let narrow = drawn(39);
+        assert!(narrow[0].ends_with("permission: Bash"), "{narrow:?}");
+        assert!(narrow[1].ends_with("finished  main"), "{narrow:?}");
     }
 
     /// Whole units, the largest that fits, and when each next changes.

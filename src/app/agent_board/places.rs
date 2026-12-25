@@ -1,0 +1,179 @@
+//! Where each agent on the board works: the branch its tab's program is on,
+//! and the worktree when that isn't its project's own (#2424).
+//!
+//! As `get_spyc_context` answers for a tab: the program's own cwd, that cwd's
+//! repository and its `HEAD`, read in process. Each of those can wait on a
+//! disk, so each agent is looked at on a worker of its own, and one on a dead
+//! network drive leaves its own row without a branch and no other's.
+//!
+//! No clock starts a look. The board coming into view starts one for each
+//! agent, and what the agent prints after that another, in a settle the loop
+//! was making anyway and at most one each [`LOOK_GAP`]. A landing wakes the
+//! loop, and without newer output starts nothing. So a branch the user
+//! switches under a silent agent shows once that agent prints, or the board is
+//! opened again.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use super::super::landing::{Landing, spawn_worker};
+use super::super::state::find_repo_root;
+use super::super::{App, Wake};
+use super::listed;
+use crate::ui::agent_board::Checkout;
+
+/// The least time between two looks at one agent.
+const LOOK_GAP: Duration = Duration::from_secs(1);
+
+/// What has been read of the agents on the board in view.
+#[derive(Default)]
+pub(in crate::app) struct Places {
+    /// A tab's pane id, and what its row says.
+    landed: Landing<(String, Checkout)>,
+    /// The agents a worker is out for.
+    out: HashSet<String>,
+    looked: HashMap<String, Instant>,
+    found: HashMap<String, Checkout>,
+}
+
+impl Places {
+    /// What the row of the agent in `pane` says; empty until it is known.
+    pub(super) fn of(&self, pane: &str) -> Checkout {
+        self.found.get(pane).cloned().unwrap_or_default()
+    }
+
+    /// Take what has landed. With no board in view (`shown`) nothing is kept,
+    /// so the next one opened shows nothing older than itself.
+    fn take_landed(&mut self, shown: bool) {
+        for (pane, place) in self.landed.drain() {
+            self.out.remove(&pane);
+            self.found.insert(pane, place);
+        }
+        if !shown {
+            self.found.clear();
+            self.looked.clear();
+        }
+    }
+
+    /// Whether to look at the agent in `pane` at `now`: it hasn't been, or it
+    /// has printed something since.
+    fn due(&self, pane: &str, printed: Option<Instant>, now: Instant) -> bool {
+        !self.out.contains(pane)
+            && self.looked.get(pane).is_none_or(|&looked| {
+                printed.is_some_and(|at| at > looked)
+                    && now.saturating_duration_since(looked) >= LOOK_GAP
+            })
+    }
+}
+
+/// One agent to look at.
+struct Look {
+    pane: String,
+    pid: Option<u32>,
+    /// Its last known cwd, for when the program's own can't be read.
+    cwd: PathBuf,
+    /// Where its project is anchored.
+    project: PathBuf,
+}
+
+impl Look {
+    /// What its row says: nothing outside a repository.
+    fn read(self) -> Checkout {
+        let own = self.pid.and_then(crate::proc_cwd::cwd_for_pid);
+        let resolved = |path: PathBuf| std::fs::canonicalize(&path).unwrap_or(path);
+        let Some(root) = find_repo_root(&resolved(own.unwrap_or(self.cwd))) else {
+            return Checkout::default();
+        };
+        let branch = crate::git::discovery::head_branch(&root);
+        let elsewhere = find_repo_root(&resolved(self.project)).as_ref() != Some(&root);
+        let tree = root.file_name().filter(|_| elsewhere);
+        let shown = |name: String| spyc_jar::clean::shown_name(&name);
+        Checkout {
+            branch: branch.map_or_default(shown),
+            worktree: tree.map_or_default(|tree| shown(tree.to_string_lossy().into_owned())),
+        }
+    }
+}
+
+impl App {
+    /// Take the places that landed and, with the board in view (`shown`),
+    /// start a look at each agent due one.
+    pub(super) fn settle_board_places(&mut self, shown: bool, now: Instant) {
+        self.runtime.board_places.take_landed(shown);
+        if !shown {
+            return;
+        }
+        let mut open = HashSet::new();
+        let mut looks = Vec::new();
+        for (id, tabs) in self.runtime.every_tab_set() {
+            let Some(project) = self.state.project(id) else {
+                continue;
+            };
+            for entry in tabs.tabs() {
+                let info = &entry.info;
+                if entry.pane.is_closed() || !listed(info) {
+                    continue;
+                }
+                open.insert(info.id.clone());
+                let places = &self.runtime.board_places;
+                if places.due(&info.id, info.last_output_at, now) {
+                    looks.push(Look {
+                        pane: info.id.clone(),
+                        pid: entry.pane.process_id(),
+                        cwd: entry.live_cwd(),
+                        project: project.anchor().to_path_buf(),
+                    });
+                }
+            }
+        }
+        let wake = self.runtime.pane_wake_tx.clone();
+        let places = &mut self.runtime.board_places;
+        places.found.retain(|pane, _| open.contains(pane));
+        places.looked.retain(|pane, _| open.contains(pane));
+        for look in looks {
+            places.out.insert(look.pane.clone());
+            places.looked.insert(look.pane.clone(), now);
+            let pane = look.pane.clone();
+            spawn_worker(
+                places.landed.sender(wake.clone(), Wake::BoardPlaces),
+                move || (look.pane.clone(), look.read()),
+                move |_| (pane, Checkout::default()),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An agent is looked at once, then only after it prints and never twice
+    /// within the gap, nor while a look is out: a landing's own wake starts
+    /// nothing. A board closed and opened again looks afresh.
+    #[test]
+    fn only_output_starts_another_look() {
+        let start = crate::pane::TabInfo::new("claude", "/tmp").spawn_at;
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut places = Places::default();
+        assert!(places.due("a", None, at(0)), "never looked at");
+        places.out.insert("a".to_owned());
+        places.looked.insert("a".to_owned(), at(0));
+        assert!(!places.due("a", Some(at(5_000)), at(9_000)), "one is out");
+        let main = Checkout {
+            branch: "main".to_owned(),
+            worktree: String::new(),
+        };
+        places.landed.land(("a".to_owned(), main.clone()));
+        places.take_landed(true);
+        assert_eq!(places.of("a"), main);
+        assert!(!places.due("a", None, at(90_000)), "it printed nothing");
+        assert!(!places.due("a", Some(at(0)), at(90_000)), "nor since");
+        assert!(!places.due("a", Some(at(500)), at(999)), "too soon");
+        assert!(places.due("a", Some(at(500)), at(1_000)));
+        places.take_landed(false);
+        let none = Checkout::default();
+        assert_eq!(places.of("a"), none, "kept from a board now closed");
+        assert!(places.due("a", None, at(1_001)));
+    }
+}

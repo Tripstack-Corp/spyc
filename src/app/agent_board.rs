@@ -6,8 +6,9 @@
 //! rows: those needing you are exactly the agents `Space !` walks, in its order
 //! (`attention`), so the two can't disagree; the rest follow in switcher and
 //! tab order, which doesn't move as time passes. It reads what the hooks, the
-//! program and the screen scan have already put on each tab, and no screen,
-//! transcript or directory of its own.
+//! program and the screen scan have already put on each tab, and no screen or
+//! transcript. The branch each agent is on it has looked up off the loop
+//! ([`places`]).
 //!
 //! The board is kept on its pager ([`PagerView::agent_board`]) beside the
 //! lines drawn from it. A project switched away from keeps its pager, so rows
@@ -32,6 +33,8 @@ use crate::state::sessions::AgentKind;
 use crate::ui::agent_board::{Board, Dot, Group, Row, age, next_age};
 use crate::ui::pager::{PickerKind, pager_inner_area};
 use crate::ui::project_chips::ProjectAttention;
+
+pub(super) mod places;
 
 const TITLE: &str = "agents — Enter to go, s seen, < later, / to search, q to close";
 
@@ -100,6 +103,7 @@ const fn dot(info: &TabInfo, group: Group) -> Option<Dot> {
 struct Rows<'a> {
     /// Each open project's id and label, in switcher order.
     projects: &'a [(ProjectId, String)],
+    places: &'a places::Places,
     now: Instant,
     list: Vec<Row>,
     next_age: Option<Instant>,
@@ -137,6 +141,7 @@ impl Rows<'_> {
             },
             age,
             why: why(info, group, closed),
+            checkout: self.places.of(&info.id),
             gone: false,
         });
     }
@@ -159,6 +164,7 @@ impl App {
         let tabs: HashMap<ProjectId, &PaneTabs> = self.runtime.every_tab_set().collect();
         let mut rows = Rows {
             projects: &projects,
+            places: &self.runtime.board_places,
             now,
             list: Vec::new(),
             next_age: None,
@@ -219,7 +225,9 @@ impl App {
     /// its next change of age; disarm it with none in view. Runs after the
     /// activity walk, whose states it shows. Returns whether the frame changed.
     pub(super) fn settle_agent_board(&mut self, now: Instant, ctx: &mut RunCtx) -> bool {
-        if !self.picker_in_view(PickerKind::Agents) {
+        let shown = self.picker_in_view(PickerKind::Agents);
+        self.settle_board_places(shown, now);
+        if !shown {
             ctx.scheduler.disarm(Deadline::AgentBoard);
             return false;
         }

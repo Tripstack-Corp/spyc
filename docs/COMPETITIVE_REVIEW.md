@@ -263,7 +263,8 @@ notifications across worktrees ([§1h](competitive/orca.md)), tuios ([§1g](comp
 inboxes that answer, and Rex users build their own ([§1f](competitive/session-layer.md)). spyc already orders
 agents for `Space !`, rolls them up per project, and in 3.1 lists them on a
 board, grouped by what each needs and why (`Space b`, #2424, #2425), which
-`Space !` and the tab's menu say too.
+`Space !` and the tab's menu say too, and with each agent's branch and
+worktree.
 On the board a turn can be marked seen, or an agent put off until its state
 changes, without a visit (#2426).
 Filed for 3.1:

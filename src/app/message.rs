@@ -164,6 +164,10 @@ pub enum Wake {
     /// Payloadless, same shape as `Image`; `apply_away_recaps` drains it in the
     /// pre-recv scan.
     AwayRecap,
+    /// An agent's branch and worktree, for its row on the agent board, landed
+    /// on `runtime.board_places`. Payloadless, same shape as `AwayRecap`;
+    /// `settle_agent_board` drains it before every wait.
+    BoardPlaces,
     /// The watch worker landed a note on `runtime.watch_notes`: a listing is
     /// too large to watch whole, or how far down it hears changed. Payloadless,
     /// same shape as `Image`; `apply_watch_notes` drains it in the pre-recv scan.
