@@ -89,13 +89,14 @@ impl App {
         Some((Target::PaneTab(facts), title))
     }
 
-    /// Open `target`'s menu, titled `title`. An entry's ends with a row for
-    /// each agent that claimed it (`claimed_files`), then the archive's rows
-    /// inside a mounted archive.
+    /// Open `target`'s menu, titled `title`. An entry's starts with a row for
+    /// each agent that claimed it (`claimed_files`), and ends with the
+    /// archive's rows inside a mounted archive.
     fn open_menu(&mut self, target: Target, title: String) -> Option<Effect> {
         let mut rows = self.menu_rows(target);
         if matches!(target, Target::Entry(_)) {
-            rows.extend(self.claimer_rows());
+            // First: a short terminal draws no more than its rows.
+            rows.splice(0..0, self.claimer_rows());
             // What the staging watches saw since the loop last looked counts.
             self.note_staging_edits();
             rows.extend(self.archive_rows());

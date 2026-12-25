@@ -544,8 +544,9 @@ rebasing. Non-overlapping merges proceed in parallel untouched.
 - **The file under the cursor**: the status bar names the agent that claimed it
   and its tab, `claimed:claude@2`, or `c:claude@2` where the words would cut the
   path. An agent of another project is `claude@web:2`. Every agent with a claim
-  on the file is named. The file's menu (`.`, or a right-click) has a row for
-  each that goes to its tab. A claim on a directory or a glob covers the files
+  on the file is named; the short form of several lists their tabs, `c:@2,@web:1`.
+  A bar with no room for that leaves it out. The file's menu (`.`, or a
+  right-click) starts with a row for each that goes to its tab. A claim on a directory or a glob covers the files
   in it. A file claimed in one worktree is claimed in every other of the same
   repository, but a claim on a whole checkout is on that one alone. A claim whose
   agent has ended isn't shown.

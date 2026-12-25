@@ -35,8 +35,9 @@ use crate::ui::status::truncate_middle;
 const NAME: usize = 16;
 const SHORT_NAME: usize = 8;
 
-/// How many agents the short form names before it counts the rest.
-const SHORT_NAMES: usize = 2;
+/// How many agents' tabs the short form lists before it counts the rest. It
+/// names an agent only when it is the one.
+const SHORT_TABS: usize = 2;
 
 /// Where a file is: its real path, and in a repository the git directory its
 /// worktrees share with the path inside the worktree.
@@ -244,23 +245,23 @@ fn field(claimers: &[Claimer]) -> Option<(String, String)> {
     if claimers.is_empty() {
         return None;
     }
-    let named = |width, most| {
-        let names = claimers.iter().take(most).map(|c| {
-            let name = truncate_middle(&c.name, width);
-            format!("{name}@{}", c.tab)
-        });
-        names.collect::<Vec<_>>().join(",")
+    let words = claimers.iter().map(|c| {
+        let name = truncate_middle(&c.name, NAME);
+        format!("{name}@{}", c.tab)
+    });
+    let short = match claimers {
+        [one] => format!("{}@{}", truncate_middle(&one.name, SHORT_NAME), one.tab),
+        several => {
+            let more = several.len().saturating_sub(SHORT_TABS);
+            let tabs = several.iter().take(SHORT_TABS);
+            let tabs = tabs.map(|c| format!("@{}", c.tab));
+            tabs.chain((more > 0).then(|| format!("+{more}")))
+                .collect::<Vec<_>>()
+                .join(",")
+        }
     };
-    let more = claimers.len().saturating_sub(SHORT_NAMES);
-    let more = if more > 0 {
-        format!(",+{more}")
-    } else {
-        String::new()
-    };
-    Some((
-        format!("claimed:{}", named(NAME, usize::MAX)),
-        format!("c:{}{more}", named(SHORT_NAME, SHORT_NAMES)),
-    ))
+    let words = words.collect::<Vec<_>>().join(",");
+    Some((format!("claimed:{words}"), format!("c:{short}")))
 }
 
 impl App {
@@ -437,7 +438,7 @@ impl App {
             let place = if c.tab.contains(':') { "" } else { "tab " };
             (
                 String::new(),
-                format!("go to {} ({place}{}), which claimed this", c.name, c.tab),
+                format!("claimed by {} ({place}{}): go to it", c.name, c.tab),
                 HintEntry::Command(Some(CommandRow::Agent(c.pane))),
             )
         };
