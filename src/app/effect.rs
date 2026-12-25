@@ -773,6 +773,7 @@ pub mod matchers {
                 | FileOp::RefreshListing { .. }
                 | FileOp::Relist { .. }
                 | FileOp::FindGone { .. }
+                | FileOp::WhyGit(_)
                 | FileOp::OpenFolder(_) => false,
             },
             Effect::Archive(op) => held_back(op).is_some_and(types_at_a_child),

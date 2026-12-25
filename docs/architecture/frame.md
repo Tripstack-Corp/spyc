@@ -189,7 +189,7 @@ A landed walk and a listing read again show the branch the column holds and read
 nothing. A look that no thread can be had for is left to the next poll.
 
 What still reads a repository on the loop: the worktree prompts (the default
-branch, a removal), `:why-git` and the `pane` part of `get_spyc_context`.
+branch, a removal) and the `pane` part of `get_spyc_context`.
 
 > Before reworking this refresh/cache machinery, read
 > `docs/archive/VSCODE_GIT_STUDY.md` — a comparative study of VSCode's git
