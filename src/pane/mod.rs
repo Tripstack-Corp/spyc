@@ -381,6 +381,7 @@ impl Pane {
         // `set_size` is the engine's own resize; the seam does not expose it
         // because only the pane calls it.
         parser.screen_mut().set_size(rows, cols);
+        drop(parser);
         Ok(())
     }
 

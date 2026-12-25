@@ -84,7 +84,7 @@ impl App {
     }
 
     /// The window everything is laid out for.
-    fn window(&self) -> Rect {
+    const fn window(&self) -> Rect {
         let (cols, rows) = self.view.term_size;
         Rect::new(0, 0, cols, rows)
     }

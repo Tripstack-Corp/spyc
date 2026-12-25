@@ -7,6 +7,7 @@ use super::jar_start::{built_jar, eventually, jar_app, land, short_dir, shows, t
 use super::*;
 use crate::config::AgentHudMode;
 use crate::state::sessions::AgentKind;
+use crate::test_programs::{draws_only_at_a_new_size, notes_each_size_in, sh_c};
 use ratatui::{Terminal, backend::TestBackend, layout::Rect};
 use std::path::Path;
 use std::time::Duration;
@@ -106,26 +107,8 @@ fn a_frame_drawn_before_the_resize_is_read_tells_the_same_size() {
 #[test]
 fn a_program_that_draws_only_a_new_size_is_left_drawn_right() {
     with_tabs(|app, dir| {
-        // Looks at its size on each turn and, for a new one, says so, waits for
-        // `go`, draws four rows as wide as that and waits for `on`. Not a
-        // `SIGWINCH` trap: a shell may take a second one within the first.
-        let body = "had=$(stty size)
-echo x > ready
-while :; do
-  now=$(stty size)
-  if [ \"$now\" != \"$had\" ]; then
-    had=$now; echo x > read
-    until [ -e go ]; do sleep 0.02; done
-    printf '\\033[?1049h\\033[2J\\033[H'
-    for row in row0 row1 row2 row3; do printf \"%-${now#* }s\" $row; done
-    echo x > drawn
-    until [ -e on ]; do sleep 0.02; done
-  fi
-  echo x >> beats; sleep 0.02
-done
-";
-        crate::fork_lock::write_file(&dir.join("draws.sh"), body).unwrap();
-        assert!(app.open_pane_tab_in("sh draws.sh", dir), "the tab opens");
+        let program = sh_c(&draws_only_at_a_new_size(dir));
+        assert!(app.open_pane_tab_in(&program, dir), "the tab opens");
         frame(app);
         let made = |name: &str| dir.join(name).exists();
         eventually("the program to start", || made("ready"));
@@ -319,18 +302,8 @@ fn a_jarred_program_reads_one_size_for_each_resize() {
         app.view.term_size = (120, 40);
         app.state.active_project_mut().vsplit = Some(SPLIT);
         let log = dir.path().join("sizes");
-        let program = crate::fork_lock::write_file(
-            &dir.path().join("sizes.sh"),
-            format!(
-                "trap 'stty size >> {}' WINCH\necho ready\nwhile :; do sleep 0.05; done\n",
-                log.display()
-            ),
-        );
-        program.unwrap();
-        assert!(app.open_pane_tab_in(
-            &format!("sh {}", dir.path().join("sizes.sh").display()),
-            dir.path()
-        ));
+        let program = sh_c(&notes_each_size_in(&log));
+        assert!(app.open_pane_tab_in(&program, dir.path()));
         land(&mut app);
         frame(&mut app);
         shows(&mut app, "ready");
@@ -345,7 +318,7 @@ fn a_jarred_program_reads_one_size_for_each_resize() {
             });
             frame(&mut app);
             let (r, c) = shown(&app);
-            want.push_str(&format!("{r} {c}\n"));
+            want = format!("{want}{r} {c}\n");
             assert_eq!(read(), want, "{cols} by {rows}");
         }
         tabs(&mut app)
