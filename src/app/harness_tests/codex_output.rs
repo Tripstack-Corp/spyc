@@ -6,6 +6,7 @@ fn execute_text_effects(app: &mut App, effects: Vec<Effect>) {
             app.execute_pane_text(kind, then);
         }
     }
+    app.land_open_folders();
 }
 
 fn replay(app: &mut App, root: &std::path::Path, label: &str) {

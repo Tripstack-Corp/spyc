@@ -65,6 +65,9 @@ pub(in crate::app) enum After {
     /// Put back what a session's column showed, unless the cursor is on the
     /// archive it was in.
     Restored(Box<SavedColumn>),
+    /// The folder the column was in has gone. What was typed at its rows is for
+    /// neither.
+    SentHome,
     /// An agent or a script navigated: say so, and write the context it reads.
     Navigated,
 }
@@ -98,10 +101,11 @@ pub(in crate::app) struct Opening {
 impl Opening {
     /// The folder, as the user is told of it.
     pub fn shown_as(&self) -> String {
-        if matches!(self.want.after, After::Printed { .. }) {
-            return "the path the pane printed".into();
+        match self.want.after {
+            After::Printed { .. } => "the path the pane printed".into(),
+            After::SentHome => "home, since this folder has gone".into(),
+            _ => crate::paths::display_tilde(&self.want.path),
         }
-        crate::paths::display_tilde(&self.want.path)
     }
 
     /// Whether anything was asked for since, to follow it.
@@ -122,6 +126,8 @@ pub(in crate::app) struct Folders {
     /// The column the last `spyc -c` command ran in, where those after it are
     /// to run too.
     pub startup_at: Option<(ProjectId, Side)>,
+    /// The projects with a column whose folder may have gone.
+    pub check: Vec<ProjectId>,
     /// A folder that landed may lack what changed as it opened: the next
     /// refresh reads the columns again.
     pub relist: bool,
@@ -145,6 +151,8 @@ pub struct Found {
     /// The row that leads to what was asked for, and the line in it.
     pub row: Option<PathBuf>,
     pub line: Option<usize>,
+    /// What to say of it.
+    pub said: Option<String>,
 }
 
 /// An opening's read, for a worker.
@@ -162,16 +170,22 @@ impl FolderOpen {
     }
 
     fn find(mut self) -> Result<Found> {
-        let (row, line) = match self.seek.follow(&self.request.path)? {
-            Place::Folder { path, row, line } => {
+        let (row, line, said) = match self.seek.follow(&self.request.path)? {
+            Place::Folder {
+                path,
+                row,
+                line,
+                said,
+            } => {
                 self.request.path = path;
-                (row, line)
+                (row, line, said)
             }
             Place::Same { row, line } => {
                 return Ok(Found {
                     read: FolderRead::Same,
                     row: Some(row),
                     line,
+                    said: None,
                 });
             }
             Place::NotAFolder => {
@@ -179,11 +193,17 @@ impl FolderOpen {
                     read: FolderRead::NotAFolder,
                     row: None,
                     line: None,
+                    said: None,
                 });
             }
         };
         let read = self.request.read()?;
-        Ok(Found { read, row, line })
+        Ok(Found {
+            read,
+            row,
+            line,
+            said,
+        })
     }
 }
 
@@ -258,13 +278,7 @@ impl AppState {
 
     /// Whether `project` is still opening the folder numbered `number`.
     pub(in crate::app) fn is_opening(&self, project: ProjectId, number: u64) -> bool {
-        self.project(project).is_some_and(|project| {
-            let mut columns = std::iter::once(&project.left).chain(project.right.as_ref());
-            columns.any(|column| {
-                let opening = column.opening.as_ref();
-                opening.is_some_and(|opening| opening.number == number)
-            })
-        })
+        self.openings_in(project).any(|o| o.number == number)
     }
 
     /// End the opening `number` of the active project, if it is still under way.

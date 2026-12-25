@@ -163,13 +163,14 @@ impl App {
         // An agent out of the user's view says nothing in it.
         let users = opening.users;
         let kept = (!users).then(|| self.state.flash.clone());
-        let landed = read.and_then(|found| {
-            self.install_found(side, &opening, found.read)
-                .map(|folder| (folder, found.row, found.line))
+        let landed = read.and_then(|mut found| {
+            let read = std::mem::replace(&mut found.read, FolderRead::Same);
+            self.install_found(side, &opening, read)
+                .map(|folder| (folder, found))
         });
         let result = landed.as_ref().map(|_| ()).map_err(Clone::clone);
         let then = match landed {
-            Ok((folder, row, line)) => self.folder_opened(side, opening, folder, row, line),
+            Ok((folder, found)) => self.folder_opened(side, opening, folder, found),
             Err(why) => self.folder_failed(side, opening, &why),
         };
         self.answer_folder(number, result);
@@ -235,6 +236,11 @@ impl App {
     /// `opening` ended with `side` in no folder: put back what it was asked
     /// over, and give the pane the keys it had.
     fn back_from(&mut self, side: Side, opening: &Opening) {
+        // The folder it stays in may have gone since. A failure to send it home
+        // waits for the next refresh.
+        if !matches!(opening.want.after, After::SentHome) {
+            self.state.check_columns();
+        }
         if side == Side::Right {
             self.b_did_not_open();
         }
@@ -253,14 +259,13 @@ impl App {
     }
 
     /// `opening` has landed in `side`, unless it led to a file (not a
-    /// `folder`), with the cursor to go to `row`.
+    /// `folder`).
     fn folder_opened(
         &mut self,
         side: Side,
         opening: Opening,
         folder: bool,
-        row: Option<PathBuf>,
-        line: Option<usize>,
+        found: Found,
     ) -> Vec<Effect> {
         let here = self.is_at(side);
         let has_waiting = opening.has_waiting();
@@ -268,9 +273,14 @@ impl App {
         if here && from_lua {
             self.runtime.lua_events.applying_requests = true;
         }
-        let Opening { want, typed, .. } = opening;
+        let Found {
+            row, line, said, ..
+        } = found;
+        let Opening {
+            want, mut typed, ..
+        } = opening;
         if folder {
-            self.arrive(side, row.clone().or(want.focus), want.on_ok);
+            self.arrive(side, row.clone().or(want.focus), said.or(want.on_ok));
         }
         let mut to_pager = !folder;
         let mut then = match want.after {
@@ -303,6 +313,10 @@ impl App {
                             .flash_info(format!("b was inside {name} — reopened beside it"));
                     }
                 }
+                Vec::new()
+            }
+            After::SentHome => {
+                typed.clear();
                 Vec::new()
             }
             After::Stay | After::IfAFile(_) => Vec::new(),

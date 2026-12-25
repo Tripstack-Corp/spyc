@@ -16,16 +16,17 @@ pub(in crate::app) enum Asked {
     Navigate,
     /// `open_worktree`, at this folder.
     ColumnB(PathBuf),
-    /// `create_worktree open=true`: the tree is there whether or not `b` opens,
+    /// A worktree call, which has done its work whatever comes of the columns,
     /// so this is the answer.
-    Created(McpResponse),
+    Worktree(McpResponse),
 }
 
 /// An answer that waits for a folder.
 pub(in crate::app) struct FolderAnswer {
     project: ProjectId,
-    /// The opening's.
-    number: u64,
+    /// The opening's, or none to wait until no column of the project may yet be
+    /// sent home.
+    number: Option<u64>,
     asked: Asked,
     reply: Sender<McpResponse>,
 }
@@ -51,7 +52,7 @@ impl App {
         let (project, number) = (self.state.active, self.state.folders.asked);
         self.runtime.folder_answers.push(FolderAnswer {
             project,
-            number,
+            number: Some(number),
             asked,
             reply,
         });
@@ -71,7 +72,7 @@ impl App {
     /// The opening `number` has landed or failed.
     pub(super) fn answer_folder(&mut self, number: u64, landed: Result<(), String>) {
         let answers = &mut self.runtime.folder_answers;
-        let Some(at) = answers.iter().position(|a| a.number == number) else {
+        let Some(at) = answers.iter().position(|a| a.number == Some(number)) else {
             return;
         };
         let FolderAnswer { asked, reply, .. } = answers.remove(at);
@@ -80,7 +81,7 @@ impl App {
         self.write_context();
         let ok = |message| McpResponse::Ok { message };
         let response = match (asked, landed) {
-            (Asked::Created(response), _) => response,
+            (Asked::Worktree(response), _) => response,
             (Asked::Navigate, Ok(())) => {
                 ok(serde_json::to_string_pretty(&self.snapshot_context()).unwrap_or_default())
             }
@@ -99,21 +100,39 @@ impl App {
         let _ = reply.send(response);
     }
 
-    /// Answer those whose folder won't land now. Nothing wakes the loop for
-    /// them: what ended the opening did.
+    /// Answer once a column left in a removed tree has been sent home.
+    pub(in crate::app) fn answer_once_home(
+        &mut self,
+        response: McpResponse,
+        reply: Sender<McpResponse>,
+    ) {
+        self.runtime.folder_answers.push(FolderAnswer {
+            project: self.state.active,
+            number: None,
+            asked: Asked::Worktree(response),
+            reply,
+        });
+    }
+
+    /// Answer those whose folder won't land now, or whose columns are home.
+    /// Nothing wakes the loop for them: what ended the opening did.
     pub(in crate::app) fn settle_folder_answers(&mut self) {
         if self.runtime.folder_answers.is_empty() {
             return;
         }
         let answers = std::mem::take(&mut self.runtime.folder_answers);
-        let (waiting, ended) = answers
-            .into_iter()
-            .partition(|a| self.state.is_opening(a.project, a.number));
+        let (waiting, ended): (Vec<_>, Vec<_>) =
+            answers.into_iter().partition(|answer| match answer.number {
+                Some(number) => self.state.is_opening(answer.project, number),
+                None => self.may_be_sent_home(answer.project),
+            });
         self.runtime.folder_answers = waiting;
-        let ended: Vec<FolderAnswer> = ended;
         for answer in ended {
+            if self.state.has_project(answer.project) {
+                self.in_project(answer.project, Self::write_context);
+            }
             let response = match answer.asked {
-                Asked::Created(response) => response,
+                Asked::Worktree(response) => response,
                 Asked::Navigate | Asked::ColumnB(_) => McpResponse::Error {
                     message: "the folder was not opened: the user gave it up, or the column \
                               was sent elsewhere meanwhile"

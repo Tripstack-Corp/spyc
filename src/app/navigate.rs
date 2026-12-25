@@ -1,10 +1,10 @@
 //! Path-reference navigation and Enter/Edit activation. `activate`
 //! (the `Enter` / `e` action handler) descends dirs / displays / edits
 //! the cursored file; `goto_file_navigate` (`gf` / `gF`) resolves a path
-//! reference scraped from pane output and chdirs + focuses it; and
+//! reference scraped from pane output and shows it in the list; and
 //! `jump_to_pane_path` does the same from a pre-extracted path string
-//! (Quick Select's Path-open). Extracted verbatim from `app/mod.rs`
-//! (the impl-extraction sweep). `jump_to_pane_path` / `goto_file_navigate`
+//! (Quick Select's Path-open). Every way to a folder is opened by `opening`,
+//! off the loop. `jump_to_pane_path` / `goto_file_navigate`
 //! are `pub` (called from `quick_select` / `effect`); `activate` is
 //! `pub(super)` (called from `actions`, and capped to match the
 //! app-private `ActivateIntent` it takes).
@@ -18,6 +18,7 @@ use super::state::folder::{After, Bases, Seek, Want};
 use super::{ActivateIntent, App, Effect, EntryKind, View};
 
 mod answers;
+mod gone;
 mod opening;
 mod second;
 pub(super) use answers::{Asked, FolderAnswer};

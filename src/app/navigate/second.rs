@@ -91,7 +91,7 @@ impl App {
         }
         let project = self.state.active_project_mut();
         let (shape, focus) = (project.vsplit, project.focus);
-        let commander = project.right.take();
+        let commander = self.state.swap_right(None);
         let preview = self.view.project_mut().right_pager.take();
         self.view.project_mut().before_b = Some(BeforeB {
             commander,
@@ -124,8 +124,9 @@ impl App {
             return;
         };
         let was_in_b = self.state.focused_side() == Side::Right && !self.state.pane_focused();
+        self.state.swap_right(before.commander);
         let project = self.state.active_project_mut();
-        project.right = before.commander;
+
         project.vsplit = before.shape;
         if was_in_b {
             project.focus = before.focus;

@@ -111,10 +111,15 @@ impl App {
     }
 
     /// Wait for the folders being opened to land, as the loop's drain lands
-    /// them, and return what is to follow. Nothing when none is.
+    /// them, answer the agents that waited and return what is to follow.
     pub(crate) fn land_open_folders(&mut self) -> Vec<Effect> {
         let mut follows = Vec::new();
-        while self.state.a_folder_is_opening() {
+        loop {
+            self.settle_gone_columns();
+            if !self.state.a_folder_is_opening() && self.runtime.gone_checks.is_empty() {
+                self.settle_folder_answers();
+                return follows;
+            }
             let results = &mut self.runtime.file_results;
             crate::patience::until(
                 "a folder to land",
@@ -123,7 +128,6 @@ impl App {
             );
             follows.extend(self.apply_file_outcomes().1);
         }
-        follows
     }
 
     /// `^s n` with home at `dir`, once column `b` has opened.

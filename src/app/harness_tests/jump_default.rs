@@ -51,6 +51,7 @@ fn enter_on_the_empty_prompt_submits_the_suggestion() {
         open_jump_prompt(&mut app, "/no/such/dir/run.output");
 
         app.handle_key(special(KeyCode::Enter)).unwrap();
+        app.land_open_folders();
 
         assert!(matches!(app.state.mode, Mode::Normal));
         assert_eq!(
@@ -73,6 +74,7 @@ fn typed_text_wins_over_the_suggestion() {
             app.handle_key(key(c)).unwrap();
         }
         app.handle_key(special(KeyCode::Enter)).unwrap();
+        app.land_open_folders();
 
         assert_eq!(app.state.jump_history.prev(""), Some("/no/typed"));
         let flash = app.flash_text().unwrap_or_default();

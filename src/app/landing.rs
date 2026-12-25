@@ -156,6 +156,13 @@ impl<T> Landing<T> {
     pub fn is_empty(&mut self) -> bool {
         self.len() == 0
     }
+
+    /// Whether a value `is` holds of has landed since the last drain.
+    #[cfg(test)]
+    pub fn any(&mut self, is: impl Fn(&T) -> bool) -> bool {
+        self.held.extend(self.rx.try_iter());
+        self.held.iter().any(is)
+    }
 }
 
 /// What a worker that may have to wait lands: that it waits, or that what

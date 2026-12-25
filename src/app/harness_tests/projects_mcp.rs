@@ -93,6 +93,7 @@ impl Projects {
                 app.apply_worktree_outcomes();
                 app.settle_scope_waiters(Instant::now(), &mut ctx);
                 app.apply_file_outcomes();
+                app.settle_gone_columns();
                 app.settle_folder_answers();
             }
             // A command nobody answers (`spyc/statusline`) is sent before its

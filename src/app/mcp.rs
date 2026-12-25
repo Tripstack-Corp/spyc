@@ -161,7 +161,7 @@ impl App {
             raw
         };
         // A column sitting inside the target is NOT refused: the removal
-        // proceeds, and `reset_orphaned_columns_to_home` (run in
+        // proceeds, and `App::settle_gone_columns` (which
         // `after_worktree_mutation`) snaps that column back to PROJECT_HOME with
         // a flash — preferred over stranding the user with a refusal.
         Ok(target)

@@ -121,6 +121,8 @@ slot, `gf`, the `F` and worktree pickers, a project you open and an agent's
 - **`gf`, `gF` and a path opened from `^a u`** take the keyboard to the list. If
   no path is found, it goes back to the pane.
 - **Asking for another folder** before the first has opened drops the first.
+- **A folder that is removed** while a column shows it sends that column to
+  PROJECT_HOME, or to the nearest folder above that is still there.
 
 ## Two columns
 

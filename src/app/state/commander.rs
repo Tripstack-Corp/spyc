@@ -110,9 +110,7 @@ impl Commander {
     /// is the focused commander (it builds rows through `cur()`). Used to open
     /// the second (right) column; mirrors the `left` init in `bootstrap`.
     pub fn for_dir(dir: &Path, config: &Config) -> anyhow::Result<Self> {
-        let mut commander = Self::unread_at(dir, config);
-        commander.listing = Listing::read(dir)?;
-        commander.unread = false;
+        let mut commander = Self::showing(Listing::read(dir)?, config);
         commander
             .listing
             .sort(commander.sort_order, commander.sort_reversed);
@@ -122,10 +120,18 @@ impl Commander {
     /// [`Self::for_dir`] with its listing not yet read: a column a worker
     /// reads, as a project's columns are when the user switches to it.
     pub fn unread_at(dir: &Path, config: &Config) -> Self {
+        Self {
+            unread: true,
+            ..Self::showing(Listing::empty(dir.to_path_buf()), config)
+        }
+    }
+
+    /// A column that shows `listing`, with nothing else about it known.
+    pub fn showing(listing: Listing, config: &Config) -> Self {
         let sort_order = crate::fs::listing::SortMode::Name;
         let masks = Self::masks_for(config);
         Self {
-            listing: Listing::empty(dir.to_path_buf()),
+            listing,
             picks: Picks::new(),
             masks,
             temp_filter: None,
@@ -145,7 +151,7 @@ impl Commander {
             harpoon_filter_set: std::collections::HashSet::new(),
             pending_ghosts: std::collections::HashSet::new(),
             restored_cursor: None,
-            unread: true,
+            unread: false,
             opening: None,
         }
     }

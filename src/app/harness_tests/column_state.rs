@@ -81,6 +81,7 @@ fn a_restore_puts_back_each_columns_cursor_picks_and_filter() {
 
         let mut app = App::test_app(dir);
         let _effects = app.restore_session(&saved);
+        app.land_open_folders();
         assert_eq!(picked(&app, Side::Left), ["b.txt", "d.txt"]);
         assert_eq!(
             app.state.col(Side::Left).temp_filter.as_deref(),
@@ -116,6 +117,7 @@ fn a_file_gone_by_the_restore_is_neither_picked_nor_under_the_cursor() {
 
         let mut app = App::test_app(dir);
         let _effects = app.restore_session(&saved);
+        app.land_open_folders();
         assert_eq!(picked(&app, Side::Left), ["b.txt"]);
         assert_eq!(app.state.col(Side::Left).cursor.index, 0);
         assert_eq!(
@@ -138,6 +140,7 @@ fn a_column_restored_elsewhere_keeps_none_of_it() {
 
         let mut app = App::test_app(dir);
         let _effects = app.restore_session(&saved);
+        app.land_open_folders();
         assert!(app.state.col(Side::Left).picks.is_empty());
         assert_eq!(app.state.col(Side::Left).temp_filter, None);
     });
@@ -254,6 +257,7 @@ fn a_restored_cursor_finds_its_file_once_the_git_walk_lands() {
         let mut app = App::test_app(dir);
         app.wire_git_worker();
         let _effects = app.restore_session(&saved);
+        app.land_open_folders();
         assert!(
             app.state.col(Side::Right).rows.is_empty(),
             "premise: under `=git`, column b lists nothing before its walk"
@@ -282,6 +286,7 @@ fn a_rebuild_never_moves_a_restored_cursor_off_its_file() {
         let mut app = App::test_app(dir);
         app.wire_git_worker();
         let _effects = app.restore_session(&saved);
+        app.land_open_folders();
         assert_eq!(
             under_cursor(&app, Side::Right),
             "y.txt",
@@ -314,6 +319,7 @@ fn both_columns_know_their_place_however_its_path_is_written() {
 
         let mut app = App::test_app(dir);
         let _effects = app.restore_session(&saved);
+        app.land_open_folders();
         assert_eq!(picked(&app, Side::Left), ["b.txt", "d.txt"], "column a");
         assert_eq!(picked(&app, Side::Right), ["y.txt"], "column b");
     });

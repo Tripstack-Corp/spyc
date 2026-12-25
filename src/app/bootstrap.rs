@@ -116,7 +116,6 @@ impl App {
         super::archive::sweep_orphan_staging();
 
         let left = state::Commander {
-            listing,
             // Per-column harpoon, keyed by the column's `harpoon_root`
             // (worktree root, else PROJECT_HOME). Seeded from PROJECT_HOME
             // here; `reconcile_harpoon` re-keys it to the repo/worktree root
@@ -127,8 +126,7 @@ impl App {
             harpoon,
             // No git status yet: the worker is asked for one below, so
             // that a large repository doesn't hold up the first paint.
-            unread: false,
-            ..state::Commander::unread_at(&cwd, &config)
+            ..state::Commander::showing(listing, &config)
         };
         let mut project = state::Project::new(
             project_home,

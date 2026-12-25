@@ -22,6 +22,8 @@ pub(in crate::app) enum Seek {
     Lists,
     /// A session's column was in it, or in an archive in it.
     Saved,
+    /// It has gone, and this is PROJECT_HOME.
+    Home(Option<PathBuf>),
     /// The pane printed it: a quick select.
     Named(Bases),
     /// It is the newest one in these lines that exists: `gf`.
@@ -39,11 +41,12 @@ pub(in crate::app) struct Bases {
 
 /// Where a [`Seek`] led.
 pub(super) enum Place {
-    /// `row` is what to put the cursor on, at `line`.
+    /// `row` is what to put the cursor on, at `line`, and `said` what to say.
     Folder {
         path: PathBuf,
         row: Option<PathBuf>,
         line: Option<usize>,
+        said: Option<String>,
     },
     /// The column stands in it already, and it isn't to be read again.
     Same {
@@ -59,6 +62,7 @@ impl Place {
             path,
             row: None,
             line: None,
+            said: None,
         }
     }
 
@@ -76,6 +80,7 @@ impl Place {
             row: Some(folder.join(name)),
             path: folder,
             line: None,
+            said: None,
         })
     }
 }
@@ -127,6 +132,7 @@ impl Seek {
                 }
                 Place::listing(path)
             }
+            Self::Home(home) => Ok(homeward(path, home)),
             Self::Saved if path.is_dir() => Ok(Place::folder(path.to_path_buf())),
             // One `Enter` from where the column was, with the cursor on it.
             Self::Saved => match crate::app::archive::archive_ancestor_of(path) {
@@ -170,10 +176,42 @@ impl Bases {
                     Place::Same { row, line }
                 } else {
                     let row = Some(row);
-                    Place::Folder { path, row, line }
+                    Place::Folder {
+                        path,
+                        row,
+                        line,
+                        said: None,
+                    }
                 }
             }
             place => place,
         })
+    }
+}
+
+/// Where a column goes whose folder, at `gone`, isn't there: home, or the
+/// nearest folder above it that is.
+fn homeward(gone: &Path, home: Option<PathBuf>) -> Place {
+    // It is there again.
+    if gone.is_dir() {
+        return Place::folder(gone.to_path_buf());
+    }
+    let (path, said) = match home.filter(|home| home.is_dir()) {
+        Some(home) => (
+            home,
+            "directory not found, returning to project home".to_owned(),
+        ),
+        None => {
+            let above = gone.ancestors().find(|above| above.is_dir());
+            let above = above.unwrap_or_else(|| Path::new("/")).to_path_buf();
+            let shown = crate::paths::display_tilde(&above);
+            (above, format!("directory not found, moved to {shown}"))
+        }
+    };
+    Place::Folder {
+        path,
+        row: None,
+        line: None,
+        said: Some(said),
     }
 }

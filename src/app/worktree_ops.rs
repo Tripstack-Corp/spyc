@@ -11,13 +11,14 @@
 //!   2. **The heavy IO runs on a detached worker** (`spawn_worktree_job` →
 //!      `run_worktree_job`): no `App` access, just the `git`/graveyard infra.
 //!   3. **The main loop re-couples** (`apply_worktree_outcomes`, pre-recv scan):
-//!      it runs `refresh_listing` + `write_context` and only THEN sends the MCP
-//!      reply — preserving the single-connection read-after-write the client
+//!      it runs `refresh_listing` + `write_context` and sends the MCP reply only
+//!      once the columns have settled: `b` open, or one left in a removed tree
+//!      home. That preserves the single-connection read-after-write the client
 //!      relies on (`get_spyc_context` right after a mutation sees fresh state).
 //!
 //! The interactive `W n` (worktree-create) key also runs its `gix` checkout on
-//! this worker — a `WorktreeCompletion::InteractiveCreate` outcome that chdirs
-//! the focused column into the new tree when it lands, instead of an MCP reply
+//! this worker — a `WorktreeCompletion::InteractiveCreate` outcome that takes
+//! the focused column to the new tree when it lands, instead of an MCP reply
 //! (the full-tree checkout would freeze the input thread if it ran inline).
 //! `W d` removal stays synchronous (a plain
 //! `git::worktree::remove`, no checkout). The synchronous
@@ -427,7 +428,8 @@ impl App {
     /// removed tree can sit under either. A job whose project has since closed
     /// opens nothing.
     ///
-    /// `reply` gets `response`, once `b` has opened if it is to.
+    /// `reply` gets `response` once `b` has opened, if it is to, or the columns
+    /// left in a removed tree are home.
     fn land_worktree_mutation(
         &mut self,
         project: super::state::ProjectId,
@@ -442,9 +444,9 @@ impl App {
         let land = |app: &mut Self| {
             app.after_worktree_mutation(flash, open_path);
             if opens {
-                app.answer_once_open(Asked::Created(response), reply);
+                app.answer_once_open(Asked::Worktree(response), reply);
             } else {
-                let _ = reply.send(response);
+                app.answer_once_home(response, reply);
             }
         };
         if theirs && project != self.state.active {
@@ -479,10 +481,7 @@ impl App {
         if let Some(message) = flash {
             self.state.flash_info(message);
         }
-        // A removal can delete the dir a column (A/B) was sitting in — snap any
-        // such column back to PROJECT_HOME (with its own flash) before the
-        // listing refresh, so we never refresh against a deleted cwd.
-        self.state.reset_orphaned_columns_to_home();
+        // The refresh looks for a column left in a removed tree, too.
         self.state.refresh_listing();
         self.write_context();
     }

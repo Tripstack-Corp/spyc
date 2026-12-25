@@ -132,6 +132,7 @@ fn a_column_in_an_archive_that_couldnt_be_read_again_goes_home() {
         std::fs::write(archive, "no archive\n").unwrap();
         settle(app, again);
         app.state.refresh_listing();
+        app.land_open_folders();
         assert_eq!(app.state.cur().listing.dir, project);
     });
 }

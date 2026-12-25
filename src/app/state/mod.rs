@@ -719,6 +719,23 @@ impl AppState {
         self.active_project_mut().right = Some(commander);
     }
 
+    /// Put `commander`, if any, in the active project's right column, and
+    /// return the one it takes the place of.
+    pub fn swap_right(&mut self, commander: Option<Commander>) -> Option<Commander> {
+        std::mem::replace(&mut self.active_project_mut().right, commander)
+    }
+
+    /// The folders `project`'s columns are opening.
+    pub(in crate::app) fn openings_in(
+        &self,
+        project: ProjectId,
+    ) -> impl Iterator<Item = &folder::Opening> {
+        self.project(project)
+            .into_iter()
+            .flat_map(|p| std::iter::once(&p.left).chain(p.right.as_ref()))
+            .filter_map(|column| column.opening.as_ref())
+    }
+
     /// Close the second column. `false` when none was open.
     pub fn close_second(&mut self) -> bool {
         self.active_project_mut().right.take().is_some()

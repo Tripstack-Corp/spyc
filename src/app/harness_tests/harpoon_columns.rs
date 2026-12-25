@@ -48,6 +48,7 @@ fn press(app: &mut App, keys: &str) {
     for c in keys.chars() {
         let effects = app.handle_key(key(c)).unwrap();
         run_chdirs(app, effects);
+        app.land_open_folders();
     }
 }
 

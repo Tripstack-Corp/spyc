@@ -265,6 +265,7 @@ fn a_relative_jump_after_a_navigation_goes_there_from_the_column() {
         press(&mut app, KeyCode::Char('J'));
         type_str(&mut app, "agent_hud");
         press(&mut app, KeyCode::Enter);
+        app.land_open_folders();
 
         assert_eq!(
             app.state.cur().listing.dir,
