@@ -402,18 +402,19 @@ impl App {
     /// and an end may come with no output. As for a tab, this is the sole
     /// place that clears their wake edge, before the drain.
     fn drain_overlays(&mut self) -> (bool, bool) {
-        let awaits_a_key = self.view.project().overlay_awaiting_dismiss;
         let project = self.runtime.project_mut();
         let (mut printed, mut ended) = (false, false);
         if let Some(overlay) = project.top_overlay.as_mut() {
             overlay.clear_wake();
+            let was_closed = overlay.is_closed();
             printed |= overlay.drain_output();
-            ended |= overlay.is_closed() && !awaits_a_key;
+            ended |= overlay.is_closed() && !was_closed;
         }
         if let Some(overlay) = project.top_overlay_right.as_mut() {
             overlay.clear_wake();
+            let was_closed = overlay.is_closed();
             printed |= overlay.drain_output();
-            ended |= overlay.is_closed();
+            ended |= overlay.is_closed() && !was_closed;
         }
         (printed, ended)
     }
