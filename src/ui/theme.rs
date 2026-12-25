@@ -129,6 +129,32 @@ impl Theme {
         copy
     }
 
+    /// `under` marked with the background `bg`. In mono a background may be
+    /// drawn as reverse video, all of them alike, so a mark over a background
+    /// also turns reverse video over: the two then differ
+    /// (`color_depth::strip_buffer`).
+    pub fn mark(&self, under: Style, bg: Color) -> Style {
+        let marked = under.bg.is_some_and(|b| b != Color::Reset);
+        let style = under.bg(bg);
+        if !self.mono || !marked {
+            style
+        } else if style.add_modifier.contains(Modifier::REVERSED) {
+            style.remove_modifier(Modifier::REVERSED)
+        } else {
+            style.add_modifier(Modifier::REVERSED)
+        }
+    }
+
+    /// The underline that in mono parts two marks whose backgrounds do it in
+    /// colour: the cursor's row from a selected one. None in colour.
+    pub const fn mono_underline(&self) -> Modifier {
+        if self.mono {
+            Modifier::UNDERLINED
+        } else {
+            Modifier::empty()
+        }
+    }
+
     /// Apply user overrides from the config. Invalid colour strings are
     /// silently ignored (the default stays in place).
     pub fn with_overrides(mut self, overrides: &ColorOverrides) -> Self {

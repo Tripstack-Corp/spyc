@@ -614,10 +614,26 @@ impl ViewState {
     /// Bring the drawn frame's colours to what the terminal takes: its depth,
     /// or none under `$NO_COLOR` until `C` turns them on.
     pub(super) fn settle_colours(&self, buf: &mut ratatui::buffer::Buffer) {
-        if self.no_colour && self.theme.mono {
+        if self.draws_no_colour() {
             crate::ui::color_depth::strip_buffer(buf);
         } else {
             crate::ui::color_depth::downgrade_buffer(buf, self.color_depth);
+        }
+    }
+
+    const fn draws_no_colour(&self) -> bool {
+        self.no_colour && self.theme.mono
+    }
+
+    /// Where a frame has no colour, tell the marks of the program just drawn in
+    /// `area` from the background it paints its screen with.
+    pub(super) fn part_ground(
+        &self,
+        buf: &mut ratatui::buffer::Buffer,
+        area: ratatui::layout::Rect,
+    ) {
+        if self.draws_no_colour() {
+            crate::ui::color_depth::part_ground(buf, area);
         }
     }
 

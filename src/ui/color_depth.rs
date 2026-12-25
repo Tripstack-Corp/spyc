@@ -17,7 +17,11 @@
 //! knows nothing of `--color`, and writes a colour it leaves out as an empty
 //! SGR, a reset that undoes the bold or reverse video set just before it.
 
+use std::cmp::Reverse;
+use std::collections::HashMap;
+
 use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
 
 use crate::config::ColorMode;
@@ -164,17 +168,57 @@ pub fn downgrade_buffer(buf: &mut Buffer, depth: ColorDepth) {
 /// Draw every cell of `buf` in the terminal's own colours, its attributes
 /// kept: a frame under `$NO_COLOR`. A background becomes reverse video, since
 /// the cursor's row, a selection and a chip are marked with nothing else, in
-/// mono too. On the finished buffer, as
-/// [`downgrade_buffer`] is, so it holds for what a program in a pane draws and
-/// for highlighted code as for the theme.
+/// mono too. A cell reversed on a background is a mark on a mark, such as the
+/// edit cursor on a selected row: it is drawn plain, which sets it apart from
+/// that row, and underlined, which sets it apart from a plain one. On the
+/// finished buffer, as [`downgrade_buffer`] is, so it holds for what a program
+/// in a pane draws and for highlighted code as for the theme.
 pub fn strip_buffer(buf: &mut Buffer) {
     for cell in &mut buf.content {
         cell.fg = Color::Reset;
         if cell.bg != Color::Reset {
             cell.bg = Color::Reset;
-            cell.modifier.insert(Modifier::REVERSED);
+            if cell.modifier.contains(Modifier::REVERSED) {
+                cell.modifier.remove(Modifier::REVERSED);
+                cell.modifier.insert(Modifier::UNDERLINED);
+            } else {
+                cell.modifier.insert(Modifier::REVERSED);
+            }
         }
         cell.underline_color = Color::Reset;
+    }
+}
+
+/// Before [`strip_buffer`], tell a pane program's marks from the background it
+/// paints its screen with: in `area`, the commonest background and none at all
+/// change places, so the screen is drawn plain and what differs from it is
+/// reversed. Only where the program paints its screen: where a quarter of the
+/// cells or more have no background, a background is itself the mark.
+pub fn part_ground(buf: &mut Buffer, area: Rect) {
+    let area = area.intersection(buf.area);
+    let mut counts: HashMap<Color, (usize, Reverse<usize>)> = HashMap::new();
+    let mut bare = 0;
+    for (at, position) in area.positions().enumerate() {
+        match buf[position].bg {
+            Color::Reset => bare += 1,
+            bg => counts.entry(bg).or_insert((0, Reverse(at))).0 += 1,
+        }
+    }
+    if bare * 4 >= area.area() as usize {
+        return;
+    }
+    // Of two as common, the first drawn: an arbitrary one could change from
+    // frame to frame.
+    let Some((&ground, _)) = counts.iter().max_by_key(|(_, rank)| **rank) else {
+        return;
+    };
+    for position in area.positions() {
+        let cell = &mut buf[position];
+        if cell.bg == ground {
+            cell.bg = Color::Reset;
+        } else if cell.bg == Color::Reset {
+            cell.bg = ground;
+        }
     }
 }
 
@@ -262,6 +306,63 @@ mod tests {
         }
         let unset = Hints::default().colours(Auto, Auto);
         assert!(!unset.none, "nothing asked for no colour");
+    }
+
+    /// A frame with no colour keeps none, an underline's own included, and a
+    /// mark over a background shows on either side of the row.
+    #[test]
+    fn a_stripped_cell_keeps_its_marks_and_no_colour() {
+        const NONE: Modifier = Modifier::empty();
+        const REVERSED: Modifier = Modifier::REVERSED;
+        const UNDERLINED: Modifier = Modifier::UNDERLINED;
+        for (bg, modifier, want) in [
+            (Color::Reset, NONE, NONE),
+            (Color::Blue, NONE, REVERSED),
+            (Color::Reset, REVERSED, REVERSED),
+            (Color::Blue, REVERSED, UNDERLINED),
+            (Color::Blue, UNDERLINED, REVERSED.union(UNDERLINED)),
+        ] {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 1, 1));
+            let cell = &mut buf.content[0];
+            (cell.fg, cell.bg, cell.modifier) = (Color::Red, bg, modifier);
+            cell.underline_color = Color::Green;
+            strip_buffer(&mut buf);
+            let cell = &buf.content[0];
+            assert_eq!(cell.modifier, want, "{bg:?} {modifier:?}");
+            let colours = [cell.fg, cell.bg, cell.underline_color];
+            assert_eq!(colours, [Color::Reset; 3], "{bg:?} {modifier:?}");
+        }
+    }
+
+    /// A painted screen's own background changes places with none; where a
+    /// quarter of the cells have none, a background is left as the mark it is.
+    /// Cells outside the area aren't the program's.
+    #[test]
+    fn a_painted_screens_background_is_no_mark() {
+        const PLAIN: Color = Color::Reset;
+        const BLUE: Color = Color::Blue;
+        const CYAN: Color = Color::Cyan;
+        let parted = |cells: [Color; 8]| {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 9, 1));
+            for (cell, bg) in buf.content.iter_mut().zip(cells) {
+                cell.bg = bg;
+            }
+            buf.content[8].bg = BLUE;
+            part_ground(&mut buf, Rect::new(0, 0, 8, 1));
+            assert_eq!(buf.content[8].bg, BLUE, "outside the area");
+            buf.content[..8].iter().map(|c| c.bg).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            parted([CYAN, CYAN, PLAIN, BLUE, BLUE, BLUE, BLUE, BLUE]),
+            [CYAN, CYAN, BLUE, PLAIN, PLAIN, PLAIN, PLAIN, PLAIN]
+        );
+        let quarter = [PLAIN, PLAIN, CYAN, BLUE, BLUE, BLUE, BLUE, BLUE];
+        assert_eq!(parted(quarter), quarter);
+        // As common as each other: the first drawn is the screen's.
+        assert_eq!(
+            parted([CYAN, BLUE, CYAN, BLUE, CYAN, BLUE, CYAN, BLUE]),
+            [PLAIN, BLUE, PLAIN, BLUE, PLAIN, BLUE, PLAIN, BLUE]
+        );
     }
 
     #[test]

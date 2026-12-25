@@ -289,7 +289,7 @@ impl ListView<'_> {
     pub fn grid(&self, area: Rect) -> Grid {
         grid_at(self.rows, self.view_top, area)
     }
-    /// The bar a row gets: its background and whether it is bold, or `None`
+    /// The bar a row gets: its background and modifiers, or `None`
     /// for a plain row. The cursor row forces the bright bar bg + fg over both
     /// marker cells and the filename; DIM doesn't apply to it, and
     /// `cursor_bg_dim` handles the unfocused case.
@@ -297,7 +297,8 @@ impl ListView<'_> {
     /// A row pending delete (active `RemoveConfirm` prompt) overrides the
     /// cursor bg with the warning colour so the user sees the consequence of
     /// the next `y` keystroke. The warning wins even when the row is also the
-    /// cursor.
+    /// cursor. Mono underlines what only the shade of its bar would tell from
+    /// another: a row pending delete, and the cursor's in a selection.
     const fn row_highlight(
         &self,
         pending_delete: bool,
@@ -305,7 +306,8 @@ impl ListView<'_> {
         highlighted: bool,
     ) -> (Option<ratatui::style::Color>, Modifier) {
         if pending_delete {
-            (Some(self.theme.delete_warning), Modifier::BOLD)
+            let bold = Modifier::BOLD.union(self.theme.mono_underline());
+            (Some(self.theme.delete_warning), bold)
         } else if selected && !highlighted {
             // A selected row that isn't the cursor. Uses the dim cursor bg so a
             // selection reads as a contiguous band with the cursor as its bright
@@ -323,7 +325,12 @@ impl ListView<'_> {
             } else {
                 Modifier::empty()
             };
-            (Some(bg), bold)
+            let line = if selected {
+                self.theme.mono_underline()
+            } else {
+                Modifier::empty()
+            };
+            (Some(bg), bold.union(line))
         } else {
             (None, Modifier::empty())
         }
