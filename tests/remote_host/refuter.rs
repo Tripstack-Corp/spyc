@@ -113,6 +113,61 @@ fn quitting_while_a_jump_host_asks_leaves_no_ssh() {
     );
 }
 
+/// spyc has given up on a host whose jump asks: nothing of that connect
+/// still reads the terminal spyc runs on.
+#[test]
+fn a_connect_given_up_on_a_jump_host_leaves_no_ssh() {
+    let Some(host) = SshHost::start() else { return };
+    let (_dir, root) = scratch();
+    let _ends = EndsSshs(&root);
+    let lines = behind_a_jump_host(&root, &host);
+    let spyc = Spyc::start_with_config(&root, &host, &lines);
+    spyc.wait_shown("\x1b[?2026l");
+    spyc.type_keys(b":remote connect far\r");
+    let began = std::time::Instant::now();
+    patience::until_seen(
+        "the connect to fail",
+        Duration::from_millis(100),
+        || spyc.text().contains("connect: "),
+        || format!("{:?}", spyc.text()),
+    );
+    eprintln!("failed after {} s", began.elapsed().as_secs());
+    let text = spyc.text();
+    let at = text.rfind("connect: ").expect("the failure");
+    eprintln!(
+        "said: {:?}",
+        text[at..].chars().take(120).collect::<String>()
+    );
+    std::thread::sleep(Duration::from_secs(1));
+    let left = sshs_under(&root);
+    assert!(left.is_empty(), "left: {left:?}");
+}
+
+/// The store made a link while spyc makes its entry: spyc refuses it and
+/// writes nothing where it points.
+#[test]
+fn a_store_swapped_for_a_link_during_the_push_is_refused() {
+    let Some(far) = Far::start() else { return };
+    let elsewhere = far.host.remote_dir().join("elsewhere");
+    std::fs::create_dir(&elsewhere).expect("another directory");
+    let store = far.store();
+    fork_lock::write_program(
+        far.host.far_bin().join("mkdir"),
+        format!(
+            "#!/bin/sh\n/bin/mkdir \"$@\" || exit 1\n/bin/mv '{0}' '{0}.was' && /bin/ln -s '{1}' '{0}'\n",
+            store.display(),
+            elsewhere.display()
+        ),
+    )
+    .expect("a mkdir that swaps the store");
+    let got = far.connect();
+    assert!(
+        matches!(&got, Err(Failure::Untrusted(why)) if why.contains("is a link")),
+        "{got:?}"
+    );
+    assert_eq!(names_in(&elsewhere), Vec::<String>::new(), "written there");
+}
+
 /// `:q` with a connect not yet at its login (its `ssh -V` still running):
 /// once spyc has gone, no master runs.
 #[test]
@@ -288,6 +343,13 @@ fn a_hosts_words_reach_the_terminal_escaped() {
     spyc.type_keys(b":remote connect far\r");
     spyc.wait_shown("no build");
     let text = spyc.text();
+    let at = text
+        .find("it runs")
+        .expect("premise: what it runs is shown");
+    eprintln!(
+        "shown: {:?}",
+        text[at..].chars().take(80).collect::<String>()
+    );
     assert!(!text.contains("\x1b]0;owned"), "an escape sequence whole");
     assert!(
         !text.contains('\u{202e}'),
@@ -320,9 +382,18 @@ fn quitting_during_a_push_leaves_nothing_on_the_host() {
 /// stays, and the next connect readies the host.
 #[test]
 fn a_link_killed_at_any_step_is_lost_and_the_next_connect_finishes() {
-    for step in ["id", "ls", "mkdir", "chmod", "wc", "sync", "mv", "shasum"] {
+    for step in [
+        "id",
+        "ls",
+        "mkdir",
+        "chmod",
+        "wc",
+        "sync",
+        "mv",
+        "sha256sum",
+    ] {
         let Some(mut far) = Far::start() else { return };
-        if step == "shasum" {
+        if step == "sha256sum" {
             far.connect().unwrap_or_else(|f| panic!("connect: {f}"));
         }
         let held = far.host.hold_far(step, ":");
@@ -351,16 +422,12 @@ fn two_spycs_readying_a_fresh_host_at_once_both_succeed() {
     for round in 0..5 {
         let _ = std::fs::remove_dir_all(far.store());
         let both = [Arc::new(Hosts::default()), Arc::new(Hosts::default())];
-        let got: Vec<_> = std::thread::scope(|s| {
-            let running: Vec<_> = both
-                .iter()
-                .zip(["one", "two"])
-                .map(|(hosts, name)| {
-                    let (ssh, alias) = (&far.ssh, far.host.client().host);
-                    s.spawn(move || connect(hosts, ssh, name, alias, &this_build))
-                })
-                .collect();
-            running.into_iter().map(|r| r.join().unwrap()).collect()
+        let got = std::thread::scope(|s| {
+            let running = [(&both[0], "one"), (&both[1], "two")].map(|(hosts, name)| {
+                let (ssh, alias) = (&far.ssh, far.host.client().host);
+                s.spawn(move || connect(hosts, ssh, name, alias, &this_build))
+            });
+            running.map(|r| r.join().unwrap())
         });
         for one in &got {
             let ready = one
