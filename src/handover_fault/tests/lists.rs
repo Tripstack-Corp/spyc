@@ -1035,6 +1035,16 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/app/archive/writes.rs",
+        "copy_one",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/writes.rs",
+        "drop",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/writes.rs",
         "restore_late_edits",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
