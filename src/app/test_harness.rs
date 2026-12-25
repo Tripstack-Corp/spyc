@@ -90,6 +90,19 @@ impl App {
         Some((pager.title.clone(), text))
     }
 
+    /// Open `dir` as a project, its read made here and now: for a test about
+    /// what follows.
+    pub(crate) fn open_project_now(&mut self, dir: &std::path::Path) {
+        use state::folder::{NewProject, ProjectFound};
+        let places = crate::config::ConfigPlaces::here();
+        self.open_found(ProjectFound {
+            open: None,
+            closed: Vec::new(),
+            new: NewProject::read(dir, dir, &places),
+            saved: None,
+        });
+    }
+
     /// Read the folders `effects` open here and now, and land each as the
     /// worker's result is landed: for a test about what follows, not about
     /// the wait. Returns the other effects.

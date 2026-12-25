@@ -161,6 +161,7 @@ fn a_closed_project_is_listed_and_its_number_reopens_it() {
         );
 
         app.handle_key(key('2')).unwrap();
+        app.land_open_folders();
         assert_eq!(
             app.state.open_projects().count(),
             2,
@@ -197,6 +198,7 @@ fn a_reopened_project_is_no_longer_kept_as_closed() {
         leader(app, 'j');
         assert!(closed_row(app, "yproj").is_some(), "{:#?}", rows(app));
         app.handle_key(key('2')).unwrap();
+        app.land_open_folders();
         let saved = saved(app, &state_root);
         assert!(closed_homes(&saved).is_empty(), "{saved:#}");
         assert_eq!(saved["projects"].as_array().map(Vec::len), Some(2));
@@ -228,6 +230,7 @@ fn a_project_an_earlier_spyc_had_open_is_listed_and_reopens() {
         app.handle_key(key('j')).unwrap();
         app.handle_key(key('j')).unwrap();
         press_enter(app);
+        app.land_open_folders();
         assert_eq!(
             app.state.open_projects().count(),
             3,
@@ -407,6 +410,7 @@ fn a_closed_project_gone_since_it_was_listed_says_so() {
         std::fs::remove_dir_all(&y_home).unwrap();
 
         app.handle_key(key('2')).unwrap();
+        app.land_open_folders();
         assert_eq!(app.state.open_projects().count(), 1);
         assert_eq!(app.state.active, x);
         let flash = app.flash_text().unwrap_or_default();
@@ -450,6 +454,7 @@ fn a_reopened_tab_whose_conversation_a_tab_here_is_in_starts_fresh() {
         leader_from_pane(app, 'j');
         assert!(closed_row(app, "wproj").is_some(), "{:#?}", rows(app));
         app.handle_key(key('3')).unwrap();
+        app.land_open_folders();
         assert_eq!(
             app.state.active_project().home.as_deref(),
             Some(w_home.as_path()),
@@ -511,6 +516,7 @@ fn a_reopened_tab_whose_conversation_another_spyc_is_in_starts_fresh() {
         leader(app, 'j');
         assert!(closed_row(app, "wproj").is_some(), "{:#?}", rows(app));
         app.handle_key(key('3')).unwrap();
+        app.land_open_folders();
         let theirs = agent_argv(&base.join("theirs"), "codex");
         assert!(!theirs.iter().any(|arg| arg == "resume"), "{theirs:?}");
         let free = agent_argv(&base.join("free"), "codex");
@@ -555,6 +561,7 @@ fn a_reopened_idless_codex_where_a_codex_here_runs_starts_fresh() {
         leader_from_pane(app, 'j');
         assert!(closed_row(app, "wproj").is_some(), "{:#?}", rows(app));
         app.handle_key(key('3')).unwrap();
+        app.land_open_folders();
         let argv = agent_argv(&base.join("idless"), "codex");
         assert!(!argv.iter().any(|arg| arg == "resume"), "{argv:?}");
         let flash = app.flash_text().unwrap_or_default();

@@ -88,7 +88,7 @@ fn a_folder_given_up_before_it_was_read_is_listed_by_a_refresh() {
             let start = on.ctx.last_refresh;
             let other = on.other();
             let slow = ReadWatch::holding(&other);
-            on.app.open_project(&other);
+            on.app.open_project_now(&other);
             slow.until_held();
             on.press(KeyCode::Esc);
             assert!(!on.app.state.a_folder_is_opening(), "premise");
@@ -126,7 +126,7 @@ fn a_bad_path_in_a_new_project_leaves_its_folder_to_be_listed() {
             let start = on.ctx.last_refresh;
             let other = on.other();
             let slow = ReadWatch::holding(&other);
-            on.app.open_project(&other);
+            on.app.open_project_now(&other);
             slow.until_held();
             let nowhere = other.join("nowhere");
             if scripts {

@@ -20,6 +20,7 @@ use super::{ActivateIntent, App, Effect, EntryKind, View};
 mod answers;
 mod gone;
 mod opening;
+mod project;
 mod reads;
 mod relist;
 mod second;

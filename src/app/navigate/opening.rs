@@ -183,6 +183,9 @@ impl App {
         let Some((side, opening)) = self.state.end_opening(number) else {
             return Vec::new();
         };
+        if let After::Project(focus, sink) = opening.want.after {
+            return self.land_project(side, opening, (focus, sink), read);
+        }
         // An agent out of the user's view says nothing in it.
         let users = opening.users;
         let kept = (!users && self.state.in_background).then(|| self.state.flash.clone());
@@ -228,11 +231,11 @@ impl App {
     }
 
     /// Whether the user is still at `side`, where a folder has landed.
-    fn is_at(&self, side: Side) -> bool {
+    pub(super) fn is_at(&self, side: Side) -> bool {
         !self.state.in_background && self.state.focused_side() == side
     }
 
-    fn folder_failed(&mut self, side: Side, opening: Opening, why: &str) -> Vec<Effect> {
+    pub(super) fn folder_failed(&mut self, side: Side, opening: Opening, why: &str) -> Vec<Effect> {
         let why = if opening.from_lua {
             // It names what the script passed.
             spyc_jar::clean::shown_joined(why, spyc_jar::client::SHOWN_AT_MOST)
@@ -253,7 +256,7 @@ impl App {
 
     /// `opening` ended with `side` in no folder: put back what it was asked
     /// over, and give the pane the keys it had.
-    fn back_from(&mut self, side: Side, opening: &Opening) {
+    pub(super) fn back_from(&mut self, side: Side, opening: &Opening) {
         // The folder it stays in may have gone since. A failure to send it home
         // waits for the next refresh.
         if !matches!(opening.want.after, After::SentHome) {
@@ -351,7 +354,8 @@ impl App {
                 typed.clear();
                 Vec::new()
             }
-            After::Stay | After::IfAFile(_) => Vec::new(),
+            // `land_project` has a project.
+            After::Stay | After::IfAFile(_) | After::Project(..) => Vec::new(),
         };
         if !here {
             if has_waiting {
@@ -375,7 +379,7 @@ impl App {
     }
 
     /// What takes a key typed now.
-    fn keys_go_to(&mut self) -> InputSink {
+    pub(super) fn keys_go_to(&mut self) -> InputSink {
         self.snapshot_pane_routing();
         route_input(self.route_snapshot(), InputKind::Paste)
     }

@@ -7,11 +7,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::Context as _;
-
+use super::state::folder::{NewProject, ProjectFound};
 use super::state::{self, ProjectId, SwitcherRow};
 use super::view_state::ProjectView;
-use super::{App, Config, Mode, Pane, PaneTabs, Prompt, PromptKind, UserKeymap};
+use super::{App, Mode, Pane, PaneTabs, Prompt, PromptKind, UserKeymap};
 use crate::keymap::ProjectAction;
 use crate::mcp_cmd::McpResponse;
 use crate::state::sessions::{ClosedProject, Held, SavedProject};
@@ -281,43 +280,40 @@ impl App {
         match row {
             SwitcherRow::Open(id) if self.state.has_project(id) => self.switch_project(id),
             SwitcherRow::Open(_) => {}
-            SwitcherRow::Closed(closed) => self.reopen_project(&closed.project),
+            SwitcherRow::Closed(closed) => self.ask_to_reopen(closed.project),
         }
+    }
+
+    /// Have a worker look for the directories of `saved`, a project closed
+    /// lately, to reopen it once they have answered.
+    fn ask_to_reopen(&mut self, saved: SavedProject) {
+        let label = super::session_restore::saved_label(&saved);
+        let anchor = saved.anchor().to_path_buf();
+        let err_prefix = format!("project {label} not reopened");
+        self.ask_for_project(anchor, Some(Box::new(saved)), err_prefix);
     }
 
     /// Reopen `saved`, a project closed lately, beside the open ones and go to
     /// it, as `-r` opens a project out of view: its column `a`, its tabs and
     /// its split as it saved them, and its context file written. A tab that
     /// would resume into a conversation an agent is in starts fresh
-    /// ([`Self::held_conversations`]). A project open again meanwhile is gone
-    /// to instead, and one with no directory left stays closed; the flash
-    /// says which. It is the later restore a tab's jar was kept for (#2339),
+    /// ([`Self::held_conversations`]). A project open again meanwhile, `open`,
+    /// is gone to instead, and the flash says so. It is the later restore a tab's jar was kept for (#2339),
     /// so that jar is taken back.
-    fn reopen_project(&mut self, saved: &SavedProject) {
+    fn reopen_project(&mut self, saved: &SavedProject, open: Option<ProjectId>, new: NewProject) {
         let label = super::session_restore::saved_label(saved);
-        if let Some(id) = self.project_at_saved(saved) {
+        if let Some(id) = open {
             self.state.forget_closed(saved.anchor());
             self.switch_project(id);
             self.state.flash_info(format!("project {label} is open"));
-            return;
-        }
-        if super::session_restore::opens_at(saved).is_none() {
-            self.state.flash_error(format!(
-                "project {label} not reopened: its directories are gone"
-            ));
             return;
         }
         let held = self.held_conversations();
         let jars: Vec<&Path> = (saved.tabs.iter())
             .filter_map(|t| t.jar_socket.as_deref())
             .collect();
-        let kept = self.no_longer_kept(&jars);
-        let Some(opened) = self.restore_out_of_view(saved, false, &held) else {
-            self.keep_again(kept);
-            self.state
-                .flash_error(format!("project {label} could not be reopened"));
-            return;
-        };
+        self.no_longer_kept(&jars);
+        let opened = self.restore_read(new, saved, &held);
         self.switch_project(opened.id);
         self.record_open_roots();
         self.state.forget_closed(saved.anchor());
@@ -388,21 +384,39 @@ impl App {
         } else {
             self.state.cur().listing.dir.join(path)
         };
-        match std::fs::canonicalize(&path).with_context(|| format!("opening {}", path.display())) {
-            Ok(dir) if dir.is_dir() => self.open_project(&dir),
-            Ok(dir) => self
-                .state
-                .flash_error(format!("project: {} is not a directory", dir.display())),
-            Err(e) => self.state.flash_error(format!("project: {e:#}")),
+        self.ask_for_project(path, None, "project".into());
+    }
+
+    /// Go to the project a read found: one already open there, a closed one
+    /// reopened, or a new one.
+    pub(super) fn open_found(&mut self, found: ProjectFound) {
+        let ProjectFound {
+            open,
+            closed,
+            new,
+            saved,
+        } = found;
+        // It may have closed since, or another opened there.
+        let (anchor, start) = saved.as_deref().map_or_else(
+            || (new.anchor.as_path(), new.dir.as_path()),
+            |saved| (saved.anchor(), saved.start_dir.as_path()),
+        );
+        let is_there = |p: &&state::Project| p.anchor() == anchor || p.start_dir == start;
+        let open = open
+            .filter(|id| self.state.has_project(*id))
+            .or_else(|| self.state.open_projects().find(is_there).map(|p| p.id));
+        match saved {
+            Some(saved) => self.reopen_project(&saved, open, new),
+            None => self.open_project(open, &closed, new),
         }
     }
 
-    /// Open `dir`, a canonical directory, as a project and go to it, starting
-    /// its startup tabs as a launch there would. A directory an open project
-    /// is anchored at, or started in, is that project's, so it is gone to
-    /// instead: one directory is one project's.
-    pub(super) fn open_project(&mut self, dir: &Path) {
-        if let Some(id) = self.project_at(dir) {
+    /// Open `new` as a project and go to it, starting its startup tabs as a
+    /// launch there would. A directory an open project is anchored at, or
+    /// started in, is that project's, so it is gone to instead: one directory is
+    /// one project's. `closed` are the closed projects' anchors that name it.
+    fn open_project(&mut self, open: Option<ProjectId>, closed: &[PathBuf], new: NewProject) {
+        if let Some(id) = open {
             if id == self.state.active {
                 let label = self.state.label_of(id).unwrap_or_default();
                 self.state.flash_info(format!("already in project {label}"));
@@ -410,10 +424,10 @@ impl App {
             self.switch_project(id);
             return;
         }
-        let (id, problem) = self.create_project(dir, dir);
+        let (id, problem) = self.add_project(new);
         self.state
             .closed_projects
-            .retain(|closed| !names_dir(closed.project.anchor(), dir));
+            .retain(|at| !closed.iter().any(|dir| dir == at.project.anchor()));
         self.switch_project(id);
         self.write_context();
         let label = self.state.label_of(id).unwrap_or_default();
@@ -422,15 +436,6 @@ impl App {
         if let Some(problem) = problem {
             self.state.flash_error(problem);
         }
-    }
-
-    /// The open project anchored at, or started in, `dir`, a canonical
-    /// directory ([`names_dir`]).
-    fn project_at(&self, dir: &Path) -> Option<ProjectId> {
-        self.state
-            .open_projects()
-            .find(|p| names_dir(p.anchor(), dir) || names_dir(&p.start_dir, dir))
-            .map(|p| p.id)
     }
 
     /// The open project `saved` can't open beside: the one anchored where it
@@ -452,55 +457,44 @@ impl App {
             .collect()
     }
 
-    /// A new project homed and started at `dir`, out of view, and what was
+    /// A new project homed and started at `new.dir`, out of view, and what was
     /// wrong with its config, if anything:
-    /// - its config read from `dir` as a launch there reads it, with the
-    ///   user's own file for `anchor` (the home a restore gives it, else
-    ///   `dir`), else the defaults;
     /// - its keymap that config's bindings and `init.lua`'s maps;
-    /// - column `a` at `dir`, unread, since the switch to it reads it on a
-    ///   worker, with its repo root, harpoon and branch resolved now, so the
+    /// - column `a` at its directory, unread, since the switch to it reads it on
+    ///   a worker, with its repo root, harpoon and branch known now, so the
     ///   switch's git walk has a root to walk.
-    pub(super) fn create_project(
-        &mut self,
-        dir: &Path,
-        anchor: &Path,
-    ) -> (ProjectId, Option<String>) {
-        let files = crate::config::project_file::scan();
-        let (config, problem) = match Config::load_for_project(dir, anchor, &files) {
-            Ok(config) => {
-                let warned = (!config.warnings.is_empty())
-                    .then(|| format!("config: {}", config.warnings.join("; ")));
-                (config, warned)
-            }
-            Err(e) => (Config::default(), Some(format!("config error: {e:#}"))),
-        };
+    pub(super) fn add_project(&mut self, new: NewProject) -> (ProjectId, Option<String>) {
+        let NewProject {
+            dir,
+            anchor,
+            config,
+            problem,
+            repo,
+        } = new;
         let mut user_keymap = UserKeymap::from_bindings(config.bindings.clone());
         self.install_lua_maps(&mut user_keymap);
-        let left = state::Commander::unread_at(dir, &config);
+        let left = state::Commander::unread_at(&dir, &config);
         let homes = &self.state.active_project().pane.agent_hud;
         let pane =
             super::bootstrap::initial_pane(homes.claude_home.clone(), homes.agy_home.clone());
         let mut project = state::Project::new(
-            Some(dir.to_path_buf()),
+            Some(dir.clone()),
             left,
-            dir.to_path_buf(),
+            dir.clone(),
             config,
             user_keymap,
             pane,
         );
-        project.config_key = Some((dir.to_path_buf(), anchor.to_path_buf()));
+        project.config_key = Some((dir.clone(), anchor));
         let id = project.id;
         self.state.insert_project(project);
         self.runtime.insert_project(id);
-        let context = crate::context::process_context_path(dir, id);
+        let context = crate::context::process_context_path(&dir, id);
         self.view
             .insert_project(id, ProjectView::new(context, true));
         self.in_project(id, |app| {
-            app.state.update_repo_root(state::Side::Left, dir);
+            app.state.enter_read_repo(state::Side::Left, repo);
             app.reconcile_harpoon();
-            app.state.col_mut(state::Side::Left).git.info =
-                app.state.compute_git_info_fast(state::Side::Left);
         });
         (id, problem)
     }
@@ -675,7 +669,7 @@ fn names_dir(path: &Path, dir: &Path) -> bool {
 }
 
 /// `saved`'s anchor and start dir, each canonical where it still resolves.
-fn saved_dirs(saved: &SavedProject) -> (PathBuf, PathBuf) {
+pub(super) fn saved_dirs(saved: &SavedProject) -> (PathBuf, PathBuf) {
     let canonical = |dir: &Path| std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     (canonical(saved.anchor()), canonical(&saved.start_dir))
 }

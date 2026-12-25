@@ -12,6 +12,7 @@
 
 pub mod dsl;
 mod load;
+pub use load::ConfigPlaces;
 pub mod project_file;
 
 /// Embedded default config template — emitted by `spyc --print-config`.

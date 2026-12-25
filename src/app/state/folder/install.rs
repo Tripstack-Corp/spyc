@@ -57,7 +57,7 @@ impl AppState {
             }
             FolderRead::OnDisk(folder) => Ok(Some(self.install_on_disk(side, *folder))),
             FolderRead::Same => Ok(None),
-            FolderRead::NotAFolder => bail!("not a folder"),
+            FolderRead::NotAFolder | FolderRead::Project(_) => bail!("not a folder"),
         }
     }
 
