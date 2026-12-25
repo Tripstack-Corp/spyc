@@ -450,6 +450,7 @@ impl App {
                             "yanked {n} {unit}{} to clipboard",
                             if n == 1 { "" } else { "s" }
                         );
+                        let ok_msg = view.copied(&text, &ok_msg);
                         return Some(vec![Effect::CopyToPagerClipboard { text, ok_msg }]);
                     }
                     return Some(Vec::new());
