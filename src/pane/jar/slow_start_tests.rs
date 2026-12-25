@@ -9,8 +9,8 @@ mod checks {
     use crate::fork_lock::Fork;
 
     /// A `spyc-jar` in `dir` that stops at its program's spawn (a debug
-    /// build's `program-spawn` pause point) until a writer opens, then closes,
-    /// `dir/program-spawn`.
+    /// build's `program-spawn` pause point) until a `Gate` opens
+    /// `dir/program-spawn`, then drops.
     fn jar_held_at_program_spawn(dir: &Path) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let fifo = dir.join("program-spawn");
@@ -50,8 +50,9 @@ mod checks {
         };
         let fifo = dir.path().join("program-spawn");
         let (tx, rx) = mpsc::channel();
+        let opening = fifo.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
+            let _ = tx.send(spyc_jar::pause::Gate::open(&opening));
         });
         spyc_jar::patience::install_hang_sampler();
         let held = rx
@@ -66,7 +67,11 @@ mod checks {
             "the tab's start ended while its jar was held: {:?}",
             started.join().unwrap().err()
         );
+        let _copy = super::super::test_dir::HeldElsewhere::hold(&fifo);
         drop(held);
+        crate::patience::until("the start to end", Duration::from_millis(50), || {
+            started.is_finished()
+        });
         let host = started.join().unwrap();
         assert!(host.is_ok(), "the tab failed: {:?}", host.as_ref().err());
         crate::patience::until("its program to run", Duration::from_millis(50), || {

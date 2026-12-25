@@ -43,11 +43,11 @@ mod checks {
 
     /// The jar stopped at `fifo`'s point: open for writing, which waits for the
     /// jar to open it there, under the hang guard. Dropping it lets the jar go on.
-    fn stopped_at(fifo: &Path) -> std::fs::File {
+    fn stopped_at(fifo: &Path) -> spyc_jar::pause::Gate {
         let (tx, rx) = mpsc::channel();
         let fifo = fifo.to_path_buf();
         std::thread::spawn(move || {
-            let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
+            let _ = tx.send(spyc_jar::pause::Gate::open(&fifo));
         });
         spyc_jar::patience::install_hang_sampler();
         rx.recv_timeout(HANG_GUARD)

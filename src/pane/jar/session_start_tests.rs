@@ -14,9 +14,10 @@ mod checks {
 
     use super::super::place::Place;
     use super::super::session::{NameTaken, StartNotes, clear_for, socket_in, start_noting};
-    use super::super::test_dir::{TestDir, built_jar, dead_socket};
+    use super::super::test_dir::{HeldElsewhere, TestDir, built_jar, dead_socket};
     use crate::fork_lock::Fork as _;
     use spyc_jar::lock::Holder;
+    use spyc_jar::pause::Gate;
 
     const NAME: &str = "CORIANDER_CLOVE";
 
@@ -605,18 +606,13 @@ mod checks {
     /// is there (the open succeeds only while the jar has it open to read)
     /// and held: the jar goes on once it is dropped. `None` when the start
     /// ended first.
-    fn at_pause(fifo: &Path, started: &std::thread::JoinHandle<Ended>) -> Option<std::fs::File> {
-        use std::os::unix::fs::OpenOptionsExt;
+    fn at_pause(fifo: &Path, started: &std::thread::JoinHandle<Ended>) -> Option<Gate> {
         let mut opened = None;
         crate::patience::until(
             "the jar at its pause point, or the start to end",
             LOOK,
             || {
-                opened = std::fs::OpenOptions::new()
-                    .write(true)
-                    .custom_flags(libc::O_NONBLOCK)
-                    .open(fifo)
-                    .ok();
+                opened = Gate::open_now(fifo).ok();
                 opened.is_some() || started.is_finished()
             },
         );
@@ -696,7 +692,8 @@ mod checks {
     /// nothing; once the jar has removed it (`stale-removed`), its lock still
     /// reads held by it from another process. An `fcntl` lock is the
     /// process's: had the jar opened the lock file again and closed it, it
-    /// would hold the lock no more.
+    /// would hold the lock no more. Another process holding the test's end of
+    /// the pause point doesn't keep the jar there.
     #[test]
     fn a_jar_holds_the_names_lock_after_it_removes_a_dead_socket() {
         use std::os::unix::fs::MetadataExt;
@@ -725,6 +722,7 @@ mod checks {
             Some(dead),
             "the dead socket went before the jar held the name's lock"
         );
+        let _copy = HeldElsewhere::hold(&dir.path().join("lock-taken"));
         drop(locked);
         let Some(removed) = at_pause(&dir.path().join("stale-removed"), &started) else {
             panic!(

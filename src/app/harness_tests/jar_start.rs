@@ -10,6 +10,7 @@ use crate::fork_lock::Fork;
 
 use super::*;
 use crate::pane::jar::Place;
+use crate::pane::jar::test_dir::HeldElsewhere;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -1098,12 +1099,7 @@ fn a_tab_whose_jar_is_slow_to_be_ready_says_it_waits_for_the_jar() {
     // No writer opens it until the jar reads it.
     let mut holding = None;
     eventually("the jar to stop before it listens", || {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        holding = std::fs::OpenOptions::new()
-            .write(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(&fifo)
-            .ok();
+        holding = spyc_jar::pause::Gate::open_now(&fifo).ok();
         holding.is_some()
     });
     shows(&mut app, "hasn't started");
@@ -1112,6 +1108,7 @@ fn a_tab_whose_jar_is_slow_to_be_ready_says_it_waits_for_the_jar() {
         shown.contains("its jar isn't ready") && !shown.contains("pty-child"),
         "the notice blames what hasn't been asked to run: {shown}"
     );
+    let _copy = HeldElsewhere::hold(&fifo);
     drop(holding);
     land(&mut app);
     assert_started_once(&mut app, dir.path(), &pid);
@@ -1145,8 +1142,9 @@ fn a_tab_whose_program_is_slow_to_start_says_so_and_keeps_waiting() {
     let pid = dir.path().join("pid");
     assert!(app.open_pane_tab_in(&noting_pid(&pid), dir.path()));
     let (tx, rx) = std::sync::mpsc::channel();
+    let opening = fifo.clone();
     std::thread::spawn(move || {
-        let _ = tx.send(std::fs::OpenOptions::new().write(true).open(&fifo));
+        let _ = tx.send(spyc_jar::pause::Gate::open(&opening));
     });
     spyc_jar::patience::install_hang_sampler();
     let holding = rx
@@ -1159,6 +1157,7 @@ fn a_tab_whose_program_is_slow_to_start_says_so_and_keeps_waiting() {
         "the notice blames the jar, which is ready, not the helper it waits for: {shown}"
     );
     assert!(tabs(&mut app).active().starting(), "the tab still waits");
+    let _copy = HeldElsewhere::hold(&fifo);
     drop(holding);
     land(&mut app);
     assert_started_once(&mut app, dir.path(), &pid);
