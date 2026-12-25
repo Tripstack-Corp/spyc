@@ -193,6 +193,11 @@ Two levels of selection for flexible file management.
 - **yp** yank visible pane output to the system clipboard
 - **yP** yank the last prompt you typed into the pane to the clipboard
 - **ya** yank the full pane scrollback (up to 10K lines) to the clipboard
+- **:yank-lines N** yank the newest N lines of the pane to the clipboard,
+  those that have scrolled off it too: `:yank-lines 150`. Blank rows below
+  the last text don't count, and with fewer than N lines it takes them all.
+  It has no key of its own: `map <F6> command yank-lines 150` gives it
+  one
 
   *Clipboard backend:* macOS uses built-in `pbcopy`; Linux uses
   `wl-copy` (Wayland) or `xclip` / `xsel` (X11) — see INSTALL.md
@@ -201,9 +206,9 @@ Two levels of selection for flexible file management.
   OSC-52 terminal escape over SSH instead; `[clipboard] command` /
   `$SPYC_CLIPBOARD` overrides the backend entirely with a
   user-supplied command — see CONFIGURATION.md. Every verb that yanks
-  text — `yf`, `yd`, `yP`, `yp`, `ya`, a mouse drag, `^a u` Quick Select and
-  the image overlay's `Y` — goes the same way, so the SSH and override
-  behaviour is the same whichever one you reach for.
+  text — `yf`, `yd`, `yP`, `yp`, `ya`, `:yank-lines`, a mouse drag, `^a u`
+  Quick Select and the image overlay's `Y` — goes the same way, so the SSH and
+  override behaviour is the same whichever one you reach for.
 
 - **Y** remove cursor file from inventory
 - **p** put all inventory files to the current directory

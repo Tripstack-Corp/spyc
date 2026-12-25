@@ -16,7 +16,7 @@ use super::activity_diagnostics::activity_dump_lines;
 pub(super) use super::activity_diagnostics::cmd_why_status;
 use super::command_table::{self, CmdHandler};
 use super::state::Focus;
-use super::{App, Effect};
+use super::{App, ClipMsg, Effect, PaneTextKind, PaneTextSink};
 
 impl App {
     /// Run `cmd` as a foreground shell overlay that PERSISTS after exit (no
@@ -443,6 +443,24 @@ pub(super) fn cmd_mouse(app: &mut App, args: &str) -> Vec<Effect> {
 pub(super) fn cmd_dump_scrollback(app: &mut App, _args: &str) -> Vec<Effect> {
     app.dump_scrollback_snapshot();
     Vec::new()
+}
+
+/// `:yank-lines N` — copy the pane's newest N lines to the clipboard: `ya` for
+/// part of it.
+pub(super) fn cmd_yank_lines(app: &mut App, args: &str) -> Vec<Effect> {
+    match args.parse() {
+        Ok(n) if n > 0 => vec![Effect::ReadPaneText {
+            kind: PaneTextKind::LastLines(n),
+            then: PaneTextSink::Clipboard {
+                ok: ClipMsg::PaneLines,
+            },
+        }],
+        _ => {
+            app.state
+                .flash_error("yank-lines: how many lines? (`:yank-lines 150`)");
+            Vec::new()
+        }
+    }
 }
 
 /// `:graveyard` — open the graveyard viewer (the default key was dropped in the

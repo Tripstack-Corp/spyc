@@ -344,6 +344,9 @@ pub enum PaneTextKind {
     /// The recent scrollback + visible screen, capped at `n` lines
     /// (`Pane::recent_lines`).
     Scrollback(usize),
+    /// The newest `n` lines, ending at the last with text
+    /// (`Pane::last_lines`).
+    LastLines(usize),
     /// The path-pickable text (`Pane::pickable_text`): the visible viewport
     /// while scrolling, else the last `n` lines. Used by `gf`/`gF` with
     /// [`PaneTextSink::GotoFile`].

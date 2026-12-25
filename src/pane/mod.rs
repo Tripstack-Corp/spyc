@@ -67,6 +67,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use crate::pane::pty_host::{Bell, PtyEvent, PtyHost, Wake};
+use crate::ui::scrollback::{last_lines_with_text, plain_text, tail_lines_from_scrollback};
 use waits::LOOK_AGAIN;
 #[cfg(test)]
 use waits::Waits;
@@ -621,17 +622,13 @@ impl Pane {
         // terminal_height rows at the current scrollback offset. Reaching
         // into the scrollback requires the page-walk in
         // `tail_lines_from_scrollback`.
-        self.with_screen_mut(|s| {
-            crate::ui::scrollback::tail_lines_from_scrollback(s, max_lines)
-                .into_iter()
-                .map(|l| {
-                    l.spans
-                        .iter()
-                        .map(|sp| sp.content.as_ref())
-                        .collect::<String>()
-                })
-                .collect()
-        })
+        self.with_screen_mut(|s| plain_text(tail_lines_from_scrollback(s, max_lines)))
+    }
+
+    /// The newest `n` lines of output, ending at the last with text: what
+    /// `:yank-lines` copies, wherever the pane is scrolled to.
+    pub fn last_lines(&self, n: usize) -> Vec<String> {
+        self.with_screen_mut(|s| plain_text(last_lines_with_text(s, n)))
     }
 }
 

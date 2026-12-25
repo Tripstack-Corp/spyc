@@ -9,6 +9,7 @@ impl App {
                 let lines = match kind {
                     PaneTextKind::Visible => tabs.active_mut().visible_lines(),
                     PaneTextKind::Scrollback(n) => tabs.active_mut().recent_lines(n),
+                    PaneTextKind::LastLines(n) => tabs.active_mut().last_lines(n),
                     PaneTextKind::Pickable(n) => tabs.active_mut().pickable_text(n),
                 };
                 let info = tabs.active_info();
@@ -49,7 +50,9 @@ impl App {
                     // Pickable only ever pairs with `GotoFile`, never
                     // Clipboard — its arm here is for exhaustiveness.
                     self.state.flash_error(match kind {
-                        PaneTextKind::Visible | PaneTextKind::Pickable(_) => "pane is empty",
+                        PaneTextKind::Visible
+                        | PaneTextKind::Pickable(_)
+                        | PaneTextKind::LastLines(_) => "pane is empty",
                         PaneTextKind::Scrollback(_) => "pane scrollback is empty",
                     });
                 } else {
