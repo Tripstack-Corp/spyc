@@ -786,3 +786,5 @@ fn keys_typed_after_a_quit_are_dropped() {
         assert_eq!(on.asked_to_delete(), None);
     });
 }
+
+mod meanwhile;
