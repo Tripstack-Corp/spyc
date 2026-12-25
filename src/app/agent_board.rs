@@ -28,7 +28,7 @@ use super::state::ProjectId;
 use super::{App, Effect, PagerView, attention};
 use crate::pane::{AgentActivity, PaneTabs, TabEntry, TabInfo};
 use crate::state::sessions::AgentKind;
-use crate::ui::agent_board::{Board, Group, Row, age, next_age};
+use crate::ui::agent_board::{Board, Dot, Group, Row, age, next_age};
 use crate::ui::pager::{PickerKind, pager_inner_area};
 use crate::ui::project_chips::ProjectAttention;
 
@@ -98,17 +98,16 @@ fn blocked_why(info: &TabInfo) -> Option<String> {
     })
 }
 
-/// The glyph of the tab's dot, for one with something to show.
-const fn glyph(info: &TabInfo, group: Group) -> Option<ProjectAttention> {
-    match (group, info.activity) {
-        (Group::NeedsYou, AgentActivity::Blocked | AgentActivity::Error) => {
-            Some(ProjectAttention::Blocked)
-        }
-        (Group::NeedsYou, _) => Some(ProjectAttention::UnseenDone),
-        (Group::Working, AgentActivity::Waiting) => Some(ProjectAttention::Waiting),
-        (Group::Working, _) => Some(ProjectAttention::Working),
-        (Group::Seen, _) => None,
-    }
+/// The tab's dot, for one with something to show.
+const fn dot(info: &TabInfo, group: Group) -> Option<Dot> {
+    Some(Dot::As(match (group, info.activity) {
+        (Group::NeedsYou, AgentActivity::Error) => return Some(Dot::Failed),
+        (Group::NeedsYou, AgentActivity::Blocked) => ProjectAttention::Blocked,
+        (Group::NeedsYou, _) => ProjectAttention::UnseenDone,
+        (Group::Working, AgentActivity::Waiting) => ProjectAttention::Waiting,
+        (Group::Working, _) => ProjectAttention::Working,
+        (Group::Seen, _) => return None,
+    }))
 }
 
 /// Collects the rows, and the soonest any of their ages reads differently.
@@ -142,7 +141,7 @@ impl Rows<'_> {
         self.list.push(Row {
             pane: info.id.clone(),
             group,
-            glyph: glyph(info, group),
+            dot: dot(info, group),
             agent: crate::pane::tabs::strip_exit_suffix(&info.shown_label()),
             place: if self.projects.len() > 1 {
                 format!("{label}:{}", tab + 1)

@@ -9,7 +9,7 @@
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use crate::ui::project_chips::{ProjectAttention, cell, cut};
+use crate::ui::project_chips::{BLOCKED_RED, ProjectAttention, cut, glyph};
 use crate::ui::theme::Theme;
 use crate::ui::{display_pad_right, display_width};
 
@@ -34,14 +34,37 @@ impl Group {
     }
 }
 
+/// A row's glyph: its tab dot's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dot {
+    As(ProjectAttention),
+    /// The red cross of a program that reported an error, which a project's
+    /// chip shows as blocked.
+    Failed,
+}
+
+impl Dot {
+    fn span(self, theme: &Theme) -> Span<'static> {
+        match self {
+            Self::As(attention) => glyph(attention, theme.prompt_prefix, theme),
+            Self::Failed => Span::styled(
+                "\u{2715}",
+                Style::default()
+                    .fg(BLOCKED_RED)
+                    .add_modifier(Modifier::BOLD),
+            ),
+        }
+    }
+}
+
 /// One agent on the board, its text cleaned already.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     /// Its tab's pane id, which is what Enter goes to.
     pub pane: String,
     pub group: Group,
-    /// Its tab dot's glyph; none for one with nothing new.
-    pub glyph: Option<ProjectAttention>,
+    /// None for one with nothing new.
+    pub dot: Option<Dot>,
     /// Its tab's label.
     pub agent: String,
     /// Where it is: `web:2`, or `tab 2` with one project open.
@@ -139,7 +162,7 @@ impl Board {
         let end = self.rows.partition_point(|r| r.group <= row.group);
         let gone = Row {
             gone: true,
-            glyph: None,
+            dot: None,
             age: String::new(),
             why: "tab closed".to_owned(),
             ..row.clone()
@@ -179,7 +202,8 @@ impl Board {
                     let place = display_pad_right(&cut(&row.place, place_w), place_w);
                     Line::from(vec![
                         Span::raw(" "),
-                        cell(row.glyph, theme.prompt_prefix, theme),
+                        row.dot
+                            .map_or_else(|| Span::raw(" "), |dot| dot.span(theme)),
                         Span::styled(
                             format!(" {agent}  {place}  {:>3}  {}", row.age, row.why),
                             style,
@@ -231,7 +255,7 @@ mod tests {
         Row {
             pane: pane.to_owned(),
             group,
-            glyph: None,
+            dot: None,
             agent: "claude".to_owned(),
             place: "web:1".to_owned(),
             age: "5m".to_owned(),
