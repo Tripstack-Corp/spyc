@@ -191,11 +191,34 @@ fn a_copy_over_a_member_that_fails_part_way_leaves_the_member() {
     a_copy_that_fails_brings_nothing(&["a.txt", "big.txt"], true);
 }
 
-/// Another program saves its own `big.txt`, as an editor does, where a `p` has
-/// made one and then has no room for all of it.
+/// `c` of a `big.txt` there is no room for, over another in an ordinary folder.
+/// macOS clones the file, which takes no room.
+#[cfg(target_os = "linux")]
 #[test]
-fn a_put_that_fails_leaves_the_file_another_program_saved_there() {
-    const THEIRS: &str = "another program's\n";
+fn a_copy_that_fails_part_way_keeps_the_file_it_was_to_replace() {
+    let dirs = Dirs::new();
+    too_big(&dirs);
+    let dest = dirs.project.join("dest");
+    std::fs::create_dir(&dest).unwrap();
+    std::fs::write(dest.join("big.txt"), TEXT).unwrap();
+    let mut spyc = on_a_full_disk(&dirs, &[]);
+    // Folders are listed first.
+    spyc.type_keys(b"j");
+    eventually("on the file", || dirs.context_shows("big.txt"));
+    spyc.type_keys(b"cdest\r");
+    eventually("the copy fails", || {
+        a_frame_shows(&spyc.text(), 0, "File too large")
+    });
+    let kept = std::fs::read_to_string(dest.join("big.txt")).unwrap();
+    assert_eq!(kept.len(), TEXT.len(), "the old file is gone");
+    let there = std::fs::read_dir(&dest).unwrap();
+    assert_eq!(there.count(), 1, "something is left beside it");
+    spyc.quit_spyc();
+}
+
+/// A `p` of `big.txt` in an ordinary folder has made its file when `meanwhile` is
+/// done there, and then has no room for all of it. What is at the name then.
+fn a_put_that_fails(meanwhile: impl FnOnce(&Dirs, &Path)) -> (Dirs, PathBuf) {
     let dirs = Dirs::new();
     too_big(&dirs);
     yanked(&dirs);
@@ -210,15 +233,44 @@ fn a_put_that_fails_leaves_the_file_another_program_saved_there() {
     spyc.type_keys(b"p");
     let held = held_at(pauses.join(POINT));
     assert_eq!(std::fs::read_to_string(&big).unwrap(), "", "the put's own");
-    let new = dirs.root.path().join("new");
-    std::fs::write(&new, THEIRS).unwrap();
-    std::fs::rename(new, &big).unwrap();
+    meanwhile(&dirs, &big);
     drop(held);
     eventually("the put fails", || {
         a_frame_shows(&spyc.text(), 0, "File too large")
     });
-    assert_eq!(std::fs::read_to_string(&big).ok().as_deref(), Some(THEIRS));
     spyc.quit_spyc();
+    (dirs, big)
+}
+
+#[test]
+fn a_put_that_fails_leaves_no_part_of_the_file() {
+    let (_dirs, big) = a_put_that_fails(|_, _| {});
+    assert!(!big.exists(), "a part is left");
+}
+
+/// Another program saves its own `big.txt`, as an editor does.
+#[test]
+fn a_put_that_fails_leaves_the_file_another_program_saved_there() {
+    const THEIRS: &str = "another program's\n";
+    let (_dirs, big) = a_put_that_fails(|dirs, big| {
+        let new = dirs.root.path().join("new");
+        std::fs::write(&new, THEIRS).unwrap();
+        std::fs::rename(new, big).unwrap();
+    });
+    assert_eq!(std::fs::read_to_string(big).ok().as_deref(), Some(THEIRS));
+}
+
+/// Another program moves the file and leaves a link to it at the name: the link
+/// is that program's, though it leads to the put's own file.
+#[test]
+fn a_put_that_fails_leaves_the_link_another_program_made_there() {
+    let (dirs, big) = a_put_that_fails(|dirs, big| {
+        let moved = dirs.root.path().join("moved");
+        std::fs::rename(big, &moved).unwrap();
+        std::os::unix::fs::symlink(moved, big).unwrap();
+    });
+    let to = std::fs::read_link(big).ok();
+    assert_eq!(to, Some(dirs.root.path().join("moved")), "the link");
 }
 
 /// `c` brings a `big.txt` in over the one a `p` still copies, which then has no

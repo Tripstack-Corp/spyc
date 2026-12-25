@@ -693,6 +693,227 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
     }
 
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path).unwrap().permissions().mode() & 0o7777
+    }
+
+    fn set_mode(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    const OLD: &str = "the old one\n";
+    const NEW: &str = "the new one\n";
+
+    /// A file `a.txt` to copy, holding [`NEW`], and a folder that has another,
+    /// holding [`OLD`].
+    fn over_another(tmp: &Path) -> (PathBuf, PathBuf) {
+        let (from, dest) = (tmp.join("from"), tmp.join("dest"));
+        fs::create_dir(&from).unwrap();
+        fs::create_dir(&dest).unwrap();
+        fs::write(from.join("a.txt"), NEW).unwrap();
+        fs::write(dest.join("a.txt"), OLD).unwrap();
+        (from.join("a.txt"), dest)
+    }
+
+    /// This thread's next file is copied by half, as on a disk that fills up.
+    fn fills_up() {
+        halfway(|| Err(io::ErrorKind::StorageFull.into()));
+    }
+
+    #[test]
+    fn a_copy_that_fails_keeps_the_file_it_was_to_replace() {
+        let tmp = tempdir().unwrap();
+        let (from, dest) = over_another(tmp.path());
+        fills_up();
+        let err = copy_selection_to(&[&from], &dest).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::StorageFull);
+        assert_eq!(fs::read_to_string(dest.join("a.txt")).unwrap(), OLD);
+        assert_eq!(names(&dest), ["a.txt"], "beside it");
+        copy_selection_to(&[&from], &dest).unwrap();
+        assert_eq!(fs::read_to_string(dest.join("a.txt")).unwrap(), NEW);
+        assert_eq!(names(&dest), ["a.txt"], "beside it");
+    }
+
+    #[test]
+    fn a_copy_that_fails_leaves_no_part_under_a_new_name() {
+        let tmp = tempdir().unwrap();
+        let (from, dest) = over_another(tmp.path());
+        fills_up();
+        assert!(copy_selection_to(&[&from], &dest.join("b.txt")).is_err());
+        assert_eq!(names(&dest), ["a.txt"]);
+    }
+
+    /// A folder copied over one of its name: what it has besides stays, each file
+    /// that arrived is whole, and the one that failed is as it was.
+    #[test]
+    fn a_folder_copied_over_another_that_fails_keeps_the_old_file() {
+        let tmp = tempdir().unwrap();
+        let (from, dest) = over_another(tmp.path());
+        let (from, over) = (from.parent().unwrap(), dest.join("from"));
+        fs::create_dir(&over).unwrap();
+        fs::write(over.join("a.txt"), OLD).unwrap();
+        fs::write(over.join("own.txt"), "its own\n").unwrap();
+        fills_up();
+        assert!(copy_selection_to(&[from], &dest).is_err());
+        assert_eq!(fs::read_to_string(over.join("a.txt")).unwrap(), OLD);
+        assert_eq!(names(&over), ["a.txt", "own.txt"]);
+        copy_selection_to(&[from], &dest).unwrap();
+        assert_eq!(fs::read_to_string(over.join("a.txt")).unwrap(), NEW);
+        assert_eq!(names(&over), ["a.txt", "own.txt"]);
+    }
+
+    /// A link where the copy goes stays one, and what it leads to is replaced, or
+    /// made when nothing is there.
+    #[test]
+    fn a_copy_over_a_link_goes_where_it_leads() {
+        for there in [true, false] {
+            let tmp = tempdir().unwrap();
+            let (from, dest) = over_another(tmp.path());
+            let (link, far) = (dest.join("a.txt"), tmp.path().join("far"));
+            fs::create_dir(&far).unwrap();
+            fs::remove_file(&link).unwrap();
+            std::os::unix::fs::symlink("../far/b.txt", &link).unwrap();
+            let had: &[&str] = if there { &["b.txt"] } else { &[] };
+            if there {
+                fs::write(far.join("b.txt"), OLD).unwrap();
+            }
+            fills_up();
+            assert!(copy_selection_to(&[&from], &dest).is_err());
+            assert_eq!(names(&far), had);
+            if there {
+                assert_eq!(fs::read_to_string(far.join("b.txt")).unwrap(), OLD);
+            }
+            copy_selection_to(&[&from], &dest).unwrap();
+            assert!(link.is_symlink(), "there {there}");
+            assert_eq!(fs::read_to_string(far.join("b.txt")).unwrap(), NEW);
+            assert_eq!((names(&far).len(), names(&dest).len()), (1, 1));
+        }
+    }
+
+    /// Links that lead round to themselves lead to no file.
+    #[test]
+    fn a_copy_over_links_in_a_circle_is_refused() {
+        let tmp = tempdir().unwrap();
+        let (from, dest) = over_another(tmp.path());
+        fs::remove_file(dest.join("a.txt")).unwrap();
+        std::os::unix::fs::symlink("b.txt", dest.join("a.txt")).unwrap();
+        std::os::unix::fs::symlink("a.txt", dest.join("b.txt")).unwrap();
+        assert!(copy_selection_to(&[&from], &dest).is_err());
+        assert_eq!(names(&dest), ["a.txt", "b.txt"]);
+    }
+
+    #[test]
+    fn a_copy_over_a_read_only_file_is_refused() {
+        let tmp = tempdir().unwrap();
+        let (from, dest) = over_another(tmp.path());
+        set_mode(&dest.join("a.txt"), 0o444);
+        let err = copy_selection_to(&[&from], &dest).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(fs::read_to_string(dest.join("a.txt")).unwrap(), OLD);
+        assert_eq!(names(&dest), ["a.txt"]);
+    }
+
+    /// No file can be made beside the old one, so it is kept, and which folder it
+    /// is is said.
+    #[test]
+    fn a_copy_over_a_file_in_a_read_only_folder_is_refused() {
+        let tmp = tempdir().unwrap();
+        let (from, dest) = over_another(tmp.path());
+        set_mode(&dest, 0o555);
+        let copied = copy_selection_to(&[&from], &dest);
+        set_mode(&dest, 0o755);
+        let err = copied.unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        let folder = dest.display().to_string();
+        assert!(err.to_string().contains(&folder), "{err}");
+        assert_eq!(fs::read_to_string(dest.join("a.txt")).unwrap(), OLD);
+    }
+
+    #[test]
+    fn a_copy_over_a_folder_is_refused() {
+        let tmp = tempdir().unwrap();
+        let (from, dest) = over_another(tmp.path());
+        fs::remove_file(dest.join("a.txt")).unwrap();
+        fs::create_dir(dest.join("a.txt")).unwrap();
+        assert!(copy_selection_to(&[&from], &dest).is_err());
+        assert_eq!(names(&dest), ["a.txt"]);
+        assert_eq!(names(&dest.join("a.txt")), [] as [String; 0]);
+    }
+
+    /// The new file has the mode of the one copied and the group of the one it
+    /// replaces.
+    #[test]
+    fn a_copy_over_a_file_has_its_own_mode_and_the_old_ones_group() {
+        use std::os::unix::fs::MetadataExt as _;
+        let tmp = tempdir().unwrap();
+        let (from, dest) = over_another(tmp.path());
+        let at = dest.join("a.txt");
+        set_mode(&from, 0o640);
+        set_mode(&at, 0o600);
+        // One this user may give a file, if there is one but the folder's.
+        let made = fs::metadata(&at).unwrap().gid();
+        let group = (rustix::process::getgroups().unwrap().into_iter())
+            .map(rustix::process::Gid::as_raw)
+            .find(|gid| *gid != made && std::os::unix::fs::chown(&at, None, Some(*gid)).is_ok());
+        copy_selection_to(&[&from], &dest).unwrap();
+        assert_eq!(mode(&at), 0o640);
+        assert_eq!(fs::metadata(&at).unwrap().gid(), group.unwrap_or(made));
+    }
+
+    /// The first is halfway when the second goes to the same name and ends: what
+    /// is there is whole all the while.
+    #[test]
+    fn two_copies_to_one_name_each_put_a_whole_file_there() {
+        let tmp = tempdir().unwrap();
+        let (from, dest) = over_another(tmp.path());
+        let other = tmp.path().join("a.txt");
+        fs::write(&other, "another\n").unwrap();
+        let at = dest.join("a.txt");
+        halfway({
+            let (at, dest) = (at.clone(), dest.clone());
+            move || {
+                assert_eq!(fs::read_to_string(&at)?, OLD);
+                copy_selection_to(&[&other], &dest)?;
+                assert_eq!(fs::read_to_string(&at)?, "another\n");
+                Ok(())
+            }
+        });
+        copy_selection_to(&[&from], &dest).unwrap();
+        assert_eq!(fs::read_to_string(&at).unwrap(), NEW);
+        assert_eq!(names(&dest), ["a.txt"]);
+    }
+
+    /// A FIFO or a device is written into, never replaced by a file.
+    #[test]
+    fn a_copy_over_a_fifo_leaves_it_one() {
+        use crate::fork_lock::Fork as _;
+        use std::os::unix::fs::FileTypeExt as _;
+        let tmp = tempdir().unwrap();
+        let (from, dest) = over_another(tmp.path());
+        let at = dest.join("a.txt");
+        fs::remove_file(&at).unwrap();
+        let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
+            .arg(&at)
+            .fork_status();
+        assert!(made.unwrap().success(), "mkfifo");
+        // Open for both, it lets the copy open it at once.
+        let _open = File::options().read(true).write(true).open(&at).unwrap();
+        let _ = copy_selection_to(&[&from], &dest);
+        assert!(fs::metadata(&at).unwrap().file_type().is_fifo());
+        assert_eq!(names(&dest), ["a.txt"]);
+    }
+
     #[test]
     fn copy_tree_refuses_same_file_without_truncating() {
         // `fs::copy(src, src)` would open the file with O_TRUNC and zero it.

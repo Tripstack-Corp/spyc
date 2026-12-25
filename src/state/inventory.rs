@@ -525,6 +525,30 @@ mod tests {
         });
     }
 
+    /// On a disk that refuses a file's mode, what is put lets nobody do more with
+    /// it than the item did.
+    #[test]
+    fn a_put_whose_mode_is_refused_is_no_wider_than_the_item() {
+        use std::os::unix::fs::PermissionsExt;
+        for mode in [0o600, 0o400, 0o640, 0o711] {
+            let tmp = tempfile::tempdir().unwrap();
+            crate::state::with_state_root(tmp.path(), || {
+                let mut inv = Inventory::new();
+                let file = make_test_file(tmp.path(), "key.txt", "secret");
+                set_mode(&file, mode);
+                inv.yank(&file).unwrap();
+                let dest = tmp.path().join("dest");
+                std::fs::create_dir(&dest).unwrap();
+                let id = &inv.selected_ids()[0];
+                let put = refusing_modes(|| inv.put_item(id, &dest)).unwrap();
+                let text = std::fs::read_to_string(&put.at).unwrap();
+                assert_eq!(text, "secret", "{mode:o}");
+                let has = std::fs::metadata(&put.at).unwrap().permissions().mode() & 0o7777;
+                assert_eq!(has & !mode, 0, "{has:o}, and the item is {mode:o}");
+            });
+        }
+    }
+
     #[test]
     fn a_failed_yank_names_the_file() {
         use std::os::unix::fs::PermissionsExt;

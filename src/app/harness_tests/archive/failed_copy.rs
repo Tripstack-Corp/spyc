@@ -362,27 +362,77 @@ fn a_file_named_as_another_but_for_case_that_one_of_two_copies_brought_is_pendin
     });
 }
 
+/// What a disk that ignores case has at the name `another`: the file `name`.
+/// Any other disk gets a second name for it.
+fn also_named(app: &App, archive: &Path, name: &str, another: &str) {
+    let staging = &app.state.mounts.get(archive).unwrap().staging_root;
+    if !staging.join(another).exists() {
+        std::fs::hard_link(staging.join(name), staging.join(another)).unwrap();
+    }
+}
+
+/// A copy over the member `a.txt` fails beside `A.txt`, brought in before: the
+/// file found at the member's name is no change to it.
+#[test]
+fn a_member_isnt_changed_by_a_file_named_as_it_but_for_case() {
+    each(|app, archive, how| {
+        let folder = archive.with_file_name("upper");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("A.txt"), SAVED).unwrap();
+        copy_in(app, folder.join("A.txt"), archive.to_path_buf());
+        assert_eq!(badge(app, archive), "+1", "{how}, brought in");
+        let held = fifo(archive, "a.txt");
+        fails(app, archive, vec![held.clone()], &held, |app| {
+            also_named(app, archive, "A.txt", "a.txt");
+        });
+        assert_eq!(badge(app, archive), "+1", "{how}");
+    });
+}
+
+/// `p` of every file in `sources` into the archive, on its worker's code.
+fn put_all(app: &mut App, archive: &Path, sources: Vec<PathBuf>) {
+    use crate::app::inventory_ops::{InventoryOp, YankSource};
+    let count = sources.len();
+    let sources = sources.into_iter().map(YankSource::plain).collect();
+    settle(app, vec![Effect::Inventory(InventoryOp::Yank { sources })]);
+    let ids: Vec<_> = app.state.inventory.items().map(|i| i.id.clone()).collect();
+    assert_eq!(ids.len(), count, "yanked");
+    let put = Effect::Inventory(InventoryOp::Put {
+        dest_dir: archive.to_path_buf(),
+        ids,
+    });
+    let Some(Effect::Inventory(op)) = app.screen_archive_effect(put) else {
+        panic!("not put: {:?}", app.flash_text());
+    };
+    let outcome = app.inventory_work(op)();
+    app.file_inventory_outcome(outcome);
+    app.apply_inventory_outcomes();
+}
+
+/// `p` of `K.txt` beside `k.txt`, brought in before: the name is taken, so it isn't
+/// put, and the file found there isn't it.
+#[test]
+fn an_item_not_put_as_its_name_is_taken_but_for_case_isnt_pending() {
+    each(|app, archive, how| {
+        copy_in(app, outside(archive, "k.txt"), archive.to_path_buf());
+        also_named(app, archive, "k.txt", "K.txt");
+        put_all(app, archive, vec![upper(archive)]);
+        let said = app.flash_text().unwrap_or_default().to_string();
+        assert!(said.contains("already exists"), "{how}: {said}");
+        assert_eq!(badge(app, archive), "+1", "{how}: {said}");
+    });
+}
+
 /// `p` of two items whose names differ only by case: a disk that ignores case
 /// has room for the first of them.
 #[test]
 fn of_two_items_named_the_same_but_for_case_the_one_put_is_pending() {
-    use crate::app::inventory_ops::{InventoryOp, YankSource};
     each(|app, archive, how| {
-        let sources = [outside(archive, "k.txt"), upper(archive)];
-        let sources = sources.map(YankSource::plain).to_vec();
-        settle(app, vec![Effect::Inventory(InventoryOp::Yank { sources })]);
-        let ids: Vec<_> = app.state.inventory.items().map(|i| i.id.clone()).collect();
-        assert_eq!(ids.len(), 2, "{how}");
-        let put = Effect::Inventory(InventoryOp::Put {
-            dest_dir: archive.to_path_buf(),
-            ids,
-        });
-        let Some(Effect::Inventory(op)) = app.screen_archive_effect(put) else {
-            panic!("not put: {:?}", app.flash_text());
-        };
-        let outcome = app.inventory_work(op)();
-        app.file_inventory_outcome(outcome);
-        app.apply_inventory_outcomes();
+        put_all(
+            app,
+            archive,
+            vec![outside(archive, "k.txt"), upper(archive)],
+        );
         let arrived = if ignores_case(app, archive) {
             "+1"
         } else {

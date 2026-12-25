@@ -426,6 +426,80 @@ mod tests {
         });
     }
 
+    /// What spyc says of one `p` of `files`, each a name and its mode, where the
+    /// names `taken` are there already and, if `refused`, the disk refuses a mode.
+    fn said_of(files: &[(&str, u32)], taken: &[&str], refused: bool) -> String {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = tempdir().unwrap();
+        crate::state::with_state_root(root.path(), || {
+            let work = tempdir().unwrap();
+            let mut inv = Inventory::load();
+            for (name, mode) in files {
+                let file = write_file(work.path(), name, "text");
+                let mode = std::fs::Permissions::from_mode(*mode);
+                std::fs::set_permissions(&file, mode).unwrap();
+                inv.yank(&file).unwrap();
+            }
+            let dest_dir = work.path().join("dest");
+            std::fs::create_dir(&dest_dir).unwrap();
+            for name in taken {
+                write_file(&dest_dir, name, "there");
+            }
+            let ids = inv.selected_ids();
+            let mut app = App::test_app(root.path().to_path_buf());
+            let work = app.inventory_work(InventoryOp::Put { dest_dir, ids });
+            app.file_inventory_outcome(if refused {
+                crate::state::inventory::refusing_modes(work)
+            } else {
+                work()
+            });
+            app.apply_inventory_outcomes();
+            assert_eq!(Inventory::load().len(), taken.len(), "those not put stay");
+            app.flash_text().unwrap().to_string()
+        })
+    }
+
+    /// The set-user bit is never given as a file is made, so a refusal costs it.
+    const SET_USER: u32 = 0o4755;
+
+    #[test]
+    fn a_put_of_several_items_says_how_many_failed_and_how_many_lost_their_mode() {
+        let three = [("a.txt", 0o644), ("b.txt", SET_USER), ("c.txt", SET_USER)];
+        let both = said_of(&three, &["a.txt"], true);
+        assert_eq!(
+            both,
+            "1 of 3 not put, 2 put without their mode: a.txt already exists"
+        );
+        let failed = said_of(&three, &["a.txt", "c.txt"], false);
+        assert_eq!(failed, "2 of 3 not put: a.txt already exists");
+        let lost = said_of(&three, &[], true);
+        assert!(
+            lost.starts_with("2 of 3 put without their mode: b.txt (4755): "),
+            "{lost}"
+        );
+        assert!(lost.contains("not permitted"), "{lost}");
+        for said in [both, failed, lost] {
+            assert!(said.len() <= 80, "{} columns: {said}", said.len());
+        }
+    }
+
+    /// The counts and the cause fit a line whatever the first name's length.
+    #[test]
+    fn a_put_of_several_items_shortens_a_long_name() {
+        let long = format!("{}.txt", "n".repeat(120));
+        let said = said_of(&[(&long, 0o644), ("b.txt", 0o644)], &[&long], false);
+        assert!(said.starts_with("1 of 2 not put: nnn"), "{said}");
+        assert!(said.ends_with("n.txt already exists"), "{said}");
+        assert!(crate::ui::display_width(&said) <= 80, "{said}");
+    }
+
+    /// One made with the mode it is to have lost nothing.
+    #[test]
+    fn a_put_whose_file_has_its_mode_anyway_says_no_mode_was_refused() {
+        let said = said_of(&[("key.txt", 0o600)], &[], true);
+        assert!(said.starts_with("put 1 file(s) to "), "{said}");
+    }
+
     #[test]
     fn apply_inventory_outcome_drains_slot_and_flashes() {
         let root = tempdir().unwrap();
