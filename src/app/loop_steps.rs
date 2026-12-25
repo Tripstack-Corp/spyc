@@ -87,7 +87,8 @@ impl App {
     /// queued request never sits behind a TUI-tearing ForegroundExec and
     /// breaches the client's 5 s timeout. `execute_mcp_command` writes the
     /// context file synchronously, then `reply.send` — preserving
-    /// single-connection read-after-write. Returns whether a redraw is needed.
+    /// single-connection read-after-write. Returns whether a redraw is needed:
+    /// an agent's reads and its tool tally change only the activity overlay.
     pub(crate) fn drain_mcp_pending(&mut self, ctx: &mut RunCtx) -> bool {
         let mut needs_draw = false;
         for req in std::mem::take(&mut ctx.mcp_pending) {
@@ -95,8 +96,8 @@ impl App {
             // for every tools/call), so it's not counted here — that would
             // double-count writable commands, which arrive as their own command
             // *in addition to* a `ToolCalled`.
+            needs_draw |= self.view.show_activity || !req.command.only_reads();
             self.route_mcp_request(req);
-            needs_draw = true;
         }
         needs_draw
     }

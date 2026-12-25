@@ -499,6 +499,19 @@ impl McpCommand {
         )
     }
 
+    /// Whether serving it changes nothing a frame shows but the activity
+    /// overlay's counts: it reads the session, or tells of a tool call.
+    pub const fn only_reads(&self) -> bool {
+        matches!(
+            self,
+            Self::ToolCalled { .. }
+                | Self::CallerContext { .. }
+                | Self::GetPaneInfo { .. }
+                | Self::ListScopes
+                | Self::HoldsJars { .. }
+        )
+    }
+
     /// A command that records something (a connection's start or end, a tool
     /// call's tally, a statusline report, an older spyc's word), or
     /// `spyc shutdown`'s ask to save and quit.

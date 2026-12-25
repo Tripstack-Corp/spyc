@@ -1,12 +1,17 @@
-//! One input taken off the channel: handled, its effects run, the frame marked.
+//! One input taken off the channel: handled, its effects run, and the frame
+//! marked if spyc may have changed something it draws.
 
 use std::time::Instant;
 
-use super::{App, DispatchFlow, Effect, Event, KeyEventKind, Result, RunCtx};
+use crossterm::event::MouseEventKind;
+
+use super::{App, DispatchFlow, Effect, Event, Result, RunCtx};
+use crate::app::route::{InputKind, InputSink, route_input};
+use crate::app::{Mode, PaneInput};
 
 impl App {
-    /// Handle `ev`, taken in at `now`, a key's release aside, and give its effects to `run`
-    /// (`run_effects`, the sole executor).
+    /// Handle `ev`, taken in at `now`, a key's release aside, and give its
+    /// effects to `run` (`run_effects`, the sole executor).
     pub(super) fn take_input(
         &mut self,
         ev: Event,
@@ -14,9 +19,8 @@ impl App {
         ctx: &mut RunCtx,
         run: &mut dyn FnMut(&mut Self, Vec<Effect>),
     ) -> Result<DispatchFlow> {
-        ctx.draw.mark(2);
         match ev {
-            Event::Key(key) if key.kind != KeyEventKind::Release => {
+            Event::Key(key) => {
                 // Opens the typing burst the context write waits out.
                 ctx.last_input_at = Some(now);
                 // Any key may change what the context file says. Its write is
@@ -25,24 +29,87 @@ impl App {
                 if self.arrow_is_throttled(&key, now) {
                     return Ok(DispatchFlow::Continue);
                 }
-                let effects = self.handle_input(ev)?;
-                run(self, effects);
-                // An executor's flash lands after the handler, so it is moved
-                // here too: the pager covers the status bar (#166).
+                self.act_on(ev, ctx, run)?;
+                // An executor's flash lands after the handler, so it is moved here
+                // too: the pager covers the status bar (#166).
                 if std::mem::take(&mut self.view.input_went_to_pager) {
                     self.relocate_flash_into_pager();
                 }
             }
-            Event::Resize(cols, rows) => self.follow_window(Some((cols, rows))),
             // A mouse event comes only while `[mouse] capture` is on.
-            Event::Paste(_) | Event::Mouse(_) => {
-                let effects = self.handle_input(ev)?;
-                run(self, effects);
+            Event::Paste(_) | Event::Mouse(_) => self.act_on(ev, ctx, run)?,
+            Event::Resize(cols, rows) => {
+                ctx.draw.mark(2);
+                self.follow_window(Some((cols, rows)));
             }
-            _ => {}
+            Event::FocusGained | Event::FocusLost => {}
         }
         Ok(DispatchFlow::Proceed)
     }
+
+    /// Every input marks the frame but one a program took: its echo marks the
+    /// frame that shows it.
+    fn act_on(
+        &mut self,
+        ev: Event,
+        ctx: &mut RunCtx,
+        run: &mut dyn FnMut(&mut Self, Vec<Effect>),
+    ) -> Result<()> {
+        let passes = self.may_pass_through(&ev) && !self.input_may_redraw();
+        let focus = self.state.active_project().focus;
+        let effects = self.handle_input(ev)?;
+        let sent = passes && only_typed(&effects);
+        run(self, effects);
+        if !sent || self.input_may_redraw() || self.state.active_project().focus != focus {
+            ctx.draw.mark(2);
+        }
+        Ok(())
+    }
+
+    /// Whether `ev` is of the kinds a program takes, where it would take it.
+    /// A press isn't: it may move the focus or begin a selection.
+    fn may_pass_through(&self, ev: &Event) -> bool {
+        let route = self.route_snapshot();
+        match ev {
+            Event::Key(key) => matches!(
+                route_input(route, InputKind::Key(*key)),
+                InputSink::BottomPane | InputSink::OverlayPty
+            ),
+            Event::Mouse(mouse) => {
+                route.modal.is_none() && !matches!(mouse.kind, MouseEventKind::Down(_))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether spyc shows something that the next input may take down or
+    /// change: a flash, a selection, a half-typed chord, a prompt, or the
+    /// activity overlay, which counts input.
+    const fn input_may_redraw(&self) -> bool {
+        self.state.flash.is_some()
+            || self.view.list_selection.is_some()
+            || self.view.pane_selection.is_some()
+            || self.view.chrome_selection.is_some()
+            || self.view.chord_hint.is_some()
+            || self.view.show_activity
+            || self.state.resolver.is_pending()
+            || matches!(self.state.mode, Mode::Prompting(_))
+    }
+}
+
+/// Whether `effects` only type at a program, and no key that answers an agent
+/// is among them: that one changes its tab's dot as well.
+fn only_typed(effects: &[Effect]) -> bool {
+    !effects.is_empty()
+        && effects.iter().all(|effect| {
+            matches!(
+                effect,
+                Effect::SendToPane {
+                    input: input @ (PaneInput::Key(_) | PaneInput::Bytes(_)),
+                    ..
+                } if !input.settles_prompt()
+            )
+        })
 }
 
 #[cfg(test)]

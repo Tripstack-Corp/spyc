@@ -4,6 +4,15 @@ Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): spyc's own terminal and input.
 
 ## Repaint strategy: event-driven, dirty-frame
 
+- A frame is drawn when a step of the loop marks it, and a step marks it when
+  something drawn may have changed. An input marks it unless a program took
+  it (`run/input.rs`): the program's echo marks the frame that shows it, so a
+  typed key costs one frame. A key that also ends a flash, a selection, a
+  prompt or a chord, or that answers an agent (Enter, `Esc`, `^C`), marks its
+  own as well. An arrow the wheel's throttle drops, a change of the window's
+  focus and an agent's reads over MCP (`McpCommand::only_reads`) mark none.
+  What a new kind of input or read changes on the screen must be in those
+  checks: a frame too many costs time, one too few leaves the screen stale.
 - Per-frame: colour-depth downgrade. The theme is 24-bit `Color::Rgb`;
   terminals that can't parse `\x1b[38;2…m` (old GNU screen) drop all
   colour. `ui::color_depth::downgrade_buffer` rewrites the finished
