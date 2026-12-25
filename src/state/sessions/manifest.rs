@@ -332,6 +332,13 @@ impl Manifest {
             .or_else(|| self.projects.first())
     }
 
+    /// Whether a spyc saved this to hand its tabs to another (`^d`, `:upgrade`,
+    /// `:detach`, `:attach`), and no spyc has saved it since. Such a save is no
+    /// running spyc's; a quit's, a crash's or a periodic one has its spyc's pid.
+    pub const fn handed_over(&self) -> bool {
+        self.pid.is_none() && self.process_started.is_none()
+    }
+
     /// Whether another spyc that wrote this file is still running, so restoring
     /// it would put a second process on the same file and conversations. A pid
     /// alone isn't proof: a crashed spyc's pid goes to the next process that

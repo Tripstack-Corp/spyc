@@ -475,6 +475,9 @@ The first `^d` moves spyc into a jar of its own and frees your terminal like any
 printing the name `spyc attach` takes. Your tabs come with it, their programs
 untouched, an agent that was waiting on you still shows it, and each column's cursor, picks and
 filter come back, but what `spyc -r` doesn't keep (open pagers, a `/` search) starts afresh.
+A tab whose program has ended comes back ended, `[exit unknown]`: it isn't started again, and what it
+last showed and how it ended aren't kept. `^a R` starts it. So it is with `:upgrade`,
+`:detach project` and `:attach`; `spyc -r` after a quit starts every tab again.
 Changes to an archive you haven't written don't come along either, so with some it asks before
 it detaches (`[y/N]`): answer no, and `:archive write` keeps them. In its own jar spyc keeps them
 through every `^d`, and asks nothing.

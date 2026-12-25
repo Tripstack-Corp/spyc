@@ -179,7 +179,8 @@ impl EndedMeanwhile {
         // The terminal's own hangup, as its session's leader went, is in.
         assert!(
             ended.job_answers(1),
-            "premise: the job outlives its program"
+            "premise: the job outlives its program: it noted {:?}",
+            ended.said()
         );
         let hangups = ended.hangups();
         drop(at);
@@ -210,6 +211,94 @@ impl EndedMeanwhile {
         }
         false
     }
+}
+
+/// The job above goes on when a second signal comes while it notes the
+/// first: busybox's `sh` can take the note for failed then, and the job
+/// ended itself. Its notes go to a full pipe here, so it stands in the
+/// hangup's until the second signal is in. The hangup goes to its group, as a
+/// terminal's does, and ends its `sleep` with it; one that comes between two
+/// sleeps shows nothing, so there are three.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_job_signalled_while_it_notes_a_hangup_goes_on() {
+    use nix::sys::signal::{Signal, kill, killpg};
+    use std::io::{Read as _, Write as _};
+    use std::os::unix::fs::OpenOptionsExt as _;
+    use std::os::unix::process::CommandExt as _;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fifo = dir.path().join("said");
+    let made = Command::new(crate::fork_lock::tool("mkfifo"))
+        .arg(&fifo)
+        .fork_status()
+        .expect("mkfifo");
+    assert!(made.success(), "mkfifo");
+    // Open both ways, so neither end waits for the other.
+    let mut pipe = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(i32::try_from(rustix::fs::OFlags::NONBLOCK.bits()).expect("the flag"))
+        .open(&fifo)
+        .expect("open the pipe");
+    let mut program = Command::new("/bin/sh")
+        .args(["-c", &test_programs::leaves_a_job_in_its_group(dir.path())])
+        .stdin(Stdio::null())
+        .process_group(0)
+        .fork_spawn()
+        .expect("the program starts");
+    let group = nix::unistd::Pid::from_raw(i32::try_from(program.id()).expect("a pid"));
+
+    let mut said = String::new();
+    let mut heard = |pipe: &mut std::fs::File, line: &str| {
+        let mut buf = [0; 4096];
+        while let Ok(n) = pipe.read(&mut buf) {
+            said.push_str(&String::from_utf8_lossy(&buf[..n]));
+        }
+        said.lines().filter(|l| l.trim_start() == line).count()
+    };
+    eventually("the job to listen", || heard(&mut pipe, "ready") == 1);
+    let noted = dir.path().join("job");
+    eventually("the job's pid", || {
+        std::fs::read_to_string(&noted).is_ok_and(|p| p.ends_with('\n'))
+    });
+    let pid: u32 = std::fs::read_to_string(&noted)
+        .ok()
+        .and_then(|p| p.trim().parse().ok())
+        .expect("the job's pid");
+    let job = nix::unistd::Pid::from_raw(i32::try_from(pid).expect("a pid"));
+
+    for nth in 1..=3 {
+        for blanks in [[b' '; 4096].as_slice(), b" "] {
+            while pipe.write(blanks).is_ok() {}
+        }
+        killpg(group, Signal::SIGHUP).expect("the hangup");
+        eventually("the job to note the hangup", || {
+            std::fs::read_link(format!("/proc/{pid}/fd/1")).is_ok_and(|to| to == fifo)
+        });
+        kill(job, Signal::SIGUSR1).expect("the second signal");
+        eventually("the second signal to be in", || !usr1_waits(pid));
+        eventually("the job's answer, or its end", || {
+            heard(&mut pipe, "usr1") >= nth || !running(pid)
+        });
+        assert!(
+            running(pid),
+            "the job ended itself on signal {nth} sent as it noted a hangup"
+        );
+    }
+    std::fs::write(dir.path().join("go"), "").expect("let the program end");
+    program.wait().expect("the program ends");
+}
+
+/// Whether a `SIGUSR1` sent to `pid` is still to be delivered.
+#[cfg(target_os = "linux")]
+fn usr1_waits(pid: u32) -> bool {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+    status
+        .lines()
+        .filter_map(|l| l.strip_prefix("SigPnd:").or(l.strip_prefix("ShdPnd:")))
+        .filter_map(|set| u64::from_str_radix(set.trim(), 16).ok())
+        .any(|set| set & (1 << (nix::sys::signal::Signal::SIGUSR1 as u32 - 1)) != 0)
 }
 
 /// Issue #2083: a jar that ends its program once its linger has run out

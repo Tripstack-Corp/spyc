@@ -312,7 +312,7 @@ impl App {
             .filter_map(|t| t.jar_socket.as_deref())
             .collect();
         let kept = self.no_longer_kept(&jars);
-        let Some(opened) = self.restore_out_of_view(saved, false, &held) else {
+        let Some(opened) = self.restore_out_of_view(saved, &held) else {
             self.keep_again(kept);
             self.state
                 .flash_error(format!("project {label} could not be reopened"));

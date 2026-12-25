@@ -136,9 +136,15 @@ impl App {
             .inventory_results
             .sender(self.runtime.pane_wake_tx.clone(), Wake::Inventory);
         let cooking = self.start_cooking();
+        let copy_in = match &op {
+            InventoryOp::Put { dest_dir, .. } => self.copy_in(dest_dir),
+            _ => None,
+        };
         std::thread::spawn(move || {
             let _cooking = cooking;
-            let _ = results.send((origin, run_inventory_op(op)));
+            let outcome = run_inventory_op(op);
+            drop(copy_in);
+            let _ = results.send((origin, outcome));
         });
     }
 

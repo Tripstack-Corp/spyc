@@ -20,7 +20,7 @@ mod unsent;
 
 use plans::{TabPlans, restore_plans};
 use shell_tab::{CopyOf, copy_of, unstarted_agent, unstarted_in_a_copy};
-use unsent::ComesBack;
+use unsent::{BackFrom, ComesBack};
 
 impl App {
     /// Restore's spawn: [`Self::spawn_tab_for`], as the saved tab's
@@ -299,15 +299,16 @@ impl App {
             return Vec::new();
         };
         let copy_of = copy_of(manifest, running);
+        let from = BackFrom::of(manifest, copy_of.as_ref());
         let held = Held::by_running(&crate::state::sessions::load_manifests());
         let TabPlans {
             tabs: saved_tabs,
             plans,
             held: held_here,
-        } = restore_plans(project, running, &held, self.own_claude_home().as_deref());
+        } = restore_plans(project, from, &held, self.own_claude_home().as_deref());
         // A wholly refused tab set leaves the current session intact. Mixed
         // sessions proceed, without ever spawning a refused command.
-        if let Some(reason) = self.all_unopened(&saved_tabs, &plans, copy_of.as_ref()) {
+        if let Some(reason) = self.all_unopened(&saved_tabs, &plans, from) {
             self.state.flash_error(format!(
                 "session restore refused for all {} tabs: {reason}",
                 plans.len()
@@ -317,8 +318,8 @@ impl App {
         let Some(effects) = self.restore_column_a(project, true) else {
             return Vec::new();
         };
-        self.restore_project(project, &saved_tabs, plans, copy_of.as_ref());
-        let mut others = self.restore_other_projects(manifest, project, running, &held);
+        self.restore_project(project, &saved_tabs, plans, from);
+        let mut others = self.restore_other_projects(manifest, project, from, &held);
         others.held.extend(held_here);
         others.taken_by.clone_from(&claimed.by);
         others.ended = ended;
@@ -361,15 +362,16 @@ impl App {
 
     /// Bring the active project back as `project` saved it: its settings, its
     /// tabs, any it can't open, or whose jar it keeps for a later restore,
-    /// kept saved, unopened, and its split. A copy (`copy_of`) starts no
-    /// tab's own program ([`CopyOf::holds`]).
+    /// kept saved, unopened, and its split. A copy starts no tab's own program
+    /// ([`CopyOf::holds`]).
     fn restore_project(
         &mut self,
         project: &SavedProject,
         saved_tabs: &[SavedTab],
         plans: Vec<crate::agent::RestorePlan>,
-        copy_of: Option<&CopyOf>,
+        from: BackFrom<'_>,
     ) {
+        let copy_of = from.copy();
         self.restore_project_settings(project, copy_of);
         if !saved_tabs.is_empty() {
             self.runtime.project_mut().pane_tabs = None;
@@ -381,7 +383,7 @@ impl App {
                     continue;
                 }
                 let anchor = project.anchor();
-                self.restore_tab(index, tab, plan, anchor, copy_of, &mut restored);
+                self.restore_tab(index, tab, plan, anchor, from, &mut restored);
             }
             if copy_of.is_some_and(|copy| copy.elsewhere) {
                 self.keep_the_saved_env_for_held_tabs(project);
@@ -406,17 +408,15 @@ impl App {
         &mut self,
         manifest: &Manifest,
         active: &SavedProject,
-        running: bool,
+        from: BackFrom<'_>,
         held: &Held,
     ) -> RestoreOutcome {
         let mut order = Vec::new();
         let mut others = RestoreOutcome::default();
-        let copy = copy_of(manifest, running);
-        let copy = copy.as_ref();
         for saved in &manifest.projects {
             if std::ptr::eq(saved, active) {
                 order.push(self.state.active);
-            } else if let Some(opened) = self.restore_out_of_view_as(saved, running, copy, held) {
+            } else if let Some(opened) = self.restore_out_of_view_as(saved, from, held) {
                 order.push(opened.id);
                 others.held.extend(opened.held);
                 others.problems.extend(
@@ -441,18 +441,25 @@ impl App {
     pub(super) fn restore_out_of_view(
         &mut self,
         saved: &SavedProject,
-        running: bool,
         held: &Held,
     ) -> Option<OutOfView> {
-        self.restore_out_of_view_as(saved, running, None, held)
+        self.restore_out_of_view_as(saved, BackFrom::Save, held)
     }
 
-    /// [`Self::restore_out_of_view`], for a copy (`copy_of`), when it is one.
+    /// [`Self::restore_out_of_view`], for a project another spyc handed over.
+    pub(super) fn restore_handed_over(
+        &mut self,
+        saved: &SavedProject,
+        held: &Held,
+    ) -> Option<OutOfView> {
+        self.restore_out_of_view_as(saved, BackFrom::Handover, held)
+    }
+
+    /// [`Self::restore_out_of_view`], its tabs back from what `from` says.
     fn restore_out_of_view_as(
         &mut self,
         saved: &SavedProject,
-        running: bool,
-        copy_of: Option<&CopyOf>,
+        from: BackFrom<'_>,
         held: &Held,
     ) -> Option<OutOfView> {
         let at = std::fs::canonicalize(opens_at(saved)?).ok()?;
@@ -460,11 +467,11 @@ impl App {
             return None;
         }
         let (id, config_problem) = self.create_project(&at, saved.anchor());
-        let tabs = restore_plans(saved, running, held, self.own_claude_home().as_deref());
+        let tabs = restore_plans(saved, from, held, self.own_claude_home().as_deref());
         let column_problem = self.in_project(id, |app| {
             let landed = app.restore_column_a(saved, false).is_some();
             app.reconcile_harpoon();
-            app.restore_project(saved, &tabs.tabs, tabs.plans, copy_of);
+            app.restore_project(saved, &tabs.tabs, tabs.plans, from);
             app.write_context();
             // `in_project` keeps the flash from the user, so its cause is read
             // here.
@@ -482,17 +489,18 @@ impl App {
         })
     }
 
-    /// Bring `saved`'s tabs into the project in view, after its own, as a
-    /// restore opens them: a tab whose jar runs is taken back, and one that
-    /// can't open is kept saved, unopened. The labels of those that opened and
-    /// of those that didn't. Each that opens is appended and made active, as a
-    /// new tab is.
+    /// Bring `saved`'s tabs, which another spyc handed over, into the project
+    /// in view, after its own, as a restore opens them: a tab whose jar runs is
+    /// taken back, and one that can't open is kept saved, unopened. The labels
+    /// of those that opened and of those that didn't. Each that opens is
+    /// appended and made active, as a new tab is.
     pub(super) fn restore_tabs_here(
         &mut self,
         saved: &SavedProject,
         held: &Held,
     ) -> (Vec<String>, Vec<String>) {
-        let plans = restore_plans(saved, false, held, self.own_claude_home().as_deref());
+        let from = BackFrom::Handover;
+        let plans = restore_plans(saved, from, held, self.own_claude_home().as_deref());
         let first = self
             .runtime
             .project()
@@ -502,7 +510,7 @@ impl App {
             + self.state.active_project().deferred_tabs.len();
         let mut restored = Vec::new();
         for (i, (tab, plan)) in plans.tabs.iter().zip(plans.plans).enumerate() {
-            self.restore_tab(first + i, tab, plan, saved.anchor(), None, &mut restored);
+            self.restore_tab(first + i, tab, plan, saved.anchor(), from, &mut restored);
         }
         let (opened, unopened): (Vec<_>, Vec<_>) = plans
             .tabs
@@ -580,8 +588,8 @@ impl App {
     }
 
     /// Bring one saved tab back as [`Self::comes_back`] says, or keep it
-    /// saved, unopened, when that says so or the spawn fails. In a copy (`copy_of`), a tab it
-    /// holds ([`CopyOf::holds`]) opens on a stand-in instead, as one an
+    /// saved, unopened, when that says so or the spawn fails. In a copy, a tab
+    /// it holds ([`CopyOf::holds`]) opens on a stand-in instead, as one an
     /// earlier copy left unstarted (`SavedTab::copy_of`) does in any restore.
     fn restore_tab(
         &mut self,
@@ -589,10 +597,10 @@ impl App {
         tab: &SavedTab,
         plan: crate::agent::RestorePlan,
         anchor: &std::path::Path,
-        copy_of: Option<&CopyOf>,
+        from: BackFrom<'_>,
         restored: &mut Vec<usize>,
     ) {
-        let back = self.comes_back(tab, &plan, copy_of);
+        let back = self.comes_back(tab, &plan, from);
         if let ComesBack::Unopened(reason) = back {
             self.state
                 .active_project_mut()
@@ -624,7 +632,8 @@ impl App {
         let spawned = match back {
             ComesBack::FromItsJar => self.take_back_restored_tab(&plan.command, cwd, tab),
             ComesBack::Unstarted => self.open_unstarted_for_its_prompt(tab, &plan, cwd),
-            _ => self.spawn_restored_tab(&plan.command, cwd, tab, copy_of),
+            ComesBack::Ended => self.open_ended(tab, cwd),
+            _ => self.spawn_restored_tab(&plan.command, cwd, tab, from.copy()),
         };
         if spawned
             && let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut()
@@ -658,8 +667,9 @@ impl App {
                 entry.info.live_session_id = Some(session_id.clone());
                 // An agent taken back from its jar, or left in one another
                 // spyc owns, is still in its conversation: typing `/resume`
-                // into it would queue a prompt.
-                if !entry.pane.adopted() && !entry.pane.detached() {
+                // into it would queue a prompt. One that came back ended has
+                // no agent to type to.
+                if !entry.pane.adopted() && !entry.pane.detached() && !entry.info.came_back_ended {
                     entry.info.pending_resume_send =
                         Some(crate::pane::tabs::PendingResumeSend::Text {
                             sid: session_id,

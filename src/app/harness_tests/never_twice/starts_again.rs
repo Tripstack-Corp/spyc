@@ -9,14 +9,6 @@ use super::survivors::{
 use super::*;
 use crate::state::sessions::{SavedProgramState, SavedTab};
 
-/// Until the active tab's start has landed.
-fn lands(app: &mut App) {
-    eventually("the start to land", || {
-        app.apply_pane_starts();
-        !tabs(app).active().starting()
-    });
-}
-
 /// #2532: `^a R` on a live tab saw its program end, and the new jar then
 /// couldn't start: a save says it ended, and the next `^a R` starts it.
 #[test]
@@ -200,6 +192,37 @@ fn a_marked_start_crashed_before_its_save_starts_no_second_copy() {
         let _second = Ends(starts(dir.path()));
         assert_eq!(starts(dir.path()).len(), 2, "premise: it started: {shown}");
         assert!(mark_of(&app, &caught.pane_id).exists(), "premise: marked");
+        let (running, again) = restored_after_a_crash(&mut app, dir.path(), &caught);
+        let _started = Ends(starts(dir.path()));
+        assert_eq!(running.len(), 1, "{running:?}: {again}");
+        assert_eq!(starts(dir.path()).len(), 2, "{again}");
+    });
+}
+
+/// The same crash, come before the start's pane lands on its tab: what the
+/// start took of the jar goes with its spyc too.
+#[test]
+fn a_marked_start_crashed_before_it_lands_starts_no_second_copy() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = app_marking(dir.path());
+        let program = hup_ignoring(dir.path());
+        let (first, mut caught) = outlived_its_spyc_and_jar(&mut app, dir.path(), &program);
+        end_it(first);
+        caught.program_state = SavedProgramState::Starting;
+        assert!(app.spawn_pane_tab(
+            &caught.command,
+            dir.path(),
+            crate::app::pane_tabs::TabSlot::Append,
+            None,
+            Some(&caught),
+            None
+        ));
+        eventually("the program to start, its pane still to land", || {
+            app.runtime.pane_starts.wait(Duration::from_millis(20)) && starts(dir.path()).len() > 1
+        });
+        let _second = Ends(starts(dir.path()));
+        assert!(tabs(&mut app).active().starting(), "premise: not landed");
         let (running, again) = restored_after_a_crash(&mut app, dir.path(), &caught);
         let _started = Ends(starts(dir.path()));
         assert_eq!(running.len(), 1, "{running:?}: {again}");

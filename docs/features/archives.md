@@ -86,7 +86,8 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   `:events` says where, until you delete the folder: copy out what you need
   first. While a write runs,
   another write, a delete, rename or put into that archive, a discard, an
-  unmount and entering an archive inside it are refused until it finishes. What
+  unmount and entering an archive inside it are refused until it finishes, and
+  a write is refused while a file is still being copied into the archive. What
   was written isn't pending any more. An edit saved to an extracted copy
   meanwhile, by an editor or an agent, that the write didn't take comes back
   as a pending change once the write lands, and so does one saved while spyc

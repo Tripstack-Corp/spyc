@@ -319,8 +319,7 @@ fn a_saved_session_keeps_the_label_and_the_picker_shows_it_cleaned() {
         let label = hostile();
         let mut app = relabelled(&dir, &label);
         let mut saved = app.build_manifest();
-        saved.pid = None;
-        saved.process_started = None;
+        left_by_a_gone_spyc(&mut saved);
         assert_eq!(saved.projects[0].tabs[0].label, label, "the manifest");
         crate::state::sessions::save_session(&saved).unwrap();
         let newest = crate::state::sessions::load_manifests()
@@ -367,8 +366,7 @@ fn a_restore_brings_the_label_back_as_given() {
         crate::state::with_state_root(&dir.join(format!("state-{i}")), || {
             let mut app = relabelled(&dir, &label);
             let mut saved = app.build_manifest();
-            saved.pid = None;
-            saved.process_started = None;
+            left_by_a_gone_spyc(&mut saved);
             crate::state::sessions::save_session(&saved).unwrap();
             let newest = crate::state::sessions::load_manifests()
                 .into_iter()

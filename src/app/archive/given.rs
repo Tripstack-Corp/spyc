@@ -66,6 +66,8 @@ pub struct Shared {
     pub cancel: Arc<AtomicBool>,
     /// What the workers extract (`App::record_staged`).
     pub placed: Placed,
+    /// What is being copied in (`App::copy_in`).
+    pub copies: super::writes::CopiesIn,
 }
 
 /// Whether `stat`, of the file at `at` that is `mount`'s member `inner` and

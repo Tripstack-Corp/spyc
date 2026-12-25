@@ -211,6 +211,9 @@ pub struct TabInfo {
     /// A restore left this tab unstarted, so its command's prompt isn't sent
     /// again (#2478). Never saved: its record says as much.
     pub held_for_its_prompt: bool,
+    /// Its program had ended when another spyc handed the tab over, and hasn't
+    /// been started here. Never saved: its record says as much.
+    pub came_back_ended: bool,
     /// spyc built this tab's command itself (#1848): `Action::ResumePane`'s,
     /// or what a restart, fork or restore carries from such a tab.
     pub built_by_spyc: bool,
@@ -452,6 +455,7 @@ impl TabInfo {
             carried_live: None,
             copy_of: None,
             held_for_its_prompt: false,
+            came_back_ended: false,
             built_by_spyc: false,
             start_env: StartEnv::Project,
             anim_phase_offset,

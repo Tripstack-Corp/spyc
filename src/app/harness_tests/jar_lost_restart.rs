@@ -312,8 +312,7 @@ fn restore_once_its_jar_has_gone(
     let socket = tabs(app).active().jar_socket().unwrap().to_path_buf();
     let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
     let mut saved = app.build_manifest();
-    saved.pid = None;
-    saved.process_started = None;
+    left_by_a_gone_spyc(&mut saved);
     crate::state::sessions::save_session(&saved).unwrap();
     // spyc crashes, its tab's connection with it; then the jar is killed.
     let gone = app.runtime.project_mut().pane_tabs.take().unwrap();
@@ -612,8 +611,7 @@ fn a_restore_after_a_jar_ended_by_hand_says_how_its_program_ended() {
         let socket = tabs(&mut app).active().jar_socket().unwrap().to_path_buf();
         let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
         let mut saved = app.build_manifest();
-        saved.pid = None;
-        saved.process_started = None;
+        left_by_a_gone_spyc(&mut saved);
         crate::state::sessions::save_session(&saved).unwrap();
         // spyc crashes; then the program ends, and its user ends the jar.
         let gone = app.runtime.project_mut().pane_tabs.take().unwrap();

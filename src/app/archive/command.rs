@@ -388,7 +388,10 @@ impl App {
     /// materialize time is what notices an edit made by an editor or an agent.
     fn write_effect(&mut self, archive: &Path) -> Option<Effect> {
         const MB: u64 = 1024 * 1024;
-        if self.refuse_while_written(archive) || self.refuse_mounted_inside(archive) {
+        if self.refuse_while_written(archive)
+            || self.refuse_while_copied_into(archive)
+            || self.refuse_mounted_inside(archive)
+        {
             return None;
         }
         let snapshot_limit = self

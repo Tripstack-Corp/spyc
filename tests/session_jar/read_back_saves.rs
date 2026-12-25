@@ -42,6 +42,13 @@ pub fn listed(dirs: &Dirs) -> String {
     })
 }
 
+/// Whether an archive is being read again: the list of the files spyc puts in
+/// its tree is there from before that of its unwritten changes goes.
+fn is_read_again(dirs: &Dirs) -> bool {
+    let mut names = std::fs::read_dir(archives(dirs)).unwrap().flatten();
+    names.any(|e| e.file_name().to_string_lossy().ends_with(".reading"))
+}
+
 /// How many files under `dir` hold `text` as `b.txt`.
 pub fn copies_of_b(dir: &Path, text: &str) -> usize {
     let copies = files_named(dir, "b.txt").into_iter();
@@ -58,7 +65,7 @@ fn extracted_again(dirs: &Dirs, meanwhile: impl FnOnce()) -> (Attached, spyc_jar
 }
 
 /// The archive `name` of `members`, at its place in the project.
-fn put(dirs: &Dirs, name: &str, members: &[&str]) {
+pub fn put(dirs: &Dirs, name: &str, members: &[&str]) {
     let to = std::fs::File::create(dirs.project.join(name)).unwrap();
     if name == ZIP {
         let mut zip = zip::ZipWriter::new(to);
@@ -383,10 +390,7 @@ fn a_save_made_while_a_read_that_fails_runs_outlives_a_kill() {
     std::fs::write(emptied_tree(&dirs, a).join("b.txt"), LATEST).unwrap();
     std::fs::write(dirs.project.join(ZIP), "no archive\n").unwrap();
     drop(held);
-    eventually("the read has failed", || {
-        let mut names = std::fs::read_dir(archives(&dirs)).unwrap().flatten();
-        !names.any(|e| e.file_name().to_string_lossy().ends_with(".reading"))
-    });
+    eventually("the read has failed", || !is_read_again(&dirs));
     send_signal(
         spyc.child.process_id().expect("its pid"),
         rustix::process::Signal::KILL,
@@ -421,7 +425,7 @@ fn both_saves_of_a_member_are_kept_when_spyc_ends_during_the_read() {
 }
 
 /// The text of `member` in the zip at `archive`.
-fn in_zip(archive: &Path, member: &str) -> Option<String> {
+pub fn in_zip(archive: &Path, member: &str) -> Option<String> {
     use std::io::Read as _;
     let mut zip = zip::ZipArchive::new(std::fs::File::open(archive).ok()?).ok()?;
     let mut text = String::new();
@@ -430,14 +434,19 @@ fn in_zip(archive: &Path, member: &str) -> Option<String> {
 }
 
 /// By keys: `b.txt` is read, renamed and that written, then another `b.txt` put
-/// in and written. The renamed member keeps its own text (#2591).
-#[test]
-fn a_file_put_in_under_a_renamed_members_old_name_leaves_that_member_alone() {
+/// in and written, spyc held at `point` from the write until a `p` was typed. The
+/// renamed member keeps its own text (#2591).
+fn another_file_is_put_in_under_a_renamed_members_old_name(point: Option<&str>) {
     let dirs = Dirs::new();
     put(&dirs, ZIP, &["a.txt", "b.txt"]);
     let zip = dirs.project.join(ZIP);
     std::fs::write(dirs.project.join("b.txt"), "a new b\n").unwrap();
-    let mut spyc = Attached::start_program(&dirs, Path::new(SPYC), &[], &[]);
+    let pauses = pauses(&dirs, point.unwrap_or("none"));
+    let env: &[(&str, &Path)] = &[
+        ("SPYC_PAUSE", Path::new(point.unwrap_or_default())),
+        ("SPYC_PAUSE_DIR", &pauses),
+    ];
+    let mut spyc = Attached::start_program(&dirs, Path::new(SPYC), &[], env);
     spyc.wait_drawn(&dirs.mark());
     eventually("on the file outside", || dirs.context_shows("b.txt"));
     spyc.type_keys(b"yyj");
@@ -455,14 +464,20 @@ fn a_file_put_in_under_a_renamed_members_old_name_leaves_that_member_alone() {
         listed(&dirs).contains("old.txt")
     });
     spyc.type_keys(b":archive write\r");
+    let mut held = point.map(|point| held_at(pauses.join(point)));
     eventually("the rename is written", || {
         in_zip(&zip, "old.txt").is_some()
     });
     // Refused until the archive is read again, and once the file is there.
     eventually("the file is put in", || {
         spyc.type_keys(b"p");
-        listed(&dirs).contains("b.txt")
+        let put_in = listed(&dirs).contains("added b.txt\n");
+        if !put_in {
+            held = None;
+        }
+        put_in
     });
+    drop(held.take());
     eventually("its bytes are there", || {
         copies_of_b(&archives(&dirs), "a new b\n") > 0
     });
@@ -471,6 +486,21 @@ fn a_file_put_in_under_a_renamed_members_old_name_leaves_that_member_alone() {
         in_zip(&zip, "b.txt").as_deref() == Some("a new b\n")
     });
     assert_eq!(in_zip(&zip, "old.txt").as_deref(), Some("as archived\n"));
+    // Until then a quit asks about later changes, and afterwards there are none.
+    eventually("the archive is open again", || {
+        listed(&dirs).is_empty() && !is_read_again(&dirs)
+    });
     spyc.type_keys(b":q\r");
     assert!(spyc.exit().success(), "{:?}", spyc.text());
+}
+
+#[test]
+fn a_file_put_in_under_a_renamed_members_old_name_leaves_that_member_alone() {
+    another_file_is_put_in_under_a_renamed_members_old_name(None);
+}
+
+/// The zip is written and spyc hasn't heard so: its list still has the rename.
+#[test]
+fn a_file_put_in_under_an_old_name_before_the_rename_is_known_written_goes_in_after() {
+    another_file_is_put_in_under_a_renamed_members_old_name(Some("archive.written"));
 }

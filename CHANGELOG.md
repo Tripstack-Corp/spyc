@@ -121,6 +121,7 @@ All notable changes to spyc, generated from the conventional-commit history by [
 - **listing**: `[hidden:N]` counts every hidden entry while deleted files are listed (#2651) (#2655)
 - **pager**: `?` and `:about` keep their place when the window's size changes (#2651) (#2655)
 - **idle**: An idle spyc no longer wakes about 100 times a second to look for keys, nor 20 times a second for each quiet tab. A tab's jar is pinged half as often (#2610) (#2655)
+- **archive**: `:archive write` is refused while a file is still being copied into the archive (#2664)
 
 ### Documentation
 - **review**: Compare Rex's file viewer with spyc's pager (#2603)

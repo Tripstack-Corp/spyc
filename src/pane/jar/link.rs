@@ -867,7 +867,7 @@ pub(super) fn detached(socket: &std::path::Path, why: &str, size: (u16, u16)) ->
     stand_in(
         super::as_screen(why).as_bytes(),
         Some(socket),
-        Some(Lost::Held),
+        Some(Lost::Held.label()),
         size,
     )
     .0
@@ -880,7 +880,7 @@ pub(super) fn detached(socket: &std::path::Path, why: &str, size: (u16, u16)) ->
 pub(super) fn stand_in(
     note: &[u8],
     socket: Option<&std::path::Path>,
-    ended: Option<Lost>,
+    ended: Option<&'static str>,
     (rows, cols): (u16, u16),
 ) -> (super::Jarred, Watch) {
     let (open, held) = mpsc::channel();
