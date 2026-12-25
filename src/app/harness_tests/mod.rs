@@ -522,6 +522,7 @@ mod board_news;
 mod board_places;
 mod branch_diff;
 mod claimed_files;
+mod claims_pressed;
 mod claims_shown;
 mod claude_home;
 mod clicks;
