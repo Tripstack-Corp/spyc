@@ -18,7 +18,7 @@ use crate::app::Message;
 use crate::app::sources::coalesce_pending;
 
 /// The most taken in one pass, for a frame to show that they are.
-const MOST: usize = 1;
+const MOST: usize = 256;
 
 /// What a wait for a message ended with.
 type Received = std::result::Result<Message, RecvTimeoutError>;
