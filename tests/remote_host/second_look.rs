@@ -1,6 +1,6 @@
-//! What a second refuter presses on in `:remote connect`: a jump host's own
-//! `ssh` that the user's other sessions share, a jump host's words, a push cut
-//! off by a signal or a closed window, and an install that moves a link.
+//! `:remote connect` through a jump host's own `ssh` that the user's other
+//! sessions share, what a failed connect gives as the reason, a push cut off
+//! by a signal or a closed window, and an install that moves a link.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
