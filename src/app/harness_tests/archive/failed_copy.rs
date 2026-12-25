@@ -237,6 +237,29 @@ fn a_copy_whose_worker_panics_leaves_nothing_pending() {
     });
 }
 
+/// No thread to be had for its worker: it never begins, and the archive can be
+/// written and copied into again.
+#[test]
+fn a_copy_no_thread_could_be_had_for_leaves_nothing_pending() {
+    each(|app, archive, how| {
+        let from = outside(archive, "k.txt");
+        let op = Effect::FileOp(FileOp::Copy {
+            paths: vec![from.clone()],
+            dest: archive.to_path_buf(),
+        });
+        let Some(Effect::FileOp(op)) = app.screen_archive_effect(op) else {
+            panic!("not copied: {:?}", app.flash_text());
+        };
+        crate::app::landing::tests::with_no_threads(|| app.spawn_file_op(op));
+        app.apply_file_outcomes();
+        assert_eq!(badge(app, archive), "", "{how}: {:?}", app.flash_text());
+        copy_in(app, from, archive.to_path_buf());
+        write_back(app);
+        assert_eq!(badge(app, archive), "", "{how}");
+        assert_eq!(text(app, archive, "k.txt"), NEW, "{how}");
+    });
+}
+
 /// Two copies of one name at once, and the first to end brought nothing.
 #[test]
 fn a_copy_that_fails_while_another_of_that_name_runs_leaves_it_pending() {
