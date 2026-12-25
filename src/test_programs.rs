@@ -587,6 +587,20 @@ pub fn jar_outliving_its_end(told: &Path, jar: &Path) -> String {
     )
 }
 
+/// An `ssh` that runs `ssh`, and once it has sent a far start and the start has
+/// answered touches `began` and keeps the answer until `go` exists, giving up
+/// once `go`'s directory or the test process has gone.
+pub fn ssh_answering_on_go(began: &Path, go: &Path, ssh: &Path) -> String {
+    format!(
+        "#!/bin/sh\ncase \"$*\" in *--detach*) ;; *) exec '{ssh}' \"$@\";; esac\n{CAP_JOB}\n'{ssh}' \"$@\"; rc=$?\n: > '{began}'\nwhile [ ! -e '{go}' ]; do [ -d '{dir}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.05; done\nkill $! 2>/dev/null\nexit $rc\n",
+        ssh = ssh.display(),
+        began = began.display(),
+        go = go.display(),
+        dir = go.parent().expect("a directory").display(),
+        test = std::process::id(),
+    )
+}
+
 /// A `spyc-jar` that runs `jar` for anything but a start (`--wire`); a
 /// start notes its pid in `waiting`, which appears with the pid in it, and
 /// waits for `go`, giving up once `root` or the test process has gone.
