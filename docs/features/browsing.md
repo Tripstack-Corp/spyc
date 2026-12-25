@@ -87,9 +87,11 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
   the moment markers look stale. An ignored file never has a marker; `git
   check-ignore -v FILE` names the rule.
 - **Changes outside the folder you are in**, such as an agent's edit to
-  `docs/` while you look at `src/`, are looked for as you go up or to another
-  folder. `^L` looks too, without leaving. In a very large repository a change
-  made within about a second of such a step can stay unmarked until `^L`.
+  `docs/` while you look at `src/`, are looked for when an agent in the pane
+  stops working, which is when the `*` by the branch catches up, and as you go
+  up or to another folder. One no agent made waits for such a step or for `^L`,
+  which looks without leaving. In a very large repository a change made within
+  about a second of a step can stay unmarked until `^L`.
 - **Very large trees, on Linux** — a listing of more than 16,384 folders, or
   an eighth of what `fs.inotify.max_user_watches` allows, is followed at its
   top only, so other programs keep their share. What is on screen still
