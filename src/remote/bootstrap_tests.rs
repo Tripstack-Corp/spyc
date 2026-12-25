@@ -305,7 +305,7 @@ fn a_far_path_holding_anything_but_plain_characters_is_refused() {
 fn scripts_quote_every_path_they_read() {
     let wanted = wanted();
     for script in [found_script(&wanted), push_script(&wanted, "spyc-jar", 42)] {
-        for var in ["$s", "$r", "$e", "$t"] {
+        for var in ["$s", "$r", "$e", "$t", "$q", "$f"] {
             for (at, _) in script.match_indices(var) {
                 assert!(
                     script[..at].ends_with('"'),

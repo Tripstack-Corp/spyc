@@ -451,11 +451,23 @@ fn read_found(ran: &Ran, entry: &str) -> Result<Found, Failure> {
     }
 }
 
+/// The sweep of `$e`: a temporary file of the user's (`$u`) more than an hour
+/// old, which a cut-off push left, goes; a newer one may be a push running
+/// now.
+///
+/// It asks nothing of `find` that POSIX doesn't have, which is no age in
+/// minutes: `$q` is made with a time an hour ago, and a file it is newer than
+/// goes. The hour is `date`'s in a zone an hour behind the one `touch` reads
+/// it in. A `$q` another push sweeps meanwhile only ends this sweep.
+const SWEEP: &str = "{ TZ=AAA0 touch -t \"$(TZ=AAA1 date +%Y%m%d%H%M.%S)\" \"$q\" && \
+    for f in \"$e\"/.incoming.*; do \
+    test -n \"$(find \"$f\" -type f -user \"$u\")\" && test -n \"$(find \"$q\" -newer \"$f\")\" \
+    && rm -f \"$f\"; done; rm -f \"$q\"; } 2>/dev/null";
+
 /// The script placing `name` in the entry spyc wants from its standard
 /// input, `size` bytes. spyc's directories pass [`CHECK_DIR`] before and
-/// after they are made, and are made this user's alone to write. A
-/// temporary file of the user's an hour old, which a cut-off push left, is
-/// swept; a newer one may be a push running now. A temporary file that
+/// after they are made, and are made this user's alone to write. What a
+/// cut-off push left is swept ([`SWEEP`]). A temporary file that
 /// can't be made is a store that can't be written: `true` makes it, as a
 /// failed redirection of a special built-in such as `:` ends the shell.
 fn push_script(wanted: &Wanted, name: &str, size: u64) -> String {
@@ -471,8 +483,8 @@ fn push_script(wanted: &Wanted, name: &str, size: u64) -> String {
          s=\"{state}\"; r=\"{store}\"; e=\"{entry}\"; ck \"$s\"; ck \"$r\"; ck \"$e\"; \
          mkdir -p \"$e\" || exit 4; ck \"$s\"; ck \"$r\"; ck \"$e\"; chmod go-w \"$s\" \"$r\" \"$e\" || exit 4; \
          test -e \"$r/{marker}\" || true > \"$r/{marker}\" || exit 4; \
-         find \"$e\" -name \".incoming.*\" -type f -user \"$u\" -mmin +60 -exec rm -f {{}} + 2>/dev/null; \
-         t=\"$e/.incoming.$$\"; cl() {{ rm -f \"$t\"; }}; trap cl EXIT; \
+         t=\"$e/.incoming.$$\"; q=\"$t.hour\"; cl() {{ rm -f \"$t\" \"$q\"; }}; trap cl EXIT; \
+         {SWEEP}; \
          true > \"$t\" || exit 4; cat > \"$t\" || exit 5; \
          n=$(wc -c < \"$t\"); test $((n+0)) -eq {size} || exit 6; chmod 555 \"$t\" || exit 4; \
          sync; mv -f \"$t\" \"$e/{name}\" || exit 4; trap - EXIT; echo placed"
