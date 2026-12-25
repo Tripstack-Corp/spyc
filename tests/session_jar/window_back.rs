@@ -7,8 +7,9 @@ use unicode_width::UnicodeWidthChar;
 
 const FULL: (u16, u16) = (30, 100);
 
-/// A terminal's cells, at the size its window has now: what is out of its
-/// room is lost. One that `loses` none is what spyc takes to be on the screen.
+/// A terminal's cells: what is out of its window's room is lost. One that
+/// `loses` none has what spyc takes to be on the screen.
+#[derive(Clone)]
 struct Cells {
     rows: Vec<Vec<char>>,
     room: (usize, usize),
@@ -113,6 +114,8 @@ impl Cells {
 struct Window<'a> {
     term: &'a Attached,
     resizes: Vec<(usize, (u16, u16))>,
+    /// Its cells when it was last seen whole.
+    whole: Option<Cells>,
 }
 
 impl Window<'_> {
@@ -124,23 +127,34 @@ impl Window<'_> {
         self.term.resize(size.0, size.1);
     }
 
-    /// Whether the window lacked cells spyc took to be on it, once it had been
-    /// sent `seen`.
-    fn stale(&self, seen: &[u8]) -> bool {
-        let [has, meant] = [true, false].map(|loses| Cells::after(seen, &self.resizes, loses));
-        has.rows != meant.rows
+    /// To `squeeze` and back at once, which loses it cells.
+    fn there_and_back(&mut self, squeeze: (u16, u16)) {
+        let whole = self.whole.as_ref().expect("seen whole first");
+        let mut squeezed = whole.clone();
+        squeezed.resize(squeeze);
+        assert_ne!(
+            squeezed.rows, whole.rows,
+            "premise: {squeeze:?} costs cells"
+        );
+        self.resize(squeeze);
+        self.resize(FULL);
     }
 
-    /// Wait until the window, at its full size, shows a frame with every cell.
-    fn wait_whole(&self, when: &str) {
+    /// Wait until the window, at its full size, shows a frame, and has every
+    /// cell spyc takes to be on it.
+    fn wait_whole(&mut self, when: &str) {
+        let mut whole = None;
         patience::until_seen(
             &format!("every cell on the window, {when}"),
             Duration::from_millis(50),
             || {
                 let seen = self.term.seen.lock().unwrap().clone();
                 let has = Cells::after(&seen, &self.resizes, true);
+                let meant = Cells::after(&seen, &self.resizes, false);
                 let named = |row: &Vec<char>| row.iter().collect::<String>().contains(NAME);
-                has.rows.iter().any(named) && !self.stale(&seen)
+                let every = has.rows.iter().any(named) && has.rows == meant.rows;
+                whole = every.then_some(has);
+                every
             },
             || {
                 let seen = self.term.seen.lock().unwrap().clone();
@@ -149,6 +163,7 @@ impl Window<'_> {
                 format!("the window has:\n{}", rows.join("\n"))
             },
         );
+        self.whole = whole;
     }
 }
 
@@ -162,9 +177,10 @@ fn attached(test: impl FnOnce(&Jar, Window)) {
     let jar = session(&dirs, NAME);
     let mut term = Attached::start(&dirs, &["attach", NAME]);
     term.wait_drawn(NAME);
-    let window = Window {
+    let mut window = Window {
         term: &term,
         resizes: Vec::new(),
+        whole: None,
     };
     window.wait_whole("before it was resized");
     test(&jar, window);
@@ -177,13 +193,7 @@ fn attached(test: impl FnOnce(&Jar, Window)) {
 fn a_window_back_at_its_size_at_once_is_drawn_whole_again() {
     attached(|_, mut window| {
         for squeeze in [(30, 50), (12, 100), (30, 50)] {
-            window.resize(squeeze);
-            window.resize(FULL);
-            let seen = window.term.seen.lock().unwrap().clone();
-            assert!(
-                window.stale(&seen[..window.resizes.last().unwrap().0]),
-                "premise: {squeeze:?} costs the window cells"
-            );
+            window.there_and_back(squeeze);
             window.wait_whole(&format!("back at once from {squeeze:?}"));
         }
     });
