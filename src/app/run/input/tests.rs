@@ -498,3 +498,58 @@ fn background_output_that_marks_no_frame_changes_nothing_shown() {
         }
     });
 }
+
+/// A flick up over a pane opens its history, and the ticks still coming scroll
+/// it. They queue while it mounts, before the frame that parks it at its end.
+#[test]
+fn ticks_queued_behind_a_history_just_opened_scroll_it() {
+    with_pane("cat", |app| {
+        crate::set_mouse_capture_for_test(true);
+        let lines = (0..500).map(|n| ratatui::text::Line::from(format!("line {n}")));
+        app.install_lower_pane_scroll_view("history".into(), lines.collect(), None);
+        let area = ratatui::layout::Rect::new(0, 0, 100, 40);
+        let pane = app.frame_layout(area).pane.unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        for _ in 0..20 {
+            let tick = MouseEvent {
+                kind: MouseEventKind::ScrollUp,
+                column: pane.x + 2,
+                row: pane.y + 2,
+                modifiers: KeyModifiers::NONE,
+            };
+            tx.send(crate::app::Message::Input(Event::Mouse(tick)))
+                .unwrap();
+        }
+        let mut screen =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
+        let mut ctx = RunCtx::for_test();
+        let now = ctx.last_refresh;
+        // The mount's own frame, owed as the first tick is taken.
+        ctx.draw.mark(3);
+        loop {
+            let wait = ctx.wait(now);
+            let first = ctx.receive(&rx, wait.or(Some(Duration::ZERO)));
+            if first.is_err() {
+                break;
+            }
+            ctx.take_burst(first, &rx, |ctx, message, _| {
+                let Ok(crate::app::Message::Input(ev)) = message else {
+                    unreachable!("only inputs were sent");
+                };
+                app.take_input(ev, now, ctx, &mut |_, _| {})
+            })
+            .unwrap();
+            if ctx.draw.take(now) {
+                screen.draw(|frame| app.render(frame)).unwrap();
+            }
+        }
+        let view = app.view.project().scroll_pager.as_ref().unwrap();
+        let shown = view.scroll;
+        let end = view.lines.len() - usize::from(view.last_viewport_h.get());
+        // The first is taken before anything of the history was on the screen.
+        assert!(
+            shown + 19 <= end + 1,
+            "20 ticks up left it at line {shown}, its end is at {end}"
+        );
+    });
+}
