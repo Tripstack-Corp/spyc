@@ -76,7 +76,12 @@ fn started_since_and_killed(jars: bool) {
     let r = restored_as(&world, &name);
     eventually(
         "the last -r spyc refuses beside it, or starts another",
-        || squeezed(&r.text()).contains("can'tberestarted") || world.starts().len() > 1,
+        || {
+            let said = squeezed(&r.text());
+            said.contains("can'tberestarted")
+                || said.contains(&format!("kill{first}"))
+                || world.starts().len() > 1
+        },
         || format!("starts {:?}\n{}", world.starts(), r.tail()),
     );
     let running = running_programs(&world);

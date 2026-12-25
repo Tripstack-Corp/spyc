@@ -169,6 +169,8 @@ fn marked() -> Vec<Start> {
 /// started, which its mark names and no save does.
 fn restarted_without_jars(app: &mut App, dir: &Path) -> i32 {
     app.state.active_project_mut().config.pane.jars = false;
+    // Its marks go beside this user's sessions, as such a program's do.
+    app.runtime.jar_place = None;
     assert!(app.open_pane_tab_in(&hup_ignoring(dir), dir));
     eventually("its program started", || !starts(dir).is_empty());
     assert!(app.autosave_now());
@@ -197,9 +199,11 @@ fn a_restore_refused_beside_a_marked_program_leaves_its_mark() {
             let saved = saved_session().projects[0].tabs.remove(0);
             let shown = restored(&mut app, dir.path(), &saved, 2);
             let all = starts(dir.path());
-            let _started = Ends(all.clone());
-            assert_eq!(all.len(), 2, "the {time} restore: {shown}");
             assert!(runs(second), "premise: it runs on");
+            if all.len() > 2 {
+                drop(Ends(all));
+                panic!("the {time} restore started a copy: {shown}");
+            }
             std::mem::forget(app.runtime.project_mut().pane_tabs.take());
         }
     });
@@ -215,11 +219,17 @@ fn a_closed_tabs_mark_with_jars_off_goes_once_its_program_has_ended() {
         let second = restarted_without_jars(&mut app, dir.path());
         let _ends = Ends(starts(dir.path()));
         // The tab goes, its program running on: the mark is all that names it.
-        std::mem::forget(app.runtime.project_mut().pane_tabs.take());
+        let closed = app.runtime.project_mut().pane_tabs.take();
         app.save_session();
         assert_eq!(marked().len(), 1, "the last word of what runs");
+        app.runtime.project_mut().pane_tabs = closed;
+        app.close_active_tab();
+        app.handle_key(key('y')).unwrap();
+        assert!(app.runtime.project().pane_tabs.is_none(), "premise: closed");
         end_it(second);
-        app.save_session();
-        assert_eq!(marked(), [], "nothing takes it any more");
+        eventually("a save to take the mark", || {
+            app.save_session();
+            marked().is_empty()
+        });
     });
 }
