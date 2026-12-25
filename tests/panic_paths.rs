@@ -260,7 +260,7 @@ fn a_dead_folder_to_start_in_leaves_no_blank_screen() {
     let (fifo, dir) = pause_at(&root, FOLDER);
     let vars = [("SPYC_PAUSE", FOLDER), ("SPYC_PAUSE_DIR", dir.as_str())];
     let mut spyc = Spyc::start_with(&root, &vars);
-    let gate = standing_at_pause(&spyc, &fifo);
+    let gate = held_at(&spyc, &fifo);
     spyc.wait_shown("Esc gives up");
     spyc.type_keys(b"\x1b");
     spyc.wait_shown("gave up opening");
@@ -290,15 +290,7 @@ fn a_held_look_at_the_excludes_file_holds_up_no_key_and_no_quit() {
     spyc.wait_drawn();
     // Made now, so the looks before the first frame passed freely.
     let (fifo, _) = pause_at(&root, EXCLUDES);
-    let mut waiting = patience::Patience::new("a look at the excludes file");
-    let gate = loop {
-        match spyc_jar::pause::Gate::open_now(&fifo) {
-            Ok(gate) => break gate,
-            Err(e) => assert_eq!(e.raw_os_error(), Some(libc::ENXIO), "{e}"),
-        }
-        waiting.tick(|| format!("{:?}", spyc.text()));
-        std::thread::sleep(Duration::from_millis(20));
-    };
+    let gate = held_at(&spyc, &fifo);
 
     takes_a_key_and_quits(&mut spyc);
     drop(gate);
@@ -389,6 +381,20 @@ fn pause_at(root: &Path, name: &str) -> (PathBuf, String) {
             .success()
     );
     (fifo, dir.display().to_string())
+}
+
+/// The FIFO's write end, once a worker of spyc's stands at its pause, whatever
+/// spyc draws meanwhile.
+fn held_at(spyc: &Spyc, fifo: &Path) -> spyc_jar::pause::Gate {
+    let mut waiting = patience::Patience::new("a worker to stand at its pause");
+    loop {
+        match spyc_jar::pause::Gate::open_now(fifo) {
+            Ok(gate) => return gate,
+            Err(e) => assert_eq!(e.raw_os_error(), Some(libc::ENXIO), "{e}"),
+        }
+        waiting.tick(|| format!("{:?}", spyc.text()));
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// The FIFO's write end, once spyc stands at its pause: a write end opened

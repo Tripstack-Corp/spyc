@@ -36,7 +36,7 @@ impl App {
         }
         self.runtime.pane_scroll_settle = None;
         self.set_active(id);
-        self.open_unread_columns();
+        self.open_unread_columns("open project");
         self.relist_columns();
         for side in self.state.active_sides() {
             self.state.col_mut(side).unwatched = true;
@@ -61,13 +61,19 @@ impl App {
 
     /// Open the folder of each column of the project in view that has shown
     /// nothing yet: what is typed before it does is for that folder.
-    fn open_unread_columns(&mut self) {
+    fn open_unread_columns(&mut self, err_prefix: &'static str) {
         for side in self.state.active_sides() {
             let col = self.state.col(side);
             if col.unread && col.opening.is_none() {
                 let dir = col.listing.dir.clone();
-                self.open_folder_in(side, Want::new(dir, Seek::Folder, "open project"));
+                self.open_folder_in(side, Want::new(dir, Seek::Folder, err_prefix));
             }
         }
+    }
+
+    /// Open the folder spyc starts in. A disk that doesn't answer leaves its
+    /// list empty, and the panes and every key but the list's at work.
+    pub(super) fn open_at_launch(&mut self) {
+        self.open_unread_columns("");
     }
 }
