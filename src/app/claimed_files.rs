@@ -20,7 +20,7 @@
 //!
 //! What a claim says is never shown: only its tab's label, cleaned.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::landing::spawn_worker;
@@ -79,7 +79,7 @@ impl Place {
 }
 
 /// What one path of a claim covers.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Cover {
     /// The checkout with this root.
     Checkout(PathBuf),
@@ -231,8 +231,33 @@ struct Claimed {
     /// A worker was started for it. It waits for its tab, whose directory its
     /// paths start from: a restored session's claims come before their tabs.
     asked: bool,
-    /// `None` until its look lands.
-    covers: Option<Vec<Cover>>,
+    /// Its look has landed.
+    read: bool,
+    /// What it covers. Before its look lands, what an earlier claim did that
+    /// it renews.
+    covers: Vec<Cover>,
+}
+
+impl Claimed {
+    /// `claim`, new in the registry beside or after the claims `known`. One its
+    /// agent makes for all an earlier claim named, and more, covers what that
+    /// did, so the name stays as the earlier one is released.
+    fn new<'a>(claim: &ScopeClaim, known: impl IntoIterator<Item = &'a Self>) -> Self {
+        let named: HashSet<&String> = claim.paths.iter().collect();
+        let renews = |old: &&Self| {
+            old.claim.owner == claim.owner && old.claim.paths.iter().all(|p| named.contains(p))
+        };
+        // The widest alone: all of them, each with what it took in turn, would
+        // double with every claim of a burst.
+        let renewed = known.into_iter().filter(renews);
+        let widest = renewed.max_by_key(|old| old.covers.len());
+        Self {
+            claim: claim.clone(),
+            asked: false,
+            read: false,
+            covers: widest.map_or_default(|old| old.covers.clone()),
+        }
+    }
 }
 
 /// The claims as last settled, and what is known of where they and the open
@@ -305,7 +330,7 @@ impl App {
                 }
                 Looked::Claim(claim, covers) => {
                     if let Some(known) = files.claims.iter_mut().find(|c| c.claim == claim) {
-                        known.covers = Some(covers);
+                        (known.read, known.covers) = (true, covers);
                     }
                 }
             }
@@ -323,18 +348,13 @@ impl App {
         let changed = !files.claims.iter().map(|c| &c.claim).eq(registry);
         if changed {
             let mut old = std::mem::take(&mut files.claims);
-            let claims = registry.iter().map(|claim| {
-                let known = old.iter().position(|c| c.claim == *claim);
-                known.map_or_else(
-                    || Claimed {
-                        claim: claim.clone(),
-                        asked: false,
-                        covers: None,
-                    },
-                    |at| old.swap_remove(at),
-                )
-            });
-            files.claims = claims.collect();
+            for claim in registry {
+                let claimed = match old.iter().position(|c| c.claim == *claim) {
+                    Some(at) => old.swap_remove(at),
+                    None => Claimed::new(claim, files.claims.iter().chain(&old)),
+                };
+                files.claims.push(claimed);
+            }
         }
         if files.claims.is_empty() {
             files.places.clear();
@@ -394,7 +414,7 @@ impl App {
     #[cfg(test)]
     pub(super) fn claims_are_known(&self) -> bool {
         let files = &self.view.claimed_files;
-        files.claims.iter().all(|c| !c.asked || c.covers.is_some())
+        files.claims.iter().all(|c| !c.asked || c.read)
             && files.places.values().all(Option::is_some)
     }
 
@@ -417,7 +437,7 @@ impl App {
         let at: Vec<&Place> = named.iter().chain(place(&row.path)).collect();
         let mut out: Vec<Claimer> = Vec::new();
         for known in &files.claims {
-            let mut covers = known.covers.iter().flatten();
+            let mut covers = known.covers.iter();
             if !covers.any(|cover| at.iter().any(|file| cover.has(file))) {
                 continue;
             }
