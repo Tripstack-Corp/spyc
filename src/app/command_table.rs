@@ -155,6 +155,7 @@ pub const COMMAND_TABLE: &[CommandSpec] = &[
     pure("whoami"),
     app("why-git", commands::cmd_why_git),
     app("why-status", commands::cmd_why_status),
+    app("yank-lines", commands::cmd_yank_lines),
 ];
 
 /// The registered spec for `name` (the first whitespace-delimited word of a

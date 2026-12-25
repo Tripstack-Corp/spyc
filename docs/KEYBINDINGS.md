@@ -68,6 +68,7 @@ file cache that survives across sessions.
 | `yp` | Yank visible pane output to clipboard |
 | `yP` | Yank last typed prompt to clipboard |
 | `ya` | Yank full pane scrollback to clipboard |
+| `:yank-lines N` | Yank the pane's newest N lines to clipboard, scrolled off or not |
 | `Y` | Remove cursor file from inventory |
 | `p` | Put inventory files into cwd |
 | `i` | Toggle inventory view |

@@ -135,6 +135,10 @@ const SECTIONS: &[Section] = &[
             ("y p", "yank visible pane output to clipboard"),
             ("y P", "yank last typed prompt to clipboard"),
             ("y a", "yank full pane scrollback to clipboard"),
+            (
+                ":yank-lines N",
+                "yank the pane's newest N lines to clipboard",
+            ),
             ("Y", "remove cursor file from inventory"),
             ("p", "put inventory files to current dir"),
             ("i", "toggle inventory view"),
