@@ -258,7 +258,7 @@ fn a_store_spyc_wont_use_is_known_by_the_status_not_the_words() {
         panic!("no SHA-256 program is a failure");
     };
     assert!(
-        no_hash.contains("neither sha256sum nor shasum"),
+        no_hash.contains("no sha256sum, shasum or openssl"),
         "{no_hash}"
     );
     assert_eq!(

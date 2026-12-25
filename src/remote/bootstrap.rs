@@ -14,7 +14,7 @@
 //!    refused when one is a link or isn't the far user's own; and both
 //!    files must be the user's own, not links and not writable by others,
 //!    in directories others can't write, and of this build's SHA-256
-//!    (`sha256sum`, or `shasum -a 256` on macOS), or they are replaced
+//!    (`sha256sum`, `shasum -a 256` or `openssl`), or they are replaced
 //!    unrun. Then `spyc-jar build-info` must say the target's build.
 //! 3. When it doesn't, the directories are made this user's alone to write,
 //!    and each file goes as the local store writes one: a temporary name,
@@ -336,7 +336,8 @@ enum Found {
     /// above it up to spyc's state directory is one others can write: never
     /// run, and replaced.
     Untrusted,
-    /// The far side has no `sha256sum` or `shasum` to check the files with.
+    /// The far side has no `sha256sum`, `shasum` or `openssl` to check the files
+    /// with.
     NoHash,
     /// Both this build's, and `spyc-jar build-info` said this.
     Build((String, String)),
@@ -360,9 +361,11 @@ const CHECK_FILE: &str = "fk() { test -L \"$1\" && { x=lax; return 0; }; \
     case \"$2\" in ?????w*|????????w*) x=lax;; esac; }";
 
 /// The far side's SHA-256 program, `$H`: `sha256sum`, else macOS's
-/// `shasum -a 256`; with neither the script says `nohash`.
+/// `shasum -a 256`, else `openssl`, whose `-r` prints the hash first as they
+/// do; with none the script says `nohash`.
 const HASHER: &str = "if command -v sha256sum >/dev/null 2>&1; then H=sha256sum; \
     elif command -v shasum >/dev/null 2>&1; then H=\"shasum -a 256\"; \
+    elif command -v openssl >/dev/null 2>&1; then H=\"openssl dgst -sha256 -r\"; \
     else echo nohash; exit 0; fi";
 
 /// The script asking what the entry spyc wants holds. Nothing in it runs
@@ -435,8 +438,8 @@ fn read_found(ran: &Ran, entry: &str) -> Result<Found, Failure> {
         Some(7) => Err(Failure::Untrusted(super::ssh::last_line(&ran.out))),
         Some(0) => match parse_found(&ran.out) {
             Found::NoHash => Err(Failure::Other(
-                "the far side has neither sha256sum nor shasum, so spyc can't check its build \
-                 there"
+                "the far side has no sha256sum, shasum or openssl, so spyc can't check its \
+                 build there"
                     .into(),
             )),
             found => Ok(found),
