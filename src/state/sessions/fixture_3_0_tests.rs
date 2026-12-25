@@ -666,7 +666,24 @@ fn a_3_0_session_saved_on_macos_keeps_each_exact_start() {
 
 /// Fields of the manifest's types added since 3.0, as `Type.field`, each with
 /// what this build reads in its place from a 3.0 file, which lacks it.
-const ADDED_SINCE_3_0: &[(&str, &str)] = &[];
+const ADDED_SINCE_3_0: &[(&str, &str)] = &[
+    (
+        "SavedTab.remote",
+        "none: a tab whose program runs on this machine (#2182)",
+    ),
+    (
+        "SavedRemote.host",
+        "a 3.0 file has no `SavedRemote`; one with no host is a record that can't be read",
+    ),
+    (
+        "SavedRemote.instance",
+        "as `SavedRemote.host`; empty until spyc has heard the far jar say it",
+    ),
+    (
+        "SavedRemote.socket",
+        "as `SavedRemote.host`; empty when the tab's jar has gone",
+    ),
+];
 
 /// Fields 3.0 writes that the run which made the fixture could not, each
 /// with why, and the test that holds it where one does. The others' shapes
