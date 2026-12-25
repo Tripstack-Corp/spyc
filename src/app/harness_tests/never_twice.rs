@@ -151,9 +151,19 @@ fn saved_tab(app: &mut App, dir: &Path, socket: &Path) -> crate::state::sessions
     }
 }
 
+/// Until the active tab's start has landed.
+fn lands(app: &mut App) {
+    eventually("the start to land", || {
+        app.apply_pane_starts();
+        !tabs(app).active().starting()
+    });
+}
+
 /// Leave the tab's jar and program running with no owner, as a crash of
-/// spyc does, the tab gone from this spyc.
+/// spyc does, the tab gone from this spyc. A start's stand-in has no
+/// connection to sever, so its pane, which has, lands first.
 fn crash_away(app: &mut App, socket: &Path) {
+    lands(app);
     let gone = app.runtime.project_mut().pane_tabs.take().unwrap();
     gone.active().host.sever_jar();
     drop(gone);

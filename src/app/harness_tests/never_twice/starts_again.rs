@@ -9,14 +9,6 @@ use super::survivors::{
 use super::*;
 use crate::state::sessions::{SavedProgramState, SavedTab};
 
-/// Until the active tab's start has landed.
-fn lands(app: &mut App) {
-    eventually("the start to land", || {
-        app.apply_pane_starts();
-        !tabs(app).active().starting()
-    });
-}
-
 /// #2532: `^a R` on a live tab saw its program end, and the new jar then
 /// couldn't start: a save says it ended, and the next `^a R` starts it.
 #[test]
