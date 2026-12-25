@@ -188,6 +188,7 @@ impl FarTab {
 
     /// Its jar has gone: its token and its mark go, and the tab names none.
     fn forget_far_jar(&self, place: &Place) {
+        let _step = handover_fault::step();
         let socket = self.jar_gone();
         tokens::forget(place, &forwards::path(place, &self.host, &socket));
         handover_fault::reached(Point::StartForgotten);
@@ -533,6 +534,7 @@ impl Reached<'_> {
     /// Name the jar at `socket` as the tab's, on disk and then in the tab,
     /// unless the tab has closed: what closes it ends what it finds named.
     fn keep_named(&self, socket: &str, forward: &Path, token: &[u8]) -> anyhow::Result<()> {
+        let _step = handover_fault::step();
         let (tab, place) = (self.start.tab, &self.start.place);
         tokens::save(place, forward, token)?;
         handover_fault::reached(Point::StartAsked);
