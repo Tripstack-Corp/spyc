@@ -315,4 +315,21 @@ pub(super) const fn feed(kind: AgentKind) -> Option<Feed> {
 }
 
 #[cfg(test)]
+thread_local! {
+    static LINES_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The strip's lines are being laid out ([`lines_built`]).
+#[cfg(test)]
+pub(super) fn note_lines_built() {
+    LINES_BUILT.set(LINES_BUILT.get() + 1);
+}
+
+/// How often this thread has laid the strip's lines out since it last asked.
+#[cfg(test)]
+fn lines_built() -> usize {
+    LINES_BUILT.take()
+}
+
+#[cfg(test)]
 mod tests;
