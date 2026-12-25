@@ -337,6 +337,9 @@ impl AppState {
     /// status bar reading off it — still says mtime.
     pub(super) fn install_listing(&mut self, side: Side, new: Listing) {
         self.col_mut(side).listing = new;
+        if let Some(opening) = self.col_mut(side).opening.as_mut() {
+            opening.relisted = true;
+        }
         let (order, reversed) = (self.col(side).sort_order, self.col(side).sort_reversed);
         self.col_mut(side).listing.sort(order, reversed);
     }

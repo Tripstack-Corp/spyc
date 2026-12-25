@@ -209,9 +209,14 @@ impl App {
     ) -> bool {
         let mut needs_draw = false;
         let mut needs_reload = false;
+        // An event heard while a folder opens refreshes the folder being left,
+        // so the one opened is read again once it has landed (#60).
+        let heard = !ctx.fs_pending.is_empty();
+        self.state.note_unheard_by_openings(heard);
+        let landed_late = std::mem::take(&mut self.state.folders.relist);
         // The watcher dropped events, or let go of a listing for a moment
         // (`app::watch`): what changed then is only to be found on disk.
-        if ctx.fs_pending.iter().any(notify::Event::need_rescan) {
+        if landed_late || ctx.fs_pending.iter().any(notify::Event::need_rescan) {
             ctx.unheard = true;
             ctx.last_event_at = Some(now_pre);
             ctx.first_event_after_refresh.get_or_insert(now_pre);

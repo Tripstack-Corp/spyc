@@ -51,6 +51,11 @@ pub(in crate::app) struct Opening {
     pub asked: Instant,
     /// The prompt row says so.
     pub shown: bool,
+    /// Something changed on disk since, or the user was in another project,
+    /// whose folders alone are watched. The read may lack it.
+    pub unheard: bool,
+    /// The column was given a listing of its own folder since.
+    pub relisted: bool,
     /// The keys and pastes typed at the list since, oldest first.
     pub typed: Vec<Event>,
     /// The effects that followed it in its list.
@@ -75,6 +80,9 @@ pub(in crate::app) struct Folders {
     /// How many have begun: the last one's number.
     pub asked: u64,
     pub typed_ahead: Option<TypedAhead>,
+    /// A folder that landed may lack what changed as it opened: the next
+    /// refresh reads the columns again.
+    pub relist: bool,
 }
 
 /// What was typed for a folder that is now open, until the list takes it.
@@ -138,6 +146,8 @@ impl AppState {
             from_lua,
             asked,
             shown: false,
+            unheard: false,
+            relisted: false,
             typed: Vec::new(),
             effects: Vec::new(),
             requests: Vec::new(),
@@ -151,6 +161,33 @@ impl AppState {
         let opening = self.col_mut(side).opening.take();
         if opening.is_some_and(|opening| opening.has_waiting()) {
             self.flash_info(DROPPED);
+        }
+    }
+
+    /// Note, for each folder being opened, what its read may lack: any change
+    /// `heard` now, and all of them in a project the user isn't in.
+    pub(in crate::app) fn note_unheard_by_openings(&mut self, heard: bool) {
+        let active = self.active;
+        for project in &mut self.projects {
+            let missed = heard || project.id != active;
+            for column in std::iter::once(&mut project.left).chain(project.right.as_mut()) {
+                if let Some(opening) = column.opening.as_mut() {
+                    opening.unheard |= missed;
+                }
+            }
+        }
+    }
+
+    /// `read`, with the listing `side` was given meanwhile in place of its own
+    /// when they are of one folder: `:cd .`, and a refresh as it was read.
+    pub(in crate::app) fn keeping_newer_listing(&self, side: Side, read: FolderRead) -> FolderRead {
+        let held = &self.col(side).listing;
+        match read {
+            FolderRead::OnDisk(mut folder) if folder.listing.dir == held.dir => {
+                folder.listing = held.clone();
+                FolderRead::OnDisk(folder)
+            }
+            read => read,
         }
     }
 

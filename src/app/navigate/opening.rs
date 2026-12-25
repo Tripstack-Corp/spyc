@@ -131,16 +131,21 @@ impl App {
                 }
                 Ok(())
             }
-            Ok(read) => self
-                .state
-                .land_read(side, read, opening.users)
-                .map_err(|e| format!("{e:#}"))
-                .map(|()| {
+            Ok(mut read) => {
+                if opening.relisted {
+                    read = self.state.keeping_newer_listing(side, read);
+                }
+                let landed = self.state.land_read(side, read, opening.users);
+                landed.map_err(|e| format!("{e:#}")).map(|()| {
+                    // A project the user comes to is listed again as they do.
+                    self.state.folders.relist |=
+                        (opening.unheard || opening.relisted) && !self.state.in_background;
                     self.arrive(side, want.focus, want.on_ok);
                     if let (true, After::OpenEntry(path, intent)) = (here, want.after) {
                         then = self.open_landed(&path, intent, opening.from_lua);
                     }
-                }),
+                })
+            }
             Err(why) => Err(why),
         };
         if let Err(why) = landed {
@@ -334,10 +339,6 @@ impl App {
             };
             let ends_here = effects.iter().any(runs_a_program);
             self.run_effects(effects, terminal, fg);
-            // As `dispatch_effective` does after a key.
-            if std::mem::take(&mut self.view.input_went_to_pager) {
-                self.relocate_flash_into_pager();
-            }
             // What was typed before a program took the terminal, or after a quit
             // or a detach was asked for, is dropped, as in `dispatch_effective`.
             if ends_here || self.is_leaving() {
