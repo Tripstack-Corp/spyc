@@ -549,9 +549,10 @@ rebasing. Non-overlapping merges proceed in parallel untouched.
   right-click) starts with a row for each that goes to its tab. A claim on a directory or a glob covers the files
   in it. A file claimed in one worktree is claimed in every other of the same
   repository, but a claim on a whole checkout is on that one alone, and neither
-  it nor a claim on a folder is on a worktree or submodule kept inside. On a
-  link, the claims on what it leads to show too. A claim whose agent has ended
-  isn't shown.
+  it nor a claim on a folder is on a worktree or submodule kept inside. A new
+  file named from a subdirectory before it is made is looked for there and at the
+  checkout's root. On a link, the claims on what it leads to show too. A claim
+  whose agent has ended isn't shown.
 - **`:agent registry`** — pager dump of every claim + how many agents are parked
   in a wait. While several projects are open, each claim names the project of
   the tab that owns it.

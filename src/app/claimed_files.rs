@@ -154,7 +154,8 @@ fn before_glob(path: &Path) -> (PathBuf, PathBuf) {
 }
 
 /// Read what a claim on `paths` covers, by an agent working in `cwd`. A
-/// relative path starts at its checkout's root, unless it is only in `cwd`.
+/// relative path starts at its checkout's root, unless it is only in `cwd`. One
+/// still to be made is wherever its folder is, which may be both.
 fn covers(paths: &[String], cwd: &Path) -> Vec<Cover> {
     let cwd = real(cwd);
     let root = find_repo_root(&cwd).unwrap_or_else(|| cwd.clone());
@@ -170,23 +171,31 @@ fn covers(paths: &[String], cwd: &Path) -> Vec<Cover> {
         };
         let (before, glob) = before_glob(&path);
         let only_in_cwd = |path: &Path| !root.join(path).exists() && cwd.join(path).exists();
-        let base = if only_in_cwd(&path) || only_in_cwd(&before) {
-            &cwd
+        let has_folder = |base: &PathBuf| base.join(&path).parent().is_some_and(Path::is_dir);
+        let one_name = |name| before_glob(Path::new(name)).1.as_os_str().is_empty();
+        let to_make = path.file_name().is_some_and(one_name) && !root.join(&path).exists();
+        let bases = if only_in_cwd(&path) || only_in_cwd(&before) {
+            vec![&cwd]
+        } else if to_make && has_folder(&cwd) {
+            let bases = [&root, &cwd].into_iter();
+            bases.filter(|base| has_folder(base)).collect()
         } else {
-            &root
+            vec![&root]
         };
         // The name as given first: a glob's characters may be a file's own, as
         // in `app/[id]/page.tsx`.
-        let named = base.join(&path);
-        for at in [real_name(&named), real(&named)] {
-            let place = Place::read(at);
-            let cover = place.whole_checkout().unwrap_or(Cover::Under(place));
-            if !out.contains(&cover) {
-                out.push(cover);
+        for base in bases {
+            let named = base.join(&path);
+            for at in [real_name(&named), real(&named)] {
+                let place = Place::read(at);
+                let cover = place.whole_checkout().unwrap_or(Cover::Under(place));
+                if !out.contains(&cover) {
+                    out.push(cover);
+                }
             }
-        }
-        if !glob.as_os_str().is_empty() {
-            out.extend(glob_cover(&Place::read(real(&base.join(before))), &glob));
+            if !glob.as_os_str().is_empty() {
+                out.extend(glob_cover(&Place::read(real(&base.join(&before))), &glob));
+            }
         }
     }
     out
