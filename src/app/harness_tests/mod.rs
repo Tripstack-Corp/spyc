@@ -515,6 +515,7 @@ mod autosave;
 mod autosave_worker;
 mod away_recap;
 mod blocked_label;
+mod board_later;
 mod branch_diff;
 mod claude_home;
 mod clicks;

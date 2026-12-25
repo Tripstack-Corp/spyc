@@ -15,22 +15,22 @@ use super::*;
 use crate::pane::engine::ProgramState;
 use crate::pane::{AgentActivity, TabInfo};
 
-const THREE: &[&str] = &["aproj", "bproj", "cproj"];
+pub(super) const THREE: &[&str] = &["aproj", "bproj", "cproj"];
 
 /// The board's lines, while a pager is open in the project in view.
-fn lines(app: &App) -> Option<Vec<String>> {
+pub(super) fn lines(app: &App) -> Option<Vec<String>> {
     let pager = app.view.project().pager.as_ref()?;
     Some(pager.lines.iter().map(ToString::to_string).collect())
 }
 
 /// The board's lines once its key has opened it.
-fn board(t: &mut Many) -> Vec<String> {
+pub(super) fn board(t: &mut Many) -> Vec<String> {
     leader(&mut t.app, 'b');
     lines(&t.app).expect("Space b opened no board")
 }
 
 /// The line the highlight is on.
-fn highlighted(t: &Many) -> String {
+pub(super) fn highlighted(t: &Many) -> String {
     let pager = t.app.view.project().pager.as_ref();
     let pager = pager.expect("the board is open");
     let line = pager.picker_cursor.expect("a highlighted row");
@@ -38,7 +38,7 @@ fn highlighted(t: &Many) -> String {
 }
 
 /// What each line under `heading` says, to the next heading.
-fn under(lines: &[String], heading: &str) -> Vec<String> {
+pub(super) fn under(lines: &[String], heading: &str) -> Vec<String> {
     let from = lines
         .iter()
         .position(|l| l.starts_with(heading))
@@ -57,14 +57,14 @@ fn places(rows: &[String]) -> Vec<String> {
     rows.iter().map(place).collect()
 }
 
-fn press(t: &mut Many, code: KeyCode) {
+pub(super) fn press(t: &mut Many, code: KeyCode) {
     t.app
         .handle_key(KeyEvent::new(code, KeyModifiers::NONE))
         .unwrap();
 }
 
 /// Move the highlight to the row that names `place`.
-fn highlight(t: &mut Many, place: &str) {
+pub(super) fn highlight(t: &mut Many, place: &str) {
     for _ in 0..40 {
         if highlighted(t).contains(place) {
             return;
@@ -76,7 +76,7 @@ fn highlight(t: &mut Many, place: &str) {
 
 /// The loop's step before a wait, `secs` after the start: the walk over the
 /// agents, then the board. Returns whether the board changed.
-fn settle(t: &mut Many, secs: u64, ctx: &mut RunCtx) -> bool {
+pub(super) fn settle(t: &mut Many, secs: u64, ctx: &mut RunCtx) -> bool {
     let now = t.at(secs);
     t.app.settle_agent_activity(now, &mut RunCtx::for_test());
     t.app.settle_agent_board(now, ctx)

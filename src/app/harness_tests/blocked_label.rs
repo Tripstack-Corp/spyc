@@ -28,7 +28,12 @@ fn agent(dir: &std::path::Path, name: &str) -> App {
 /// What spyc's status hook sends tab `pane` (1-based, else the active one):
 /// the session id, and the metadata the reporter keeps of the agent's whole
 /// payload, with the state it resolved.
-fn hook_to(app: &mut App, pane: Option<usize>, status: &str, payload: &serde_json::Value) {
+pub(super) fn hook_to(
+    app: &mut App,
+    pane: Option<usize>,
+    status: &str,
+    payload: &serde_json::Value,
+) {
     let kept = read_payload(payload.to_string().as_bytes()).expect("a hook payload");
     let response = app.execute_mcp_command(McpCommand::ReportStatus {
         pane_id: None,
@@ -53,7 +58,7 @@ fn prompt() -> serde_json::Value {
 }
 
 /// Claude asking to use `tool`, with the input it would run.
-fn permission(tool: &str) -> serde_json::Value {
+pub(super) fn permission(tool: &str) -> serde_json::Value {
     json!({
         "hook_event_name":"PermissionRequest", "tool_name":tool,
         "tool_input":{"command":"private-command", "description":"private-description"}
