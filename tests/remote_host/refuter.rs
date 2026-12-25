@@ -559,3 +559,18 @@ fn a_noexec_far_disk_says_so() {
         assert!(said.contains("noexec"), "says why: {said}");
     }
 }
+
+/// A push cut short whose `cat` ends well, as the system's does when its
+/// input closes with the link: the part that came is never placed.
+#[test]
+fn a_push_cut_short_with_a_cat_that_ends_well_places_nothing() {
+    let Some(far) = Far::start() else { return };
+    fork_lock::write_program(
+        far.host.far_bin().join("cat"),
+        "#!/bin/sh\nexec head -c 65536\n",
+    )
+    .expect("a cat whose input ends early");
+    let got = far.connect();
+    assert!(got.is_err(), "a part of the file taken as whole: {got:?}");
+    assert_eq!(settled_entry(&far), Vec::<String>::new(), "placed: {got:?}");
+}
