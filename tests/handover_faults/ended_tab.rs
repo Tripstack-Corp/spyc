@@ -385,19 +385,17 @@ enum Taken {
     Tabs,
 }
 
-/// `:detach project` hands ended tabs over, and an `:attach` takes them back:
-/// neither starts one.
-fn a_project_moves_with_its_ended_tabs(back: Taken) {
-    let _turn = Turn::take();
-    let world = World::new();
+/// A spyc with two projects, `alpha` and then `kbeta`, which is in view: in
+/// each, two tabs whose programs have ended and one that runs.
+fn two_projects(world: &World) -> Spyc {
     let tabs = [
-        noting(&world, "zero", "exit 0"),
-        noting(&world, "three", "exit 3"),
-        noting(&world, "live", "exec cat"),
+        noting(world, "zero", "exit 0"),
+        noting(world, "three", "exit 3"),
+        noting(world, "live", "exec cat"),
     ];
-    let a = opened(&world, &tabs, &[]);
+    let a = opened(world, &tabs, &[]);
     a.wait_drawn("alpha-files.txt");
-    started_and_ended(&world, a.pid(), &["zero", "three", "live"], 2);
+    started_and_ended(world, a.pid(), &["zero", "three", "live"], 2);
     // The k is for `to_files`: a path typed too soon after `^a k` loses it, and
     // never opens.
     world.project("kbeta");
@@ -406,9 +404,63 @@ fn a_project_moves_with_its_ended_tabs(back: Taken) {
     a.wait_drawn("kbeta-files.txt");
     eventually(
         "kbeta's tabs have started and ended too",
-        || every_run(&world).values().all(|n| *n == 2) && ends_seen(&world, a.pid()) >= 4,
-        || format!("{:?}", every_run(&world)),
+        || every_run(world).values().all(|n| *n == 2) && ends_seen(world, a.pid()) >= 4,
+        || format!("{:?}", every_run(world)),
     );
+    came_back(world, a.pid(), 6);
+    a
+}
+
+/// A `^d` starts no ended tab again in a project out of view either.
+#[test]
+fn a_ctrl_d_starts_no_ended_tab_out_of_view() {
+    let _turn = Turn::take();
+    let world = World::new();
+    let mut a = two_projects(&world);
+    let before = every_run(&world);
+    to_files(&a.seen, |keys| a.type_keys(keys));
+    a.type_keys(b"\x04");
+    assert!(a.exit().success(), "the ^d failed: {}", a.tail());
+    let (_, own) = the_session(&world, &a);
+    came_back(&world, own, 6);
+    assert_eq!(every_run(&world), before, "^d started a tab again");
+    no_check_fired(&world, "after the ^d");
+}
+
+/// A closed project opened again with `Space j` was handed to no one: each of
+/// its tabs starts, an ended one too.
+#[test]
+fn a_closed_project_opened_again_starts_its_ended_tabs() {
+    let _turn = Turn::take();
+    let world = World::new();
+    let a = two_projects(&world);
+    to_files(&a.seen, |keys| a.type_keys(keys));
+    let from = a.seen.lock().unwrap().len();
+    let drawn = || starting_tab::drawn_since(&a.seen, from);
+    let draws = |what: &str, shows: &str| {
+        eventually(what, || drawn().contains(shows), || a.tail());
+    };
+    a.type_keys(b" x");
+    draws("spyc asks before it closes kbeta", "(1running)?");
+    a.type_keys(b"y j");
+    draws("the switcher lists kbeta after alpha, closed", "[2]kbeta");
+    a.type_keys(b"2");
+    let again = || every_run(&world).values().all(|n| *n == 3);
+    eventually(
+        "kbeta's tabs start again, or come back ended",
+        || again() || drawn().contains(&squeezed(ENDED)),
+        || format!("{:?}\n{}", every_run(&world), a.tail()),
+    );
+    assert!(again(), "a tab came back ended: {:?}", every_run(&world));
+    no_check_fired(&world, "after kbeta opened again");
+}
+
+/// `:detach project` hands ended tabs over, and an `:attach` takes them back:
+/// neither starts one.
+fn a_project_moves_with_its_ended_tabs(back: Taken) {
+    let _turn = Turn::take();
+    let world = World::new();
+    let a = two_projects(&world);
     let before = every_run(&world);
     to_files(&a.seen, |keys| a.type_keys(keys));
     a.type_keys(b":detach project alpha\r");
