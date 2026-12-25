@@ -771,7 +771,8 @@ mod tests {
     }
 
     /// Claude Code's `Stop` lists in-flight work with descriptions and shell
-    /// command lines; only how many entries each list had survives.
+    /// command lines; only how many entries each list had survives, and how
+    /// many were shells or subagents.
     #[test]
     fn stop_work_lists_are_counted_without_their_content() {
         let json = r#"{"hook_event_name":"Stop","background_tasks":[
@@ -781,7 +782,9 @@ mod tests {
         "last_assistant_message":"private-response"}"#;
         assert_eq!(
             metadata(json),
-            serde_json::json!({"hook_event_name":"Stop", "background_tasks":2, "session_crons":1})
+            serde_json::json!({
+                "hook_event_name":"Stop", "background_tasks":2, "background_shells":1, "session_crons":1
+            })
         );
         assert_eq!(
             metadata(r#"{"hook_event_name":"Stop","background_tasks":[],"session_crons":[]}"#),
@@ -824,7 +827,7 @@ mod tests {
             "object entries only, and an entry's own nested objects are not entries"
         );
         assert_eq!(
-            metadata(r#"{"background_tasks":[{},{}],"background_tasks":null}"#),
+            metadata(r#"{"background_tasks":[{"type":"shell"},{}],"background_tasks":null}"#),
             serde_json::json!({}),
             "last key wins, even when its value is not a list"
         );
@@ -855,7 +858,9 @@ mod tests {
             metadata(&format!(
                 r#"{{"hook_event_name":"Stop","background_tasks":[{ambient},{work}]}}"#
             )),
-            serde_json::json!({"hook_event_name":"Stop", "background_tasks":5}),
+            serde_json::json!({
+                "hook_event_name":"Stop", "background_tasks":5, "background_shells":2, "background_helpers":1
+            }),
             "a model's monitor, a shell described as a watch, `ambient: false`, a later null description and a nested look-alike all count"
         );
     }
