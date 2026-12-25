@@ -96,6 +96,8 @@ characters escaped. `get_file_content` gives the bytes.
   index, label, live cwd, worktree root, branch), so an agent in worktree
   X learns X while the user browses Y, and `project`, the project that tab
   belongs to (id, label, home, and whether it is the one the user is in).
+  Both are left out when that worktree's disk doesn't answer within a few
+  seconds.
   Every tool answers for and acts on the caller's project
 - **`get_file_content`** -- reads a file's text content (up to 100KB)
 - **`get_pane_info([pane_id], [all])`** -- what a tab runs, as
