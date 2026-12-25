@@ -818,7 +818,6 @@ fn going_to_an_agent_says_why_it_needs_you() {
                 }
                 assert_eq!(whereabouts(t), (1, tab), "premise");
                 assert_eq!(t.app.flash_text(), Some(&*format!("tab 1: {says}")));
-                settle(t, 2, &mut RunCtx::for_test());
                 t.app.open_tab_menu();
                 let title = t.app.view.chord_hint.as_ref().expect("a menu");
                 let why = if status == Some(Done) {

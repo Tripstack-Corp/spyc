@@ -80,7 +80,8 @@ fn s_marks_a_finished_turn_seen_without_going_to_it() {
     });
 }
 
-/// A turn that finishes after `s` is unseen again.
+/// A turn that finishes after `s` is unseen again, and its recap counts it
+/// alone.
 #[test]
 fn a_turn_after_s_is_unseen() {
     use AgentActivity::{Done, Working};
@@ -93,6 +94,14 @@ fn a_turn_after_s_is_unseen() {
         t.says_at(1, 0, Working, 3);
         t.says_at(1, 0, Done, 4);
         assert!(only(t, "Needs you (1)", "bproj:1", 5));
+        press(t, KeyCode::Enter);
+        let now = t.at(6);
+        let (_, effects) = t.app.settle_agent_activity(now, &mut RunCtx::for_test());
+        let turns = effects.iter().find_map(|e| match e {
+            Effect::AwayRecap(away) => Some(away.turns),
+            _ => None,
+        });
+        assert_eq!(turns, Some(1));
     });
 }
 
