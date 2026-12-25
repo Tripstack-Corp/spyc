@@ -51,6 +51,9 @@ pub struct ReportedStatus {
     /// characters escaped (`mcp_cmd::report_note`). For a hook-inferred `waiting`, what
     /// it waits on.
     pub note: Option<String>,
+    /// The note isn't the agent's own words but what a hook's `Stop` listed as
+    /// pending, which the next turn end's list replaces.
+    pub note_is_hooks: bool,
     /// What a hook's `blocked` report waits on, from the event's metadata
     /// alone (`agent::waiting::blocked_on`): the tool, `question`, `plan`, or
     /// why the turn failed.
@@ -77,6 +80,7 @@ impl ReportedStatus {
             overridden_by_approval: false,
             retired_reason: None,
             note: None,
+            note_is_hooks: false,
             blocked_on: None,
             blocked_detail: None,
             turn_end_absorbed: false,
