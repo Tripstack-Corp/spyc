@@ -1115,7 +1115,7 @@ fn a_jar_that_never_reports_an_exit_cannot_hold_a_shutdown() {
 /// The exit `host`'s jar connection recorded, however long a loaded machine
 /// takes to record it. Never `wait()`, whose bound (`EXIT_WAIT`) is how long
 /// a quit waits for an exit, not how long one takes to arrive.
-fn recorded_exit(host: &mut PtyHost) -> portable_pty::ExitStatus {
+pub(super) fn recorded_exit(host: &mut PtyHost) -> portable_pty::ExitStatus {
     let mut patience = crate::patience::Patience::new("the connection to record an exit");
     loop {
         if let Some(status) = host.child.try_wait().unwrap() {

@@ -122,6 +122,8 @@ mod session_start_tests;
 #[cfg(test)]
 mod socket_path_tests;
 #[cfg(test)]
+pub mod stand_in_tests;
+#[cfg(test)]
 mod start_tests;
 #[cfg(test)]
 mod start_token_tests;
