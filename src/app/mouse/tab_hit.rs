@@ -51,7 +51,7 @@ pub const NOT_ANSWERING: &str = "not answering";
 ///    uneven spacing across tabs is accepted; only as many spaces go as needed.
 /// 2. **Then letters from the longest label**, one column at a time — which
 ///    converges the labels toward equal length, then shrinks them together.
-/// 3. **Then labels that read the same are told apart** (`tell_apart`), each
+/// 3. **Then labels whose crops fit another are told apart** (`tell_apart`), each
 ///    within the columns the fit gave it.
 ///
 /// Only if the fixed chrome alone (`─[N]` + status cells) exceeds the bar do
@@ -149,7 +149,7 @@ fn fit_tabs(items: Vec<(usize, String)>, bar_width: u16) -> Vec<TabCell> {
         let target = crate::ui::display_width(&longest.label).saturating_sub(1);
         longest.label = crate::ui::display_truncate(&longest.label, target).to_string();
     }
-    // Stage 3: the labels that now read the same, cropped to what differs.
+    // Stage 3: the labels whose crops fit another too, cropped to what differs.
     let mut crops: Vec<String> = fits.iter().map(|f| f.label.clone()).collect();
     tell_apart(&labels, &mut crops);
     for (fit, crop) in fits.iter_mut().zip(crops) {
@@ -212,9 +212,10 @@ impl<'a> Label<'a> {
         len == other.clusters.len() && self.shared(other) == len
     }
 
-    /// Whether the two differ and neither crop gets as far as where they part.
-    fn reads_as(&self, other: &Self) -> bool {
-        !self.is_same(other) && self.shared(other) >= self.kept.max(other.kept)
+    /// Whether its crop stops before where the two part, so that it fits `other`
+    /// too. The start that `other` goes on from has nowhere further to go.
+    fn falls_short(&self, other: &Self) -> bool {
+        (self.kept..self.clusters.len()).contains(&self.shared(other))
     }
 
     /// The first cluster that tells this label from `other`: where they part,
@@ -277,7 +278,8 @@ impl<'a> Label<'a> {
     }
 }
 
-/// Crop again the labels whose crops say the same, to what tells them apart.
+/// Crop again the labels whose crops fit another label too, to what tells them
+/// apart.
 ///
 /// Tabs named for one project start alike, and cut to one width they all show
 /// that start (#483). One that is itself the start the others share keeps its
@@ -295,7 +297,7 @@ fn tell_apart(labels: &[String], crops: &mut [String]) {
     for (i, label) in all.iter().enumerate() {
         let parts: Vec<usize> = all
             .iter()
-            .filter(|other| label.reads_as(other) && label.shared(other) < label.clusters.len())
+            .filter(|other| label.falls_short(other))
             .map(|other| label.parts_from(other))
             .collect();
         if label.width == 0 || parts.is_empty() {
