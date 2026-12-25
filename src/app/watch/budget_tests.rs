@@ -289,6 +289,50 @@ fn both_columns_are_read_again_once_events_were_dropped() {
     });
 }
 
+/// The cursor stays on its file in each column, whatever came above it.
+#[test]
+fn the_cursors_stay_on_their_files_once_events_were_dropped() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        let (a, b) = (root.join("a"), root.join("b"));
+        for dir in [&a, &b] {
+            std::fs::create_dir(dir).unwrap();
+            for name in ["old", "under"] {
+                std::fs::write(dir.join(name), "").unwrap();
+            }
+        }
+        let mut app = App::test_app(a.clone());
+        app.state.chdir(&a).unwrap();
+        app.open_second_commander_at(&b);
+        for side in app.state.active_sides() {
+            let col = app.state.col_mut(side);
+            let at = col.rows.iter().position(|row| row.path.ends_with("under"));
+            col.cursor.index = at.expect("the file is listed");
+        }
+        for dir in [&a, &b] {
+            std::fs::write(dir.join("above"), "").unwrap();
+        }
+        let mut ctx = crate::app::RunCtx::for_test();
+        ctx.fs_pending.push(dropped());
+        let now = ctx.last_refresh;
+        app.ingest_fs_and_maybe_refresh(now, &mut ctx);
+        app.ingest_fs_and_maybe_refresh(now + Duration::from_secs(2), &mut ctx);
+        let every = Duration::from_millis(5);
+        crate::patience::until("both columns to list it", every, || {
+            app.apply_file_outcomes();
+            app.state.active_sides().all(|side| {
+                let rows = &app.state.col(side).rows;
+                rows.iter().any(|row| row.path.ends_with("above"))
+            })
+        });
+        for (side, dir) in app.state.active_sides().zip([&a, &b]) {
+            let col = app.state.col(side);
+            assert_eq!(col.rows[col.cursor.index].path, dir.join("under"));
+        }
+    });
+}
+
 #[cfg(target_os = "linux")]
 mod real {
     use super::super::{WatchCommand, WatchNote, listening_for, spawn_watch_worker};
