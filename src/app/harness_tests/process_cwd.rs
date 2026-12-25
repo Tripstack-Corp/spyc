@@ -11,10 +11,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Puts the process cwd back where it found it, even when an assertion fails.
-struct CwdGuard(Option<PathBuf>);
+pub(super) struct CwdGuard(Option<PathBuf>);
 
 impl CwdGuard {
-    fn save() -> Self {
+    pub(super) fn save() -> Self {
         Self(std::env::current_dir().ok())
     }
 }
@@ -28,7 +28,7 @@ impl Drop for CwdGuard {
 }
 
 /// `rel`, a directory of this crate, canonical as a listing holds it.
-fn crate_dir(rel: &str) -> PathBuf {
+pub(super) fn crate_dir(rel: &str) -> PathBuf {
     std::fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join(rel))
         .unwrap_or_else(|e| panic!("{rel}: {e}"))
 }

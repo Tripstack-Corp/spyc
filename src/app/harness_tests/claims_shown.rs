@@ -6,6 +6,7 @@ use std::time::Duration;
 use super::claimed_files::{bar, claims, files, on, said, settle};
 use super::claude_home::tick;
 use super::many_agents::Many;
+use super::process_cwd::{CwdGuard, crate_dir};
 use crate::app::RunCtx;
 use crate::app::shell_agents::Change;
 use crate::git::test_support::run_git;
@@ -210,11 +211,17 @@ fn a_renewed_claim_stays_on_the_bar() {
 }
 
 /// The loop's own steps read a claim and name its agent, with no other call.
+/// They move the process to the column's directory, so it is one of this
+/// crate's, which outlives the run.
 #[test]
 fn the_loop_names_the_agent_that_claimed_the_file() {
+    let _cwd = CwdGuard::save();
     files(|t| {
         t.agent(0);
-        claims(t, 0, 0, &["src/a.rs"]);
+        let docs = crate_dir("docs");
+        t.app.state.chdir(&docs).unwrap();
+        on(t, "TOUR.md");
+        claims(t, 0, 0, &[docs.join("TOUR.md").to_str().unwrap()]);
         let mut ctx = RunCtx::for_test();
         until_seen(
             "the loop to name the agent",
