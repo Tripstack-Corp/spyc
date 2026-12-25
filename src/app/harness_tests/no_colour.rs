@@ -6,6 +6,8 @@ use crate::ui::color_depth::{ColorDepth, Colours};
 
 use ratatui::style::{Color, Modifier};
 
+mod marks;
+
 /// What `none` asks of a truecolor terminal.
 const fn colours(none: bool) -> Colours {
     Colours {
