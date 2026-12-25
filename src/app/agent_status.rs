@@ -176,7 +176,7 @@ impl ActivityScan<'_> {
     /// meanwhile. In view, the tab's unseen done and its `+` are seen, and the
     /// turns it finished out of view are recapped (`Effect::AwayRecap`).
     fn settle_attention(&mut self, info: &mut TabInfo, new: AgentActivity, in_view: bool) {
-        info.settle_state(new, self.now);
+        let began = info.settle_state(new, self.now);
         if new == AgentActivity::Blocked {
             info.blocked_since.get_or_insert(self.now);
         } else {
@@ -201,7 +201,10 @@ impl ActivityScan<'_> {
                 turns: 0,
                 last_done: None,
             });
-            if new == AgentActivity::Done && info.notified != AgentActivity::Done {
+            // A finish after one the user has seen counts, though no walk saw
+            // the agent leave `Done` between them.
+            let another = began && info.unseen_done.is_none();
+            if new == AgentActivity::Done && (info.notified != AgentActivity::Done || another) {
                 away.turns = away.turns.saturating_add(1);
                 away.last_done = Some(now);
                 info.unseen_done.get_or_insert(now);

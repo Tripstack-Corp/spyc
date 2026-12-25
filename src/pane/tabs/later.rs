@@ -14,6 +14,8 @@ use crate::pane::engine::ProgramEvent;
 pub struct Later {
     news: u64,
     put_off: Option<u64>,
+    /// The agent said its turn is done before the turn ended.
+    done_early: bool,
 }
 
 impl Later {
@@ -57,11 +59,16 @@ impl TabInfo {
         self.activity == AgentActivity::Blocked && reported != Some(AgentActivity::Blocked)
     }
 
-    /// Take `report`, from the hook's `event` if a hook sent it, as the live one.
+    /// Take `report`, from the hook's `event` if a hook sent it, as the live
+    /// one. A turn the agent itself called done finishes once: its end says
+    /// nothing new.
     pub fn land_report(&mut self, report: ReportedStatus, event: Option<&StatusHookEvent>) {
-        if says_something_new(self.reported.as_ref(), report.status, event) {
+        let done = report.status == AgentActivity::Done;
+        let same_finish = self.later.done_early && done;
+        if !same_finish && says_something_new(self.reported.as_ref(), report.status, event) {
             self.later.heard();
         }
+        self.later.done_early = done && self.turn_open;
         self.reported = Some(report);
     }
 

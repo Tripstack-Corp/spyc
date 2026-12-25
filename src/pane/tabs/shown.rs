@@ -53,20 +53,24 @@ impl TabInfo {
     /// Time `new`, the state the walk at `now` settled on, from when it began.
     /// A done report that decays to idle ends nothing: the agent has been at
     /// rest since its turn finished. A new state ends a "later"
-    /// ([`super::Later`]).
-    pub fn settle_state(&mut self, new: AgentActivity, now: Instant) {
-        let since = match self.state_since {
-            Some((was, since))
-                if was == new || (was, new) == (AgentActivity::Done, AgentActivity::Idle) =>
-            {
-                since
+    /// ([`super::Later`]), and a second request or finish begins a state of its
+    /// own, though no walk saw the agent leave the first. Returns whether a
+    /// state began.
+    pub fn settle_state(&mut self, new: AgentActivity, now: Instant) -> bool {
+        use AgentActivity::{Blocked, Done, Error, Idle};
+        let again = matches!(new, Blocked | Done | Error) && self.state_news != self.later.news();
+        match self.state_since {
+            Some((was, since)) if (was == new && !again) || (was, new) == (Done, Idle) => {
+                self.state_since = Some((new, since));
+                return false;
             }
-            _ => {
-                self.later.heard();
-                now
-            }
-        };
-        self.state_since = Some((new, since));
+            // The report that said so again has been counted as news.
+            Some((was, _)) if was == new => {}
+            _ => self.later.heard(),
+        }
+        self.state_since = Some((new, now));
+        self.state_news = self.later.news();
+        true
     }
 
     /// When the state last settled on began; `None` before the first walk.

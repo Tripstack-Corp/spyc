@@ -160,6 +160,8 @@ pub struct TabInfo {
     /// ([`Self::settle_state`]): how long the agent board says an agent has
     /// been so. Never saved.
     pub state_since: Option<(AgentActivity, std::time::Instant)>,
+    /// What the agent had said ([`Later::news`]) when that state began.
+    pub state_news: u64,
     /// Whether the user has put its agent off (`<` on the agent board).
     pub later: Later,
     /// True while this pane is `^z`-suspended: spyc sent `SIGSTOP` to its
@@ -402,6 +404,7 @@ impl TabInfo {
             away: None,
             blocked_since: None,
             state_since: None,
+            state_news: 0,
             later: Later::default(),
             suspended: false,
             reported: None,
