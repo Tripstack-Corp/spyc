@@ -147,7 +147,6 @@ impl Inventory {
         let Some(dir) = inventory_dir() else {
             return Err("no state directory".into());
         };
-        use std::os::unix::fs::PermissionsExt;
         let src = dir.join(format!("{id}.dat"));
         let dst = dest_dir.join(&item.filename);
         // This user's own plain file, checked on the handle read from.
@@ -168,7 +167,7 @@ impl Inventory {
         };
         crate::pause::at_once_made("copy.begun");
         let put = std::io::copy(&mut from, &mut to)
-            .and_then(|_| to.set_permissions(std::fs::Permissions::from_mode(mode & 0o7777)));
+            .and_then(|_| give_mode(&to, mode & 0o7777));
         if let Err(e) = put {
             // No part of it is left, to be taken for the file.
             let _ = std::fs::remove_file(&dst);
@@ -337,6 +336,21 @@ impl Inventory {
             self.picks.iter().cloned().collect()
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Whether this thread's puts are to a disk that refuses a file's mode, as
+    /// one mounted as another user may.
+    static REFUSES_MODES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn give_mode(file: &std::fs::File, mode: u32) -> std::io::Result<()> {
+    #[cfg(test)]
+    if REFUSES_MODES.get() {
+        return Err(rustix::io::Errno::PERM.into());
+    }
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(mode))
 }
 
 /// The id of the item file `path`, `<id>.json`: its stem, when that is one

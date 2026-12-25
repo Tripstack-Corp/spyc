@@ -136,6 +136,19 @@ impl App {
             .inventory_results
             .sender(self.runtime.pane_wake_tx.clone(), Wake::Inventory);
         let cooking = self.start_cooking();
+        let work = self.inventory_work(op);
+        std::thread::spawn(move || {
+            let _cooking = cooking;
+            let _ = results.send((origin, work()));
+        });
+    }
+
+    /// What the worker does for `op`. A put into an archive counts as a copy into it
+    /// from now on.
+    pub(in crate::app) fn inventory_work(
+        &self,
+        op: InventoryOp,
+    ) -> impl FnOnce() -> InventoryOutcome + Send + use<> {
         let copy_in = match &op {
             InventoryOp::Put { dest_dir, ids } => self.copy_in(dest_dir, || {
                 let items = self.state.inventory.items();
@@ -144,8 +157,7 @@ impl App {
             }),
             _ => None,
         };
-        std::thread::spawn(move || {
-            let _cooking = cooking;
+        move || {
             let mut outcome = run_inventory_op(op);
             if let (InventoryOutcome::Put { err: Some(e), .. }, Some(copy_in)) =
                 (&mut outcome, &copy_in)
@@ -153,8 +165,8 @@ impl App {
                 *e = format!("{e}, so not put into {}", copy_in.archive);
             }
             drop(copy_in);
-            let _ = results.send((origin, outcome));
-        });
+            outcome
+        }
     }
 
     pub(crate) fn apply_inventory_outcomes(&mut self) -> bool {
