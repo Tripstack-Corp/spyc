@@ -113,6 +113,34 @@ fn quitting_while_a_jump_host_asks_leaves_no_ssh() {
     );
 }
 
+/// Keys typed to spyc answer no question of a jump host's `ssh`: a `yes`
+/// typed in spyc accepts no host key.
+#[test]
+fn keys_typed_to_spyc_never_accept_a_jump_hosts_key() {
+    let Some(host) = SshHost::start() else { return };
+    let (_dir, root) = scratch();
+    let _ends = EndsSshs(&root);
+    let lines = behind_a_jump_host(&root, &host);
+    let spyc = Spyc::start_with_config(&root, &host, &lines);
+    spyc.wait_shown("\x1b[?2026l");
+    spyc.type_keys(b":remote connect far\r");
+    patience::until_seen(
+        "the connect to fail or the jump's ssh to ask",
+        Duration::from_millis(50),
+        || spyc.text().contains("connect: ") || spyc.text().contains("authenticity"),
+        || format!("{:?}", spyc.text()),
+    );
+    let known = root.join("known_hosts_of_the_jump");
+    let accepted = || std::fs::read_to_string(&known).expect("read known_hosts");
+    let mut typed = 0;
+    while typed < 60 && accepted().is_empty() {
+        spyc.type_keys(b"yes\r");
+        typed += 1;
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(accepted(), "", "a key accepted after {typed} times yes");
+}
+
 /// spyc has given up on a host whose jump asks: nothing of that connect
 /// still reads the terminal spyc runs on.
 #[test]
