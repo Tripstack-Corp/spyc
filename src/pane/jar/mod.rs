@@ -179,7 +179,7 @@ pub use tokens::{
 pub use upgrade_answer::UpgradeAnswer;
 pub use watch::Watch;
 pub use welcome::Unwelcomed;
-use welcome::{closed_after_hello, jar_ended, unwelcomed_after};
+use welcome::{closed_after_hello, jar_ended, said_of_start, start_refused, unwelcomed_after};
 pub use whose::{Whose, whose};
 
 use link::{JarChild, JarMaster, JarReader, JarReplies, Link, ReplayGate};
@@ -769,8 +769,8 @@ pub fn spawn(
             // Gone before `token` is given back.
             let _ = jar.kill();
             let _ = jar.wait();
-            marked.jar_ended(forget);
-            return Err(e);
+            marked.jar_ended(forget, start_refused(&e));
+            return Err(said_of_start(e, cwd));
         }
     };
     token.its_jar_runs();
@@ -926,6 +926,8 @@ fn answer(
         matches!(jar.try_wait(), Ok(None)) && watch.is_none_or(Watch::wanted)
     });
     got.or_else(|e| match jar.try_wait().context("wait for spyc-jar")? {
+        // Its own word, whether or not its exit has been collected yet.
+        _ if start_refused(&e) => Err(e),
         Some(status) if status.code() == Some(spyc_jar::cli::WIRE_NOT_SERVED) => {
             Err(jar_ended(status))
         }

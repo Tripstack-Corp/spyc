@@ -270,7 +270,8 @@ that the save doesn't. The marks are read before the sessions,
 since a mark goes only once a save says as much as it does: never at a save
 made while its tab was still starting, which says nothing of what that start
 began. So a start that fails once its jar was asked for its program leaves its
-mark too, for the next save to take. A mark whose start
+mark too, for the next save to take, unless the jar said that it couldn't start
+the program. A mark whose start
 began nothing (no process named, its jar never asked, and no jar at its socket)
 is passed over: the program the save names decides. One whose jar was asked, the
 mark's later writes having failed, names no program, and the tab stays refused. A mark is no saved-session field: a spyc that

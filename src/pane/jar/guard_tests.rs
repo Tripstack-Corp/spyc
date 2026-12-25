@@ -600,6 +600,68 @@ fn jar_source(file: &str) -> String {
     crate::guard_support::production_half(&src)
 }
 
+/// spyc says that nothing ran where a jar refuses its first owner with reason 0
+/// (`welcome::start_refused`), so the jar may give an owner that reason only
+/// where its program's start made no process: here, each place that gives it.
+#[test]
+fn a_jar_refuses_an_owner_unspecified_only_where_its_program_didnt_start() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src");
+    let mut given = Vec::new();
+    let mut dirs = vec![src.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|x| x != "rs") {
+                continue;
+            }
+            let file = path.strip_prefix(&src).unwrap().to_str().unwrap();
+            let lines = jar_source(file);
+            given.extend(
+                (lines.lines().map(str::trim))
+                    .filter(|l| l.contains("reason::UNSPECIFIED") && !l.starts_with("//"))
+                    .map(|l| (file.to_string(), l.to_string())),
+            );
+        }
+    }
+    given.sort();
+    let expected = [
+        ("jar/accept.rs", "reason::UNSPECIFIED,"),
+        ("jar/accept.rs", "refuse(reason::UNSPECIFIED, why.clone());"),
+        ("jar/conn.rs", "reason: reason::UNSPECIFIED,"),
+    ]
+    .map(|(f, l)| (f.to_string(), l.to_string()));
+    assert_eq!(given, expected, "each place that gives reason 0");
+    let accept = jar_source("jar/accept.rs");
+    let squashed: String = accept.split_whitespace().collect::<Vec<_>>().join(" ");
+    for shape in [
+        // The first: never an owner's.
+        "Role::Lookup | Role::Owner => Ok(()), Role::Reader | Role::Program if",
+        // The second: the start's own error.
+        "match shared.start_program(&st) { Ok(Some(pid)) => \
+         super::life::watch_start(shared, pid, st.log.head), Ok(None) => {} Err(e) => { \
+         drop(st); let why = format!(\"the program didn't start: {e:#}\"); \
+         refuse(reason::UNSPECIFIED, why.clone());",
+    ] {
+        assert!(squashed.contains(shape), "accept.rs no longer has: {shape}");
+    }
+    // The third answers a detach, which only a welcomed owner sends.
+    let conn = jar_source("jar/conn.rs");
+    assert!(conn.contains("the owner wasn't detached: no thread for it"));
+    // The start's error is the spawn's own: nothing after it can fail.
+    let pty: String = jar_source("pty.rs")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        pty.contains("let child = cmd.spawn().context(\"spawn the program\")?; Ok(child.id()) }"),
+        "a jar's start can fail once its program has a process"
+    );
+}
+
 /// #2091: "A jar's time limits" gives each limit `spyc_jar::limits`
 /// publishes at the value the jar keeps, so a client sizing its waits from
 /// the table outwaits the jar. A new published `Duration` fails this until

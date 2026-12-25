@@ -1,7 +1,8 @@
 //! Why a new jar's start failed before the jar welcomed spyc (#1473): a jar
 //! that ended after spyc's hello reached it may have started the tab's
 //! program, so its tab reads `[jar lost]`; one that ended before, or that
-//! doesn't speak this wire version, started nothing. A session's start whose
+//! doesn't speak this wire version, or that says it couldn't start the program,
+//! started nothing. A session's start whose
 //! own jar exited says so here too, in the same words (#1742).
 
 use super::NoUsableJar;
@@ -43,6 +44,35 @@ pub(super) fn closed_after_hello(e: &anyhow::Error) -> bool {
 }
 
 impl std::error::Error for Unwelcomed {}
+
+/// Whether `e`, from a start's wait for its welcome, is its jar's own word
+/// that it couldn't start the program: the OS made no process for it, so
+/// nothing ran. By the reason alone, which an owner is given for nothing else
+/// (`a_jar_refuses_an_owner_unspecified_only_where_its_program_didnt_start`); a
+/// refusal for any other, one spyc doesn't know among them, says no such thing.
+pub(super) fn start_refused(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<spyc_jar::client::Refusal>()
+        .is_some_and(|r| r.reason == spyc_jar::proto::reason::UNSPECIFIED)
+}
+
+/// What a tab says of the start in `cwd` that failed with `e`: of one its jar
+/// refused ([`start_refused`]), that its directory isn't there, when it isn't,
+/// else the jar's words. Any other says it as it is.
+pub(super) fn said_of_start(e: anyhow::Error, cwd: &std::path::Path) -> anyhow::Error {
+    if !start_refused(&e) {
+        return e;
+    }
+    if matches!(cwd.try_exists(), Ok(false)) {
+        let cwd = spyc_jar::clean::shown_path(&cwd.to_string_lossy(), CWD_AT_MOST);
+        return anyhow::anyhow!(
+            "this tab's program didn't start: its directory, {cwd}, isn't there"
+        );
+    }
+    e.context("this tab's jar ran nothing")
+}
+
+/// The most columns of a directory's path a tab shows.
+const CWD_AT_MOST: usize = 200;
 
 /// Why a new jar's start failed once its socket was there, other than by
 /// its connection closing: the jar may have started the tab's program by

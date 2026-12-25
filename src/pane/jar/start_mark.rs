@@ -289,16 +289,21 @@ impl Marked {
     }
 
     /// The start failed and `jar::spawn` has reaped its jar. One that no
-    /// owner's hello had gone to, as the mark on disk says, ran nothing. Else
-    /// what it ran may run on, and the mark on disk, which says that it was
-    /// asked, is never taken off it. Its token is `start_token`'s to give back.
-    pub(super) fn jar_ended(self, forget: &Forget) {
+    /// owner's hello had gone to, as the mark on disk says, ran nothing, nor
+    /// did one that `refused` it as its program couldn't be started
+    /// (`welcome::start_refused`): the mark goes. Else what it ran may run on,
+    /// and the mark on disk, which says that it was asked, is never taken off
+    /// it. Its token is `start_token`'s to give back.
+    pub(super) fn jar_ended(self, forget: &Forget, refused: bool) {
         let said = self.path.as_deref().and_then(read);
-        if said.is_some_and(|said| said.start.unasked) {
-            forget.never_asked();
-        } else {
+        if !refused && !said.is_some_and(|said| said.start.unasked) {
             self.keep();
+            return;
         }
+        if let Some(path) = self.path.as_deref().filter(|_| refused) {
+            unmark(path);
+        }
+        forget.never_asked();
     }
 
     /// The jar of this start, at `socket` in `place`, has welcomed it as the
@@ -1123,11 +1128,17 @@ mod tests {
         let marked = started();
         super::asking(&place.tokens, &socket).unwrap();
         super::super::tokens::save(&place, &socket, b"t").unwrap();
-        marked.jar_ended(&forget);
+        marked.jar_ended(&forget, false);
         super::super::tokens::put_back(&place, &socket, None).unwrap();
         assert_eq!(left().len(), 1, "the mark went with the token");
         assert!(super::super::tokens::load(&place, &socket).is_none());
         assert!(!forget.ran_nothing());
+        // Asked, and its jar refused: it couldn't start the program.
+        let marked = started();
+        super::asking(&place.tokens, &socket).unwrap();
+        marked.jar_ended(&forget, true);
+        assert_eq!(left(), [], "a refused start left its mark");
+        assert!(forget.ran_nothing());
     }
 
     /// A failed start's mark, `starter`'s, beside its jar's token.
