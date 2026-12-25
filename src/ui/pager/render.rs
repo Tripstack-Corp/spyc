@@ -9,6 +9,7 @@ use ratatui::{
     widgets::{Block, Borders, Clear, Paragraph},
 };
 
+use crate::ui::display_width;
 use crate::ui::theme::Theme;
 
 use super::{Mount, PagerView, VisualKind};
@@ -92,17 +93,23 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
         let title_style = Style::default()
             .fg(theme.prompt_prefix)
             .add_modifier(Modifier::BOLD);
-        let title_line: Line<'static> = if let Some(ref msg) = view.flash {
-            Line::from(vec![
+        // A flash with no room beside the title takes its place: the next key
+        // brings the title back.
+        let fits = |msg: &str| {
+            let room = usize::from(inner_area.width.saturating_sub(2));
+            display_width(&view.title) + display_width(msg) + 6 <= room
+        };
+        let title_line: Line<'static> = match &view.flash {
+            Some(msg) if fits(msg) => Line::from(vec![
                 Span::styled(format!("  {}  ", view.title), title_style),
                 Span::styled(format!(" {msg} "), flash_style),
                 Span::styled("  ", title_style),
-            ])
-        } else {
-            Line::from(Span::styled(
+            ]),
+            Some(msg) => Line::from(Span::styled(format!("  {msg}  "), flash_style)),
+            None => Line::from(Span::styled(
                 format!("  {}   ({} lines)  ", view.title, view.lines.len()),
                 title_style,
-            ))
+            )),
         };
         let title_right = format!("  {pos}  ");
         Block::default()
