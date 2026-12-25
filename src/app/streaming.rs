@@ -441,11 +441,11 @@ impl App {
                     self.state
                         .note_event(&format!("{}: {note}", entry.info.shown_label()));
                 }
-                if drained && entry.pane.starting() {
-                    // spyc's own words while its jar starts: drawn, and no
-                    // output of its program's.
-                    pane_had_output |= i == active_idx && project == in_view;
-                } else if drained {
+                let driven = i == active_idx && project == in_view;
+                pane_had_output |= drained && driven;
+                // What a tab says while its jar starts is spyc's, no output
+                // of its program's.
+                if drained && !entry.pane.starting() {
                     // Output stamp for EVERY tab (active + background) — the
                     // activity dot tracks live output, not just unseen output.
                     entry.info.last_output_at = Some(now);
@@ -468,9 +468,7 @@ impl App {
                     }
                     // Every tab but the one the user drives gets its `+`: no
                     // one sees a project out of view, its active tab included.
-                    if i == active_idx && project == in_view {
-                        pane_had_output = true;
-                    } else {
+                    if !driven {
                         entry.info.has_activity = true;
                         if project == in_view {
                             needs_draw = true;

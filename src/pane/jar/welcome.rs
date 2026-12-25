@@ -45,6 +45,28 @@ pub(super) fn closed_after_hello(e: &anyhow::Error) -> bool {
 
 impl std::error::Error for Unwelcomed {}
 
+/// Why a start that asked its jar at `socket` for the program failed, from
+/// `e`, what its wait for the welcome met, and `ended`, the jar's exit where
+/// it has been collected.
+pub(super) fn why_unwelcomed(
+    e: anyhow::Error,
+    ended: Option<std::process::ExitStatus>,
+    socket: &std::path::Path,
+) -> anyhow::Error {
+    match ended {
+        // Its own word, whether or not its exit has been collected yet.
+        _ if start_refused(&e) => e,
+        Some(status) if status.code() == Some(spyc_jar::cli::WIRE_NOT_SERVED) => jar_ended(status),
+        // Past its hello, the jar may have started the program; its
+        // connection closing then is its end, whether or not its exit has
+        // been collected yet.
+        Some(status) => Unwelcomed(Some(status)).into(),
+        None if e.is::<super::start_mark::NotAsked>() => e,
+        None if closed_after_hello(&e) => Unwelcomed(None).into(),
+        None => unwelcomed_after(&e, socket),
+    }
+}
+
 /// Whether `e`, from a start's wait for its welcome, is its jar's own word
 /// that it couldn't start the program: the OS made no process for it, so
 /// nothing ran. By the reason alone, which an owner is given for nothing else

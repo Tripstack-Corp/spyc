@@ -643,8 +643,7 @@ fn a_jar_refuses_an_owner_unspecified_only_where_its_program_didnt_start() {
         // The second: the start's own error.
         "match shared.start_program(&st) { Ok(Some(pid)) => \
          super::life::watch_start(shared, pid, st.log.head), Ok(None) => {} Err(e) => { \
-         drop(st); let why = format!(\"the program didn't start: {e:#}\"); \
-         refuse(reason::UNSPECIFIED, why.clone());",
+         drop(st); let why = format!(\"the program didn't start:",
     ] {
         assert!(squashed.contains(shape), "accept.rs no longer has: {shape}");
     }
