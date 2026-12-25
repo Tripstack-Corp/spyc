@@ -185,7 +185,7 @@ spyc sent to the terminal scanned. No escape code got through the pager, a `!`
 capture or `cat` in a shell tab. The test also found two faults: the pager drops hidden
 characters without marking them, and lets a text-direction character in a file's
 name through to its title (#2487); and a text file with one byte that isn't UTF-8
-won't open (#2486).
+wouldn't open (#2486, fixed for 3.1).
 
 **What it means for spyc.** Rex is no longer only a layer beneath: it is growing
 a file manager, and its agents can ask it which file is selected, which is the

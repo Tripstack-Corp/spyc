@@ -51,6 +51,10 @@ spyc.
   (vim parity). Footer reads
   `-- VISUAL BLOCK --  L{lo}-L{hi} C{lo}-C{hi}  ({rows}×{cols})`
 - A binary file opens as a hex dump
+- A text file that **isn't all UTF-8** (an old Latin-1 or Windows-1252 file, a
+  log with a bad byte) opens with `�` where those bytes are and `not UTF-8` in
+  its title. `v` and `p` open the file itself, so its bytes stay as they are; a
+  yank copies the `�` and says so.
 - **H** / **F1** the pager's own help
 - **Markdown viewer** — `.md`/`.markdown` files open in rendered
   mode by default: headings styled, lists with bullets, fenced

@@ -83,26 +83,20 @@ fn build_view_of(
     }
     if shell::looks_like_text(path) {
         let file_size = std::fs::metadata(path).map_or(0, |m| m.len());
-        // Big files used to OOM us: read_to_string + syntect every
+        // Big files used to OOM us: reading it all + syntect every
         // token = file size × ~50 in pager state. Cap at
         // MAX_PAGER_BYTES; past that, load just MAX_PAGER_LINES of
         // plain text and tell the user how to hand off to $PAGER
         // for the full thing.
-        let load_result = if file_size > crate::fs::ops::MAX_PAGER_BYTES {
-            crate::fs::ops::read_truncated(path, crate::fs::ops::MAX_PAGER_LINES)
-        } else {
-            std::fs::read_to_string(path).map(|c| {
-                let n = c.lines().count();
-                (c, n, false)
-            })
+        let Some(crate::fs::ops::FileText {
+            text,
+            truncated,
+            not_utf8,
+        }) = crate::fs::ops::read_text(path, file_size).map_err(|e| format!("read: {e}"))?
+        else {
+            return hex_view(path, &name, theme);
         };
-        let (content, _line_count, truncated) = match load_result {
-            Ok(t) => t,
-            Err(e) => {
-                return Err(format!("read: {e}"));
-            }
-        };
-        let content = expand_tabs(&content);
+        let content = expand_tabs(&text);
         let is_md = crate::ui::markdown::is_markdown_path(path);
         // JSON pretty-print: try parse + canonical re-emit. On a
         // successful parse with output differing from the raw
@@ -263,18 +257,21 @@ fn build_view_of(
             v
         };
         view.source_path = Some(path.to_path_buf());
+        if not_utf8 {
+            view.title.push_str(" · not UTF-8");
+            view.not_utf8 = true;
+        }
         Ok(view)
     } else {
-        // Binary file: hex dump via pretty-hex (styled in the ui layer).
-        match crate::ui::hex::hex_dump_lines(path, theme) {
-            Ok(lines) => {
-                let mut view = PagerView::new_plain(format!("{name} [hex]"), Vec::new());
-                view.lines = lines;
-                Ok(view)
-            }
-            Err(e) => Err(format!("hex: {e}")),
-        }
+        hex_view(path, &name, theme)
     }
+}
+
+/// The view of a binary file called `name`: a hex dump via pretty-hex, styled
+/// in the ui layer.
+fn hex_view(path: &Path, name: &str, theme: &crate::ui::theme::Theme) -> Result<PagerView, String> {
+    let lines = crate::ui::hex::hex_dump_lines(path, theme).map_err(|e| format!("hex: {e}"))?;
+    Ok(PagerView::new_styled(format!("{name} [hex]"), lines))
 }
 
 /// Expand tab characters to spaces at 8-column tab stops (the pager renders
@@ -480,44 +477,57 @@ mod tests {
             assert_eq!(hits.len(), 1);
             assert_eq!(hits[0].line, paged as u64, "{name}: grep");
             assert_eq!(hits[0].text, rows[paged - 1], "{name}: grep");
-            assert_eq!(blamed.expect("a line").lineno as usize, paged, "{name}: blame");
+            assert_eq!(
+                blamed.expect("a line").lineno as usize,
+                paged,
+                "{name}: blame"
+            );
 
             let diff = crate::git::diff_model::diff_head_to_worktree(&root, &[]).unwrap();
             let DiffKind::Text(hunks) = &diff.files[0].kind else {
                 panic!("{name}: a text diff: {:?}", diff.files[0].kind);
             };
-            let at = hunks[0].lines.iter().filter(|l| l.origin != LineOrigin::Remove);
+            let at = hunks[0]
+                .lines
+                .iter()
+                .filter(|l| l.origin != LineOrigin::Remove);
             let above = at.take_while(|l| !l.text.contains("needle")).count();
             assert_eq!(hunks[0].new_start as usize + above, paged, "{name}: diff");
         }
     }
 
-    /// A pager on the Latin-1 file `path`, and what `key` in it asks for.
-    fn pressed(path: &std::path::Path, key: char) -> Vec<Effect> {
+    /// What the last of `keys` asks for, pressed in a pager on the file `path`.
+    fn pressed(path: &std::path::Path, keys: &str) -> Vec<Effect> {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         let mut app = App::test_app(path.parent().unwrap().to_path_buf());
         let view = app.build_pager_view_for_file(path, None).expect("it opens");
         app.set_pager(view);
-        app.handle_pager_key(crossterm::event::KeyEvent::new(
-            crossterm::event::KeyCode::Char(key),
-            crossterm::event::KeyModifiers::NONE,
-        ))
+        let press = |k| app.handle_pager_key(KeyEvent::new(KeyCode::Char(k), KeyModifiers::NONE));
+        keys.chars().map(press).last().expect("a key")
     }
 
-    /// A copy can't hold the file's odd bytes, so the user hears that it holds
-    /// marks. A UTF-8 file's copy says what it always did.
+    /// A copy can't hold the file's odd bytes, so the user hears when it holds
+    /// marks: from `y`, `Y` or a selection, and only when there is one in it.
     #[test]
     fn a_yank_says_when_it_holds_marks_and_not_the_files_bytes() {
         let dir = tempfile::tempdir().unwrap();
-        for (bytes, marks) in [(&b"caf\xe9\n"[..], true), ("caf\u{fffd}\n".as_bytes(), false)] {
-            let path = dir.path().join("menu.txt");
+        let path = dir.path().join("menu.txt");
+        let latin1: &[u8] = b"caf\xe9\nplain\n";
+        let utf8 = "caf\u{fffd}\nplain\n".as_bytes();
+        for (bytes, keys, marks) in [
+            (latin1, "y", true),
+            (latin1, "Y", true),
+            (latin1, "VVy", true),
+            (latin1, "VjVy", false),
+            (utf8, "y", false),
+            (utf8, "VVy", false),
+        ] {
             std::fs::write(&path, bytes).unwrap();
-            for key in ['y', 'Y'] {
-                let effects = pressed(&path, key);
-                let [Effect::CopyToPagerClipboard { ok_msg, .. }] = effects.as_slice() else {
-                    panic!("`{key}` copies: {effects:?}");
-                };
-                assert_eq!(ok_msg.contains("UTF-8"), marks, "`{key}`: {ok_msg}");
-            }
+            let effects = pressed(&path, keys);
+            let [Effect::CopyToPagerClipboard { ok_msg, .. }] = effects.as_slice() else {
+                panic!("`{keys}` copies: {effects:?}");
+            };
+            assert_eq!(ok_msg.contains("UTF-8"), marks, "`{keys}`: {ok_msg}");
             assert_eq!(std::fs::read(&path).unwrap(), bytes);
         }
     }
@@ -528,7 +538,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("menu.txt");
         std::fs::write(&path, b"caf\xe9\n").unwrap();
-        let asked = format!("{:?}", pressed(&path, 'v'));
+        let asked = format!("{:?}", pressed(&path, "v"));
         assert!(asked.contains("menu.txt"), "{asked}");
         assert_eq!(std::fs::read(&path).unwrap(), b"caf\xe9\n");
     }

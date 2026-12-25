@@ -259,6 +259,9 @@ pub struct PagerView {
     /// directly in `$EDITOR`. When `None`, content is a buffer (command
     /// output, help, etc.) and `v` uses a temp file.
     pub source_path: Option<std::path::PathBuf>,
+    /// The file on disk isn't all UTF-8: `lines` has U+FFFD where it has other
+    /// bytes, so a copy of them isn't the file's text ([`Self::copied`]).
+    pub not_utf8: bool,
     /// When set, the pager acts as a picker: j/k move a highlighted cursor
     /// instead of scrolling, and Enter selects. The value is the 0-based
     /// line index of the highlighted row.
