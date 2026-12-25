@@ -298,13 +298,37 @@ fn a_held_look_at_the_repository_holds_up_no_key_and_no_quit() {
     drop(gate);
 }
 
+/// A folder on a disk that stops answering once it has been listed: while the
+/// process's own move there is held, spyc still takes a key and a quit.
+#[test]
+fn a_held_move_of_the_process_cwd_holds_up_no_key_and_no_quit() {
+    let (_dir, root) = scratch();
+    let folder = root.join("folder");
+    std::fs::create_dir_all(folder.join("sub")).unwrap();
+
+    let dir = root.join("pauses").display().to_string();
+    let vars = [("SPYC_PAUSE", MOVE), ("SPYC_PAUSE_DIR", dir.as_str())];
+    let mut spyc = Spyc::start_in(&folder, &root, &vars);
+    spyc.wait_drawn();
+    let (fifo, _) = pause_at(&root, MOVE);
+    spyc.type_keys(b"\r");
+    let gate = stands_at(&spyc, &fifo, MOVE);
+    takes_a_key_and_quits(&mut spyc);
+    drop(gate);
+}
+
 /// The FIFO of the point `name` made now, so what passed it before the first
 /// frame passed freely, and its write end once spyc stands there.
 fn held_from_now_on(spyc: &Spyc, root: &Path, name: &str) -> spyc_jar::pause::Gate {
     let (fifo, _) = pause_at(root, name);
+    stands_at(spyc, &fifo, name)
+}
+
+/// The write end of `fifo`, the point `name`'s, once spyc stands there.
+fn stands_at(spyc: &Spyc, fifo: &Path, name: &str) -> spyc_jar::pause::Gate {
     let mut waiting = patience::Patience::new("spyc to stand at the point");
     loop {
-        match spyc_jar::pause::Gate::open_now(&fifo) {
+        match spyc_jar::pause::Gate::open_now(fifo) {
             Ok(gate) => return gate,
             Err(e) => assert_eq!(e.raw_os_error(), Some(libc::ENXIO), "{e}"),
         }
@@ -377,6 +401,9 @@ const EXCLUDES: &str = "git.excludes";
 
 /// The point a look at a repository's own files waits at.
 const LOOK: &str = "git.look";
+
+/// The point the process's move to the focused column's folder waits at.
+const MOVE: &str = "process.cwd";
 
 /// The point `App::new` waits at.
 const APP_NEW: &str = "app.new";

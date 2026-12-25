@@ -445,6 +445,7 @@ fn notify(system: Option<(String, String)>, osc9: Option<String>, bell: bool) {
 /// Move the process to `dir`. A failure (the dir vanished) leaves the settle
 /// seeing divergence, so it retries once the column moves on.
 fn set_process_cwd(dir: &std::path::Path) {
+    crate::pause::at_once_made("process.cwd");
     if let Err(e) = std::env::set_current_dir(dir) {
         crate::spyc_debug!("process cwd → {}: {e}", dir.display());
     }
