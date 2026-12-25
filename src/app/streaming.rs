@@ -930,13 +930,12 @@ mod drain_tests {
     #[test]
     fn the_pager_follows_output_only_for_a_reader_at_the_bottom() {
         with_app(|app| {
-            // A `cat` held between line 29 and its newline while line 30 is
-            // typed: the terminal's echo lands in the middle of its line.
-            app.start_capture(
-                "head -n 28; read -r l; printf %s \"$l\"; read -r l; printf '\\n%s\\n' \"$l\"; cat",
-                "cat",
-                "cat",
-            );
+            // Printed by the program, not typed: the terminal's echo of a
+            // typed line can land inside a line the program is printing.
+            let lines = numbered_lines("line ", 1..=30);
+            let dir = app.state.cur().listing.dir.clone();
+            std::fs::write(dir.join("lines"), &lines).unwrap();
+            app.start_capture("cat lines; read -r go; echo more; cat", "cat", "cat");
             app.view
                 .project()
                 .pager
@@ -944,14 +943,8 @@ mod drain_tests {
                 .unwrap()
                 .last_viewport_h
                 .set(10);
-            let lines = numbered_lines("line ", 1..=29);
-            write_to_capture(app, lines.as_bytes());
-            drain_capture_until(app, "the program's line 29", |a| {
-                pager_rows(a).iter().filter(|l| *l == "line 29").count() == 2
-            });
-            write_to_capture(app, b"line 30\n");
             drain_capture_until(app, "thirty lines", |a| {
-                pager_rows(a).iter().filter(|l| *l == "line 30").count() == 2
+                pager_rows(a).iter().eq(lines.lines())
             });
             let view = app.view.project().pager.as_ref().unwrap();
             assert!(
@@ -962,7 +955,7 @@ mod drain_tests {
             );
 
             app.view.project_mut().pager.as_mut().unwrap().scroll = 0;
-            write_to_capture(app, b"more\n");
+            write_to_capture(app, b"\n");
             drain_capture_until(app, "more output", |a| {
                 pager_rows(a).iter().any(|l| l == "more")
             });
