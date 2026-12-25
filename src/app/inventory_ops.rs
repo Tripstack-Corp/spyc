@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use super::{App, Wake};
-use crate::state::inventory::Inventory;
+use crate::state::inventory::{Inventory, Refused};
 
 /// Inventory operations that involve filesystem IO.
 ///
@@ -60,12 +60,46 @@ pub enum InventoryOutcome {
         count: usize,
         /// Where each file that was put is.
         put: Vec<PathBuf>,
-        /// The first item that wasn't put, and why.
+        /// How many items weren't put, and the first of them and why.
+        failed: usize,
         err: Option<String>,
-        /// The first that was, but without its mode.
-        refused: Option<String>,
+        /// How many were, but without their mode, and the first of them.
+        lost: usize,
+        refused: Option<Refused>,
+        /// The archive they were put into.
+        archive: Option<String>,
         dest_dir: PathBuf,
     },
+}
+
+/// What a `p` of `put` and `failed` items has to say when one wasn't put, or `lost`
+/// its mode: how many, then the first one's cause, which is what a narrow screen
+/// cuts.
+fn put_trouble(
+    put: usize,
+    (failed, err): (usize, Option<&str>),
+    (lost, refused): (usize, Option<&Refused>),
+    archive: Option<&str>,
+) -> Option<String> {
+    let of = put + failed;
+    let into = archive.map_or_else(String::new, |archive| {
+        format!(" into {}", crate::ui::status::truncate_middle(archive, 30))
+    });
+    let whose = if lost == 1 { "its" } else { "their" };
+    match (err, refused) {
+        (Some(e), _) if of == 1 => Some(format!("not put{into}: {e}")),
+        (Some(e), None) => Some(format!("{failed} of {of} not put{into}: {e}")),
+        (Some(e), Some(_)) => Some(format!(
+            "{failed} of {of} not put{into}, {lost} lost {whose} mode: {e}"
+        )),
+        (None, Some(Refused { name, mode, why })) if of == 1 => Some(format!(
+            "{name} is put, but its mode {mode:o} was refused: {why}"
+        )),
+        (None, Some(Refused { name, mode, why })) => Some(format!(
+            "{lost} of {of} lost {whose} mode: {name} ({mode:o}): {why}"
+        )),
+        (None, None) => None,
+    }
 }
 
 pub fn run_inventory_op(op: InventoryOp) -> InventoryOutcome {
@@ -106,10 +140,12 @@ pub fn run_inventory_op(op: InventoryOp) -> InventoryOutcome {
             let mut put = Vec::new();
             let mut removed = Vec::new();
             let mut first_err = None;
+            let mut lost = 0;
             let mut refused = None;
             for id in &ids {
                 match inv.put_item(id, &dest_dir) {
                     Ok(file) => {
+                        lost += usize::from(file.refused.is_some());
                         refused = refused.or(file.refused);
                         put.push(file.at);
                         removed.push(id.clone());
@@ -126,9 +162,12 @@ pub fn run_inventory_op(op: InventoryOp) -> InventoryOutcome {
             }
             InventoryOutcome::Put {
                 count: put.len(),
+                failed: ids.len() - put.len(),
                 put,
                 err: first_err,
+                lost,
                 refused,
+                archive: None,
                 dest_dir,
             }
         }
@@ -168,13 +207,11 @@ impl App {
         };
         move || {
             let mut outcome = run_inventory_op(op);
-            if let (InventoryOutcome::Put { put, err, .. }, Some(copy_in)) =
+            if let (InventoryOutcome::Put { put, archive, .. }, Some(copy_in)) =
                 (&mut outcome, &copy_in)
             {
                 copy_in.brought(put);
-                if let Some(e) = err {
-                    *e = format!("{e}, so not put into {}", copy_in.archive);
-                }
+                *archive = Some(copy_in.archive.clone());
             }
             drop(copy_in);
             outcome
@@ -235,8 +272,11 @@ impl App {
             InventoryOutcome::Cleared => {}
             InventoryOutcome::Put {
                 count,
+                failed,
                 err,
+                lost,
                 refused,
+                archive,
                 dest_dir,
                 ..
             } => {
@@ -245,8 +285,10 @@ impl App {
                     self.state
                         .flash_info(format!("put {count} file(s) to {}", dest.display()));
                 }
-                if let Some(e) = err.or(refused) {
-                    self.state.flash_error(e);
+                let failed = (failed, err.as_deref());
+                let lost = (lost, refused.as_ref());
+                if let Some(said) = put_trouble(count, failed, lost, archive.as_deref()) {
+                    self.state.flash_error(said);
                 }
             }
         }
@@ -470,13 +512,13 @@ mod tests {
         let both = said_of(&three, &["a.txt"], true);
         assert_eq!(
             both,
-            "1 of 3 not put, 2 put without their mode: a.txt already exists"
+            "1 of 3 not put, 2 lost their mode: a.txt already exists"
         );
         let failed = said_of(&three, &["a.txt", "c.txt"], false);
         assert_eq!(failed, "2 of 3 not put: a.txt already exists");
         let lost = said_of(&three, &[], true);
         assert!(
-            lost.starts_with("2 of 3 put without their mode: b.txt (4755): "),
+            lost.starts_with("2 of 3 lost their mode: b.txt (4755): "),
             "{lost}"
         );
         assert!(lost.contains("not permitted"), "{lost}");

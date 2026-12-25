@@ -34,8 +34,21 @@ pub struct CachedItem {
 #[derive(Debug)]
 pub struct Put {
     pub at: PathBuf,
-    /// Why the file hasn't the item's mode, when the folder refused it.
-    pub refused: Option<String>,
+    /// Set when the file hasn't the item's mode, as the disk refused it.
+    pub refused: Option<Refused>,
+}
+
+/// The mode a disk refused a file, and why.
+#[derive(Debug)]
+pub struct Refused {
+    pub name: String,
+    pub mode: u32,
+    pub why: String,
+}
+
+/// `name` as a one-line message has room for it.
+fn shown(name: &str) -> String {
+    crate::ui::status::truncate_middle(name, 30)
 }
 
 /// File-backed inventory. Items live in the cache directory as
@@ -146,7 +159,7 @@ impl Inventory {
     }
 
     /// Put a cached item to a destination directory. Copies the cached
-    /// content with the original filename.
+    /// content with the original filename. The error starts with that name.
     pub fn put_item(&self, id: &str, dest_dir: &Path) -> Result<Put, String> {
         let item = self
             .items
@@ -158,9 +171,10 @@ impl Inventory {
         use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
         let src = dir.join(format!("{id}.dat"));
         let dst = dest_dir.join(&item.filename);
+        let name = shown(&item.filename);
         // This user's own plain file, checked on the handle read from.
-        let (mut from, was) = crate::state::private::open_stored(&src)
-            .map_err(|e| format!("put failed: {}: {e}", item.filename))?;
+        let (mut from, was) =
+            crate::state::private::open_stored(&src).map_err(|e| format!("{name}: {e}"))?;
         // An item 2.4.0 yanked records no mode: its copy kept the file's.
         let mode = item.mode.unwrap_or(was) & 0o7777;
         // No wider than the item from the first byte, and for good on a disk that
@@ -173,9 +187,9 @@ impl Inventory {
         {
             Ok(to) => to,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                return Err(format!("{} already exists", dst.display()));
+                return Err(format!("{name} already exists"));
             }
-            Err(e) => return Err(format!("put failed: {}: {e}", dst.display())),
+            Err(e) => return Err(format!("{name}: {e}")),
         };
         crate::pause::at_once_made("copy.begun");
         if let Err(e) = std::io::copy(&mut from, &mut to) {
@@ -186,13 +200,15 @@ impl Inventory {
             if made.is_some() && made == std::fs::symlink_metadata(&dst).map(id).ok() {
                 let _ = std::fs::remove_file(&dst);
             }
-            return Err(format!("put failed: {}: {e}", item.filename));
+            return Err(format!("{name}: {e}"));
         }
         // A file made with its mode has it, though the disk lets nobody give one.
         let has_it = || to.metadata().is_ok_and(|m| m.mode() & 0o7777 == mode);
-        let refused = give_mode(&to, mode).err().filter(|_| !has_it()).map(|e| {
-            let name = &item.filename;
-            format!("{name} is put, but its mode {mode:o} was refused: {e}")
+        let refused = give_mode(&to, mode).err().filter(|_| !has_it());
+        let refused = refused.map(|e| Refused {
+            name,
+            mode,
+            why: e.to_string(),
         });
         Ok(Put { at: dst, refused })
     }

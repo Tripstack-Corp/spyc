@@ -166,7 +166,7 @@ fn a_copy_that_fails_brings_nothing(members: &[&str], by_c: bool) {
     let why = if by_c {
         "big.txt not copied into pkg.zip"
     } else {
-        "so not put into pkg.zip"
+        "not put into pkg.zip: big.txt"
     };
     assert!(shows(why), "it isn't said: {:?}", spyc.text());
     spyc.quit_spyc();

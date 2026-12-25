@@ -214,7 +214,10 @@ Inside the **inventory view** (`i`):
 
 A `p` that fails part-way, as on a full disk, leaves no part of the file and keeps
 the item. On a disk that refuses the file's mode, the file is put without it, no
-more open to others than the item was, and spyc says so.
+more open to others than the item was, and spyc says so. A `p` of several items
+goes on past one that fails. It says how many weren't put, how many lost their
+mode and why the first one did: `1 of 3 not put, 2 lost their mode: a.txt already
+exists`.
 
 Picks feed into file operations and shell commands, where they become
 `%`. Inventory files are put down with `p` or piped to the pane with
