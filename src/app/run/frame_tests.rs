@@ -36,7 +36,8 @@ fn handed(prepare: impl FnOnce(&mut App), around: impl Fn(&mut dyn FnMut())) -> 
         let handed = handed_over(|| {
             around(&mut || {
                 ctx.draw.mark(2);
-                app.render_frame(&mut terminal, &foreground, false, false, &mut ctx)
+                let now = ctx.last_refresh;
+                app.render_frame(&mut terminal, &foreground, false, false, now, &mut ctx)
                     .unwrap();
             });
         });

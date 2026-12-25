@@ -29,7 +29,7 @@ impl App {
                 if self.arrow_is_throttled(&key, now) {
                     return Ok(DispatchFlow::Continue);
                 }
-                self.act_on(ev, ctx, run)?;
+                self.act_on(ev, now, ctx, run)?;
                 // An executor's flash lands after the handler, so it is moved here
                 // too: the pager covers the status bar (#166).
                 if std::mem::take(&mut self.view.input_went_to_pager) {
@@ -37,7 +37,7 @@ impl App {
                 }
             }
             // A mouse event comes only while `[mouse] capture` is on.
-            Event::Paste(_) | Event::Mouse(_) => self.act_on(ev, ctx, run)?,
+            Event::Paste(_) | Event::Mouse(_) => self.act_on(ev, now, ctx, run)?,
             Event::Resize(cols, rows) => {
                 ctx.draw.mark(2);
                 self.follow_window(Some((cols, rows)));
@@ -52,6 +52,7 @@ impl App {
     fn act_on(
         &mut self,
         ev: Event,
+        now: Instant,
         ctx: &mut RunCtx,
         run: &mut dyn FnMut(&mut Self, Vec<Effect>),
     ) -> Result<()> {
@@ -59,6 +60,9 @@ impl App {
         let focus = self.state.active_project().focus;
         let effects = self.handle_input(ev)?;
         let sent = passes && only_typed(&effects);
+        if (effects.iter()).any(|effect| matches!(effect, Effect::SendToPane { .. })) {
+            ctx.draw.typed(now);
+        }
         run(self, effects);
         if !sent || self.input_may_redraw() || self.state.active_project().focus != focus {
             ctx.draw.mark(2);

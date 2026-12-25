@@ -8,9 +8,12 @@
 #[cfg(test)]
 mod frame_tests;
 mod input;
+mod pace;
 mod perf;
 
 use crate::spyc_debug;
+
+pub(super) use pace::Draw;
 
 use super::proc::Ending;
 use super::sources::{coalesce_recv, take_reader_result};
@@ -19,40 +22,6 @@ use super::{
     App, Duration, Effect, Event, ForegroundExec, KeyEventKind, Message, PathBuf, Result,
     Scheduler, Tui, spawn_input_reader,
 };
-
-/// Per-iteration draw accumulator for the event loop. `dirty` is an OR
-/// across every step in an iteration; `reason` is last-writer-wins,
-/// matching the old `draw_reason = N` overwrite semantics. Reset by the
-/// render block each iteration.
-///
-/// `reason` codes: 0 = none, 1 = pane output, 2 = input/git, 3 = other
-/// (refresh / config / repaint / activity).
-#[derive(Default)]
-pub(super) struct Draw {
-    dirty: bool,
-    reason: u8,
-}
-
-impl Draw {
-    /// Mark the frame dirty and set the reason (last writer wins).
-    pub(super) const fn mark(&mut self, reason: u8) {
-        self.dirty = true;
-        self.reason = reason;
-    }
-
-    #[cfg(test)]
-    pub(super) const fn is_dirty(&self) -> bool {
-        self.dirty
-    }
-
-    /// Mark dirty WITHOUT touching `reason` — for the activity-only
-    /// rollover redraw, which must not bump a real `draw_reason` (the
-    /// render-stats block reads `reason` and skips counting activity-only
-    /// frames).
-    pub(super) const fn set_dirty(&mut self) {
-        self.dirty = true;
-    }
-}
 
 /// Outcome of dispatching one coalesced `effective` message (the result of
 /// `App::dispatch_effective`). Lets the dispatch logic live in a method while
@@ -274,11 +243,8 @@ impl App {
             // keystroke so claude's input echo isn't yanked mid-type.
             last_input_at: None,
             question_up: None,
-            // Draw at least once on startup (dirty: true, reason: 3 = other).
-            draw: Draw {
-                dirty: true,
-                reason: 3,
-            },
+            // Draw at least once on startup.
+            draw: Draw::first(),
         };
         self.sync_watch(&mut ctx);
         ctx
@@ -390,8 +356,8 @@ impl App {
         Ok(DispatchFlow::Proceed)
     }
 
-    /// Render one frame iff the accumulator is dirty (extracted verbatim from
-    /// the loop's `if ctx.draw.dirty { … }` block). Composes the term-title
+    /// Render the frame owed, if one is due at `now` (extracted verbatim from
+    /// the loop's draw block). Composes the term-title
     /// effect, wraps the draw in a DEC 2026 synchronized update, honours the
     /// per-iteration `pending_clear`, times the build/whole-frame for the
     /// activity monitor, and counts the draw (skipping `activity_only` frames
@@ -404,13 +370,13 @@ impl App {
         foreground_exec: &ForegroundExec,
         pending_clear: bool,
         activity_only: bool,
+        now: std::time::Instant,
         ctx: &mut RunCtx,
     ) -> Result<()> {
-        // Only redraw when something actually changed.
-        if !ctx.draw.dirty {
+        // Only redraw when something actually changed, and output at its pace.
+        if !ctx.draw.take(now) {
             return Ok(());
         }
-        ctx.draw.dirty = false;
         // spyc in its own jar with no terminal set up has nothing to draw on;
         // the next attach repaints in full.
         if !self.has_terminal() || self.frame_waits(pending_clear) {
@@ -787,30 +753,11 @@ impl App {
             // clock JUST before recv so a deadline-driven sleep lands on the
             // deadline, not deadline + body-cost.
             let wait_now = std::time::Instant::now();
-            // If the pre-recv drains already dirtied the frame, DON'T block —
-            // a zero-timeout recv falls straight through to the ctx.draw this
-            // iteration. Blocking here delayed already-drained pane output
-            // (e.g. a keystroke echo) until the next message/deadline arrived,
-            // a visible per-keystroke render lag. (Draw-before-you-block.)
-            let wait = if ctx.draw.dirty {
-                Some(Duration::ZERO)
-            } else {
-                ctx.scheduler.next().map(|when| {
-                    when.saturating_duration_since(wait_now)
-                        .max(Duration::from_millis(1))
-                })
-            };
-            let recvd = match wait {
-                // Deadline armed → bounded wait.
-                Some(d) => msg_rx.recv_timeout(d),
-                // Nothing armed → block until a real message. A dead reader
-                // can't strand the loop: it sends `ReaderExited` on death
-                // (kicking this recv), and the loop-top `reader_done` check is
-                // the authoritative exit.
-                None => msg_rx
-                    .recv()
-                    .map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected),
-            };
+            // A frame that is due has the loop wait for nothing: blocking
+            // here would leave a keystroke's drained echo unseen until the
+            // next message. One held for its pace is a deadline (`pace.rs`).
+            let wait = ctx.wait(wait_now);
+            let recvd = ctx.receive(&msg_rx, wait);
 
             // Having received, *coalesce* — buffer the burst into the pending
             // Vecs and surface only an Input (or Tick/Timeout/Disconnected) to
@@ -856,7 +803,7 @@ impl App {
             // Activity monitor: roll over the 1-second window (snapshot +
             // reset + proc-stat refresh; see `roll_activity_window`). Returns
             // whether an overlay-only redraw is warranted this tick.
-            let activity_only_draw = self.roll_activity_window(now_post, ctx.draw.dirty);
+            let activity_only_draw = self.roll_activity_window(now_post, ctx.draw.is_dirty());
             if activity_only_draw {
                 ctx.draw.set_dirty();
             }
@@ -878,6 +825,7 @@ impl App {
                 &foreground_exec,
                 pending_clear,
                 activity_only_draw,
+                now_post,
                 &mut ctx,
             ) {
                 break Err(super::proc::lost_on_write(e));
