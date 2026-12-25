@@ -79,10 +79,10 @@ impl MasterPty for GoneMaster {
     }
 }
 
-/// A stand-in's program: none, ended as `ended` says, or not yet.
+/// A stand-in's program: none, ended as `ended` labels it, or not yet.
 #[derive(Debug)]
 pub(super) struct GoneChild {
-    pub ended: Option<Lost>,
+    pub ended: Option<&'static str>,
     /// What a [`super::Watch`] sees go once the stand-in is killed, as a tab's
     /// close does at once (`Pane::shutdown_detached`), or dropped.
     pub tab: Option<Arc<Starting>>,
@@ -103,12 +103,12 @@ impl ChildKiller for GoneChild {
 
 impl Child for GoneChild {
     fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-        Ok(self.ended.map(|l| ExitStatus::with_signal(l.label())))
+        Ok(self.ended.map(ExitStatus::with_signal))
     }
     /// An open stand-in has nothing to wait for: it ends as never started.
     fn wait(&mut self) -> io::Result<ExitStatus> {
         Ok(ExitStatus::with_signal(
-            self.ended.unwrap_or(Lost::Unstarted).label(),
+            self.ended.unwrap_or(Lost::Unstarted.label()),
         ))
     }
     fn process_id(&self) -> Option<u32> {

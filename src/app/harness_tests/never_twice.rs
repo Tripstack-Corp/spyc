@@ -2197,8 +2197,7 @@ fn relogin_of(app: &mut App, (first, socket): (i32, PathBuf), stopped: bool) -> 
     let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
     let scene = Relogin { first, socket, jar };
     let mut saved = app.build_manifest();
-    saved.pid = None;
-    saved.process_started = None;
+    left_by_a_gone_spyc(&mut saved);
     crate::state::sessions::save_session(&saved).unwrap();
     crash_away(app, &scene.socket);
     if stopped {

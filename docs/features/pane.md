@@ -533,7 +533,8 @@ in the moment after its quit, its jars still ending, starts again each tab whose
 quit's signal ended, once its jar has gone, an agent in its conversation. So it does each tab whose
 program was killed or terminated after spyc itself stopped, as in a crash. A program that handles
 that signal and exits by itself comes back as a tab showing its end (`[exited 143]`, say), where
-`^a R` starts it again. A tab left
+`^a R` starts it again. When one spyc hands its tabs to another (`^d`, `:upgrade`, `:detach`,
+`:attach`), a tab whose program has ended, however it did, is started only by `^a R`. A tab left
 `[detached]` says why on its screen: another spyc owns its jar (naming its pid), this spyc has no
 token for it, nothing can tell whether its jar still runs, its jar runs but can't be reached, or
 this spyc runs tabs without jars. A jar can't be reached when its socket went with the runtime
