@@ -904,18 +904,23 @@ mod checks {
         }
 
         /// Output that waits for a tab that isn't reading comes whole, every
-        /// line in its place, as much of it as one frame holds.
+        /// line in its place, as much of it as one frame holds. The terminal
+        /// adds nothing: a Mac's, its queue full between the two halves of a
+        /// line end it makes of `\n`, can write the first again.
         fn output_that_waited_comes_whole(place, dir) {
             let done = dir.path().join("done");
             let mut host = spawn_in(
                 place,
-                &format!("seq 1 140000; : > {}; exec cat", done.display()),
+                &format!(
+                    "stty -onlcr; seq 1 160000; : > {}; exec cat",
+                    done.display()
+                ),
                 dir.path(),
             )
             .unwrap();
             until("the program to have printed it", || done.exists());
-            let got = read_until(&host, "\r\n140000\r\n");
-            assert_same_output(&got, &numbered(140_000, "\r\n"));
+            let got = read_until(&host, "\n160000\n");
+            assert_same_output(&got, &numbered(160_000, "\n"));
             end(&mut host);
         }
 
