@@ -125,3 +125,45 @@ impl KnownStatus {
         heard && !self.owed && of.is_some_and(|(of, at)| of == root && Some(*at) == key)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::FolderRead;
+    use crate::app::state::{AppState, Side};
+    use crate::git::test_support::run_git;
+
+    /// Opening the repository is the slow part of resolving it, so a read
+    /// inside the column's own takes the column's word for where its gitdir
+    /// is. One in another repository looks for itself.
+    #[test]
+    fn a_read_inside_the_columns_repository_does_not_open_it_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp = std::fs::canonicalize(tmp.path()).unwrap();
+        let (here, there) = (tmp.join("here"), tmp.join("there"));
+        for repo in [&here, &there] {
+            std::fs::create_dir_all(repo.join("sub")).unwrap();
+            run_git(repo, &["init", "-q", "--initial-branch=main"]);
+        }
+        let mut s = AppState::test_default(here.clone());
+        let read = s.folder_request(Side::Left, &here).read().unwrap();
+        s.install_folder(Side::Left, read).unwrap();
+        assert_eq!(
+            s.cur().git_cache.current_gitdir,
+            Some(here.join(".git")),
+            "premise"
+        );
+        // Still the gitdir, spelled as only the column could have given it.
+        let known = here.join("sub/../.git");
+        s.cur_mut().git_cache.current_gitdir = Some(known.clone());
+
+        let gitdir = |repo: &std::path::Path| {
+            let read = s.folder_request(Side::Left, &repo.join("sub")).read();
+            match read.unwrap() {
+                FolderRead::OnDisk(folder) => folder.repo.place.gitdir,
+                FolderRead::InMount(at) => panic!("{} is on disk", at.display()),
+            }
+        };
+        assert_eq!(gitdir(&here), Some(known));
+        assert_eq!(gitdir(&there), Some(there.join(".git")));
+    }
+}
