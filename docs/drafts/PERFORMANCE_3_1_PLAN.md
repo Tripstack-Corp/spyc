@@ -1,6 +1,6 @@
 # spyc 3.1 Performance Improvement Plan
 
-**Status: draft for review, candidate scope for 3.1.** Written 2026-12-12 against `main` at `af782e5` while the 3.0 jar train is in flight. This document proposes no 3.0.x changes and introduces no implemented commands, flags, or configuration keys.
+**Status: draft for review, candidate scope for 3.1.** Written 2026-12-12 against `main` at `af782e5` while the 3.0 jar train is in flight. This document proposes no 3.0.x changes and introduces no implemented commands, flags, or configuration keys. [`PLAN_3_1.md`](PLAN_3_1.md) says when each item is built and what it shares with the rest of 3.1. Read again on 2026-12-24 at `7d6a5b192`: the autosave's write (P4) and buffered terminal output (P5) have landed since, and line numbers have moved.
 
 ## Confirmed Decisions
 
