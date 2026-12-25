@@ -84,7 +84,7 @@ fn to_files(seen: &Mutex<Vec<u8>>, type_keys: impl Fn(&[u8])) {
             type_keys(b"k");
             drawn().contains("k_")
         },
-        &drawn,
+        drawn,
     );
     type_keys(b"\x03");
 }
