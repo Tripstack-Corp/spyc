@@ -67,6 +67,11 @@ impl Draw {
         self.dirty
     }
 
+    /// Whether a frame is owed that isn't for output alone.
+    pub(super) const fn is_urgent(&self) -> bool {
+        self.dirty && self.urgent
+    }
+
     /// A program was given an input at `now`: its answer isn't to wait.
     pub(super) const fn typed(&mut self, now: Instant) {
         self.typed = Some(now);

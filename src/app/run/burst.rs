@@ -42,6 +42,10 @@ const fn kind(ev: &Event) -> Option<(Discriminant<Event>, Option<MouseEventKind>
 impl RunCtx {
     /// Give `first` to `take`, then each input queued behind it that is of
     /// its kind, told that it follows another.
+    ///
+    /// With a frame owed before `first` for more than output, `first` goes
+    /// alone: what the others apply to may be placed by that frame, as a
+    /// history just opened is put at its end by its first.
     pub(super) fn take_burst(
         &mut self,
         first: Received,
@@ -52,8 +56,9 @@ impl RunCtx {
             Ok(Message::Input(ev)) => kind(ev),
             _ => None,
         };
+        let owed = self.draw.is_urgent();
         let mut flow = take(self, first, false)?;
-        if of.is_none() {
+        if of.is_none() || owed {
             return Ok(flow);
         }
         let mut taken = 1;
