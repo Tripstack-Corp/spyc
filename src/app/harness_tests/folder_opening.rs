@@ -797,6 +797,7 @@ fn keys_typed_after_a_quit_are_dropped() {
     });
 }
 
+mod agents;
 mod ends;
 mod gone;
 mod jumps;
