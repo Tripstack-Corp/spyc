@@ -212,6 +212,7 @@ fn mcp_create_worktree_open_opens_column_b() {
             }
             crate::mcp_cmd::McpResponse::Error { message } => panic!("create errored: {message}"),
         };
+        app.land_open_folders();
         let b = app
             .state
             .active_project()

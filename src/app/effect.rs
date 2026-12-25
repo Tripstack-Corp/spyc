@@ -240,9 +240,9 @@ pub enum Effect {
     ///
     /// Scope: the pure-Model arms (`gh`/Home, `gs`/start, `gp`/project-home,
     /// `gw`, prev-dir, mark-jump, `..`/climb and `:cd`) route through this
-    /// effect. The finder, the pickers, `gf`, worktrees and a harpoon slot
-    /// call `chdir` directly, which reads on the loop. So does the MCP
-    /// `jump_to`, for its read-after-write reply.
+    /// effect. The finder, the pickers, `gf`, worktrees, a harpoon slot and an
+    /// agent's `navigate_to` have more to say of the folder they want, so they
+    /// ask `App::ask_for_folder` for it, which this effect comes to as well.
     ChangeDir {
         path: PathBuf,
         focus: Option<PathBuf>,
@@ -779,7 +779,7 @@ pub mod matchers {
                 | FileOp::FileType { .. }
                 | FileOp::OpenSpecialFile { .. }
                 | FileOp::RefreshListing { .. }
-                | FileOp::RelistColumns { .. }
+                | FileOp::Relist { .. }
                 | FileOp::FindGone { .. }
                 | FileOp::OpenFolder(_) => false,
             },

@@ -252,6 +252,22 @@ fn keys_typed_while_spyc_starts_reach_it() {
     }
 }
 
+/// #60: spyc starts in a folder whose disk doesn't answer. It draws, says that
+/// the folder is opening, and once `Esc` has given it up takes a key and quits.
+#[test]
+fn a_dead_folder_to_start_in_leaves_no_blank_screen() {
+    let (_dir, root) = scratch();
+    let (fifo, dir) = pause_at(&root, FOLDER);
+    let vars = [("SPYC_PAUSE", FOLDER), ("SPYC_PAUSE_DIR", dir.as_str())];
+    let mut spyc = Spyc::start_with(&root, &vars);
+    let gate = stands_at(&spyc, &fifo, FOLDER);
+    spyc.wait_shown("Esc gives up");
+    spyc.type_keys(b"\x1b");
+    spyc.wait_shown("gave up opening");
+    takes_a_key_and_quits(&mut spyc);
+    drop(gate);
+}
+
 /// #2558: the user's own excludes file may be on a slow mount, or on one that
 /// has gone. While a look at it is held, spyc still takes a key and a quit.
 #[test]
@@ -404,6 +420,9 @@ const LOOK: &str = "git.look";
 
 /// The point the process's move to the focused column's folder waits at.
 const MOVE: &str = "process.cwd";
+
+/// The point the first folder to be listed waits at.
+const FOLDER: &str = "folder.list";
 
 /// The point `App::new` waits at.
 const APP_NEW: &str = "app.new";

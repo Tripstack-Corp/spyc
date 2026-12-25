@@ -922,6 +922,8 @@ impl AppState {
             pending_ghosts: std::collections::HashSet::new(),
             restored_cursor: None,
             unread: false,
+            unwatched: false,
+            installs: 0,
             opening: None,
         };
         let pane = PaneLayout {

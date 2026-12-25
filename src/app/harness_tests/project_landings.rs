@@ -47,7 +47,7 @@ fn with_two(test: impl FnOnce(&mut Two)) {
 }
 
 /// Hand every file op among `effects` to the real worker.
-fn spawn(app: &App, effects: Vec<Effect>) {
+fn spawn(app: &mut App, effects: Vec<Effect>) {
     assert!(!effects.is_empty(), "the handler produced the op");
     for effect in effects {
         let Effect::FileOp(op) = effect else {

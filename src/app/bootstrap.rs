@@ -1,11 +1,10 @@
 //! `App::new` — the constructor/bootstrap: reads config + args, builds the
-//! initial `Listing` / `Runtime` / `ViewState`, wires the resolver and session
+//! initial Model / `Runtime` / `ViewState`, wires the resolver and session
 //! restore, and arms MCP.
 
 use std::path::PathBuf;
 
 use crate::config::Config;
-use crate::fs::Listing;
 use crate::keymap::{Resolver, UserKeymap};
 use crate::spyc_debug;
 use crate::state::name_hold::NameHold;
@@ -62,18 +61,6 @@ impl App {
                 Some("cwd not accessible, started in $HOME".to_string()),
             )
         };
-        let (listing, start_error) = match Listing::read(&cwd) {
-            Ok(l) => (l, start_error),
-            Err(e) => {
-                // Join with a separator when a cwd-fallback note is already
-                // present, else the two messages run together ("…$HOMEfailed…").
-                let combined = match start_error {
-                    Some(prev) => format!("{prev}; {e}"),
-                    None => format!("{e}"),
-                };
-                (Listing::empty(cwd.clone()), Some(combined))
-            }
-        };
         let (config, load_note) = launch_config(&cwd);
         let user_keymap = UserKeymap::from_bindings(config.bindings.clone());
         let theme = Theme::default().with_overrides(&config.colors);
@@ -127,7 +114,8 @@ impl App {
             harpoon,
             // No git status yet: the worker is asked for one below, so
             // that a large repository doesn't hold up the first paint.
-            ..state::Commander::showing(listing, &config)
+            // Nor a listing: `App::open_at_launch` has a worker read it.
+            ..state::Commander::unread_at(&cwd, &config)
         };
         let mut project = state::Project::new(
             project_home,

@@ -233,6 +233,7 @@ impl AppState {
             dir,
             entries: combined,
             truncated: false,
+            as_of: None,
         };
         tmp.sort(self.col(side).sort_order, self.col(side).sort_reversed);
         let rows: Vec<RowData> = tmp
@@ -335,8 +336,10 @@ impl AppState {
     /// reverts the user's `sort:mtime` to name while `sort_order` — and the
     /// status bar reading off it — still says mtime.
     pub(super) fn install_listing(&mut self, side: Side, new: Listing) {
-        self.col_mut(side).listing = new;
-        self.col_mut(side).unread = false;
+        let col = self.col_mut(side);
+        col.listing = new;
+        col.unwatched |= std::mem::take(&mut col.unread);
+        col.installs += 1;
         if let Some(opening) = self.col_mut(side).opening.as_mut() {
             opening.relisted = true;
         }
@@ -419,10 +422,10 @@ impl AppState {
     /// switch does this for a project neither the watcher nor the poll looked
     /// at while the user was away (#99). Each is looked for, and sent home if it
     /// has gone, as at a refresh, and one inside an archive is re-listed now
-    /// from its index. Returns the directories left for a worker to read
-    /// ([`Self::apply_relisted_columns`]). One that has never been read is read
-    /// by its opening, or by that look.
-    pub fn relist_columns(&mut self) -> Vec<(Side, PathBuf)> {
+    /// from its index. Returns the columns left for a worker to read
+    /// ([`Self::install_relisted`]). One that has never been read is read by
+    /// its opening, or by that look.
+    pub fn relist_columns(&mut self) -> Vec<Side> {
         self.check_columns();
         let mut reads = Vec::new();
         for side in self.active_sides() {
@@ -433,38 +436,19 @@ impl AppState {
                 self.install_listing(side, listing);
                 self.rebuild_rows_for(side);
             } else if !self.col(side).unread {
-                reads.push((side, dir));
+                reads.push(side);
             }
         }
         reads
     }
 
-    /// Install the listings a worker read for [`Self::relist_columns`], each
-    /// in its column if that column is still in the directory read. The
-    /// directory, not `list_generation`, is the check: a git result landing
-    /// first rebuilds the column's rows and bumps it. An install bumps it too,
-    /// so a watcher read started before the switch is either replaced (it
-    /// landed first) or dropped (it lands after). Returns whether any was
-    /// installed.
-    pub fn apply_relisted_columns(
-        &mut self,
-        reads: Vec<(Side, PathBuf, Result<Listing, String>)>,
-    ) -> bool {
-        let mut installed = false;
-        for (side, dir, result) in reads {
-            if self.get_col(side).is_none_or(|c| c.listing.dir != dir) {
-                continue;
-            }
-            match result {
-                Ok(listing) => {
-                    self.install_listing(side, listing);
-                    self.rebuild_rows_keeping_cursor_for(side);
-                    installed = true;
-                }
-                Err(e) => crate::spyc_debug!("relist: reading {side:?}'s directory failed: {e}"),
-            }
-        }
-        installed
+    /// Install a listing a worker read again of the folder `side` is in
+    /// (`App::land_relist`). It bumps `list_generation`, so a watcher read
+    /// started before it is either replaced (it landed first) or dropped (it
+    /// lands after).
+    pub fn install_relisted(&mut self, side: Side, listing: Listing) {
+        self.install_listing(side, listing);
+        self.rebuild_rows_keeping_cursor_for(side);
     }
 
     pub fn chdir(&mut self, path: &Path) -> Result<()> {

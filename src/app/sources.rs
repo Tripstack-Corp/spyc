@@ -209,6 +209,7 @@ impl App {
     ) -> bool {
         let mut needs_draw = false;
         let mut needs_reload = false;
+        self.settle_unwatched(ctx);
         // An event heard while a folder opens refreshes the folder being left,
         // so the one opened is read again once it has landed (#60).
         let heard = !ctx.fs_pending.is_empty();

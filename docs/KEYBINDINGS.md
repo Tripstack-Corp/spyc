@@ -385,7 +385,7 @@ at the focused column's worktree/repo root (`gw`'s target) instead, or
 | Key | Action |
 |-----|--------|
 | `C` | Toggle colors / mono |
-| `^L` | Redraw, and look for git changes again |
+| `^L` | Redraw, and look for new files and git changes again |
 | `^R` | Reload config (also auto-reloads on save) |
 | `Esc` (×2) | Cancel a prompt (`Esc`→Normal→`Esc`→cancel) |
 | `:activity` | Toggle the activity monitor; `:activity transparent\|solid` → overlay style (transparent by default); `:activity dump` → per-pane why-status report, plus each MCP connection and the tab it's bound to |

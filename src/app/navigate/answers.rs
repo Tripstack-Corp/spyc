@@ -52,19 +52,34 @@ impl FolderAnswer {
     }
 }
 
+/// `path`, a folder or a file in one, as an agent or a script asks for it.
+fn navigation(path: &str, err_prefix: &'static str) -> Want {
+    Want {
+        after: After::Navigated,
+        ..Want::new(crate::paths::expand(path), Seek::LeadsTo, err_prefix)
+    }
+}
+
 impl App {
-    /// `navigate_to`, from an agent.
+    /// `navigate_to`, from an agent. Refused while the user opens a folder
+    /// there.
     pub(in crate::app) fn navigate_for(&mut self, path: &str, reply: Sender<McpResponse>) {
-        self.navigate(path, "[mcp] navigate failed");
+        let side = self.agents_column();
+        if let Some(refused) = self.no_agents_folder_in(std::iter::once(side)) {
+            let _ = reply.send(refused);
+            return;
+        }
+        let want = Want {
+            agents: true,
+            ..navigation(path, "[mcp] navigate failed")
+        };
+        self.open_folder_in(side, want);
         self.answer_once_open(Asked::Navigate, reply);
     }
 
-    /// Go to `path`, a folder or a file in one, for an agent or a script.
+    /// Go to `path`, a folder or a file in one, for a script.
     pub(in crate::app) fn navigate(&mut self, path: &str, err_prefix: &'static str) {
-        self.open_folder(Want {
-            after: After::Navigated,
-            ..Want::new(crate::paths::expand(path), Seek::LeadsTo, err_prefix)
-        });
+        self.open_folder(navigation(path, err_prefix));
     }
 
     /// Answer with the end of the opening just begun. In a mounted archive it

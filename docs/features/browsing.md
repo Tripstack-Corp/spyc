@@ -92,6 +92,10 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
   up or to another folder. One no agent made waits for such a step or for `^L`,
   which looks without leaving. In a very large repository a change made within
   about a second of a step can stay unmarked until `^L`.
+- **A file made as you arrive in a folder** is listed once spyc has begun to
+  watch the folder, which in a very large tree can take a moment. `^L` reads the
+  folders on screen again, if a file is ever missing. On a disk that keeps no
+  time for its folders, `^L` is what finds a file made in that moment.
 - **Very large trees, on Linux** — a listing of more than 16,384 folders, or
   an eighth of what `fs.inotify.max_user_watches` allows, is followed at its
   top only, so other programs keep their share. What is on screen still
@@ -118,18 +122,26 @@ on the folder you are in, and after a moment the prompt line says `opening`.
   file reached by a link then stays closed, so no editor takes the pane from you.
 - **Esc** gives up and stays where you are. It drops the keys typed since and any
   `spyc -c` command still waiting.
+- **A folder you gave up on can be tried again.** The first few tries each ask
+  the disk afresh. After four, a try waits for what those find, so it opens as
+  soon as one is answered. Once 32 are waiting in all, no other folder is
+  opened until one is answered, and spyc says so.
 
 This holds however you got there: `Enter`, `e`, `u`, `:cd`, the keys that go to
 a known place (`gh`, `gs`, `gp`, `gw`, marks), `J` and its history, a harpoon
-slot, `gf`, the `F` and worktree pickers, a project you go back to and an agent's
-`navigate_to`.
+slot, `gf`, the `F` and worktree pickers, a project you go back to, an agent's
+`navigate_to` and the folder spyc starts in, whose list is empty until it opens.
 
 - **Column `b`** shows at once, empty, and fills once its folder has opened. If
   it can't be opened, or you press `Esc`, what was there before comes back: one
   column, a preview or the `b` you had.
 - **`gf`, `gF` and a path opened from `^a u`** take the keyboard to the list. If
   no path is found, it goes back to the pane.
-- **Asking for another folder** before the first has opened drops the first.
+- **To ask for another folder** before the first has opened, press `Esc` first:
+  what you type at the list waits, a `J` or a `:cd` too.
+- **A folder an agent opens** takes no key from you. What you type at the list
+  is for the rows you see until it opens, and `Esc` there gives it up. If you
+  open a folder first, the agent is told to try again once it has opened.
 - **A folder that is removed** while a column shows it sends that column to
   PROJECT_HOME, or to the nearest folder above that is still there.
 

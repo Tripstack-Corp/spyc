@@ -227,6 +227,7 @@ impl App {
         let _ = self.runtime.loop_wake.set(msg_tx.clone());
         self.follow_stderr_log(msg_tx.clone());
         self.start_event_log();
+        self.open_at_launch();
 
         let mut ctx = RunCtx {
             watch_tx,
@@ -266,9 +267,10 @@ impl App {
             // keystroke so claude's input echo isn't yanked mid-type.
             last_input_at: None,
             question_up: None,
-            // Draw at least once on startup (dirty: true, reason: 3 = other).
+            // Draw at least once on startup (reason: 3 = other), with the first
+            // folder's rows if it opens at once (`settle_folder_notice`).
             draw: Draw {
-                dirty: true,
+                dirty: !self.folder_may_be_quick(),
                 reason: 3,
             },
         };

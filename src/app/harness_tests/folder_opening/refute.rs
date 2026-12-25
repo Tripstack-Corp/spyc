@@ -51,6 +51,22 @@ fn type_keys(on: &mut Loop, keys: &str, mut after: impl FnMut(&mut Loop)) {
     }
 }
 
+/// Give each file in `dir` a time of its own, by its name. Files made close
+/// together may share one, as a file system's clock can tick slowly, and which
+/// do differs from run to run: sorted by time, two runs would then differ.
+fn date_by_name(dir: &Path) {
+    let files = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path());
+    let mut files: Vec<_> = files.filter(|path| path.is_file()).collect();
+    files.sort();
+    let mut time = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    for path in files {
+        time += Duration::from_secs(1);
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_times(std::fs::FileTimes::new().set_modified(time))
+            .unwrap();
+    }
+}
+
 fn state_after(set_up: fn(&mut Loop), keys: &str, ahead: bool) -> State {
     let mut found = None;
     with_loop(|on| {
@@ -62,6 +78,7 @@ fn state_after(set_up: fn(&mut Loop), keys: &str, ahead: bool) -> State {
         std::fs::write(on.sub.join("0deep/a.txt"), "a\n").unwrap();
         std::fs::write(on.sub.join("0deep/b.txt"), "b\n").unwrap();
         std::fs::write(on.sub.join("file-000.txt"), "line\n".repeat(500)).unwrap();
+        date_by_name(&on.sub);
         set_up(on);
         on.app.snapshot_pane_routing();
         drawn(&mut on.app);

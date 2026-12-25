@@ -83,6 +83,11 @@ pub struct Commander {
     pub restored_cursor: Option<RestoredCursor>,
     /// Its folder hasn't been read yet: `listing` only names it.
     pub unread: bool,
+    /// Its folder was read before the watcher listened there, and hasn't been
+    /// looked at since (`App::settle_unwatched`).
+    pub unwatched: bool,
+    /// How many listings it has been given.
+    pub installs: u64,
     /// The folder this column is on its way to (#60).
     pub(in crate::app) opening: Option<super::folder::Opening>,
 }
@@ -138,6 +143,8 @@ impl Commander {
             pending_ghosts: std::collections::HashSet::new(),
             restored_cursor: None,
             unread: false,
+            unwatched: false,
+            installs: 0,
             opening: None,
         }
     }

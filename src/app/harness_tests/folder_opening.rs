@@ -88,12 +88,9 @@ impl Loop {
     /// Wait for one worker's result, then take it. A look that finds a column's
     /// folder where it was isn't one: it changes nothing.
     fn land(&mut self) {
-        use crate::app::file_ops::FileOutcome;
         let results = &mut self.app.runtime.file_results;
         crate::patience::until("a read to land", Duration::from_millis(1), || {
-            results.any(|(_, outcome)| {
-                !matches!(outcome, FileOutcome::FoundGone(look) if look.found_nothing())
-            })
+            results.any(|(_, outcome)| !outcome.changes_nothing())
         });
         self.pass();
     }
@@ -797,9 +794,13 @@ fn keys_typed_after_a_quit_are_dropped() {
     });
 }
 
+mod agents;
+mod dead;
 mod ends;
+mod gap;
 mod gone;
 mod jumps;
 mod meanwhile;
 mod refute;
+mod waits;
 mod whose;

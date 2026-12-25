@@ -73,8 +73,7 @@ impl App {
             && self.state.col(side).unread
         {
             self.state.col_mut(side).git_cache.pending_worktree_rewalk = true;
-            let reads = vec![(side, dir, Ok(listing))];
-            self.state.apply_relisted_columns(reads);
+            self.state.install_relisted(side, listing);
             self.view.project_mut().context_dirty = true;
         }
     }

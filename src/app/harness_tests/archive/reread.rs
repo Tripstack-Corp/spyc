@@ -138,13 +138,16 @@ fn a_column_in_an_archive_that_couldnt_be_read_again_goes_home() {
 }
 
 /// A mounted archive opens at once, so an agent that opens one in `b` is
-/// answered at once, whatever the other column is opening.
+/// answered at once, whatever folder another opens in the other column.
 #[test]
 fn an_agent_that_opens_an_archive_doesnt_wait_for_the_other_column() {
     use crate::app::state::folder::{Seek, Want};
     in_src("pkg.zip", |app, dir, archive| {
         let slow = crate::fs::read_watch::ReadWatch::holding(dir);
-        app.open_folder(Want::new(dir.to_path_buf(), Seek::Folder, "chdir"));
+        // The user's own would have the agent refused.
+        let mut want = Want::new(dir.to_path_buf(), Seek::Folder, "chdir");
+        want.agents = true;
+        app.open_folder(want);
         slow.until_held();
         let (reply, answer) = std::sync::mpsc::channel();
         let path = archive.join("src").display().to_string();

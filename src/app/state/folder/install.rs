@@ -82,6 +82,7 @@ impl AppState {
             ));
         }
         self.install_listing(side, listing);
+        self.col_mut(side).unwatched |= missed;
         self.drop_opening(side);
         self.install_repo(side, &dir, repo, missed);
         self.col_mut(side).picks.clear();

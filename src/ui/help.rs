@@ -592,7 +592,7 @@ const SECTIONS: &[Section] = &[
                 ":agent hud info|dump",
                 "saveable metric sources, freshness and tool tally (or double-click the strip)",
             ),
-            ("^L", "redraw, and look for git changes again"),
+            ("^L", "redraw, look for new files, git changes"),
             ("^R", "reload config (auto-reloads on save)"),
             (
                 "Q  :q  ZZ",

@@ -33,6 +33,8 @@ pub(in crate::app) struct Want {
     /// What a failure's message begins with. Empty when the reason says all.
     pub err_prefix: Cow<'static, str>,
     pub after: After,
+    /// An agent asked, not the user: it takes none of their keys.
+    pub agents: bool,
 }
 
 impl Want {
@@ -45,6 +47,7 @@ impl Want {
             on_ok: None,
             err_prefix: err_prefix.into(),
             after: After::Stay,
+            agents: false,
         }
     }
 }
@@ -99,6 +102,11 @@ pub(in crate::app) struct Opening {
 }
 
 impl Opening {
+    /// Whether it is the one numbered `number`.
+    pub const fn is(&self, number: u64) -> bool {
+        self.number == number
+    }
+
     /// The folder, as the user is told of it.
     pub fn shown_as(&self) -> String {
         match self.want.after {
@@ -106,6 +114,13 @@ impl Opening {
             After::SentHome => "home, since this folder has gone".into(),
             _ => crate::paths::display_tilde(&self.want.path),
         }
+    }
+
+    /// Whether the user, or a script of theirs, asked for it. Nobody asked for
+    /// a column to be sent home, and a session's column is put back as soon as
+    /// what took its place fails.
+    pub const fn is_the_users(&self) -> bool {
+        !self.want.agents && !matches!(self.want.after, After::SentHome | After::Restored(_))
     }
 
     /// Whether anything was asked for since, to follow it.
@@ -163,7 +178,22 @@ pub struct FolderOpen {
     request: FolderRequest,
 }
 
+/// What a read was asked for: another asked for the same finds the same.
+#[derive(PartialEq, Eq)]
+pub struct FolderAsked {
+    path: PathBuf,
+    how: std::mem::Discriminant<Seek>,
+}
+
 impl FolderOpen {
+    /// What it asks for, unless that hangs on more than the path.
+    pub fn asked(&self) -> Option<FolderAsked> {
+        matches!(self.seek, Seek::Folder | Seek::OrFile | Seek::LeadsTo).then(|| FolderAsked {
+            path: self.request.path.clone(),
+            how: std::mem::discriminant(&self.seek),
+        })
+    }
+
     /// Blocks for as long as the disk takes.
     pub fn read(self) -> Result<Found, String> {
         self.find().map_err(|e| format!("{e:#}"))

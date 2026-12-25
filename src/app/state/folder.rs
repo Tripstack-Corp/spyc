@@ -16,7 +16,7 @@ mod install;
 mod opening;
 mod seek;
 pub(in crate::app) use opening::{
-    After, DROPPED, FolderOpen, Folders, Found, Opening, TypedAhead, Want,
+    After, DROPPED, FolderAsked, FolderOpen, Folders, Found, Opening, TypedAhead, Want,
 };
 pub(in crate::app) use seek::{Bases, Seek};
 

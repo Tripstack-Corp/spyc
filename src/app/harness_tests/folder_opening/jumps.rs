@@ -177,18 +177,25 @@ fn a_script_that_navigates() {
     });
 }
 
+/// An agent's folder leaves the loop free too. The keys stay with the rows the
+/// user sees until it lands (`super::agents`).
 #[test]
-fn an_agent_that_navigates() {
-    leaves_the_loop_free(|on, to| {
-        serve(on, navigate(to), None);
-    });
-}
-
-#[test]
-fn an_agent_that_opens_column_b() {
-    leaves_the_loop_free(|on, to| {
-        serve(on, open_in_b(to), None);
-    });
+fn an_agent_that_navigates_or_opens_column_b() {
+    for command in [navigate, open_in_b] {
+        with_loop(|on| {
+            let other = on.other();
+            let slow = ReadWatch::holding(&other);
+            serve(on, command(&other), None);
+            slow.until_held();
+            on.keys("G");
+            assert_eq!(on.dir(), on.here);
+            assert_eq!(on.app.state.cur().cursor.index, 2, "the list answers");
+            slow.let_go();
+            land_all(on);
+            assert_eq!(on.dir(), other, "{:?}", on.said());
+            assert_eq!(slow.reads_on_this_thread(), 0);
+        });
+    }
 }
 
 /// `navigate_to` is answered once the folder has landed, with where the column

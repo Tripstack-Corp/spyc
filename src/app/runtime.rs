@@ -70,6 +70,8 @@ pub(super) struct ProjectRuntime {
     /// The columns a worker is looking for the folder of
     /// (`App::settle_gone_columns`).
     pub(super) gone_looks: Vec<(super::state::Side, std::path::PathBuf)>,
+    /// The columns whose folder a worker is reading again (`App::reread`).
+    pub(super) relists: Vec<super::navigate::Relist>,
     /// The agents that wait for a folder to open.
     pub(super) folder_answers: Vec<super::navigate::FolderAnswer>,
 }
@@ -151,12 +153,18 @@ pub(super) struct Continues {
     pub(super) seen: u64,
 }
 
-/// The watcher-driven listing read: whether one runs, and whether another was
-/// asked for meanwhile ([`Runtime::listing_refresh`]).
+/// The reads of the columns' folders: whether the watcher-driven one runs, and
+/// whether another was asked for meanwhile ([`Runtime::listing_refresh`]).
 #[derive(Default)]
 pub(super) struct ListingRefresh {
     pub(super) inflight: bool,
     pub(super) dirty: bool,
+    /// The listings the watch worker said it watches; none from the moment it is
+    /// asked for others until it says so of them.
+    pub(super) listening: Vec<std::path::PathBuf>,
+    /// The folder reads that haven't landed, over every project
+    /// (`App::let_out`), oldest first.
+    pub(super) out: Vec<super::navigate::ReadOut>,
 }
 
 /// The two channels to the background git worker; neither end in the test
@@ -359,9 +367,8 @@ pub(super) struct Runtime {
     /// Each outcome is tagged with the project that started it
     /// (`App::spawn_image_work`).
     pub(super) image_results: Landing<(super::state::ProjectId, image_ops::ImageOutcome)>,
-    /// Where the watch worker lands what it says of listings watched at their
-    /// top alone, waking the loop with `Wake::WatchedFlat`;
-    /// `apply_watch_notes` drains it.
+    /// Where the watch worker lands what it says of the listings it watches,
+    /// waking the loop with `Wake::WatchedFlat`; `apply_watch_notes` drains it.
     pub(super) watch_notes: Landing<super::watch::WatchNote>,
     /// Where a look at a repository's files lands when it found something new
     /// (`app::git_look`), waking the loop with `Wake::GitLook`;
