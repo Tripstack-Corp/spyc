@@ -12,6 +12,7 @@ use crate::state::name_hold::NameHold;
 use crate::state::{Harpoon, History, Inventory, Marks};
 use crate::ui::theme::Theme;
 
+use super::runtime::GitWorker;
 use super::{App, FlashMessage, Mode, Runtime, ViewState, state, user_host_string};
 
 impl App {
@@ -147,6 +148,7 @@ impl App {
             in_background: false,
             last_project: None,
             git_worker_available: false,
+            git_looks: state::GitLooks::default(),
             watch_reach: state::WatchReach::default(),
             inventory: Inventory::load(),
             marks: Marks::load(),
@@ -209,8 +211,8 @@ impl App {
         // status read (status::repo_status) on cache miss so the chdir
         // UI returns immediately. Lives for the lifetime of the
         // process; the OS reaps the thread on exit. Both channel ends
-        // live on the Runtime (`runtime.git_worker_tx` sender,
-        // `runtime.git_result_rx` receiver); the Model holds no channel —
+        // live on the Runtime (`runtime.git_worker.requests` sender,
+        // `runtime.git_worker.results` receiver); the Model holds no channel —
         // it records desired requests in `state.git_cache.pending_git_requests`,
         // which the run loop flushes to the worker via `flush_git_requests`.
         // See `state::GitWorkerRequest` / `state::GitWorkerResult`.
@@ -223,13 +225,14 @@ impl App {
         });
         // The worker thread is up.
         app_state.git_worker_available = true;
+        let git_worker = GitWorker::wired(git_res_rx, git_req_tx);
         let mut app = Self {
             state: app_state,
             // Write context once on startup so claude sees initial state
             // (context_dirty: true).
             view: ViewState::new(theme, context_path, true, mcp_running, color_depth, active),
             exit_summary: None,
-            runtime: Runtime::new(Some(git_res_rx), Some(git_req_tx), Some(mcp_cmd_rx), active),
+            runtime: Runtime::new(git_worker, Some(mcp_cmd_rx), active),
         };
         app.view.local_tz = jiff::tz::TimeZone::system();
         app.state.rebuild_rows();
@@ -248,9 +251,7 @@ impl App {
         // only the per-file markers and dirty flag wait for the worker.
         app.state.col_mut(state::Side::Left).git.info =
             app.state.compute_git_info_fast(state::Side::Left);
-        let _ = app
-            .state
-            .git_file_statuses_cached(state::Side::Left, &initial_cwd, false);
+        app.state.queue_status_walk(state::Side::Left);
         // The bootstrap cache-miss queued a request into the Model's
         // outbox (git_worker_available is now true); flush it onto the
         // worker channel so the first per-file markers land as early as

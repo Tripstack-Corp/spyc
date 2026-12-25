@@ -249,6 +249,8 @@ impl App {
         // keeps it fresh thereafter; without this its `current_repo_root` stays
         // `None` and the poll's per-column walk would no-op.
         self.state.update_repo_root(state::Side::Right, &dir);
+        self.state.col_mut(state::Side::Right).git.info =
+            self.state.compute_git_info_fast(state::Side::Right);
         self.state.refresh_git_state();
         // Load `b`'s harpoon for its own worktree root (per-column harpoon —
         // its absolute-path bookmarks pin to this worktree, not `a`'s). The

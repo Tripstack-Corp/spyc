@@ -4,7 +4,7 @@
 //! passes between them is plain data.
 
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use anyhow::{Context as _, Result};
 
@@ -70,6 +70,8 @@ pub struct FolderOnDisk {
 /// The repository a folder is in; every field empty when it is in none.
 #[derive(Default)]
 struct RepoRead {
+    /// Before the first read of the repository's files.
+    began: Option<Instant>,
     root: Option<PathBuf>,
     place: RepoPlace,
     /// The git poll's freshness key.
@@ -109,6 +111,7 @@ impl KnownRepo {
         let Some(root) = find_repo_root(dir) else {
             return RepoRead::default();
         };
+        let began = Some(Instant::now());
         let place = if self.root.as_ref() == Some(&root) {
             self.place
         } else {
@@ -119,6 +122,7 @@ impl KnownRepo {
         let walked =
             (walk && !self.status.serves(dir, &root, key)).then(|| walk_status(&root, key));
         RepoRead {
+            began,
             root: Some(root),
             place,
             key,

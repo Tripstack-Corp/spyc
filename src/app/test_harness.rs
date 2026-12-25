@@ -16,7 +16,7 @@ impl App {
     pub(crate) fn test_app(cwd: std::path::PathBuf) -> Self {
         // No MCP server / git worker is spawned. The harness never drives
         // `run()`'s drain loop, and `apply` / `handle_key` don't read these
-        // receivers, so both `mcp_cmd_rx` and `git_result_rx` are `None`
+        // receivers, so both `mcp_cmd_rx` and `git_worker.results` are `None`
         // (`run()` is the only `.take()` site).
         let context_path = crate::context::context_path(&cwd);
         let state = state::AppState::test_default(cwd);
@@ -38,7 +38,7 @@ impl App {
             // guessed away.
             runtime: Runtime {
                 next_stream_id: 1,
-                ..Runtime::new(None, None, None, active)
+                ..Runtime::new(super::runtime::GitWorker::default(), None, active)
             },
         };
         app.state.rebuild_rows();
@@ -195,6 +195,31 @@ impl App {
     /// spawns, so a cache miss enqueues a walk instead of running it inline.
     pub(crate) fn wire_git_worker(&mut self) {
         self.state.git_worker_available = true;
+    }
+
+    /// Look at git as the loop does on something that has just happened, and
+    /// land what is found. Whether a column's git changed.
+    pub(crate) fn look_at_git(&mut self) -> bool {
+        self.state.refresh_git_state() | self.land_git_looks()
+    }
+
+    /// Make, on this thread, the looks the Model asked for, and land what they
+    /// find; the looks at the exclude files they pass on join their column's
+    /// requests. Whether a column's git changed.
+    pub(crate) fn land_git_looks(&mut self) -> bool {
+        let (mut found, mut passed_on) = (Vec::new(), Vec::new());
+        for look in self.state.git_looks.take() {
+            look.make(|look| found.push(look), |request| passed_on.push(request));
+        }
+        for request in passed_on {
+            let cache = &mut self.state.col_mut(request.side).git_cache;
+            cache.pending_git_requests.push(request);
+        }
+        let mut changed = false;
+        for look in &found {
+            changed |= self.state.apply_git_look(look);
+        }
+        changed
     }
 
     /// Ready project `id` for MCP: `home` is its home, its column lists `home`

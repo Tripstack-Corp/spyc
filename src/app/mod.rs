@@ -132,6 +132,7 @@ mod events;
 mod file_ops;
 mod find_picker;
 mod focus;
+mod git_look;
 mod git_state;
 mod git_view_session;
 mod graveyard;

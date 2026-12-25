@@ -339,7 +339,7 @@ fn another_project_walks_git_off_the_ui_thread() {
         let y_home = t.y_home.clone();
         app.state.update_repo_root(state::Side::Left, &y_home);
         app.state
-            .git_file_statuses_cached(state::Side::Left, &y_home, true);
+            .git_file_statuses_cached(state::Side::Left, &y_home, true, None);
         assert_eq!(
             app.state
                 .col(state::Side::Left)

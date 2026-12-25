@@ -95,6 +95,8 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
   such changes again when you enter a folder or press `^L`, when an agent in
   the pane stops working, and when something at the top of the listing changes.
   A note says once that a listing is too large.
+- **On a disk that stops answering** the markers and the branch stay as they
+  were until it answers again. The panes, the keys and other folders go on.
 
 ### A folder that is slow to open
 

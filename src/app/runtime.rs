@@ -141,19 +141,40 @@ pub(super) struct ListingRefresh {
     pub(super) dirty: bool,
 }
 
+/// The two channels to the background git worker; neither end in the test
+/// harness, which has none.
+#[derive(Default)]
+pub(super) struct GitWorker {
+    /// Git worker → main thread results, generation-gated, applied via
+    /// `apply_git_worker_result`. The forwarder thread takes this once in
+    /// `run()` and bridges it onto the unified `Message` channel.
+    pub(super) results: Option<std::sync::mpsc::Receiver<super::state::GitWorkerResult>>,
+    /// Main thread → git worker requests. The Model records desired
+    /// requests in `state.git_cache.pending_git_requests` (it owns no channel); the
+    /// run loop drains that outbox through this sender via
+    /// `flush_git_requests`, and a look at a repository's files sends the look
+    /// at its exclude files on.
+    pub(super) requests: Option<std::sync::mpsc::Sender<super::state::GitWorkerRequest>>,
+}
+
+impl GitWorker {
+    /// Around the loop's ends of a running worker's channels.
+    pub(super) const fn wired(
+        results: std::sync::mpsc::Receiver<super::state::GitWorkerResult>,
+        requests: std::sync::mpsc::Sender<super::state::GitWorkerRequest>,
+    ) -> Self {
+        Self {
+            results: Some(results),
+            requests: Some(requests),
+        }
+    }
+}
+
 /// The **Runtime** cluster — IO handles (channels, worker endpoints, pty hosts,
 /// threads) held disjointly from the domain Model (`App.state`) and the
 /// render/derived `ViewState`.
 pub(super) struct Runtime {
-    /// Git worker → main thread results, generation-gated, applied via
-    /// `apply_git_worker_result`. The forwarder thread takes this once in
-    /// `run()` and bridges it onto the unified `Message` channel.
-    pub(super) git_result_rx: Option<std::sync::mpsc::Receiver<super::state::GitWorkerResult>>,
-    /// Main thread → git worker requests. The Model records desired
-    /// requests in `state.git_cache.pending_git_requests` (it owns no channel); the
-    /// run loop drains that outbox through this sender via
-    /// `flush_git_requests`. `None` in the test harness.
-    pub(super) git_worker_tx: Option<std::sync::mpsc::Sender<super::state::GitWorkerRequest>>,
+    pub(super) git_worker: GitWorker,
     /// Commands from the MCP server; `run()` `.take()`s it into the forwarder
     /// thread which re-sends each as `Message::Mcp`.
     pub(super) mcp_cmd_rx: Option<std::sync::mpsc::Receiver<crate::mcp_cmd::McpRequest>>,
@@ -326,6 +347,10 @@ pub(super) struct Runtime {
     /// top alone, waking the loop with `Wake::WatchedFlat`;
     /// `apply_watch_notes` drains it.
     pub(super) watch_notes: Landing<super::watch::WatchNote>,
+    /// Where a look at a repository's files lands when it found something new
+    /// (`app::git_look`), waking the loop with `Wake::GitLook`;
+    /// `apply_git_looks` drains it.
+    pub(super) git_looks: Landing<super::state::GitLook>,
     /// Recaps of tabs seen again after finishing out of view (`Effect::AwayRecap`),
     /// woken by `Message::Wake(Wake::AwayRecap)` and drained by `apply_away_recaps`.
     pub(super) away_recaps: super::away_recap::AwayRecaps,
@@ -519,19 +544,17 @@ impl TabAgent {
 
 impl Runtime {
     /// Build a fresh `Runtime` around `active`'s (empty) `ProjectRuntime`.
-    /// `git_result_rx` / `git_worker_tx` / `mcp_cmd_rx` are the one real
+    /// `git_worker` / `mcp_cmd_rx` are the one real
     /// difference between the production and test-harness callers (the
     /// harness drives neither the git worker nor the MCP socket), so they
     /// stay parameters rather than being hardcoded here.
     pub(super) fn new(
-        git_result_rx: Option<std::sync::mpsc::Receiver<super::state::GitWorkerResult>>,
-        git_worker_tx: Option<std::sync::mpsc::Sender<super::state::GitWorkerRequest>>,
+        git_worker: GitWorker,
         mcp_cmd_rx: Option<std::sync::mpsc::Receiver<crate::mcp_cmd::McpRequest>>,
         active: super::state::ProjectId,
     ) -> Self {
         Self {
-            git_result_rx,
-            git_worker_tx,
+            git_worker,
             mcp_cmd_rx,
             pane_wake_tx: None,
             own_jar: None,
@@ -581,6 +604,7 @@ impl Runtime {
             handover_lock: None,
             image_results: Landing::default(),
             watch_notes: Landing::default(),
+            git_looks: Landing::default(),
             away_recaps: super::away_recap::AwayRecaps::default(),
             archive_results: Landing::default(),
             archive_shared: super::archive::Shared::default(),

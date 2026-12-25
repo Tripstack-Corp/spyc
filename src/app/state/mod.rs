@@ -38,9 +38,11 @@ mod flash;
 pub mod folder;
 mod git;
 mod git_cache;
+mod git_look;
 mod homes;
 pub use git_cache::WatchReach;
 pub use git_cache::{GitCache, GitState, GitStatusCache, GitWorkerRequest, GitWorkerResult};
+pub use git_look::{GitLook, GitLooks};
 mod listing;
 mod navigation;
 mod pending_images;
@@ -456,6 +458,8 @@ pub struct AppState {
     /// itself. With it, a walk is asked for in the column's
     /// `pending_git_requests`; without it, the walk runs inline.
     pub git_worker_available: bool,
+    /// The looks at the repositories on screen, one out at a time for each.
+    pub git_looks: GitLooks,
     /// How far down the watcher hears, by listing, as it last said.
     pub watch_reach: WatchReach,
 }
@@ -923,6 +927,7 @@ impl AppState {
             in_background: false,
             last_project: None,
             git_worker_available: false,
+            git_looks: GitLooks::default(),
             watch_reach: WatchReach::default(),
             inventory: Inventory::new(),
             marks: Marks::default(),

@@ -183,12 +183,12 @@ impl App {
         // channel; this forwarder bridges its results onto the unified channel
         // as `Message::GitResult`, so `recv` wakes on a fresh git status
         // instead of waiting out the poll. `.take()` here is the sole consumer
-        // of `git_result_rx`. The thread parks in `recv()` until the worker's
+        // of `git_worker.results`. The thread parks in `recv()` until the worker's
         // sender drops at App teardown (the loop has long exited by then) or
         // `msg_rx` drops (send errors → break). Because this sender keeps the
         // channel Connected after the input reader dies, reader-death is
         // detected via `reader_done` below, NOT channel disconnection.
-        if let Some(git_rx) = self.runtime.git_result_rx.take() {
+        if let Some(git_rx) = self.runtime.git_worker.results.take() {
             let gtx = msg_tx.clone();
             std::thread::spawn(move || {
                 while let Ok(r) = git_rx.recv() {
