@@ -195,6 +195,13 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
 /// isn't, does, and so does each function that calls it.
 pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     (
+        "src/fs/ops/apart.rs",
+        "end_running",
+        false,
+        "removes the folder each running copy makes its files in, as spyc ends, and says so \
+         on a channel: beside the user's files",
+    ),
+    (
         "src/app/activity_diagnostics/pane_info.rs",
         "read_within",
         false,
@@ -1216,8 +1223,13 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/fs/ops.rs",
-        "move_tree",
+        "move_tree_by",
         "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops/apart.rs",
+        "remove",
+        "the folder a copy makes its files in, beside the user's",
     ),
     (
         "src/fs/ops.rs",

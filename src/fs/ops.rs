@@ -11,6 +11,10 @@
 //! rather than every BSD flag; `std::fs::copy` carries Unix permissions but not
 //! xattrs / ACLs / reflinks.
 
+mod apart;
+
+pub use apart::{Apart, end_running, take_away_running};
+
 use super::atomic;
 use std::fs;
 use std::io;
@@ -95,11 +99,15 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
 /// Each file arrives whole or not at all ([`copy_file`]). A folder isn't one step:
 /// what arrived before a failure stays.
 pub fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
-    reject_self_or_nested(src, dst, "copy")?;
-    copy_tree_recursive(src, dst, &mut Apart::default())
+    copy_tree_by(src, dst, &mut Apart::default())
 }
 
-/// `apart` is for the files copied beside `dst`.
+/// [`copy_tree`], one of an operation's copies, which share `apart`.
+pub fn copy_tree_by(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
+    reject_self_or_nested(src, dst, "copy")?;
+    copy_tree_recursive(src, dst, apart)
+}
+
 fn copy_tree_recursive(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
     let md = fs::symlink_metadata(src)?;
     if md.file_type().is_symlink() {
@@ -118,40 +126,15 @@ fn copy_tree_recursive(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<
     }
     if md.is_dir() {
         fs::create_dir_all(dst)?;
-        let mut within = Apart::default();
         for entry in fs::read_dir(src)? {
             let entry = entry?;
             let child_src = entry.path();
             let child_dst = dst.join(entry.file_name());
-            copy_tree_recursive(&child_src, &child_dst, &mut within)?;
+            copy_tree_recursive(&child_src, &child_dst, apart)?;
         }
         return Ok(());
     }
     copy_file(src, dst, apart)
-}
-
-/// A folder of spyc's own, closed to everyone else, in the folder files are being
-/// copied into: each is made there, on the same disk, and renamed into place. It
-/// goes when this drops.
-#[derive(Default)]
-struct Apart(Option<(PathBuf, tempfile::TempDir)>);
-
-impl Apart {
-    fn inside(&mut self, folder: &Path) -> io::Result<&Path> {
-        if self.0.as_ref().is_none_or(|(of, _)| of != folder) {
-            let made = tempfile::Builder::new()
-                .prefix(".spyc-copy-")
-                .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
-                .tempdir_in(folder)
-                .map_err(|e| {
-                    let why = format!("no file can be made in {}: {e}", folder.display());
-                    io::Error::new(e.kind(), why)
-                })?;
-            self.0 = Some((folder.to_path_buf(), made));
-        }
-        let (_, made) = self.0.as_ref().expect("made above when there was none");
-        Ok(made.path())
-    }
 }
 
 /// Copy the file `src` to `dst`, following a link there. The copy takes the place
@@ -181,16 +164,22 @@ fn copy_file(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
         })?;
     }
     let folder = at.parent().filter(|p| !p.as_os_str().is_empty());
-    let made = apart.inside(folder.unwrap_or(Path::new(".")))?.join("new");
-    let copied = copy_bytes(src, &made)
-        .inspect(|()| crate::pause::at_once_made("copy.made"))
-        .and_then(|()| old.map_or(Ok(()), |old| as_the_old_one(&made, &old)))
-        .and_then(|()| fs::rename(&made, &at))
-        .inspect(|()| atomic::did(atomic::Step::Renamed));
-    if copied.is_err() {
-        let _ = fs::remove_file(&made);
+    let made = apart
+        .inside(folder.unwrap_or(Path::new(".")))?
+        .join(apart::NEW);
+    let copied = copy_bytes(src, &made);
+    if copied.is_ok() {
+        crate::pause::at_once_made("copy.made");
     }
-    copied
+    let copied = copied
+        .and_then(|()| old.map_or(Ok(()), |old| as_the_old_one(&made, &old)))
+        .and_then(|()| fs::rename(&made, &at));
+    if let Err(e) = copied {
+        let _ = fs::remove_file(&made);
+        return Err(e);
+    }
+    atomic::did(atomic::Step::Renamed);
+    Ok(())
 }
 
 /// Give `made`, whole and about to replace `old`, that one's owner and group, and
@@ -266,7 +255,12 @@ fn halfway(meanwhile: impl FnOnce() -> io::Result<()> + 'static) {
 /// `copy_tree` + `remove_tree` only when the rename fails with EXDEV
 /// (cross-filesystem). All other rename errors propagate — we never mask
 /// a permissions or destination-exists error with a sneaky copy.
+#[cfg(test)]
 pub fn move_tree(src: &Path, dst: &Path) -> io::Result<()> {
+    move_tree_by(src, dst, &mut Apart::default())
+}
+
+fn move_tree_by(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
     // Refuse same-file / dir-into-itself up front, matching `mv(1)`.
     // (A bare `rename(src, src)` is a silent no-op and an EXDEV move into
     // the source's own subtree would fall through to `copy_tree`.)
@@ -274,7 +268,7 @@ pub fn move_tree(src: &Path, dst: &Path) -> io::Result<()> {
     match fs::rename(src, dst) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
-            copy_tree(src, dst)?;
+            copy_tree_by(src, dst, apart)?;
             remove_tree(src)
         }
         Err(e) => Err(e),
@@ -368,19 +362,30 @@ fn canonical_target(path: &Path) -> Option<PathBuf> {
 /// - Otherwise — multi-source into a non-existing or non-directory dest —
 ///   returns `InvalidInput`.
 pub fn copy_selection_to(sources: &[&Path], dest: &Path) -> io::Result<()> {
-    dispatch_selection(sources, dest, copy_tree, "copy")
+    copy_selection_by(sources, dest, &mut Apart::default())
+}
+
+/// [`copy_selection_to`], one of an operation's copies, which share `apart`.
+pub fn copy_selection_by(sources: &[&Path], dest: &Path, apart: &mut Apart) -> io::Result<()> {
+    dispatch_selection(sources, dest, apart, copy_tree_by, "copy")
 }
 
 /// Move semantics, same dispatch as `copy_selection_to` but using
 /// `move_tree` underneath.
 pub fn move_selection_to(sources: &[&Path], dest: &Path) -> io::Result<()> {
-    dispatch_selection(sources, dest, move_tree, "move")
+    move_selection_by(sources, dest, &mut Apart::default())
+}
+
+/// [`move_selection_to`], one of an operation's moves, which share `apart`.
+pub fn move_selection_by(sources: &[&Path], dest: &Path, apart: &mut Apart) -> io::Result<()> {
+    dispatch_selection(sources, dest, apart, move_tree_by, "move")
 }
 
 fn dispatch_selection(
     sources: &[&Path],
     dest: &Path,
-    one: fn(&Path, &Path) -> io::Result<()>,
+    apart: &mut Apart,
+    one: fn(&Path, &Path, &mut Apart) -> io::Result<()>,
     verb: &str,
 ) -> io::Result<()> {
     if sources.is_empty() {
@@ -395,12 +400,12 @@ fn dispatch_selection(
                     format!("cannot {verb}: source has no file name"),
                 ));
             };
-            one(src, &dest.join(name))?;
+            one(src, &dest.join(name), apart)?;
         }
         return Ok(());
     }
     if !dest_exists && sources.len() == 1 {
-        return one(sources[0], dest);
+        return one(sources[0], dest, apart);
     }
     Err(io::Error::new(
         io::ErrorKind::InvalidInput,

@@ -230,7 +230,13 @@ Picks feed into file operations and shell commands, where they become
   full disk, leaves the old file as it was and no part of the new one. A link
   there stays a link, and the file it leads to is replaced. A read-only file,
   another user's file and a file in a folder you can't write to are not
-  replaced, and spyc says why. The file's other hard links keep the old text
+  replaced, and spyc says why. The file's other hard links keep the old text.
+  Until it is whole, the new file is in a hidden `.spyc-copy-` folder beside
+  its place, which the list leaves out as it does every dotfile (`a`
+  shows them). A copy still running when you quit, or when the terminal
+  closes, ends there and its folder goes. A spyc killed with `kill -9` leaves
+  the folder, and the next `c` of a file into the folder it is in removes it;
+  one that another spyc is still copying into stays
 - **M** move selection to a destination
 - **R** remove selection (with confirmation). The prompt counts
   files inside any selected directory and surfaces the total

@@ -275,15 +275,16 @@ pub fn run_file_op(op: FileOp) -> FileOutcome {
         FileOp::RenameEach { pairs, is_move } => {
             let count = pairs.len();
             let mut result = Ok(());
+            let mut apart = crate::fs::ops::Apart::default();
             for (src, dest) in &pairs {
                 // `dispatch_selection` with a single source + non-existent dest
                 // renames; with an existing dir it moves into it — either is a
                 // sensible outcome for a per-file target.
                 let one = [src.as_path()];
                 let r = if is_move {
-                    crate::fs::ops::move_selection_to(&one, dest)
+                    crate::fs::ops::move_selection_by(&one, dest, &mut apart)
                 } else {
-                    crate::fs::ops::copy_selection_to(&one, dest)
+                    crate::fs::ops::copy_selection_by(&one, dest, &mut apart)
                 };
                 if let Err(e) = r {
                     result = Err(format!("{}: {e}", src.display()));

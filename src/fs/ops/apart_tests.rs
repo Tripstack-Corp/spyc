@@ -121,6 +121,20 @@ fn what_isnt_spycs_stays() {
     assert_eq!(all(), had);
 }
 
+/// Machines may share a disk, and one's lock not show to the next: only this
+/// machine's are looked at.
+#[test]
+fn what_another_machine_is_copying_stays() {
+    let tmp = tempdir().unwrap();
+    let (from, dest) = over_another(tmp.path());
+    let left = left_by_a_killed_spyc(tmp.path(), &from, &dest);
+    let had = names(&left);
+    let mark = had.iter().find(|name| *name != "new").expect("a mark");
+    fs::write(left.join(mark), "spyc on another-machine\n").unwrap();
+    copy_selection_to(&[&from], &dest).unwrap();
+    assert_eq!(names(&left), had);
+}
+
 /// Links that lead one to the next are followed to the last, and stay.
 #[test]
 fn a_copy_over_a_chain_of_links_goes_where_the_last_leads() {
