@@ -162,7 +162,11 @@ fn a_far_side_with_openssl_alone_checks_the_entry() {
     for (name, says) in [("spyc-jar", "echo commit; echo built"), ("spyc", ":")] {
         write_program(entry.join(name), format!("#!/bin/sh\n{says}\n")).expect("a binary");
     }
-    let hash = |name| crate::pane::jar::store::file_sha256(&entry.join(name)).expect("its hash");
+    let hash = |name| {
+        Source::open(entry.join(name))
+            .and_then(|s| s.sha256())
+            .expect("its hash")
+    };
     let shown = |path: &Path| path.display().to_string();
     let mut wanted = Wanted {
         state: shown(&root.join("state")),

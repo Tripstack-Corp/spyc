@@ -237,14 +237,8 @@ pub fn entry_name(sha256: &str) -> String {
     )
 }
 
-/// The SHA-256 of the file at `path`, in hex: the hash an entry's name
-/// takes its digits from.
-pub fn file_sha256(path: &Path) -> anyhow::Result<String> {
-    let mut file = std::fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
-    sha256(&mut file).with_context(|| format!("read {}", path.display()))
-}
-
-/// The SHA-256 of what `from` holds from where it is, in hex.
+/// The SHA-256 of what `from` holds from where it is, in hex: of a whole
+/// file, the hash an entry's name takes its digits from.
 pub fn sha256(from: &mut impl Read) -> anyhow::Result<String> {
     copy_hashing(from, &mut std::io::sink())
 }
