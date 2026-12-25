@@ -1,0 +1,75 @@
+# Architecture: Remote hosts
+
+Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): spyc's ssh connection to a
+remote host, and its store there.
+
+## One ssh connection, owned off the loop
+
+A remote host (#2182) is reached through one `ssh` `ControlMaster` per host and
+spyc (`src/remote/ssh.rs`). Its control socket is under the runtime directory
+beside the jars', named for the host and spyc's pid, so two spycs never share
+one. ssh expands `%` tokens in a `ControlPath` and in `-S`, so every control
+socket path spyc gives it has each `%` doubled: a runtime directory holding one
+(`XDG_RUNTIME_DIR` or `TMPDIR`) would otherwise move the socket somewhere else.
+
+spyc never reads ssh's configuration: the alias goes to `ssh` as written. What
+the user's configuration may not decide, spyc's own options do:
+
+- **A helper never logs in.** Every helper runs through the master with `-S`
+  and `ProxyCommand=false`: with the master gone a helper fails, and spyc
+  reports the link lost, rather than logging in again behind the user's back.
+- **No terminal, and spyc's own command.** Helpers take no terminal and no
+  escape character, and `RemoteCommand=none` (`remote::HELPER_OPTIONS`), so a
+  user's `RequestTTY force` or `RemoteCommand` can't put a line discipline in
+  the way or refuse spyc's command.
+- **None of the user's forwards.** The master and every helper take
+  `ClearAllForwardings=yes`. A `LocalForward`, `RemoteForward` or
+  `DynamicForward` in the user's entry for the host belongs to the user's own
+  session, which may hold its port already (the master would then fail, as it
+  runs with `ExitOnForwardFailure`), and spyc's master holding it would keep it
+  from the user's session until spyc quits. The option also clears a command
+  line's `-L` and `-R`, so a forward spyc asks of its master, and its cancel, go
+  through `Link::forward_command` alone: `ssh -F /dev/null -S <socket> -O
+  forward|cancel -L|-R <spec> <alias>`. It reads no configuration, as a request
+  to a master needs only its socket.
+- **No prompt.** `BatchMode` keeps ssh from asking on the terminal spyc draws
+  on, so a host takes a key or an agent.
+- **No fork.** The master and every helper take `ForkAfterAuthentication=no`. A
+  master that forked once it logged in would leave spyc holding a process that
+  had exited, and would run on where spyc can't end it.
+
+All of it blocks, so it runs on a worker (`app::remote_host`, the `Effect` →
+worker → landing → `Wake` template). The masters sit in a registry the loop and
+the workers share, one per host: a connect that finds the host's master still
+logging in, another project's say, waits for the answer of the connect that
+started it and shares it, never using a master before it answers. Each is ended
+through its unreaped `Child`, so by its own pid, never a name, when spyc ends,
+hands its session over or loses its terminal. A stalled link is ended by ssh's
+own keepalive, not by a clock of spyc's.
+
+## The far store
+
+The far side gets the same store the local one keeps (`pane::jar::store`): the
+entry named for the target's `spyc-jar`'s hash, written under a temporary name,
+its size checked, `0555`, synced and renamed, then run once as `build-info`, so
+starter and jar stay one build across the hop. It keeps the local store's rules
+too. Nothing there runs until spyc's directories are the far user's own and not
+links, and both files are the user's own, not links, not writable by others and
+of this build's SHA-256, hashed on the far side. A file that fails is replaced
+rather than run; a directory that is a link or another user's is refused, since
+spyc can't replace it safely.
+
+The scripts that do this are one line with no quote, backslash, `!` or newline,
+so the far side's login shell, whichever it is, hands them to `/bin/sh` whole.
+The far paths in them hold only plain characters (`remote::word`) and are quoted
+all the same. Of ASCII, those are letters, digits and `/ . _ - + , : @ =`. Any
+other character passes but a control character, C0 or C1, or U+FFFD, the mark of
+bytes that weren't UTF-8. A non-ASCII character holds no ASCII byte in UTF-8, so
+a far `HOME` of `/home/josé` is a plain word. Under a GBK, Big5 or Shift-JIS far
+locale a byte at or above `0x80` can take the next as its second, but no quote
+is one it takes, and the ASCII characters a shell reads that are (`\`, `` ` ``,
+`|`) are refused, so the closing quote of a path is never swallowed.
+
+Another target's binaries come from `<prefix>/lib/spyc/targets/<triple>/` beside
+`<prefix>/bin/spyc`, with that target's `build-info` written where it was built,
+since nothing here can run another target's binary.

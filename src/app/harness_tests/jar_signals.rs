@@ -493,6 +493,12 @@ fn no_number_is_signalled_outside_the_listed_sites() {
             "`spyc attach` ends the attach client the session's jar names, never a jar's program",
         ),
         (
+            "src/remote/ssh.rs",
+            "let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);",
+            "spyc's own ssh master for a remote host, its child and not yet reaped, ended by \
+             the pid of the `Child` spyc holds (`remote::ssh::Master::end_by_pid`)",
+        ),
+        (
             "src/handover_fault.rs",
             "let _ = kill_process(getpid(), Signal::KILL);",
             "a debug build's handover fault: spyc ends itself, as a crash would",
