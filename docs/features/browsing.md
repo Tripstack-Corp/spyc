@@ -96,7 +96,7 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
   the pane stops working, and when something at the top of the listing changes.
   A note says once that a listing is too large.
 - **On a disk that stops answering** the markers and the branch stay as they
-  were until it answers again. The panes, the keys and other folders go on.
+  were until it answers again. The panes, `Esc` and a quit don't wait for it.
 
 ### A folder that is slow to open
 
@@ -114,7 +114,8 @@ on the folder you are in, and after a moment the prompt line says `opening`.
 
 This covers `Enter`, `e`, `u`, `:cd` and the keys that go to a known place
 (`gh`, `gs`, `gp`, `gw`, marks). A harpoon slot, `J`, `gf` and the pickers still
-wait for the folder.
+wait for the folder, and all of spyc with them. So does spyc when a file changes
+in the folder on screen and its disk then stops answering.
 
 ## Two columns
 

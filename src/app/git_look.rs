@@ -279,6 +279,27 @@ mod tests {
         });
     }
 
+    /// Columns in two repositories take each its own look.
+    #[test]
+    fn a_column_takes_no_look_at_another_repository() {
+        with_scratch(|tmp| {
+            let (left, right) = (repository(tmp, "left"), repository(tmp, "right"));
+            let mut app = browsing(&left);
+            app.open_second_commander_at(&right);
+            app.land_git_looks();
+            later();
+            run_git(&left, &["checkout", "-q", "-b", "other"]);
+            app.state.poll_git_state();
+            for look in found(&mut app) {
+                app.state.apply_git_look(&look);
+            }
+            for (side, branch) in [(Side::Left, "other"), (Side::Right, "main")] {
+                let info = app.state.col(side).git.info.as_deref();
+                assert_eq!(info, Some(branch), "{side:?}");
+            }
+        });
+    }
+
     /// `^L` where the disk has yet to answer asks for no walk, which would
     /// hold the one git worker for every repository, until it answers.
     #[test]
