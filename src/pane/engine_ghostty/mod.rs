@@ -107,6 +107,9 @@ pub struct GhosttyScreen {
     /// How often a reader has gone through [`Self::with_frame`].
     #[cfg(test)]
     frame_reads: Cell<usize>,
+    /// How many rows the live viewport's frames have read from the engine.
+    #[cfg(test)]
+    rows_read: Cell<usize>,
 }
 
 pub struct GhosttyEngine {
@@ -400,6 +403,8 @@ impl GhosttyScreen {
                     );
                 }
                 frame.wrapped.push(wrapped);
+                #[cfg(test)]
+                self.rows_read.set(self.rows_read.get() + 1);
 
                 let mut col = 0u16;
                 while ffi::ghostty_render_state_row_cells_next(rc) {
@@ -838,6 +843,8 @@ impl Engine for GhosttyEngine {
                 replies,
                 #[cfg(test)]
                 frame_reads: Cell::new(0),
+                #[cfg(test)]
+                rows_read: Cell::new(0),
             },
             modes: SharedModes::default(),
         }

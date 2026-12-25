@@ -334,6 +334,34 @@ mod frame_cost {
         assert_eq!(e.screen().frame_reads.get() - before, 10);
         assert_eq!(buf[(4, 0)].symbol(), "\u{3042}", "and it drew the row");
     }
+
+    /// Output on one row has a frame read that row again, not the screen. The
+    /// engine may count the row the cursor left as changed too.
+    #[test]
+    fn a_changed_row_is_the_only_one_read_again() {
+        let mut e = <GhosttyEngine as Engine>::new(60, 200, 0);
+        for row in 1..=60 {
+            e.process(format!("\x1b[{row};1Hrow {row}").as_bytes());
+        }
+        assert!(e.screen().contents().contains("row 60"));
+        let before = e.screen().rows_read.get();
+        e.process(b"\x1b[8;1Hnew 8");
+        let text = e.screen().contents();
+        assert!(text.contains("new 8") && text.contains("row 60"));
+        let read = e.screen().rows_read.get() - before;
+        assert!((1..=2).contains(&read), "{read} rows read for one changed");
+    }
+
+    /// With no output since the last frame, the next reads nothing.
+    #[test]
+    fn a_quiet_screen_is_not_read_again() {
+        let mut e = <GhosttyEngine as Engine>::new(60, 200, 0);
+        e.process(b"at rest");
+        let _ = e.screen().contents();
+        let before = e.screen().rows_read.get();
+        let _ = e.screen().contents();
+        assert_eq!(e.screen().rows_read.get(), before);
+    }
 }
 
 /// Grapheme clustering (DEC mode 2027), pinned against `ui::display_width`.

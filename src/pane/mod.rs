@@ -527,6 +527,11 @@ impl Pane {
         f(engine::Engine::screen(&*guard))
     }
 
+    /// Run `f` with the screen as it is now, for a draw.
+    pub fn with_frame<R>(&self, f: impl FnOnce(&PaneScreen) -> R) -> R {
+        self.with_screen(f)
+    }
+
     /// Lock the parser, tolerating poison. The worker recovers a
     /// panicked parser in place (see [`parser_worker`]); a poisoned
     /// guard here would otherwise crash the render thread, turning a
@@ -997,6 +1002,8 @@ fn preview_bytes(bytes: &[u8]) -> String {
     out
 }
 
+#[cfg(test)]
+mod frame_tests;
 #[cfg(test)]
 mod idle_tests;
 #[cfg(test)]
