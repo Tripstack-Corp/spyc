@@ -134,13 +134,10 @@ fn before_glob(path: &Path) -> (PathBuf, PathBuf) {
         let text = c.as_os_str().to_string_lossy();
         text.contains(['*', '?', '['])
     };
-    let mut parts = path.components();
-    let before = parts.clone().take_while(|c| !globs(c)).collect::<PathBuf>();
-    parts
-        .by_ref()
-        .take(before.components().count())
-        .for_each(drop);
-    (before, parts.collect())
+    let before: PathBuf = path.components().take_while(|c| !globs(c)).collect();
+    let known = before.components().count();
+    let after = path.components().skip(known).collect();
+    (before, after)
 }
 
 /// Read what a claim on `paths` covers, by an agent working in `cwd`. A

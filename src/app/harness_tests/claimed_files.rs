@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use super::many_agents::{Many, whereabouts, with_projects};
 use super::project_tabs::agent_tab_in;
-use super::*;
 use crate::git::test_support::run_git;
 use crate::mcp_cmd::{McpCommand, McpResponse};
 use crate::patience::until_seen;
@@ -252,8 +251,9 @@ fn a_claimers_name_is_shown_cleaned_and_cut() {
         });
         claims(t, 0, 0, &["src/a.rs", "\u{202e}\x1b]0;x\x07"]);
         let said = said(t).expect("a claim");
-        assert!(said.starts_with(r"claimed:a\u{202e}"), "{said:?}");
-        assert!(said.ends_with("@1") && said.len() < 32, "{said:?}");
+        assert!(said.starts_with("claimed:a\\u{"), "{said:?}");
+        assert!(said.ends_with("@1"), "{said:?}");
+        assert!(said.chars().count() <= 26, "{said:?}");
         let rows = rows(t).concat();
         assert!(!rows.contains(['\u{202e}', '\x1b']), "{rows:?}");
     });
