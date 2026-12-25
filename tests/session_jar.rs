@@ -2943,6 +2943,8 @@ fn spycs_started_together_each_save_a_session_of_their_own() {
 mod archives;
 #[path = "session_jar/came_back.rs"]
 mod came_back;
+#[path = "session_jar/copied_in.rs"]
+mod copied_in;
 #[path = "session_jar/late_reply.rs"]
 mod late_reply;
 #[path = "session_jar/name_let_go.rs"]

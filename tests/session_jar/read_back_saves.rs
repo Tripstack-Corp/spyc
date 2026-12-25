@@ -65,7 +65,7 @@ fn extracted_again(dirs: &Dirs, meanwhile: impl FnOnce()) -> (Attached, spyc_jar
 }
 
 /// The archive `name` of `members`, at its place in the project.
-fn put(dirs: &Dirs, name: &str, members: &[&str]) {
+pub fn put(dirs: &Dirs, name: &str, members: &[&str]) {
     let to = std::fs::File::create(dirs.project.join(name)).unwrap();
     if name == ZIP {
         let mut zip = zip::ZipWriter::new(to);
@@ -425,7 +425,7 @@ fn both_saves_of_a_member_are_kept_when_spyc_ends_during_the_read() {
 }
 
 /// The text of `member` in the zip at `archive`.
-fn in_zip(archive: &Path, member: &str) -> Option<String> {
+pub fn in_zip(archive: &Path, member: &str) -> Option<String> {
     use std::io::Read as _;
     let mut zip = zip::ZipArchive::new(std::fs::File::open(archive).ok()?).ok()?;
     let mut text = String::new();

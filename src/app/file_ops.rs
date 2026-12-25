@@ -215,6 +215,7 @@ pub fn run_file_op(op: FileOp) -> FileOutcome {
         FileOp::Copy { paths, dest } => {
             let count = paths.len();
             let paths_ref: Vec<&std::path::Path> = paths.iter().map(PathBuf::as_path).collect();
+            crate::pause::at_once_made("copy.begun");
             let result =
                 crate::fs::ops::copy_selection_to(&paths_ref, &dest).map_err(|e| e.to_string());
             FileOutcome::Copied {
