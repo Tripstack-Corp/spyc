@@ -75,13 +75,13 @@ impl fmt::Display for Failure {
             ),
             Self::Replaced { at, gone } => write!(
                 f,
-                "{} {} since spyc started: restart spyc, then connect again",
-                at.display(),
+                "restart spyc, then connect again: {} {}",
                 if *gone {
-                    "was taken away"
+                    "since it started, nothing is at"
                 } else {
-                    "became another build"
-                }
+                    "since it started, another build is at"
+                },
+                at.display()
             ),
             Self::CantWrite { dir, said } => {
                 write!(f, "can't write spyc's store ({dir}): {said}")
