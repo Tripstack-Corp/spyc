@@ -139,6 +139,10 @@ fn a_copy_that_fails_brings_nothing(members: &[&str], by_c: bool) {
     eventually("the copy fails", || shows("File too large"));
     if by_c {
         enter();
+    } else {
+        // The item and its record.
+        let kept = std::fs::read_dir(dirs.state.join("spyc/inventory")).unwrap();
+        assert_eq!(kept.count(), 2, "the item isn't kept");
     }
     spyc.type_keys(b":archive write\r");
     eventually("the write is answered", || {
@@ -147,7 +151,11 @@ fn a_copy_that_fails_brings_nothing(members: &[&str], by_c: bool) {
     let now = in_zip(&zip, "big.txt");
     let len = |text: &Option<String>| text.as_ref().map(String::len);
     assert_eq!(len(&now), len(&was), "a part of it is written");
-    assert!(shows("nothing to write"), "it is pending: {:?}", spyc.text());
+    assert!(
+        shows("nothing to write"),
+        "it is pending: {:?}",
+        spyc.text()
+    );
     let why = if by_c {
         "big.txt not copied into pkg.zip"
     } else {

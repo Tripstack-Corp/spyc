@@ -41,6 +41,7 @@ impl App {
             return Vec::new();
         }
         if let Some(staging) = self.state.mounts.remove(archive) {
+            self.runtime.archive_shared.copies.let_go(&staging);
             self.state.show_mounts();
             self.state
                 .flash_info(format!("unmounted {}", display_name(archive)));
@@ -114,6 +115,7 @@ impl App {
             }
         }
         if let Some(mount) = self.state.mounts.get_mut(archive) {
+            (self.runtime.archive_shared.copies).let_go(&mount.staging_root);
             for inner in brought {
                 let _ = std::fs::remove_file(mount.staging_root.join(&inner));
                 mount.forget_addition(&inner);

@@ -40,6 +40,7 @@ pub(super) use edits::{Seen, staged_stats_taken};
 pub(super) use kept::Unwritten;
 
 pub(super) use reads::Joined;
+pub(super) use writes::CopyIn;
 
 impl App {
     /// Kick a mount for `path`. `confirmed` is set on the second pass, after the

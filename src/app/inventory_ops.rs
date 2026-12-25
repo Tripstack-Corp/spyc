@@ -137,12 +137,21 @@ impl App {
             .sender(self.runtime.pane_wake_tx.clone(), Wake::Inventory);
         let cooking = self.start_cooking();
         let copy_in = match &op {
-            InventoryOp::Put { dest_dir, .. } => self.copy_in(dest_dir),
+            InventoryOp::Put { dest_dir, ids } => self.copy_in(dest_dir, || {
+                let items = self.state.inventory.items();
+                let put = items.filter(|item| ids.contains(&item.id));
+                put.map(|item| dest_dir.join(&item.filename)).collect()
+            }),
             _ => None,
         };
         std::thread::spawn(move || {
             let _cooking = cooking;
-            let outcome = run_inventory_op(op);
+            let mut outcome = run_inventory_op(op);
+            if let (InventoryOutcome::Put { err: Some(e), .. }, Some(copy_in)) =
+                (&mut outcome, &copy_in)
+            {
+                *e = format!("{e}, so not put into {}", copy_in.archive);
+            }
             drop(copy_in);
             let _ = results.send((origin, outcome));
         });
@@ -153,6 +162,7 @@ impl App {
         if landed.is_empty() {
             return false;
         }
+        self.settle_copies_in();
         for (origin, outcome) in landed {
             // In the project that started it, as a graveyard op lands.
             if !self.state.has_project(origin) {

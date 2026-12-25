@@ -167,9 +167,13 @@ impl Inventory {
             Err(e) => return Err(format!("put failed: {}: {e}", dst.display())),
         };
         crate::pause::at_once_made("copy.begun");
-        std::io::copy(&mut from, &mut to).map_err(|e| format!("put failed: {e}"))?;
-        to.set_permissions(std::fs::Permissions::from_mode(mode & 0o7777))
-            .map_err(|e| format!("put failed: {}: {e}", dst.display()))?;
+        let put = std::io::copy(&mut from, &mut to)
+            .and_then(|_| to.set_permissions(std::fs::Permissions::from_mode(mode & 0o7777)));
+        if let Err(e) = put {
+            // No part of it is left, to be taken for the file.
+            let _ = std::fs::remove_file(&dst);
+            return Err(format!("put failed: {}: {e}", item.filename));
+        }
         Ok(dst)
     }
 
