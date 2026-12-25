@@ -775,6 +775,37 @@ mod checks {
         })
     }
 
+    /// `got` is `wanted`, or how long each is, where they first part and how
+    /// each ends: too long to show whole.
+    fn assert_same_output(got: &str, wanted: &str) {
+        const SHOWN: usize = 24;
+        if got == wanted {
+            return;
+        }
+        let parts = (got.bytes().zip(wanted.bytes()))
+            .take_while(|(a, b)| a == b)
+            .count();
+        let place = |s: &str| {
+            let near = parts.saturating_sub(SHOWN)..s.len().min(parts + SHOWN);
+            s.as_bytes()[near].escape_ascii().to_string()
+        };
+        let end = |s: &str| {
+            let last = s.len().saturating_sub(SHOWN)..;
+            s.as_bytes()[last].escape_ascii().to_string()
+        };
+        panic!(
+            "{} bytes came, not {}; from byte {parts} they differ: \"{}\", not \"{}\"; \
+             the ends: \"{}\", not \"{}\"; {} of its line ends came as \\r\\r\\n",
+            got.len(),
+            wanted.len(),
+            place(got),
+            place(wanted),
+            end(got),
+            end(wanted),
+            got.matches("\r\r\n").count()
+        );
+    }
+
     /// End `host`'s program with a kill.
     fn end(host: &mut PtyHost) {
         host.signal(JarSignal::Kill).expect("asked of its jar");
@@ -884,10 +915,7 @@ mod checks {
             .unwrap();
             until("the program to have printed it", || done.exists());
             let got = read_until(&host, "\r\n140000\r\n");
-            let printed = numbered(140_000, "\r\n");
-            assert_eq!(got.len(), printed.len());
-            let same = got == printed;
-            assert!(same, "as long, and not the same");
+            assert_same_output(&got, &numbered(140_000, "\r\n"));
             end(&mut host);
         }
 
