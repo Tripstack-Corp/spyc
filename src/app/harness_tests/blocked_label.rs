@@ -1,6 +1,6 @@
 //! #918: a blocked agent says what it asks for. The ping reads "claude needs
 //! you: Bash", the HUD's activity row ends in the label, and `Space !` flashes
-//! "tab 2: Bash" where it lands. The label comes from the hook's metadata only:
+//! "tab 2: permission: Bash" where it lands. The label comes from the hook's metadata only:
 //! the tool's name, `question` or `plan` for the tools that ask, `mcp` for
 //! another server's tool, or why a failed turn stopped. Never tool input,
 //! unless `[notify] blocked_detail` asks for one line of it after the label.
@@ -269,7 +269,7 @@ fn space_bang_says_which_tab_and_what_it_asks_for() {
         app.handle_key(key('!')).unwrap();
         let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
         assert_eq!(tabs.active_index(), 1, "it lands on the blocked tab");
-        assert_eq!(app.flash_text(), Some("tab 2: Bash"));
+        assert_eq!(app.flash_text(), Some("tab 2: permission: Bash"));
     });
 }
 
@@ -492,7 +492,7 @@ fn space_bang_names_a_wait_read_off_the_screen() {
         app.state.active_project_mut().focus = state::Focus::FileList;
         app.handle_key(key(' ')).unwrap();
         app.handle_key(key('!')).unwrap();
-        assert_eq!(app.flash_text(), Some("tab 1: command"));
+        assert_eq!(app.flash_text(), Some("tab 1: permission: command"));
     });
 }
 
@@ -638,7 +638,10 @@ fn with_detail_space_bang_says_what_the_tool_acts_on() {
         app.state.active_project_mut().focus = state::Focus::FileList;
         app.handle_key(key(' ')).unwrap();
         app.handle_key(key('!')).unwrap();
-        assert_eq!(app.flash_text(), Some("tab 1: Bash · Run the test suite"));
+        assert_eq!(
+            app.flash_text(),
+            Some("tab 1: permission: Bash · Run the test suite")
+        );
     });
 }
 

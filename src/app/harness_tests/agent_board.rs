@@ -775,3 +775,59 @@ fn k_steps_up_over_a_heading() {
         assert!(highlighted(t).contains("bproj:1"), "{}", highlighted(t));
     });
 }
+
+/// Going to an agent says why it needs you, in the board's words: from
+/// `Space !`, and from the board itself. So does its tab's menu, where a turn
+/// that finished has been seen and says nothing.
+#[test]
+fn going_to_an_agent_says_why_it_needs_you() {
+    use AgentActivity::{Blocked, Done};
+    for (status, on, says) in [
+        (Some(Blocked), Some("Bash"), "permission: Bash"),
+        (Some(Blocked), Some("question"), "question"),
+        (
+            Some(Blocked),
+            Some("stopped: rate limit"),
+            "error: rate limit",
+        ),
+        (Some(Blocked), None, "needs you"),
+        (Some(Done), None, "finished"),
+        (None, None, "error"),
+    ] {
+        for from_board in [false, true] {
+            with_projects(THREE, 0, |t| {
+                t.agent(0);
+                let tab = t.agent(1);
+                if let Some(status) = status {
+                    t.says_at(1, tab, status, 1);
+                } else {
+                    let (id, at) = (t.ids[1], t.at(1));
+                    program_says(&mut t.app, id, tab, ProgramState::Error, at);
+                }
+                if let Some(on) = on {
+                    t.edit(1, tab, |info| {
+                        info.reported.as_mut().expect("a report").blocked_on = Some(on.to_owned());
+                    });
+                }
+                if from_board {
+                    let row = under(&board(t), "Needs you (1)").remove(0);
+                    assert!(row.trim_end().ends_with(says), "{row:?}");
+                    press(t, KeyCode::Enter);
+                } else {
+                    t.app.go_to_attention();
+                }
+                assert_eq!(whereabouts(t), (1, tab), "premise");
+                assert_eq!(t.app.flash_text(), Some(&*format!("tab 1: {says}")));
+                settle(t, 2, &mut RunCtx::for_test());
+                t.app.open_tab_menu();
+                let title = t.app.view.chord_hint.as_ref().expect("a menu");
+                let why = if status == Some(Done) {
+                    String::new()
+                } else {
+                    format!(" · {says}")
+                };
+                assert_eq!(title.title, format!("claude{why} · ? all keys"));
+            });
+        }
+    }
+}
