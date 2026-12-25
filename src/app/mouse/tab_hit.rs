@@ -586,6 +586,27 @@ mod tests {
         );
     }
 
+    /// A crop that fits another tab's label too says no more than one that
+    /// reads the same: `watercooler-d` could be either of two tabs.
+    #[test]
+    fn a_crop_that_fits_another_label_shows_where_it_parts() {
+        let labels = [
+            "watercooler",
+            "watercooler-cloud",
+            "watercooler-dashboard",
+            "watercooler-docs",
+            "zsh",
+        ];
+        let want = [
+            "watercooler",
+            "watercooler-cl",
+            "watercooler-da",
+            "watercoo…docs",
+            "zsh",
+        ];
+        assert_eq!(shown(&labels, 80), want);
+    }
+
     /// Any labels, however alike, are told apart in any bar with room to: no
     /// two that differ show the same text. Two that are the same may.
     #[test]
