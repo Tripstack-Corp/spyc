@@ -140,8 +140,13 @@ fn no_jar_left_over(world: &World, r: &Spyc) {
 
 /// `spyc -r`, its one session picked.
 pub fn restored(world: &World) -> Spyc {
-    let name = session_name(world);
-    let (r, _, number) = spyc_r_row_in(world, &name, "hr");
+    restored_as(world, &session_name(world))
+}
+
+/// [`restored`], the session `name`: for one a `-r` spyc was killed in, which
+/// may leave its log under the name it drew, beside the session's.
+fn restored_as(world: &World, name: &str) -> Spyc {
+    let (r, _, number) = spyc_r_row_in(world, name, "hr");
     r.type_keys(&[number]);
     r
 }
@@ -499,13 +504,13 @@ fn a_restart_crashed_early_runs_once(point: &str) {
 /// `spyc -r` has the tab running, one copy of it, after a crash in its
 /// restart.
 fn comes_back_running(world: &World) {
-    comes_back_as_the_start(world, 2);
+    comes_back_as_the_start(world, &session_name(world), 2);
 }
 
-/// `spyc -r` has the tab running, one copy of it, its program the `nth`
-/// started.
-fn comes_back_as_the_start(world: &World, nth: usize) {
-    let r = restored(world);
+/// `spyc -r` of session `name` has the tab running, one copy of it, its
+/// program the `nth` started.
+fn comes_back_as_the_start(world: &World, name: &str, nth: usize) {
+    let r = restored_as(world, name);
     let refused = || squeezed(&r.text()).contains("can'tberestarted");
     let runs = || {
         world.jars().iter().any(|s| {
@@ -647,7 +652,7 @@ fn a_crash_of_the_spyc_that_took_a_restarts_jar_back_leaves_its_program_named() 
     drop(held);
     kill_now(marked_jar(&left));
     kill_now(world.starts()[1].0);
-    comes_back_as_the_start(&world, 3);
+    comes_back_as_the_start(&world, &name, 3);
 }
 
 /// `^a R`, the spyc ended at `start.asked` in it, the second start it makes:
@@ -809,13 +814,16 @@ fn a_restore_crashed_with_its_jar_starts_no_second_copy(point: &str, log_stays: 
     let home = home_running(&world, STUBBORN, true);
     let mut a = one_tab_in(&world, &home);
     saved_as(&world, "running", &a);
+    // Now, while there is one log: a `-r` spyc killed before it moves its own
+    // to this name leaves two.
+    let name = session_name(&world);
     let first = world.starts()[0].0;
     let jar = jar_of_program(&world, first);
     crash(&mut a);
     kill_now(jar);
     kill_now(first);
     let go = fifo(&world, point);
-    let mut r = restored_pausing(&world, &session_name(&world), point);
+    let mut r = restored_pausing(&world, &name, point);
     let held = hold(&go, "the restoring spyc stands before its save");
     started(&world, 2, &r);
     let second = world.starts()[1].0;
@@ -825,8 +833,8 @@ fn a_restore_crashed_with_its_jar_starts_no_second_copy(point: &str, log_stays: 
     kill_now(jar);
     std::fs::remove_file(&go).unwrap();
     assert!(alive(second), "premise: the program outlived its jar");
-    let (mut r, _, number) = spyc_r_row_in(&world, &session_name(&world), "hr");
-    let _held = log_stays.then(|| hold_drawn_log(&world, &r));
+    let (mut r, _, number) = spyc_r_row_in(&world, &name, "hr");
+    let held = log_stays.then(|| hold_drawn_log(&world, &r));
     r.type_keys(&[number]);
     eventually(
         "the next restore names what runs, or starts a program",
@@ -835,16 +843,21 @@ fn a_restore_crashed_with_its_jar_starts_no_second_copy(point: &str, log_stays: 
     );
     assert_eq!(running_programs(&world), vec![second], "{}", r.tail());
     crash(&mut r);
+    if let Some((log, _lock)) = &held {
+        assert!(log.exists(), "premise: its log is still under that name");
+    }
     kill_now(second);
-    let (r, _, number) = spyc_r_row_in(&world, &session_name(&world), "hr2");
+    let (r, _, number) = spyc_r_row_in(&world, &name, "hr2");
+    assert!(!r.text().contains("[2]"), "listed twice: {}", r.tail());
     r.type_keys(&[number]);
     started(&world, 3, &r);
     assert_eq!(running_programs(&world).len(), 1, "{}", r.tail());
 }
 
-/// Lock the event log the `-r` spyc `r` has under the name it drew, written
-/// last: its lines then never move to the log of the session it restores.
-fn hold_drawn_log(world: &World, r: &Spyc) -> std::fs::File {
+/// Lock the event log the `-r` spyc `r` has under the name it drew: its lines
+/// then never move to the log of the session it restores. That log, and its
+/// lock.
+fn hold_drawn_log(world: &World, r: &Spyc) -> (PathBuf, std::fs::File) {
     let said = format!("started, pid {}", r.pid());
     let mut held = None;
     eventually(
@@ -860,9 +873,10 @@ fn hold_drawn_log(world: &World, r: &Spyc) -> std::fs::File {
         },
         || r.tail(),
     );
-    let log = std::fs::File::open(held.expect("found above")).unwrap();
+    let path = held.expect("found above");
+    let log = std::fs::File::open(&path).unwrap();
     rustix::fs::flock(&log, rustix::fs::FlockOperation::LockExclusive).unwrap();
-    log
+    (path, log)
 }
 
 #[test]
