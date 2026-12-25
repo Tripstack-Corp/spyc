@@ -99,6 +99,58 @@ fn a_frame_drawn_before_the_resize_is_read_tells_the_same_size() {
     });
 }
 
+/// A curses program told a size, a wider one, then the first again: it draws
+/// for the first onto the wider pane, where its full lines don't wrap, then
+/// finds its size as it last read it and draws nothing. The screen would stay
+/// wrong until the program was asked to draw it all, as `^L` asks htop.
+#[test]
+fn a_program_that_draws_only_a_new_size_is_left_drawn_right() {
+    with_tabs(|app, dir| {
+        // Looks at its size on each turn and, for a new one, says so, waits for
+        // `go`, draws four rows as wide as that and waits for `on`. Not a
+        // `SIGWINCH` trap: a shell may take a second one within the first.
+        let body = "had=$(stty size)
+echo x > ready
+while :; do
+  now=$(stty size)
+  if [ \"$now\" != \"$had\" ]; then
+    had=$now; echo x > read
+    until [ -e go ]; do sleep 0.02; done
+    printf '\\033[?1049h\\033[2J\\033[H'
+    for row in row0 row1 row2 row3; do printf \"%-${now#* }s\" $row; done
+    echo x > drawn
+    until [ -e on ]; do sleep 0.02; done
+  fi
+  echo x >> beats; sleep 0.02
+done
+";
+        crate::fork_lock::write_file(&dir.join("draws.sh"), body).unwrap();
+        assert!(app.open_pane_tab_in("sh draws.sh", dir), "the tab opens");
+        frame(app);
+        let made = |name: &str| dir.join(name).exists();
+        eventually("the program to start", || made("ready"));
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        eventually("the program to read its new size", || made("read"));
+        app.handle_resize(100, 30);
+        std::fs::write(dir.join("go"), "").unwrap();
+        eventually("the program to draw", || made("drawn"));
+        shows(app, "row3");
+        frame(app);
+        std::fs::write(dir.join("on"), "").unwrap();
+        // Two more turns of its loop: any size told by now has been looked at.
+        let beats = || std::fs::read_to_string(dir.join("beats")).map_or(0, |b| b.lines().count());
+        let seen = beats();
+        eventually("the program to go round", || beats() > seen + 2);
+        app.drain_pane_output();
+        let screen = tabs(app)
+            .active()
+            .with_screen(crate::pane::engine::TerminalScreen::contents);
+        let rows: Vec<_> = screen.lines().map(str::trim_end).take(4).collect();
+        assert_eq!(rows, ["row0", "row1", "row2", "row3"]);
+    });
+}
+
 /// The list zoomed and back leaves the pane as it was: nothing to tell.
 #[test]
 fn the_list_zoomed_and_back_tells_no_size() {

@@ -98,6 +98,12 @@ const MEANT: &[(&str, &str, usize, &str)] = &[
         "a loop that never ends: a shell runs its trap between two sleeps",
     ),
     (
+        "harness_tests/pane_sizes.rs",
+        "sleep 0.02",
+        3,
+        "a program that never ends, and its waits for the test's word",
+    ),
+    (
         "mouse/make_menu_tests.rs",
         "@sleep 5",
         1,
