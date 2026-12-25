@@ -501,12 +501,12 @@ impl McpCommand {
 
     /// Whether serving it changes nothing a frame shows but the activity
     /// overlay's counts: it reads the session, or tells of a tool call.
+    /// `GetPaneInfo` isn't one: its worker may last until spyc shows it cooks.
     pub const fn only_reads(&self) -> bool {
         matches!(
             self,
             Self::ToolCalled { .. }
                 | Self::CallerContext { .. }
-                | Self::GetPaneInfo { .. }
                 | Self::ListScopes
                 | Self::HoldsJars { .. }
         )

@@ -396,6 +396,28 @@ impl App {
         false
     }
 
+    /// Drain the overlays of the project in view, each column's: whether one
+    /// printed, and whether one's program has ended with its frame yet to be
+    /// drawn. The frame is what takes such an overlay down or asks for a key,
+    /// and an end may come with no output. As for a tab, this is the sole
+    /// place that clears their wake edge, before the drain.
+    fn drain_overlays(&mut self) -> (bool, bool) {
+        let awaits_a_key = self.view.project().overlay_awaiting_dismiss;
+        let project = self.runtime.project_mut();
+        let (mut printed, mut ended) = (false, false);
+        if let Some(overlay) = project.top_overlay.as_mut() {
+            overlay.clear_wake();
+            printed |= overlay.drain_output();
+            ended |= overlay.is_closed() && !awaits_a_key;
+        }
+        if let Some(overlay) = project.top_overlay_right.as_mut() {
+            overlay.clear_wake();
+            printed |= overlay.drain_output();
+            ended |= overlay.is_closed();
+        }
+        (printed, ended)
+    }
+
     /// The pre-recv pane-output scan. Drains every project's tabs + the top
     /// overlays of the project in view (Acquire-load on each worker's
     /// `parser_gen`), flips the background-tab `has_activity` divider glyph,
@@ -477,23 +499,9 @@ impl App {
                 }
             }
         }
-        if let Some(overlay) = self.runtime.project_mut().top_overlay.as_mut() {
-            overlay.clear_wake(); // clear-before-read (see the tab scan)
-            if overlay.drain_output() {
-                pane_had_output = true;
-            }
-        }
-        // The right-column overlay (`b`'s `V`/`D`) has its own slot and reader,
-        // so it needs the same clear-wake + drain here — this is the SOLE
-        // clear_wake site. Without it `b`'s editor wake edge never re-arms: after
-        // its first output the reader stops pushing wakes, so the loop only
-        // redraws on the next keystroke (laggy editor + stale frames).
-        if let Some(overlay) = self.runtime.project_mut().top_overlay_right.as_mut() {
-            overlay.clear_wake();
-            if overlay.drain_output() {
-                pane_had_output = true;
-            }
-        }
+        let (printed, ended) = self.drain_overlays();
+        pane_had_output |= printed;
+        needs_draw |= ended;
         if pane_had_output {
             needs_draw = true;
             draw_reason = 1;
