@@ -559,11 +559,11 @@ pub fn jar_outliving_its_end(told: &Path, jar: &Path) -> String {
 }
 
 /// A `spyc-jar` that runs `jar` for anything but a start (`--wire`); a
-/// start notes its pid in `waiting` and waits for `go`, giving up once
-/// `root` or the test process has gone.
+/// start notes its pid in `waiting`, which appears with the pid in it, and
+/// waits for `go`, giving up once `root` or the test process has gone.
 pub fn jar_starting_on_go(waiting: &Path, go: &Path, root: &Path, jar: &Path) -> String {
     format!(
-        "#!/bin/sh\ncase \"$1\" in --wire) ;; *) exec '{jar}' \"$@\";; esac\n{CAP_JOB}\necho $$ > '{waiting}' || exit 1\nwhile [ ! -e '{go}' ]; do [ -d '{root}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.05; done\nkill $! 2>/dev/null\nexec '{jar}' \"$@\"\n",
+        "#!/bin/sh\ncase \"$1\" in --wire) ;; *) exec '{jar}' \"$@\";; esac\n{CAP_JOB}\necho $$ > '{waiting}.new' && mv '{waiting}.new' '{waiting}' || exit 1\nwhile [ ! -e '{go}' ]; do [ -d '{root}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.05; done\nkill $! 2>/dev/null\nexec '{jar}' \"$@\"\n",
         jar = jar.display(),
         waiting = waiting.display(),
         go = go.display(),
