@@ -187,3 +187,80 @@ fn a_programs_report_is_taken_once() {
     let (taken, events) = locks(&mut pane, |p| p.take_program_events());
     assert_eq!((taken, events), (0, Vec::new()));
 }
+
+/// Whatever order modes are set, saved, restored and reset in, on either
+/// screen and in whatever pieces, the word published is what the engine holds.
+#[test]
+fn the_published_modes_are_the_engines_after_any_output() {
+    const PIECES: [&[u8]; 34] = [
+        b"\x1b[?1h",
+        b"\x1b[?1l",
+        b"\x1b[?2004h",
+        b"\x1b[?2004l",
+        b"\x1b[?1000h",
+        b"\x1b[?1000l",
+        b"\x1b[?1002h",
+        b"\x1b[?1002l",
+        b"\x1b[?1003h",
+        b"\x1b[?1003l",
+        b"\x1b[?1005h",
+        b"\x1b[?1006h",
+        b"\x1b[?1006l",
+        b"\x1b[?9h",
+        b"\x1b[?9l",
+        b"\x1b[?47h",
+        b"\x1b[?47l",
+        b"\x1b[?1047h",
+        b"\x1b[?1047l",
+        b"\x1b[?1049h",
+        b"\x1b[?1049l",
+        b"\x1b[?1;1000;2004s",
+        b"\x1b[?1;1000;2004r",
+        b"\x1b[!p",
+        b"\x1bc",
+        b"\x1b[>1u",
+        b"\x1b[>31u",
+        b"\x1b[<u",
+        b"\x1b[<9u",
+        b"\x1b[=5;1u",
+        b"\x1b[?2026h",
+        b"\x1b[?2026l",
+        b"text\r\n",
+        b"\x1b]133;A\x07",
+    ];
+    let mut n = 0x9e37_79b9_u32;
+    let mut next = |below: usize| {
+        n ^= n << 13;
+        n ^= n >> 17;
+        n ^= n << 5;
+        n as usize % below
+    };
+    let mut engine = PaneEngine::new(24, 80, 100);
+    let mut seen = std::collections::HashSet::new();
+    for step in 0..20_000 {
+        let mut out = Vec::new();
+        for _ in 0..=next(3) {
+            out.extend_from_slice(PIECES[next(PIECES.len())]);
+        }
+        let cut = next(out.len() + 1);
+        for part in [&out[..cut], &out[cut..]] {
+            engine.process(part);
+            assert_eq!(engine.modes().get(), held(&engine), "step {step}: {out:?}");
+        }
+        match next(12) {
+            0 => engine
+                .screen_mut()
+                .set_size(10 + next(30) as u16, 40 + next(90) as u16),
+            1 => engine.end_synchronized_update(),
+            2 => engine.end_kitty_keyboard(),
+            3 => {
+                let events = engine.take_program_events();
+                assert!(!engine.modes().get().program_events, "{events:?} taken");
+            }
+            _ => {}
+        }
+        assert_eq!(engine.modes().get(), held(&engine), "step {step}, after");
+        seen.insert(format!("{:?}", engine.modes().get()));
+    }
+    assert!(seen.len() > 300, "only {} states reached", seen.len());
+}

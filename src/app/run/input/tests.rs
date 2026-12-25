@@ -268,3 +268,210 @@ fn an_idle_app_marks_no_frame() {
         assert!(!ctx.draw.is_dirty());
     });
 }
+
+/// What a frame shows now.
+fn shown(app: &mut App) -> ratatui::buffer::Buffer {
+    let backend = ratatui::backend::TestBackend::new(100, 40);
+    let mut terminal = ratatui::Terminal::new(backend).unwrap();
+    terminal.draw(|f| app.render(f)).unwrap();
+    terminal.backend().buffer().clone()
+}
+
+/// A program that takes all it is sent and prints nothing back.
+const SILENT: &str =
+    "/bin/sh -c 'stty raw -echo; printf \"\\033[?1002h\\033[?1006hREADY\"; exec cat >/dev/null'";
+
+fn wait_for_ready(app: &mut App) {
+    let mut patience = crate::patience::Patience::new("the program to start");
+    loop {
+        app.drain_pane_output();
+        let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
+        let lines = tabs.active().visible_lines();
+        if lines.iter().any(|line| line.contains("READY")) {
+            break;
+        }
+        patience.tick(|| lines.concat());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The rule itself, over whatever a user may type and click in whatever state
+/// that leaves: an input that marks no frame leaves the screen as it was.
+#[test]
+fn an_input_that_marks_no_frame_changes_nothing_shown() {
+    use KeyCode::{Backspace, Char, Down, End, Enter, Esc, F, Left, PageUp, Right, Tab, Up};
+    let mut n = 0x2545_f491_u32;
+    let mut next = move |below: usize| {
+        n ^= n << 13;
+        n ^= n >> 17;
+        n ^= n << 5;
+        n as usize % below
+    };
+    let (mut quiet, mut marked, mut over_keys) = (0, 0, 0);
+    for round in 0..40 {
+        with_pane(SILENT, |app| {
+            wait_for_ready(app);
+            crate::set_mouse_capture_for_test(true);
+            app.seed_rows(&["a", "b", "c", "d"]);
+            // Every third round types at an editor over the list instead.
+            let over = round % 3 == 0;
+            if over {
+                let dir = app.state.cur().listing.dir.clone();
+                let context = app.view.project().context_path.clone();
+                let wake = app.make_pane_wake();
+                let editor = crate::pane::Pane::spawn(SILENT, 24, 80, &dir, &context, wake);
+                app.runtime.project_mut().top_overlay = Some(editor.unwrap());
+                let mut patience = crate::patience::Patience::new("the editor to start");
+                loop {
+                    app.drain_pane_output();
+                    let lines = app.runtime.project().top_overlay.as_ref().unwrap();
+                    let lines = lines.visible_lines().concat();
+                    if lines.contains("READY") {
+                        break;
+                    }
+                    patience.tick(|| lines);
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            let mut now = app.view.started_at;
+            let mut log: Vec<String> = Vec::new();
+            for step in 0..60 {
+                if step % 12 == 0 {
+                    app.set_pane_focus(!over);
+                    app.snapshot_pane_routing();
+                    let focus = app.state.active_project().focus;
+                    over_keys += usize::from(focus == crate::app::state::Focus::Overlay);
+                }
+                match next(40) {
+                    0 => app.state.flash_info("a flash"),
+                    1 => app.view.show_activity = !app.view.show_activity,
+                    2 => {
+                        let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+                        tabs.active_info_mut().activity = AgentActivity::Blocked;
+                    }
+                    _ => {}
+                }
+                shown(app);
+                let before = shown(app);
+                now += Duration::from_millis([1, 5, 40, 90][next(4)]);
+                let ev = if next(3) == 0 {
+                    let button =
+                        [MouseButton::Left, MouseButton::Right, MouseButton::Middle][next(3)];
+                    let kind = [
+                        MouseEventKind::Down(button),
+                        MouseEventKind::Up(button),
+                        MouseEventKind::Drag(button),
+                        MouseEventKind::ScrollUp,
+                        MouseEventKind::ScrollDown,
+                        MouseEventKind::ScrollLeft,
+                        MouseEventKind::Moved,
+                    ][next(7)];
+                    Event::Mouse(MouseEvent {
+                        kind,
+                        column: next(100) as u16,
+                        row: next(40) as u16,
+                        modifiers: KeyModifiers::NONE,
+                    })
+                } else {
+                    let code = [
+                        Char('a'),
+                        Char('j'),
+                        Char('k'),
+                        Char('c'),
+                        Char('v'),
+                        Char('z'),
+                        Char('u'),
+                        Char('g'),
+                        Char(' '),
+                        Char('.'),
+                        Char('1'),
+                        Char(':'),
+                        Char('/'),
+                        Char('?'),
+                        Enter,
+                        Esc,
+                        Up,
+                        Down,
+                        Left,
+                        Right,
+                        Tab,
+                        Backspace,
+                        PageUp,
+                        End,
+                        F(10),
+                    ][next(25)];
+                    let mods = [
+                        KeyModifiers::NONE,
+                        KeyModifiers::NONE,
+                        KeyModifiers::CONTROL,
+                        KeyModifiers::SHIFT,
+                    ][next(4)];
+                    Event::Key(KeyEvent::new(code, mods))
+                };
+                log.push(format!("{ev:?}"));
+                let (dirty, _) = take(app, ev, now);
+                if dirty {
+                    marked += 1;
+                } else {
+                    quiet += 1;
+                    assert_eq!(shown(app), before, "round {round}: {}", log.join("\n"));
+                }
+                app.state.should_quit = false;
+            }
+        });
+    }
+    assert!(
+        quiet > 200 && marked > 200,
+        "{quiet} quiet, {marked} marked"
+    );
+}
+
+/// The same rule for a tab behind the one in view: whatever its program
+/// prints, output that marks no frame changes nothing shown.
+#[test]
+fn background_output_that_marks_no_frame_changes_nothing_shown() {
+    let echo = "/bin/sh -c 'stty raw -echo; printf READY; exec cat'";
+    with_pane(echo, |app| {
+        wait_for_ready(app);
+        let dir = app.state.cur().listing.dir.clone();
+        open(app, "cat", &dir);
+        let said: [&[u8]; 16] = [
+            b"text",
+            b"\x07",
+            b"\x1b]0;a title\x07",
+            b"\x1b]2;another\x1b\\",
+            b"\x1b]7;file:///tmp\x07",
+            b"\x1b]9;a note\x07",
+            b"\x1b]9;4;1;50\x07",
+            b"\x1b]777;notify;a;b\x07",
+            b"\x1b]133;A\x07$ ",
+            b"\x1b]133;C\x07",
+            b"\x1b]133;D;1\x07",
+            b"\x1b]7501;state=working:id=x\x1b\\",
+            b"\x1b]7501;state=blocked:id=x\x1b\\",
+            b"\x1b]7501;state=clear:id=x\x1b\\",
+            b"\x1b[?1049h",
+            b"\x1bc",
+        ];
+        for activity in [
+            AgentActivity::Unknown,
+            AgentActivity::Idle,
+            AgentActivity::Working,
+        ] {
+            for bytes in said.iter().chain(&said) {
+                let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+                assert_eq!(tabs.active_index(), 1, "premise: the first is behind");
+                tabs.tabs_mut()[0].info.activity = activity;
+                tabs.tabs_mut()[0].pane.send_bytes(bytes).unwrap();
+                for _ in 0..12 {
+                    shown(app);
+                    let before = shown(app);
+                    if !app.drain_pane_output().0 {
+                        assert_eq!(shown(app), before, "{activity:?} {bytes:?}");
+                    }
+                    std::thread::sleep(Duration::from_millis(4));
+                }
+            }
+        }
+    });
+}
