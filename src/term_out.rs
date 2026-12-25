@@ -36,7 +36,17 @@ impl Write for TermOut {
     /// Hand what is held to the writer, without waiting for it. A write the
     /// writer failed since the last flush is this flush's error, as a write
     /// of its own would have been.
+    /// While the thread draws a [`frame`], nothing is handed over.
     fn flush(&mut self) -> io::Result<()> {
+        if IN_FRAME.get() {
+            return Ok(());
+        }
+        self.hand_over()
+    }
+}
+
+impl TermOut {
+    fn hand_over(&mut self) -> io::Result<()> {
         let bytes = std::mem::take(&mut self.held);
         #[cfg(test)]
         if watched(&bytes) {
@@ -62,7 +72,30 @@ impl Write for TermOut {
 
 impl Drop for TermOut {
     fn drop(&mut self) {
-        let _ = self.flush();
+        let _ = self.hand_over();
+    }
+}
+
+thread_local! {
+    /// Whether this thread draws a [`frame`].
+    static IN_FRAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A frame being drawn on this thread ([`frame`]), until it is dropped.
+pub struct Frame(std::marker::PhantomData<*const ()>);
+
+/// Until what it returns is dropped, a flush on this thread hands nothing
+/// over. ratatui's backend flushes after each cursor command and each clear,
+/// so a frame left to it reaches the terminal in pieces; the caller flushes
+/// once it is whole.
+pub fn frame() -> Frame {
+    IN_FRAME.set(true);
+    Frame(std::marker::PhantomData)
+}
+
+impl Drop for Frame {
+    fn drop(&mut self) {
+        IN_FRAME.set(false);
     }
 }
 
@@ -269,6 +302,25 @@ mod tests {
         assert_eq!(out.held, b"", "the flush handed it over");
         drain();
         assert!(written());
+    }
+
+    /// A frame's flushes hand nothing over; the one after it hands over all of
+    /// it, and a frame that ended early leaves later flushes as they were.
+    #[test]
+    fn a_frame_is_held_through_its_own_flushes() {
+        let mut out = TermOut::default();
+        let handed = handed_over(|| {
+            let drawing = frame();
+            for part in [b"a", b"b"] {
+                out.write_all(part).unwrap();
+                out.flush().unwrap();
+            }
+            drop(drawing);
+            out.flush().unwrap();
+            out.write_all(b"c").unwrap();
+            out.flush().unwrap();
+        });
+        assert_eq!(handed, [b"ab".to_vec(), b"c".to_vec()]);
     }
 
     /// With nothing left to write, a frame is drawn at once and `then` is

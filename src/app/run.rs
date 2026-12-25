@@ -429,8 +429,9 @@ impl App {
         // wrap there costs nothing.
         use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
         let sync_update = self.view.image_view.is_none();
+        let drawing = crate::term_out::frame();
         if sync_update {
-            let _ = crossterm::execute!(terminal.backend_mut(), BeginSynchronizedUpdate);
+            crossterm::queue!(terminal.backend_mut(), BeginSynchronizedUpdate)?;
         }
         if pending_clear {
             // SPYC-TRAP(cursor-read-ssh): keep this on `force_full_repaint`, NOT
@@ -460,14 +461,17 @@ impl App {
                 }
             })?
             .area;
+        if sync_update {
+            crossterm::queue!(terminal.backend_mut(), EndSynchronizedUpdate)?;
+        }
+        // The frame's one flush, and what says that an earlier write failed.
+        drop(drawing);
+        std::io::Write::flush(terminal.backend_mut())?;
         // Whole-frame peak (build + diff + emission) = the full
         // main-thread render stall. `frame - render` ≈ diff + emission.
         if self.view.show_activity {
             let us = u64::try_from(draw_start.elapsed().as_micros()).unwrap_or(u64::MAX);
             self.view.activity.peaks_live.frame_us = self.view.activity.peaks_live.frame_us.max(us);
-        }
-        if sync_update {
-            let _ = crossterm::execute!(terminal.backend_mut(), EndSynchronizedUpdate);
         }
         // Read once the frame is written: input the reader sent by then was
         // typed before anything this frame shows was on the screen.
