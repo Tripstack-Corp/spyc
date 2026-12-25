@@ -700,7 +700,7 @@ impl App {
         spawn_worker(
             results,
             move || {
-                before_launch(&tab);
+                before_launch(&tab, socket.as_deref());
                 let pane = launch.run(&tab, place, &taking, program, &watch, wake);
                 // A test holds a start here, its jar owned and its program
                 // running, the pane not yet landed on the loop.
@@ -864,22 +864,23 @@ impl App {
     }
 }
 
-/// What a test holds the start of the tab it names on, once: the start's
-/// worker runs it before anything else, so a landing from an earlier start
-/// meets this one in flight (#1792).
+/// What a test holds the start of the tab it names on, once, or the start
+/// that asks the jar at the socket it names first: the start's worker runs it
+/// before anything else, so a landing from an earlier start meets this one in
+/// flight (#1792).
 #[cfg(test)]
 pub(super) static BEFORE_LAUNCH: std::sync::Mutex<Vec<(String, super::pane_tabs::Between)>> =
     std::sync::Mutex::new(Vec::new());
 
-/// Run what a test listed for the tab `tab`, once.
+/// Run what a test listed for the tab `tab`, or for the jar at `socket`, once.
 #[cfg(test)]
-fn before_launch(tab: &str) {
+fn before_launch(tab: &str, socket: Option<&Path>) {
     let listed = {
         let mut at = BEFORE_LAUNCH
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         at.iter()
-            .position(|(t, _)| t == tab)
+            .position(|(t, _)| t == tab || socket.is_some_and(|s| s == Path::new(t)))
             .map(|i| at.remove(i).1)
     };
     if let Some(run) = listed {
@@ -888,7 +889,7 @@ fn before_launch(tab: &str) {
 }
 
 #[cfg(not(test))]
-const fn before_launch(_: &str) {}
+const fn before_launch(_: &str, _: Option<&Path>) {}
 
 /// How long `^a R` waits for a jar to say who owns it, or for one on its way
 /// out to go, before it asks: a bound only, since the restart's worker asks
