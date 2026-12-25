@@ -166,6 +166,7 @@ impl Listing {
         let dir = dir.as_ref().to_path_buf();
         #[cfg(test)]
         super::read_watch::on_read(&dir);
+        crate::pause::at("folder.list");
         let as_of = time_to_go_by(&dir);
         let mut entries: Vec<Entry> = Vec::new();
         let mut truncated = false;
