@@ -656,7 +656,7 @@ toggles the pane there.
 
 ### Remote hosts
 
-A remote host is a machine whose programs a tab will run, reached over ssh. Name it in
+A remote host is a machine whose programs a tab can run, reached over ssh. Name it in
 `~/.spycrc.toml`, its name first and its ssh alias second:
 
 ```toml
@@ -710,6 +710,41 @@ them free when it doesn't. It never forwards your SSH agent or X11, even when
 `~/.ssh/config` says `ForwardAgent yes` or `ForwardX11 yes` for the host. Only your own
 config files may name a host; a repository's `.spycrc.toml` that does is ignored with a
 warning.
+
+### Tabs on a remote host
+
+`:tab @buildbox claude` opens a tab whose program runs on buildbox, in your home directory
+there; `:tab @buildbox` runs your own shell there. It connects first when it has to. A
+startup tab does the same with `host` ([details](../config/remote.md)). The divider shows
+`buildbox:~`, the host before the directory the program started in.
+
+The program runs in a `spyc-jar` on the host, as a local tab's does here, so it outlives
+the connection and spyc. It gets the host's own environment, and none of this machine's but
+the terminal's type.
+
+- **`^a x`** ends the program there. **`^a R`** ends it and starts it on the host again,
+  and starts one that has ended. **`^a F`** opens another tab on the host with the same
+  command.
+- **`^d`** leaves it running, and the session takes it back.
+- **`:q`** ends it, and `spyc -r` starts the tab on its host again. Where a host can't be
+  reached, the quit says which tab it leaves there and on which host, and `spyc -r` takes
+  that program back rather than start another.
+- **A link that drops** is said on the tab's screen. The program runs on there. `^d` and
+  `spyc -r` take it back; `^a R` starts it afresh once the host answers.
+- **A host that can't be reached** as a tab is restored or restarted: the tab says so and
+  tries again, for as long as it is open, and nothing is started in its place. A new tab says
+  why and stays `[not started]`.
+- **A start whose answer is lost** with the link may have gone through, so the tab says its
+  program may be running there and asks the host. It takes that program once the host says it
+  runs, and starts another only once the host says it never ran or has gone.
+
+Nothing of a remote tab ever runs on this machine, whatever state it is in. Its paths are
+the host's, so `gf`, `gF` and `J` don't read them here, and spyc's own tools for agents
+aren't there for an agent on the host. A remote tab can't become a background task.
+
+A 3.0 spyc that opens the session leaves the tab unstarted and says where its program may
+run. If it then saves the session, the tab's host is lost, and `^a R` there or in a later
+spyc starts the command on this machine.
 
 ## Quick Select — labelled overlay picker
 

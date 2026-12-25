@@ -512,6 +512,10 @@ const SECTIONS: &[Section] = &[
                 ":remote connect <host>",
                 "connect to a [remote.hosts] host, put this build there",
             ),
+            (
+                ":tab @<host> [cmd]",
+                "a pane tab whose program runs on that host",
+            ),
             (":pause / :pause N", "pause a backgrounded task (SIGSTOP)"),
             (":resume / :resume N", "resume a paused task (SIGCONT)"),
             (

@@ -600,6 +600,7 @@ impl App {
         from: BackFrom<'_>,
         restored: &mut Vec<usize>,
     ) {
+        let far = tab.remote.is_some();
         let back = self.comes_back(tab, &plan, from);
         if let ComesBack::Unopened(reason) = back {
             self.state
@@ -630,6 +631,10 @@ impl App {
         // restored pane, and we'd type `/resume <sid>` into the wrong
         // agent.
         let spawned = match back {
+            _ if far => {
+                let copy = from.copy().map(|copy| copy.host.as_str());
+                self.restore_far_tab(tab, copy, matches!(from, BackFrom::Handover))
+            }
             ComesBack::FromItsJar => self.take_back_restored_tab(&plan.command, cwd, tab),
             ComesBack::Unstarted => self.open_unstarted_for_its_prompt(tab, &plan, cwd),
             ComesBack::Ended => self.open_ended(tab, cwd),
@@ -659,7 +664,9 @@ impl App {
             entry.info.claude_home.clone_from(&tab.claude_home);
             entry.info.built_by_spyc = tab.built_by_spyc;
             entry.info.carried_live.clone_from(&tab.live);
-            if let crate::agent::ResumeAction::ClaudeStdin { session_id } = plan.resume {
+            if let crate::agent::ResumeAction::ClaudeStdin { session_id } = plan.resume
+                && !far
+            {
                 // Pin the exact session this pane is resuming so the next
                 // save persists it directly, never re-deriving it from the
                 // spawn-proximity heuristic that crosses panes restored

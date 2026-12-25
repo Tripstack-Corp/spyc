@@ -44,6 +44,7 @@ use super::state::ProjectId;
 use super::{App, Pane, Wake};
 
 mod codex;
+mod far;
 mod held;
 mod in_flight;
 mod left;
@@ -811,14 +812,13 @@ impl App {
                     "tab {} didn't start: {e:#}",
                     entry.info.shown_label()
                 ));
-                match failed_start(
-                    e,
-                    &entry.pane,
-                    kept,
-                    (socket.as_deref(), process, retake),
-                    size,
-                    wake,
-                ) {
+                let stand_in = if entry.info.far.is_some() {
+                    far::failed(&e, size, wake)
+                } else {
+                    let had = (socket.as_deref(), process, retake);
+                    failed_start(e, &entry.pane, kept, had, size, wake)
+                };
+                match stand_in {
                     Ok(pane) => pane,
                     Err(e) => {
                         self.state.flash_error(format!("pane: {e:#}"));
@@ -829,7 +829,10 @@ impl App {
         };
         let _ = pane.resize(size.0, size.1);
         // What the tab's start says once it has started the program.
-        let ran = started && !pane.detached() && !pane.adopted();
+        let ran = started
+            && !pane.detached()
+            && !pane.adopted()
+            && (entry.info.far.is_none() || pane.jarred());
         let notes = std::mem::take(&mut entry.info.when_started);
         let adopted = pane.adopted();
         if adopted {

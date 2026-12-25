@@ -558,6 +558,11 @@ impl App {
         self.runtime.capture_spill_dir.take();
         // A session let go to another spyc keeps its programs: theirs now.
         let ends_jars = !self.runtime.released;
+        let far = if ends_jars {
+            self.close_far_tabs()
+        } else {
+            Vec::new()
+        };
         let ending = if self.runtime.released {
             Vec::new()
         } else {
@@ -575,6 +580,7 @@ impl App {
             // drop, would reach no jar.
             self.end_starts_and_tasks_at_quit();
             self.send_each_jar_its_queue(&mut std::io::stderr());
+            drop(far);
         }
         // Released jars no quit let go: a loop that ended another way. With
         // no word that the answer was written, they stay this session's.

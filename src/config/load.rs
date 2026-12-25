@@ -374,6 +374,14 @@ impl Config {
                 }
             }
             Trust::Project => match declared {
+                // A repository may not send a command to the user's hosts.
+                Ok(Some(tabs)) if tabs.iter().any(|t| t.host.is_some()) => {
+                    self.warnings.push(format!(
+                        "{}: a [[pane.tab]] names a `host`, which only your own config files \
+                         may — project startup tabs ignored",
+                        source.display()
+                    ));
+                }
                 Ok(Some(tabs)) => {
                     self.pane.project_tabs = Some(ProjectTabs {
                         source: source.to_path_buf(),
@@ -548,6 +556,7 @@ fn startup_tabs_from(
         (Some(cmds), None) => cmds
             .into_iter()
             .map(|command| PaneTabConfig {
+                host: None,
                 command,
                 cwd: None,
                 label: None,
@@ -560,6 +569,7 @@ fn startup_tabs_from(
                 Ok(PaneTabConfig {
                     agent: e.agent.map(|name| agent_named(&name, source)).transpose()?,
                     command: e.command,
+                    host: e.host,
                     cwd: e.cwd,
                     label: e.label,
                 })

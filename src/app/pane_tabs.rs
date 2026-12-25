@@ -427,7 +427,7 @@ impl App {
     }
 
     /// Give the active project the tab `entry`, in `slot`.
-    fn put_in_slot(&mut self, entry: TabEntry, slot: TabSlot) {
+    pub(super) fn put_in_slot(&mut self, entry: TabEntry, slot: TabSlot) {
         let closes = self.closes().clone();
         match (self.runtime.project_mut().pane_tabs.as_mut(), slot) {
             (Some(tabs), TabSlot::Replace(idx)) => tabs.replace_at(idx, entry, &closes),
@@ -667,7 +667,8 @@ impl App {
             return;
         };
         let cmd = &tabs.active_info().command;
-        if crate::agent::detect(cmd).kind() == crate::state::sessions::AgentKind::Codex
+        if tabs.active_info().far.is_none()
+            && crate::agent::detect(cmd).kind() == crate::state::sessions::AgentKind::Codex
             && tabs.active_info().codex_home.is_none()
         {
             self.state
@@ -687,6 +688,10 @@ impl App {
         let cwd = info.cwd.clone();
         let label = info.label.as_given(AsGiven::RestartKeepsName).to_owned();
         let owner = info.claim_owner.clone();
+        // SPYC-TRAP(remote-never-local): before anything of a local tab's.
+        if self.restarts_far(idx, &label) {
+            return;
+        }
         let restart = match self.restart_of(idx) {
             Ok(restart) => restart,
             Err(why) => {

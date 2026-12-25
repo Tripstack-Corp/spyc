@@ -64,9 +64,11 @@ impl App {
             // C-class: gf/gF. Resolve a path reference from the
             // pickable lines and navigate to it (synchronous, same
             // tick); gF also opens it in the pager at the line.
+            PaneTextSink::GotoFile { .. } if self.paths_are_far() => {}
             PaneTextSink::GotoFile { open_at_line } => {
                 self.goto_file_navigate(lines, pane_cwd, open_at_line);
             }
+            PaneTextSink::JumpDefault if self.active_far_host().is_some() => {}
             PaneTextSink::JumpDefault => {
                 self.spawn_jump_default(lines, pane_cwd);
             }

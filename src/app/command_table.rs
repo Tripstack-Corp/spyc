@@ -16,7 +16,7 @@
 
 use super::{
     App, Effect, activity_diagnostics, commands, events, lua, make_menu, menu_hints, project_move,
-    projects, remote_host, stderr_log,
+    projects, remote_host, remote_tabs, stderr_log,
 };
 
 /// Which dispatch layer owns a named `:command`. An `App`-free routing
@@ -146,6 +146,7 @@ pub const COMMAND_TABLE: &[CommandSpec] = &[
     pure("startdir"),
     app("startup-tabs", App::cmd_startup_tabs),
     app("stderr", stderr_log::cmd_stderr),
+    app("tab", remote_tabs::cmd_tab),
     app("task", commands::cmd_task),
     app("task-drop", commands::cmd_task_drop),
     app("task-to-pane", commands::cmd_task_to_pane),

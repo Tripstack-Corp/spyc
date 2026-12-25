@@ -171,7 +171,10 @@ impl App {
         let tabs = self
             .runtime
             .every_tab_set_mut()
-            .flat_map(|(id, tabs)| tabs.tabs_mut().iter_mut().map(move |e| (id, e)));
+            .flat_map(|(id, tabs)| tabs.tabs_mut().iter_mut().map(move |e| (id, e)))
+            // A start on another host holds up no handover, as that host may
+            // never answer: the next spyc asks it for that start.
+            .filter(|(_, e)| e.info.far.is_none() || !e.pane.starting());
         Unjarred::tab_of(tabs, |id| whose(state, id))
     }
 

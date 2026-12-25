@@ -96,6 +96,9 @@ impl App {
     /// flow but starts from a pre-extracted path string rather than
     /// running pathref again.
     pub fn jump_to_pane_path(&mut self, raw: &str) {
+        if self.paths_are_far() {
+            return;
+        }
         let resolved = self.resolve_pane_path(raw);
         if !resolved.exists() {
             self.state

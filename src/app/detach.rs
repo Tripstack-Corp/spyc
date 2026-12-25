@@ -588,6 +588,7 @@ impl App {
         // Every thread but this one ends with the `exec` or the exit below.
         self.end_closed_starts(leaving);
         self.see_closes_out(leaving);
+        self.end_remote_hosts();
         self.close_event_log();
         if *in_place {
             say_it_upgrades(exe);
@@ -632,6 +633,7 @@ impl App {
     /// point after each jar let go (`handover_fault`).
     pub(super) fn release_jars(&mut self, _saved: SavedReleased, released: Point) {
         let _step = crate::handover_fault::step();
+        self.leave_far_starts();
         // Each tab's agent is answered "not run" from here until spyc exits,
         // so its proxy follows the jar to the spyc that takes it (#2155).
         let panes: Vec<String> = self

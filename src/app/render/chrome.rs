@@ -46,6 +46,15 @@ struct DividerStyles {
     unseen: ratatui::style::Style,
 }
 
+/// The divider's cwd: a tab's on another `host` reads `host:path`, the path
+/// never shortened by this machine's home.
+pub(in crate::app) fn shown_cwd(host: Option<&str>, cwd: &std::path::Path) -> String {
+    host.map_or_else(
+        || crate::paths::display_tilde(cwd),
+        |host| format!("{host}:{}", cwd.display()),
+    )
+}
+
 /// The active tab's live cwd, `↪`-marked when it has drifted from where the
 /// tab started (e.g. a `cd` in a shell tab), in the `room` columns left after
 /// the tabs. The mode tags (`tags_width` columns) come after it, so the cwd
@@ -59,7 +68,7 @@ fn cwd_span(
 ) -> Option<ratatui::text::Span<'static>> {
     let entry = &tabs.tabs()[tabs.active_index()];
     let (cwd, drift) = entry.shown_cwd();
-    let cwd_display = crate::paths::display_tilde(cwd);
+    let cwd_display = shown_cwd(entry.info.far.as_ref().map(|far| far.host.as_str()), cwd);
     let cwd_prefix = if drift { "── ↪ " } else { "── " };
     // Its own prefix and trailing space, then a dash of rule before the tags,
     // or the 12 columns a divider without tags keeps clear, whichever is more.
