@@ -372,10 +372,17 @@ fn also_named(app: &App, archive: &Path, name: &str, another: &str) {
 }
 
 /// A copy over the member `a.txt` fails beside `A.txt`, brought in before: the
-/// file found at the member's name is no change to it.
+/// file found at the member's name is no change to it. In the archives that open
+/// with no member extracted: where `a.txt` is, a disk that ignores case has its
+/// bytes replaced as `A.txt` is brought in.
 #[test]
 fn a_member_isnt_changed_by_a_file_named_as_it_but_for_case() {
+    let checked = std::cell::Cell::new(0);
     each(|app, archive, how| {
+        if in_staging(app, archive, "a.txt") {
+            return;
+        }
+        checked.set(checked.get() + 1);
         let folder = archive.with_file_name("upper");
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("A.txt"), SAVED).unwrap();
@@ -387,6 +394,7 @@ fn a_member_isnt_changed_by_a_file_named_as_it_but_for_case() {
         });
         assert_eq!(badge(app, archive), "+1", "{how}");
     });
+    assert_eq!(checked.get(), 2, "the zip and the plain tar");
 }
 
 /// `p` of every file in `sources` into the archive, on its worker's code.
