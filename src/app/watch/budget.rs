@@ -86,6 +86,8 @@ impl Growth {
                 {
                     usize::MAX - 1
                 }
+                // Folders may be among the events dropped.
+                EventKind::Other if ev.need_rescan() => usize::MAX - 1,
                 _ => return false,
             },
         };
