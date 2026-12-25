@@ -112,9 +112,12 @@ on the folder you are in, and after a moment the prompt line says `opening`.
 
 This holds however you got there: `Enter`, `e`, `u`, `:cd`, the keys that go to
 a known place (`gh`, `gs`, `gp`, `gw`, marks), `J` and its history, a harpoon
-slot, `gf`, the `F` and worktree pickers and an agent's
+slot, `gf`, the `F` and worktree pickers, a project you open and an agent's
 `navigate_to`.
 
+- **Column `b`** shows at once, empty, and fills once its folder has opened. If
+  it can't be opened, or you press `Esc`, what was there before comes back: one
+  column, a preview or the `b` you had.
 - **`gf`, `gF` and a path opened from `^a u`** take the keyboard to the list. If
   no path is found, it goes back to the pane.
 - **Asking for another folder** before the first has opened drops the first.

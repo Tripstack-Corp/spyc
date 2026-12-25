@@ -81,6 +81,8 @@ pub struct Commander {
     /// The file a restore put the cursor on, which each rebuild puts it back
     /// on until the column's first git walk lands (`AppState::keep_restored_cursor`).
     pub restored_cursor: Option<RestoredCursor>,
+    /// Its folder hasn't been read yet: `listing` only names it.
+    pub unread: bool,
     /// The folder this column is on its way to (#60).
     pub(in crate::app) opening: Option<super::folder::Opening>,
 }
@@ -110,6 +112,7 @@ impl Commander {
     pub fn for_dir(dir: &Path, config: &Config) -> anyhow::Result<Self> {
         let mut commander = Self::unread_at(dir, config);
         commander.listing = Listing::read(dir)?;
+        commander.unread = false;
         commander
             .listing
             .sort(commander.sort_order, commander.sort_reversed);
@@ -142,6 +145,7 @@ impl Commander {
             harpoon_filter_set: std::collections::HashSet::new(),
             pending_ghosts: std::collections::HashSet::new(),
             restored_cursor: None,
+            unread: true,
             opening: None,
         }
     }

@@ -2,6 +2,7 @@
 //! what a column showed in its directory (its cursor, picks and filter).
 
 use crate::app::View;
+use crate::app::state::folder::After;
 use crate::state::sessions::{SavedColumn, SavedTab};
 use std::hash::{Hash, Hasher};
 
@@ -14,6 +15,11 @@ impl AppState {
     /// is no such column, or nothing to keep.
     pub fn saved_column(&self, side: Side) -> Option<SavedColumn> {
         let col = self.get_col(side)?;
+        // What it showed is put back only once its folder is open.
+        let after = col.opening.as_ref().map(|opening| &opening.want.after);
+        if let Some(After::Restored(saved)) = after {
+            return (**saved != SavedColumn::default()).then(|| (**saved).clone());
+        }
         let cursor = (col.view == View::Dir)
             .then(|| col.rows.get(col.cursor.index))
             .flatten()

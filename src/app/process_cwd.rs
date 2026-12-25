@@ -41,6 +41,10 @@ impl App {
     /// iteration that was happening anyway, and nothing emitted when they
     /// agree, so idle stays at 0 dps.
     pub(super) fn settle_process_cwd(&self) -> Vec<Effect> {
+        // Going to a folder that may not answer would stop the loop.
+        if self.state.cur().unread {
+            return Vec::new();
+        }
         let actual = std::env::current_dir().ok();
         owed_chdir(self.desired_process_cwd(), actual.as_deref())
             .map_or_default(|dir| vec![Effect::SetProcessCwd { dir }])

@@ -317,6 +317,10 @@ impl AppState {
             self.rebuild_rows_for(side);
             return;
         }
+        // Its folder is being opened off the loop.
+        if self.cur().unread {
+            return;
+        }
         match Listing::read(&self.cur().listing.dir) {
             Ok(new) => self.apply_refreshed_listing(new),
             Err(e) => {
@@ -337,6 +341,7 @@ impl AppState {
     /// status bar reading off it — still says mtime.
     pub(super) fn install_listing(&mut self, side: Side, new: Listing) {
         self.col_mut(side).listing = new;
+        self.col_mut(side).unread = false;
         if let Some(opening) = self.col_mut(side).opening.as_mut() {
             opening.relisted = true;
         }
@@ -421,7 +426,8 @@ impl AppState {
     /// at while the user was away (#99). A column whose directory has gone is
     /// sent home first, as a refresh does, and one inside an archive is
     /// re-listed now from its index. Returns the directories left for a worker
-    /// to read ([`Self::apply_relisted_columns`]).
+    /// to read ([`Self::apply_relisted_columns`]). One that hasn't been read yet
+    /// is left to be opened.
     pub fn relist_columns(&mut self) -> Vec<(Side, PathBuf)> {
         self.reset_orphaned_columns_to_home();
         let mut reads = Vec::new();
@@ -432,7 +438,7 @@ impl AppState {
                 let listing = mount.listing_for(&inner);
                 self.install_listing(side, listing);
                 self.rebuild_rows_for(side);
-            } else {
+            } else if !self.col(side).unread {
                 reads.push((side, dir));
             }
         }
@@ -498,9 +504,12 @@ impl AppState {
         read: super::folder::FolderRead,
         user: bool,
     ) -> Result<()> {
+        // A column that opens in a folder didn't go to it.
+        let first = self.col(side).unread;
         let on_disk = self.install_folder(side, read)?;
         if let Some(dir) = on_disk
             && user
+            && !first
             && self.focused_side() == side
         {
             self.frecency.record(&dir);
@@ -565,8 +574,8 @@ impl AppState {
         let home = self.active_project().home.clone().filter(|h| h.is_dir());
         for side in self.active_sides() {
             let orphaned = self.col(side).listing.dir.clone();
-            if orphaned.is_dir() {
-                continue; // still a valid directory — leave it
+            if self.col(side).opening.is_some() || orphaned.is_dir() {
+                continue; // on its way elsewhere, or still a valid directory
             }
             // A path inside a mounted archive is *supposed* to look like a
             // non-directory: the mount root is a file. Healing it would eject the

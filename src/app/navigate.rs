@@ -19,7 +19,9 @@ use super::{ActivateIntent, App, Effect, EntryKind, View};
 
 mod answers;
 mod opening;
-pub(super) use answers::FolderAnswer;
+mod second;
+pub(super) use answers::{Asked, FolderAnswer};
+pub(super) use second::{BeforeB, OpenB, USERS_B};
 
 /// The directories a path printed in the pane resolves against, best first:
 /// the pane's cwd, then its worktree root, since a tool run from a

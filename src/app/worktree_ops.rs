@@ -31,6 +31,7 @@ use std::sync::mpsc::Sender;
 
 use crate::mcp_cmd::{McpCommand, McpResponse};
 
+use super::navigate::{Asked, OpenB};
 use super::state::folder::{Seek, Want};
 use super::{App, Wake};
 
@@ -381,15 +382,16 @@ impl App {
             let still_active = project == self.state.active;
             match completion {
                 WorktreeCompletion::Mcp(reply) => {
-                    if mutated {
-                        self.noting_from(origin, |app| {
-                            app.land_worktree_mutation(project, flash, open_path);
-                        });
-                    }
                     // The client may have timed out (5 s) and dropped its
                     // receiver — a failed send is fine; the refresh/context
                     // update already happened.
-                    let _ = reply.send(response);
+                    if mutated {
+                        self.noting_from(origin, |app| {
+                            app.land_worktree_mutation(project, flash, open_path, response, reply);
+                        });
+                    } else {
+                        let _ = reply.send(response);
+                    }
                 }
                 WorktreeCompletion::InteractiveCreate => {
                     // Mirror the former synchronous `W n` completion, now that the
@@ -424,18 +426,32 @@ impl App {
     /// project, if that's another, gets the same reset and rewrite, since a
     /// removed tree can sit under either. A job whose project has since closed
     /// opens nothing.
+    ///
+    /// `reply` gets `response`, once `b` has opened if it is to.
     fn land_worktree_mutation(
         &mut self,
         project: super::state::ProjectId,
         flash: Option<String>,
         open_path: Option<std::path::PathBuf>,
+        response: McpResponse,
+        reply: Sender<McpResponse>,
     ) {
-        if project != self.state.active && self.state.has_project(project) {
-            self.in_project(project, |app| app.after_worktree_mutation(flash, open_path));
+        let theirs = self.state.has_project(project);
+        let open_path = open_path.filter(|_| theirs);
+        let opens = open_path.is_some();
+        let land = |app: &mut Self| {
+            app.after_worktree_mutation(flash, open_path);
+            if opens {
+                app.answer_once_open(Asked::Created(response), reply);
+            } else {
+                let _ = reply.send(response);
+            }
+        };
+        if theirs && project != self.state.active {
+            self.in_project(project, land);
             self.after_worktree_mutation(None, None);
         } else {
-            let open_path = open_path.filter(|_| project == self.state.active);
-            self.after_worktree_mutation(flash, open_path);
+            land(self);
         }
     }
 
@@ -449,25 +465,16 @@ impl App {
         mut flash: Option<String>,
         open_path: Option<std::path::PathBuf>,
     ) {
-        // Open `b` FIRST so the refresh + context capture the now-active column.
-        // Background open: `b` becomes `cur()` (so the refresh/context see it and
-        // the agent's follow-ups target it) without stealing the pane the user is
-        // typing into.
+        // Background open: `b` becomes `cur()` (so the agent's follow-ups
+        // target it) without stealing the pane the user is typing into. The
+        // tree exists whatever comes of `b`, so the line says both.
         if let Some(path) = open_path {
-            match self.open_second_commander_at_background(&path) {
-                Ok(()) => {
-                    if let Some(message) = flash.as_mut() {
-                        message.push_str(" (opened in b)");
-                    }
-                }
-                // The tree exists, but `b` didn't open: the line says both, so
-                // the success half can't hide the failure.
-                Err(e) => {
-                    let created = flash.take().unwrap_or_default();
-                    self.state
-                        .flash_error(format!("{created}; couldn't open it in b: {e:#}"));
-                }
-            }
+            let created = flash.take().unwrap_or_default();
+            self.state.flash_info(created.clone());
+            let mut open = OpenB::new(path, format!("{created}; couldn't open it in b"));
+            open.want.on_ok = Some(format!("{created} (opened in b)"));
+            (open.grab_keyboard, open.agents) = (false, true);
+            self.open_b(open);
         }
         if let Some(message) = flash {
             self.state.flash_info(message);

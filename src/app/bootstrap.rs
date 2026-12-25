@@ -127,6 +127,7 @@ impl App {
             harpoon,
             // No git status yet: the worker is asked for one below, so
             // that a large repository doesn't hold up the first paint.
+            unread: false,
             ..state::Commander::unread_at(&cwd, &config)
         };
         let mut project = state::Project::new(

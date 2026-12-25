@@ -672,6 +672,10 @@ impl App {
         let side = self.state.focused_side();
         let dir = self.state.col(side).listing.dir.clone();
         let generation = self.state.col(side).list_generation;
+        // Its folder is opening, which reads it.
+        if self.state.col(side).unread {
+            return;
+        }
         self.runtime.listing_refresh.inflight = true;
         self.spawn_file_op(FileOp::RefreshListing {
             side,

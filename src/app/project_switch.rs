@@ -4,6 +4,7 @@
 use super::App;
 use super::file_ops::FileOp;
 use super::state::ProjectId;
+use super::state::folder::{Seek, Want};
 use crate::ui::theme::Theme;
 
 impl App {
@@ -52,6 +53,15 @@ impl App {
         let reads = self.state.relist_columns();
         if !reads.is_empty() {
             self.spawn_file_op(FileOp::RelistColumns { reads });
+        }
+        // A column that has shown nothing yet opens its folder: what is typed
+        // before it does is for that folder.
+        for side in self.state.active_sides() {
+            let col = self.state.col(side);
+            if col.unread && col.opening.is_none() {
+                let dir = col.listing.dir.clone();
+                self.open_folder_in(side, Want::new(dir, Seek::Folder, "open project"));
+            }
         }
     }
 }

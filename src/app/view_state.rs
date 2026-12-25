@@ -224,6 +224,8 @@ pub(super) struct ProjectView {
     /// split shape it had and comes back when `b` closes. `None` when the user
     /// opened `b` themselves (`^s n` IS the ask) or after a restore.
     pub(super) displaced_preview: Option<(super::state::VSplit, PagerView)>,
+    /// What the right column held, while the `b` opened over it hasn't opened.
+    pub(super) before_b: Option<super::navigate::BeforeB>,
     pub(super) pager_history: PagerHistory,
     /// Stash for the pager that was active when `?` opened the
     /// pager-help overlay. Restored verbatim on Esc/q dismissal so
@@ -287,6 +289,7 @@ impl ProjectView {
             pager_right: None,
             right_pager: None,
             displaced_preview: None,
+            before_b: None,
             pager_history: PagerHistory::new(),
             pager_help_stash: None,
             scroll_pager_help_stash: None,

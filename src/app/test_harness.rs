@@ -126,6 +126,39 @@ impl App {
         follows
     }
 
+    /// `^s n` with home at `dir`, once column `b` has opened.
+    pub(crate) fn open_second_commander_at(&mut self, dir: &std::path::Path) {
+        let mut open = navigate::OpenB::new(dir.to_path_buf(), "open");
+        open.want.on_ok = Some(navigate::USERS_B.into());
+        self.open_b(open);
+        self.land_open_folders();
+    }
+
+    /// An agent's `open_worktree` of `dir`, once it is answered.
+    pub(crate) fn open_second_commander_at_background(
+        &mut self,
+        dir: &std::path::Path,
+    ) -> anyhow::Result<()> {
+        let path = dir.display().to_string();
+        match self.answer_to(crate::mcp_cmd::McpCommand::OpenWorktree { path }) {
+            crate::mcp_cmd::McpResponse::Error { message } => anyhow::bail!(message),
+            _ => Ok(()),
+        }
+    }
+
+    /// What an agent is answered in the project in view, once the folder it
+    /// asks for has opened or failed to.
+    pub(crate) fn answer_to(
+        &mut self,
+        command: crate::mcp_cmd::McpCommand,
+    ) -> crate::mcp_cmd::McpResponse {
+        let (reply, answer) = std::sync::mpsc::channel();
+        self.serve_mcp(command, reply);
+        self.land_open_folders();
+        self.settle_folder_answers();
+        answer.try_recv().expect("an answer")
+    }
+
     /// Flash message text, if any — compact assertion helper.
     pub(crate) fn flash_text(&self) -> Option<&str> {
         self.state.flash.as_ref().map(|f| f.text.as_str())

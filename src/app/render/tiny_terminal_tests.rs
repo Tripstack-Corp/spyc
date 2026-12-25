@@ -547,7 +547,7 @@ fn what_an_agent_opens_below_the_floor_is_there_once_it_grows() {
             draw(&mut app, &mut terminal, (80, 24));
             draw(&mut app, &mut terminal, size);
             let acted = catch_unwind(AssertUnwindSafe(|| {
-                let reply = app.execute_mcp_command(crate::mcp_cmd::McpCommand::OpenWorktree {
+                let reply = app.answer_to(crate::mcp_cmd::McpCommand::OpenWorktree {
                     path: other.display().to_string(),
                 });
                 app.open_pane_tab("cat");

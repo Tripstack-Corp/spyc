@@ -9,6 +9,7 @@
 //! opening, so a `cd` has landed before the `!` after it starts. A prompt or a
 //! Lua run one of them starts holds the rest until it's done too.
 
+use crate::app::state::Side;
 use crate::app::{App, Effect, Mode};
 use crate::lua::LuaWorker;
 
@@ -28,12 +29,27 @@ impl App {
         self.state.startup_commands = commands;
     }
 
+    /// Whether the folder the next command runs in is still opening: the one
+    /// the last command asked for, or the one in view.
+    fn startup_waits_for_a_folder(&self) -> bool {
+        let last = self.state.folders.startup_at;
+        let last = last.and_then(|(project, side)| {
+            let project = self.state.project(project)?;
+            match side {
+                Side::Left => Some(&project.left),
+                Side::Right => project.right.as_ref(),
+            }
+        });
+        let mut columns = last.into_iter().chain([self.state.cur()]);
+        columns.any(|column| column.opening.is_some())
+    }
+
     /// Run the next queued `spyc -c` command once startup has settled, as if
     /// typed at `:`. The loop calls it until `None`, running each command's
     /// effects before the next call; `Some` with its effects when one ran,
     /// since one can change the frame without returning any.
     pub(super) fn settle_startup_commands(&mut self) -> Option<Vec<Effect>> {
-        if self.state.startup_commands.is_empty() || self.state.a_folder_is_opening() {
+        if self.state.startup_commands.is_empty() || self.startup_waits_for_a_folder() {
             return None;
         }
         // The load and the `startup` handlers it fires as it lands, or a Lua

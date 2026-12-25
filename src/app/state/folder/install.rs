@@ -74,7 +74,7 @@ impl AppState {
         // repository, or before the column came to it, went unheard.
         let missed = self.misses_beneath(side) || !dir.starts_with(&self.col(side).listing.dir);
         let focused = self.focused_side() == side;
-        if focused && self.col(side).listing.dir != dir {
+        if focused && !self.col(side).unread && self.col(side).listing.dir != dir {
             self.active_project_mut().prev_dir = Some(self.col(side).listing.dir.clone());
         }
         // If the directory had more than `MAX_ENTRIES`, the read

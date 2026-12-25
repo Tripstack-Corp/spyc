@@ -20,6 +20,8 @@ pub(in crate::app) enum Seek {
     LeadsTo,
     /// It is the folder, or a file in it as it is listed there: a harpoon slot.
     Lists,
+    /// A session's column was in it, or in an archive in it.
+    Saved,
     /// The pane printed it: a quick select.
     Named(Bases),
     /// It is the newest one in these lines that exists: `gf`.
@@ -125,6 +127,12 @@ impl Seek {
                 }
                 Place::listing(path)
             }
+            Self::Saved if path.is_dir() => Ok(Place::folder(path.to_path_buf())),
+            // One `Enter` from where the column was, with the cursor on it.
+            Self::Saved => match crate::app::archive::archive_ancestor_of(path) {
+                Some((archive, _)) => Place::listing(&archive),
+                None => bail!("{} is not a folder", path.display()),
+            },
             Self::Named(bases) => {
                 let path = bases.resolve(path);
                 if !path.exists() {

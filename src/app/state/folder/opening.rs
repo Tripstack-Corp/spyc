@@ -19,6 +19,7 @@ use super::{FolderRead, FolderRequest, Seek};
 use crate::app::state::{AppState, ProjectId, Side};
 use crate::app::{ActivateIntent, Effect};
 use crate::lua::LuaRequest;
+use crate::state::sessions::SavedColumn;
 
 /// A folder to open, and what to do there.
 pub(in crate::app) struct Want {
@@ -61,6 +62,9 @@ pub(in crate::app) enum After {
     },
     /// Put this in the `J` history.
     Remember(String),
+    /// Put back what a session's column showed, unless the cursor is on the
+    /// archive it was in.
+    Restored(Box<SavedColumn>),
     /// An agent or a script navigated: say so, and write the context it reads.
     Navigated,
 }
@@ -232,7 +236,7 @@ impl AppState {
 
     /// End what `side` is opening: the column goes elsewhere. What waited for
     /// that folder goes with it, and the user is told.
-    pub(in crate::app::state) fn drop_opening(&mut self, side: Side) {
+    pub(in crate::app) fn drop_opening(&mut self, side: Side) {
         let opening = self.col_mut(side).opening.take();
         if opening.is_some_and(|opening| opening.has_waiting()) {
             self.flash_info(DROPPED);

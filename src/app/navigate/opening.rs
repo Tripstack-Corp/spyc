@@ -46,11 +46,16 @@ impl App {
     /// Move the focused column to a folder: the read to run on a worker, or
     /// `None` for a folder of a mounted archive, which is open at once.
     pub(in crate::app) fn ask_for_folder(&mut self, want: Want) -> Option<FileOp> {
-        let side = self.state.focused_side();
+        self.ask_for_folder_in(self.state.focused_side(), want)
+    }
+
+    /// [`Self::ask_for_folder`], in `side`.
+    fn ask_for_folder_in(&mut self, side: Side, want: Want) -> Option<FileOp> {
         let path = self.state.col(side).listing.dir.join(&want.path);
         // Any other seek is of a path on disk.
         let plain = matches!(want.seek, Seek::Folder | Seek::OrFile);
         if plain && self.state.enter_mounted(side, &path) {
+            self.settle_b(side);
             self.arrive(side, want.focus, want.on_ok);
             if let After::Remember(typed) = want.after {
                 self.state.jump_history.push(&typed);
@@ -61,7 +66,8 @@ impl App {
         // A half-typed `dd` ends here, or its other key would finish it on the
         // rows being left. A `^a` chord isn't the list's.
         let chord = self.state.resolver.pending_display();
-        if chord.is_some_and(|chord| !chord.contains('^')) {
+        let focused = side == self.state.focused_side();
+        if focused && chord.is_some_and(|chord| !chord.contains('^')) {
             self.state.resolver.cancel();
             self.clear_chord_hint();
         }
@@ -73,7 +79,12 @@ impl App {
 
     /// Open a folder from here on, rather than return its read as an effect.
     pub(in crate::app) fn open_folder(&mut self, want: Want) {
-        if let Some(op) = self.ask_for_folder(want) {
+        self.open_folder_in(self.state.focused_side(), want);
+    }
+
+    /// [`Self::open_folder`], in `side`.
+    pub(in crate::app) fn open_folder_in(&mut self, side: Side, want: Want) {
+        if let Some(op) = self.ask_for_folder_in(side, want) {
             self.spawn_file_op(op);
         }
     }
@@ -182,12 +193,15 @@ impl App {
         if opening.relisted {
             read = self.state.keeping_newer_listing(side, read);
         }
+        let first = self.state.col(side).unread;
         let left = self.state.col(side).listing.dir.clone();
         self.state
             .land_read(side, read, opening.users)
             .map_err(|e| format!("{e:#}"))?;
-        // Nothing outside the folder left was watched as the read ran.
-        let unwatched = !self.state.col(side).listing.dir.starts_with(&left);
+        self.settle_b(side);
+        // Nothing outside the folder left was watched as the read ran, nor was
+        // one no column stood in.
+        let unwatched = first || !self.state.col(side).listing.dir.starts_with(&left);
         // A project the user comes to is listed again as they do.
         self.state.folders.relist |=
             (unwatched || opening.unheard || opening.relisted) && !self.state.in_background;
@@ -208,7 +222,7 @@ impl App {
         };
         self.state
             .flash_error(failure(&opening.want.err_prefix, &why));
-        self.back_to_the_pane(&opening);
+        self.back_from(side, &opening);
         // As after any effect that failed. What was typed, and the rest of a
         // script, are for a folder that isn't open.
         if self.is_at(side) {
@@ -218,11 +232,23 @@ impl App {
         }
     }
 
-    /// Give the pane the keys it had when `opening` was asked for.
-    fn back_to_the_pane(&mut self, opening: &Opening) {
+    /// `opening` ended with `side` in no folder: put back what it was asked
+    /// over, and give the pane the keys it had.
+    fn back_from(&mut self, side: Side, opening: &Opening) {
+        if side == Side::Right {
+            self.b_did_not_open();
+        }
         if opening.from_pane && self.runtime.project().pane_tabs.is_some() {
             self.state.active_project_mut().focus = Focus::Pane;
             self.view.needs_full_repaint = true;
+        }
+    }
+
+    /// `side` is in a folder. If it is a `b` that opens, what it covers is its
+    /// to give back.
+    fn settle_b(&mut self, side: Side) {
+        if side == Side::Right {
+            self.b_is_theirs();
         }
     }
 
@@ -265,6 +291,18 @@ impl App {
             }
             After::Navigated => {
                 self.say_navigated(side);
+                Vec::new()
+            }
+            After::Restored(saved) => {
+                match row {
+                    None => self.state.restore_column(side, &saved),
+                    Some(archive) => {
+                        let name = archive.file_name().unwrap_or(archive.as_os_str());
+                        let name = name.to_string_lossy();
+                        self.state
+                            .flash_info(format!("b was inside {name} — reopened beside it"));
+                    }
+                }
                 Vec::new()
             }
             After::Stay | After::IfAFile(_) => Vec::new(),
@@ -436,14 +474,15 @@ impl App {
     /// is left to it, and what it lands is dropped.
     fn give_up_folder(&mut self) {
         self.state.folders.typed_ahead = None;
+        let side = self.state.focused_side();
         let Some(opening) = self.state.cur_mut().opening.take() else {
             return;
         };
         let folder = opening.shown_as();
-        self.back_to_the_pane(&opening);
+        self.back_from(side, &opening);
         let mut said = format!("gave up opening {folder}");
         // They were to run in it.
-        let here = (self.state.active, self.state.focused_side());
+        let here = (self.state.active, side);
         if self.state.folders.startup_at == Some(here)
             && !std::mem::take(&mut self.state.startup_commands).is_empty()
         {

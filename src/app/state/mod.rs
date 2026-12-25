@@ -602,6 +602,7 @@ impl AppState {
     }
 
     /// Whether a column of any project is opening a folder.
+    #[cfg(test)]
     pub(in crate::app) fn a_folder_is_opening(&self) -> bool {
         self.projects.iter().any(|p| {
             let mut columns = std::iter::once(&p.left).chain(p.right.as_ref());
@@ -899,6 +900,7 @@ impl AppState {
             harpoon_filter_set: std::collections::HashSet::new(),
             pending_ghosts: std::collections::HashSet::new(),
             restored_cursor: None,
+            unread: false,
             opening: None,
         };
         let pane = PaneLayout {

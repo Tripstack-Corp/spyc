@@ -170,7 +170,8 @@ characters escaped. `get_file_content` gives the bytes.
   tool name.
 - **`open_worktree(path)`** -- open the second spyc column (column `b`)
   at the worktree (re-targets `b` if already open), so the agent can
-  work in it while the main column stays put. After this,
+  work in it while the main column stays put. Answered once the folder has
+  opened, or with why it did not. After this,
   `navigate_to` / search / `pick_files` act on `b`. An agent-opened
   column `b` does **not** steal keyboard focus: the user keeps typing to
   the pane where the conversation is (only `^s n`, the user's own open,
