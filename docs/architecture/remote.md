@@ -1,7 +1,7 @@
 # Architecture: Remote hosts
 
 Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): spyc's ssh connection to a
-remote host, and its store there.
+remote host, its store there, and the tabs that run there.
 
 ## One ssh connection, owned off the loop
 
@@ -128,3 +128,64 @@ and compares its inode and time with the file it started from (on Linux
 or none, sends nothing for any target, and the message says to restart spyc. Each
 binary is opened once, then hashed and sent from that open file, so an install
 that renames a new one into place during the push changes nothing.
+
+<!-- SPYC-TRAP: far-build-run-where-checked -->
+**The build is run from where it was checked.** A check of a path and a run of
+the same path are two lookups, and whoever can write a directory on the way can
+swap one between them. So the script that runs the far `spyc-jar` goes into its
+store entry first, checks the directory it is in and the file there by
+`./spyc-jar`, and runs that name (`bootstrap::in_its_entry`): the entry it
+checked is the one it stands in, whatever its path names by then.
+
+## A tab there, started once
+
+A remote tab's program runs in a `spyc-jar` on the host, started detached over
+the master with the start on its standard input, and reached through a
+Unix-socket forward (`-L`) the master carries. The forwards listen in
+`remote/` beside the local jars' directory, so nothing that sweeps this
+machine's jars reads one. `pane::jar::remote::FarTab` is what the tab keeps, and
+`FarStart::run_far_start` its start, on a worker.
+
+<!-- SPYC-TRAP: remote-start-once -->
+**A start is sent once, and only its host says what became of it.** The answer
+to a start can be lost with the link after the program began, so a start with no
+answer is never read as not started. Its name, its socket there and its token
+are chosen here and kept before it is sent: in the tab, which the next save
+reads, and in a file of its own (`remote/mark.rs`), which covers a spyc that dies
+before that save. The host keeps one directory for each start, by that name,
+which `mkdir` lets only one of two make: the start makes it before it runs
+anything, and a question about a start that never came makes it instead, so that
+start, come late, runs nothing (`remote::far_jar`). The jar holds its program
+until its owner connects, so one no spyc takes ends having run nothing.
+
+<!-- SPYC-TRAP: remote-gone-on-evidence -->
+**A jar there has gone on its host's word alone.** Nothing on this machine says
+it: the forward's socket stays while the jar has gone, and goes with the master
+while the jar runs, and a pid there names something else here. The host reads
+the jar's lock and, with its files gone, the process its start named. Anything
+less is unknown, and the tab asks again for as long as it is open. Until then the
+token, the mark and the saved socket all stay.
+
+<!-- SPYC-TRAP: remote-never-local -->
+**A remote tab is one whatever its pane shows.** `TabInfo::far` holds the host
+from the tab's making to its close, over a stand-in, a failed start and an ended
+program, and a save, `^a R`, `^a F` and a restore read that and never the pane. A
+restore, a restart or a fork that took it for a local tab would run its command
+here, in this machine's directories. Its saved record is `remote`, and one that
+can't be read whole is still a remote tab's, and starts nothing. A 3.0 spyc reads
+no `remote`, so the same save sets `copy_of` to the host, which has it hold the tab
+unstarted. A tab's saved `jar_socket`, `jar_process` and `jar_program` are this
+machine's, so a remote tab saves none and none is read for it.
+
+<!-- SPYC-TRAP: remote-env-is-the-hosts -->
+**The program gets the host's environment.** A local path, an agent socket or
+spyc's MCP socket names nothing there, or something else. So the start carries
+`TERM` and `COLORTERM` only, beside what the host's own login gives.
+
+What a tab may run there is ended by one pane of it. A close, a quit and `^a R`
+each mark the old pane's half as passed on or closed under one lock before
+anything ends, and a start in flight asks that lock before it names a jar and
+before it takes one, so it can't start a program its closed tab would leave. The
+end is asked of the jar as its owner, and is believed once the host says the jar
+has gone. A quit waits for that as it waits for a local close, and names the tab
+and the host when it can't be had. The masters end after those, not before.

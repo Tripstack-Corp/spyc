@@ -564,8 +564,67 @@ impl Master {
         input: Option<File>,
         step: &'static str,
     ) -> Result<Ran, Failure> {
+        self.link(ssh)
+            .script_with(script, input, step)
+            .map_err(Unrun::into_failure)
+    }
+}
+
+/// Why a script on the far side gave no answer.
+#[derive(Debug)]
+pub enum Unrun {
+    /// It was never sent: this side failed first.
+    NotSent(String),
+    /// Its `ssh` ended with no answer: it may have run, or run on.
+    Cut(Failure),
+}
+
+impl Unrun {
+    pub fn into_failure(self) -> Failure {
+        match self {
+            Self::NotSent(why) => Failure::Other(why),
+            Self::Cut(failure) => failure,
+        }
+    }
+}
+
+impl Link {
+    /// [`Master::run_far`] through this link, `input` on the script's
+    /// standard input.
+    pub fn run_script(&self, script: &str, input: &[u8], step: &'static str) -> Result<Ran, Unrun> {
+        let input = crate::child_io::input(input)
+            .map_err(|e| Unrun::NotSent(format!("a file for ssh: {e}")))?;
+        self.script_with(script, Some(input), step)
+    }
+
+    /// Ask the master to add or cancel the forward `spec`.
+    pub fn ask_forward(&self, request: ForwardRequest, spec: ForwardSpec) -> Result<(), Failure> {
+        let mut command = self.forward_command(request, spec)?;
+        let (mut err, theirs) = crate::child_io::output()
+            .map_err(|e| Failure::Other(format!("a file for ssh: {e}")))?;
+        command.stdout(Stdio::null()).stderr(theirs);
+        let status = crate::fork_lock::forking(|| command.spawn())
+            .and_then(|mut c| c.wait())
+            .map_err(|e| Failure::Other(format!("run {}: {e}", self.program.display())))?;
+        drop(command);
+        if status.success() {
+            return Ok(());
+        }
+        let said = crate::child_io::written(&mut err, OUTPUT_MAX).unwrap_or_default();
+        Err(Failure::Lost {
+            step: "asking for a forward",
+            said: last_line(&String::from_utf8_lossy(&said)),
+        })
+    }
+
+    fn script_with(
+        &self,
+        script: &str,
+        input: Option<File>,
+        step: &'static str,
+    ) -> Result<Ran, Unrun> {
         if script.contains('\'') {
-            return Err(Failure::Other(format!("a script with a quote: {script}")));
+            return Err(Unrun::NotSent(format!("a script with a quote: {script}")));
         }
         let io = || -> std::io::Result<_> {
             let (out, out_theirs) = crate::child_io::output()?;
@@ -573,8 +632,8 @@ impl Master {
             Ok((out, out_theirs, err, err_theirs))
         };
         let (mut out, out_theirs, mut err, err_theirs) =
-            io().map_err(|e| Failure::Other(format!("files for ssh: {e}")))?;
-        let mut command = self.link(ssh).far_command();
+            io().map_err(|e| Unrun::NotSent(format!("files for ssh: {e}")))?;
+        let mut command = self.far_command();
         command
             .arg(format!("exec /bin/sh -c 'echo; echo {ANSWER}; {script}'"))
             .stdout(out_theirs)
@@ -583,8 +642,15 @@ impl Master {
             command.stdin(input);
         }
         let status = crate::fork_lock::forking(|| command.spawn())
-            .and_then(|mut c| c.wait())
-            .map_err(|e| Failure::Other(format!("run {}: {e}", ssh.program.display())))?;
+            .map_err(|e| Unrun::NotSent(format!("run {}: {e}", self.program.display())))
+            .and_then(|mut c| {
+                c.wait().map_err(|e| {
+                    Unrun::Cut(Failure::Other(format!(
+                        "wait for {}: {e}",
+                        self.program.display()
+                    )))
+                })
+            })?;
         drop(command);
         let read = |f: &mut File| {
             String::from_utf8_lossy(&crate::child_io::written(f, OUTPUT_MAX).unwrap_or_default())
@@ -596,10 +662,10 @@ impl Master {
             err: read(&mut err),
         };
         if ran.code == Some(255) || ran.code.is_none() {
-            return Err(Failure::Lost {
+            return Err(Unrun::Cut(Failure::Lost {
                 step,
                 said: last_line(&ran.err),
-            });
+            }));
         }
         Ok(ran)
     }
@@ -687,9 +753,59 @@ pub struct Hosts {
     /// after it.
     ended: AtomicBool,
     readied: Mutex<HashMap<String, (Link, super::Ready)>>,
+    /// How to connect each host a tab may need, whether or not it has been.
+    ways: Mutex<HashMap<String, super::Way>>,
 }
 
 impl Hosts {
+    /// Keep `way` as how to connect host `name`, in place of an older one.
+    pub fn note_way(&self, name: &str, way: super::Way) {
+        self.ways
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(name.to_string(), way);
+    }
+
+    /// Whether a way to the host `name` is noted.
+    #[cfg(test)]
+    pub fn has_way(&self, name: &str) -> bool {
+        self.ways
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(name)
+    }
+
+    /// End host `name`'s master, as a link that dies does.
+    #[cfg(test)]
+    pub fn end(&self, name: &str) {
+        let masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
+        let master = masters.get(name).cloned();
+        drop(masters);
+        if let Some(master) = master {
+            self.forget_master(name, &master);
+        }
+    }
+
+    /// Host `name` readied, with how to reach it: as it stands, or connected
+    /// now by the way kept for it.
+    pub fn reach(&self, name: &str) -> Result<(Link, super::Ready), Failure> {
+        if let Some(standing) = self.connected(name) {
+            return Ok(standing);
+        }
+        let way = self
+            .ways
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(name)
+            .cloned()
+            .ok_or_else(|| Failure::Other(format!("no host named {name} in [remote.hosts]")))?;
+        way.ready(self, name)?;
+        self.connected(name).ok_or_else(|| Failure::Lost {
+            step: "using it",
+            said: String::new(),
+        })
+    }
+
     /// The master for host `name` at `alias`, answering: the one there is
     /// when it still runs, else a new one. A master that has gone is ended
     /// and forgotten. A connect that finds the master another connect

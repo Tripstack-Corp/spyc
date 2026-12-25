@@ -45,6 +45,7 @@ fn a_far_side_says_its_target_and_directories() {
             runtime: "/run/user/1000/spyc".into(),
             sockets: "/run/user/1000/spyc/jars".into(),
             state: "/home/me/.local/state/spyc".into(),
+            home: "/home/me".into(),
         })
     );
 }
