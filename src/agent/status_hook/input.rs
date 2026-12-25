@@ -856,6 +856,13 @@ mod tests {
             serde_json::json!({}),
             "last key wins, even when its value is not a list"
         );
+        assert_eq!(
+            metadata(
+                r#"{"background_tasks":[{"type":"shell"}],"background_tasks":[{"type":"subagent"}]}"#
+            ),
+            serde_json::json!({"background_tasks":1, "background_helpers":1}),
+            "the kinds are the last list's too"
+        );
     }
 
     /// The page watch and presence Claude Code keeps open on an artifact are
