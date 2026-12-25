@@ -90,12 +90,14 @@ impl App {
     }
 
     /// Give each of the active project's tabs, in view or not, the size it is
-    /// drawn at in `area`, or will be once shown: the only place a tab's
-    /// program is told a new size. One already told it hears nothing.
+    /// drawn at in `area`, or will be once shown. One already told it hears
+    /// nothing. Only a program that runs before it is a tab (taken back from
+    /// its jar, still starting, a task) is told a size elsewhere, as it lands.
     ///
     /// SPYC-TRAP(pane-size-once): a size the pane doesn't have, put right a
-    /// moment later, leaves a program that redraws only what changed drawn
-    /// wrong until it is asked to draw everything.
+    /// moment later, leaves a program drawn wrong until it next looks at its
+    /// size. One that prints full rows, leans on the wrap and draws only at a
+    /// new size can stay wrong after that.
     ///
     /// The tabs keep their size while a drag holds the pane still, and under a
     /// list or preview zoom, which leaves them no rows.

@@ -1,7 +1,8 @@
 //! A program is told a new size once for each change of its pane, and never
 //! one its pane doesn't have. Told a second size while it draws for the first,
 //! it writes lines its screen can't hold; told one and then its old one again,
-//! it sees no change and draws nothing, and the screen stays as it was left.
+//! one that draws only at a new size draws nothing, and its screen stays as it
+//! was left.
 
 use super::jar_start::{built_jar, eventually, jar_app, land, short_dir, shows, tabs};
 use super::*;
@@ -100,10 +101,10 @@ fn a_frame_drawn_before_the_resize_is_read_tells_the_same_size() {
     });
 }
 
-/// A curses program told a size, a wider one, then the first again: it draws
-/// for the first onto the wider pane, where its full lines don't wrap, then
-/// finds its size as it last read it and draws nothing. The screen would stay
-/// wrong until the program was asked to draw it all, as `^L` asks htop.
+/// A program that prints full rows, leans on the wrap and draws only at a new
+/// size, told a size, a wider one, then the first again: it draws for the first
+/// onto the wider pane, where its rows don't wrap, then finds its size as it
+/// last read it and draws nothing. The screen would stay wrong.
 #[test]
 fn a_program_that_draws_only_a_new_size_is_left_drawn_right() {
     with_tabs(|app, dir| {
