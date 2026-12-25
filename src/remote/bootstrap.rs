@@ -181,11 +181,13 @@ struct Far {
 }
 
 impl Far {
-    /// [`PROBE`]'s answer read, each of its six lines once.
+    /// [`PROBE`]'s answer read, each of its six lines once. Only the line
+    /// break ends a line: `str::lines` would also drop a carriage return
+    /// before it, which may be the end of a far variable.
     fn parse(said: &str) -> Result<Self, Failure> {
         let keys = ["uname", "uid", "runtime", "tmpdir", "state", "home"];
         let mut values: [Option<&str>; 6] = [None; 6];
-        for line in said.lines() {
+        for line in said.strip_suffix('\n').unwrap_or(said).split('\n') {
             let (key, value) = line.split_once('=').ok_or_else(|| odd(said))?;
             let at = keys
                 .iter()
