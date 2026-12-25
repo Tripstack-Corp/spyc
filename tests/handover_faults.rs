@@ -148,6 +148,9 @@ mod left_for_later;
 #[path = "handover_faults/release.rs"]
 mod release;
 
+#[path = "handover_faults/ended_tab.rs"]
+mod ended_tab;
+
 /// How long one look for an event waits before the wait's patience is told.
 const READ_POLL: Duration = Duration::from_millis(200);
 
