@@ -13,6 +13,11 @@
 //! mounted archive has no directory on disk, so the process goes to the one
 //! holding the archive, where a child started from there runs.
 //!
+//! A `chdir` waits on a disk that has stopped answering, so it is made on a
+//! thread. The loop gives it [`WAIT`], which a disk that answers never uses up,
+//! and goes on without it: each folder holds one thread, and a move that ends
+//! late wakes the loop, which owes the next one if the user has gone elsewhere.
+//!
 //! The loop settles before a Lua event fires, since a handler reads the cwd on
 //! its own thread, and again last before it waits. Between a navigation and the
 //! settle, whatever needs a directory names the column's: a relative `cd`
@@ -20,8 +25,45 @@
 //! child are spawned in it.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::Duration;
 
-use super::{App, Effect};
+use super::landing::spawn_worker;
+use super::{App, Effect, Wake};
+use crate::fs::WakingSender;
+
+/// How long the loop waits for a move before it goes on without it.
+const WAIT: Duration = Duration::from_millis(100);
+
+/// The moves the loop has stopped waiting for.
+#[derive(Default)]
+pub(super) struct Moves {
+    /// Those still to end, each with whether it got there.
+    out: Vec<(PathBuf, Receiver<bool>)>,
+    /// The folder a late move couldn't get to, asked for again once the user
+    /// has been elsewhere: at once, it would cost the loop [`WAIT`] each time.
+    refused: Option<PathBuf>,
+}
+
+impl Moves {
+    /// Whether a move to `desired` is out, or was refused late.
+    fn hold(&mut self, desired: &Path) -> bool {
+        let refused = &mut self.refused;
+        self.out.retain(|(dir, ended)| match ended.try_recv() {
+            Ok(moved) => {
+                if !moved {
+                    *refused = Some(dir.clone());
+                }
+                false
+            }
+            Err(e) => e == TryRecvError::Empty,
+        });
+        self.refused.take_if(|dir| dir != desired);
+        self.refused.is_some() || self.out.iter().any(|(dir, _)| dir == desired)
+    }
+}
 
 /// The `chdir` that brings `actual` to `desired`, if one is owed. `actual` is
 /// `None` when the cwd can't be read, typically because it was deleted, which
@@ -40,22 +82,141 @@ impl App {
     /// Reconcile the process cwd against the focused column. One `getcwd` on an
     /// iteration that was happening anyway, and nothing emitted when they
     /// agree, so idle stays at 0 dps.
-    pub(super) fn settle_process_cwd(&self) -> Vec<Effect> {
-        // Going to a folder that may not answer would stop the loop.
-        if self.state.cur().unread {
+    pub(super) fn settle_process_cwd(&mut self) -> Vec<Effect> {
+        // A folder that may not answer would cost the loop its wait.
+        if self.state.cur().unread || self.runtime.cwd_moves.hold(self.state.cur_real_dir()) {
             return Vec::new();
         }
         let actual = std::env::current_dir().ok();
         owed_chdir(self.desired_process_cwd(), actual.as_deref())
             .map_or_default(|dir| vec![Effect::SetProcessCwd { dir }])
     }
+
+    /// Move the process to `dir`. A quick failure (the dir vanished) leaves the
+    /// settle seeing divergence, so the next pass tries again.
+    pub(super) fn move_process_cwd(&mut self, dir: PathBuf) {
+        let to = dir.clone();
+        self.move_process_cwd_by(dir, move || {
+            crate::pause::at_once_made("process.cwd");
+            std::env::set_current_dir(&to)
+                .inspect_err(|e| crate::spyc_debug!("process cwd → {}: {e}", to.display()))
+                .is_ok()
+        });
+    }
+
+    /// [`Self::move_process_cwd`], `chdir` making the move and saying whether
+    /// it got there.
+    fn move_process_cwd_by(&mut self, dir: PathBuf, chdir: impl FnOnce() -> bool + Send + 'static) {
+        let late = Arc::new(AtomicBool::new(false));
+        let wake = self.loop_waker(Wake::ProcessCwd);
+        let (tx, ended) = channel();
+        let sender = WakingSender::new(tx, {
+            let late = Arc::clone(&late);
+            Arc::new(move || {
+                if late.load(Ordering::SeqCst) {
+                    wake();
+                }
+            })
+        });
+        // Detached: a quit doesn't wait for a move the disk holds.
+        spawn_worker(sender, chdir, |_| false);
+        if ended.recv_timeout(WAIT).is_ok() {
+            return;
+        }
+        // It may end just now: `late` is set first, so either it wakes the loop
+        // or it is seen here.
+        late.store(true, Ordering::SeqCst);
+        if ended.try_recv().is_err() {
+            self.runtime.cwd_moves.out.push((dir, ended));
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::owed_chdir;
-    use crate::app::App;
+    use crate::app::message::{Message, Wake};
+    use crate::app::{App, Effect};
     use std::path::Path;
+    use std::sync::mpsc::{TryRecvError, channel};
+
+    /// The one `chdir` `app`'s settle owes, if any.
+    fn owed(app: &mut App) -> Option<std::path::PathBuf> {
+        match app.settle_process_cwd().pop() {
+            Some(Effect::SetProcessCwd { dir }) => Some(dir),
+            other => {
+                assert!(other.is_none(), "{other:?}");
+                None
+            }
+        }
+    }
+
+    /// A move the disk holds is asked for once, and leaves the user free to go
+    /// elsewhere. Its end wakes the loop, which owes the move back.
+    #[test]
+    fn a_move_the_disk_holds_is_asked_for_once_and_its_end_wakes_the_loop() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = App::test_app(tmp.path().join("far"));
+            let (wakes, woken) = channel();
+            app.runtime.pane_wake_tx = Some(wakes);
+            let far = owed(&mut app).expect("the column is elsewhere");
+            let (gate, held) = channel::<bool>();
+            app.move_process_cwd_by(far.clone(), move || held.recv().unwrap());
+            assert_eq!(owed(&mut app), None, "a second thread for one folder");
+
+            let near = tmp.path().join("near");
+            app.state.cur_mut().listing.dir.clone_from(&near);
+            assert_eq!(owed(&mut app), Some(near));
+            assert!(matches!(woken.try_recv(), Err(TryRecvError::Empty)));
+
+            gate.send(true).unwrap();
+            assert!(matches!(woken.recv(), Ok(Message::Wake(Wake::ProcessCwd))));
+            app.state.cur_mut().listing.dir.clone_from(&far);
+            assert_eq!(owed(&mut app), Some(far), "the thread is over");
+        });
+    }
+
+    /// A move refused late isn't asked for again on every pass, only once the
+    /// user has been elsewhere.
+    #[test]
+    fn a_move_refused_late_is_left_until_the_user_has_been_elsewhere() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = App::test_app(tmp.path().join("far"));
+            let (wakes, woken) = channel();
+            app.runtime.pane_wake_tx = Some(wakes);
+            let far = owed(&mut app).expect("the column is elsewhere");
+            let (gate, held) = channel::<bool>();
+            app.move_process_cwd_by(far.clone(), move || held.recv().unwrap());
+            gate.send(false).unwrap();
+            woken.recv().unwrap();
+            assert_eq!(owed(&mut app), None);
+            assert_eq!(owed(&mut app), None, "asked for again at once");
+
+            let near = tmp.path().join("near");
+            app.state.cur_mut().listing.dir.clone_from(&near);
+            assert_eq!(owed(&mut app), Some(near));
+            app.state.cur_mut().listing.dir.clone_from(&far);
+            assert_eq!(owed(&mut app), Some(far));
+        });
+    }
+
+    /// A move that ends within the loop's wait wakes nothing: a folder that is
+    /// gone would else have the loop try, wake and try again without end.
+    #[test]
+    fn a_move_that_ends_at_once_wakes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let gone = tmp.path().join("gone");
+            let mut app = App::test_app(gone.clone());
+            let (wakes, woken) = channel();
+            app.runtime.pane_wake_tx = Some(wakes);
+            app.move_process_cwd(gone.clone());
+            assert!(matches!(woken.try_recv(), Err(TryRecvError::Empty)));
+            assert_eq!(owed(&mut app), Some(gone), "the next pass tries again");
+        });
+    }
 
     #[test]
     fn a_chdir_is_owed_only_on_divergence() {

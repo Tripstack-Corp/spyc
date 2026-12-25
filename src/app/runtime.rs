@@ -138,6 +138,14 @@ impl HandoverState {
     }
 }
 
+/// How many times spyc has been continued (`SIGCONT`), counted by its signal
+/// thread, and how many the loop has taken the terminal back for.
+#[derive(Default)]
+pub(super) struct Continues {
+    pub(super) count: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    pub(super) seen: u64,
+}
+
 /// The watcher-driven listing read: whether one runs, and whether another was
 /// asked for meanwhile ([`Runtime::listing_refresh`]).
 #[derive(Default)]
@@ -193,10 +201,8 @@ pub(super) struct Runtime {
     pub(super) sessions_dir: Option<std::path::PathBuf>,
     /// The own jar's attach the loop has set the terminal up for.
     pub(super) attach: super::own_screen::Attach,
-    /// How many times spyc has been continued (`SIGCONT`), counted by its
-    /// signal thread, and how many the loop has taken the terminal back for.
-    pub(super) continues: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    pub(super) continues_seen: u64,
+    /// The times spyc has been continued (`SIGCONT`).
+    pub(super) continues: Continues,
     /// The SSH agent this spyc's tabs reach, and where their links to it are.
     pub(super) ssh: TabAgent,
     /// The session's event log has a terminal attached that hasn't left.
@@ -356,6 +362,8 @@ pub(super) struct Runtime {
     /// (`app::git_look`), waking the loop with `Wake::GitLook`;
     /// `apply_git_looks` drains it.
     pub(super) git_looks: Landing<super::state::GitLook>,
+    /// The moves of the process cwd that a disk holds.
+    pub(super) cwd_moves: super::process_cwd::Moves,
     /// Recaps of tabs seen again after finishing out of view (`Effect::AwayRecap`),
     /// woken by `Message::Wake(Wake::AwayRecap)` and drained by `apply_away_recaps`.
     pub(super) away_recaps: super::away_recap::AwayRecaps,
@@ -565,8 +573,7 @@ impl Runtime {
             own_jar: None,
             sessions_dir: None,
             attach: super::own_screen::Attach::default(),
-            continues: std::sync::Arc::default(),
-            continues_seen: 0,
+            continues: Continues::default(),
             ssh: TabAgent::here(),
             terminal_noted: false,
             detach_pending: false,
@@ -610,6 +617,7 @@ impl Runtime {
             image_results: Landing::default(),
             watch_notes: Landing::default(),
             git_looks: Landing::default(),
+            cwd_moves: super::process_cwd::Moves::default(),
             away_recaps: super::away_recap::AwayRecaps::default(),
             archive_results: Landing::default(),
             archive_shared: super::archive::Shared::default(),
