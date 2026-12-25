@@ -451,7 +451,7 @@ impl AppState {
             match result {
                 Ok(listing) => {
                     self.install_listing(side, listing);
-                    self.rebuild_rows_for(side);
+                    self.rebuild_rows_keeping_cursor_for(side);
                     installed = true;
                 }
                 Err(e) => crate::spyc_debug!("relist: reading {side:?}'s directory failed: {e}"),
