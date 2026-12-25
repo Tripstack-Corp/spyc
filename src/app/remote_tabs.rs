@@ -128,7 +128,7 @@ impl App {
         let Some(was) = tabs.and_then(|t| t.tabs().get(idx)).map(|e| &e.info) else {
             return false;
         };
-        let Some(far) = was.far.as_ref().filter(|far| far.jar().may_run()) else {
+        let Some(far) = &was.far else {
             return false;
         };
         let mut info = TabInfo::new(&was.command, Path::new(""));
