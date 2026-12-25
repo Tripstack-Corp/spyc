@@ -164,11 +164,12 @@ fn a_part_of_the_far_store_shown_as_another_users_is_not_used() {
     let Some(far) = Far::start() else { return };
     let strange = far.host.local_dir().join("strange-inode");
     std::fs::write(&strange, "none").expect("no path is another's yet");
+    // spyc asks `ls -ldn PATH`, so the path is the second argument.
     fork_lock::write_program(
         far.host.far_bin().join("ls"),
         format!(
-            "#!/bin/sh\nfor path; do :; done\n\
-             inode=$('{ls}' -di \"$path\" | awk '{{ print $1 }}')\n\
+            "#!/bin/sh\n\
+             inode=$('{ls}' -di \"$2\" | awk '{{ print $1 }}')\n\
              if [ \"$inode\" = \"$(cat '{strange}')\" ]; then\n\
              '{ls}' \"$@\" | awk '{{ $3 = {STRANGER}; print }}'\n\
              else exec '{ls}' \"$@\"; fi\n",
