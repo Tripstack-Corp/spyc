@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use spyc::remote::{Failure, Hosts, connect};
 
+use super::super::fork_lock::Fork as _;
 use super::super::ssh_host::SshHost;
 use super::super::{
     Far, connect_bounded, connect_through, fork_lock, holds_this_build, names_in, patience,
@@ -17,7 +18,7 @@ use super::super::{
 use super::{ENDED, EndsMasters, Spyc, end_by_pid, masters_under, scratch};
 
 /// Every process naming `root` that is an `ssh`, whatever it is for.
-fn sshs_under(root: &Path) -> Vec<(u32, String)> {
+pub fn sshs_under(root: &Path) -> Vec<(u32, String)> {
     processes_naming(&root.display().to_string())
         .into_iter()
         .filter(|(_, args)| args.contains("ssh") && !args.contains(ENDED))
@@ -25,7 +26,7 @@ fn sshs_under(root: &Path) -> Vec<(u32, String)> {
 }
 
 /// Ends, when dropped, every `ssh` naming its directory.
-struct EndsSshs<'a>(&'a Path);
+pub struct EndsSshs<'a>(pub &'a Path);
 
 impl Drop for EndsSshs<'_> {
     fn drop(&mut self) {
@@ -221,12 +222,12 @@ fn a_quit_before_the_login_leaves_no_master() {
     let fifo = points.join("app.gone");
     let made = std::process::Command::new(fork_lock::tool("mkfifo"))
         .arg(&go)
-        .status()
+        .fork_status()
         .expect("mkfifo");
     assert!(made.success());
     let made = std::process::Command::new(fork_lock::tool("mkfifo"))
         .arg(&fifo)
-        .status()
+        .fork_status()
         .expect("mkfifo");
     assert!(made.success());
     let spyc = Spyc::start_as(
@@ -306,21 +307,26 @@ fn a_spyc_ended_by_sigterm_leaves_no_master() {
     spyc.type_keys(b":remote connect far\r");
     spyc.wait_shown("ready, ");
     assert_eq!(masters_under(&root).len(), 1, "premise: a master");
-    let named = own.display().to_string();
-    let pid = processes_naming(&named)
-        .into_iter()
-        .find(|(_, args)| args.starts_with(&named))
-        .and_then(|(pid, _)| i32::try_from(pid).ok())
-        .and_then(rustix::process::Pid::from_raw)
-        .expect("spyc's pid");
-    rustix::process::kill_process(pid, rustix::process::Signal::TERM).expect("signal spyc");
+    rustix::process::kill_process(spycs_pid(&own), rustix::process::Signal::TERM)
+        .expect("signal spyc");
     spyc.wait_shown(ENDED);
     std::thread::sleep(Duration::from_secs(2));
     assert_eq!(masters_under(&root), Vec::<u32>::new(), "masters left");
 }
 
+/// The pid of the spyc running from `own`, a copy of the test's.
+pub fn spycs_pid(own: &Path) -> rustix::process::Pid {
+    let named = own.display().to_string();
+    processes_naming(&named)
+        .into_iter()
+        .find(|(_, args)| args.starts_with(&named))
+        .and_then(|(pid, _)| i32::try_from(pid).ok())
+        .and_then(rustix::process::Pid::from_raw)
+        .expect("spyc's pid")
+}
+
 /// This build's two programs, copied under `root`: the copied spyc.
-fn own_copy(root: &Path) -> PathBuf {
+pub fn own_copy(root: &Path) -> PathBuf {
     let dir = root.join("own");
     std::fs::create_dir(&dir).expect("a directory for spyc");
     for (name, from) in [
@@ -366,6 +372,8 @@ fn a_spyc_replaced_on_disk_never_puts_another_spyc_in_its_entry() {
             );
         }
     }
+    let text = spyc.text();
+    assert!(text.contains("restart spyc"), "says what to do: {text:?}");
 }
 
 /// A host's words reach the terminal escaped: a system's name holding a

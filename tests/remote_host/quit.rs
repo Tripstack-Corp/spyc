@@ -5,7 +5,9 @@
 //! by its pid.
 
 use std::io::{Read, Write};
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -17,6 +19,9 @@ use super::{patience, processes_naming, test_jars};
 
 #[path = "refuter.rs"]
 mod refuter;
+
+#[path = "left_behind.rs"]
+mod left_behind;
 
 /// The queries spyc makes of its terminal, and what this one answers.
 const ANSWERS: &[(&[u8], &[u8])] = &[
@@ -36,6 +41,12 @@ struct Spyc {
     child: Box<dyn portable_pty::Child + Send + Sync>,
     seen: Arc<Mutex<Vec<u8>>>,
     keys: Arc<Mutex<Box<dyn Write + Send>>>,
+    /// The terminal's device.
+    tty: PathBuf,
+    /// The thread that holds the terminal's other end.
+    window: Option<std::thread::JoinHandle<()>>,
+    /// Tells that thread to let it go at spyc's next output.
+    closing: Arc<AtomicBool>,
 }
 
 impl Spyc {
@@ -152,13 +163,16 @@ impl Spyc {
         ));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let mut reader = pair.master.try_clone_reader().expect("the PTY's reader");
-        {
+        let tty = pair.master.tty_name().expect("the terminal's device");
+        let closing = Arc::new(AtomicBool::new(false));
+        let window = {
             let (seen, keys) = (Arc::clone(&seen), Arc::clone(&keys));
+            let closing = Arc::clone(&closing);
             std::thread::spawn(move || {
                 let _master = pair.master;
                 let mut buf = [0u8; 8192];
                 while let Ok(n) = reader.read(&mut buf) {
-                    if n == 0 {
+                    if n == 0 || closing.load(Ordering::SeqCst) {
                         break;
                     }
                     let chunk = &buf[..n];
@@ -170,9 +184,39 @@ impl Spyc {
                     }
                     seen.lock().unwrap().extend_from_slice(chunk);
                 }
-            });
+            })
+        };
+        Self {
+            child,
+            seen,
+            keys,
+            tty,
+            window: Some(window),
+            closing,
         }
-        Self { child, seen, keys }
+    }
+
+    /// Close the terminal's other end, as closing its window does.
+    fn close_window(&mut self) {
+        use rustix::termios::{OptionalActions, SpecialCodeIndex, tcgetattr, tcsetattr};
+        self.closing.store(true, Ordering::SeqCst);
+        // Something for spyc to draw, which wakes the window's thread.
+        self.type_keys(b":");
+        let window = self.window.take().expect("a window closed once");
+        window.join().expect("the window's thread");
+        // portable-pty's writer types the end-of-file character as it goes,
+        // which spyc would read as a key; with none set it types nothing.
+        let tty = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NOCTTY)
+            .open(&self.tty)
+            .expect("open the terminal");
+        let mut modes = tcgetattr(&tty).expect("the terminal's modes");
+        modes.special_codes[SpecialCodeIndex::VEOF] = 0;
+        tcsetattr(&tty, OptionalActions::Now, &modes).expect("no end-of-file character");
+        drop(tty);
+        *self.keys.lock().unwrap() = Box::new(std::io::sink());
     }
 
     fn text(&self) -> String {
