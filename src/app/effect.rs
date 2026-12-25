@@ -317,16 +317,10 @@ pub enum Effect {
     /// project's `pane_info` flight and wakes with `Wake::PaneInfo`.
     ReadPaneInfo(super::activity_diagnostics::pane_info::PaneInfoRead),
 
-    /// Interactive `W n`: create a worktree for `branch` off `base`,
-    /// discovering the repo from `dir`. The `gix` full-tree checkout runs on
-    /// the shared worktree worker (inline, it would freeze the input thread);
-    /// `apply_worktree_outcomes` chdirs the focused column into the new tree
-    /// when it lands. The MCP `create_worktree` uses this worker too.
-    WorktreeCreateInteractive {
-        dir: PathBuf,
-        branch: String,
-        base: Option<String>,
-    },
+    /// The answer to a worktree prompt, `W n` or `W d`: the shared worktree
+    /// worker carries it out, and `apply_worktree_outcomes` moves the focused
+    /// column when it lands.
+    Worktree(super::worktree_ops::WorktreeAnswer),
 }
 
 /// Which slice of the active pane's text to materialize.
@@ -812,7 +806,7 @@ pub mod matchers {
             | Effect::Inventory(_)
             | Effect::ReadMakefile(_)
             | Effect::ReadPaneInfo(_)
-            | Effect::WorktreeCreateInteractive { .. } => false,
+            | Effect::Worktree(_) => false,
         }
     }
 

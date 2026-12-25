@@ -388,7 +388,7 @@ impl AppState {
             | PromptKind::Jump
             | PromptKind::MakeDir
             | PromptKind::WorktreeNewBranch
-            | PromptKind::WorktreeDeleteConfirm => PromptResult::NotHandled,
+            | PromptKind::WorktreeDeleteConfirm(_) => PromptResult::NotHandled,
         }
     }
 }

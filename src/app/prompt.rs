@@ -13,8 +13,8 @@
 use crate::shell;
 use crate::ui::line_edit::LineEditor;
 
-use super::state::folder::{Seek, Want};
 use super::unseen_ends::AnsweredBy;
+use super::worktree_ops::WorktreeAnswer;
 use super::{App, Effect, Mode, state};
 
 pub struct Prompt {
@@ -128,8 +128,8 @@ pub enum PromptKind {
     PaneRenameTab,
     /// W n — branch name for new worktree.
     WorktreeNewBranch,
-    /// W d — confirm worktree removal (y/N).
-    WorktreeDeleteConfirm,
+    /// W d — confirm removing the worktree the question names (y/N).
+    WorktreeDeleteConfirm(std::path::PathBuf),
     /// `=` — temporary file list filter (glob pattern, `!` for picks, empty clears).
     Limit,
     /// `:` — vim-style command line.
@@ -448,56 +448,17 @@ impl App {
                 if branch.is_empty() {
                     return Vec::new();
                 }
-                // POLA: base the new worktree off PROJECT_HOME's default branch
-                // (the trunk), not the focused column's current HEAD.
-                let base = self
-                    .state
-                    .active_project()
-                    .home
-                    .as_deref()
-                    .and_then(crate::git::branch::default_base);
-                // The `gix` checkout in `worktree::add` is a full-tree write that
-                // would freeze the input thread if it ran inline: hand it to the
-                // worktree worker. `apply_worktree_outcomes`
-                // chdirs the focused column into the new tree + flashes +
-                // reconciles harpoon when it lands. `g w` then jumps to this
-                // worktree's root, `g h` to PROJECT_HOME (the overall anchor).
-                vec![Effect::WorktreeCreateInteractive {
+                vec![Effect::Worktree(WorktreeAnswer::New {
                     dir: self.state.cur().listing.dir.clone(),
                     branch: branch.to_string(),
-                    base,
-                }]
+                    home: self.state.active_project().home.clone(),
+                })]
             }
-            PromptKind::WorktreeDeleteConfirm => {
-                let confirmed = prompt.buffer.trim().eq_ignore_ascii_case("y");
-                if !confirmed {
+            PromptKind::WorktreeDeleteConfirm(tree) => {
+                if !prompt.buffer.trim().eq_ignore_ascii_case("y") {
                     return Vec::new();
                 }
-                let dir = self.state.cur().listing.dir.clone();
-                match crate::git::worktree::remove(&dir) {
-                    Ok(removal) => {
-                        if removal.leftovers.is_empty() {
-                            self.state
-                                .flash_info(format!("removed worktree: {}", dir.display()));
-                        } else {
-                            self.state.flash_info(format!(
-                                "removed worktree: {} (a process was still writing, so {} is left to delete)",
-                                dir.display(),
-                                crate::git::worktree::show_paths(&removal.leftovers)
-                            ));
-                        }
-                        // chdir the focused column to the parent (the deleted
-                        // dir is gone). PROJECT_HOME is left untouched — it's the
-                        // overall project anchor, not tied to a worktree.
-                        if let Some(parent) = dir.parent() {
-                            let parent = parent.to_path_buf();
-                            self.open_folder(Want::new(parent, Seek::Folder, "chdir"));
-                        }
-                    }
-                    Err(e) => self.state.flash_error(format!("worktree remove: {e:#}")),
-                }
-                self.reconcile_harpoon();
-                Vec::new()
+                vec![Effect::Worktree(WorktreeAnswer::Remove(tree))]
             }
             // These should have been handled by AppState — unreachable in practice.
             _ => Vec::new(),

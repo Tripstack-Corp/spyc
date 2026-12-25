@@ -7,7 +7,7 @@ use crate::Tui;
 use crate::ui::pager::PagerView;
 
 use super::Effect;
-use crate::app::{App, ForegroundExec, PagerReturn, image_ops, mermaid_ops, worktree_ops};
+use crate::app::{App, ForegroundExec, PagerReturn, image_ops, mermaid_ops};
 
 impl App {
     /// Execute a tick's worth of effects, in emission order. The **sole**
@@ -223,18 +223,7 @@ impl App {
                 // The single spawn site lives in `file_ops` (shared with the gF
                 // executor open); this arm just hands it the op.
                 Effect::FileOp(op) => self.spawn_file_op(op),
-                // Interactive `W n`: hand the create job to the shared worktree
-                // worker with an interactive completion (chdir into the new tree
-                // when it lands, not an MCP reply).
-                Effect::WorktreeCreateInteractive { dir, branch, base } => self.spawn_worktree_job(
-                    worktree_ops::WorktreeJob::Create {
-                        anchors: vec![dir],
-                        branch,
-                        base,
-                        open: false,
-                    },
-                    worktree_ops::WorktreeCompletion::InteractiveCreate,
-                ),
+                Effect::Worktree(answer) => self.spawn_worktree_answer(answer),
                 Effect::Inventory(op) => self.spawn_inventory_op(op),
                 Effect::ReadMakefile(read) => self.spawn_makefile_read(read),
                 Effect::ReadPaneInfo(read) => self.spawn_pane_info_read(read),
