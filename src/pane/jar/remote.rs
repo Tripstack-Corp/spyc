@@ -606,7 +606,7 @@ impl Reached<'_> {
                 // SPYC-TRAP(remote-gone-on-evidence): the host's word, and
                 // only it, lets the jar and its token go.
                 self.start.tab.forget_far_jar(&self.start.place);
-                if matches!(self.start.reason, Why::TakenOver | Why::Restored) {
+                if self.start.reason == Why::TakenOver {
                     return Ok(Next::Done(Box::new(super::ended_unknown(
                         &format!(
                             "This tab's program on {} ended before this spyc took the tab over, \
