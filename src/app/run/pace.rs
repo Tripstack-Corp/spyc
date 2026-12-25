@@ -118,16 +118,20 @@ impl RunCtx {
         })
     }
 
-    /// Wait up to `wait` for a message, without end for `None`.
+    /// Wait up to `wait` for a message, without end for `None`: at once with
+    /// the input that ended the last burst.
     ///
     /// With a frame held, a pane's wake is let by: the pass that draws the
     /// frame drains every pane first. Its edge stays set until then, so a
     /// program at full speed wakes the loop once a frame and not once a chunk.
     pub(super) fn receive(
-        &self,
+        &mut self,
         rx: &Receiver<Message>,
         wait: Option<Duration>,
     ) -> Result<Message, RecvTimeoutError> {
+        if let Some(ev) = self.next_input.take() {
+            return Ok(Message::Input(ev));
+        }
         let Some(wait) = wait else {
             // A dead reader can't strand the loop: it sends `ReaderExited` on
             // death, and the loop-top `reader_done` check is the exit.

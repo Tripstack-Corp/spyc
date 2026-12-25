@@ -5,6 +5,7 @@
 //! `term_title_effect` helper. `App::new` (the constructor) lives in
 //! `bootstrap.rs`.
 
+mod burst;
 #[cfg(test)]
 mod frame_tests;
 mod input;
@@ -102,6 +103,8 @@ pub struct RunCtx {
     /// The question up as the loop's pass began (`unseen_ends`).
     pub(super) question_up: Option<String>,
     pub(super) draw: Draw,
+    /// The input that ended a burst (`burst.rs`), the next to be taken.
+    next_input: Option<Event>,
 }
 
 impl RunCtx {
@@ -128,6 +131,7 @@ impl RunCtx {
             last_input_at: None,
             question_up: None,
             draw: Draw::default(),
+            next_input: None,
         }
     }
 
@@ -245,6 +249,7 @@ impl App {
             question_up: None,
             // Draw at least once on startup.
             draw: Draw::first(),
+            next_input: None,
         };
         self.sync_watch(&mut ctx);
         ctx
@@ -767,15 +772,16 @@ impl App {
             // Dispatch the coalesced message (Input → Key/Paste/Resize, or a
             // Tick/Timeout/Disconnected reader-death check). The returned
             // DispatchFlow keeps control flow loop-side: Continue is the
-            // scroll-throttle early-out, Exit is reader death.
-            match self.dispatch_effective(
-                effective,
-                terminal,
-                &foreground_exec,
-                &reader_done,
-                read_err,
-                &mut ctx,
-            ) {
+            // scroll-throttle early-out, Exit is reader death. Inputs that
+            // queued up behind one like them are dispatched with it.
+            let flow = ctx.take_burst(effective, &msg_rx, |ctx, message, follows| {
+                if follows {
+                    self.snapshot_pane_routing();
+                }
+                let exec = &foreground_exec;
+                self.dispatch_effective(message, terminal, exec, &reader_done, read_err, ctx)
+            });
+            match flow {
                 Ok(DispatchFlow::Continue) => {
                     // The scroll-throttle skips this iteration's render. But
                     // `step_pager_repaint` above already consumed

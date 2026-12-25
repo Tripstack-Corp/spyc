@@ -125,7 +125,7 @@ fn tab() -> Wake {
 }
 
 /// What the loop is woken by, with pane wakes and then `after` in the channel.
-fn woken_by(ctx: &RunCtx, after: Option<Message>) -> Result<Message, RecvTimeoutError> {
+fn woken_by(ctx: &mut RunCtx, after: Option<Message>) -> Result<Message, RecvTimeoutError> {
     let (tx, rx): (_, Receiver<Message>) = channel();
     for _ in 0..3 {
         tx.send(Message::Wake(tab())).unwrap();
@@ -143,16 +143,16 @@ fn a_panes_wake_waits_for_the_frame_held_and_a_key_does_not() {
     let key = || Message::Input(Event::Key(KeyEvent::from(KeyCode::Char('j'))));
     let mut ctx = RunCtx::for_test();
     let start = ctx.last_refresh;
-    let woken = woken_by(&ctx, None);
+    let woken = woken_by(&mut ctx, None);
     assert!(matches!(woken, Ok(Message::Wake(_))), "nothing is held");
     pass(&mut ctx, start, OUTPUT, &[]);
     assert!(!pass(&mut ctx, start + ms(1), OUTPUT, &[]).0, "one is held");
     assert!(matches!(
-        woken_by(&ctx, None),
+        woken_by(&mut ctx, None),
         Err(RecvTimeoutError::Timeout)
     ));
-    let woken = woken_by(&ctx, Some(key()));
+    let woken = woken_by(&mut ctx, Some(key()));
     assert!(matches!(woken, Ok(Message::Input(_))));
-    let git = woken_by(&ctx, Some(Message::Wake(Wake::Terminal)));
+    let git = woken_by(&mut ctx, Some(Message::Wake(Wake::Terminal)));
     assert!(matches!(git, Ok(Message::Wake(Wake::Terminal))));
 }
