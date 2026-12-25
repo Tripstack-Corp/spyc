@@ -90,12 +90,16 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
 /// `fs::copy` would open it with `O_TRUNC` and silently zero it) or when
 /// `dst` lies inside the `src` tree (else the recursion re-discovers the
 /// directories it just created and descends until `ENAMETOOLONG`).
+///
+/// Each file arrives whole or not at all ([`copy_file`]). A folder isn't one step:
+/// what arrived before a failure stays.
 pub fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
     reject_self_or_nested(src, dst, "copy")?;
-    copy_tree_recursive(src, dst)
+    copy_tree_recursive(src, dst, &mut Apart::default())
 }
 
-fn copy_tree_recursive(src: &Path, dst: &Path) -> io::Result<()> {
+/// `apart` is for the files copied beside `dst`.
+fn copy_tree_recursive(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
     let md = fs::symlink_metadata(src)?;
     if md.file_type().is_symlink() {
         #[cfg(unix)]
@@ -113,15 +117,119 @@ fn copy_tree_recursive(src: &Path, dst: &Path) -> io::Result<()> {
     }
     if md.is_dir() {
         fs::create_dir_all(dst)?;
+        let mut within = Apart::default();
         for entry in fs::read_dir(src)? {
             let entry = entry?;
             let child_src = entry.path();
             let child_dst = dst.join(entry.file_name());
-            copy_tree_recursive(&child_src, &child_dst)?;
+            copy_tree_recursive(&child_src, &child_dst, &mut within)?;
         }
         return Ok(());
     }
-    copy_bytes(src, dst)
+    copy_file(src, dst, apart)
+}
+
+/// A folder of spyc's own, closed to everyone else, in the folder files are being
+/// copied into: each is made there, on the same disk, and renamed into place. It
+/// goes when this drops.
+#[derive(Default)]
+struct Apart(Option<(PathBuf, tempfile::TempDir)>);
+
+impl Apart {
+    fn inside(&mut self, folder: &Path) -> io::Result<&Path> {
+        if self.0.as_ref().is_none_or(|(of, _)| of != folder) {
+            let made = tempfile::Builder::new()
+                .prefix(".spyc-copy-")
+                .tempdir_in(folder)
+                .map_err(|e| {
+                    let why = format!("no file can be made in {}: {e}", folder.display());
+                    io::Error::new(e.kind(), why)
+                })?;
+            self.0 = Some((folder.to_path_buf(), made));
+        }
+        let (_, made) = self.0.as_ref().expect("made above when there was none");
+        Ok(made.path())
+    }
+}
+
+/// Copy the file `src` to `dst`, following a link there. The copy takes the place
+/// of a file at `dst` only once it is whole, so one that fails leaves that file as
+/// it was, and no part of its own.
+///
+/// What was refused when files were written in place still is: a file this user
+/// can't write, and one of another user's, whose owner a new file can't be given.
+/// So is one in a folder that takes no new file, though it could be written in
+/// place: a failure there would destroy it.
+fn copy_file(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
+    let at = led_to(dst)?;
+    let old = match fs::metadata(&at) {
+        Ok(old) => Some(old),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    if let Some(old) = &old {
+        if !old.is_file() && !old.is_dir() {
+            // A device or a FIFO is written into.
+            return copy_bytes(src, &at);
+        }
+        let opened = fs::OpenOptions::new().write(true).open(&at);
+        opened.map_err(|e| {
+            let why = format!("{} can't be replaced: {e}", at.display());
+            io::Error::new(e.kind(), why)
+        })?;
+    }
+    let folder = at.parent().filter(|p| !p.as_os_str().is_empty());
+    let made = apart.inside(folder.unwrap_or(Path::new(".")))?.join("new");
+    let copied = copy_bytes(src, &made)
+        .and_then(|()| old.map_or(Ok(()), |old| as_the_old_one(&made, &old)))
+        .and_then(|()| fs::rename(&made, &at));
+    if copied.is_err() {
+        let _ = fs::remove_file(&made);
+    }
+    copied
+}
+
+/// Give `made`, whole and about to replace `old`, that one's owner and group, and
+/// have its bytes on the disk: one that fills up may say so only then.
+fn as_the_old_one(made: &Path, old: &fs::Metadata) -> io::Result<()> {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, chown};
+    let new = fs::metadata(made)?;
+    if new.uid() != old.uid() {
+        chown(made, Some(old.uid()), None).map_err(|e| {
+            let why = format!("the file there is another user's, and is kept: {e}");
+            io::Error::new(e.kind(), why)
+        })?;
+    }
+    if new.gid() != old.gid() {
+        let given = chown(made, None, Some(old.gid())).is_ok();
+        let mode = mode_for(new.mode() & 0o777, given);
+        fs::set_permissions(made, fs::Permissions::from_mode(mode))?;
+    }
+    // One its owner can't read can't be opened to ask.
+    fs::File::open(made).map_or(Ok(()), |file| crate::fs::atomic::flush_file(&file))
+}
+
+/// The mode for a file that replaces one and was to have `mode`: that one, or, when
+/// it isn't of the old one's group, no more for its group than for anyone.
+pub const fn mode_for(mode: u32, same_group: bool) -> u32 {
+    if same_group {
+        return mode;
+    }
+    mode & (0o707 | (mode & 0o007) << 3)
+}
+
+/// Where a file written to `path` goes: `path`, or what the links there lead to,
+/// whether anything is there or not.
+fn led_to(path: &Path) -> io::Result<PathBuf> {
+    let mut at = path.to_path_buf();
+    // As many as Linux follows.
+    for _ in 0..40 {
+        let Ok(to) = fs::read_link(&at) else {
+            return Ok(at);
+        };
+        at = at.parent().unwrap_or(Path::new("")).join(to);
+    }
+    Err(rustix::io::Errno::LOOP.into())
 }
 
 /// `std::fs::copy`, a test's [`halfway`] in it.

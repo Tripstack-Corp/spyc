@@ -88,6 +88,13 @@ pub fn sync_file(file: &std::fs::File) -> std::io::Result<()> {
     Ok(())
 }
 
+/// `file`'s bytes given to its disk before this returns, so that one with no room
+/// for them has said so. Lighter than [`sync_file`] on macOS: a power cut may
+/// still lose them.
+pub fn flush_file(file: &std::fs::File) -> std::io::Result<()> {
+    where_there_is_one(rustix::fs::fsync(file).map_err(std::io::Error::from))
+}
+
 /// What was renamed in `dir` on disk before this returns, on a filesystem
 /// that syncs a directory.
 pub fn sync_dir(dir: &impl std::os::fd::AsFd) -> std::io::Result<()> {

@@ -225,7 +225,12 @@ Picks feed into file operations and shell commands, where they become
 
 ## File operations
 
-- **c** copy selection to a destination
+- **c** copy selection to a destination. A file already there under the same
+  name is replaced only once the new one is whole: a copy that fails, as on a
+  full disk, leaves the old file as it was and no part of the new one. A link
+  there stays a link, and the file it leads to is replaced. A read-only file,
+  another user's file and a file in a folder you can't write to are not
+  replaced, and spyc says why. The file's other hard links keep the old text
 - **M** move selection to a destination
 - **R** remove selection (with confirmation). The prompt counts
   files inside any selected directory and surfaces the total
