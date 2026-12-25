@@ -516,3 +516,227 @@ fn a_board_left_in_another_project_keeps_its_own_rows() {
         assert_eq!(whereabouts(t), (2, 0));
     });
 }
+
+// The refuter's tests (#2424). Each says what the documentation promises.
+
+/// An agent started in a shell's tab ends while it is highlighted. The tab is
+/// open, so the board mustn't say that it closed.
+#[test]
+fn refute_an_agent_that_left_its_shell_tab_has_not_closed_it() {
+    use AgentActivity::{Blocked, Unknown};
+    with_projects(THREE, 0, |t| {
+        t.agent(0);
+        t.all_say(&[(1, Blocked, 1), (2, Blocked, 2)]);
+        t.edit(1, 0, |info| {
+            let label = "zsh";
+            *info = TabInfo {
+                id: info.id.clone(),
+                activity: Blocked,
+                running: Some(crate::pane::RunningAgent {
+                    kind: crate::state::sessions::AgentKind::Claude,
+                    pid: 1,
+                    started_epoch_secs: 1,
+                    backgrounded: false,
+                    on_shared_daemon: false,
+                }),
+                ..TabInfo::new(label, "/tmp")
+            };
+        });
+        board(t);
+        highlight(t, "bproj:1");
+        // What `shell_agents::apply_shell_agent_change` does as it exits.
+        t.edit(1, 0, |info| {
+            info.running = None;
+            info.activity = Unknown;
+        });
+        t.app.settle_agent_board(t.at(5), &mut RunCtx::for_test());
+        let row = highlighted(t);
+        press(t, KeyCode::Enter);
+        assert_eq!(whereabouts(t), (1, 0), "premise: the tab is there to go to");
+        assert!(!row.contains("tab closed"), "{row:?}");
+    });
+}
+
+/// The same for a program that reported (OSC 7501) and ended.
+#[test]
+fn refute_a_program_that_cleared_its_report_has_not_closed_its_tab() {
+    with_projects(THREE, 0, |t| {
+        t.agent(0);
+        let tab = t.agent(1);
+        t.edit(1, tab, |info| {
+            *info = TabInfo {
+                id: info.id.clone(),
+                ..TabInfo::new("make", "/tmp")
+            };
+        });
+        let (id, at) = (t.ids[1], t.at(1));
+        program_says(&mut t.app, id, tab, ProgramState::Working, at);
+        board(t);
+        highlight(t, "bproj:1");
+        let at = t.at(2);
+        program_says(&mut t.app, id, tab, ProgramState::Clear, at);
+        settle(t, 3, &mut RunCtx::for_test());
+        let row = highlighted(t);
+        assert!(!row.contains("tab closed"), "{row:?}");
+    });
+}
+
+/// `/` then `n` after a row has moved goes to a row that matches.
+#[test]
+fn refute_n_goes_to_a_match_after_the_rows_moved() {
+    use AgentActivity::{Blocked, Working};
+    with_projects(THREE, 0, |t| {
+        t.agent(0);
+        let tabs = t.all_say(&[
+            (1, Working, 1),
+            (1, Working, 2),
+            (2, Working, 3),
+            (2, Working, 4),
+        ]);
+        board(t);
+        press(t, KeyCode::Char('/'));
+        for c in "cproj".chars() {
+            press(t, KeyCode::Char(c));
+        }
+        press(t, KeyCode::Enter);
+        assert!(highlighted(t).contains("cproj"), "premise");
+        t.says_at(2, tabs[3], Blocked, 5);
+        settle(t, 6, &mut RunCtx::for_test());
+        for _ in 0..4 {
+            press(t, KeyCode::Char('n'));
+            assert!(
+                highlighted(t).contains("cproj"),
+                "n went to {:?} of {:#?}",
+                highlighted(t),
+                lines(&t.app)
+            );
+        }
+    });
+}
+
+/// A page down in a long board stays where it went when an agent changes.
+#[test]
+fn refute_a_refresh_keeps_the_page_the_user_scrolled_to() {
+    use AgentActivity::{Blocked, Working};
+    with_projects(THREE, 0, |t| {
+        t.agent(0);
+        let many: Vec<_> = (0..40).map(|n| (1 + n % 2, Working, 1)).collect();
+        let tabs = t.all_say(&many);
+        board(t);
+        super::projects_attention::draw(&mut t.app, 80);
+        t.app
+            .handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL))
+            .unwrap();
+        let scroll = |t: &Many| t.app.view.project().pager.as_ref().map(|p| p.scroll);
+        let paged = scroll(t);
+        assert!(paged > Some(0), "premise: it scrolled");
+        t.says_at(2, tabs[39], Blocked, 5);
+        settle(t, 6, &mut RunCtx::for_test());
+        assert_eq!(scroll(t), paged);
+    });
+}
+
+/// An unseen finish, a second turn, and its finish: the age is how long the
+/// agent has been as it is, as the page says, not since the first finish.
+#[test]
+fn refute_finished_is_timed_from_the_last_finish() {
+    use AgentActivity::{Done, Working};
+    with_projects(THREE, 0, |t| {
+        t.agent(0);
+        t.all_say(&[(1, Done, 1)]);
+        t.says_at(1, 0, Working, 60);
+        t.says_at(1, 0, Done, 1_800);
+        board(t);
+        settle(t, 1_801, &mut RunCtx::for_test());
+        let row = highlighted(t);
+        assert!(row.contains("finished") && row.contains("<1m"), "{row:?}");
+    });
+}
+
+/// The agent under the cursor goes through every state, the board settled
+/// between or not: the highlight and Enter stay with it.
+#[test]
+fn refute_enter_after_the_highlighted_agent_changed_state() {
+    use AgentActivity::{Blocked, Done, Idle, Waiting, Working};
+    for to in [Blocked, Done, Idle, Waiting, Working] {
+        for from in [Blocked, Done, Idle, Waiting, Working] {
+            for settled in [false, true] {
+                with_projects(THREE, 0, |t| {
+                    t.agent(0);
+                    let tabs = t.all_say(&[
+                        (1, Blocked, 1),
+                        (1, Working, 2),
+                        (2, Idle, 3),
+                        (2, from, 4),
+                        (2, Done, 5),
+                    ]);
+                    board(t);
+                    highlight(t, "cproj:2");
+                    t.says_at(2, tabs[3], to, 6);
+                    if settled {
+                        settle(t, 7, &mut RunCtx::for_test());
+                        assert!(highlighted(t).contains("cproj:2"), "{}", highlighted(t));
+                    }
+                    press(t, KeyCode::Enter);
+                    assert_eq!(whereabouts(t), (2, tabs[3]), "{from:?} to {to:?}");
+                });
+            }
+        }
+    }
+}
+
+/// A project closes with the board open: Enter goes to the agent shown, by
+/// whatever place its project has by then, and to none for one that went.
+#[test]
+fn refute_a_project_closed_behind_the_board() {
+    use AgentActivity::Blocked;
+    for (place, lands) in [("cproj:1", Some((2, 0))), ("bproj:1", None)] {
+        for settled in [false, true] {
+            with_projects(THREE, 0, |t| {
+                t.agent(0);
+                t.all_say(&[(1, Blocked, 1), (2, Blocked, 2)]);
+                board(t);
+                highlight(t, place);
+                let id = t.ids[1];
+                t.app.close_project_now(id);
+                if settled {
+                    settle(t, 3, &mut RunCtx::for_test());
+                }
+                press(t, KeyCode::Enter);
+                assert_eq!(whereabouts(t), lands.unwrap_or((0, 0)), "{place}");
+                assert_eq!(lines(&t.app).is_some(), lands.is_none(), "{place}");
+            });
+        }
+    }
+}
+
+/// The wake goes with the board: over a switch of project, under the help,
+/// and after Enter.
+#[test]
+fn refute_the_wake_goes_whenever_the_board_does() {
+    use AgentActivity::Blocked;
+    with_projects(THREE, 0, |t| {
+        t.agent(0);
+        t.all_say(&[(1, Blocked, 1), (2, Blocked, 2)]);
+        let ctx = &mut RunCtx::for_test();
+        board(t);
+        settle(t, 3, ctx);
+        assert!(ctx.scheduler.next().is_some(), "premise");
+        press(t, KeyCode::Char('H'));
+        settle(t, 3, ctx);
+        assert_eq!(ctx.scheduler.next(), None, "under the help");
+        press(t, KeyCode::Char('q'));
+        settle(t, 3, ctx);
+        assert!(ctx.scheduler.next().is_some(), "back");
+        let ids = t.ids.clone();
+        t.app.switch_project(ids[1]);
+        settle(t, 3, ctx);
+        assert_eq!(ctx.scheduler.next(), None, "in another project");
+        t.app.switch_project(ids[0]);
+        settle(t, 3, ctx);
+        assert!(ctx.scheduler.next().is_some(), "back again");
+        press(t, KeyCode::Enter);
+        settle(t, 3, ctx);
+        assert_eq!(ctx.scheduler.next(), None, "after Enter");
+    });
+}
