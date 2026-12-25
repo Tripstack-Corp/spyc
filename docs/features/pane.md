@@ -652,6 +652,52 @@ protocol (Ghostty, kitty) sends spyc its own `^\`, which toggles the pane as it 
 On a terminal without it (Terminal.app, for one) `^\` in an attached session detaches; `F10`
 toggles the pane there.
 
+### Remote hosts
+
+A remote host is a machine whose programs a tab will run, reached over ssh. Name it in
+`~/.spycrc.toml`, its name first and its ssh alias second:
+
+```toml
+[remote.hosts]
+buildbox = "buildbox"
+```
+
+`:remote connect buildbox` connects and readies it. spyc keeps one ssh connection to the
+host while it runs and ends it when it quits. It asks the host what system it runs, and puts
+its own `spyc-jar` and `spyc` for that system in spyc's state directory there
+(`~/.local/state/spyc/jar-bin`), unless this build is there already. The status line, and
+`:events` after it, says how it went:
+
+- `remote buildbox: ready, linux-x86_64, this build put in <directory>`, or `already in`;
+- `can't connect` and ssh's own words: the host is unreachable, or wants a password or a
+  passphrase. spyc never asks for one: use a key without one, or an agent, and run
+  `ssh buildbox` once yourself to accept its host key;
+- `the connection was lost while …`: try again;
+- `it runs <system>, and spyc has no build for it`, or `this spyc carries no build for …`:
+  spyc ships for Linux on x86_64 and ARM64 and for macOS on Apple silicon, and a build that
+  doesn't carry the host's system starts nothing there;
+- `can't write spyc's store` or `can't run there`: spyc's state directory on the host is
+  read-only, or mounted `noexec`;
+- `the far side's "…" holds …, which spyc won't put in a command`, or `… holds a line
+  break`: the host's `HOME`, `XDG_STATE_HOME` or `XDG_RUNTIME_DIR` holds a space, a quote or
+  another character a shell reads, or a control character. Letters of any language are fine;
+- `spyc won't use its store there: … is a link` or `… is not yours`: spyc's state
+  directory on the host, its `jar-bin` or the entry in it is a link or belongs to another
+  user. spyc runs and writes nothing there until you remove it.
+
+spyc runs nothing from the host's store that isn't this build's own two files, and its user's
+alone: a file there that another build left, that is a link, or that someone else could
+have written is replaced with this build's, and a directory of spyc's that others could
+write is made yours alone first.
+
+spyc reads no ssh configuration or key itself: the alias goes to `ssh` as written, so
+`~/.ssh/config` decides the user, port and jump hosts. A `RequestTTY` or `RemoteCommand`
+there is for your own logins: spyc's commands take no terminal and run as spyc gives them.
+So are its port forwards (`LocalForward`, `RemoteForward`, `DynamicForward`): spyc's
+connection takes none of them, so it connects while your own session holds them, and leaves
+them free when it doesn't. Only your own config files may name a
+host; a repository's `.spycrc.toml` that does is ignored with a warning.
+
 ## Quick Select — labelled overlay picker
 
 Borrowed from [WezTerm's Quick Select][wezterm-qs]. Press **`^a u`**

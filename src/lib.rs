@@ -665,6 +665,9 @@ fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
         restore_terminal(terminal)
     };
     crate::pause::at("terminal.restored");
+    // The remote hosts' connections end with this spyc, however it ends: a
+    // handover's and a lost terminal's too.
+    app.end_remote_hosts();
     if lost {
         // The restore's error is the lost terminal's own.
         end_without_terminal(app, &result);

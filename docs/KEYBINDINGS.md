@@ -255,6 +255,7 @@ press `^v` again to select a rectangle, or `V` to select lines.
 | `:exec` | Run the executable under the cursor, its output in the pager |
 | `:setenv [-p] NAME=VALUE` / `:unsetenv NAME` | Set an environment variable for this project (`-p` saves it), or take one back |
 | `:make [target…]` | Run Makefile targets as a `!` capture from the column's directory, each word its own argument (`:make check V=1`); bare, open the make menu |
+| `:remote connect <host>` | Connect to a host named in `[remote.hosts]` and put this build there when it isn't; the status line says how it went |
 | `:` | Command line (`:cd`, `:sort`, `:limit`, `:grep`, `:fg`, `:task`, `:q`) |
 
 `%` in any command expands to the current selection, relative to the directory the command runs in (`./%` runs the selected script); anything outside it stays absolute. `%%` is a literal `%`: `!printf '%%s\n' %` prints each selected name.

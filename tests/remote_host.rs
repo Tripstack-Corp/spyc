@@ -37,6 +37,9 @@ use ssh_host::SshHost;
 #[path = "../src/test_jars.rs"]
 mod test_jars;
 
+#[path = "remote_host/quit.rs"]
+mod quit;
+
 #[path = "remote_host/far_names.rs"]
 mod far_names;
 
