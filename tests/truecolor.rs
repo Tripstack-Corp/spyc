@@ -217,10 +217,9 @@ impl Spyc {
         String::from_utf8_lossy(&self.seen.lock().unwrap()).into_owned()
     }
 
-    /// The colours of spyc's first frame (from its first synchronized
-    /// update to the end of it): whether it drew them in 24-bit, once it has
-    /// drawn one.
-    fn first_frame_in_truecolor(&self) -> bool {
+    /// spyc's first frame, from its first synchronized update to the end of
+    /// it, once it has drawn one.
+    fn first_frame(&self) -> String {
         const BEGIN: &str = "\x1b[?2026h";
         const END: &str = "\x1b[?2026l";
         let frame = |text: &str| {
@@ -234,7 +233,12 @@ impl Spyc {
             || frame(&self.text()).is_some(),
             || format!("{:?}", self.text()),
         );
-        let frame = frame(&self.text()).unwrap();
+        frame(&self.text()).unwrap()
+    }
+
+    /// The colours of spyc's first frame: whether it drew them in 24-bit.
+    fn first_frame_in_truecolor(&self) -> bool {
+        let frame = self.first_frame();
         let rgb = frame.contains("\x1b[38;2;") || frame.contains("\x1b[48;2;");
         let indexed = frame.contains("\x1b[38;5;") || frame.contains("\x1b[48;5;");
         assert!(rgb || indexed, "the first frame drew no colour: {frame:?}");
@@ -408,4 +412,85 @@ fn a_session_handed_over_by_ctrl_d_keeps_the_truecolor_its_terminal_answered() {
         "after `^d` and `spyc attach` the session drew in 256 colours; the terminal saw {:?}",
         back.text()
     );
+}
+
+/// Whether SGR parameter `p` sets a colour. `39`, `49` and `59` set the
+/// terminal's own.
+fn sets_a_colour(p: &str) -> bool {
+    let n = p.parse().unwrap_or(0);
+    matches!(n, 30..=38 | 40..=48 | 58 | 90..=97 | 100..=107)
+}
+
+/// The SGR sequences in `frame` that set a colour.
+fn colours_set(frame: &str) -> Vec<&str> {
+    frame
+        .split("\x1b[")
+        .skip(1)
+        .filter_map(|rest| rest.split_once('m').map(|(params, _)| params))
+        .filter(|params| params.chars().all(|c| c.is_ascii_digit() || c == ';'))
+        .filter(|params| params.split(';').any(sets_a_colour))
+        .collect()
+}
+
+/// #2601: with `NO_COLOR` set spyc draws with no colour, and what mono marks
+/// with an attribute still shows: the list's cursor is in reverse video, not
+/// undone by an SGR with nothing in it, which is a reset.
+#[test]
+fn no_color_draws_a_frame_with_no_colour_and_a_cursor_that_shows() {
+    let (_dir, root) = scratch();
+    let vars = [("NO_COLOR", "1"), ("COLORTERM", "truecolor")];
+    let spyc = Spyc::start(&root, Kind::KeepsRgb, &vars);
+    let frame = spyc.first_frame();
+    assert!(colours_set(&frame).is_empty(), "a colour: {frame:?}");
+    assert!(frame.contains("\x1b[7m"), "no reverse video: {frame:?}");
+    assert!(!frame.contains("\x1b[;m"), "an empty SGR: {frame:?}");
+}
+
+/// `NO_COLOR` set to nothing is `NO_COLOR` not set (<https://no-color.org>).
+#[test]
+fn an_empty_no_color_says_nothing() {
+    let (_dir, root) = scratch();
+    let vars = [("NO_COLOR", ""), ("COLORTERM", "truecolor")];
+    let spyc = Spyc::start(&root, Kind::NoDcs, &vars);
+    assert!(spyc.first_frame_in_truecolor(), "{:?}", spyc.text());
+}
+
+/// A depth asked for by name with `--color` wins over `NO_COLOR`.
+#[test]
+fn a_depth_named_by_color_wins_over_no_color() {
+    let (_dir, root) = scratch();
+    let args = ["--color", "truecolor"];
+    let spyc = Spyc::start_args(&root, Kind::NoDcs, &[("NO_COLOR", "1")], &args);
+    assert!(spyc.first_frame_in_truecolor(), "{:?}", spyc.text());
+}
+
+/// So does one the user's configuration names in `[layout] color_depth`.
+#[test]
+fn a_depth_the_configuration_names_wins_over_no_color() {
+    let (_dir, root) = scratch();
+    std::fs::create_dir_all(root.join("home")).unwrap();
+    let rc = "[layout]\ncolor_depth = \"256\"\n";
+    std::fs::write(root.join("home/.spycrc.toml"), rc).unwrap();
+    let spyc = Spyc::start(&root, Kind::NoDcs, &[("NO_COLOR", "1")]);
+    assert!(!spyc.first_frame_in_truecolor(), "{:?}", spyc.text());
+}
+
+/// A session is drawn as the terminal attached now has it: attached from one
+/// with `NO_COLOR` set, it has no colour, though it started in colour.
+#[test]
+fn a_session_attached_with_no_color_set_is_drawn_with_no_colour() {
+    let (_dir, root) = scratch();
+    let _jars = Jars(root.clone());
+    let mut first = Spyc::start(&root, Kind::KeepsRgb, &[]);
+    assert!(first.first_frame_in_truecolor(), "{:?}", first.text());
+    first.type_keys(b"\x04");
+    patience::until(
+        "the first spyc to hand its session over and end",
+        Duration::from_millis(50),
+        || first.exited(),
+    );
+    let vars = [("NO_COLOR", "1")];
+    let back = Spyc::start_args(&root, Kind::KeepsRgb, &vars, &["attach"]);
+    let frame = back.first_frame();
+    assert!(colours_set(&frame).is_empty(), "a colour: {frame:?}");
 }
