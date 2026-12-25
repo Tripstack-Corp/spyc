@@ -138,6 +138,15 @@ fn keys_typed_to_spyc_never_accept_a_jump_hosts_key() {
         typed += 1;
         std::thread::sleep(Duration::from_millis(100));
     }
+    let text = spyc.text();
+    eprintln!(
+        "yes typed {typed} times; ssh asked again {} times; the connect ended: {}",
+        text.matches("Please type").count(),
+        text.contains("connect: ")
+    );
+    let at = text.find("The authenticity").unwrap_or(0);
+    let after: String = text[at..].chars().skip(330).take(400).collect();
+    eprintln!("after the question: {after:?}");
     assert_eq!(accepted(), "", "a key accepted after {typed} times yes");
 }
 
@@ -152,14 +161,12 @@ fn a_connect_given_up_on_a_jump_host_leaves_no_ssh() {
     let spyc = Spyc::start_with_config(&root, &host, &lines);
     spyc.wait_shown("\x1b[?2026l");
     spyc.type_keys(b":remote connect far\r");
-    let began = std::time::Instant::now();
     patience::until_seen(
         "the connect to fail",
         Duration::from_millis(100),
         || spyc.text().contains("connect: "),
         || format!("{:?}", spyc.text()),
     );
-    eprintln!("failed after {} s", began.elapsed().as_secs());
     let text = spyc.text();
     let at = text.rfind("connect: ").expect("the failure");
     eprintln!(
@@ -205,15 +212,18 @@ fn a_quit_before_the_login_leaves_no_master() {
     let _ends = EndsMasters(&root);
     let (began, go) = (root.join("v.began"), root.join("v.go"));
     let before = format!(
-        "case \" $* \" in *\" -V \"*) : > '{}'; while [ ! -e '{}' ] && [ -d '{}' ]; do sleep \
-         0.02; done;; esac",
+        "case \" $* \" in *\" -V \"*) : > '{}'; read _ < '{}';; esac",
         began.display(),
         go.display(),
-        root.display()
     );
     let points = root.join("points");
     std::fs::create_dir(&points).expect("the pause points' directory");
     let fifo = points.join("app.gone");
+    let made = std::process::Command::new(fork_lock::tool("mkfifo"))
+        .arg(&go)
+        .status()
+        .expect("mkfifo");
+    assert!(made.success());
     let made = std::process::Command::new(fork_lock::tool("mkfifo"))
         .arg(&fifo)
         .status()
