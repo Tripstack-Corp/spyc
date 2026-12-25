@@ -12,7 +12,7 @@ use spyc::remote::Failure;
 
 use super::super::fork_lock::Fork as _;
 use super::super::ssh_host::SshHost;
-use super::super::{Far, NAME, connect, fork_lock, names_in, patience, this_build};
+use super::super::{Far, NAME, connect, fork_lock, names_in, patience, running, this_build};
 use super::refuter::{EndsSshs, own_copy, spycs_pid, sshs_under};
 use super::{ENDED, EndsMasters, Spyc, masters_under, scratch};
 
@@ -92,18 +92,16 @@ fn a_connect_given_up_ends_what_its_ssh_left_running() {
         matches!(&got, Err(Failure::CantConnect(said)) if said == "gave up"),
         "{got:?}"
     );
-    let pid = std::fs::read_to_string(&left)
+    let pid: i32 = std::fs::read_to_string(&left)
         .expect("premise: the program it started")
         .trim()
         .parse()
-        .ok()
-        .and_then(rustix::process::Pid::from_raw)
         .expect("its pid");
     patience::until_seen(
         "the program its ssh left to end",
         Duration::from_millis(20),
-        || rustix::process::test_kill_process(pid).is_err(),
-        || format!("{pid:?} runs"),
+        || !running::runs(pid),
+        || format!("{pid} runs"),
     );
 }
 
