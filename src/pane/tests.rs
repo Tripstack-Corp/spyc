@@ -1169,3 +1169,72 @@ impl super::Pane {
         std::sync::Arc::clone(&self.parser)
     }
 }
+
+/// A program that hears of a size may draw for it at once, and only once: its
+/// screen has that size before any of it is read.
+#[cfg(test)]
+mod size_tests {
+    use super::super::{Pane, PaneEngine, PaneWake};
+    use portable_pty::{MasterPty, PtySize};
+    use std::io::{Read, Write};
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+
+    /// A terminal that notes, as its program is told a size, whether the
+    /// program's output could be read onto a screen of another one.
+    struct Told {
+        parser: Arc<Mutex<PaneEngine>>,
+        early: Arc<Mutex<Vec<(u16, u16)>>>,
+    }
+
+    impl MasterPty for Told {
+        fn resize(&self, size: PtySize) -> anyhow::Result<()> {
+            if let Ok(engine) = self.parser.try_lock() {
+                use crate::pane::engine::{Engine as _, TerminalScreen as _};
+                let has = engine.screen().size();
+                if has != (size.rows, size.cols) {
+                    self.early.lock().unwrap().push(has);
+                }
+            }
+            Ok(())
+        }
+        fn get_size(&self) -> anyhow::Result<PtySize> {
+            Ok(PtySize::default())
+        }
+        fn try_clone_reader(&self) -> anyhow::Result<Box<dyn Read + Send>> {
+            Ok(Box::new(std::io::empty()))
+        }
+        fn take_writer(&self) -> anyhow::Result<Box<dyn Write + Send>> {
+            Ok(Box::new(std::io::sink()))
+        }
+        fn process_group_leader(&self) -> Option<libc::pid_t> {
+            None
+        }
+        fn as_raw_fd(&self) -> Option<std::os::fd::RawFd> {
+            None
+        }
+        fn tty_name(&self) -> Option<PathBuf> {
+            None
+        }
+    }
+
+    #[test]
+    fn a_program_is_told_a_size_only_once_its_screen_will_have_it() {
+        let wake: PaneWake = Arc::new(|| {});
+        let stand_in = crate::pane::jar::starting_watched("a screen", None, (24, 80)).0;
+        let mut pane = Pane::standing_in(stand_in, true, (24, 80), wake).unwrap();
+        let early = Arc::default();
+        pane.host.master = Box::new(Told {
+            parser: pane.parser_for_test(),
+            early: Arc::clone(&early),
+        });
+        for (rows, cols) in [(30, 120), (30, 59)] {
+            pane.resize(rows, cols).unwrap();
+        }
+        assert_eq!(
+            *early.lock().unwrap(),
+            [],
+            "sizes its screen still had as the program was told another"
+        );
+    }
+}

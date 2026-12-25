@@ -1,0 +1,300 @@
+//! A program is told a new size once for each change of its pane, and never
+//! one its pane doesn't have. Told a second size while it draws for the first,
+//! it writes lines its screen can't hold; told one and then its old one again,
+//! it sees no change and draws nothing, and the screen stays as it was left.
+
+use super::jar_start::{built_jar, eventually, jar_app, land, short_dir, shows, tabs};
+use super::*;
+use crate::config::AgentHudMode;
+use crate::state::sessions::AgentKind;
+use ratatui::{Terminal, backend::TestBackend, layout::Rect};
+use std::path::Path;
+use std::time::Duration;
+
+/// A full-height split, which narrows the pane below column `a`.
+const SPLIT: state::VSplit = state::VSplit {
+    width_pct: 50,
+    mode: state::VsplitMode::FullHeight,
+    focus: state::Side::Left,
+};
+
+/// Draw a frame, as the loop does after each change.
+fn frame(app: &mut App) {
+    let (cols, rows) = app.view.term_size;
+    let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+    terminal.draw(|f| app.render(f)).unwrap();
+}
+
+/// The pane the active tab is drawn in, as (rows, cols).
+fn shown(app: &App) -> (u16, u16) {
+    let (cols, rows) = app.view.term_size;
+    let pane = app.frame_layout(Rect::new(0, 0, cols, rows)).pane;
+    let pane = pane.expect("a pane is drawn");
+    (pane.height, pane.width)
+}
+
+/// The sizes tab `index`'s program was told since this was last asked.
+fn told(app: &mut App, index: usize) -> Vec<(u16, u16)> {
+    std::mem::take(&mut tabs(app).tabs_mut()[index].pane.host.told)
+}
+
+fn open(app: &mut App, dir: &Path, agent: bool) {
+    assert!(app.open_pane_tab_in("cat", dir), "the tab opens");
+    if agent {
+        tabs(app).active_info_mut().agent_hint = Some(AgentKind::Claude);
+    }
+}
+
+/// An app in a 120 by 40 window with a split and the agent strip on, a shell
+/// tab, then an agent's, drawn once.
+fn with_tabs(test: impl FnOnce(&mut App, &Path)) {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = std::fs::canonicalize(tmp.path()).unwrap();
+    crate::state::with_state_root(&dir.join("state"), || {
+        let mut app = App::test_app(dir.clone());
+        app.view.term_size = (120, 40);
+        let project = app.state.active_project_mut();
+        project.config.pane.agent_hud = AgentHudMode::Compact;
+        project.vsplit = Some(SPLIT);
+        open(&mut app, &dir, false);
+        open(&mut app, &dir, true);
+        frame(&mut app);
+        for index in 0..2 {
+            tabs(&mut app).switch_to(index);
+            frame(&mut app);
+            told(&mut app, index);
+        }
+        test(&mut app, &dir);
+    });
+}
+
+/// An attach at another size, or the window resized: each tab, in view or
+/// not, is told the one size it is shown at, the split and the strip off it.
+#[test]
+fn a_window_resize_tells_each_program_one_size() {
+    with_tabs(|app, _| {
+        app.handle_resize(100, 30);
+        frame(app);
+        let agents = shown(app);
+        assert_eq!(told(app, 1), [agents], "the agent's tab, in view");
+        tabs(app).switch_to(0);
+        frame(app);
+        let shells = shown(app);
+        assert_ne!(shells, agents, "premise: only the agent's has a strip");
+        assert_eq!(told(app, 0), [shells], "the shell's tab, then shown");
+    });
+}
+
+/// A frame drawn at the window's new size before spyc reads that it changed:
+/// ratatui asks the terminal itself.
+#[test]
+fn a_frame_drawn_before_the_resize_is_read_tells_the_same_size() {
+    with_tabs(|app, _| {
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        app.handle_resize(100, 30);
+        frame(app);
+        assert_eq!(told(app, 1), [shown(app)]);
+    });
+}
+
+/// The list zoomed and back leaves the pane as it was: nothing to tell.
+#[test]
+fn the_list_zoomed_and_back_tells_no_size() {
+    with_tabs(|app, _| {
+        app.state.active_project_mut().focus = state::Focus::FileList;
+        for _ in 0..2 {
+            app.toggle_pane_zoom();
+            frame(app);
+        }
+        assert_eq!(told(app, 1), []);
+    });
+}
+
+/// The pane zoomed, and back: one size each way.
+#[test]
+fn the_pane_zoomed_and_back_tells_one_size_each_way() {
+    with_tabs(|app, _| {
+        app.state.active_project_mut().focus = state::Focus::Pane;
+        let before = shown(app);
+        app.toggle_pane_zoom();
+        frame(app);
+        assert_eq!(told(app, 1), [shown(app)]);
+        app.toggle_pane_zoom();
+        frame(app);
+        assert_eq!(told(app, 1), [before]);
+    });
+}
+
+/// A split closed and opened, and the strip turned off and on: one size each,
+/// also for a tab out of view, which then has nothing to hear when shown.
+#[test]
+fn a_split_or_strip_that_comes_or_goes_tells_one_size() {
+    with_tabs(|app, _| {
+        let changes: [fn(&mut state::Project); 4] = [
+            |p| p.vsplit = None,
+            |p| p.vsplit = Some(SPLIT),
+            |p| p.config.pane.agent_hud = AgentHudMode::Off,
+            |p| p.config.pane.agent_hud = AgentHudMode::Full,
+        ];
+        for (n, change) in changes.iter().enumerate() {
+            change(app.state.active_project_mut());
+            frame(app);
+            assert_eq!(told(app, 1), [shown(app)], "change {n}");
+            let had = told(app, 0);
+            tabs(app).switch_to(0);
+            frame(app);
+            assert_eq!(told(app, 0), [], "change {n}: told as it came into view");
+            // The strip is the agent's alone.
+            assert_eq!(had.len(), usize::from(n < 2), "change {n}: {had:?}");
+            tabs(app).switch_to(1);
+            frame(app);
+            assert_eq!(told(app, 1), [], "change {n}: told as it came back");
+        }
+    });
+}
+
+/// A window resized with the pane hidden: the size it is shown at, once.
+#[test]
+fn a_hidden_pane_is_told_the_size_it_comes_back_at() {
+    with_tabs(|app, _| {
+        app.state.active_project_mut().pane.pane_hidden = true;
+        frame(app);
+        app.handle_resize(100, 30);
+        frame(app);
+        app.state.active_project_mut().pane.pane_hidden = false;
+        frame(app);
+        assert_eq!(told(app, 1), [shown(app)]);
+    });
+}
+
+/// A tab opened, or started again, beside a split starts at the size it is
+/// drawn at.
+#[test]
+fn a_program_starts_at_the_size_its_pane_has() {
+    with_tabs(|app, dir| {
+        open(app, dir, false);
+        frame(app);
+        assert_eq!(told(app, 2), [], "a new tab");
+        assert!(app.spawn_agent_into_tab(2, "cat", dir, None), "it starts");
+        frame(app);
+        assert_eq!(told(app, 2), [], "a tab started again");
+    });
+}
+
+/// Another project's tabs hear of a resize at the size its own layout gives
+/// them, so switching to it tells them nothing.
+#[test]
+fn a_project_out_of_view_is_told_its_own_size_once() {
+    with_tabs(|app, dir| {
+        let home = dir.join("other");
+        std::fs::create_dir_all(&home).unwrap();
+        let here = app.state.active;
+        let there = app.add_test_project(&home);
+        app.make_active(there);
+        app.state.active_project_mut().vsplit = None;
+        open(app, &home, false);
+        frame(app);
+        told(app, 0);
+        app.handle_resize(100, 30);
+        frame(app);
+        assert_eq!(told(app, 0), [shown(app)], "the project in view");
+        app.make_active(here);
+        frame(app);
+        assert_eq!(told(app, 1), [shown(app)], "the project switched to");
+    });
+}
+
+/// A saved split is there before the saved tabs start or are taken back.
+#[test]
+fn a_restored_tab_starts_at_the_size_its_split_leaves_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = std::fs::canonicalize(tmp.path()).unwrap();
+    crate::state::with_state_root(&dir.join("state"), || {
+        std::fs::write(dir.join("a.md"), "# A").unwrap();
+        for right in [
+            serde_json::json!({"preview_path": dir.join("a.md")}),
+            serde_json::json!({"right_cwd": dir}),
+        ] {
+            let mut split = serde_json::json!(
+                {"width_pct": 40, "full_height": true, "focus_right": false}
+            );
+            let fields = split.as_object_mut().unwrap();
+            fields.extend(right.as_object().unwrap().clone());
+            let saved = parsed(serde_json::json!({
+                "id": 992, "name": "SPLIT_FIRST", "saved_at": "", "epoch_secs": 0,
+                "cwd": env!("CARGO_MANIFEST_DIR"),
+                "tabs": [{"command": "cat", "label": "cat", "cwd": dir}],
+                "active_tab": 0, "pane_height_pct": 50, "pane_focused": true,
+                "vsplit": split
+            }));
+            let mut app = App::test_app(dir.clone());
+            app.view.term_size = (120, 40);
+            app.restore_session(&saved);
+            assert!(app.state.active_project().vsplit.is_some(), "{right}");
+            assert!(app.state.pane_focused(), "{right}");
+            frame(&mut app);
+            assert_eq!(told(&mut app, 0), [], "{right}");
+        }
+    });
+}
+
+/// An editor over the list is told one size too.
+#[test]
+fn an_overlay_is_told_one_size() {
+    with_tabs(|app, _| {
+        app.state.active_project_mut().focus = state::Focus::FileList;
+        app.spawn_top_overlay("cat");
+        frame(app);
+        let sizes = |app: &mut App| {
+            let overlay = app.runtime.project_mut().top_overlay.as_mut();
+            std::mem::take(&mut overlay.expect("an overlay").host.told)
+        };
+        assert_eq!(sizes(app), [], "as it starts");
+        app.handle_resize(100, 30);
+        frame(app);
+        assert_eq!(sizes(app).len(), 1, "the window resized");
+    });
+}
+
+/// With a real jar: what the program itself reads at each `SIGWINCH`.
+#[test]
+fn a_jarred_program_reads_one_size_for_each_resize() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        app.view.term_size = (120, 40);
+        app.state.active_project_mut().vsplit = Some(SPLIT);
+        let log = dir.path().join("sizes");
+        let program = crate::fork_lock::write_file(
+            &dir.path().join("sizes.sh"),
+            format!(
+                "trap 'stty size >> {}' WINCH\necho ready\nwhile :; do sleep 0.05; done\n",
+                log.display()
+            ),
+        );
+        program.unwrap();
+        assert!(app.open_pane_tab_in(
+            &format!("sh {}", dir.path().join("sizes.sh").display()),
+            dir.path()
+        ));
+        land(&mut app);
+        frame(&mut app);
+        shows(&mut app, "ready");
+        let read = || std::fs::read_to_string(&log).unwrap_or_default();
+        // A size told as it started is the start's, not a resize's.
+        let mut want = read();
+        for (cols, rows) in [(100, 30), (140, 44)] {
+            app.handle_resize(cols, rows);
+            // Read before the frame, so two sizes can't pass for one.
+            eventually("the program to read its new size", || read().len() > want.len());
+            frame(&mut app);
+            let (r, c) = shown(&app);
+            want.push_str(&format!("{r} {c}\n"));
+            assert_eq!(read(), want, "{cols} by {rows}");
+        }
+        tabs(&mut app)
+            .active_mut()
+            .shutdown_reporting(Duration::from_millis(500), || {});
+    });
+}
