@@ -100,6 +100,38 @@ fn a_suspended_tab_moved_to_a_task_is_a_paused_task() {
     });
 }
 
+/// A second `^z` continues a tab the first stopped: its program answers what is
+/// typed after it.
+#[test]
+fn a_second_ctrl_z_continues_the_tabs_program() {
+    let tmp = TestDir::new("js");
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = app_with_tab(&tmp, "cat");
+        let stop = key(&mut app, KeyCode::Char('z'), KeyModifiers::CONTROL);
+        assert!(!continues(&stop), "premise: the first stops it: {stop:?}");
+        run(&mut app, stop);
+
+        let fx = key(&mut app, KeyCode::Char('z'), KeyModifiers::CONTROL);
+        assert!(continues(&fx), "the second continues it: {fx:?}");
+        run(&mut app, fx);
+
+        for c in ['p', 'i', 'n', 'g'] {
+            let fx = key(&mut app, KeyCode::Char(c), KeyModifiers::NONE);
+            run(&mut app, fx);
+        }
+        let fx = key(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        run(&mut app, fx);
+        // The terminal echoes the line, and `cat`, once it runs, prints it again.
+        let every = std::time::Duration::from_millis(20);
+        crate::patience::until("the program to answer", every, || {
+            app.drain_pane_output();
+            let tabs = app.runtime.project().pane_tabs.as_ref().expect("the tab");
+            let shown = tabs.active().visible_lines();
+            shown.iter().filter(|l| l.trim_end() == "ping").count() == 2
+        });
+    });
+}
+
 /// A tab that runs, moved to the tasks, is a running task: pause, not
 /// continue.
 #[test]

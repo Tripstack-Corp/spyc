@@ -1025,6 +1025,21 @@ mod tests {
         });
     }
 
+    /// `:task-to-pane` with a tab already open: the task's tab comes to the
+    /// front, the keyboard in it.
+    #[test]
+    fn a_task_moved_to_a_tab_is_the_tab_in_front() {
+        with_background_cats(1, |app| {
+            assert!(app.open_landed_tab("tail -f /dev/null"));
+            app.set_pane_focus(false);
+            app.dispatch_command("task-to-pane");
+            let tabs = app.runtime.project().pane_tabs.as_ref().expect("the tabs");
+            assert_eq!(tabs.len(), 2, "premise: {:?}", app.flash_text());
+            assert_eq!(tabs.active_info().command, "cat", "the tab in front");
+            assert!(app.state.pane_focused(), "the keyboard is in it");
+        });
+    }
+
     /// The status line counts the tasks still running apart from the ones
     /// that have finished, and those by how they finished: a signal or a
     /// wait that failed is a failure, an end with no exit neither a success
