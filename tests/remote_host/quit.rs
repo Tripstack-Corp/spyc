@@ -23,6 +23,9 @@ mod refuter;
 #[path = "left_behind.rs"]
 mod left_behind;
 
+#[path = "second_look.rs"]
+mod second_look;
+
 /// The queries spyc makes of its terminal, and what this one answers.
 const ANSWERS: &[(&[u8], &[u8])] = &[
     (b"\x1b[6n", b"\x1b[1;1R"),
