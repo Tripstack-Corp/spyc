@@ -467,7 +467,7 @@ fn another_file_is_put_in_under_a_renamed_members_old_name(point: Option<&str>) 
     // Refused until the archive is read again, and once the file is there.
     eventually("the file is put in", || {
         spyc.type_keys(b"p");
-        let put_in = listed(&dirs).contains("b.txt");
+        let put_in = listed(&dirs).contains("added b.txt\n");
         if !put_in {
             held = None;
         }
