@@ -532,6 +532,19 @@ mod tests {
         });
     }
 
+    /// The same path in another repository is another file.
+    #[test]
+    fn a_claim_stays_in_its_repository() {
+        repo(|mine| {
+            repo(|other| {
+                for path in ["src/a.rs", "src", "src/*.rs"] {
+                    assert!(covered(path, mine, &mine.join("src/a.rs")), "{path}");
+                    assert!(!covered(path, mine, &other.join("src/a.rs")), "{path}");
+                }
+            });
+        });
+    }
+
     /// Outside a repository a claim goes by real path, through a link too.
     #[test]
     fn a_claim_outside_a_repository_goes_by_real_path() {
