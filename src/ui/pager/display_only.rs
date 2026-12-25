@@ -83,6 +83,22 @@ impl DisplayOnly {
         self.added -= n as isize;
     }
 
+    /// Take out the marks of line `at` and those below it, numbered from it.
+    pub fn split_off(&mut self, at: usize) -> Self {
+        let first = self.key(at);
+        Self {
+            lines: self.lines.split_off(&first),
+            times: self.times.split_off(&first),
+            added: -first,
+        }
+    }
+
+    /// The last line, no further down than `i`, that shows a time.
+    pub fn last_time_to(&self, i: usize) -> Option<usize> {
+        let (last, _) = self.times.range(..=self.key(i)).next_back()?;
+        usize::try_from(last + self.added).ok()
+    }
+
     /// The text a copy takes from `line`, the view's line `i`: `None` for a
     /// line shown for display only.
     pub fn text(&self, i: usize, line: &Line<'_>) -> Option<String> {

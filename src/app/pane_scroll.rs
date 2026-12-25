@@ -819,8 +819,9 @@ fn newest_first(mut doc: crate::state::TranscriptDoc) -> impl Iterator<Item = Tr
 
 /// A [`PagerStream`] backing an agent-transcript scrollback view. The worker
 /// resolves + reads + renders the on-disk transcript off-thread and sends the
-/// rendered lines once; this drain installs them (or, on an empty / not-found
-/// result, flashes `miss` and closes back to the pane). One-shot — not retained.
+/// rendered lines in parts, the newest first; this drain installs that one and
+/// puts the others above it (or, on an empty / not-found result, flashes `miss`
+/// and closes back to the pane). Not retained past the last part.
 struct TranscriptStream {
     id: u32,
     rx: std::sync::mpsc::Receiver<TranscriptPart>,
@@ -835,29 +836,48 @@ impl PagerStream for TranscriptStream {
     }
 
     fn drain(&mut self, view: &mut PagerView, _ctx: &RenderCtx) -> DrainOutcome {
-        match self.rx.try_recv() {
-            Ok(TranscriptPart { doc, .. }) if !doc.is_empty() => {
-                view.lines = doc.lines.into();
-                // The lines are the rendered view (there's no source to toggle
-                // to), so `i` and `o` read the diagram ranges against them.
-                view.mermaid_blocks = doc.mermaid_blocks;
-                // A copy leaves the times and date lines out.
-                view.display_only = doc.display_only;
-                view.markdown_rendered = true;
-                view.streaming = false;
-                // Re-arm park-at-bottom: the mount-time flag already fired on
-                // the empty pager (content arrives async), so without this the
-                // view stays at the top instead of the newest turn.
-                view.pending_scroll_to_bottom.set(true);
-                DrainOutcome::Finished
+        use std::sync::mpsc::TryRecvError;
+        let mut outcome = DrainOutcome::Idle;
+        loop {
+            match self.rx.try_recv() {
+                Ok(part) if view.more_above => {
+                    let doc = part.doc;
+                    view.prepend(doc.lines, doc.display_only, doc.mermaid_blocks);
+                    view.set_more_above(part.above > 0);
+                }
+                Ok(part) if !part.doc.is_empty() => {
+                    // The line numbers' gutter is as wide as all of it needs.
+                    view.line_count_hint = Some(part.above + part.doc.lines.len());
+                    view.lines = part.doc.lines.into();
+                    // The lines are the rendered view (there's no source to toggle
+                    // to), so `i` and `o` read the diagram ranges against them.
+                    view.mermaid_blocks = part.doc.mermaid_blocks;
+                    // A copy leaves the times and date lines out.
+                    view.display_only = part.doc.display_only;
+                    view.markdown_rendered = true;
+                    view.streaming = false;
+                    // Re-arm park-at-bottom: the mount-time flag already fired on
+                    // the empty pager (content arrives async), so without this the
+                    // view stays at the top instead of the newest turn.
+                    view.pending_scroll_to_bottom.set(true);
+                    view.set_more_above(part.above > 0);
+                }
+                Err(TryRecvError::Empty) => return outcome,
+                // The worker died between two parts: what came is all there is.
+                Err(TryRecvError::Disconnected) if view.more_above => {
+                    view.set_more_above(false);
+                }
+                // Resolved to nothing, or the worker died before sending: flash the
+                // miss and close. (The pager was already mounted in scroll mode;
+                // `close_stream_pager` exits it.)
+                Ok(_) | Err(TryRecvError::Disconnected) => {
+                    return DrainOutcome::CloseInfo(self.miss.clone());
+                }
             }
-            // Resolved to nothing, or the worker died before sending: flash the
-            // miss and close. (The pager was already mounted in scroll mode;
-            // `close_stream_pager` exits it.)
-            Ok(_) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                DrainOutcome::CloseInfo(self.miss.clone())
+            if !view.more_above {
+                return DrainOutcome::Finished;
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => DrainOutcome::Idle,
+            outcome = DrainOutcome::Changed;
         }
     }
 }

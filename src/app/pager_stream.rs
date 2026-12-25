@@ -244,9 +244,9 @@ impl App {
     ///
     /// id-gate: if the view slot whose `stream_id` matches this stream is gone
     /// (closed / replaced), the stream is dropped and its worker exits on its
-    /// next send. Exception for the overlay slot: if the stream pager is
-    /// temporarily stashed behind the help overlay (`view.pager_help_stash`),
-    /// the worker is left running — its buffered output drains when help closes.
+    /// next send. Exception: if the stream pager is temporarily stashed behind
+    /// the help (`pager_help_stash`, `scroll_pager_help_stash`), the worker is
+    /// left running — its buffered output drains when help closes.
     fn drain_one_pager_stream(&mut self, is_scroll: bool) -> bool {
         let stream_id = if is_scroll {
             self.runtime
@@ -262,17 +262,16 @@ impl App {
         // Find which view slot holds the pager for this stream.
         let Some(in_scroll) = self.stream_slot(id) else {
             // No slot holds this stream's pager: it was closed or replaced.
-            // Exception: the overlay stream's pager may be stashed behind the
-            // help overlay. If so, leave the stream alive — the worker keeps
-            // buffering and drains when `?` is dismissed and the pager returns.
-            if !is_scroll
-                && self
-                    .view
-                    .project()
-                    .pager_help_stash
-                    .as_ref()
-                    .is_some_and(|p| p.stream_id == Some(id))
-            {
+            // Exception: it may be stashed behind its slot's help. If so, leave
+            // the stream alive — the worker keeps buffering and drains when the
+            // help is dismissed and the pager returns.
+            let project = self.view.project();
+            let stash = if is_scroll {
+                &project.scroll_pager_help_stash
+            } else {
+                &project.pager_help_stash
+            };
+            if stash.as_ref().is_some_and(|p| p.stream_id == Some(id)) {
                 return false;
             }
             if is_scroll {

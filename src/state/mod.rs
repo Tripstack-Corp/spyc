@@ -387,8 +387,8 @@ pub fn read_line_capped<R: std::io::BufRead>(
 /// A transcript rendered for the scrollback: its lines, and the
 /// ` ```mermaid ` diagrams among them with the lines each occupies, by which
 /// the pager's `i` and `o` find the one in view. Lines leave only through
-/// [`Self::drop_oldest`], which moves the diagrams and the display-only
-/// marks with them.
+/// [`Self::drop_oldest`] and [`Self::take_older`], which move the diagrams and
+/// the display-only marks with them.
 #[derive(Debug, Default)]
 pub struct TranscriptDoc {
     pub lines: Vec<ratatui::text::Line<'static>>,
@@ -462,8 +462,25 @@ impl TranscriptDoc {
     /// first line of a message that shows its time, so that what is left has
     /// its time gutter, or from the top of the diagram that line is in.
     /// Nothing comes out where no such message is.
-    pub fn take_older(&mut self, _keep: usize) -> Self {
-        Self::default()
+    pub fn take_older(&mut self, keep: usize) -> Self {
+        let last = self.lines.len().saturating_sub(keep);
+        let mut from = self.display_only.last_time_to(last).unwrap_or(0);
+        let mut blocks = self.mermaid_blocks.iter();
+        if let Some(cut) = blocks.find(|b| b.line_range.contains(&from)) {
+            from = cut.line_range.start;
+        }
+        let mut diagrams = std::mem::take(&mut self.mermaid_blocks);
+        let below = diagrams.partition_point(|b| b.line_range.start < from);
+        let mut newest = Self {
+            lines: self.lines.split_off(from),
+            mermaid_blocks: diagrams.split_off(below),
+            display_only: self.display_only.split_off(from),
+        };
+        for block in &mut newest.mermaid_blocks {
+            block.line_range = block.line_range.start - from..block.line_range.end - from;
+        }
+        self.mermaid_blocks = diagrams;
+        std::mem::replace(self, newest)
     }
 }
 
