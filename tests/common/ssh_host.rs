@@ -16,6 +16,13 @@
 //! [`SshHost::drop_reverse`] cancels a reverse forward, and
 //! [`SshHost::reconnect`] makes a new connection with the same forwards.
 //!
+//! A [`Setup`] asks for a harder host. With a relay, every client goes
+//! through one (`relay.rs`, [`SshHost::relay`]) that makes the link slow or
+//! takes it down, for every connection to the host, a client's of the
+//! test's own too. A host that refuses forwarding still takes logins and
+//! runs commands. Where the tests run as root, [`give_away`] makes a far
+//! file another user's.
+//!
 //! The far side's `PATH` starts with a directory of the test's own
 //! ([`SshHost::far_bin`]), so a test puts a program there in place of a
 //! system one: [`SshHost::put_far`] one that says a fixed line, and
@@ -43,6 +50,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -50,6 +58,10 @@ use std::time::Duration;
 
 use crate::fork_lock::Fork;
 use crate::patience::Patience;
+
+#[path = "relay.rs"]
+mod relay;
+pub use relay::Relay;
 
 /// The variable that names the `sshd` to run; on macOS, the only way the
 /// harness runs.
@@ -199,9 +211,24 @@ pub struct SshHost {
     tools: Tools,
     dir: tempfile::TempDir,
     sshd: Child,
+    relay: Option<Relay>,
     master: Option<Child>,
     forwards: Vec<Forward>,
     said: Said,
+}
+
+/// What a test asks of its host beyond the plain one.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Setup<'a> {
+    /// Variables the far side's environment also holds (sshd's `SetEnv`),
+    /// each value without a double quote. A `HOME` among them is the far
+    /// side's in place of [`SshHost::remote_dir`].
+    pub far_env: &'a [(&'a str, &'a str)],
+    /// Whether clients reach the host through a [`Relay`].
+    pub relay: bool,
+    /// Whether the host refuses every forward, of a port and of a Unix
+    /// socket, both ways: `sshd` has an option for each kind.
+    pub refuses_forwarding: bool,
 }
 
 /// How a client reaches the far side ([`SshHost::client`]): its program,
@@ -283,11 +310,18 @@ impl SshHost {
     }
 
     /// [`Self::start`], the far side's environment also holding `vars`
-    /// (sshd's `SetEnv`), each value without a double quote. A `HOME`
-    /// among them is the far side's in place of [`Self::remote_dir`].
+    /// ([`Setup::far_env`]).
     pub fn start_far_env(vars: &[(&str, &str)]) -> Option<Self> {
+        Self::start_set_up(&Setup {
+            far_env: vars,
+            ..Setup::default()
+        })
+    }
+
+    /// [`Self::start`], the host as `setup` asks.
+    pub fn start_set_up(setup: &Setup) -> Option<Self> {
         match find_tools() {
-            Ok(tools) => Some(Self::start_with_far_env(tools, vars)),
+            Ok(tools) => Some(Self::start_with(tools, setup)),
             Err(missing) => match when_missing(missing, must_run_here()) {
                 Missing::Skip(why) => {
                     eprintln!("skipped, no remote host: {why}");
@@ -298,14 +332,10 @@ impl SshHost {
         }
     }
 
-    /// A remote host run with `tools`, its connection made.
-    pub fn start_with(tools: Tools) -> Self {
-        Self::start_with_far_env(tools, &[])
-    }
-
-    /// [`Self::start_with`], the far side's environment also holding `vars`.
-    pub fn start_with_far_env(tools: Tools, vars: &[(&str, &str)]) -> Self {
+    /// A remote host run with `tools` as `setup` asks, its connection made.
+    pub fn start_with(tools: Tools, setup: &Setup) -> Self {
         use std::os::unix::fs::PermissionsExt;
+        let vars = setup.far_env;
         let dir = tempfile::Builder::new()
             .prefix("rj")
             .permissions(std::fs::Permissions::from_mode(0o700))
@@ -345,11 +375,23 @@ impl SshHost {
             }
             words
         });
-        let sshd = start_sshd(&tools, root, &said, &home, &far_env);
+        let door = setup
+            .relay
+            .then(|| TcpListener::bind("127.0.0.1:0").expect("a port for the relay"));
+        let far = FarSide {
+            home,
+            env: far_env,
+            forwards: !setup.refuses_forwarding,
+            relay: door
+                .as_ref()
+                .map(|l| l.local_addr().expect("the relay's address").port()),
+        };
+        let (sshd, port) = start_sshd(&tools, root, &said, &far);
         let mut host = Self {
             tools,
             dir,
             sshd,
+            relay: door.map(|listener| Relay::start(listener, port)),
             master: None,
             forwards: Vec::new(),
             said,
@@ -369,8 +411,15 @@ impl SshHost {
         self.dir.path().join("remote")
     }
 
-    /// The port the far side's `sshd` listens on, as the client's
-    /// configuration names it.
+    /// The link's relay, on a host set up with one.
+    pub fn relay(&self) -> &Relay {
+        self.relay
+            .as_ref()
+            .expect("premise: a host set up with a relay")
+    }
+
+    /// The port a client reaches the far side at, as its configuration
+    /// names it: `sshd`'s, or the relay's.
     pub fn port(&self) -> u16 {
         let config = std::fs::read_to_string(self.dir.path().join("ssh_config"))
             .expect("read the client's configuration");
@@ -497,6 +546,13 @@ impl SshHost {
     /// Ask the master to do `args` (`-O forward -L …`), failing the test
     /// with what it said when it can't.
     fn control(&self, args: &[String]) {
+        if let Err(said) = self.try_control(args) {
+            panic!("ssh -O {args:?}: {said}\n{}", self.said());
+        }
+    }
+
+    /// Ask the master to do `args`: what it said when it can't.
+    fn try_control(&self, args: &[String]) -> Result<(), String> {
         let out = self
             .ssh()
             .arg("-O")
@@ -504,13 +560,14 @@ impl SshHost {
             .arg(HOST)
             .fork_output()
             .expect("run ssh -O");
-        assert!(
-            out.status.success(),
-            "ssh -O {args:?}: {}{}\n{}",
+        if out.status.success() {
+            return Ok(());
+        }
+        Err(format!(
+            "{}{}",
             String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr),
-            self.said()
-        );
+            String::from_utf8_lossy(&out.stderr)
+        ))
     }
 
     fn add(&mut self, forward: Forward) {
@@ -534,6 +591,21 @@ impl SshHost {
             remote: remote.to_path_buf(),
             local: local.to_path_buf(),
         });
+    }
+
+    /// Ask for `remote` on the far side to reach `local` here, of a host
+    /// that may refuse it: what `ssh` said then. One it allows isn't kept
+    /// for [`Self::reconnect`].
+    pub fn try_reverse(&self, remote: &Path, local: &Path) -> Result<(), String> {
+        let mut args = vec!["forward".to_string()];
+        args.extend(
+            Forward::Reverse {
+                remote: remote.to_path_buf(),
+                local: local.to_path_buf(),
+            }
+            .args(),
+        );
+        self.try_control(&args)
     }
 
     /// Fault point: cancel the reverse forward at `remote`, the connection
@@ -653,6 +725,27 @@ impl Drop for SshHost {
     }
 }
 
+/// The user [`give_away`] gives a file to: `daemon` or `bin`, neither of
+/// them a test's.
+pub const STRANGER: u32 = 1;
+
+/// Whether a test can make a file another user's, which only root can.
+/// Where it can't, the test skips, said on standard error, on CI's Linux
+/// jobs too: they don't run as root.
+pub fn can_give_away() -> bool {
+    let root = rustix::process::geteuid().is_root();
+    if !root {
+        eprintln!("skipped, no second user: only root can give a file away");
+    }
+    root
+}
+
+/// Make `path` the user `to`'s ([`STRANGER`], or root to take it back).
+pub fn give_away(path: &Path, to: u32) {
+    std::os::unix::fs::chown(path, Some(to), None)
+        .unwrap_or_else(|e| panic!("give {} to user {to}: {e}", path.display()));
+}
+
 /// Send `sig` to `pid`, which may have gone.
 fn signal(pid: u32, sig: rustix::process::Signal) {
     if let Some(pid) = i32::try_from(pid)
@@ -744,14 +837,24 @@ fn free_port() -> u16 {
         .port()
 }
 
-/// The `sshd` of the far side, listening, and the client's configuration
-/// that reaches it, both under `root`, the far side's `HOME` `home` and
-/// its environment holding `far_env`'s `SetEnv` words too. A port taken
-/// between its choice and `sshd`'s bind is chosen again.
-fn start_sshd(tools: &Tools, root: &Path, said: &Said, home: &str, far_env: &str) -> Child {
+/// What the two configurations say of the far side.
+struct FarSide {
+    home: String,
+    /// `SetEnv` words its environment holds too.
+    env: String,
+    /// Whether it lets a client forward.
+    forwards: bool,
+    /// The port clients go to in place of `sshd`'s.
+    relay: Option<u16>,
+}
+
+/// The `sshd` of the far side, listening, and its port, with the
+/// configuration of each side under `root`. A port taken between its choice
+/// and `sshd`'s bind is chosen again.
+fn start_sshd(tools: &Tools, root: &Path, said: &Said, far: &FarSide) -> (Child, u16) {
     loop {
         let port = free_port();
-        write_configs(root, port, &helper_paths(&tools.sshd), home, far_env);
+        write_configs(root, port, &helper_paths(&tools.sshd), far);
         let mut sshd = Command::new(&tools.sshd)
             .args(["-D", "-e", "-f"])
             .arg(root.join("sshd_config"))
@@ -782,7 +885,7 @@ fn start_sshd(tools: &Tools, root: &Path, said: &Said, home: &str, far_env: &str
             std::thread::sleep(Duration::from_millis(20));
         };
         if listening {
-            return sshd;
+            return (sshd, port);
         }
     }
 }
@@ -816,11 +919,14 @@ fn helper_paths(sshd: &Path) -> String {
     lines
 }
 
-/// `sshd_config` and `ssh_config` under `root`, for `port`, with
-/// `helpers` (`helper_paths`), the far side's `HOME` `home` and
-/// `far_env` (`SetEnv` words). The far side takes `XDG_STATE_HOME` and
-/// `XDG_RUNTIME_DIR` from a client that sends them (`SendEnv`).
-fn write_configs(root: &Path, port: u16, helpers: &str, home: &str, far_env: &str) {
+/// `sshd_config` and `ssh_config` under `root`, for `sshd`'s `port`, with
+/// `helpers` (`helper_paths`) and what `far` says. The far side takes
+/// `XDG_STATE_HOME` and `XDG_RUNTIME_DIR` from a client that sends them
+/// (`SendEnv`).
+fn write_configs(root: &Path, port: u16, helpers: &str, far: &FarSide) {
+    let FarSide { home, env, .. } = far;
+    let forwards = if far.forwards { "yes" } else { "no" };
+    let client_port = far.relay.unwrap_or(port);
     let at = |name: &str| root.join(name).display().to_string();
     let sshd = format!(
         "ListenAddress 127.0.0.1\n\
@@ -832,12 +938,12 @@ fn write_configs(root: &Path, port: u16, helpers: &str, home: &str, far_env: &st
          PubkeyAuthentication yes\n\
          PasswordAuthentication no\n\
          KbdInteractiveAuthentication no\n\
-         AllowTcpForwarding yes\n\
-         AllowStreamLocalForwarding yes\n\
+         AllowTcpForwarding {forwards}\n\
+         AllowStreamLocalForwarding {forwards}\n\
          StreamLocalBindUnlink yes\n\
          PermitUserRC no\n\
          AcceptEnv XDG_STATE_HOME XDG_RUNTIME_DIR\n\
-         SetEnv \"HOME={home}\" \"PATH={far_bin}:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin\"{far_env}\n\
+         SetEnv \"HOME={home}\" \"PATH={far_bin}:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin\"{env}\n\
          LogLevel VERBOSE\n\
          {helpers}",
         host_key = at("host_key"),
@@ -847,7 +953,7 @@ fn write_configs(root: &Path, port: u16, helpers: &str, home: &str, far_env: &st
     let ssh = format!(
         "Host {HOST}\n\
          \x20 HostName 127.0.0.1\n\
-         \x20 Port {port}\n\
+         \x20 Port {client_port}\n\
          \x20 HostKeyAlias {HOST}\n\
          \x20 IdentityFile {key}\n\
          \x20 IdentitiesOnly yes\n\
