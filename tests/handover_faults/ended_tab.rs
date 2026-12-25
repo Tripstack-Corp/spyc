@@ -175,7 +175,9 @@ fn a_ctrl_d_starts_no_ended_tab_again() {
     a.wait_drawn("alpha-files.txt");
     started_and_ended(&world, a.pid(), &names, 4);
     a.type_keys(b"\x01k");
-    a.type_keys(format!("!echo bang >> {}\r", ran_file(&world).display()).as_bytes());
+    // It runs on once it has written, as any capture may on a busy machine.
+    let ran = ran_file(&world);
+    a.type_keys(format!("!echo bang >> {}; sleep 1\r", ran.display()).as_bytes());
     eventually(
         "the capture has run",
         || runs(&world, "bang") == 1,
@@ -369,12 +371,13 @@ fn a_project_moves_with_its_ended_tabs(back: Taken) {
     let a = opened(&world, &tabs, &[]);
     a.wait_drawn("alpha-files.txt");
     started_and_ended(&world, a.pid(), &["zero", "three", "live"], 2);
-    let beta = world.project("beta");
-    a.type_keys(b"\x01k n\x15");
-    a.type_keys(format!("{}\r", beta.display()).as_bytes());
-    a.wait_drawn("beta-files.txt");
+    // spyc drops a second `k` that comes within 60 ms of `^a k`: this name has
+    // one, so a path typed too soon never opens.
+    world.project("kbeta");
+    a.type_keys(b"\x01k n\x15../kbeta\r");
+    a.wait_drawn("kbeta-files.txt");
     eventually(
-        "beta's tabs have started and ended too",
+        "kbeta's tabs have started and ended too",
         || every_run(&world).values().all(|n| *n == 2) && ends_seen(&world, a.pid()) >= 4,
         || format!("{:?}", every_run(&world)),
     );
