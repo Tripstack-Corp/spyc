@@ -312,10 +312,8 @@ impl AppState {
             self.rebuild_rows_for(side);
             return;
         }
-        // Never read: it is opened off the loop, at the next refresh if it
-        // isn't being opened now.
+        // Never read: its opening does that, or the look flagged above.
         if self.cur().unread {
-            self.folders.relist |= self.cur().opening.is_none();
             return;
         }
         match Listing::read(&self.cur().listing.dir) {
@@ -423,8 +421,8 @@ impl AppState {
     /// at while the user was away (#99). Each is looked for, and sent home if it
     /// has gone, as at a refresh, and one inside an archive is re-listed now
     /// from its index. Returns the directories left for a worker to read
-    /// ([`Self::apply_relisted_columns`]). One that hasn't been read yet is left
-    /// to be opened.
+    /// ([`Self::apply_relisted_columns`]). One that has never been read is read
+    /// by its opening, or by that look.
     pub fn relist_columns(&mut self) -> Vec<(Side, PathBuf)> {
         self.check_columns();
         let mut reads = Vec::new();

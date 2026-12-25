@@ -5,13 +5,13 @@
 //! ([`AppState::check_columns`](crate::app::state::AppState::check_columns)),
 //! and the loop settles the flag here. The folder home is then opened like any
 //! other, except that the keys typed at the rows of the one that has gone are
-//! for neither, and are dropped.
+//! for neither, and are dropped. A folder that is there but was never read is
+//! read by the same worker, so that a disk which never answers has one waiting.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::app::App;
-use crate::app::file_ops::FileOp;
-use crate::app::state::Side;
+use crate::app::file_ops::{FileOp, Look};
 use crate::app::state::folder::{After, Seek, Want};
 
 impl App {
@@ -33,22 +33,34 @@ impl App {
                     return;
                 }
                 looks.push(look);
-                app.spawn_file_op(FileOp::FindGone { side, dir });
+                let unread = app.state.col(side).unread;
+                app.spawn_file_op(FileOp::FindGone { side, dir, unread });
             });
         }
     }
 
-    /// Send `side` home if its folder, `dir`, was found to have gone and it is
-    /// still in it. PROJECT_HOME is where, or, with none that is a folder, the
-    /// nearest one above that is, so that no column is left on a dead path.
-    pub(in crate::app) fn send_home(&mut self, side: Side, dir: PathBuf, gone: bool) {
+    /// A look at `dir`, the folder `side` showed, has landed. If it has gone and
+    /// the column is still in it, send the column home: to PROJECT_HOME, or,
+    /// with none that is a folder, to the nearest one above that is, so that no
+    /// column is left on a dead path. `listing` is what a column that never
+    /// showed its folder lacks: its opening failed or was given up.
+    pub(in crate::app) fn land_look(&mut self, look: Look) {
+        let Look {
+            side,
+            dir,
+            gone,
+            listing,
+        } = look;
         let looks = &mut self.runtime.project_mut().gone_looks;
         looks.retain(|(of, at)| (*of, at) != (side, &dir));
         let there = self
             .state
             .get_col(side)
             .is_some_and(|col| col.listing.dir == dir && col.opening.is_none());
-        if gone && there {
+        if !there {
+            return;
+        }
+        if gone {
             let home = self.state.active_project().home.clone();
             self.open_folder_in(
                 side,
@@ -57,6 +69,13 @@ impl App {
                     ..Want::new(dir, Seek::Home(home), "directory not found")
                 },
             );
+        } else if let Some(listing) = listing
+            && self.state.col(side).unread
+        {
+            self.state.col_mut(side).git_cache.pending_worktree_rewalk = true;
+            let reads = vec![(side, dir, Ok(listing))];
+            self.state.apply_relisted_columns(reads);
+            self.view.project_mut().context_dirty = true;
         }
     }
 
@@ -67,10 +86,10 @@ impl App {
         self.state.active_sides().any(|side| {
             let col = self.state.col(side);
             let opening = col.opening.as_ref();
-            let looks = &self.runtime.project().gone_looks;
-            col.listing.dir.starts_with(tree)
+            let look = (side, col.listing.dir.clone());
+            look.1.starts_with(tree)
                 && (self.state.folders.check.contains(&(project, side))
-                    || looks.iter().any(|(of, _)| *of == side)
+                    || self.runtime.project().gone_looks.contains(&look)
                     || opening.is_some_and(|o| matches!(o.want.after, After::SentHome)))
         })
     }

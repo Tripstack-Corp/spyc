@@ -36,6 +36,7 @@ impl App {
         }
         self.runtime.pane_scroll_settle = None;
         self.set_active(id);
+        self.open_unread_columns();
         self.relist_columns();
         self.state.refresh_git_state();
         let mono = self.view.theme.mono;
@@ -54,8 +55,11 @@ impl App {
         if !reads.is_empty() {
             self.spawn_file_op(FileOp::RelistColumns { reads });
         }
-        // A column that has shown nothing yet opens its folder: what is typed
-        // before it does is for that folder.
+    }
+
+    /// Open the folder of each column of the project in view that has shown
+    /// nothing yet: what is typed before it does is for that folder.
+    fn open_unread_columns(&mut self) {
         for side in self.state.active_sides() {
             let col = self.state.col(side);
             if col.unread && col.opening.is_none() {

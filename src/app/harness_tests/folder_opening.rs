@@ -85,14 +85,15 @@ impl Loop {
         self.settle();
     }
 
-    /// Wait for one worker's result, then take it. That a folder is there is
-    /// none: it changes nothing.
+    /// Wait for one worker's result, then take it. A look that finds a column's
+    /// folder where it was isn't one: it changes nothing.
     fn land(&mut self) {
         use crate::app::file_ops::FileOutcome;
         let results = &mut self.app.runtime.file_results;
         crate::patience::until("a read to land", Duration::from_millis(1), || {
-            results
-                .any(|(_, outcome)| !matches!(outcome, FileOutcome::FoundGone { gone: false, .. }))
+            results.any(|(_, outcome)| {
+                !matches!(outcome, FileOutcome::FoundGone(look) if look.found_nothing())
+            })
         });
         self.pass();
     }

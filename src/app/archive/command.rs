@@ -16,8 +16,7 @@ impl App {
     /// it.
     pub(in crate::app) fn unmount_archive(&mut self, archive: &Path) -> Vec<Effect> {
         let standing: Vec<_> = self
-            .state
-            .every_column_dir()
+            .column_dirs()
             .into_iter()
             .filter(|(_, d)| {
                 self.state

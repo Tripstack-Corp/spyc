@@ -771,11 +771,19 @@ impl App {
         self.open_folder(Want::new(archive.to_path_buf(), Seek::Folder, "archive"));
     }
 
+    /// Where each column of every project is, a `b` that another is opening
+    /// over included, since it comes back if that one doesn't open.
+    fn column_dirs(&self) -> Vec<(ProjectId, PathBuf)> {
+        let mut dirs = self.state.every_column_dir();
+        dirs.extend(self.view.covered_folders());
+        dirs
+    }
+
     /// Archives that must not be evicted: one a column is standing in, or one
     /// carrying changes the user hasn't written back.
     fn protected_archives(&self) -> Vec<PathBuf> {
         let mut out: Vec<PathBuf> = Vec::new();
-        for (_, dir) in self.state.every_column_dir() {
+        for (_, dir) in self.column_dirs() {
             if let Some((mount, _)) = self.state.mounts.resolve(&dir) {
                 out.push(mount.archive().to_path_buf());
             }

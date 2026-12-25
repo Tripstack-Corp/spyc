@@ -200,8 +200,12 @@ fn a_command_after_a_lua_command_waits_for_it_to_land() {
             let _ = tx.send(Message::Wake(Wake::Lua));
         }));
         let land_lua = |app: &mut App| {
-            rx.recv_timeout(Duration::from_secs(10))
-                .expect("a Lua run landed");
+            // Reads land on the same channel.
+            while !matches!(
+                rx.recv_timeout(Duration::from_secs(10))
+                    .expect("a Lua run landed"),
+                Message::Wake(Wake::Lua)
+            ) {}
             let (_, fx) = app.handle_lua_done();
             run(app, fx);
         };

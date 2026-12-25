@@ -733,6 +733,16 @@ impl ViewState {
         self.projects.values().map(|p| p.context_path.as_path())
     }
 
+    /// Where each `b` is that another is opening over, by project.
+    pub(super) fn covered_folders(
+        &self,
+    ) -> impl Iterator<Item = (super::state::ProjectId, std::path::PathBuf)> {
+        self.projects.iter().filter_map(|(id, project)| {
+            let folder = project.before_b.as_ref()?.folder()?;
+            Some((*id, folder.to_path_buf()))
+        })
+    }
+
     /// [`Self::project_mut`] borrowing only the `projects` field, for a caller
     /// that holds another `ViewState` field at the same time — a method
     /// borrows all of `self`. `active_pager_mut!` is the one that needs it.

@@ -78,9 +78,9 @@ fn a_save_while_b_opens_keeps_what_it_covers() {
     });
 }
 
-/// A project whose folder the user gave up shows nothing. The next refresh
-/// reads it, taking no key from the user, and it is listed once it answers. A
-/// path in it that the pane printed opens it at once.
+/// A project whose folder the user gave up shows nothing. One worker reads it
+/// again, taking no key from the user and however many refreshes come, and it
+/// is listed once it answers. A path in it that the pane printed opens it.
 #[test]
 fn a_folder_given_up_before_it_was_read_is_listed_by_a_refresh() {
     for by_refresh in [true, false] {
@@ -94,10 +94,13 @@ fn a_folder_given_up_before_it_was_read_is_listed_by_a_refresh() {
             assert!(!on.app.state.a_folder_is_opening(), "premise");
             assert_eq!(on.dir(), other, "premise");
             if by_refresh {
+                on.settle();
+                let again = || slow.reads() == 2;
+                crate::patience::until("another read", Duration::from_millis(1), again);
                 on.app.state.refresh_listing();
                 super::meanwhile::refresh_until(on, start, 0..6, |_| false);
                 assert!(!on.app.state.a_folder_is_opening(), "`Esc` is undone");
-                assert_eq!(slow.reads(), 2);
+                assert_eq!(slow.reads(), 2, "one at a time");
                 slow.let_go();
                 while on.app.state.cur().rows.is_empty() {
                     on.land();

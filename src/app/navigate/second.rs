@@ -2,7 +2,7 @@
 //! folder opens like any other: keys typed for it wait, and `Esc` gives it up.
 //! What `b` was opened over is kept until then, and put back if it never opens.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 
 use super::answers::Asked;
@@ -37,6 +37,11 @@ pub(in crate::app) struct SavedB {
 }
 
 impl BeforeB {
+    /// Where the `b` it covers is.
+    pub fn folder(&self) -> Option<&Path> {
+        self.commander.as_ref().map(|b| b.listing.dir.as_path())
+    }
+
     /// What a save keeps of the split: this, until `b` has opened, since its
     /// folder may never answer.
     pub fn saved(&self) -> Option<SavedVsplit> {
@@ -179,7 +184,8 @@ impl App {
             }
             shape
         });
-        if was_in_b {
+        // Nothing was there before a session's `b`: the list is where they are.
+        if was_in_b && before.restoring.is_none() {
             project.focus = before.focus;
         }
         self.view.project_mut().right_pager = before.preview;

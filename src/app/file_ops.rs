@@ -6,7 +6,7 @@
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
-use super::state::folder::{FolderOpen, Found, Seek, Want};
+use super::state::folder::{FolderOpen, Found};
 use super::state::{PagerRequest, ProjectId, Side};
 use super::{App, Effect, PaneInput, PaneTarget, Wake, pager_handler};
 use crate::fs::listing::Listing;
@@ -113,7 +113,25 @@ pub enum FileOp {
     FindGone {
         side: Side,
         dir: PathBuf,
+        /// Read it if it is there: the column never was.
+        unread: bool,
     },
+}
+
+/// What a look for a column's folder found.
+pub struct Look {
+    pub side: Side,
+    pub dir: PathBuf,
+    pub gone: bool,
+    /// The folder, for a column that had never shown it.
+    pub listing: Option<Listing>,
+}
+
+impl Look {
+    /// Whether it leaves the column as it is.
+    pub const fn found_nothing(&self) -> bool {
+        !self.gone && self.listing.is_none()
+    }
 }
 
 // No `derive(Debug)`: `SpecialFileOpened` carries a `PagerView`, which isn't
@@ -182,12 +200,8 @@ pub enum FileOutcome {
         number: u64,
         read: Result<Found, String>,
     },
-    /// What a [`FileOp::FindGone`] found, for `App::send_home`.
-    FoundGone {
-        side: Side,
-        dir: PathBuf,
-        gone: bool,
-    },
+    /// What a [`FileOp::FindGone`] found, for `App::land_look`.
+    FoundGone(Look),
     /// The operation's worker stopped before it finished (it panicked), with
     /// the panic's message: what it had done is on disk, the rest isn't.
     Stopped(String),
@@ -207,7 +221,7 @@ fn stopped_outcome(op: &FileOp) -> impl FnOnce(String) -> FileOutcome + Send + '
             side, generation, ..
         } => Some(Read::Listing(*side, *generation)),
         FileOp::OpenFolder(open) => Some(Read::Folder(open.number)),
-        FileOp::FindGone { side, dir } => Some(Read::Gone(*side, dir.clone())),
+        FileOp::FindGone { side, dir, .. } => Some(Read::Gone(*side, dir.clone())),
         _ => None,
     };
     move |message| match read {
@@ -220,11 +234,12 @@ fn stopped_outcome(op: &FileOp) -> impl FnOnce(String) -> FileOutcome + Send + '
             number,
             read: Err(message),
         },
-        Some(Read::Gone(side, dir)) => FileOutcome::FoundGone {
+        Some(Read::Gone(side, dir)) => FileOutcome::FoundGone(Look {
             side,
             dir,
             gone: false,
-        },
+            listing: None,
+        }),
         None => FileOutcome::Stopped(message),
     }
 }
@@ -252,9 +267,15 @@ fn opened(open: FolderOpen) -> FileOutcome {
 }
 
 /// Look for a column's folder, for a [`FileOp::FindGone`].
-fn find_gone(side: Side, dir: PathBuf) -> FileOutcome {
+fn find_gone(side: Side, dir: PathBuf, unread: bool) -> FileOutcome {
     let gone = !dir.is_dir();
-    FileOutcome::FoundGone { side, dir, gone }
+    let listing = (unread && !gone).then(|| read_listing(&dir).ok()).flatten();
+    FileOutcome::FoundGone(Look {
+        side,
+        dir,
+        gone,
+        listing,
+    })
 }
 
 /// Read each column's directory for a [`FileOp::RelistColumns`].
@@ -379,7 +400,7 @@ pub fn run_file_op(op: FileOp) -> FileOutcome {
         } => refreshed(side, &dir, generation),
         FileOp::RelistColumns { reads } => relist(reads),
         FileOp::OpenFolder(open) => opened(*open),
-        FileOp::FindGone { side, dir } => find_gone(side, dir),
+        FileOp::FindGone { side, dir, unread } => find_gone(side, dir, unread),
         FileOp::PipeContent {
             use_inventory,
             inventory_ids,
@@ -459,7 +480,8 @@ impl App {
             return (false, Vec::new());
         }
         // That a folder hasn't gone changes nothing on screen.
-        let nothing = |o: &FileOutcome| matches!(o, FileOutcome::FoundGone { gone: false, .. });
+        let nothing =
+            |o: &FileOutcome| matches!(o, FileOutcome::FoundGone(look) if look.found_nothing());
         let changed = !landed.iter().all(|(_, outcome)| nothing(outcome));
         let mut effects = Vec::new();
         for (origin, outcome) in landed {
@@ -602,7 +624,7 @@ impl App {
             FileOutcome::ColumnsRelisted { reads } => {
                 self.view.project_mut().context_dirty |= self.state.apply_relisted_columns(reads);
             }
-            FileOutcome::FoundGone { side, dir, gone } => self.send_home(side, dir, gone),
+            FileOutcome::FoundGone(look) => self.land_look(look),
             FileOutcome::Stopped(message) => self
                 .state
                 .flash_error(format!("a file operation stopped unexpectedly: {message}")),
@@ -711,12 +733,8 @@ impl App {
         let side = self.state.focused_side();
         let dir = self.state.col(side).listing.dir.clone();
         let generation = self.state.col(side).list_generation;
-        // One never read opens instead, unless it is opening now.
-        let col = self.state.col(side);
-        if col.unread {
-            if col.opening.is_none() {
-                self.open_folder_in(side, Want::new(dir, Seek::Folder, "open"));
-            }
+        // One never read is read by its opening, or by the look flagged above.
+        if self.state.col(side).unread {
             return;
         }
         self.runtime.listing_refresh.inflight = true;
