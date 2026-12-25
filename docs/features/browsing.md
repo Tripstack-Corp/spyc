@@ -97,6 +97,9 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
   A note says once that a listing is too large.
 - **On a disk that stops answering** the markers and the branch stay as they
   were until it answers again. The panes, `Esc` and a quit don't wait for it.
+  Opening a project there, adding or removing a worktree from its prompt,
+  `:why-git` and an agent there asking spyc for its context still do, and all of
+  spyc with them.
 
 ### A folder that is slow to open
 
@@ -114,7 +117,7 @@ on the folder you are in, and after a moment the prompt line says `opening`.
 
 This holds however you got there: `Enter`, `e`, `u`, `:cd`, the keys that go to
 a known place (`gh`, `gs`, `gp`, `gw`, marks), `J` and its history, a harpoon
-slot, `gf`, the `F` and worktree pickers, a project you open and an agent's
+slot, `gf`, the `F` and worktree pickers, a project you go back to and an agent's
 `navigate_to`.
 
 - **Column `b`** shows at once, empty, and fills once its folder has opened. If

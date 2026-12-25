@@ -175,7 +175,7 @@ run off-thread via the `pager_stream` seam.
 `current_gitdir` — no gix repo open on the poll. gix opens only on
 chdir into a new repo and on HEAD change.
 
-**The loop never looks at a repository itself.** Even a `stat` waits on a disk
+**The poll never looks at a repository on the loop.** Even a `stat` waits on a disk
 that has stopped answering, and the panes, `Esc` and a quit with it. The poll, a
 change heard under the gitdir, a project switch and a new column ask for a look
 (`state/git_look.rs`): the lock, the key below and the branch, read on a thread
@@ -183,9 +183,14 @@ of its own (`app/git_look.rs`). A repository has one look out at a time, so a
 lost disk holds one thread; what happens meanwhile asks for one more after it. A
 look that finds what the columns show says nothing, so an idle spyc wakes once a
 second in a repository, to ask. One that began before the column last heard from
-the disk is dropped, and no walk is asked for while a look is out, as a walk
-there would hold the one git worker for every repository. A landed walk and a
-listing read again show the branch the column holds and read nothing.
+the disk is dropped. `^L` and a listing read again put their walk off while a
+look is out, as a walk there would hold the one git worker for every repository.
+A landed walk and a listing read again show the branch the column holds and read
+nothing. A look that no thread can be had for is left to the next poll.
+
+What still reads a repository on the loop: a project as it is opened (its root
+and `HEAD`), the worktree prompts (the default branch, a removal), `:why-git`
+and the `pane` part of `get_spyc_context`.
 
 > Before reworking this refresh/cache machinery, read
 > `docs/archive/VSCODE_GIT_STUDY.md` — a comparative study of VSCode's git
