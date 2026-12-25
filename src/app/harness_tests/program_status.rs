@@ -1,8 +1,8 @@
 //! A program reports its own status (OSC 7501, #927), end to end through a real
 //! pane: a shell tab running a script that says it is blocked shows the red
 //! square and pings with what it waits on, a reported error shows the `✕` and
-//! pings, and the user's Enter acknowledges both. The tabs run in stand-in jars. Nothing in these tabs is an
-//! agent spyc knows, so before #927 they had no dot at all.
+//! pings, and the user's Enter acknowledges both. The tabs run in stand-in jars.
+//! Nothing in them is an agent spyc knows, so before #927 they had no dot at all.
 
 use super::jar_start::short_dir;
 use super::*;
@@ -362,9 +362,9 @@ fn a_jarred_job_stopped_before_any_look_takes_its_working_report_with_it() {
     });
 }
 
-/// The shell tab of `dir`, its jar in `jars`, a send of `bytes` to it, and a pass that drains
-/// its output and runs the looks due by a clock that runs ahead of the real
-/// one, so the look the output asked for is due at once.
+/// The shell tab of `dir`, its jar in `jars`, a send of `bytes` to it, and a
+/// pass that drains its output and runs the looks due by a clock that runs
+/// ahead of the real one, so the look the output asked for is due at once.
 struct ShellTab {
     app: App,
     clock: Instant,

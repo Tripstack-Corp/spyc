@@ -91,7 +91,10 @@ pub(super) fn spawn(
             cwd,
             env: &named,
         }),
-    )?;
+    )
+    .inspect_err(|_| {
+        let _ = std::fs::remove_file(socket);
+    })?;
     let Started::Pty(program) = started else {
         anyhow::bail!("a start on a PTY started a jar");
     };
