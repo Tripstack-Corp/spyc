@@ -17,12 +17,14 @@
 //! doesn't fork once it has logged in ([`FOREGROUND`]): the
 //! master is the child spyc started, which spyc ends by its pid. The
 //! master's keepalive (`ServerAliveInterval`) ends a master whose link
-//! stalled, and a helper through it with it.
+//! stalled, and a helper through it with it. Every `ssh` runs in a session
+//! of its own, with no terminal (`super::own_session`).
 //!
 //! [`Hosts`] holds the masters, spyc's in one for the process ([`hosts`]).
-//! Each is ended through its own unreaped
-//! `Child`, so by its pid and never by a name, by [`Hosts::end_all`] when
-//! spyc ends or hands its session over, and when the registry drops.
+//! Each is ended, with what it started, by its own unreaped pid and never by
+//! a name, by [`Hosts::end_all`] when
+//! spyc ends or hands its session over, and when the registry drops; a signal
+//! that ends spyc ends them too (`super::own_session`).
 //! Every process starts through `crate::fork_lock`, its output to a nameless
 //! file (`crate::child_io`), never a pipe.
 
@@ -30,11 +32,12 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::Failure;
+use super::own_session::{self, Leader, Place};
 
 /// How the master notices a dead link: a keepalive every `interval_secs`,
 /// given up after `count` unanswered.
@@ -160,7 +163,8 @@ pub const NO_FORWARDING: [&str; 4] = ["-o", "ForwardAgent=no", "-o", "ForwardX11
 
 /// `program` with [`NO_FORWARDING`], then `args`; `env` laid over spyc's
 /// own environment (a variable with no value taken out); standard input
-/// `/dev/null`. Every `ssh` spyc runs is made here (`ssh_guard`).
+/// `/dev/null`, in a session of its own ([`own_session::apart`]). Every `ssh`
+/// spyc runs is made here (`ssh_guard`).
 fn ssh_command(program: &Path, args: &[OsString], env: &[(OsString, Option<OsString>)]) -> Command {
     let mut command = Command::new(program);
     command.args(NO_FORWARDING).args(args).stdin(Stdio::null());
@@ -170,6 +174,7 @@ fn ssh_command(program: &Path, args: &[OsString], env: &[(OsString, Option<OsStr
             None => command.env_remove(key),
         };
     }
+    own_session::apart(&mut command);
     command
 }
 
@@ -207,8 +212,6 @@ const MASTER_WAIT: Duration = Duration::from_secs(60);
 const CONNECT_TIMEOUT_SECS: u32 = 30;
 /// How often a new master is looked at while it logs in.
 const MASTER_POLL: Duration = Duration::from_millis(50);
-/// How long a master sent `SIGTERM` has before it is killed.
-const END_WAIT: Duration = Duration::from_secs(2);
 /// The most of a command's output read back.
 const OUTPUT_MAX: u64 = 64 * 1024;
 
@@ -358,7 +361,7 @@ pub struct Master {
     control: PathBuf,
     /// What every `ssh` through it takes too ([`Ssh::foreground_option`]).
     foreground: &'static [&'static str],
-    child: Mutex<Option<Child>>,
+    process: Mutex<Option<Leader>>,
     said: Mutex<File>,
     /// How its login went, once the connect that started it knows, for
     /// every connect of the host meanwhile.
@@ -394,13 +397,19 @@ impl Master {
             .map_err(|e| Failure::Other(format!("a file for ssh: {e}")))?;
         let mut command = ssh.master_command(alias, &control, foreground);
         command.stdout(Stdio::null()).stderr(theirs);
+        let place = Place::take().ok_or_else(|| {
+            Failure::CantConnect(format!(
+                "spyc keeps {} connections at most",
+                own_session::MOST
+            ))
+        })?;
         let child = crate::fork_lock::forking(|| command.spawn())
             .map_err(|e| Failure::CantConnect(format!("run {}: {e}", ssh.program.display())))?;
         Ok(Self {
             alias: alias.to_string(),
             control,
             foreground,
-            child: Mutex::new(Some(child)),
+            process: Mutex::new(Some(place.lead(child))),
             said: Mutex::new(said),
             answered: Mutex::new(None),
             answered_cv: Condvar::new(),
@@ -493,17 +502,18 @@ impl Master {
 
     /// Whether the master's process still runs.
     pub fn alive(&self) -> bool {
-        let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
-        child
-            .as_mut()
-            .is_some_and(|c| matches!(c.try_wait(), Ok(None)))
+        self.process
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(Leader::alive)
     }
 
     /// Why the master no longer runs: spyc ended it, or what its `ssh` said
     /// last.
     fn why_gone(&self) -> String {
         let ended = self
-            .child
+            .process
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .is_none();
@@ -528,28 +538,14 @@ impl Master {
         last_line(&String::from_utf8_lossy(&text))
     }
 
-    /// End the master by its own pid: `SIGTERM`, which lets ssh take its
-    /// socket away, then `SIGKILL` if it hasn't gone within [`END_WAIT`].
+    /// End the master and what it started, by its own pid ([`Leader::end`]),
+    /// whether or not it still runs.
     pub fn end_by_pid(&self) {
-        let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(mut c) = child.take() {
-            if matches!(c.try_wait(), Ok(None)) {
-                // Unreaped, so its pid is still this process's own child.
-                if let Some(pid) = i32::try_from(c.id())
-                    .ok()
-                    .and_then(rustix::process::Pid::from_raw)
-                {
-                    let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
-                }
-                let until = Instant::now() + END_WAIT;
-                while matches!(c.try_wait(), Ok(None)) && Instant::now() < until {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                let _ = c.kill();
-            }
-            let _ = c.wait();
+        let mut process = self.process.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(leader) = process.take() {
+            leader.end();
         }
-        drop(child);
+        drop(process);
         let _ = crate::state::private::remove(&self.control);
     }
 

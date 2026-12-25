@@ -663,15 +663,17 @@ buildbox = "buildbox"
 ```
 
 `:remote connect buildbox` connects and readies it. spyc keeps one ssh connection to the
-host while it runs and ends it when it quits. It asks the host what system it runs, and puts
+host while it runs, and ends it when it quits, when its window closes or when a plain `kill`
+ends it. After a `kill -9` the connection stays until you end its `ssh` or the link drops. It asks the host what system it runs, and puts
 its own `spyc-jar` and `spyc` for that system in spyc's state directory there
 (`~/.local/state/spyc/jar-bin`), unless this build is there already. The status line, and
 `:events` after it, says how it went:
 
 - `remote buildbox: ready, linux-x86_64, this build put in <directory>`, or `already in`;
-- `can't connect` and ssh's own words: the host is unreachable, or wants a password or a
-  passphrase. spyc never asks for one: use a key without one, or an agent, and run
-  `ssh buildbox` once yourself to accept its host key;
+- `can't connect` and ssh's own words: the host, or a jump host on the way to it, is
+  unreachable, or wants a password, a passphrase or its host key accepted. spyc never asks
+  for one: use a key without one, or an agent, and run `ssh buildbox` once yourself to
+  accept each host key;
 - `the connection was lost while …`: try again;
 - `it runs <system>, and spyc has no build for it`, or `this spyc carries no build for …`:
   spyc ships for Linux on x86_64 and ARM64 and for macOS on Apple silicon, and a build that

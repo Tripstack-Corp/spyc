@@ -8,13 +8,15 @@
 //!
 //! spyc never reads ssh's configuration or keys: a host is an alias handed
 //! to `ssh` as given, and the connection never asks for anything
-//! (`BatchMode`), so a host is reached with keys or an agent alone.
+//! (`BatchMode`), nor does a jump host's `ssh`, which has no terminal to ask
+//! on ([`own_session`]), so a host is reached with keys or an agent alone.
 //!
 //! All of it blocks, so all of it runs on a worker off the loop
 //! (`app::remote_host`); nothing here touches the Model.
 
 pub mod binaries;
 pub mod bootstrap;
+pub mod own_session;
 pub mod ssh;
 pub mod target;
 

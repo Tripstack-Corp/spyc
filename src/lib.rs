@@ -638,12 +638,15 @@ pub fn run() -> Result<()> {
     finish(&mut app, &mut terminal, result)
 }
 
-/// Dropped after the `App`, as `run` returns or a panic unwinds it: a test
-/// holds spyc there, its tabs gone and its process not yet (#2556).
+/// Dropped after the `App`, as `run` returns or a panic unwinds it. The
+/// remote hosts' connections end here when a panic kept [`finish`] from ending
+/// them. A test holds spyc there, its tabs gone and its process not yet
+/// (#2556).
 struct AppGone;
 
 impl Drop for AppGone {
     fn drop(&mut self) {
+        remote::ssh::hosts().end_all();
         crate::pause::at("app.gone");
     }
 }

@@ -43,8 +43,13 @@ the user's configuration may not decide, spyc's own options do:
   entry can't let a program on the host use this machine's agent. `ssh_guard`
   fails on an `ssh` or `scp` made anywhere else, and on an `-A`, `-X` or `-Y`,
   which would turn forwarding on again.
-- **No prompt.** `BatchMode` keeps ssh from asking on the terminal spyc draws
-  on, so a host takes a key or an agent.
+- **No prompt, and no terminal to ask on.** `BatchMode` keeps ssh from asking on
+  the terminal spyc draws on, so a host takes a key or an agent. A jump host's
+  `ssh` (`ProxyJump`) and a `ProxyCommand` get none of spyc's options, so every
+  `ssh` also runs in a session of its own (`setsid`, `remote::own_session`):
+  neither it nor what it starts has a terminal to ask on or keys to take, and
+  `SSH_ASKPASS_REQUIRE=never` keeps one from asking in a window. A question is
+  refused at once and ssh says why.
 - **No fork.** The master and every helper take `ForkAfterAuthentication=no`. A
   master that forked once it logged in would leave spyc holding a process that
   had exited, and would run on where spyc can't end it. An `ssh` before OpenSSH
@@ -56,10 +61,22 @@ All of it blocks, so it runs on a worker (`app::remote_host`, the `Effect` →
 worker → landing → `Wake` template). The masters sit in a registry the loop and
 the workers share, one per host: a connect that finds the host's master still
 logging in, another project's say, waits for the answer of the connect that
-started it and shares it, never using a master before it answers. Each is ended
-through its unreaped `Child`, so by its own pid, never a name, when spyc ends,
-hands its session over or loses its terminal. A stalled link is ended by ssh's
-own keepalive, not by a clock of spyc's.
+started it and shares it, never using a master before it answers. A stalled link
+is ended by ssh's own keepalive, not by a clock of spyc's.
+
+A master leads the one process group of its session, and spyc ends that group,
+so a jump host's `ssh` goes with it. The group's number is the master's pid, which
+is spyc's own child and unreaped at every signal, never a name. As no hangup of
+the terminal reaches it, spyc itself ends it in each of these:
+
+- a quit, a handover, a terminal seen to close and a panic, through the registry;
+- `SIGTERM` and `SIGHUP`, which a closed window or a logout sends: the handler
+  that restores the terminal signals each group first, from a fixed table of
+  atomics, as it can take no lock.
+
+A spyc ended by `SIGKILL` leaves its masters running until their links end
+(#2278). A jump host's own master that the user's `ControlPersist` keeps has
+taken itself out of the group, and stays as the user asked.
 
 ## The far store
 
