@@ -462,6 +462,7 @@ impl AppState {
     /// so the poll's mtime key can't see one come or go: it is read on every
     /// poll, one `stat`, before the key short-circuits.
     fn read_worktree_lock(&mut self, side: Side) {
+        crate::pause::at_once_made("git.look");
         let locked = self
             .col(side)
             .git_cache
