@@ -190,6 +190,7 @@ impl App {
                     ));
                     true
                 }
+                WatchNote::Listening(_) => false,
             };
         }
         changed
@@ -211,6 +212,9 @@ pub enum WatchNote {
     Reach(WatchReach),
     /// The first listing watched at its top alone; said once a run.
     TooLarge(PathBuf),
+    /// These listings, the last asked for, are watched now, as far as they
+    /// can be.
+    Listening(Vec<PathBuf>),
 }
 
 /// How long events gather before the loop is given more of them.
@@ -761,6 +765,29 @@ mod tests {
     use notify::{EventKind, RecursiveMode};
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
+
+    /// Once a listing is watched the worker says so, so that what changed
+    /// before it was is looked for.
+    #[test]
+    fn the_worker_says_when_a_listing_is_watched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (heard, _events) = std::sync::mpsc::channel();
+        let (say, said) = std::sync::mpsc::channel();
+        let notes = super::WakingSender::new(say, std::sync::Arc::new(|| {}));
+        let worker = super::spawn_watch_worker(&heard, Vec::new(), notes).expect("a watcher");
+        let asked = super::WatchCommand::SyncListing {
+            dir: tmp.path().to_path_buf(),
+            gitdir: None,
+            dir_right: None,
+            gitdir_right: None,
+            preview: None,
+        };
+        worker.send(asked).unwrap();
+        // The worker ends with its last command's note sent.
+        drop(worker);
+        let listed = super::WatchNote::Listening(vec![tmp.path().to_path_buf()]);
+        assert!(said.iter().any(|note| note == listed));
+    }
 
     /// The first event reaches the loop at once, and those that come while it
     /// is left alone reach it together, in order.

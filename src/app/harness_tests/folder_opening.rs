@@ -798,7 +798,9 @@ fn keys_typed_after_a_quit_are_dropped() {
 }
 
 mod agents;
+mod dead;
 mod ends;
+mod gap;
 mod gone;
 mod jumps;
 mod meanwhile;
