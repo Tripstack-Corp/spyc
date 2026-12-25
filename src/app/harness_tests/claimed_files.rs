@@ -252,10 +252,12 @@ fn a_claimers_name_is_shown_cleaned_and_cut() {
             info.label = crate::pane::tabs::TabLabel::new("a\u{202e}b\x1b[31m".repeat(9));
         });
         claims(t, 0, 0, &["src/a.rs", "\u{202e}\x1b]0;x\x07"]);
-        let said = said(t).expect("a claim");
-        assert!(said.starts_with("claimed:a\\u{"), "{said:?}");
-        assert!(said.ends_with("@1"), "{said:?}");
-        assert!(said.chars().count() <= 26, "{said:?}");
+        settle(t);
+        let bar = bar(t, 200);
+        let from = bar.find("claimed:").expect("a claim") + "claimed:".len();
+        let name = &bar[from..from + bar[from..].find("@1").expect("its tab")];
+        assert!(name.starts_with("a\\u{"), "{name:?}");
+        assert!(name.chars().count() <= 16, "{name:?}");
         let rows = rows(t).concat();
         assert!(!rows.contains(['\u{202e}', '\x1b']), "{rows:?}");
     });
