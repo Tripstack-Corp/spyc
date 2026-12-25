@@ -934,4 +934,112 @@ mod tests {
         e.feed(k(KeyCode::Char('w'))); // would complete `dw` if ^D had armed it
         assert_eq!(e.text(), "hello", "^D must not arm the delete operator");
     }
+
+    /// An editor holding `text`, in Normal mode on its character `at`.
+    fn normal_on(text: &str, at: usize) -> LineEditor {
+        let mut e = LineEditor::new();
+        e.set_content(text);
+        e.mode = Mode::Normal;
+        e.cursor = at;
+        e
+    }
+
+    /// Feed each character of `keys`, and return the text, the cursor and the
+    /// mode it leaves.
+    fn after(e: &mut LineEditor, keys: &str) -> (String, usize, Mode) {
+        for c in keys.chars() {
+            assert_eq!(e.feed(k(KeyCode::Char(c))), EditResult::Continue);
+        }
+        (e.text(), e.cursor, e.mode)
+    }
+
+    /// `r{char}` (#2054): the character under the cursor, wide or not, becomes
+    /// `char`, whatever `char` does as a command, and the cursor stays.
+    #[test]
+    fn r_replaces_the_character_under_the_cursor() {
+        for (text, at, keys, want) in [
+            ("gti status", 1, "ri", "gii status"),
+            ("ab", 1, "rx", "ax"),
+            ("ab", 0, "rr", "rb"),
+            ("日本語", 1, "ra", "日a語"),
+            ("abc", 1, "r本", "a本c"),
+        ] {
+            let mut e = normal_on(text, at);
+            let left = after(&mut e, keys);
+            assert_eq!(left, (want.into(), at, Mode::Normal), "{text:?} {keys}");
+        }
+        let mut e = normal_on("abc", 0);
+        let left = after(&mut e, "rxx");
+        assert_eq!(left, ("bc".into(), 0, Mode::Normal), "`r` takes one key");
+    }
+
+    /// `Esc` after `r` cancels the `r`, not the prompt, and the next key is a
+    /// command again. So does a key that is no character.
+    #[test]
+    fn r_then_esc_changes_nothing() {
+        for cancel in [KeyCode::Esc, KeyCode::Left, KeyCode::Backspace] {
+            let mut e = normal_on("abc", 1);
+            after(&mut e, "r");
+            assert_eq!(e.feed(k(cancel)), EditResult::Continue, "{cancel:?}");
+            assert_eq!((e.text(), e.cursor), ("abc".into(), 1), "{cancel:?}");
+            assert_eq!(after(&mut e, "x").0, "ac", "{cancel:?}, then `x`");
+        }
+    }
+
+    /// With nothing to replace, `r` still takes its character: `ri` on an
+    /// empty line doesn't go on to `i`.
+    #[test]
+    fn r_on_an_empty_buffer_does_nothing() {
+        let mut e = normal_on("", 0);
+        assert_eq!(after(&mut e, "ri"), (String::new(), 0, Mode::Normal));
+    }
+
+    #[test]
+    fn a_pending_r_does_not_survive_a_buffer_swap() {
+        let mut e = normal_on("abc", 0);
+        after(&mut e, "r");
+        e.set_content_keep_mode("echo hello");
+        assert_eq!(after(&mut e, "0"), ("echo hello".into(), 0, Mode::Normal));
+
+        let mut e = normal_on("abc", 0);
+        after(&mut e, "r");
+        e.set_content("ls");
+        e.feed(k(KeyCode::Esc));
+        assert_eq!(after(&mut e, "0"), ("ls".into(), 0, Mode::Normal));
+    }
+
+    /// `s`: the character under the cursor goes, and what is typed takes its
+    /// place, at the end of the line too. On an empty line it is `i`.
+    #[test]
+    fn s_substitutes_the_character_under_the_cursor() {
+        for (text, at, keys, want, cursor) in [
+            ("abc", 1, "sxy", "axyc", 3),
+            ("abc", 2, "sxy", "abxy", 4),
+            ("日本", 1, "sx", "日x", 2),
+            ("", 0, "sx", "x", 1),
+        ] {
+            let mut e = normal_on(text, at);
+            let left = after(&mut e, keys);
+            assert_eq!(left, (want.into(), cursor, Mode::Insert), "{text:?}");
+        }
+    }
+
+    /// `~`: the case of the character under the cursor changes and the cursor
+    /// moves right, staying on the last character. One with no other case, or
+    /// whose other case isn't one character (`ß`), is passed over as it is.
+    #[test]
+    fn tilde_toggles_case_and_moves_right() {
+        for (text, at, keys, want, cursor) in [
+            ("aBc", 0, "~", "ABc", 1),
+            ("aBc", 0, "~~", "Abc", 2),
+            ("aBc", 2, "~", "aBC", 2),
+            ("aBc", 2, "~~", "aBc", 2),
+            ("-é日ß!", 0, "~~~~~", "-É日ß!", 4),
+            ("", 0, "~", "", 0),
+        ] {
+            let mut e = normal_on(text, at);
+            let left = after(&mut e, keys);
+            assert_eq!(left, (want.into(), cursor, Mode::Normal), "{text:?} {keys}");
+        }
+    }
 }
