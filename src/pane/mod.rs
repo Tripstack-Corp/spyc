@@ -112,6 +112,9 @@ pub struct Pane {
     /// The generation a test holds every drain at ([`Pane::hold_output`]).
     #[cfg(test)]
     held_gen: Option<u64>,
+    /// How often this pane, not its worker, has locked the parser.
+    #[cfg(test)]
+    parser_locks: std::cell::Cell<usize>,
     /// Lost-wakeup-safe edge flag. The worker CASes it `false → true` after
     /// bumping `parser_gen` and fires the wake only on the 0→1 transition (so
     /// a byte storm collapses to one channel message). The main loop CLEARS
@@ -227,6 +230,8 @@ impl Pane {
             caught_up_gen: 0,
             #[cfg(test)]
             held_gen: None,
+            #[cfg(test)]
+            parser_locks: std::cell::Cell::new(0),
             wake_pending,
             worker: ParserWorker {
                 stop,
@@ -521,6 +526,8 @@ impl Pane {
     /// guard here would otherwise crash the render thread, turning a
     /// recoverable one-frame glitch into a whole-session crash.
     fn lock_parser(&self) -> std::sync::MutexGuard<'_, PaneEngine> {
+        #[cfg(test)]
+        self.parser_locks.set(self.parser_locks.get() + 1);
         self.parser
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -983,6 +990,8 @@ fn preview_bytes(bytes: &[u8]) -> String {
 mod idle_tests;
 #[cfg(test)]
 mod kitty_take_back_tests;
+#[cfg(test)]
+mod modes_tests;
 #[cfg(test)]
 mod tests;
 mod waits;
