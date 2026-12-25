@@ -325,7 +325,7 @@ impl App {
                 self.run_effects(effects, terminal, foreground_exec);
             }
             Ok(Message::Input(ev)) => {
-                return self.take_input(ev, ctx, &mut |app, effects| {
+                return self.take_input(ev, std::time::Instant::now(), ctx, &mut |app, effects| {
                     app.run_effects(effects, terminal, foreground_exec);
                 });
             }

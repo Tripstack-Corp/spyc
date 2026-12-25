@@ -1,0 +1,264 @@
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+
+use crate::app::{App, Effect, RunCtx};
+use crate::mcp_cmd::{McpCommand, McpRequest};
+use crate::pane::{AgentActivity, ReportedStatus};
+
+/// An app on a folder of its own, with `cmd` in a focused pane.
+fn with_pane(cmd: &str, test: impl FnOnce(&mut App)) {
+    let _lock = crate::mouse_test_lock();
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        app.view.term_size = (100, 40);
+        open(&mut app, cmd, tmp.path());
+        app.set_pane_focus(true);
+        app.snapshot_pane_routing();
+        app.state.flash = None;
+        test(&mut app);
+        crate::set_mouse_capture_for_test(false);
+    });
+}
+
+fn open(app: &mut App, cmd: &str, dir: &Path) {
+    assert!(app.open_pane_tab_in(cmd, dir));
+}
+
+fn key(code: KeyCode) -> Event {
+    Event::Key(KeyEvent::new(code, KeyModifiers::NONE))
+}
+
+/// Take `ev` in at `now` as the loop does. Whether a frame is due, and how many
+/// inputs were sent to a program.
+fn take(app: &mut App, ev: Event, now: Instant) -> (bool, usize) {
+    let mut ctx = RunCtx::for_test();
+    let mut sent = 0;
+    app.take_input(ev, now, &mut ctx, &mut |app, effects| {
+        for effect in effects {
+            if let Effect::SendToPane {
+                target,
+                input,
+                on_ok,
+                err_prefix,
+            } = effect
+            {
+                sent += 1;
+                app.execute_pane_input(target, input, on_ok, err_prefix);
+            }
+        }
+    })
+    .unwrap();
+    (ctx.draw.is_dirty(), sent)
+}
+
+/// [`take`], at the app's start: only an arrow's time matters.
+fn take_now(app: &mut App, ev: Event) -> (bool, usize) {
+    let now = app.view.started_at;
+    take(app, ev, now)
+}
+
+fn type_key(app: &mut App, code: KeyCode) -> (bool, usize) {
+    take_now(app, key(code))
+}
+
+/// A typed key changes nothing spyc draws until the program echoes it.
+#[test]
+fn a_key_sent_to_a_program_draws_no_frame_of_its_own() {
+    with_pane("cat", |app| {
+        for c in "git log".chars() {
+            assert_eq!(type_key(app, KeyCode::Char(c)), (false, 1), "{c:?}");
+        }
+        assert_eq!(type_key(app, KeyCode::Backspace), (false, 1));
+    });
+}
+
+/// The wheel over a program that takes the mouse is the program's.
+#[test]
+fn a_wheel_tick_sent_to_a_program_draws_no_frame_of_its_own() {
+    with_pane(
+        "/bin/sh -c 'printf \"\\033[?1000h\\033[?1006hREADY\"; cat'",
+        |app| {
+            let mut patience = crate::patience::Patience::new("the program to start");
+            loop {
+                app.drain_pane_output();
+                let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
+                let lines = tabs.active().visible_lines();
+                if lines.iter().any(|line| line.contains("READY")) {
+                    break;
+                }
+                patience.tick(|| lines.concat());
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            crate::set_mouse_capture_for_test(true);
+            let layout = app.frame_layout(ratatui::layout::Rect::new(0, 0, 100, 40));
+            let pane = layout.pane.expect("a pane is open");
+            let at = |kind| {
+                Event::Mouse(MouseEvent {
+                    kind,
+                    column: pane.x + 3,
+                    row: pane.y + 3,
+                    modifiers: KeyModifiers::NONE,
+                })
+            };
+            let tick = at(MouseEventKind::ScrollUp);
+            assert_eq!(take_now(app, tick.clone()), (false, 1));
+            // A press may move the focus, and a flash up is spyc's own.
+            let press = at(MouseEventKind::Down(MouseButton::Left));
+            assert!(take_now(app, press).0, "a press");
+            app.state.flash_info("up");
+            assert!(take_now(app, tick).0, "a tick under a flash");
+        },
+    );
+}
+
+/// An arrow the wheel throttle drops moves nothing.
+#[test]
+fn a_dropped_arrow_draws_nothing() {
+    with_pane("cat", |app| {
+        app.set_pane_focus(false);
+        app.snapshot_pane_routing();
+        app.seed_rows(&["a", "b", "c"]);
+        crate::set_mouse_capture_for_test(false);
+        let now = app.view.started_at;
+        assert_eq!(take(app, key(KeyCode::Down), now), (true, 0));
+        assert_eq!(app.state.cur().cursor.index, 1);
+        let soon = now + Duration::from_millis(5);
+        assert_eq!(take(app, key(KeyCode::Down), soon), (false, 0));
+        assert_eq!(app.state.cur().cursor.index, 1);
+    });
+}
+
+#[test]
+fn the_window_s_focus_draws_nothing() {
+    with_pane("cat", |app| {
+        for ev in [Event::FocusGained, Event::FocusLost] {
+            assert_eq!(take_now(app, ev), (false, 0));
+        }
+    });
+}
+
+/// A key sent on also takes away what was up until the next key.
+#[test]
+fn a_key_sent_to_a_program_redraws_what_it_takes_down() {
+    with_pane("cat", |app| {
+        app.state.flash_info("until the next key");
+        assert_eq!(type_key(app, KeyCode::Char('x')), (true, 1), "a flash");
+        assert!(app.state.flash.is_none(), "premise: the key ends it");
+        assert_eq!(type_key(app, KeyCode::Char('x')), (false, 1), "once");
+
+        app.view.pane_selection = Some(((0, 0), (0, 4)));
+        assert_eq!(type_key(app, KeyCode::Char('x')), (true, 1), "a selection");
+        assert!(app.view.pane_selection.is_none(), "premise: and this");
+    });
+}
+
+/// The keys that answer an agent also change its dot.
+#[test]
+fn a_key_that_settles_a_tab_s_dot_redraws_it() {
+    with_pane("cat", |app| {
+        for code in [KeyCode::Enter, KeyCode::Esc] {
+            let now = app.view.started_at;
+            let blocked = AgentActivity::Blocked;
+            let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+            let info = tabs.active_info_mut();
+            info.reported = Some(ReportedStatus::new(
+                blocked,
+                now,
+                now + Duration::from_secs(60),
+            ));
+            info.activity = blocked;
+            assert_eq!(type_key(app, code), (true, 1), "{code:?}");
+            let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
+            assert!(tabs.active_info().reported.is_none(), "premise: {code:?}");
+        }
+    });
+}
+
+/// A failed send is said at once: no echo comes to redraw for it.
+#[test]
+fn a_key_a_program_can_t_take_redraws_the_error() {
+    with_pane("cat", |app| {
+        let mut ctx = RunCtx::for_test();
+        app.take_input(
+            key(KeyCode::Char('x')),
+            app.view.started_at,
+            &mut ctx,
+            &mut |app, _| app.state.flash_error("pane input: full"),
+        )
+        .unwrap();
+        assert!(ctx.draw.is_dirty());
+    });
+}
+
+/// A key spyc takes itself, a paste and a resize redraw, and a resize also
+/// repaints in full, as a return from `$` does.
+#[test]
+fn what_spyc_takes_itself_redraws() {
+    with_pane("cat", |app| {
+        assert!(take_now(app, Event::Paste("text".into())).0);
+        let leader = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
+        assert_eq!(take_now(app, Event::Key(leader)), (true, 0));
+        assert!(type_key(app, KeyCode::Char('k')).0, "the chord's key");
+        app.view.needs_full_repaint = false;
+        assert!(take_now(app, Event::Resize(90, 30)).0);
+        assert_eq!(app.step_pager_repaint(), (true, true), "a full repaint");
+        assert_eq!(app.step_pager_repaint(), (false, false), "and only one");
+    });
+}
+
+fn mcp_draws(app: &mut App, command: McpCommand) -> bool {
+    let (reply, _answer) = std::sync::mpsc::channel();
+    let mut ctx = RunCtx::for_test();
+    ctx.mcp_pending.push(McpRequest {
+        command,
+        reply,
+        project: Some(app.state.active),
+        pane_id: None,
+        conn: None,
+    });
+    app.drain_mcp_pending(&mut ctx)
+}
+
+/// An agent's reads change nothing on the screen; its tally does while the
+/// activity overlay shows it, and so does what it asks spyc to do.
+#[test]
+fn an_agent_s_reads_draw_nothing() {
+    with_pane("cat", |app| {
+        let called = || McpCommand::ToolCalled {
+            name: "get_spyc_context".into(),
+            conn: None,
+        };
+        let project = app.state.active;
+        let context = McpCommand::CallerContext {
+            pane_id: None,
+            project,
+        };
+        assert!(!mcp_draws(app, called()), "a tool's tally");
+        assert!(!mcp_draws(app, context), "get_spyc_context");
+        assert!(!mcp_draws(app, McpCommand::ListScopes), "list_scopes");
+        assert!(mcp_draws(app, McpCommand::ClearPicks), "clear_picks");
+        app.view.show_activity = true;
+        assert!(mcp_draws(app, called()), "a tally on the screen");
+    });
+}
+
+/// A settled app has no frame to draw, however often its loop goes round.
+#[test]
+fn an_idle_app_marks_no_frame() {
+    with_pane("cat", |app| {
+        while app.drain_pane_output().0 {}
+        let mut ctx = RunCtx::for_test();
+        for _ in 0..100 {
+            assert!(!app.drain_pane_output().0);
+            assert_eq!(app.step_pager_repaint(), (false, false));
+            assert!(!app.drain_mcp_pending(&mut ctx));
+            app.settle_chord_hint(app.view.started_at, &mut ctx);
+        }
+        assert!(!ctx.draw.is_dirty());
+    });
+}

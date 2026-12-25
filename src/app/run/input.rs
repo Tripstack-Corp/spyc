@@ -5,18 +5,18 @@ use std::time::Instant;
 use super::{App, DispatchFlow, Effect, Event, KeyEventKind, Result, RunCtx};
 
 impl App {
-    /// Handle `ev`, a key's release aside, and give its effects to `run`
+    /// Handle `ev`, taken in at `now`, a key's release aside, and give its effects to `run`
     /// (`run_effects`, the sole executor).
     pub(super) fn take_input(
         &mut self,
         ev: Event,
+        now: Instant,
         ctx: &mut RunCtx,
         run: &mut dyn FnMut(&mut Self, Vec<Effect>),
     ) -> Result<DispatchFlow> {
         ctx.draw.mark(2);
         match ev {
             Event::Key(key) if key.kind != KeyEventKind::Release => {
-                let now = Instant::now();
                 // Opens the typing burst the context write waits out.
                 ctx.last_input_at = Some(now);
                 // Any key may change what the context file says. Its write is
@@ -44,3 +44,6 @@ impl App {
         Ok(DispatchFlow::Proceed)
     }
 }
+
+#[cfg(test)]
+mod tests;
