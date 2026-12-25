@@ -12,6 +12,7 @@
 //! xattrs / ACLs / reflinks.
 
 mod apart;
+mod kept;
 
 pub use apart::{Apart, end_running, take_away_running};
 
@@ -145,6 +146,9 @@ fn copy_tree_recursive(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<
 /// can't write, and one of another user's, whose owner a new file can't be given.
 /// So is one in a folder that takes no new file, though it could be written in
 /// place: a failure there would destroy it.
+///
+/// On macOS the copy has the flags and the ACL the system gives one, but only once
+/// it is in place: some refuse the rename.
 fn copy_file(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
     let at = led_to(dst)?;
     let old = match fs::metadata(&at) {
@@ -171,6 +175,7 @@ fn copy_file(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
     if copied.is_ok() {
         crate::pause::at_once_made("copy.made");
     }
+    let kept = kept::let_go(&made);
     let copied = copied
         .and_then(|()| old.map_or(Ok(()), |old| as_the_old_one(&made, &old)))
         .and_then(|()| fs::rename(&made, &at));
@@ -179,6 +184,9 @@ fn copy_file(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
         return Err(e);
     }
     atomic::did(atomic::Step::Renamed);
+    if let Some(kept) = kept.filter(|_| !apart.unlocked) {
+        kept.give_back();
+    }
     Ok(())
 }
 

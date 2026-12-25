@@ -10,6 +10,7 @@
 //! spyc of this machine left. Only such a folder is removed, and only with nothing
 //! in it but what spyc makes: one with no mark could be anyone's.
 
+use super::kept;
 use std::collections::HashSet;
 use std::ffi::{CString, OsStr};
 use std::fs::{self, File};
@@ -35,9 +36,19 @@ const MARK: &str = "spyc-copies-here";
 pub struct Apart {
     now: Option<Folder>,
     looked: HashSet<PathBuf>,
+    /// A copy is left without what [`kept`] takes off: for spyc's own use.
+    pub(super) unlocked: bool,
 }
 
 impl Apart {
+    /// For copies that spyc goes on to move, change and remove.
+    pub fn unlocked() -> Self {
+        Self {
+            unlocked: true,
+            ..Self::default()
+        }
+    }
+
     /// The folder to make a file in that goes to `folder`.
     pub(super) fn inside(&mut self, folder: &Path) -> io::Result<&Path> {
         if ENDING.load(Ordering::SeqCst) {
@@ -114,11 +125,13 @@ fn what_a_mark_says() -> Vec<u8> {
 fn remove(at: &Path) -> io::Result<()> {
     for name in [NEW, MARK] {
         let file = at.join(name);
+        let _ = kept::let_go(&file);
         match fs::remove_file(&file) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
             _ => {}
         }
     }
+    let _ = kept::let_go(at);
     fs::remove_dir(at)
 }
 
@@ -224,8 +237,10 @@ impl Going {
         let gone = || io::Error::last_os_error().kind() == io::ErrorKind::NotFound;
         for _ in 0..100 {
             // SAFETY: each path is a C string that is never freed, and each call is one
-            // a signal handler may make.
+            // a signal handler may make; `lchflags` is a bare system call too.
             unsafe {
+                #[cfg(target_os = "macos")]
+                libc::lchflags(self.new.as_ptr(), 0);
                 if libc::unlink(self.new.as_ptr()) != 0 && !gone() {
                     return;
                 }
