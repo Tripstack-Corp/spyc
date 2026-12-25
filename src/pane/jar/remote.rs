@@ -557,7 +557,7 @@ impl Reached<'_> {
         let mut input = spyc_jar::cli::Start {
             token,
             socket: PathBuf::from(socket),
-            cwd: Some(cwd).filter(|_| self.start.tab.cwd != FAR_HOME),
+            cwd: Some(cwd),
             rows,
             cols,
             hold: Some(self.start.place.hold),
