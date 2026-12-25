@@ -263,8 +263,8 @@ fn a_claimers_name_is_shown_cleaned_and_cut() {
     });
 }
 
-/// Claims with no room leave the bar the rest of what it says: a hidden file
-/// shows at every width it would with nothing claimed.
+/// Claims with no room leave the bar the rest of what it says: a pick shows at
+/// every width it would with nothing claimed.
 #[test]
 fn claims_never_push_the_other_flags_off_the_bar() {
     files(|t| {
@@ -275,16 +275,18 @@ fn claims_never_push_the_other_flags_off_the_bar() {
         let id = t.ids[1];
         agent_tab_in(&mut t.app, id, &home, "codex");
         settle(t);
-        let hidden = |t: &mut Many| -> Vec<u16> {
-            let shows = |bar: String| bar.contains("hidden:1") || bar.contains("h:1");
+        t.app.apply(&crate::keymap::Action::TogglePick).unwrap();
+        on(t, "top.md");
+        let picked = |t: &mut Many| -> Vec<u16> {
+            let shows = |bar: String| bar.contains("picks:1") || bar.contains("p:1");
             (40..200).filter(|w| shows(bar(t, *w))).collect()
         };
-        let before = hidden(t);
+        let before = picked(t);
         assert!(before.len() > 80, "premise: {before:?}");
         claims(t, 0, 0, &["top.md"]);
         claims(t, 1, 0, &["*.md"]);
         assert!(said(t).is_some(), "premise");
-        assert_eq!(hidden(t), before);
+        assert_eq!(picked(t), before);
     });
 }
 
