@@ -185,6 +185,9 @@ impl App {
         // Nothing watched its folder meanwhile.
         self.state.folders.relist |= before.commander.is_some() && !self.state.in_background;
         self.state.swap_right(before.commander);
+        if self.state.get_col(Side::Right).is_some() {
+            self.state.col_mut(Side::Right).unwatched = true;
+        }
         let project = self.state.active_project_mut();
         project.vsplit = before.shape.map(|mut shape| {
             if side == Side::Left {

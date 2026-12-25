@@ -65,6 +65,8 @@ pub(super) struct ProjectRuntime {
     /// The columns a worker is looking for the folder of
     /// (`App::settle_gone_columns`).
     pub(super) gone_looks: Vec<(super::state::Side, std::path::PathBuf)>,
+    /// The columns whose folder a worker is reading again (`App::reread`).
+    pub(super) relists: Vec<super::navigate::Relist>,
     /// The agents that wait for a folder to open.
     pub(super) folder_answers: Vec<super::navigate::FolderAnswer>,
 }
@@ -327,10 +329,12 @@ pub(super) struct Runtime {
     /// Each outcome is tagged with the project that started it
     /// (`App::spawn_image_work`).
     pub(super) image_results: Landing<(super::state::ProjectId, image_ops::ImageOutcome)>,
-    /// Where the watch worker lands what it says of listings watched at their
-    /// top alone, waking the loop with `Wake::WatchedFlat`;
-    /// `apply_watch_notes` drains it.
+    /// Where the watch worker lands what it says of the listings it watches,
+    /// waking the loop with `Wake::WatchedFlat`; `apply_watch_notes` drains it.
     pub(super) watch_notes: Landing<super::watch::WatchNote>,
+    /// The listings it said it watches; none from the moment it is asked for
+    /// others until it says so of them.
+    pub(super) listening: Vec<std::path::PathBuf>,
     /// Recaps of tabs seen again after finishing out of view (`Effect::AwayRecap`),
     /// woken by `Message::Wake(Wake::AwayRecap)` and drained by `apply_away_recaps`.
     pub(super) away_recaps: super::away_recap::AwayRecaps,
@@ -586,6 +590,7 @@ impl Runtime {
             handover_lock: None,
             image_results: Landing::default(),
             watch_notes: Landing::default(),
+            listening: Vec::new(),
             away_recaps: super::away_recap::AwayRecaps::default(),
             archive_results: Landing::default(),
             archive_shared: super::archive::Shared::default(),

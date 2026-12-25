@@ -771,7 +771,7 @@ pub mod matchers {
                 | FileOp::FileType { .. }
                 | FileOp::OpenSpecialFile { .. }
                 | FileOp::RefreshListing { .. }
-                | FileOp::RelistColumns { .. }
+                | FileOp::Relist { .. }
                 | FileOp::FindGone { .. }
                 | FileOp::OpenFolder(_) => false,
             },

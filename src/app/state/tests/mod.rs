@@ -110,6 +110,7 @@ fn refreshed_listing_keeps_the_columns_sort_order() {
         dir,
         entries,
         truncated: false,
+        as_of: None,
     };
     fresh.sort(SortMode::Name, false);
     s.apply_refreshed_listing(fresh);
@@ -153,6 +154,7 @@ fn listing_of(names: &[&str]) -> crate::fs::Listing {
         dir,
         entries,
         truncated: false,
+        as_of: None,
     };
     listing.sort(SortMode::Name, false);
     listing

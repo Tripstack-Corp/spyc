@@ -5,6 +5,7 @@
 
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use super::state::folder::{FolderOpen, Found};
 use super::state::{PagerRequest, ProjectId, Side};
@@ -100,11 +101,13 @@ pub enum FileOp {
         dir: PathBuf,
         generation: u64,
     },
-    /// Read every column's directory off the input thread, for a switch to
-    /// another project or where a change went unheard
-    /// (`AppState::relist_columns`).
-    RelistColumns {
-        reads: Vec<(Side, PathBuf)>,
+    /// Read a column's folder again, where a change in it may have gone unheard
+    /// ([`super::navigate::Reread`]).
+    Relist {
+        side: Side,
+        dir: PathBuf,
+        /// Not if this is still the folder's time.
+        unless: Option<SystemTime>,
     },
     /// Read the folder a column is opening ([`super::state::folder`]).
     OpenFolder(Box<FolderOpen>),
@@ -190,10 +193,12 @@ pub enum FileOutcome {
         generation: u64,
         result: Result<Listing, String>,
     },
-    /// The reads of a [`FileOp::RelistColumns`], applied by
-    /// `AppState::apply_relisted_columns`.
-    ColumnsRelisted {
-        reads: Vec<(Side, PathBuf, Result<Listing, String>)>,
+    /// The read of a [`FileOp::Relist`], for `App::land_relist`: `None` when
+    /// the folder hadn't changed.
+    Relisted {
+        side: Side,
+        dir: PathBuf,
+        read: Option<Result<Listing, String>>,
     },
     /// The read of the opening `number`, landed by `App::land_folder`.
     FolderOpened {
@@ -207,6 +212,18 @@ pub enum FileOutcome {
     Stopped(String),
 }
 
+impl FileOutcome {
+    /// Whether it leaves everything as it is: a folder was where it was, and
+    /// as it was.
+    pub const fn changes_nothing(&self) -> bool {
+        match self {
+            Self::FoundGone(look) => look.found_nothing(),
+            Self::Relisted { read, .. } => read.is_none(),
+            _ => false,
+        }
+    }
+}
+
 /// What a file operation whose worker stopped lands as: a listing or folder
 /// read as a failed read, so what waits for it ends, and anything else as
 /// stopped.
@@ -215,6 +232,7 @@ fn stopped_outcome(op: &FileOp) -> impl FnOnce(String) -> FileOutcome + Send + '
         Listing(Side, u64),
         Folder(u64),
         Gone(Side, PathBuf),
+        Again(Side, PathBuf),
     }
     let read = match op {
         FileOp::RefreshListing {
@@ -222,6 +240,7 @@ fn stopped_outcome(op: &FileOp) -> impl FnOnce(String) -> FileOutcome + Send + '
         } => Some(Read::Listing(*side, *generation)),
         FileOp::OpenFolder(open) => Some(Read::Folder(open.number)),
         FileOp::FindGone { side, dir, .. } => Some(Read::Gone(*side, dir.clone())),
+        FileOp::Relist { side, dir, .. } => Some(Read::Again(*side, dir.clone())),
         _ => None,
     };
     move |message| match read {
@@ -240,6 +259,11 @@ fn stopped_outcome(op: &FileOp) -> impl FnOnce(String) -> FileOutcome + Send + '
             gone: false,
             listing: None,
         }),
+        Some(Read::Again(side, dir)) => FileOutcome::Relisted {
+            side,
+            dir,
+            read: Some(Err(message)),
+        },
         None => FileOutcome::Stopped(message),
     }
 }
@@ -278,17 +302,11 @@ fn find_gone(side: Side, dir: PathBuf, unread: bool) -> FileOutcome {
     })
 }
 
-/// Read each column's directory for a [`FileOp::RelistColumns`].
-fn relist(reads: Vec<(Side, PathBuf)>) -> FileOutcome {
-    FileOutcome::ColumnsRelisted {
-        reads: reads
-            .into_iter()
-            .map(|(side, dir)| {
-                let result = read_listing(&dir);
-                (side, dir, result)
-            })
-            .collect(),
-    }
+/// Read a column's folder again for a [`FileOp::Relist`].
+fn relist(side: Side, dir: PathBuf, unless: Option<SystemTime>) -> FileOutcome {
+    let same = unless.is_some() && crate::fs::listing::time_to_go_by(&dir) == unless;
+    let read = (!same).then(|| read_listing(&dir));
+    FileOutcome::Relisted { side, dir, read }
 }
 
 pub fn run_file_op(op: FileOp) -> FileOutcome {
@@ -398,7 +416,7 @@ pub fn run_file_op(op: FileOp) -> FileOutcome {
             dir,
             generation,
         } => refreshed(side, &dir, generation),
-        FileOp::RelistColumns { reads } => relist(reads),
+        FileOp::Relist { side, dir, unless } => relist(side, dir, unless),
         FileOp::OpenFolder(open) => opened(*open),
         FileOp::FindGone { side, dir, unread } => find_gone(side, dir, unread),
         FileOp::PipeContent {
@@ -479,10 +497,7 @@ impl App {
         if landed.is_empty() {
             return (false, Vec::new());
         }
-        // That a folder hasn't gone changes nothing on screen.
-        let nothing =
-            |o: &FileOutcome| matches!(o, FileOutcome::FoundGone(look) if look.found_nothing());
-        let changed = !landed.iter().all(|(_, outcome)| nothing(outcome));
+        let changed = !(landed.iter()).all(|(_, outcome)| outcome.changes_nothing());
         let mut effects = Vec::new();
         for (origin, outcome) in landed {
             if origin == self.state.active {
@@ -621,9 +636,7 @@ impl App {
             FileOutcome::FolderOpened { number, read } => {
                 effects.extend(self.land_folder(number, read));
             }
-            FileOutcome::ColumnsRelisted { reads } => {
-                self.view.project_mut().context_dirty |= self.state.apply_relisted_columns(reads);
-            }
+            FileOutcome::Relisted { side, dir, read } => self.land_relist(side, &dir, read),
             FileOutcome::FoundGone(look) => self.land_look(look),
             FileOutcome::Stopped(message) => self
                 .state
@@ -760,8 +773,11 @@ impl App {
             .file_results
             .sender(self.runtime.pane_wake_tx.clone(), Wake::FileOp);
         let stopped = stopped_outcome(&op);
-        // The user may have given a folder up, and its read may never end.
-        let cooks = !matches!(op, FileOp::OpenFolder(_) | FileOp::FindGone { .. });
+        // The user waits on none of these, and one of a dead disk may never end.
+        let cooks = !matches!(
+            op,
+            FileOp::OpenFolder(_) | FileOp::FindGone { .. } | FileOp::Relist { .. }
+        );
         let cooking = cooks.then(|| self.start_cooking());
         super::landing::spawn_worker(
             results,

@@ -217,18 +217,13 @@ impl App {
         if opening.relisted {
             read = self.state.keeping_newer_listing(side, read);
         }
-        let first = self.state.col(side).unread;
-        let left = self.state.col(side).listing.dir.clone();
         self.state
             .land_read(side, read, opening.users)
             .map_err(|e| format!("{e:#}"))?;
         self.settle_in(side, opening.want.agents);
-        // Nothing outside the folder left was watched as the read ran, nor was
-        // one no column stood in.
-        let unwatched = first || !self.state.col(side).listing.dir.starts_with(&left);
         // A project the user comes to is listed again as they do.
         self.state.folders.relist |=
-            (unwatched || opening.unheard || opening.relisted) && !self.state.in_background;
+            (opening.unheard || opening.relisted) && !self.state.in_background;
         Ok(true)
     }
 

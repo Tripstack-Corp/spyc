@@ -3,6 +3,7 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use anyhow::Result;
 
@@ -113,6 +114,24 @@ pub struct Listing {
     /// items and we stopped early. Caller surfaces this as a flash
     /// so the user knows the listing isn't the full picture.
     pub truncated: bool,
+    /// The folder's own time before it was read, which a name that comes or
+    /// goes moves on. `None` where it can't be relied on to
+    /// ([`time_to_go_by`]).
+    pub as_of: Option<SystemTime>,
+}
+
+/// How long a folder's time has to have stood before a read, for any later
+/// change to move it on: files are dated by a clock that ticks as coarsely as
+/// every two seconds, and two changes in one tick leave one time.
+const TIME_STANDS_AFTER: Duration = Duration::from_secs(3);
+
+/// `dir`'s own time, if any later change to its names gives it another. `None`
+/// for a folder that changed just now, one dated ahead and one with no time:
+/// each is read again rather than trusted. Blocks.
+pub fn time_to_go_by(dir: &Path) -> Option<SystemTime> {
+    let at = std::fs::metadata(dir).ok()?.modified().ok()?;
+    let stood = SystemTime::now().duration_since(at).ok()?;
+    (stood >= TIME_STANDS_AFTER && at > SystemTime::UNIX_EPOCH).then_some(at)
 }
 
 /// Hard cap on entries Listing::read will materialize. A user
@@ -133,6 +152,7 @@ impl Listing {
             dir,
             entries: Vec::new(),
             truncated: false,
+            as_of: None,
         }
     }
 
@@ -146,6 +166,7 @@ impl Listing {
         let dir = dir.as_ref().to_path_buf();
         #[cfg(test)]
         super::read_watch::on_read(&dir);
+        let as_of = time_to_go_by(&dir);
         let mut entries: Vec<Entry> = Vec::new();
         let mut truncated = false;
         let rd = std::fs::read_dir(&dir).map_err(|e| read_dir_error(&dir, e))?;
@@ -163,6 +184,7 @@ impl Listing {
             dir,
             entries,
             truncated,
+            as_of,
         };
         listing.sort(SortMode::Name, false);
         Ok(listing)
@@ -260,6 +282,24 @@ mod tests {
         assert!(!listing.truncated);
     }
 
+    /// Only a folder whose time has stood a while goes by it: a change in the
+    /// same tick of the clock as the read would leave its time as it was.
+    #[test]
+    fn a_folder_goes_by_its_time_once_that_has_stood() {
+        let tmp = tempdir().unwrap();
+        let dated = |at: SystemTime| {
+            let times = std::fs::FileTimes::new().set_modified(at);
+            File::open(tmp.path()).unwrap().set_times(times).unwrap();
+            Listing::read(tmp.path()).unwrap().as_of
+        };
+        let now = SystemTime::now();
+        let long_ago = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        assert_eq!(dated(long_ago), Some(long_ago));
+        assert_eq!(dated(now), None, "it may change again in this tick");
+        assert_eq!(dated(now + Duration::from_secs(3600)), None, "ahead");
+        assert_eq!(dated(SystemTime::UNIX_EPOCH), None, "no time");
+    }
+
     #[test]
     fn empty_listing_is_not_truncated() {
         let l = Listing::empty(std::path::PathBuf::from("/tmp"));
@@ -292,6 +332,7 @@ mod tests {
                 mk("cherry.rs", EntryKind::File, 20, 500),
             ],
             truncated: false,
+            as_of: None,
         }
     }
 

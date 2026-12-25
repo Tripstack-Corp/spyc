@@ -2,7 +2,7 @@
 //! `docs/archive/PROJECTS_PLAN.md` §5).
 
 use super::App;
-use super::file_ops::FileOp;
+use super::navigate::Reread;
 use super::state::ProjectId;
 use super::state::folder::{Seek, Want};
 use crate::ui::theme::Theme;
@@ -38,6 +38,9 @@ impl App {
         self.set_active(id);
         self.open_unread_columns();
         self.relist_columns();
+        for side in self.state.active_sides() {
+            self.state.col_mut(side).unwatched = true;
+        }
         self.state.refresh_git_state();
         let mono = self.view.theme.mono;
         self.view.theme =
@@ -51,9 +54,8 @@ impl App {
     /// Read every column of the project in view again, on a worker, and have
     /// each walked for git at the next look.
     pub(super) fn relist_columns(&mut self) {
-        let reads = self.state.relist_columns();
-        if !reads.is_empty() {
-            self.spawn_file_op(FileOp::RelistColumns { reads });
+        for side in self.state.relist_columns() {
+            self.reread(side, Reread::Always);
         }
     }
 

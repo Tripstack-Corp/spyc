@@ -88,6 +88,10 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
   `docs/` while you look at `src/`, are looked for as you go up or to another
   folder. `^L` looks too, without leaving. In a very large repository a change
   made within about a second of such a step can stay unmarked until `^L`.
+- **A file made as you arrive in a folder** is listed once spyc has begun to
+  watch the folder, which in a very large tree can take a moment. `^L` reads the
+  folders on screen again, if a file is ever missing. On a disk that keeps no
+  time for its folders, `^L` is what finds a file made in that moment.
 - **Very large trees, on Linux** — a listing of more than 16,384 folders, or
   an eighth of what `fs.inotify.max_user_watches` allows, is followed at its
   top only, so other programs keep their share. What is on screen still
