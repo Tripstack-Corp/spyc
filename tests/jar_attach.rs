@@ -913,9 +913,9 @@ fn a_detach_typed_behind_other_keys_as_the_client_connects_detaches() {
 /// `describe-unanswered`). With what lets the jar go on.
 fn asking_a_stopped_jar() -> (Jar, Attached, impl Fn()) {
     use rustix::process::{Pid, Signal, kill_process};
-    let pauses = Pauses::new(&["describe-unanswered"]);
+    let pauses = Pauses::new(&["outbox-closing", "describe-unanswered"]);
     let jar = Jar::start_with(&["--deadline-ms", "3000"]);
-    let term = Attached::start_env(&jar, &pauses.env("describe-unanswered"));
+    let term = Attached::start_env(&jar, &pauses.env("outbox-closing,describe-unanswered"));
     let of = |pid: u32| Pid::from_raw(i32::try_from(pid).unwrap()).unwrap();
     let (client, stopped) = (of(term.pid()), of(jar.process.id()));
     kill_process(client, Signal::STOP).unwrap();
@@ -924,8 +924,10 @@ fn asking_a_stopped_jar() -> (Jar, Attached, impl Fn()) {
         patience.tick(String::new);
         std::thread::sleep(Duration::from_millis(50));
     }
-    kill_process(stopped, Signal::STOP).unwrap();
     kill_process(client, Signal::CONT).unwrap();
+    let closed = pauses.reached("outbox-closing");
+    kill_process(stopped, Signal::STOP).unwrap();
+    drop(closed);
     drop(pauses.reached("describe-unanswered"));
     (jar, term, move || {
         kill_process(stopped, Signal::CONT).unwrap();
