@@ -117,10 +117,8 @@ impl App {
         host: Option<&str>,
         why: &str,
     ) -> bool {
-        let size = Self::pane_spawn_size(
-            self.effective_pane_pct(),
-            self.state.active_project().config.layout.status_position,
-        );
+        // It runs nothing, so no strip shows under it.
+        let size = self.tab_start_size(crate::state::sessions::AgentKind::Other);
         let stand_in = crate::pane::jar::ended(why, crate::pane::jar::Lost::Unstarted, size);
         let pane = match Pane::standing_in(stand_in, false, size, self.make_pane_wake()) {
             // Known to have run nothing from the start: a save taken before

@@ -38,13 +38,10 @@ impl App {
                 return;
             }
         };
-        let (rows, cols) = Self::top_overlay_size(
-            self.effective_pane_pct(),
-            self.runtime.project().pane_tabs.is_some(),
-        );
+        let size = self.overlay_start_size(self.view.project().overlay_column);
         let cwd = self.state.cur().listing.dir.clone();
         let wake = self.make_pane_wake();
-        match self.overlay_pane(&expanded, (rows, cols), &cwd, wake) {
+        match self.overlay_pane(&expanded, size, &cwd, wake) {
             Ok(p) => {
                 // Initial focus on the new overlay so the user drives the
                 // subprocess directly; `^a j` hands focus to the bottom pane.

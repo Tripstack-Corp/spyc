@@ -56,6 +56,7 @@ fn with_tabs(test: impl FnOnce(&mut App, &Path)) {
         let project = app.state.active_project_mut();
         project.config.pane.agent_hud = AgentHudMode::Compact;
         project.vsplit = Some(SPLIT);
+        project.pane.pane_height_pct = 60;
         open(&mut app, &dir, false);
         open(&mut app, &dir, true);
         frame(&mut app);
@@ -287,7 +288,9 @@ fn a_jarred_program_reads_one_size_for_each_resize() {
         for (cols, rows) in [(100, 30), (140, 44)] {
             app.handle_resize(cols, rows);
             // Read before the frame, so two sizes can't pass for one.
-            eventually("the program to read its new size", || read().len() > want.len());
+            eventually("the program to read its new size", || {
+                read().len() > want.len()
+            });
             frame(&mut app);
             let (r, c) = shown(&app);
             want.push_str(&format!("{r} {c}\n"));

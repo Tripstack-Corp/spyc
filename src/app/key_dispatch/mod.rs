@@ -604,13 +604,8 @@ impl App {
     /// Lay the active project out again for a terminal of `area`: its tabs,
     /// its top overlay, and the pagers baked for a width.
     fn lay_out_project(&mut self, area: ratatui::layout::Rect) {
-        self.resize_tabs_to(area);
-        let pane_pct = self.effective_pane_pct();
-        let pane_tabs_present = self.runtime.project().pane_tabs.is_some();
-        if let Some(overlay) = self.runtime.project_mut().top_overlay.as_mut() {
-            let (r, c) = Self::top_overlay_size(pane_pct, pane_tabs_present);
-            let _ = overlay.resize(r, c);
-        }
+        self.fit_tabs(area);
+        self.fit_overlays();
         // Help content is baked at open time for the current width (wrap
         // points, column count). Rebuild so it matches the new dimensions.
         if self.help_is_open() {
@@ -625,21 +620,6 @@ impl App {
         // width so it reflows. No-op when no git-view pager is open; the syntax
         // highlight is cached on the stream, so this is layout-only (no syntect).
         self.dispatch_pager_command(crate::app::pager_stream::PagerStreamCmd::Rerender);
-    }
-
-    /// Resize the active project's pty tabs to the pane rect its layout gives
-    /// in `area`.
-    fn resize_tabs_to(&mut self, area: ratatui::layout::Rect) {
-        let pane_pct = self.effective_pane_pct();
-        let status_position = self.state.active_project().config.layout.status_position;
-        if let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut()
-            && let Some(pane_rect) =
-                Self::compute_layout(area, true, pane_pct, status_position).pane
-        {
-            for entry in tabs.tabs_mut() {
-                let _ = entry.pane.resize(pane_rect.height, pane_rect.width);
-            }
-        }
     }
 
     /// Dispatch a user-defined binding. Inline-data actions (unix command,

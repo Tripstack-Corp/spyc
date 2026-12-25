@@ -92,6 +92,12 @@ const MEANT: &[(&str, &str, usize, &str)] = &[
         "a command refused inside an archive, never run",
     ),
     (
+        "harness_tests/pane_sizes.rs",
+        "while :; do sleep 0.05; done",
+        1,
+        "a loop that never ends: a shell runs its trap between two sleeps",
+    ),
+    (
         "mouse/make_menu_tests.rs",
         "@sleep 5",
         1,

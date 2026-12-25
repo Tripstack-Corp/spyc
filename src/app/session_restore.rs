@@ -371,6 +371,12 @@ impl App {
         copy_of: Option<&CopyOf>,
     ) {
         self.restore_project_settings(project, copy_of);
+        // The vertical split (shape + previewed file), which a project can have
+        // without a bottom pane. First, so each tab starts, or is taken back,
+        // at the size it leaves the pane.
+        if let Some(sv) = &project.vsplit {
+            self.restore_vsplit(sv, project.pane_focused);
+        }
         if !saved_tabs.is_empty() {
             self.runtime.project_mut().pane_tabs = None;
             let mut restored = Vec::new();
@@ -391,11 +397,6 @@ impl App {
             }
             let want_pane = project.pane_focused && !restored.is_empty();
             self.state.set_focus_pane_or_list(want_pane);
-        }
-        // Restore the vertical split (shape + previewed file). Independent of
-        // the pane block above — a split can exist without a bottom pane.
-        if let Some(sv) = &project.vsplit {
-            self.restore_vsplit(sv, project.pane_focused);
         }
     }
 

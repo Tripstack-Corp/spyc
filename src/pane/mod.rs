@@ -370,10 +370,17 @@ impl Pane {
         if (rows, cols) == self.host.last_size {
             return Ok(());
         }
+        // Held from before the program is told until the screen has the size:
+        // what it draws for the size at once is never read onto the old one,
+        // where it would stay wrong until the program drew it all again.
+        let mut parser = self
+            .parser
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.host.resize(rows, cols)?;
         // `set_size` is the engine's own resize; the seam does not expose it
         // because only the pane calls it.
-        self.lock_parser().screen_mut().set_size(rows, cols);
+        parser.screen_mut().set_size(rows, cols);
         Ok(())
     }
 
