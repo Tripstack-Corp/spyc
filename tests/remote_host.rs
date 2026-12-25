@@ -17,7 +17,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use spyc::remote::{Alive, Failure, Hosts, Ready, Sources, Ssh, Target, connect};
+use spyc::remote::{Alive, Failure, Hosts, Ready, Source, Sources, Ssh, Target, connect};
 
 #[path = "../src/patience.rs"]
 mod patience;
@@ -134,8 +134,8 @@ fn this_build(target: Target) -> Result<Sources, Failure> {
     let jar = PathBuf::from(env!("CARGO_BIN_EXE_spyc-jar"));
     let build = build_info(&jar).expect("the test's spyc-jar says its build");
     Ok(Sources {
-        jar,
-        spyc: PathBuf::from(env!("CARGO_BIN_EXE_spyc")),
+        jar: Source::open(jar)?,
+        spyc: Source::open(PathBuf::from(env!("CARGO_BIN_EXE_spyc")))?,
         build,
     })
 }

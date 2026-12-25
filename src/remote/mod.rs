@@ -23,6 +23,7 @@ pub mod target;
 use std::fmt;
 use std::path::PathBuf;
 
+pub use binaries::Source;
 pub use bootstrap::{Ready, Sources, connect, word};
 pub use ssh::{Alive, ForwardRequest, ForwardSpec, HELPER_OPTIONS, Hosts, Link, Ssh};
 pub use target::Target;
@@ -38,6 +39,9 @@ pub enum Failure {
     NoBuild { uname: String },
     /// This spyc carries no build for the far side's target.
     NotCarried { target: Target, looked: PathBuf },
+    /// The file at spyc's path `at` isn't the one this spyc runs, or there is
+    /// none (`gone`): an install since it started. Nothing is sent.
+    Replaced { at: PathBuf, gone: bool },
     /// The far side's store at `dir` can't be written.
     CantWrite { dir: String, said: String },
     /// spyc's directory there is a link or isn't the far user's own: why.
@@ -68,6 +72,16 @@ impl fmt::Display for Failure {
                 f,
                 "this spyc carries no build for {target} (looked in {})",
                 looked.display()
+            ),
+            Self::Replaced { at, gone } => write!(
+                f,
+                "{} {} since spyc started: restart spyc, then connect again",
+                at.display(),
+                if *gone {
+                    "was taken away"
+                } else {
+                    "became another build"
+                }
             ),
             Self::CantWrite { dir, said } => {
                 write!(f, "can't write spyc's store ({dir}): {said}")

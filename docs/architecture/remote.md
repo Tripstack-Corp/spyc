@@ -108,3 +108,11 @@ quote of a path is never swallowed.
 Another target's binaries come from `<prefix>/lib/spyc/targets/<triple>/` beside
 `<prefix>/bin/spyc`, with that target's `build-info` written where it was built,
 since nothing here can run another target's binary.
+
+An upgrade may replace those files while spyc runs, and what it puts there would
+go into the entry named for this build. So spyc opens the file at its own path
+and compares its inode and time with the file it started from (on Linux
+`/proc/self/exe`, elsewhere the path's file as spyc started). Another file there,
+or none, sends nothing for any target, and the message says to restart spyc. Each
+binary is opened once, then hashed and sent from that open file, so an install
+that renames a new one into place during the push changes nothing.

@@ -9,10 +9,56 @@
 //! the two lines that target's `spyc-jar build-info` printed where it was
 //! built, since nothing here can run another target's binary. A build
 //! without them carries no build for that target.
+//!
+//! An install may put another build at spyc's path while spyc runs. The file
+//! there is opened once and must be the one spyc runs ([`running`]), else
+//! nothing is sent, for any target: what lies beside it is the other
+//! build's too. Each binary is hashed and sent from that one open file
+//! ([`Source`]), so none installed meanwhile goes in its place.
 
+use std::fs::File;
+use std::io::Seek as _;
 use std::path::{Path, PathBuf};
 
 use super::{Failure, Sources, Target};
+use crate::app::detach::BinaryStamp;
+
+/// A binary to send, opened once: what is hashed is what is sent, whatever
+/// is at its path since.
+#[derive(Debug)]
+pub struct Source {
+    pub path: PathBuf,
+    file: File,
+}
+
+impl Source {
+    /// The file at `path` now.
+    pub fn open(path: PathBuf) -> Result<Self, Failure> {
+        match File::open(&path) {
+            Ok(file) => Ok(Self { path, file }),
+            Err(e) => Err(Failure::Other(format!("open {}: {e}", path.display()))),
+        }
+    }
+
+    /// Its SHA-256, in hex.
+    pub fn sha256(&self) -> Result<String, Failure> {
+        let (mut file, _) = self.whole()?;
+        crate::pane::jar::store::sha256(&mut file)
+            .map_err(|e| Failure::Other(format!("read {}: {e:#}", self.path.display())))
+    }
+
+    /// The file at its start, for a program to read, and its size. The start
+    /// is the open file's own, so one reader at a time.
+    pub fn whole(&self) -> Result<(File, u64), Failure> {
+        let whole = || -> std::io::Result<(File, u64)> {
+            let mut file = self.file.try_clone()?;
+            file.rewind()?;
+            let size = file.metadata()?.len();
+            Ok((file, size))
+        };
+        whole().map_err(|e| Failure::Other(format!("read {}: {e}", self.path.display())))
+    }
+}
 
 /// The directory of another target's binaries, for the spyc at `exe`.
 pub fn targets_dir(exe: &Path) -> PathBuf {
@@ -24,27 +70,50 @@ pub fn targets_dir(exe: &Path) -> PathBuf {
 
 /// This build's binaries for `target`, for the running spyc.
 pub fn for_target(target: Target) -> Result<Sources, Failure> {
-    let exe = std::env::current_exe()
-        .and_then(std::fs::canonicalize)
-        .map_err(|e| Failure::Other(format!("where spyc runs from: {e}")))?;
+    let from = |e: String| Failure::Other(format!("where spyc runs from: {e}"));
+    let at = crate::paths::installed_spyc().map_err(|e| from(format!("{e:#}")))?;
+    let spyc = running(at, BinaryStamp::running().as_ref())?;
+    let exe = std::fs::canonicalize(&spyc.path).map_err(|e| from(e.to_string()))?;
     if Target::own() == Some(target) {
-        return Ok(own(&exe));
+        return own(&exe, spyc);
     }
     carried(target, &targets_dir(&exe))
 }
 
-/// This spyc and its `spyc-jar`, which runs as this build.
-fn own(exe: &Path) -> Sources {
+/// The file at `at`, spyc's path, when it is still the one spyc runs,
+/// `started` as it was when spyc started. Refused when an install has put
+/// another there or taken it away, or when that can't be told.
+fn running(at: PathBuf, started: Option<&BinaryStamp>) -> Result<Source, Failure> {
+    let file = match File::open(&at) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(Failure::Replaced { at, gone: true });
+        }
+        Err(e) => return Err(Failure::Other(format!("open {}: {e}", at.display()))),
+    };
+    let same = file
+        .metadata()
+        .is_ok_and(|now| started.is_some_and(|s| s.is_of(&now)));
+    if same {
+        Ok(Source { path: at, file })
+    } else {
+        Err(Failure::Replaced { at, gone: false })
+    }
+}
+
+/// `spyc`, this spyc, whose canonical path is `exe`, and its `spyc-jar`,
+/// which runs as this build.
+fn own(exe: &Path, spyc: Source) -> Result<Sources, Failure> {
     use crate::pane::jar::store::{Binary, OURS, ready};
     let jar = match ready() {
         Some(Binary::Entry(at) | Binary::Beside(at, _)) => at,
         Some(Binary::None(_)) | None => exe.with_file_name("spyc-jar"),
     };
-    Sources {
-        jar,
-        spyc: exe.to_path_buf(),
+    Ok(Sources {
+        jar: Source::open(jar)?,
+        spyc,
         build: (OURS.commit.to_string(), OURS.built.to_string()),
-    }
+    })
 }
 
 /// `target`'s binaries in `dir`'s `<triple>`, or that there are none.
@@ -62,8 +131,8 @@ pub fn carried(target: Target, dir: &Path) -> Result<Sources, Failure> {
     let mut lines = said.lines().map(str::trim);
     match (lines.next(), lines.next()) {
         (Some(commit), Some(built)) if !commit.is_empty() && !built.is_empty() => Ok(Sources {
-            jar,
-            spyc,
+            jar: Source::open(jar)?,
+            spyc: Source::open(spyc)?,
             build: (commit.to_string(), built.to_string()),
         }),
         _ => Err(not_carried()),
@@ -107,6 +176,52 @@ mod tests {
         crate::fork_lock::write_file(at.join("build-info"), b"abc\n2026-12-19\n").expect("write");
         let sources = carried(target, dir.path()).expect("carried");
         assert_eq!(sources.build, ("abc".to_string(), "2026-12-19".to_string()));
-        assert_eq!(sources.jar, at.join("spyc-jar"));
+        assert_eq!(sources.jar.path, at.join("spyc-jar"));
+    }
+
+    /// spyc's file is taken while it is the one spyc started from. One an
+    /// install renamed into its place or wrote over it, one taken away, and
+    /// one spyc can't tell are refused, each saying to restart spyc.
+    #[test]
+    fn a_spyc_replaced_since_it_started_is_refused() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let at = dir.path().join("spyc");
+        let write = |to: &Path, bytes: &str| {
+            crate::fork_lock::write_file(to, bytes).expect("write a spyc");
+        };
+        let refused = |started: Option<&BinaryStamp>, gone| {
+            let failure = running(at.clone(), started).expect_err("another spyc");
+            let at = at.clone();
+            assert_eq!(failure, Failure::Replaced { at, gone });
+            assert!(failure.to_string().contains("restart spyc"), "{failure}");
+        };
+        write(&at, "this build");
+        let started = BinaryStamp::of(&at);
+        let source = running(at.clone(), started.as_ref()).expect("this spyc");
+        let sha256 = source.sha256().expect("its hash");
+        refused(None, false);
+
+        let newer = dir.path().join("spyc.new");
+        write(&newer, "that build");
+        std::fs::rename(&newer, &at).expect("install it");
+        refused(started.as_ref(), false);
+        assert_eq!(
+            source.sha256(),
+            Ok(sha256),
+            "the file opened before is sent as it was"
+        );
+
+        let started = BinaryStamp::of(&at);
+        write(&at, "written over it");
+        let old = std::time::SystemTime::UNIX_EPOCH;
+        File::options()
+            .write(true)
+            .open(&at)
+            .and_then(|f| f.set_modified(old))
+            .expect("another time, however coarse the clock");
+        refused(started.as_ref(), false);
+
+        std::fs::remove_file(&at).expect("take it away");
+        refused(started.as_ref(), true);
     }
 }

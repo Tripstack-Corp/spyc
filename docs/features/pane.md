@@ -678,6 +678,8 @@ its own `spyc-jar` and `spyc` for that system in spyc's state directory there
 - `it runs <system>, and spyc has no build for it`, or `this spyc carries no build for …`:
   spyc ships for Linux on x86_64 and ARM64 and for macOS on Apple silicon, and a build that
   doesn't carry the host's system starts nothing there;
+- `… became another build since spyc started`, or `… was taken away since`: spyc was
+  upgraded while it ran. Nothing is sent. Restart spyc, then connect again;
 - `can't write spyc's store` or `can't run there`: spyc's state directory on the host is
   read-only, or mounted `noexec`;
 - `the far side's "…" holds …, which spyc won't put in a command`, or `… holds a line

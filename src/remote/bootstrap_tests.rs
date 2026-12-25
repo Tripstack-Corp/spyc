@@ -1,6 +1,8 @@
 //! Unit tests of the bootstrap's pure half: its scripts' shape, and its
 //! reading of what the far side says.
 
+use std::path::Path;
+
 use super::*;
 
 const LINUX: &str =

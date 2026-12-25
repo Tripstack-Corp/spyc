@@ -28,17 +28,17 @@
 //! path it puts in one holds only characters no shell reads ([`word`]),
 //! and is quoted there all the same.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use super::ssh::{Hosts, Master, Ran, Ssh};
-use super::{Failure, Target};
+use super::{Failure, Source, Target};
 
 /// This build's binaries for a target, and the build its `spyc-jar` says
 /// it is (`build-info`'s two lines).
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Sources {
-    pub jar: PathBuf,
-    pub spyc: PathBuf,
+    pub jar: Source,
+    pub spyc: Source,
     pub build: (String, String),
 }
 
@@ -93,10 +93,7 @@ fn ready_host(
         uname: far.uname.clone(),
     })?;
     let sources = sources(target)?;
-    let sha256 = |path: &Path| {
-        crate::pane::jar::store::file_sha256(path).map_err(|e| Failure::Other(format!("{e:#}")))
-    };
-    let jar_sha256 = sha256(&sources.jar)?;
+    let jar_sha256 = sources.jar.sha256()?;
     let store = format!("{}/jar-bin", far.state);
     let wanted = Wanted {
         state: far.state.clone(),
@@ -106,7 +103,7 @@ fn ready_host(
         ),
         store,
         jar_sha256,
-        spyc_sha256: sha256(&sources.spyc)?,
+        spyc_sha256: sources.spyc.sha256()?,
     };
     let entry = wanted.entry.clone();
     let jar = format!("{entry}/spyc-jar");
@@ -497,14 +494,9 @@ fn push(
     ssh: &Ssh,
     wanted: &Wanted,
     name: &str,
-    source: &Path,
+    source: &Source,
 ) -> Result<(), Failure> {
-    let file = std::fs::File::open(source)
-        .map_err(|e| Failure::Other(format!("open {}: {e}", source.display())))?;
-    let size = file
-        .metadata()
-        .map_err(|e| Failure::Other(format!("read {}: {e}", source.display())))?
-        .len();
+    let (file, size) = source.whole()?;
     let ran = master.run_far(
         ssh,
         &push_script(wanted, name, size),
