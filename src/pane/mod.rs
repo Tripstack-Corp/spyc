@@ -719,12 +719,7 @@ fn parser_worker(
             (wake.fire)();
         }
     };
-    let publish = || {
-        // Publish the grid (UNCHANGED Release edge; pairs with
-        // `drain_output`'s Acquire gen load). MUST stay BEFORE the
-        // wake so a woken loop that Acquire-loads the gen always
-        // sees these bytes.
-        parser_gen.fetch_add(1, Ordering::Release);
+    let wake_loop = || {
         // Wake the loop only on the 0→1 edge, so a byte storm collapses to
         // one channel message. The loop clears the flag (clear-before-read)
         // before its gen load, so a chunk racing the clear re-arms and
@@ -736,6 +731,14 @@ fn parser_worker(
         {
             (wake.fire)();
         }
+    };
+    let publish = || {
+        // Publish the grid (UNCHANGED Release edge; pairs with
+        // `drain_output`'s Acquire gen load). MUST stay BEFORE the
+        // wake so a woken loop that Acquire-loads the gen always
+        // sees these bytes.
+        parser_gen.fetch_add(1, Ordering::Release);
+        wake_loop();
     };
     // When the child's open synchronized update was first seen. Nothing is
     // published until it closes: the screen would only present the frame
@@ -822,8 +825,11 @@ fn parser_worker(
             }
         }
         if let Some(s) = &mut opts.snapshots {
-            if s.note_replay(&parser) {
-                publish();
+            match s.note_replay(&parser) {
+                // The program has printed nothing: a wake, and no output.
+                Some(0) => wake_loop(),
+                Some(_) => publish(),
+                None => {}
             }
             s.tick(&parser, sync_opened.is_none());
         }

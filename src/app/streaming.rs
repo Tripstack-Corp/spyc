@@ -441,7 +441,11 @@ impl App {
                     self.state
                         .note_event(&format!("{}: {note}", entry.info.shown_label()));
                 }
-                if drained {
+                if drained && entry.pane.starting() {
+                    // spyc's own words while its jar starts: drawn, and no
+                    // output of its program's.
+                    pane_had_output |= i == active_idx && project == in_view;
+                } else if drained {
                     // Output stamp for EVERY tab (active + background) — the
                     // activity dot tracks live output, not just unseen output.
                     entry.info.last_output_at = Some(now);
