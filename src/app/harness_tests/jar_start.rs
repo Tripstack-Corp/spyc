@@ -249,6 +249,47 @@ fn a_tab_whose_jar_is_slow_to_start_shows_it_starting_then_goes_live() {
     });
 }
 
+/// A tab whose program printed nothing has no output to see: neither what spyc
+/// says while its jar starts nor the jar's connection starting is the program's
+/// word, so a tab out of view gets no `+` for it, and no tab reads as just
+/// active.
+#[test]
+fn a_tab_whose_program_prints_nothing_counts_no_output() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.runtime.pane_wake_tx = Some(tx);
+        for _ in 0..2 {
+            assert!(app.open_pane_tab_in("cat", dir.path()));
+        }
+        land(&mut app);
+        // Each pane wakes the loop once it has read all its jar had.
+        let mut woken = 0;
+        eventually("both panes wake the loop", || {
+            app.drain_pane_output();
+            let pane = |m: &Message| matches!(m, Message::Wake(Wake::Pane { .. }));
+            woken += rx.try_iter().filter(pane).count();
+            woken >= 2 && (tabs(&mut app).tabs().iter()).all(|t| t.pane.host.replay_ended())
+        });
+        app.drain_pane_output();
+        for tab in tabs(&mut app).tabs() {
+            assert!(!tab.info.has_activity, "a silent program's tab got a `+`");
+            assert!(tab.info.last_output_at.is_none(), "it reads as active");
+        }
+        (tabs(&mut app).tabs_mut()[0].pane)
+            .send_bytes(b"typed\r")
+            .unwrap();
+        eventually("the first tab's output gives it a `+`", || {
+            app.drain_pane_output();
+            tabs(&mut app).tabs()[0].info.has_activity
+        });
+        for tab in tabs(&mut app).tabs_mut() {
+            tab.pane.shutdown_reporting(END, || {});
+        }
+    });
+}
+
 /// What's typed into a starting tab is dropped: it never reaches the
 /// program once the tab goes live, and what's typed after does.
 #[test]
