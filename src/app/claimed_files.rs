@@ -282,12 +282,19 @@ pub(super) struct Claimer {
     tab: String,
 }
 
-/// Whether the agent that made a claim from `entry`'s tab has gone: its
-/// program ended, or a shell is at its prompt again.
-fn has_gone(entry: &TabEntry) -> bool {
+/// Whether the agent in `entry`'s tab is the one that made `claim` from it, and
+/// is still there. A shell runs one agent after another, and the registry
+/// keeps the claims of those that ended. The agent of now made none from before
+/// it started; one that started in the claim's own second, or whose start
+/// doesn't read, isn't taken for the claimer.
+fn holds(entry: &TabEntry, claim: &ScopeClaim) -> bool {
     let info = &entry.info;
-    entry.pane.is_closed()
-        || crate::shell::command_is_shell(&info.command) && !super::agent_board::listed(info)
+    let made_it = |started| started != 0 && started < claim.claimed_at_secs;
+    let of_now = || {
+        let running = info.running.as_ref();
+        super::agent_board::listed(info) && running.is_some_and(|r| made_it(r.started_epoch_secs))
+    };
+    !entry.pane.is_closed() && (!crate::shell::command_is_shell(&info.command) || of_now())
 }
 
 /// The status bar's field for `claimers`, in words and short; `None` for none.
@@ -441,18 +448,18 @@ impl App {
             if !covers.any(|cover| at.iter().any(|file| cover.has(file))) {
                 continue;
             }
-            let claimer = self.claimer(&known.claim.owner);
+            let claimer = self.claimer(&known.claim);
             out.extend(claimer.filter(|c| !out.contains(c)));
         }
         out
     }
 
-    /// The agent whose tab is `owner`; `None` once it has gone.
-    fn claimer(&self, owner: &str) -> Option<Claimer> {
+    /// The agent that made `claim`; `None` once it has gone.
+    fn claimer(&self, claim: &ScopeClaim) -> Option<Claimer> {
         self.runtime.every_tab_set().find_map(|(id, tabs)| {
             let mut tabs = tabs.tabs().iter().enumerate();
-            let (tab, entry) = tabs.find(|(_, t)| t.info.claim_owner == owner)?;
-            if has_gone(entry) {
+            let (tab, entry) = tabs.find(|(_, t)| t.info.claim_owner == claim.owner)?;
+            if !holds(entry, claim) {
                 return None;
             }
             let number = tab + 1;
