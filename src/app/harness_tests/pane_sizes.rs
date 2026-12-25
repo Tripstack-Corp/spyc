@@ -1,7 +1,8 @@
 //! A program is told a new size once for each change of its pane, and never
 //! one its pane doesn't have. Told a second size while it draws for the first,
 //! it writes lines its screen can't hold; told one and then its old one again,
-//! it sees no change and draws nothing, and the screen stays as it was left.
+//! one that draws only at a new size draws nothing, and its screen stays as it
+//! was left.
 
 use super::jar_start::{built_jar, eventually, jar_app, land, short_dir, shows, tabs};
 use super::*;
@@ -100,10 +101,10 @@ fn a_frame_drawn_before_the_resize_is_read_tells_the_same_size() {
     });
 }
 
-/// A curses program told a size, a wider one, then the first again: it draws
-/// for the first onto the wider pane, where its full lines don't wrap, then
-/// finds its size as it last read it and draws nothing. The screen would stay
-/// wrong until the program was asked to draw it all, as `^L` asks htop.
+/// A program that prints full rows, leans on the wrap and draws only at a new
+/// size, told a size, a wider one, then the first again: it draws for the first
+/// onto the wider pane, where its rows don't wrap, then finds its size as it
+/// last read it and draws nothing. The screen would stay wrong.
 #[test]
 fn a_program_that_draws_only_a_new_size_is_left_drawn_right() {
     with_tabs(|app, dir| {
@@ -205,16 +206,33 @@ fn a_hidden_pane_is_told_the_size_it_comes_back_at() {
 }
 
 /// A tab opened, or started again, beside a split starts at the size it is
-/// drawn at.
+/// drawn at, an agent's with its strip taken off.
 #[test]
 fn a_program_starts_at_the_size_its_pane_has() {
-    with_tabs(|app, dir| {
-        open(app, dir, false);
+    for hint in [None, Some(AgentKind::Claude)] {
+        with_tabs(|app, dir| {
+            assert!(app.open_pane_tab_as("cat", dir, hint), "the tab opens");
+            frame(app);
+            assert_eq!(told(app, 2), [], "a new tab, {hint:?}");
+            assert!(app.spawn_agent_into_tab(2, "cat", dir, None), "it starts");
+            frame(app);
+            assert_eq!(told(app, 2), [], "a tab started again, {hint:?}");
+        });
+    }
+}
+
+/// A task moved to a pane is told its size once, before its output is drawn
+/// again on a screen of that size.
+#[test]
+fn a_task_moved_to_a_pane_is_told_its_panes_size_once() {
+    with_tabs(|app, _| {
+        app.start_capture("cat", "cat", "cat");
+        app.background_capture();
+        app.promote_task_to_pane(None);
+        let moved = told(app, 2);
         frame(app);
-        assert_eq!(told(app, 2), [], "a new tab");
-        assert!(app.spawn_agent_into_tab(2, "cat", dir, None), "it starts");
-        frame(app);
-        assert_eq!(told(app, 2), [], "a tab started again");
+        assert_eq!(moved, [shown(app)], "as it moved");
+        assert_eq!(told(app, 2), [], "as it was drawn");
     });
 }
 
@@ -290,6 +308,39 @@ fn an_overlay_is_told_one_size() {
         app.handle_resize(100, 30);
         frame(app);
         assert_eq!(sizes(app).len(), 1, "the window resized");
+    });
+}
+
+/// Column `b`'s editor starts at that column's size, and hears of the window's
+/// new one with its project out of view, so coming back tells it nothing.
+#[test]
+fn an_overlay_in_column_b_is_told_that_columns_size() {
+    with_tabs(|app, dir| {
+        app.open_second_commander_at(dir);
+        let split = app.state.active_project_mut().vsplit.as_mut().unwrap();
+        // Wider than `a`, and taller.
+        (split.width_pct, split.mode) = (70, state::VsplitMode::FullHeight);
+        app.spawn_top_overlay("cat");
+        let sizes = |app: &mut App| {
+            let overlay = app.runtime.project_mut().top_overlay_right.as_mut();
+            std::mem::take(&mut overlay.expect("an overlay in b").host.told)
+        };
+        frame(app);
+        assert_eq!(sizes(app), [], "as it starts");
+
+        let home = dir.join("other");
+        std::fs::create_dir_all(&home).unwrap();
+        let here = app.state.active;
+        let there = app.add_test_project(&home);
+        app.make_active(there);
+        app.handle_resize(100, 30);
+        frame(app);
+        app.make_active(here);
+        let b = app.frame_layout(Rect::new(0, 0, 100, 30)).right;
+        let b = b.expect("column b is drawn");
+        assert_eq!(sizes(app), [(b.height, b.width)], "the window resized");
+        frame(app);
+        assert_eq!(sizes(app), [], "its project back in view");
     });
 }
 

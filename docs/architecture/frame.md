@@ -129,14 +129,19 @@ the carve geometry and the markdown wrap width, so they can't drift.
 
 <!-- SPYC-TRAP: pane-size-once -->
 **A pane's size is worked out once, and its program told it once.** `fit_tabs`
-(`app/pane_resize.rs`) is the only place a tab's program is told a new size, from
-the layout the frame is drawn by (`split_layout`): zoom, then the split, then the
-agent's strip. It covers every tab, in view or not, so one that comes into view
-is told nothing, and a new, restarted or restored tab starts at the same size
-(`tab_start_size`), its split restored before it. Window resizes used to give a
-pane the window's full width and the next frame the split's. A curses program
-wrapped lines drawn for the first size onto the second. Given its old size again
-after a wider one it saw no change, drew nothing, and stayed wrong until `^L`.
+(`app/pane_resize.rs`) tells the tabs' programs each new size, from the layout the
+frame is drawn by (`split_layout`): zoom, then the split, then the agent's strip.
+It covers every tab, in view or not, so one that comes into view is told nothing,
+and a new, restarted or restored tab starts at the same size (`tab_start_size`),
+its split restored before it. A program that already runs as it becomes a tab is
+told that size there: one taken back from its jar (`pane/jar/take.rs`), one whose
+pane changed while it started (`app/pane_starts.rs`), a task moved to a pane
+(`app/tasks.rs`). Window resizes used to give a pane the window's full width and
+the next frame the split's. Lines drawn for the first size wrapped on the second
+until the program next looked at its size. Given its old size again after a wider
+one, a program that prints full rows, leans on the wrap and draws only at a new
+size saw no change, and stayed wrong. A curses program given the same came out
+right.
 `Pane::resize` holds the screen from before the program is told until the screen
 has the size, so nothing drawn for a size is read onto another.
 

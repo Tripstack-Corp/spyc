@@ -1178,6 +1178,7 @@ mod size_tests {
     use portable_pty::{MasterPty, PtySize};
     use std::io::{Read, Write};
     use std::path::PathBuf;
+    use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
     use std::sync::{Arc, Mutex};
 
     /// A terminal that notes, as its program is told a size, whether the
@@ -1185,6 +1186,9 @@ mod size_tests {
     struct Told {
         parser: Arc<Mutex<PaneEngine>>,
         early: Arc<Mutex<Vec<(u16, u16)>>>,
+        /// A reader told of each telling, and heard from once it is after the
+        /// screen.
+        reader: Option<(SyncSender<()>, Receiver<()>)>,
     }
 
     impl MasterPty for Told {
@@ -1195,6 +1199,10 @@ mod size_tests {
                 if has != (size.rows, size.cols) {
                     self.early.lock().unwrap().push(has);
                 }
+            }
+            if let Some((telling, after_it)) = &self.reader {
+                telling.send(())?;
+                after_it.recv()?;
             }
             Ok(())
         }
@@ -1218,15 +1226,20 @@ mod size_tests {
         }
     }
 
-    #[test]
-    fn a_program_is_told_a_size_only_once_its_screen_will_have_it() {
+    fn pane() -> Pane {
         let wake: PaneWake = Arc::new(|| {});
         let stand_in = crate::pane::jar::starting_watched("a screen", None, (24, 80)).0;
-        let mut pane = Pane::standing_in(stand_in, true, (24, 80), wake).unwrap();
+        Pane::standing_in(stand_in, true, (24, 80), wake).unwrap()
+    }
+
+    #[test]
+    fn a_program_is_told_a_size_only_once_its_screen_will_have_it() {
+        let mut pane = pane();
         let early = Arc::default();
         pane.host.master = Box::new(Told {
             parser: pane.parser_for_test(),
             early: Arc::clone(&early),
+            reader: None,
         });
         for (rows, cols) in [(30, 120), (30, 59)] {
             pane.resize(rows, cols).unwrap();
@@ -1236,5 +1249,45 @@ mod size_tests {
             [],
             "sizes its screen still had as the program was told another"
         );
+    }
+
+    /// A reader after the screen from the moment the program is told a size
+    /// gets it only at that size.
+    #[test]
+    fn a_reader_waiting_for_the_screen_gets_it_at_the_size_told() {
+        use crate::pane::engine::{Engine as _, TerminalScreen as _};
+        let mut pane = pane();
+        let (telling, tellings) = sync_channel(0);
+        let (after_it, heard) = sync_channel(0);
+        let (got, read) = sync_channel(1);
+        let parser = pane.parser_for_test();
+        let reader = std::thread::spawn(move || {
+            for () in tellings {
+                after_it.send(()).unwrap();
+                // Not `lock`, which sleeps: it would miss a screen let go for
+                // a moment.
+                let engine = loop {
+                    if let Ok(engine) = parser.try_lock() {
+                        break engine;
+                    }
+                    std::hint::spin_loop();
+                };
+                got.send(engine.screen().size()).unwrap();
+            }
+        });
+        pane.host.master = Box::new(Told {
+            parser: pane.parser_for_test(),
+            early: Arc::default(),
+            reader: Some((telling, heard)),
+        });
+        // Many: a reader misses a short gap now and then.
+        for n in 0..500 {
+            let cols = 60 + n % 50;
+            pane.resize(30, cols).unwrap();
+            assert_eq!(read.recv().unwrap(), (30, cols), "the size it was read at");
+        }
+        // The pane's end ends the reader's wait for a telling.
+        drop(pane);
+        reader.join().unwrap();
     }
 }

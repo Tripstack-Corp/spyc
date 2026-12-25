@@ -1,6 +1,7 @@
 //! Real PTY output, application mouse routing, rendered text and clipboard payloads.
 
 use crate::app::{App, Effect};
+use crate::config::AgentHudMode;
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{Terminal, backend::TestBackend, layout::Rect};
 use std::time::{Duration, Instant};
@@ -311,6 +312,46 @@ fn a_plain_click_in_an_agent_tab_reaches_the_child_on_release() {
             "the click reaches the child whole"
         );
         assert!(copied(&release).is_none());
+    });
+}
+
+/// What would give an agent's pane another size during a drag, here a config
+/// reload that turns its strip on, tells its program nothing until the release:
+/// a program told of it would draw the text under the pointer elsewhere (#1098).
+#[test]
+fn a_held_drag_keeps_its_program_from_hearing_a_new_size() {
+    let _lock = crate::mouse_test_lock();
+    let _capture = Capture::new();
+    let dir = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = agent_fixture(dir.path());
+        let project = app.state.active_project_mut();
+        project.config.pane.agent_hud = AgentHudMode::Off;
+        // Tall enough for a strip.
+        project.pane.pane_height_pct = 70;
+        let (pane, _) = render(&mut app);
+        let told = |app: &mut App| {
+            let tabs = app.runtime.project_mut().pane_tabs.as_mut();
+            std::mem::take(&mut tabs.expect("a tab").active_mut().host.told)
+        };
+        told(&mut app);
+        for (kind, col) in [
+            (MouseEventKind::Down(MouseButton::Left), 2),
+            (MouseEventKind::Drag(MouseButton::Left), LAST_COL),
+        ] {
+            app.handle_mouse(event(pane, kind, col, KeyModifiers::NONE));
+        }
+        app.state.active_project_mut().config.pane.agent_hud = AgentHudMode::Compact;
+        let (held, row) = render(&mut app);
+        assert_eq!(told(&mut app), [], "told a size under the drag");
+        assert_eq!(held, pane);
+        assert!(row.contains(COMMAND), "{row}");
+        let up = MouseEventKind::Up(MouseButton::Left);
+        let release = app.handle_mouse(event(pane, up, LAST_COL, KeyModifiers::NONE));
+        assert_eq!(copied(&release), Some(COMMAND));
+        let (after, _) = render(&mut app);
+        assert_ne!(after, pane, "premise: the strip takes rows");
+        assert_eq!(told(&mut app), [(after.height, after.width)]);
     });
 }
 
