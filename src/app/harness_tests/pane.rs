@@ -2148,3 +2148,54 @@ fn a_background_tab_s_output_draws_its_mark_once() {
         }
     });
 }
+
+/// An overlay whose program ends with nothing left to print marks the frame
+/// that takes it down: until then it holds the keyboard for a program gone.
+#[test]
+fn an_overlay_s_silent_end_draws_the_frame_that_closes_it() {
+    fn overlay(app: &mut App) -> Option<&mut crate::pane::Pane> {
+        let project = app.runtime.project_mut();
+        (project.top_overlay.as_mut()).or(project.top_overlay_right.as_mut())
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        for right in [false, true] {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            let context = app.view.project().context_path.clone();
+            let wake = app.make_pane_wake();
+            let program = "/bin/sh -c 'stty -echo; printf UP; read x'";
+            let ends =
+                crate::pane::Pane::spawn(program, 24, 80, tmp.path(), &context, wake).unwrap();
+            let project = app.runtime.project_mut();
+            if right {
+                project.top_overlay_right = Some(ends);
+            } else {
+                project.top_overlay = Some(ends);
+                app.view.project_mut().overlay_auto_dismiss = true;
+            }
+            let mut patience = crate::patience::Patience::new("the overlay to start, then end");
+            while !app.drain_pane_output().0 {
+                patience.tick(String::new);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(!app.drain_pane_output().0, "premise: it printed once");
+            overlay(&mut app).unwrap().send_bytes(b"\n").unwrap();
+            let marked = loop {
+                let marked = app.drain_pane_output().0;
+                if overlay(&mut app).unwrap().is_closed() {
+                    break marked;
+                }
+                assert!(!marked, "premise: it prints nothing more");
+                patience.tick(String::new);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            };
+            assert!(marked, "right={right}: its end draws no frame");
+            screen_rows(&mut app, 80, 24);
+            assert!(
+                overlay(&mut app).is_none(),
+                "right={right}: the frame takes it down"
+            );
+            assert!(!app.drain_pane_output().0, "right={right}: and only one");
+        }
+    });
+}

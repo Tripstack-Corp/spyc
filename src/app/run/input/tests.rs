@@ -242,6 +242,12 @@ fn an_agent_s_reads_draw_nothing() {
         assert!(!mcp_draws(app, context), "get_spyc_context");
         assert!(!mcp_draws(app, McpCommand::ListScopes), "list_scopes");
         assert!(mcp_draws(app, McpCommand::ClearPicks), "clear_picks");
+        // Its read of the jars can last long enough to show spyc cooking.
+        let pane_info = McpCommand::GetPaneInfo {
+            pane_id: None,
+            all: true,
+        };
+        assert!(mcp_draws(app, pane_info), "get_pane_info");
         app.view.show_activity = true;
         assert!(mcp_draws(app, called()), "a tally on the screen");
     });
