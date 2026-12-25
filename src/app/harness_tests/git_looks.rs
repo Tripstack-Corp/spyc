@@ -111,7 +111,7 @@ fn a_git_event_during_a_look_has_another_follow() {
         let held = app.state.git_looks.take().remove(0);
         let head = notify::Event::new(notify::EventKind::Any).add_path(root.join(".git/HEAD"));
         ctx.fs_pending.push(head);
-        app.ingest_fs_and_maybe_refresh(std::time::Instant::now(), ctx);
+        app.ingest_fs_and_maybe_refresh(ctx.last_git_poll, ctx);
         let mut looks = 0;
         held.make(|_| looks += 1, |_| {});
         assert_eq!(looks, 1);
