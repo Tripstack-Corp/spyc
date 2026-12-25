@@ -170,7 +170,7 @@ fn a_prompt_opened_meanwhile_takes_no_key_typed_at_the_list() {
     fn text(on: &Loop) -> String {
         match &on.app.state.mode {
             Mode::Prompting(prompt) => prompt.buffer.clone(),
-            _ => panic!("a prompt"),
+            Mode::Normal => panic!("a prompt"),
         }
     }
     with_loop(|on| {

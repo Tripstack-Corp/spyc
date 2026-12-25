@@ -164,20 +164,6 @@ impl AppState {
         }
     }
 
-    /// Note, for each folder being opened, what its read may lack: any change
-    /// `heard` now, and all of them in a project the user isn't in.
-    pub(in crate::app) fn note_unheard_by_openings(&mut self, heard: bool) {
-        let active = self.active;
-        for project in &mut self.projects {
-            let missed = heard || project.id != active;
-            for column in std::iter::once(&mut project.left).chain(project.right.as_mut()) {
-                if let Some(opening) = column.opening.as_mut() {
-                    opening.unheard |= missed;
-                }
-            }
-        }
-    }
-
     /// `read`, with the listing `side` was given meanwhile in place of its own
     /// when they are of one folder: `:cd .`, and a refresh as it was read.
     pub(in crate::app) fn keeping_newer_listing(&self, side: Side, read: FolderRead) -> FolderRead {

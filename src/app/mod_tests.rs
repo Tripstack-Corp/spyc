@@ -907,6 +907,7 @@ mod guard_tests {
         const AS_GROUP: &[&str] = &[
             "activity_diagnostics",
             "detach",
+            "mcp",
             "project_move",
             "render",
             "session",
