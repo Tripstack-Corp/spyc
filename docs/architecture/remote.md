@@ -94,6 +94,9 @@ spyc can't replace it safely.
 
 The scripts that do this are one line with no quote, backslash, `!` or newline,
 so the far side's login shell, whichever it is, hands them to `/bin/sh` whole.
+That shell's start-up files may print a greeting first (a `.zshenv` or `.bashrc`
+does so for a command too), so each script first prints a marker line, and spyc
+reads only what follows it.
 The far paths in them hold only plain characters (`remote::word`) and are quoted
 all the same. Of ASCII, those are letters, digits and `/ . _ - + , : @ =`. Any
 other character passes but a control character, C0 or C1, one that isn't seen (a

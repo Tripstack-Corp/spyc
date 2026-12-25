@@ -26,7 +26,8 @@
 //! Each script is one line holding no `'`, `\\`, `!` or newline, so the far
 //! side's login shell, whichever it is, hands it to `/bin/sh` whole; a far
 //! path it puts in one holds only characters no shell reads ([`word`]),
-//! and is quoted there all the same.
+//! and is quoted there all the same. What that shell prints before the
+//! script runs is no part of its answer ([`Master::run_far`]).
 
 use std::path::PathBuf;
 

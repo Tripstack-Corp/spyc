@@ -554,7 +554,8 @@ impl Master {
     /// Run `script` in `/bin/sh` on the far side through the master, with
     /// `input` as its standard input. A script holds no single quote: it
     /// goes to the far side's login shell inside one, whichever shell that is.
-    /// An `ssh` that fails itself (255) means the connection went, while
+    /// Its output is what follows [`ANSWER`], so a greeting that shell's
+    /// start-up files print is no part of it. An `ssh` that fails itself (255) means the connection went, while
     /// doing `step`.
     pub fn run_far(
         &self,
@@ -575,7 +576,7 @@ impl Master {
             io().map_err(|e| Failure::Other(format!("files for ssh: {e}")))?;
         let mut command = self.link(ssh).far_command();
         command
-            .arg(format!("exec /bin/sh -c '{script}'"))
+            .arg(format!("exec /bin/sh -c 'echo; echo {ANSWER}; {script}'"))
             .stdout(out_theirs)
             .stderr(err_theirs);
         if let Some(input) = input {
@@ -591,7 +592,7 @@ impl Master {
         };
         let ran = Ran {
             code: status.code(),
-            out: read(&mut out),
+            out: answer(&read(&mut out)).to_string(),
             err: read(&mut err),
         };
         if ran.code == Some(255) || ran.code.is_none() {
@@ -602,6 +603,22 @@ impl Master {
         }
         Ok(ran)
     }
+}
+
+/// The line a far script says before its answer.
+const ANSWER: &str = "spyc-answers";
+
+/// What a far script said: all after its first [`ANSWER`] line. The whole
+/// output when there is none, for the failure to show.
+fn answer(out: &str) -> &str {
+    let mut rest = out;
+    while let Some((line, after)) = rest.split_once('\n') {
+        if line == ANSWER {
+            return after;
+        }
+        rest = after;
+    }
+    out
 }
 
 /// The last line of `text` that says something.
@@ -997,6 +1014,27 @@ mod tests {
             "names the directory and why: {said}"
         );
         assert!(!control_dir.exists(), "nothing made");
+    }
+
+    /// A script's answer is what follows its marker's line, whatever the far
+    /// shell printed first; the marker inside another line isn't one.
+    #[test]
+    fn an_answer_starts_after_the_markers_line() {
+        for greeting in [
+            "",
+            "Welcome\n",
+            "not ended by a line break",
+            "a spyc-answers\n",
+        ] {
+            let out = format!("{greeting}\n{ANSWER}\nuname=Linux\n\nuid=1\r\n");
+            assert_eq!(answer(&out), "uname=Linux\n\nuid=1\r\n", "{greeting:?}");
+        }
+        assert_eq!(
+            answer(&format!("\n{ANSWER}\n")),
+            "",
+            "a script that says nothing"
+        );
+        assert_eq!(answer("no such shell\n"), "no such shell\n");
     }
 
     /// The last line that says something is what a failure shows.
