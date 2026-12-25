@@ -517,7 +517,7 @@ fn a_board_left_in_another_project_keeps_its_own_rows() {
     });
 }
 
-// The refuter's tests (#2424). Each says what the documentation promises.
+// What the board's page promises, in the cases above it doesn't reach (#2424).
 
 /// An agent started in a shell's tab ends while it is highlighted. The tab is
 /// open, so the board mustn't say that it closed.
