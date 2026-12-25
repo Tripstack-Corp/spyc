@@ -695,8 +695,10 @@ spyc reads no ssh configuration or key itself: the alias goes to `ssh` as writte
 there is for your own logins: spyc's commands take no terminal and run as spyc gives them.
 So are its port forwards (`LocalForward`, `RemoteForward`, `DynamicForward`): spyc's
 connection takes none of them, so it connects while your own session holds them, and leaves
-them free when it doesn't. Only your own config files may name a
-host; a repository's `.spycrc.toml` that does is ignored with a warning.
+them free when it doesn't. It never forwards your SSH agent or X11, even when
+`~/.ssh/config` says `ForwardAgent yes` or `ForwardX11 yes` for the host. Only your own
+config files may name a host; a repository's `.spycrc.toml` that does is ignored with a
+warning.
 
 ## Quick Select — labelled overlay picker
 

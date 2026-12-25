@@ -886,6 +886,9 @@ mod mcp_answer_guard;
 mod size_guard;
 
 #[cfg(test)]
+mod ssh_guard;
+
+#[cfg(test)]
 mod style_guard;
 
 #[cfg(test)]

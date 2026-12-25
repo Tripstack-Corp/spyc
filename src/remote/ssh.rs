@@ -11,8 +11,10 @@
 //! logging in again, and no terminal, no `RemoteCommand` and none of the
 //! host's port forwards whatever the user's ssh configuration says. The
 //! master takes none of those forwards either (`ClearAllForwardings`): they
-//! are the user's own session's, which may hold their ports already. Nor
-//! does it fork once it has logged in (`ForkAfterAuthentication=no`): the
+//! are the user's own session's, which may hold their ports already. No
+//! `ssh` spyc runs forwards an agent or X11 ([`NO_FORWARDING`]): every one
+//! is made by one function, which puts those options first. The master
+//! doesn't fork once it has logged in (`ForkAfterAuthentication=no`): the
 //! master is the child spyc started, which spyc ends by its pid. The
 //! master's keepalive (`ServerAliveInterval`) ends a master whose link
 //! stalled, and a helper through it with it.
@@ -125,12 +127,26 @@ impl Ssh {
     }
 }
 
-/// `program` with `args`; `env` laid over spyc's own environment (a
-/// variable with no value taken out); standard input `/dev/null`. Every
-/// `ssh` spyc runs is made here.
+/// The first options of every `ssh` spyc runs: no agent and no X11
+/// forwarding.
+///
+/// They hold whatever the user's ssh configuration says for the host: ssh
+/// keeps the first value it is given, so neither a later `-o` nor the
+/// configuration turns either on. Only ssh's `-A`, `-X` and `-Y` would, and
+/// spyc passes none (`ssh_guard`). A program on the host therefore can't use
+/// this machine's agent, and git there uses the host's own keys.
+///
+/// `ClearAllForwardings` isn't among them: a forward spyc asks a master for
+/// ([`Link::forward_command`]) is built here too, and it would clear that
+/// forward.
+pub const NO_FORWARDING: [&str; 4] = ["-o", "ForwardAgent=no", "-o", "ForwardX11=no"];
+
+/// `program` with [`NO_FORWARDING`], then `args`; `env` laid over spyc's
+/// own environment (a variable with no value taken out); standard input
+/// `/dev/null`. Every `ssh` spyc runs is made here (`ssh_guard`).
 fn ssh_command(program: &Path, args: &[OsString], env: &[(OsString, Option<OsString>)]) -> Command {
     let mut command = Command::new(program);
-    command.args(args).stdin(Stdio::null());
+    command.args(NO_FORWARDING).args(args).stdin(Stdio::null());
     for (key, value) in env {
         match value {
             Some(v) => command.env(key, v),
@@ -251,8 +267,8 @@ impl Link {
 
     /// `ssh` asking the master to forward `spec`, or to cancel that forward.
     ///
-    /// `ssh -F /dev/null -S <control> -O forward|cancel -L|-R <spec>
-    /// <alias>`, with the link's program and environment.
+    /// `ssh <NO_FORWARDING> -F /dev/null -S <control> -O forward|cancel
+    /// -L|-R <spec> <alias>`, with the link's program and environment.
     ///
     /// Every forward and cancel goes through this, never through
     /// [`Link::far_command`]: the link's arguments hold `ClearAllForwardings`
@@ -751,6 +767,10 @@ mod tests {
             argv(&forward),
             [
                 "/usr/bin/ssh",
+                "-o",
+                "ForwardAgent=no",
+                "-o",
+                "ForwardX11=no",
                 "-F",
                 "/dev/null",
                 "-S",
@@ -769,7 +789,7 @@ mod tests {
             )
             .expect("a link with a socket");
         assert_eq!(
-            argv(&cancel)[5..9],
+            argv(&cancel)[9..13],
             ["-O", "cancel", "-R", "/far/s:/near/s"]
         );
         link.control = None;
@@ -795,11 +815,11 @@ mod tests {
                 .map(|a| a.to_string_lossy().into_owned())
                 .collect()
         };
-        assert_eq!(args(&link.far_command()), ["-S", doubled, "buildbox"]);
+        assert_eq!(args(&link.far_command())[4..], ["-S", doubled, "buildbox"]);
         let forward = link
             .forward_command(ForwardRequest::Forward, ForwardSpec::Local("1:h:2"))
             .expect("a link with a socket");
-        assert_eq!(args(&forward)[2..4], ["-S", doubled]);
+        assert_eq!(args(&forward)[6..8], ["-S", doubled]);
     }
 
     /// `command`'s arguments, as text.

@@ -29,9 +29,16 @@ the user's configuration may not decide, spyc's own options do:
   runs with `ExitOnForwardFailure`), and spyc's master holding it would keep it
   from the user's session until spyc quits. The option also clears a command
   line's `-L` and `-R`, so a forward spyc asks of its master, and its cancel, go
-  through `Link::forward_command` alone: `ssh -F /dev/null -S <socket> -O
-  forward|cancel -L|-R <spec> <alias>`. It reads no configuration, as a request
-  to a master needs only its socket.
+  through `Link::forward_command` alone: `ssh <NO_FORWARDING> -F /dev/null -S
+  <socket> -O forward|cancel -L|-R <spec> <alias>`. It reads no configuration,
+  as a request to a master needs only its socket.
+- **No agent and no X11.** Every `ssh` spyc runs (the master, every helper,
+  every `-O` request) starts with `-o ForwardAgent=no -o ForwardX11=no`
+  (`remote::ssh::NO_FORWARDING`), put there by the one function that makes them.
+  ssh keeps the first value it is given, so a `ForwardAgent yes` in the user's
+  entry can't let a program on the host use this machine's agent. `ssh_guard`
+  fails on an `ssh` or `scp` made anywhere else, and on an `-A`, `-X` or `-Y`,
+  which would turn forwarding on again.
 - **No prompt.** `BatchMode` keeps ssh from asking on the terminal spyc draws
   on, so a host takes a key or an agent.
 - **No fork.** The master and every helper take `ForkAfterAuthentication=no`. A
