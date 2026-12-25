@@ -207,6 +207,37 @@ fn a_marked_start_crashed_before_its_save_starts_no_second_copy() {
     });
 }
 
+/// The same crash, come before the start's pane lands on its tab: what the
+/// start took of the jar goes with its spyc too.
+#[test]
+fn a_marked_start_crashed_before_it_lands_starts_no_second_copy() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = app_marking(dir.path());
+        let program = hup_ignoring(dir.path());
+        let (first, mut caught) = outlived_its_spyc_and_jar(&mut app, dir.path(), &program);
+        end_it(first);
+        caught.program_state = SavedProgramState::Starting;
+        assert!(app.spawn_pane_tab(
+            &caught.command,
+            dir.path(),
+            crate::app::pane_tabs::TabSlot::Append,
+            None,
+            Some(&caught),
+            None
+        ));
+        eventually("the program to start, its pane still to land", || {
+            app.runtime.pane_starts.wait(Duration::from_millis(20)) && starts(dir.path()).len() > 1
+        });
+        let _second = Ends(starts(dir.path()));
+        assert!(tabs(&mut app).active().starting(), "premise: not landed");
+        let (running, again) = restored_after_a_crash(&mut app, dir.path(), &caught);
+        let _started = Ends(starts(dir.path()));
+        assert_eq!(running.len(), 1, "{running:?}: {again}");
+        assert_eq!(starts(dir.path()).len(), 2, "{again}");
+    });
+}
+
 /// A start whose mark can't be written begins nothing, and says why: a crash
 /// before the next save would leave nothing that names what it began, and the
 /// save made meanwhile names the program before it. Once the mark can be
