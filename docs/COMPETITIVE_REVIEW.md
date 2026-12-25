@@ -262,7 +262,8 @@ Session Status tool are one ([§1j](competitive/iterm2.md)), Orca has a bell tha
 notifications across worktrees ([§1h](competitive/orca.md)), tuios ([§1g](competitive/tuios.md)) and novadeck ([§1k](competitive/novadeck.md)) have
 inboxes that answer, and Rex users build their own ([§1f](competitive/session-layer.md)). spyc already orders
 agents for `Space !`, rolls them up per project, and in 3.1 lists them on a
-board, grouped by what each needs and why (`Space b`, #2424, #2425).
+board, grouped by what each needs and why (`Space b`, #2424, #2425), which
+`Space !` and the tab's menu say too.
 Filed for 3.1:
 - seen and later keys, so a turn can be dismissed or put off without visiting
   it (#2426);

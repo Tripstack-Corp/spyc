@@ -68,7 +68,9 @@ impl App {
     }
 
     /// The active pane tab as a menu target, with its label for the title as
-    /// `TabLabel::shown()` gives it, cleaned and cut.
+    /// `TabLabel::shown()` gives it, cleaned and cut, then why its agent needs
+    /// the user. Its tab is the one in view, so a finished turn has been seen,
+    /// unless the pane is hidden.
     fn tab_target(&self) -> Option<(Target, String)> {
         let tabs = self.runtime.project().pane_tabs.as_ref()?;
         let info = tabs.active_info();
@@ -78,7 +80,12 @@ impl App {
             fork_source: super::pane_fork::fork_source_known(info),
             exited: tabs.active().is_closed(),
         };
-        Some((Target::PaneTab(facts), info.shown_label()))
+        let seen = self.in_view_tab().is_some();
+        let mut title = info.shown_label();
+        if super::attention::needs_user(info, seen).is_some() {
+            title = format!("{title} · {}", super::attention::reason(info));
+        }
+        Some((Target::PaneTab(facts), title))
     }
 
     /// Open `target`'s menu, titled `title`. An entry's ends with the

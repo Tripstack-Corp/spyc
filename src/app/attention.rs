@@ -17,7 +17,7 @@ use ratatui::style::Color;
 
 use super::App;
 use super::state::{self, ProjectId};
-use crate::pane::{AgentActivity, TabInfo};
+use crate::pane::{AgentActivity, PaneTabs, TabInfo};
 use crate::ui::project_chips::{ProjectAttention, ProjectChip, ProjectChips};
 
 /// An agent waiting on the user: where it is, and since when.
@@ -75,7 +75,7 @@ pub(super) fn pick(waiting: &[Waiting], after: Option<WaitKey>) -> Option<Waitin
 /// doesn't, as its dot shows 💤 in place of its state. The one answer for the
 /// roll-up, `Space !` and the title's count, so none says "nothing needs you"
 /// beside another's red `■`.
-fn needs_user(info: &TabInfo, seen: bool) -> Option<ProjectAttention> {
+pub(super) fn needs_user(info: &TabInfo, seen: bool) -> Option<ProjectAttention> {
     if info.suspended {
         return None;
     }
@@ -90,6 +90,36 @@ fn needs_user(info: &TabInfo, seen: bool) -> Option<ProjectAttention> {
         | AgentActivity::Idle
         | AgentActivity::Unknown => None,
     }
+}
+
+/// Why a tab that needs the user does, as the board, its menu and the flash
+/// on going to it say: what it is blocked on, by its kind, an error, or a turn
+/// that finished. An agent's own note isn't in it: a flash goes in the event
+/// log.
+pub(super) fn reason(info: &TabInfo) -> String {
+    match info.activity {
+        AgentActivity::Error => "error".to_owned(),
+        AgentActivity::Blocked => blocked_why(info).unwrap_or_else(|| "needs you".to_owned()),
+        _ => "finished".to_owned(),
+    }
+}
+
+/// What a blocked tab waits on, by its kind first: a question, a plan, a
+/// permission and what for, or the error its turn ended on. Its label is
+/// [`TabInfo::blocked_on`]'s: a kind by name, else the tool or the action a
+/// permission is asked for.
+fn blocked_why(info: &TabInfo) -> Option<String> {
+    let label = info.blocked_on()?;
+    let on = info.waiting_for()?;
+    Some(match label {
+        "question" | "a question" | "plan" | "permission" | "sign-in" => {
+            on.strip_prefix("a ").unwrap_or(&on).to_owned()
+        }
+        _ => on.strip_prefix("stopped: ").map_or_else(
+            || format!("permission: {on}"),
+            |error| format!("error: {error}"),
+        ),
+    })
 }
 
 /// What one project's agents most need from the user, from each tab and
@@ -168,9 +198,9 @@ impl App {
     }
 
     /// Go to the agent in `tab` of `project`: its project, its tab, and the
-    /// keyboard in its pane. Landing on a blocked agent whose hook named its
-    /// wait, it flashes the tab and that: "tab 2: Bash". `Space !` goes on from
-    /// it if it was waiting.
+    /// keyboard in its pane. If the agent needs the user, it flashes the tab
+    /// and why: "tab 2: permission: Bash". `Space !` goes on from it if it was
+    /// waiting.
     pub(super) fn go_to_agent(&mut self, project: ProjectId, tab: usize) {
         let ids: Vec<ProjectId> = self.state.open_projects().map(|p| p.id).collect();
         let waited = self
@@ -187,8 +217,10 @@ impl App {
         if let Some(key) = waited {
             self.view.attention_last = pane.map(|tabs| (tabs.active_info().id.clone(), key));
         }
-        if let Some(on) = pane.and_then(|tabs| tabs.active_info().waiting_for()) {
-            self.state.flash_info(format!("tab {}: {on}", tab + 1));
+        let info = pane.map(PaneTabs::active_info);
+        if let Some(info) = info.filter(|info| needs_user(info, false).is_some()) {
+            let why = reason(info);
+            self.state.flash_info(format!("tab {}: {why}", tab + 1));
         }
     }
 

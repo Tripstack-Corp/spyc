@@ -58,14 +58,11 @@ fn why(info: &TabInfo, group: Group, closed: bool) -> String {
         said.and_then(|r| r.note.as_deref())
     };
     let word = match info.activity {
-        AgentActivity::Error if group == Group::NeedsYou => return "error".to_owned(),
-        AgentActivity::Blocked if group == Group::NeedsYou => {
-            return blocked_why(info).unwrap_or_else(|| {
-                note(AgentActivity::Blocked)
-                    .map_or_else(|| "needs you".to_owned(), |n| format!("needs you: {n}"))
-            });
+        AgentActivity::Blocked if group == Group::NeedsYou && info.blocked_on().is_none() => {
+            return note(AgentActivity::Blocked)
+                .map_or_else(|| "needs you".to_owned(), |n| format!("needs you: {n}"));
         }
-        _ if group == Group::NeedsYou => "finished",
+        _ if group == Group::NeedsYou => return attention::reason(info),
         _ if closed => "ended",
         _ if info.suspended => "suspended",
         AgentActivity::Waiting => {
@@ -78,24 +75,6 @@ fn why(info: &TabInfo, group: Group, closed: bool) -> String {
         _ => "idle",
     };
     word.to_owned()
-}
-
-/// What a blocked tab waits on, by its kind first: a question, a plan, a
-/// permission and what for, or the error its turn ended on. Its label is
-/// [`TabInfo::blocked_on`]'s: a kind by name, else the tool or the action a
-/// permission is asked for.
-fn blocked_why(info: &TabInfo) -> Option<String> {
-    let label = info.blocked_on()?;
-    let on = info.waiting_for()?;
-    Some(match label {
-        "question" | "a question" | "plan" | "permission" | "sign-in" => {
-            on.strip_prefix("a ").unwrap_or(&on).to_owned()
-        }
-        _ => on.strip_prefix("stopped: ").map_or_else(
-            || format!("permission: {on}"),
-            |error| format!("error: {error}"),
-        ),
-    })
 }
 
 /// The tab's dot, for one with something to show.

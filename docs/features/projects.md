@@ -89,8 +89,10 @@ that needs you, in whichever project it is: the one blocked on you longest,
 then a tab whose program reported an error, then one that finished while you
 weren't looking. A `^z`-suspended one is passed over. It switches project and tab
 and puts the keyboard in that agent's pane, showing the pane if it was hidden
-or zoomed away. Landing on a blocked agent whose hook or screen named what it
-waits on, it flashes the tab and that: "tab 2: Bash". Press it again for the next one;
+or zoomed away. It flashes the tab and why the agent needs you, in
+the words the agent board below uses: "tab 2: permission: Bash", "tab 1:
+finished". The tab's menu (`^a .`) has the same after the tab's name, less a
+finished turn you have in view. Press it again for the next one;
 with nothing waiting, it says "nothing needs you". It keeps coming back to a
 tab that failed until you press Enter, Esc or `^c` in it, or until the tab's
 program ends or reports something else. It works with one project open too,

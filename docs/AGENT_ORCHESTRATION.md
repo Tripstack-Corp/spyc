@@ -401,7 +401,8 @@ short label from its event (`ReportedStatus::blocked_on`): the tool a
 another server's `mcp__<server>__…` tool, or a `StopFailure`'s
 `stopped: rate limit`. A `permission_prompt` `Notification` names no tool and
 keeps the live block's label. The ping reads `claude needs you: Bash`, the HUD's
-activity row ends in it, and `Space !` flashes `tab 2: Bash`. It goes with the
+activity row ends in it, and `Space !` and the tab's menu give it with its kind
+(`attention::reason`): `tab 2: permission: Bash`. It goes with the
 report that carried it. A screen-scraped wait carries its rule's label
 (`DetectionRule::waits_on`: Codex's `command`, `file edit`, `mcp`, `network`,
 `question`), or for agy the label of the question its dialog asks
