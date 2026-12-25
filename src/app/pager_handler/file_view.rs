@@ -349,4 +349,187 @@ mod tests {
             "the view keeps the name the user knows the file by"
         );
     }
+
+    use crate::app::{App, Effect};
+    use crate::fs::ops::{MAX_PAGER_BYTES, MAX_PAGER_LINES};
+    use crate::ui::pager::PagerView;
+
+    /// `bytes` in a file called `name`, and the pager's view of it.
+    fn paged(name: &str, bytes: &[u8]) -> (tempfile::TempDir, std::path::PathBuf, PagerView) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let theme = crate::ui::theme::Theme::default();
+        let view = super::build_pager_view(&path, &theme, false, None)
+            .unwrap_or_else(|e| panic!("{name} opens: {e}"));
+        (dir, path, view)
+    }
+
+    /// Each line of `view` as text.
+    fn rows(view: &PagerView) -> Vec<String> {
+        let text = |l: &ratatui::text::Line<'_>| l.spans.iter().map(|s| &*s.content).collect();
+        view.lines.iter().map(text).collect()
+    }
+
+    /// #2486: a small Latin-1 file opens, with a mark for its odd byte, and
+    /// the title says why the mark is there.
+    #[test]
+    fn a_latin_1_file_opens_with_a_mark_for_each_odd_byte() {
+        let (_dir, path, view) = paged("latin1.txt", b"caf\xe9\nna\xefve\n");
+        assert_eq!(rows(&view), ["caf\u{fffd}", "na\u{fffd}ve"]);
+        assert!(view.title.contains("not UTF-8"), "{}", view.title);
+        assert_eq!(view.source_path, Some(path), "`v` and `p` get the file");
+    }
+
+    /// One bad byte costs a UTF-8 file that byte and nothing else, near its
+    /// start or past the 8 KiB the text check reads.
+    #[test]
+    fn one_bad_byte_leaves_the_rest_of_a_utf8_file_as_it_was() {
+        for before in [3, 400] {
+            let mut bytes = "déjà vu, encore une fois\n".repeat(before).into_bytes();
+            bytes.extend_from_slice(b"bad \xff byte\n");
+            bytes.extend_from_slice("après\n".as_bytes());
+            let (_dir, _path, view) = paged("log.txt", &bytes);
+            let rows = rows(&view);
+            assert_eq!(rows.len(), before + 2);
+            assert_eq!(rows[0], "déjà vu, encore une fois");
+            assert_eq!(rows[before], "bad \u{fffd} byte");
+            assert_eq!(rows[before + 1], "après");
+            assert!(view.title.contains("not UTF-8"), "{}", view.title);
+        }
+    }
+
+    /// The same for a file over the pager's cap, which is read line by line.
+    #[test]
+    fn a_file_over_the_cap_opens_with_a_bad_byte_in_it() {
+        let mut bytes = b"caf\xe9\n".to_vec();
+        bytes.resize(bytes.len() + MAX_PAGER_BYTES as usize, b'x');
+        for at in (100..bytes.len()).step_by(100) {
+            bytes[at] = b'\n';
+        }
+        let (_dir, _path, view) = paged("big.log", &bytes);
+        assert_eq!(rows(&view)[0], "caf\u{fffd}");
+        assert!(view.lines.len() > MAX_PAGER_LINES, "the lines and a banner");
+        for said in ["truncated", "not UTF-8"] {
+            assert!(view.title.contains(said), "{said}: {}", view.title);
+        }
+    }
+
+    /// The cap can fall inside a character. That character is left out, and
+    /// the file isn't called something it isn't.
+    #[test]
+    fn a_character_the_cap_cuts_in_two_is_no_bad_byte() {
+        let mut bytes = b"x".to_vec();
+        bytes.extend_from_slice("é".repeat(MAX_PAGER_BYTES as usize / 2 + 8).as_bytes());
+        let (_dir, _path, view) = paged("one-line.txt", &bytes);
+        assert!(!view.title.contains("not UTF-8"), "{}", view.title);
+        assert!(rows(&view)[0].ends_with('é'));
+    }
+
+    /// A file that is UTF-8 says nothing, not even when it holds the mark
+    /// itself.
+    #[test]
+    fn a_utf8_file_with_the_mark_in_it_is_still_utf8() {
+        let (_dir, _path, view) = paged("notes.txt", "a \u{fffd} of its own\n".as_bytes());
+        assert_eq!(view.title, "notes.txt");
+    }
+
+    /// What counts as binary: a NUL in the first 8 KiB, as `grep` and git
+    /// have it, or a NUL further on in a file that isn't UTF-8 either.
+    #[test]
+    fn a_file_with_a_nul_and_bad_bytes_is_binary_wherever_the_nul_is() {
+        let long = [b'a'; 9000];
+        for (bytes, hex) in [
+            (b"\xe9\0".to_vec(), true),
+            ([&long[..], b"\xe9\0\n"].concat(), true),
+            ([&long[..], b"\0\n"].concat(), false),
+            ([&long[..], b"\xe9\n"].concat(), false),
+        ] {
+            let (_dir, _path, view) = paged("blob", &bytes);
+            assert_eq!(view.title.contains("[hex]"), hex, "{}", view.title);
+        }
+    }
+
+    /// Bytes that some readers break a line at: Windows-1252's ellipsis is
+    /// NEL's byte, and form feed and a lone CR sit beside it. The pager, a
+    /// `:grep` hit, the diff and the blame all call a line by one number.
+    #[test]
+    fn a_grep_hit_the_diff_and_the_blame_number_the_lines_as_the_pager_does() {
+        use crate::git::model::{DiffKind, LineOrigin};
+        use crate::git::test_support::run_git;
+        let odd = b"one \x85 two\x0c three \xe9\r\nfour\rfive \xa0\n".repeat(10);
+        for name in ["odd.txt", "odd.rs"] {
+            let committed = [&odd[..], b"old \xe9\n", &odd[..]].concat();
+            let (dir, path, _) = paged(name, &committed);
+            let root = std::fs::canonicalize(dir.path()).unwrap();
+            run_git(&root, &["init", "-q", "--initial-branch=main"]);
+            run_git(&root, &["add", "."]);
+            run_git(&root, &["commit", "-qm", "odd"]);
+            let blame = crate::git::blame::blame(&root, name).expect("a blame");
+            let blamed = blame.lines.iter().find(|l| l.text.contains("old"));
+            std::fs::write(&path, [&odd[..], b"needle \xe9\n", &odd[..]].concat()).unwrap();
+
+            let theme = crate::ui::theme::Theme::default();
+            let view = super::build_pager_view(&path, &theme, false, None).expect("it opens");
+            let rows = rows(&view);
+            let paged = rows.iter().position(|r| r.contains("needle")).unwrap() + 1;
+            assert_eq!(rows.len(), 41, "{name}");
+
+            let lines = crate::fs::grep::Lines::AsFiled;
+            let hits = crate::fs::grep::search_to_vec(&root, "needle", lines, 10).unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].line, paged as u64, "{name}: grep");
+            assert_eq!(hits[0].text, rows[paged - 1], "{name}: grep");
+            assert_eq!(blamed.expect("a line").lineno as usize, paged, "{name}: blame");
+
+            let diff = crate::git::diff_model::diff_head_to_worktree(&root, &[]).unwrap();
+            let DiffKind::Text(hunks) = &diff.files[0].kind else {
+                panic!("{name}: a text diff: {:?}", diff.files[0].kind);
+            };
+            let at = hunks[0].lines.iter().filter(|l| l.origin != LineOrigin::Remove);
+            let above = at.take_while(|l| !l.text.contains("needle")).count();
+            assert_eq!(hunks[0].new_start as usize + above, paged, "{name}: diff");
+        }
+    }
+
+    /// A pager on the Latin-1 file `path`, and what `key` in it asks for.
+    fn pressed(path: &std::path::Path, key: char) -> Vec<Effect> {
+        let mut app = App::test_app(path.parent().unwrap().to_path_buf());
+        let view = app.build_pager_view_for_file(path, None).expect("it opens");
+        app.set_pager(view);
+        app.handle_pager_key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char(key),
+            crossterm::event::KeyModifiers::NONE,
+        ))
+    }
+
+    /// A copy can't hold the file's odd bytes, so the user hears that it holds
+    /// marks. A UTF-8 file's copy says what it always did.
+    #[test]
+    fn a_yank_says_when_it_holds_marks_and_not_the_files_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        for (bytes, marks) in [(&b"caf\xe9\n"[..], true), ("caf\u{fffd}\n".as_bytes(), false)] {
+            let path = dir.path().join("menu.txt");
+            std::fs::write(&path, bytes).unwrap();
+            for key in ['y', 'Y'] {
+                let effects = pressed(&path, key);
+                let [Effect::CopyToPagerClipboard { ok_msg, .. }] = effects.as_slice() else {
+                    panic!("`{key}` copies: {effects:?}");
+                };
+                assert_eq!(ok_msg.contains("UTF-8"), marks, "`{key}`: {ok_msg}");
+            }
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+    }
+
+    /// `v` hands the editor the file itself, never the marked text.
+    #[test]
+    fn the_editor_gets_the_file_and_not_the_marked_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("menu.txt");
+        std::fs::write(&path, b"caf\xe9\n").unwrap();
+        let asked = format!("{:?}", pressed(&path, 'v'));
+        assert!(asked.contains("menu.txt"), "{asked}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"caf\xe9\n");
+    }
 }
