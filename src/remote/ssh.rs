@@ -1074,6 +1074,33 @@ mod tests {
         assert_eq!(why_ended(""), "");
     }
 
+    /// A host the jump host couldn't reach: the jump's `ssh` says why, then
+    /// that its forwarding failed, which is no reason.
+    #[test]
+    fn a_host_a_jump_host_couldnt_reach_says_why() {
+        assert_eq!(
+            why_ended(
+                "channel 0: open failed: connect failed: Connection refused\r\n\
+                 stdio forwarding failed\r\nConnection closed by UNKNOWN port 65535\r\n"
+            ),
+            "channel 0: open failed: connect failed: Connection refused"
+        );
+    }
+
+    /// A warning of ssh's, wherever it stands, isn't why it ended: the line
+    /// that says so is taken, and none when it only warned.
+    #[test]
+    fn a_warning_is_never_the_reason() {
+        let warned = "Warning: Permanently added 'h' (ED25519) to the list of known hosts.\r\n\
+                      ** WARNING: connection is not using a post-quantum key exchange algorithm.\r\n\
+                      ** The server may need to be upgraded.\r\n";
+        let closed = "Connection closed by UNKNOWN port 65535";
+        assert_eq!(why_ended(&format!("{warned}{closed}\r\n")), closed);
+        let refused = "me@h: Permission denied (publickey).";
+        assert_eq!(why_ended(&format!("{refused}\r\n{warned}")), refused);
+        assert_eq!(why_ended(warned), "");
+    }
+
     /// The last line that says something is what a failure shows.
     #[test]
     fn last_line_skips_blank_ones() {

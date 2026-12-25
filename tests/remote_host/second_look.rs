@@ -167,6 +167,26 @@ fn a_login_given_up_says_what_ssh_said() {
     );
 }
 
+/// An `ssh` that warned and ended: the warning isn't given as the reason.
+#[test]
+fn an_ssh_that_only_warned_gave_no_reason() {
+    let Some(mut far) = Far::start() else { return };
+    let ssh = far.host.local_dir().join("ssh-that-warns");
+    fork_lock::write_program(
+        &ssh,
+        "#!/bin/sh\ncase \" $* \" in *\" -V \"*) exit 0;; esac\n\
+         echo 'Warning: Permanently added h to the list of known hosts.' >&2\nexit 255\n",
+    )
+    .expect("an ssh that warns");
+    far.ssh.program = ssh;
+    let alias = far.host.client().host;
+    let got = connect(&far.hosts, &far.ssh, NAME, alias, &this_build);
+    assert!(
+        matches!(&got, Err(Failure::CantConnect(said)) if said == "ssh ended and gave no reason"),
+        "{got:?}"
+    );
+}
+
 /// What ends spyc with a push half sent.
 enum Cut {
     Signal(rustix::process::Signal),

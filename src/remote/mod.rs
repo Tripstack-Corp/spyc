@@ -98,3 +98,50 @@ impl fmt::Display for Failure {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What `ssh` or the far side said reaches the user cleaned and cut, in
+    /// every failure that shows it.
+    #[test]
+    fn a_failure_shows_another_machines_words_cleaned() {
+        let said = format!("\x1b[2Jno\u{202e} way\u{7} {}", "x".repeat(4096));
+        let entry = "/e".to_string();
+        for failure in [
+            Failure::CantConnect(said.clone()),
+            Failure::Lost {
+                step: "looking",
+                said: said.clone(),
+            },
+            Failure::NoBuild {
+                uname: said.clone(),
+            },
+            Failure::CantWrite {
+                dir: entry.clone(),
+                said: said.clone(),
+            },
+            Failure::Untrusted(said.clone()),
+            Failure::CantRun {
+                entry: entry.clone(),
+                said: said.clone(),
+            },
+            Failure::NotThisBuild {
+                entry,
+                said: said.clone(),
+            },
+            Failure::Other(said),
+        ] {
+            let shown = failure.to_string();
+            assert!(
+                !shown
+                    .chars()
+                    .any(|c| c.is_control() || spyc_jar::clean::unseen(c)),
+                "{shown:?}"
+            );
+            assert!(shown.contains(r"\u{202e} way"), "{shown:?}");
+            assert!(shown.contains("more chars)"), "not cut: {shown:?}");
+        }
+    }
+}

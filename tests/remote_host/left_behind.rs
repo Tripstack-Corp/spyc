@@ -172,7 +172,8 @@ fn a_jump_hosts_passphrase_is_asked_for_nowhere() {
 }
 
 /// The jump host's own reason, which its `ssh` gives before spyc's says only
-/// that its connection closed, is what spyc shows.
+/// that its connection closed, is what spyc shows. The harness's `LogLevel
+/// ERROR` hides that last line, which a user's `ssh` says, so not that level.
 #[test]
 fn a_jump_hosts_refusal_is_what_the_connect_says() {
     let Some(host) = SshHost::start() else { return };
@@ -181,7 +182,9 @@ fn a_jump_hosts_refusal_is_what_the_connect_says() {
     let known = root.join("no_known_hosts");
     fork_lock::write_file(&known, "").expect("an empty known_hosts");
     let lines = format!("  UserKnownHostsFile {}\n", known.display());
-    let spyc = Spyc::start_with_config(&root, &host, &behind(host.port(), &lines));
+    // The first value ssh reads holds: this level, not the harness's.
+    let config = format!("  LogLevel INFO\n{}", behind(host.port(), &lines));
+    let spyc = Spyc::start_with_config(&root, &host, &config);
     spyc.wait_shown("\x1b[?2026l");
     spyc.type_keys(b":remote connect far\r");
     spyc.wait_shown("connect: ");
