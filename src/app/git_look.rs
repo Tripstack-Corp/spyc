@@ -3,6 +3,9 @@
 //! looks are due, one out at a time for each repository, and takes what they
 //! find (`state::git_look`); a look that finds nothing new wakes nothing.
 
+use std::sync::Arc;
+
+use super::landing::spawn_worker;
 use super::{App, Wake};
 
 impl App {
@@ -13,24 +16,31 @@ impl App {
             let Some(walks) = self.runtime.git_worker.requests.clone() else {
                 continue;
             };
-            let landed = self
+            let found = self
                 .runtime
                 .git_looks
                 .sender_waking(self.loop_waker(Wake::GitLook));
+            // A worker lands a value as it ends too, which is no news.
+            let ended = self.runtime.git_looks.sender_waking(Arc::new(|| {}));
             // Detached: a quit doesn't wait for a look the disk holds.
-            std::thread::spawn(move || {
-                look.make(
-                    |look| drop(landed.send(look)),
-                    |request| drop(walks.send(request)),
-                );
-            });
+            spawn_worker(
+                ended,
+                move || {
+                    look.make(
+                        |look| drop(found.send(Some(look))),
+                        |request| drop(walks.send(request)),
+                    );
+                    None
+                },
+                |_| None,
+            );
         }
     }
 
     /// Take what the looks found. Whether a column's git changed.
     pub(super) fn apply_git_looks(&mut self) -> bool {
         let mut changed = false;
-        for look in self.runtime.git_looks.drain() {
+        for look in self.runtime.git_looks.drain().into_iter().flatten() {
             changed |= self.state.apply_git_look(&look);
         }
         if changed {
@@ -151,6 +161,34 @@ mod tests {
                 assert_eq!(passed_on, 1, "the exclude files are looked at");
             }
             assert_eq!(walks(&app, Side::Left), 0);
+        });
+    }
+
+    /// The thread a look is made on wakes the loop for what it found, and not
+    /// as it ends.
+    #[test]
+    fn a_looks_thread_wakes_the_loop_only_with_news() {
+        with_scratch(|tmp| {
+            let root = repository(tmp, "r");
+            let mut app = browsing(&root);
+            let (walks, _asked) = std::sync::mpsc::channel();
+            app.runtime.git_worker.requests = Some(walks);
+            let (tx, woken) = std::sync::mpsc::channel();
+            app.runtime.pane_wake_tx = Some(tx);
+            let look = |app: &mut App| {
+                app.state.poll_git_state();
+                app.start_git_looks();
+                let mut landed = Vec::new();
+                while !landed.iter().any(Option::is_none) {
+                    app.runtime.git_looks.wait_for_one();
+                    landed.extend(app.runtime.git_looks.drain());
+                }
+                (landed.len() - 1, woken.try_iter().count())
+            };
+            assert_eq!(look(&mut app), (0, 0), "nothing new");
+            later();
+            run_git(&root, &["checkout", "-q", "-b", "other"]);
+            assert_eq!(look(&mut app), (1, 1), "a branch");
         });
     }
 
