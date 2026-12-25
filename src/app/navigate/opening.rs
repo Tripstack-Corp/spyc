@@ -135,11 +135,15 @@ impl App {
                 if opening.relisted {
                     read = self.state.keeping_newer_listing(side, read);
                 }
+                let left = self.state.col(side).listing.dir.clone();
                 let landed = self.state.land_read(side, read, opening.users);
                 landed.map_err(|e| format!("{e:#}")).map(|()| {
+                    // Nothing outside the folder left was watched as the read ran.
+                    let unwatched = !self.state.col(side).listing.dir.starts_with(&left);
                     // A project the user comes to is listed again as they do.
                     self.state.folders.relist |=
-                        (opening.unheard || opening.relisted) && !self.state.in_background;
+                        (unwatched || opening.unheard || opening.relisted)
+                            && !self.state.in_background;
                     self.arrive(side, want.focus, want.on_ok);
                     if let (true, After::OpenEntry(path, intent)) = (here, want.after) {
                         then = self.open_landed(&path, intent, opening.from_lua);
