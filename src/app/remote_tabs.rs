@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use super::pane_tabs::TabSlot;
-use super::{App, Effect, TabEntry, TabInfo, state};
+use super::{App, Effect, Mode, Prompt, PromptKind, TabEntry, TabInfo, state};
 use crate::pane::jar::remote::{FarTab, Why};
 use crate::state::sessions::{SavedProgramState, SavedTab};
 
@@ -145,6 +145,35 @@ impl App {
         self.open_far(info, Why::Again, TabSlot::Replace(idx));
         self.prune_orphaned_pager_streams();
         true
+    }
+
+    /// `^a R` on the active tab when it is on another host and shows no
+    /// program: asked when one may still run there, which `y` ends. `None` for
+    /// a local tab, else whether it was asked; a live tab is left to the usual
+    /// confirm.
+    pub(super) fn asked_to_restart_far(&mut self) -> Option<bool> {
+        let tabs = self.runtime.project().pane_tabs.as_ref()?;
+        let far = tabs.active_info().far.as_ref()?;
+        let pane = tabs.active();
+        let live = !pane.is_closed() && pane.exit_status().is_none() && !pane.detached();
+        if live || pane.host.saw_program_end() || !far.jar().may_run() {
+            return Some(false);
+        }
+        let host = &far.host;
+        if !matches!(self.state.mode, Mode::Normal) {
+            let said = format!(
+                "restart: its program may still run on {host}; ^a R again once nothing else is asked"
+            );
+            self.state.flash_info(said);
+            return Some(true);
+        }
+        let label = spyc_jar::clean::shown_name(&self.active_tab_label());
+        let question = format!(
+            "restart '{label}'? Its program may still run on {host}: y ends it there, then starts \
+             it again [y/N] "
+        );
+        self.state.mode = Mode::Prompting(Prompt::simple(PromptKind::RestartPane, question));
+        Some(true)
     }
 
     /// The host the active tab's program runs on, when it is another one.

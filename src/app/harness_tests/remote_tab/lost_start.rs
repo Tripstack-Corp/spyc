@@ -77,7 +77,7 @@ fn a_start_its_host_cant_speak_of_yet_is_never_said_not_to_have_started() {
             tab.remote.is_some_and(|r| !r.socket.is_empty()),
             "the save doesn't name the start"
         );
-        app.restart_active_tab_now();
+        restart(&mut app);
         eventually("the restart to wait for the host", || {
             shown(&mut app).contains("may still run there")
         });

@@ -208,6 +208,22 @@ fn lands_jarred(app: &mut App) {
     assert!(tabs(app).active().jarred(), "it didn't start: {said}");
 }
 
+/// `^a R` on the active tab as the user presses it, `y` given when it asks;
+/// whether it asked.
+fn restart(app: &mut App) -> bool {
+    app.state.flash = None;
+    tabs(app).active_mut().try_harvest_exit_status();
+    app.restart_active_tab();
+    let asked =
+        matches!(&app.state.mode, Mode::Prompting(p) if matches!(p.kind, PromptKind::RestartPane));
+    if asked {
+        app.handle_key(key('y')).expect("answer y");
+    }
+    let said = app.flash_text().unwrap_or_default();
+    assert!(!said.contains("nothing was started"), "refused: {said}");
+    asked
+}
+
 fn alive(pid: i32) -> bool {
     crate::running::runs(pid)
 }
@@ -289,7 +305,7 @@ fn a_restart_of_a_remote_tab_starts_it_on_its_host_again() {
     scene.run(|scene| {
         let mut app = scene.app();
         let first = scene.tab(&mut app);
-        app.restart_active_tab_now();
+        assert!(restart(&mut app), "a live program ended unasked");
         land(&mut app);
         let second = scene.start(2);
         assert!(!alive(first), "the first copy runs beside the second");
@@ -303,7 +319,7 @@ fn a_restart_of_a_remote_tab_starts_it_on_its_host_again() {
             !alive(second) && tabs(&mut app).active().is_closed()
         });
         saved_as_remote(&mut app, "rt-again");
-        app.restart_active_tab_now();
+        assert!(!restart(&mut app), "it asked to end an ended program");
         land(&mut app);
         let third = scene.start(3);
         assert_eq!(host_of(&mut app).as_deref(), Some("rt-again"));
@@ -330,7 +346,7 @@ fn a_restart_of_an_unreachable_remote_tab_never_runs_here() {
         });
         assert!(alive(first), "the program ended with the link");
         saved_as_remote(&mut app, "rt-far-only");
-        app.restart_active_tab_now();
+        assert!(restart(&mut app), "a live program ended unasked");
         eventually("the restart to say the host can't be reached", || {
             shown(&mut app).contains("rt-far-only can't be reached")
         });
@@ -360,7 +376,10 @@ fn a_remote_tab_that_never_started_restarts_on_its_host() {
         assert!(scene.starts().is_empty(), "{:?}", scene.starts());
         assert_eq!(host_of(&mut app).as_deref(), Some("rt-late"));
         saved_as_remote(&mut app, "rt-late");
-        app.restart_active_tab_now();
+        assert!(
+            !restart(&mut app),
+            "it asked to end a program that never ran"
+        );
         saved_as_remote(&mut app, "rt-late");
         scene.note_way(None, &[]);
         land(&mut app);
