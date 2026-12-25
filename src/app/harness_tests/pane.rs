@@ -2199,3 +2199,51 @@ fn an_overlay_s_silent_end_draws_the_frame_that_closes_it() {
         }
     });
 }
+
+/// An overlay whose program has ended where no frame can take it down marks
+/// one frame, not one a pass: below the size a frame is laid out in, and with
+/// no terminal attached. A mark a pass has the loop wait for nothing, so it
+/// spins until the terminal grows or comes back.
+#[test]
+fn an_ended_overlay_no_frame_can_take_down_marks_one_frame() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        for (right, detached) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            if detached {
+                let socket = tmp.path().join("SAGE.sock");
+                app.runtime.own_jar =
+                    Some(crate::pane::jar::session::OwnJar::named("SAGE", socket));
+                assert!(!app.has_terminal(), "premise: nothing to draw on");
+            } else {
+                app.view.term_size = (9, 2);
+                assert!(app.frame_too_small(), "premise: no room for a frame");
+            }
+            let context = app.view.project().context_path.clone();
+            let wake = app.make_pane_wake();
+            let ends = crate::pane::Pane::spawn("true", 24, 80, tmp.path(), &context, wake);
+            let project = app.runtime.project_mut();
+            if right {
+                project.top_overlay_right = Some(ends.unwrap());
+            } else {
+                project.top_overlay = Some(ends.unwrap());
+            }
+            let mut patience = crate::patience::Patience::new("the overlay's end marked");
+            while !app.drain_pane_output().0 {
+                patience.tick(String::new);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let mut passes = 0;
+            for _ in 0..50 {
+                if !detached {
+                    screen_rows(&mut app, 9, 2);
+                }
+                passes += usize::from(app.drain_pane_output().0);
+            }
+            assert!(
+                passes <= 1,
+                "right={right} detached={detached}: {passes} of 50 idle passes asked for a frame"
+            );
+        }
+    });
+}
