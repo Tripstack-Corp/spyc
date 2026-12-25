@@ -138,9 +138,14 @@ impl Journal {
     /// its removal.
     pub fn replace(&mut self, inner: impl Into<String>) {
         let inner = inner.into();
-        self.changes
-            .retain(|c| !matches!(c, Change::Replaced { inner: r } if *r == inner));
+        self.forget_replacement(&inner);
         self.changes.push(Change::Replaced { inner });
+    }
+
+    /// `inner` has the archive's bytes after all.
+    pub fn forget_replacement(&mut self, inner: &str) {
+        self.changes
+            .retain(|c| !matches!(c, Change::Replaced { inner: r } if r == inner));
     }
 
     /// Where an index path shows up now, after every pending rename. Renames

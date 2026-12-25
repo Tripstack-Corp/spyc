@@ -7,6 +7,7 @@ use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use super::archive::CopyIn;
 use super::state::folder::{FolderOpen, Found};
 use super::state::{PagerRequest, ProjectId, Side};
 use super::{App, Effect, PaneInput, PaneTarget, Wake, pager_handler};
@@ -272,8 +273,36 @@ fn stopped_outcome(op: &FileOp) -> impl FnOnce(String) -> FileOutcome + Send + '
 fn copies_to(op: &FileOp) -> Option<&Path> {
     match op {
         FileOp::Copy { dest, .. } => Some(dest),
-        FileOp::RenameEach { pairs, .. } => pairs.first().map(|(_, dest)| dest.as_path()),
+        FileOp::RenameEach {
+            pairs,
+            is_move: false,
+        } => pairs.first().map(|(_, dest)| dest.as_path()),
         _ => None,
+    }
+}
+
+/// Each file `op` copies, and the path it copies it to.
+fn copied(op: &FileOp) -> Vec<(PathBuf, PathBuf)> {
+    let to = |from: &PathBuf, dest: &PathBuf| {
+        let name = from.file_name().filter(|_| dest.is_dir());
+        let at = name.map_or_else(|| dest.clone(), |name| dest.join(name));
+        (from.clone(), at)
+    };
+    match op {
+        FileOp::Copy { paths, dest } => paths.iter().map(|from| to(from, dest)).collect(),
+        FileOp::RenameEach { pairs, .. } => pairs.iter().map(|(from, at)| to(from, at)).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Run `op`, a copy into an archive.
+fn run_copy_in(op: &FileOp, copy_in: &CopyIn) -> FileOutcome {
+    let files = copied(op);
+    crate::pause::at_once_made("copy.begun");
+    FileOutcome::Copied {
+        count: files.len(),
+        dest: copies_to(op).map_or_default(Path::to_path_buf),
+        result: copy_in.copy(&files),
     }
 }
 
@@ -323,7 +352,6 @@ pub fn run_file_op(op: FileOp) -> FileOutcome {
         FileOp::Copy { paths, dest } => {
             let count = paths.len();
             let paths_ref: Vec<&std::path::Path> = paths.iter().map(PathBuf::as_path).collect();
-            crate::pause::at_once_made("copy.begun");
             let result =
                 crate::fs::ops::copy_selection_to(&paths_ref, &dest).map_err(|e| e.to_string());
             FileOutcome::Copied {
@@ -346,15 +374,16 @@ pub fn run_file_op(op: FileOp) -> FileOutcome {
         FileOp::RenameEach { pairs, is_move } => {
             let count = pairs.len();
             let mut result = Ok(());
+            let mut apart = crate::fs::ops::Apart::default();
             for (src, dest) in &pairs {
                 // `dispatch_selection` with a single source + non-existent dest
                 // renames; with an existing dir it moves into it — either is a
                 // sensible outcome for a per-file target.
                 let one = [src.as_path()];
                 let r = if is_move {
-                    crate::fs::ops::move_selection_to(&one, dest)
+                    crate::fs::ops::move_selection_by(&one, dest, &mut apart)
                 } else {
-                    crate::fs::ops::copy_selection_to(&one, dest)
+                    crate::fs::ops::copy_selection_by(&one, dest, &mut apart)
                 };
                 if let Err(e) = r {
                     result = Err(format!("{}: {e}", src.display()));
@@ -508,6 +537,7 @@ impl App {
             return (false, Vec::new());
         }
         let changed = !(landed.iter()).all(|(_, outcome)| outcome.changes_nothing());
+        self.settle_copies_in();
         let mut effects = Vec::new();
         for (origin, outcome) in landed {
             let outcome = self.for_its_opening(outcome);
@@ -800,12 +830,17 @@ impl App {
             FileOp::OpenFolder(_) | FileOp::FindGone { .. } | FileOp::Relist { .. }
         );
         let cooking = cooks.then(|| self.start_cooking());
-        let copy_in = copies_to(&op).and_then(|dest| self.copy_in(dest));
+        let places = || copied(&op).into_iter().map(|(_, at)| at).collect();
+        let copy_in = copies_to(&op).and_then(|dest| self.copy_in(dest, places));
         super::landing::spawn_worker(
             results,
             move || {
-                let (_cooking, _copy_in) = (cooking, copy_in);
-                (origin, run_file_op(op))
+                let _cooking = cooking;
+                let outcome = match copy_in {
+                    Some(copy_in) => run_copy_in(&op, &copy_in),
+                    None => run_file_op(op),
+                };
+                (origin, outcome)
             },
             move |message| (origin, stopped(message)),
         );

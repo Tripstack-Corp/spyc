@@ -11,6 +11,12 @@
 //! rather than every BSD flag; `std::fs::copy` carries Unix permissions but not
 //! xattrs / ACLs / reflinks.
 
+mod apart;
+mod kept;
+
+pub use apart::{Apart, end_running, take_away_running};
+
+use super::atomic;
 use std::fs;
 use std::io;
 use std::io::BufRead as _;
@@ -154,12 +160,20 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
 /// `fs::copy` would open it with `O_TRUNC` and silently zero it) or when
 /// `dst` lies inside the `src` tree (else the recursion re-discovers the
 /// directories it just created and descends until `ENAMETOOLONG`).
+///
+/// Each file arrives whole or not at all ([`copy_file`]). A folder isn't one step:
+/// what arrived before a failure stays.
 pub fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
-    reject_self_or_nested(src, dst, "copy")?;
-    copy_tree_recursive(src, dst)
+    copy_tree_by(src, dst, &mut Apart::default())
 }
 
-fn copy_tree_recursive(src: &Path, dst: &Path) -> io::Result<()> {
+/// [`copy_tree`], one of an operation's copies, which share `apart`.
+pub fn copy_tree_by(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
+    reject_self_or_nested(src, dst, "copy")?;
+    copy_tree_recursive(src, dst, apart)
+}
+
+fn copy_tree_recursive(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
     let md = fs::symlink_metadata(src)?;
     if md.file_type().is_symlink() {
         #[cfg(unix)]
@@ -181,19 +195,144 @@ fn copy_tree_recursive(src: &Path, dst: &Path) -> io::Result<()> {
             let entry = entry?;
             let child_src = entry.path();
             let child_dst = dst.join(entry.file_name());
-            copy_tree_recursive(&child_src, &child_dst)?;
+            copy_tree_recursive(&child_src, &child_dst, apart)?;
         }
         return Ok(());
     }
-    fs::copy(src, dst)?;
+    copy_file(src, dst, apart)
+}
+
+/// Copy the file `src` to `dst`, following a link there. The copy takes the place
+/// of a file at `dst` only once it is whole, so one that fails leaves that file as
+/// it was, and no part of its own.
+///
+/// What was refused when files were written in place still is: a file this user
+/// can't write, and one of another user's, whose owner a new file can't be given.
+/// So is one in a folder that takes no new file, though it could be written in
+/// place: a failure there would destroy it.
+///
+/// On macOS the copy has the flags and the ACL the system gives one, but only once
+/// it is in place: some refuse the rename.
+fn copy_file(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
+    let at = led_to(dst)?;
+    let old = match fs::metadata(&at) {
+        Ok(old) => Some(old),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    if let Some(old) = &old {
+        if !old.is_file() && !old.is_dir() {
+            // A device or a FIFO is written into.
+            return copy_bytes(src, &at);
+        }
+        let opened = fs::OpenOptions::new().write(true).open(&at);
+        opened.map_err(|e| {
+            let why = format!("{} can't be replaced: {e}", at.display());
+            io::Error::new(e.kind(), why)
+        })?;
+    }
+    let folder = at.parent().filter(|p| !p.as_os_str().is_empty());
+    let made = apart
+        .inside(folder.unwrap_or(Path::new(".")))?
+        .join(apart::NEW);
+    let copied = copy_bytes(src, &made);
+    if copied.is_ok() {
+        crate::pause::at_once_made("copy.made");
+    }
+    let kept = kept::let_go(&made);
+    let copied = copied
+        .and_then(|()| old.map_or(Ok(()), |old| as_the_old_one(&made, &old)))
+        .and_then(|()| fs::rename(&made, &at));
+    if let Err(e) = copied {
+        let _ = fs::remove_file(&made);
+        return Err(e);
+    }
+    atomic::did(atomic::Step::Renamed);
+    if let Some(kept) = kept.filter(|_| !apart.unlocked) {
+        kept.give_back();
+    }
     Ok(())
+}
+
+/// Give `made`, whole and about to replace `old`, that one's owner and group, and
+/// have its bytes on the disk: one that fills up may say so only then.
+fn as_the_old_one(made: &Path, old: &fs::Metadata) -> io::Result<()> {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, chown};
+    let new = fs::metadata(made)?;
+    if new.uid() != old.uid() {
+        chown(made, Some(old.uid()), None).map_err(|e| {
+            let why = format!("the file there is another user's, and is kept: {e}");
+            io::Error::new(e.kind(), why)
+        })?;
+    }
+    if new.gid() != old.gid() {
+        let given = chown(made, None, Some(old.gid())).is_ok();
+        let mode = mode_for(new.mode() & 0o777, given);
+        fs::set_permissions(made, fs::Permissions::from_mode(mode))?;
+    }
+    // One its owner can't read can't be opened to ask.
+    fs::File::open(made).map_or(Ok(()), |file| atomic::flush_file(&file))
+}
+
+/// The mode for a file that replaces one and was to have `mode`: that one, or, when
+/// it isn't of the old one's group, no more for its group than for anyone.
+pub const fn mode_for(mode: u32, same_group: bool) -> u32 {
+    if same_group {
+        return mode;
+    }
+    mode & (0o707 | (mode & 0o007) << 3)
+}
+
+/// Where a file written to `path` goes: `path`, or what the links there lead to,
+/// whether anything is there or not.
+fn led_to(path: &Path) -> io::Result<PathBuf> {
+    let mut at = path.to_path_buf();
+    // As many as Linux follows.
+    for _ in 0..40 {
+        let Ok(to) = fs::read_link(&at) else {
+            return Ok(at);
+        };
+        at = at.parent().unwrap_or(Path::new("")).join(to);
+    }
+    Err(rustix::io::Errno::LOOP.into())
+}
+
+/// `std::fs::copy`, a test's [`halfway`] in it.
+fn copy_bytes(src: &Path, dst: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    if let Some(meanwhile) = HALFWAY.take() {
+        let all = fs::read(src)?;
+        fs::write(dst, &all[..all.len() / 2])?;
+        meanwhile()?;
+    }
+    fs::copy(src, dst).map(drop)
+}
+
+#[cfg(test)]
+type Meanwhile = Box<dyn FnOnce() -> io::Result<()>>;
+
+#[cfg(test)]
+thread_local! {
+    static HALFWAY: std::cell::RefCell<Option<Meanwhile>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Test-only: with half the bytes of this thread's next file copied, run
+/// `meanwhile`. The copy fails if that does.
+#[cfg(test)]
+fn halfway(meanwhile: impl FnOnce() -> io::Result<()> + 'static) {
+    HALFWAY.set(Some(Box::new(meanwhile)));
 }
 
 /// Move `src` to `dst`. Tries a cheap `rename` first and falls back to
 /// `copy_tree` + `remove_tree` only when the rename fails with EXDEV
 /// (cross-filesystem). All other rename errors propagate — we never mask
 /// a permissions or destination-exists error with a sneaky copy.
+#[cfg(test)]
 pub fn move_tree(src: &Path, dst: &Path) -> io::Result<()> {
+    move_tree_by(src, dst, &mut Apart::default())
+}
+
+fn move_tree_by(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
     // Refuse same-file / dir-into-itself up front, matching `mv(1)`.
     // (A bare `rename(src, src)` is a silent no-op and an EXDEV move into
     // the source's own subtree would fall through to `copy_tree`.)
@@ -201,7 +340,7 @@ pub fn move_tree(src: &Path, dst: &Path) -> io::Result<()> {
     match fs::rename(src, dst) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
-            copy_tree(src, dst)?;
+            copy_tree_by(src, dst, apart)?;
             remove_tree(src)
         }
         Err(e) => Err(e),
@@ -295,19 +434,30 @@ fn canonical_target(path: &Path) -> Option<PathBuf> {
 /// - Otherwise — multi-source into a non-existing or non-directory dest —
 ///   returns `InvalidInput`.
 pub fn copy_selection_to(sources: &[&Path], dest: &Path) -> io::Result<()> {
-    dispatch_selection(sources, dest, copy_tree, "copy")
+    copy_selection_by(sources, dest, &mut Apart::default())
+}
+
+/// [`copy_selection_to`], one of an operation's copies, which share `apart`.
+pub fn copy_selection_by(sources: &[&Path], dest: &Path, apart: &mut Apart) -> io::Result<()> {
+    dispatch_selection(sources, dest, apart, copy_tree_by, "copy")
 }
 
 /// Move semantics, same dispatch as `copy_selection_to` but using
 /// `move_tree` underneath.
 pub fn move_selection_to(sources: &[&Path], dest: &Path) -> io::Result<()> {
-    dispatch_selection(sources, dest, move_tree, "move")
+    move_selection_by(sources, dest, &mut Apart::default())
+}
+
+/// [`move_selection_to`], one of an operation's moves, which share `apart`.
+pub fn move_selection_by(sources: &[&Path], dest: &Path, apart: &mut Apart) -> io::Result<()> {
+    dispatch_selection(sources, dest, apart, move_tree_by, "move")
 }
 
 fn dispatch_selection(
     sources: &[&Path],
     dest: &Path,
-    one: fn(&Path, &Path) -> io::Result<()>,
+    apart: &mut Apart,
+    one: fn(&Path, &Path, &mut Apart) -> io::Result<()>,
     verb: &str,
 ) -> io::Result<()> {
     if sources.is_empty() {
@@ -322,12 +472,12 @@ fn dispatch_selection(
                     format!("cannot {verb}: source has no file name"),
                 ));
             };
-            one(src, &dest.join(name))?;
+            one(src, &dest.join(name), apart)?;
         }
         return Ok(());
     }
     if !dest_exists && sources.len() == 1 {
-        return one(sources[0], dest);
+        return one(sources[0], dest, apart);
     }
     Err(io::Error::new(
         io::ErrorKind::InvalidInput,
@@ -477,6 +627,9 @@ pub fn read_hex_window(path: &Path, cap: usize) -> io::Result<(Vec<u8>, bool)> {
     let truncated = matches!(f.read(&mut probe), Ok(n) if n > 0);
     Ok((buf, truncated))
 }
+
+#[cfg(test)]
+mod apart_tests;
 
 #[cfg(test)]
 mod tests {
@@ -730,6 +883,247 @@ mod tests {
         let dest = tmp.path().join("notyet"); // does not exist
         let err = copy_selection_to(&[&a, &b], &dest).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    pub(super) fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path).unwrap().permissions().mode() & 0o7777
+    }
+
+    fn set_mode(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    pub(super) const OLD: &str = "the old one\n";
+    pub(super) const NEW: &str = "the new one\n";
+
+    /// A file `a.txt` to copy, holding [`NEW`], and a folder that has another,
+    /// holding [`OLD`].
+    pub(super) fn over_another(tmp: &Path) -> (PathBuf, PathBuf) {
+        let (from, dest) = (tmp.join("from"), tmp.join("dest"));
+        fs::create_dir(&from).unwrap();
+        fs::create_dir(&dest).unwrap();
+        fs::write(from.join("a.txt"), NEW).unwrap();
+        fs::write(dest.join("a.txt"), OLD).unwrap();
+        (from.join("a.txt"), dest)
+    }
+
+    /// This thread's next file is copied by half, as on a disk that fills up.
+    fn fills_up() {
+        halfway(|| Err(io::ErrorKind::StorageFull.into()));
+    }
+
+    #[test]
+    fn a_copy_that_fails_keeps_the_file_it_was_to_replace() {
+        let tmp = tempdir().unwrap();
+        let (from, dest) = over_another(tmp.path());
+        fills_up();
+        let err = copy_selection_to(&[&from], &dest).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::StorageFull);
+        assert_eq!(fs::read_to_string(dest.join("a.txt")).unwrap(), OLD);
+        assert_eq!(names(&dest), ["a.txt"], "beside it");
+        copy_selection_to(&[&from], &dest).unwrap();
+        assert_eq!(fs::read_to_string(dest.join("a.txt")).unwrap(), NEW);
+        assert_eq!(names(&dest), ["a.txt"], "beside it");
+    }
+
+    /// In a folder others can write to, none of them reaches what isn't whole yet.
+    #[test]
+    fn a_file_is_made_where_nobody_else_reaches_it() {
+        let tmp = tempdir().unwrap();
+        let (from, dest) = over_another(tmp.path());
+        halfway({
+            let dest = dest.clone();
+            move || {
+                let beside = names(&dest);
+                let [apart, _old] = &beside[..] else {
+                    panic!("{beside:?}");
+                };
+                assert_eq!(mode(&dest.join(apart)), 0o700, "{apart}");
+                Ok(())
+            }
+        });
+        copy_selection_to(&[&from], &dest).unwrap();
+        assert_eq!(names(&dest), ["a.txt"]);
+    }
+
+    #[test]
+    fn a_copy_that_fails_leaves_no_part_under_a_new_name() {
+        let tmp = tempdir().unwrap();
+        let (from, dest) = over_another(tmp.path());
+        fills_up();
+        assert!(copy_selection_to(&[&from], &dest.join("b.txt")).is_err());
+        assert_eq!(names(&dest), ["a.txt"]);
+    }
+
+    /// A folder copied over one of its name: what it has besides stays, each file
+    /// that arrived is whole, and the one that failed is as it was.
+    #[test]
+    fn a_folder_copied_over_another_that_fails_keeps_the_old_file() {
+        let tmp = tempdir().unwrap();
+        let (from, dest) = over_another(tmp.path());
+        let (from, over) = (from.parent().unwrap(), dest.join("from"));
+        fs::create_dir(&over).unwrap();
+        fs::write(over.join("a.txt"), OLD).unwrap();
+        fs::write(over.join("own.txt"), "its own\n").unwrap();
+        fills_up();
+        assert!(copy_selection_to(&[from], &dest).is_err());
+        assert_eq!(fs::read_to_string(over.join("a.txt")).unwrap(), OLD);
+        assert_eq!(names(&over), ["a.txt", "own.txt"]);
+        copy_selection_to(&[from], &dest).unwrap();
+        assert_eq!(fs::read_to_string(over.join("a.txt")).unwrap(), NEW);
+        assert_eq!(names(&over), ["a.txt", "own.txt"]);
+    }
+
+    /// A link where the copy goes stays one, and what it leads to is replaced, or
+    /// made when nothing is there.
+    #[test]
+    fn a_copy_over_a_link_goes_where_it_leads() {
+        for there in [true, false] {
+            let tmp = tempdir().unwrap();
+            let (from, dest) = over_another(tmp.path());
+            let (link, far) = (dest.join("a.txt"), tmp.path().join("far"));
+            fs::create_dir(&far).unwrap();
+            fs::remove_file(&link).unwrap();
+            std::os::unix::fs::symlink("../far/b.txt", &link).unwrap();
+            let had: &[&str] = if there { &["b.txt"] } else { &[] };
+            if there {
+                fs::write(far.join("b.txt"), OLD).unwrap();
+            }
+            fills_up();
+            assert!(copy_selection_to(&[&from], &dest).is_err());
+            assert_eq!(names(&far), had);
+            if there {
+                assert_eq!(fs::read_to_string(far.join("b.txt")).unwrap(), OLD);
+            }
+            copy_selection_to(&[&from], &dest).unwrap();
+            assert!(link.is_symlink(), "there {there}");
+            assert_eq!(fs::read_to_string(far.join("b.txt")).unwrap(), NEW);
+            assert_eq!((names(&far).len(), names(&dest).len()), (1, 1));
+        }
+    }
+
+    /// Links that lead round to themselves lead to no file.
+    #[test]
+    fn a_copy_over_links_in_a_circle_is_refused() {
+        let tmp = tempdir().unwrap();
+        let (from, dest) = over_another(tmp.path());
+        fs::remove_file(dest.join("a.txt")).unwrap();
+        std::os::unix::fs::symlink("b.txt", dest.join("a.txt")).unwrap();
+        std::os::unix::fs::symlink("a.txt", dest.join("b.txt")).unwrap();
+        assert!(copy_selection_to(&[&from], &dest).is_err());
+        assert_eq!(names(&dest), ["a.txt", "b.txt"]);
+    }
+
+    #[test]
+    fn a_copy_over_a_read_only_file_is_refused() {
+        let tmp = tempdir().unwrap();
+        let (from, dest) = over_another(tmp.path());
+        set_mode(&dest.join("a.txt"), 0o444);
+        let err = copy_selection_to(&[&from], &dest).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(fs::read_to_string(dest.join("a.txt")).unwrap(), OLD);
+        assert_eq!(names(&dest), ["a.txt"]);
+    }
+
+    /// No file can be made beside the old one, so it is kept, and which folder it
+    /// is is said.
+    #[test]
+    fn a_copy_over_a_file_in_a_read_only_folder_is_refused() {
+        let tmp = tempdir().unwrap();
+        let (from, dest) = over_another(tmp.path());
+        set_mode(&dest, 0o555);
+        let copied = copy_selection_to(&[&from], &dest);
+        set_mode(&dest, 0o755);
+        let err = copied.unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        let folder = dest.display().to_string();
+        assert!(err.to_string().contains(&folder), "{err}");
+        assert_eq!(fs::read_to_string(dest.join("a.txt")).unwrap(), OLD);
+    }
+
+    #[test]
+    fn a_copy_over_a_folder_is_refused() {
+        let tmp = tempdir().unwrap();
+        let (from, dest) = over_another(tmp.path());
+        fs::remove_file(dest.join("a.txt")).unwrap();
+        fs::create_dir(dest.join("a.txt")).unwrap();
+        assert!(copy_selection_to(&[&from], &dest).is_err());
+        assert_eq!(names(&dest), ["a.txt"]);
+        assert_eq!(names(&dest.join("a.txt")), [] as [String; 0]);
+    }
+
+    /// The new file has the mode of the one copied and the group of the one it
+    /// replaces.
+    #[test]
+    fn a_copy_over_a_file_has_its_own_mode_and_the_old_ones_group() {
+        use std::os::unix::fs::MetadataExt as _;
+        let tmp = tempdir().unwrap();
+        let (from, dest) = over_another(tmp.path());
+        let at = dest.join("a.txt");
+        set_mode(&from, 0o640);
+        set_mode(&at, 0o600);
+        // One this user may give a file, if there is one but the folder's.
+        let made = fs::metadata(&at).unwrap().gid();
+        let group = (rustix::process::getgroups().unwrap().into_iter())
+            .map(rustix::process::Gid::as_raw)
+            .find(|gid| *gid != made && std::os::unix::fs::chown(&at, None, Some(*gid)).is_ok());
+        copy_selection_to(&[&from], &dest).unwrap();
+        assert_eq!(mode(&at), 0o640);
+        assert_eq!(fs::metadata(&at).unwrap().gid(), group.unwrap_or(made));
+    }
+
+    /// The first is halfway when the second goes to the same name and ends: what
+    /// is there is whole all the while.
+    #[test]
+    fn two_copies_to_one_name_each_put_a_whole_file_there() {
+        let tmp = tempdir().unwrap();
+        let (from, dest) = over_another(tmp.path());
+        let other = tmp.path().join("a.txt");
+        fs::write(&other, "another\n").unwrap();
+        let at = dest.join("a.txt");
+        halfway({
+            let (at, dest) = (at.clone(), dest.clone());
+            move || {
+                assert_eq!(fs::read_to_string(&at)?, OLD);
+                copy_selection_to(&[&other], &dest)?;
+                assert_eq!(fs::read_to_string(&at)?, "another\n");
+                Ok(())
+            }
+        });
+        copy_selection_to(&[&from], &dest).unwrap();
+        assert_eq!(fs::read_to_string(&at).unwrap(), NEW);
+        assert_eq!(names(&dest), ["a.txt"]);
+    }
+
+    /// A FIFO or a device is written into, never replaced by a file.
+    #[test]
+    fn a_copy_over_a_fifo_leaves_it_one() {
+        use crate::fork_lock::Fork as _;
+        use std::os::unix::fs::FileTypeExt as _;
+        let tmp = tempdir().unwrap();
+        let (from, dest) = over_another(tmp.path());
+        let at = dest.join("a.txt");
+        fs::remove_file(&at).unwrap();
+        let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
+            .arg(&at)
+            .fork_status();
+        assert!(made.unwrap().success(), "mkfifo");
+        // Open for both, it lets the copy open it at once.
+        let _open = File::options().read(true).write(true).open(&at).unwrap();
+        let _ = copy_selection_to(&[&from], &dest);
+        assert!(fs::metadata(&at).unwrap().file_type().is_fifo());
+        assert_eq!(names(&dest), ["a.txt"]);
     }
 
     #[test]

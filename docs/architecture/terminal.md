@@ -349,8 +349,12 @@ string runs crossterm's formatting (allocates) and reads `$TMUX` via `getenv`
 and `exit` runs atexit handlers and flushes stdio. Any of those in a handler is
 a latent deadlock or corruption that shows up only when a signal lands at the
 wrong instant — the hardest possible thing to reproduce. So the handler is
-exactly `write` + `tcsetattr` + `_exit`, and everything it needs is computed
-before the signal can arrive.
+`write` + `tcsetattr`, then the folder of each `c` still running removed
+(`unlink`, `rmdir`), then `_exit`, and everything it needs is computed before
+the signal can arrive: a copy puts its folder's paths in a fixed array of
+atomic pointers as it makes the folder (`fs/ops/apart.rs`), and whoever swaps
+one out has it alone. That removal is the only step that waits on a disk, so it
+comes last, with an `alarm` that ends spyc after a second.
 
 Load-bearing because the failure is *someone else's* terminal, after spyc is
 gone: without the restore, `pkill spyc` or a closed terminal leaves the shell on

@@ -266,13 +266,31 @@ Inside the **inventory view** (`i`):
 - **x / d** remove item to graveyard
 - **ESC** return to directory view
 
+A `p` that fails part-way, as on a full disk, leaves no part of the file and keeps
+the item. On a disk that refuses the file's mode, the file is put without it, no
+more open to others than the item was, and spyc says so. A `p` of several items
+goes on past one that fails. It says how many weren't put, how many lost their
+mode and why the first one did: `1 of 3 not put, 2 lost their mode: a.txt already
+exists`.
+
 Picks feed into file operations and shell commands, where they become
 `%`. Inventory files are put down with `p` or piped to the pane with
 `^a i`.
 
 ## File operations
 
-- **c** copy selection to a destination
+- **c** copy selection to a destination. A file already there under the same
+  name is replaced only once the new one is whole: a copy that fails, as on a
+  full disk, leaves the old file as it was and no part of the new one. A link
+  there stays a link, and the file it leads to is replaced. A read-only file,
+  another user's file and a file in a folder you can't write to are not
+  replaced, and spyc says why. The file's other hard links keep the old text.
+  Until it is whole, the new file is in a hidden `.spyc-copy-` folder beside
+  its place, which the list leaves out as it does every dotfile (`a`
+  shows them). A copy still running when you quit, or when the terminal
+  closes, ends there and its folder goes. A spyc killed with `kill -9` leaves
+  the folder, and the next `c` of a file into the folder it is in removes it;
+  one that another spyc is still copying into stays
 - **M** move selection to a destination
 - **R** remove selection (with confirmation). The prompt counts
   files inside any selected directory and surfaces the total

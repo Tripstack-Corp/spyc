@@ -396,7 +396,8 @@ extern "C" fn signal_noop(_: libc::c_int) {}
 /// its own, which no hangup of the terminal reaches.
 ///
 /// Async-signal-safe by construction: a signal to each master, two atomic reads, a `write` each of at most two strings built at startup
-/// to a descriptor that never waits (`RESTORE_OUT`), one `tcsetattr`, then `_exit`. No allocation, no locks, no stdio (`exit`
+/// to a descriptor that never waits (`RESTORE_OUT`), one `tcsetattr`, the folder of each copy still running
+/// removed (`fs::ops::take_away_running`), then `_exit`. No allocation, no locks, no stdio (`exit`
 /// would run atexit handlers and flush buffers — neither is safe here).
 extern "C" fn signal_terminate(sig: libc::c_int) {
     // A stop of spyc's wait for its own jar: signal-hook's handler calls this
@@ -405,8 +406,8 @@ extern "C" fn signal_terminate(sig: libc::c_int) {
         return;
     }
     crate::remote::own_session::end_from_a_signal_handler();
-    // SAFETY: the only calls here are `write`, `tcsetattr` and `_exit`, all
-    // async-signal-safe per POSIX. The statics are read-only by now; an
+    // SAFETY: the only calls here are `write`, `tcsetattr`, `signal`, `alarm`,
+    // `_exit` and those of `take_away_running`, all async-signal-safe. The statics are read-only by now; an
     // uninitialized one (signal before `setup_terminal`) just skips its step.
     unsafe {
         let in_tmux = RESTORE_IN_TMUX.load(Ordering::SeqCst);
@@ -424,9 +425,25 @@ extern "C" fn signal_terminate(sig: libc::c_int) {
         if let Some(termios) = ORIGINAL_TERMIOS.get() {
             libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, termios);
         }
+        // The one step here that waits, on the disk a copy goes to: last, and
+        // ended after a second.
+        ENDED_BY.store(sig, Ordering::SeqCst);
+        let late = signal_late as *const () as libc::sighandler_t;
+        libc::signal(libc::SIGALRM, late);
+        libc::alarm(1);
+        crate::fs::ops::take_away_running();
         // 128 + signum is the shell's own convention for death by signal.
         libc::_exit(128 + sig);
     }
+}
+
+/// The signal [`signal_terminate`] ends spyc for.
+static ENDED_BY: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// `SIGALRM` once [`signal_terminate`] has waited long enough: die without the rest.
+extern "C" fn signal_late(_: libc::c_int) {
+    // SAFETY: `_exit` is async-signal-safe.
+    unsafe { libc::_exit(128 + ENDED_BY.load(Ordering::SeqCst)) }
 }
 
 /// Install no-op handlers for SIGINT and SIGQUIT so spyc never dies

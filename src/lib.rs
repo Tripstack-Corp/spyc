@@ -679,10 +679,12 @@ fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
     if let Some(handover) = app.take_handover() {
         mcp::stop_status_trace();
         let _ = stderr_capture::finish();
+        fs::ops::end_running();
         restore?;
         return app.hand_over(&handover);
     }
     app.end_loop(&result);
+    fs::ops::end_running();
     say_worker_panics();
     mcp::stop_status_trace();
     // A print that fails panics: a terminal gone since the restore must not
@@ -711,6 +713,7 @@ fn end_without_terminal(app: &mut App, result: &Result<()>) {
     // and the `Tui`'s drop prints after `finish` returns.
     stderr_capture::without_terminal();
     app.end_loop(result);
+    fs::ops::end_running();
     say_worker_panics();
     mcp::stop_status_trace();
 }

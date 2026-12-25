@@ -205,6 +205,8 @@ impl App {
                         .filter(|mount| mount.journal.is_addition(&inner))
                         .map(|mount| mount.staging_root.join(&inner));
                     if let Some(mount) = self.state.mounts.get_mut(&archive) {
+                        let at = mount.staging_root.join(mount.place_of(&inner));
+                        self.runtime.archive_shared.copies.let_go(&at);
                         if staged.is_some() {
                             mount.forget_addition(&inner);
                         } else {
