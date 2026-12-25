@@ -600,6 +600,7 @@ impl App {
                 };
                 format!("{}{ro}{pending}", mount.format().label())
             });
+        let claimed = self.claimed_field();
         let ignore = &self.state.active_project().config.ignore_masks;
         let mask = |on, group| status_flags::MaskFlag {
             on,
@@ -618,6 +619,7 @@ impl App {
                 sort: col.sort_order,
                 sort_reversed: col.sort_reversed,
                 archive: archive_tag.as_deref(),
+                claimed: claimed.as_ref(),
                 bg: bg_tag.as_deref(),
             },
             self.state.status_flags(),

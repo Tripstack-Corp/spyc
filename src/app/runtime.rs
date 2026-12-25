@@ -332,6 +332,10 @@ pub(super) struct Runtime {
     /// The branch and worktree of each agent on the board in view, landed with
     /// `Wake::BoardPlaces`; `settle_agent_board` drains it.
     pub(super) board_places: super::agent_board::places::Places,
+    /// What each scope claim covers and where each open column is
+    /// (`app::claimed_files`), woken by `Wake::ClaimLooks` and drained by
+    /// `apply_claim_looks`.
+    pub(super) claim_looks: Landing<super::claimed_files::Looked>,
     /// Where off-thread archive ops (`Effect::Archive`) land: mount,
     /// materialize, clean. Same shape as `graveyard_results` — the worker lands
     /// and wakes with `Message::Wake(Wake::Archive)`, `apply_archive_outcomes` drains.
@@ -583,6 +587,7 @@ impl Runtime {
             watch_notes: Landing::default(),
             away_recaps: super::away_recap::AwayRecaps::default(),
             board_places: super::agent_board::places::Places::default(),
+            claim_looks: Landing::default(),
             archive_results: Landing::default(),
             archive_shared: super::archive::Shared::default(),
             archive_mount_then: None,
@@ -694,6 +699,12 @@ impl Runtime {
                 .any(|t| t.info.id == pane_id)
                 .then_some(*id)
         })
+    }
+
+    /// Where the tab `pane_id` is: its project, and its index there.
+    pub(super) fn place_of_pane(&self, pane_id: &str) -> Option<(super::state::ProjectId, usize)> {
+        let (number, _) = self.tab_of_pane(pane_id)?;
+        Some((self.project_of_pane(pane_id)?, number - 1))
     }
 
     /// The tab `pane_id` in whichever project holds it, with its 1-based

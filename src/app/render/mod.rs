@@ -331,6 +331,7 @@ impl App {
         if self.runtime.project().top_overlay.is_none() {
             self.settle_list_grid(&layout);
         }
+        self.prepare_claimers();
         self.prepare_panes(&layout);
         layout
     }

@@ -40,11 +40,11 @@ pub(super) mod places;
 const TITLE: &str = "agents — Enter to go, s seen, < later, / to search, q to close";
 
 /// What a key on a row says once its tab is gone.
-const CLOSED: &str = "that tab has closed";
+pub(super) const CLOSED: &str = "that tab has closed";
 
 /// Whether the board lists a tab: it runs an agent, or its program has said
 /// what it is doing (OSC 7501), as `Space !` goes to such a tab too.
-fn listed(info: &TabInfo) -> bool {
+pub(super) fn listed(info: &TabInfo) -> bool {
     info.agent().kind() != AgentKind::Other || info.activity != AgentActivity::Unknown
 }
 
@@ -394,17 +394,13 @@ impl App {
         let Some(pane) = row.map(|row| row.pane.clone()) else {
             return;
         };
-        let found = self
-            .runtime
-            .project_of_pane(&pane)
-            .zip(self.runtime.tab_of_pane(&pane).map(|(number, _)| number));
-        let Some((project, number)) = found else {
+        let Some((project, tab)) = self.runtime.place_of_pane(&pane) else {
             view.flash = Some(CLOSED.to_owned());
             return;
         };
         self.clear_pager();
         self.view.needs_full_repaint = true;
-        self.go_to_agent(project, number - 1);
+        self.go_to_agent(project, tab);
     }
 }
 

@@ -521,6 +521,7 @@ mod board_later;
 mod board_news;
 mod board_places;
 mod branch_diff;
+mod claimed_files;
 mod claude_home;
 mod clicks;
 mod codex_home;

@@ -486,6 +486,7 @@ mod tests {
             Message::Wake(Wake::Image),
             Message::Wake(Wake::AwayRecap),
             Message::Wake(Wake::BoardPlaces),
+            Message::Wake(Wake::ClaimLooks),
             Message::Wake(Wake::WatchedFlat),
             Message::Wake(Wake::Archive),
             Message::Wake(Wake::PreviewReload),

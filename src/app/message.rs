@@ -168,6 +168,10 @@ pub enum Wake {
     /// on `runtime.board_places`. Payloadless, same shape as `AwayRecap`;
     /// `settle_agent_board` drains it before every wait.
     BoardPlaces,
+    /// What a scope claim covers, or where a column's directory is, landed on
+    /// `runtime.claim_looks`. Payloadless, same shape as `Image`;
+    /// `apply_claim_looks` drains it in the pre-recv scan.
+    ClaimLooks,
     /// The watch worker landed a note on `runtime.watch_notes`: a listing is
     /// too large to watch whole, or how far down it hears changed. Payloadless,
     /// same shape as `Image`; `apply_watch_notes` drains it in the pre-recv scan.

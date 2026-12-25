@@ -226,7 +226,7 @@ impl App {
         // drain + `mark_exited` finalized `is_closed` and BEFORE `recv` (see
         // `snapshot_pane_routing`).
         self.snapshot_pane_routing();
-        if self.apply_agent_hud_updates() {
+        if self.apply_agent_hud_updates() | self.apply_claim_looks() {
             ctx.draw.mark(3);
         }
     }
@@ -425,8 +425,9 @@ impl App {
 
         // Execute writable MCP commands buffered into `ctx.mcp_pending` (see
         // `drain_mcp_pending` — kept at this early loop position for the
-        // 5s read-after-write timeout contract).
-        if self.drain_mcp_pending(ctx) {
+        // 5s read-after-write timeout contract), then who claimed which file,
+        // which such a call may have changed.
+        if self.drain_mcp_pending(ctx) | self.settle_claimed_files() {
             ctx.draw.mark(3);
         }
 

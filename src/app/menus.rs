@@ -9,7 +9,8 @@
 //! pager from `pager_handler::pager_menu`; this module gathers the facts they
 //! decide from and opens the menu as a which-key popup that no chord armed.
 //! The git segment's adds a `:diff` row, run as typing `:diff` runs it;
-//! an entry's, inside a mounted archive, the archive's `:archive write`,
+//! an entry's a row that goes to each agent that claimed it
+//! (`claimed_files.rs`) and, inside a mounted archive, the archive's `:archive write`,
 //! `discard` and `unmount`; and the session segment's a `:name` row, which
 //! opens the `:` line holding `name` and the session's name, for editing.
 //!
@@ -88,11 +89,13 @@ impl App {
         Some((Target::PaneTab(facts), title))
     }
 
-    /// Open `target`'s menu, titled `title`. An entry's ends with the
-    /// archive's rows inside a mounted archive.
+    /// Open `target`'s menu, titled `title`. An entry's ends with a row for
+    /// each agent that claimed it (`claimed_files`), then the archive's rows
+    /// inside a mounted archive.
     fn open_menu(&mut self, target: Target, title: String) -> Option<Effect> {
         let mut rows = self.menu_rows(target);
         if matches!(target, Target::Entry(_)) {
+            rows.extend(self.claimer_rows());
             // What the staging watches saw since the loop last looked counts.
             self.note_staging_edits();
             rows.extend(self.archive_rows());

@@ -116,6 +116,7 @@ mod away_recap;
 mod bootstrap;
 mod capture;
 mod capture_starts;
+mod claimed_files;
 mod claude_home;
 mod clipboard;
 mod closes;
