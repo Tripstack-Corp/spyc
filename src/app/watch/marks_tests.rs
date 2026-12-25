@@ -420,9 +420,10 @@ fn an_unheard_change_outlasts_a_visit_elsewhere() {
 #[test]
 fn a_redraw_walks_both_columns_and_an_agents_stop_the_one_heard_in_part() {
     let tmp = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let root = repository(tmp.path());
-        let small = root.join("src/a");
+        let small = repository(other.path());
         let mut app = browsing(&small);
         app.open_second_commander_at(&root);
         let asked = |app: &mut App, side| {
