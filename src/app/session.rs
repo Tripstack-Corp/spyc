@@ -402,7 +402,7 @@ impl App {
     /// *commander*'s cwd (`right_cwd`, reopened on restore) or a *preview* file
     /// (`preview_path`). The two are mutually exclusive (a commander clears
     /// `right_pager`).
-    fn saved_vsplit(&self) -> Option<SavedVsplit> {
+    pub(super) fn saved_vsplit(&self) -> Option<SavedVsplit> {
         self.state.active_project().vsplit.map(|v| SavedVsplit {
             width_pct: v.width_pct,
             full_height: matches!(v.mode, VsplitMode::FullHeight),

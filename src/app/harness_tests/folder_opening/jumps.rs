@@ -28,14 +28,18 @@ fn leaves_the_loop_free(ask: impl FnOnce(&mut Loop, &Path)) {
     });
 }
 
-fn land_all(on: &mut Loop) {
+pub(super) fn land_all(on: &mut Loop) {
     while on.app.state.a_folder_is_opening() {
         on.land();
     }
 }
 
 /// What the loop does with an agent's call, and where its answer comes.
-fn serve(on: &mut Loop, command: McpCommand, project: Option<ProjectId>) -> Receiver<McpResponse> {
+pub(super) fn serve(
+    on: &mut Loop,
+    command: McpCommand,
+    project: Option<ProjectId>,
+) -> Receiver<McpResponse> {
     let (reply, answer) = channel();
     on.app.route_mcp_request(McpRequest {
         command,
@@ -48,7 +52,7 @@ fn serve(on: &mut Loop, command: McpCommand, project: Option<ProjectId>) -> Rece
     answer
 }
 
-fn navigate(path: &Path) -> McpCommand {
+pub(super) fn navigate(path: &Path) -> McpCommand {
     let path = path.display().to_string();
     McpCommand::NavigateTo { path }
 }
@@ -59,7 +63,7 @@ fn open_in_b(path: &Path) -> McpCommand {
 }
 
 /// `^s n`, with home at `to`.
-fn open_b(on: &mut Loop, to: &Path) {
+pub(super) fn open_b(on: &mut Loop, to: &Path) {
     on.app.state.active_project_mut().home = Some(to.to_path_buf());
     on.ctrl('s');
     on.keys("n");

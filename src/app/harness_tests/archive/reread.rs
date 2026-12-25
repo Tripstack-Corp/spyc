@@ -136,3 +136,24 @@ fn a_column_in_an_archive_that_couldnt_be_read_again_goes_home() {
         assert_eq!(app.state.cur().listing.dir, project);
     });
 }
+
+/// A mounted archive opens at once, so an agent that opens one in `b` is
+/// answered at once, whatever the other column is opening.
+#[test]
+fn an_agent_that_opens_an_archive_doesnt_wait_for_the_other_column() {
+    use crate::app::state::folder::{Seek, Want};
+    in_src("pkg.zip", |app, dir, archive| {
+        let slow = crate::fs::read_watch::ReadWatch::holding(dir);
+        app.open_folder(Want::new(dir.to_path_buf(), Seek::Folder, "chdir"));
+        slow.until_held();
+        let (reply, answer) = std::sync::mpsc::channel();
+        let path = archive.join("src").display().to_string();
+        app.serve_mcp(crate::mcp_cmd::McpCommand::OpenWorktree { path }, reply);
+        let answer = answer.try_recv();
+        assert!(
+            matches!(answer, Ok(crate::mcp_cmd::McpResponse::Ok { .. })),
+            "{answer:?}"
+        );
+        assert_eq!(app.state.col(Side::Right).listing.dir, archive.join("src"));
+    });
+}
