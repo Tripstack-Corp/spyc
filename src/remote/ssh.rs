@@ -102,7 +102,7 @@ impl Ssh {
 
     /// [`FOREGROUND`] when this `ssh` knows it, else nothing. ssh itself says,
     /// not its version: it reads its options in order, so `-V` is reached,
-    /// and ends well, only past an option it knows. It connects to nothing.
+    /// and ends well, only past options it knows. It connects to nothing.
     fn foreground_option(&self) -> &'static [&'static str] {
         let mut command = self.base_command();
         command
@@ -251,14 +251,15 @@ pub const HELPER_OPTIONS: [&str; 13] = [
     "ClearAllForwardings=yes",
 ];
 
-/// The option that keeps an `ssh` in the foreground whatever the user's
-/// configuration says.
+/// The options that keep an `ssh` in the foreground and its standard input
+/// what spyc gave it, whatever the user's configuration says.
 ///
-/// Its status and output are then the command's, and a master stays the child
-/// spyc started. An `ssh` before OpenSSH 8.7 doesn't know it and refuses to
-/// run with it (`Ssh::foreground_option`); nor can the user's configuration
-/// ask such an `ssh` to fork.
-pub const FOREGROUND: [&str; 2] = ["-o", "ForkAfterAuthentication=no"];
+/// Its status and output are then the command's, a master stays the child
+/// spyc started, and a push reads the file it sends (`StdinNull yes` would
+/// have it read nothing). An `ssh` before OpenSSH 8.7 knows neither and
+/// refuses to run with them (`Ssh::foreground_option`); nor can the user's
+/// configuration ask either of such an `ssh`.
+pub const FOREGROUND: [&str; 4] = ["-o", "ForkAfterAuthentication=no", "-o", "StdinNull=no"];
 
 /// How to run `ssh` through a host's master, for what later runs on the
 /// far side (a jar's start, a probe) and the forwards it carries.

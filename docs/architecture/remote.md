@@ -50,12 +50,14 @@ the user's configuration may not decide, spyc's own options do:
   neither it nor what it starts has a terminal to ask on or keys to take, and
   `SSH_ASKPASS_REQUIRE=never` keeps one from asking in a window. A question is
   refused at once and ssh says why.
-- **No fork.** The master and every helper take `ForkAfterAuthentication=no`. A
+- **No fork, and spyc's own input.** The master and every helper take
+  `ForkAfterAuthentication=no` and `StdinNull=no`. A
   master that forked once it logged in would leave spyc holding a process that
-  had exited, and would run on where spyc can't end it. An `ssh` before OpenSSH
+  had exited, and would run on where spyc can't end it. A helper with a
+  `StdinNull yes` of the user's would push an empty file. An `ssh` before OpenSSH
   8.7 refuses to run with an option it doesn't know, so each connect first asks
-  `ssh` itself, with that option and `-V`, and leaves it out where it is
-  unknown: such an `ssh` can't be told to fork by its configuration either.
+  `ssh` itself, with those options and `-V`, and leaves them out where they are
+  unknown: such an `ssh` can't be told either by its configuration.
 
 All of it blocks, so it runs on a worker (`app::remote_host`, the `Effect` →
 worker → landing → `Wake` template). The masters sit in a registry the loop and
