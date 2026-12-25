@@ -1,5 +1,5 @@
-//! The board's `s` and `<` (#2426) under stress: a newer turn after one marked
-//! seen, and what ends a "later".
+//! What the board (#2426) takes for news: a newer turn after one marked seen,
+//! a second request, and what ends a "later" or doesn't.
 
 use crossterm::event::KeyCode;
 use serde_json::{Value, json};
@@ -8,6 +8,7 @@ use super::agent_board::{THREE, board, highlight, lines, press, settle, under};
 use super::blocked_label::{hook_to, permission};
 use super::many_agents::{Many, whereabouts, with_projects};
 use super::*;
+use crate::mcp_cmd::{McpCommand, McpResponse};
 use crate::pane::{AgentActivity, TabInfo};
 
 const SEEN: KeyCode = KeyCode::Char('s');
@@ -18,6 +19,22 @@ fn hook(t: &mut Many, i: usize, tab: usize, status: &str, payload: &Value) {
     let id = t.ids[i];
     t.app
         .as_project(id, |app| hook_to(app, Some(tab + 1), status, payload));
+}
+
+/// The agent in the first tab calls `report_status` itself.
+fn says_done(app: &mut App) {
+    let response = app.execute_mcp_command(McpCommand::ReportStatus {
+        pane_id: None,
+        pane: Some(1),
+        status: "done".into(),
+        ttl_ms: None,
+        note: None,
+        session_id: None,
+        claude_home: None,
+        claude_credential: None,
+        hook_event: None,
+    });
+    assert!(matches!(response, McpResponse::Ok { .. }), "{response:?}");
 }
 
 fn stop() -> Value {
@@ -62,7 +79,7 @@ fn finished(test: impl FnOnce(&mut Many)) {
 /// A turn that ends after `s`, its start unreported, is one the user hasn't
 /// seen.
 #[test]
-fn refute_a_finish_right_after_one_marked_seen_is_unseen() {
+fn a_finish_right_after_one_marked_seen_is_unseen() {
     finished(|t| {
         press(t, SEEN);
         assert_eq!(group(t, "bproj:1", 2), "Nothing new", "premise: seen");
@@ -73,7 +90,7 @@ fn refute_a_finish_right_after_one_marked_seen_is_unseen() {
 
 /// So is a turn that starts and ends between two of the loop's walks.
 #[test]
-fn refute_a_whole_turn_between_walks_after_s_is_unseen() {
+fn a_whole_turn_between_walks_after_s_is_unseen() {
     finished(|t| {
         press(t, SEEN);
         assert_eq!(group(t, "bproj:1", 2), "Nothing new", "premise: seen");
@@ -85,7 +102,7 @@ fn refute_a_whole_turn_between_walks_after_s_is_unseen() {
 
 /// The same two finishes end a "later".
 #[test]
-fn refute_the_same_finishes_end_later() {
+fn the_same_finishes_end_later() {
     for turn in [false, true] {
         finished(|t| {
             press(t, LATER);
@@ -99,10 +116,36 @@ fn refute_the_same_finishes_end_later() {
     }
 }
 
+/// An agent that reports its own `done` before its turn ends has finished once:
+/// the turn's `Stop` brings back neither a finish marked seen nor one put off.
+#[test]
+fn the_stop_after_an_agents_own_done_is_the_same_finish() {
+    for (key, stays) in [(SEEN, "Nothing new"), (LATER, "Later")] {
+        with_projects(THREE, 0, |t| {
+            t.agent(0);
+            t.agent(1);
+            hook(t, 1, 0, "working", &prompt());
+            settle(t, 0, &mut RunCtx::for_test());
+            let id = t.ids[1];
+            t.app.as_project(id, says_done);
+            settle(t, 1, &mut RunCtx::for_test());
+            board(t);
+            assert_eq!(group(t, "bproj:1", 1), "Needs you", "premise");
+            press(t, key);
+            assert_eq!(group(t, "bproj:1", 2), stays, "premise");
+            hook(t, 1, 0, "done", &stop());
+            assert_eq!(group(t, "bproj:1", 3), stays);
+            hook(t, 1, 0, "working", &prompt());
+            hook(t, 1, 0, "done", &stop());
+            assert_eq!(group(t, "bproj:1", 4), "Needs you", "the next turn's");
+        });
+    }
+}
+
 /// An agent put off that only draws its screen again, as at a resize, once its
 /// report has run out, has nothing new to say.
 #[test]
-fn refute_a_redraw_does_not_end_later() {
+fn a_redraw_does_not_end_later() {
     finished(|t| {
         press(t, LATER);
         assert_eq!(group(t, "bproj:1", 400), "Later", "premise: put off");
@@ -115,7 +158,7 @@ fn refute_a_redraw_does_not_end_later() {
 
 /// Nor does a redraw make its finish a newer one.
 #[test]
-fn refute_a_redraw_does_not_make_a_finish_newer() {
+fn a_redraw_does_not_make_a_finish_newer() {
     finished(|t| {
         assert!(listed(t, "bproj:1", 3_700).1.contains(" 1h "), "premise");
         let drawn = t.at(3_701);
@@ -128,7 +171,7 @@ fn refute_a_redraw_does_not_make_a_finish_newer() {
 
 /// A second request is as old as itself, not as the one before it.
 #[test]
-fn refute_a_second_request_is_timed_from_itself() {
+fn a_second_request_is_timed_from_itself() {
     with_projects(THREE, 0, |t| {
         t.agent(0);
         t.agent(1);
@@ -148,7 +191,7 @@ fn refute_a_second_request_is_timed_from_itself() {
 /// there, though its tab has another number by then and an agent of another
 /// project is put off too.
 #[test]
-fn refute_one_put_off_that_blocks_comes_back_in_two_projects() {
+fn one_put_off_that_blocks_comes_back_in_two_projects() {
     use AgentActivity::{Blocked, Done};
     with_projects(THREE, 0, |t| {
         t.agent(0);
@@ -173,7 +216,7 @@ fn refute_one_put_off_that_blocks_comes_back_in_two_projects() {
 /// A tab restarted under the highlight has another pane, so what was put off
 /// is gone with the old one, and the new agent is listed too.
 #[test]
-fn refute_a_restarted_tab_is_listed_and_not_put_off() {
+fn a_restarted_tab_is_listed_and_not_put_off() {
     use AgentActivity::Blocked;
     with_projects(THREE, 0, |t| {
         t.agent(0);
