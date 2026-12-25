@@ -522,7 +522,7 @@ fn a_board_left_in_another_project_keeps_its_own_rows() {
 /// An agent started in a shell's tab ends while it is highlighted. The tab is
 /// open, so the board mustn't say that it closed.
 #[test]
-fn refute_an_agent_that_left_its_shell_tab_has_not_closed_it() {
+fn an_agent_that_left_its_shell_tab_has_not_closed_it() {
     use AgentActivity::{Blocked, Unknown};
     with_projects(THREE, 0, |t| {
         t.agent(0);
@@ -559,7 +559,7 @@ fn refute_an_agent_that_left_its_shell_tab_has_not_closed_it() {
 
 /// The same for a program that reported (OSC 7501) and ended.
 #[test]
-fn refute_a_program_that_cleared_its_report_has_not_closed_its_tab() {
+fn a_program_that_cleared_its_report_has_not_closed_its_tab() {
     with_projects(THREE, 0, |t| {
         t.agent(0);
         let tab = t.agent(1);
@@ -583,7 +583,7 @@ fn refute_a_program_that_cleared_its_report_has_not_closed_its_tab() {
 
 /// `/` then `n` after a row has moved goes to a row that matches.
 #[test]
-fn refute_n_goes_to_a_match_after_the_rows_moved() {
+fn n_goes_to_a_match_after_the_rows_moved() {
     use AgentActivity::{Blocked, Working};
     with_projects(THREE, 0, |t| {
         t.agent(0);
@@ -616,7 +616,7 @@ fn refute_n_goes_to_a_match_after_the_rows_moved() {
 
 /// A page down in a long board stays where it went when an agent changes.
 #[test]
-fn refute_a_refresh_keeps_the_page_the_user_scrolled_to() {
+fn a_refresh_keeps_the_page_the_user_scrolled_to() {
     use AgentActivity::{Blocked, Working};
     with_projects(THREE, 0, |t| {
         t.agent(0);
@@ -639,7 +639,7 @@ fn refute_a_refresh_keeps_the_page_the_user_scrolled_to() {
 /// An unseen finish, a second turn, and its finish: the age is how long the
 /// agent has been as it is, as the page says, not since the first finish.
 #[test]
-fn refute_finished_is_timed_from_the_last_finish() {
+fn finished_is_timed_from_the_last_finish() {
     use AgentActivity::{Done, Working};
     with_projects(THREE, 0, |t| {
         t.agent(0);
@@ -656,7 +656,7 @@ fn refute_finished_is_timed_from_the_last_finish() {
 /// The agent under the cursor goes through every state, the board settled
 /// between or not: the highlight and Enter stay with it.
 #[test]
-fn refute_enter_after_the_highlighted_agent_changed_state() {
+fn enter_after_the_highlighted_agent_changed_state() {
     use AgentActivity::{Blocked, Done, Idle, Waiting, Working};
     for to in [Blocked, Done, Idle, Waiting, Working] {
         for from in [Blocked, Done, Idle, Waiting, Working] {
@@ -688,7 +688,7 @@ fn refute_enter_after_the_highlighted_agent_changed_state() {
 /// A project closes with the board open: Enter goes to the agent shown, by
 /// whatever place its project has by then, and to none for one that went.
 #[test]
-fn refute_a_project_closed_behind_the_board() {
+fn a_project_closed_behind_the_board() {
     use AgentActivity::Blocked;
     for (place, lands) in [("cproj:1", Some((2, 0))), ("bproj:1", None)] {
         for settled in [false, true] {
@@ -713,7 +713,7 @@ fn refute_a_project_closed_behind_the_board() {
 /// The wake goes with the board: over a switch of project, under the help,
 /// and after Enter.
 #[test]
-fn refute_the_wake_goes_whenever_the_board_does() {
+fn the_wake_goes_whenever_the_board_does() {
     use AgentActivity::Blocked;
     with_projects(THREE, 0, |t| {
         t.agent(0);
@@ -744,7 +744,7 @@ fn refute_the_wake_goes_whenever_the_board_does() {
 /// Enter goes to a finished agent, which is seen there and stops waiting:
 /// `Space !` still goes on to the next after it, not back to the first.
 #[test]
-fn refute_space_bang_goes_on_from_a_done_the_board_went_to() {
+fn space_bang_goes_on_from_a_done_the_board_went_to() {
     use AgentActivity::{Blocked, Done};
     with_projects(THREE, 0, |t| {
         t.agent(0);
@@ -762,7 +762,7 @@ fn refute_space_bang_goes_on_from_a_done_the_board_went_to() {
 
 /// `k` steps up over a heading as `j` steps down over one.
 #[test]
-fn refute_k_steps_up_over_a_heading() {
+fn k_steps_up_over_a_heading() {
     use AgentActivity::{Blocked, Working};
     with_projects(THREE, 0, |t| {
         t.agent(0);
