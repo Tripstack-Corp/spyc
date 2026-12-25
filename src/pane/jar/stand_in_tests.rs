@@ -50,6 +50,24 @@ const WINDOW: u64 = 1 << 20;
 /// How long a welcome, a hello or a lookup's question may take.
 const WAIT: Duration = Duration::from_secs(20);
 
+/// What a jar's description has and a stand-in's lacks.
+#[cfg(test)]
+const NOT_DESCRIBED: [&str; 13] = [
+    "instance",
+    "created",
+    "jar",
+    "build",
+    "commit",
+    "pid",
+    "overflow",
+    "linger",
+    "exit_linger",
+    "record",
+    "owner_pid",
+    "log",
+    "snapshots",
+];
+
 /// A place in `dir` whose jars are stand-ins. `dir` ends what they still run.
 pub fn place(dir: &TestDir) -> Place {
     Place {
@@ -73,54 +91,8 @@ pub(super) fn spawn(
     size: (u16, u16),
     (earlier, forget): (Earlier, &Forget),
 ) -> anyhow::Result<Jarred> {
-    let (master, slave) = crate::pane::pty_host::native::for_a_test(size)?;
-    let flags = rustix::fs::fcntl_getfl(&master)?;
-    rustix::fs::fcntl_setfl(&master, flags | rustix::fs::OFlags::NONBLOCK)?;
-    let listener = UnixListener::bind(socket).context("bind the stand-in's socket")?;
-    let named = [
-        env,
-        &[("SPYC_JAR_SOCKET".into(), socket.display().to_string())],
-    ]
-    .concat();
-    let started = start_program(
-        earlier,
-        forget,
-        How::Pty(PtyStart {
-            slave: &slave,
-            argv,
-            cwd,
-            env: &named,
-        }),
-    )
-    .inspect_err(|_| {
-        let _ = std::fs::remove_file(socket);
-    })?;
-    let Started::Pty(program) = started else {
-        anyhow::bail!("a start on a PTY started a jar");
-    };
-    drop(slave);
-    let jar = Arc::new(StandIn {
-        pid: program
-            .process_id()
-            .and_then(|pid| Pid::from_raw(i32::try_from(pid).ok()?))
-            .context("the program's pid")?,
-        master,
-        socket: socket.to_path_buf(),
-        state: Mutex::default(),
-        changed: Condvar::new(),
-        exited: Bell::new()?,
-        over: Bell::new()?,
-    });
-    let on = |run: fn(&Arc<StandIn>)| {
-        let jar = Arc::clone(&jar);
-        thread::spawn(move || run(&jar));
-    };
-    on(StandIn::read_the_program);
-    let waits = Arc::clone(&jar);
-    thread::spawn(move || waits.wait_for_the_program(program));
-    let listens = Arc::clone(&jar);
-    thread::spawn(move || listens.listen(&listener));
-
+    let program = (argv, env);
+    StandIn::start(spec, socket, program, cwd, size, (earlier, forget))?;
     let (client, welcome) = places::connect(socket, Role::Owner, WAIT, b"a stand-in's")?;
     let Msg::Welcome {
         child_pid, base, ..
@@ -234,6 +206,66 @@ fn ready(fd: impl AsFd, flags: PollFlags, bell: &Bell, look: bool) -> bool {
 }
 
 impl StandIn {
+    /// Start `argv` in a stand-in listening at `socket`.
+    fn start(
+        spec: &Spec,
+        socket: &Path,
+        (argv, env): (&[String], &[(String, String)]),
+        cwd: &Path,
+        size: (u16, u16),
+        (earlier, forget): (Earlier, &Forget),
+    ) -> anyhow::Result<Arc<Self>> {
+        let _ = spec;
+        let (master, slave) = crate::pane::pty_host::native::for_a_test(size)?;
+        let flags = rustix::fs::fcntl_getfl(&master)?;
+        rustix::fs::fcntl_setfl(&master, flags | rustix::fs::OFlags::NONBLOCK)?;
+        let listener = UnixListener::bind(socket).context("bind the stand-in's socket")?;
+        let named = [
+            env,
+            &[("SPYC_JAR_SOCKET".into(), socket.display().to_string())],
+        ]
+        .concat();
+        let started = start_program(
+            earlier,
+            forget,
+            How::Pty(PtyStart {
+                slave: &slave,
+                argv,
+                cwd,
+                env: &named,
+            }),
+        )
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(socket);
+        })?;
+        let Started::Pty(program) = started else {
+            anyhow::bail!("a start on a PTY started a jar");
+        };
+        drop(slave);
+        let jar = Arc::new(Self {
+            pid: program
+                .process_id()
+                .and_then(|pid| Pid::from_raw(i32::try_from(pid).ok()?))
+                .context("the program's pid")?,
+            master,
+            socket: socket.to_path_buf(),
+            state: Mutex::default(),
+            changed: Condvar::new(),
+            exited: Bell::new()?,
+            over: Bell::new()?,
+        });
+        let on = |run: fn(&Arc<Self>)| {
+            let jar = Arc::clone(&jar);
+            thread::spawn(move || run(&jar));
+        };
+        on(Self::read_the_program);
+        let waits = Arc::clone(&jar);
+        thread::spawn(move || waits.wait_for_the_program(program));
+        let listens = Arc::clone(&jar);
+        thread::spawn(move || listens.listen(&listener));
+        Ok(jar)
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -574,7 +606,7 @@ macro_rules! on_both {
 
 #[cfg(test)]
 mod checks {
-    use super::super::tests::{read_until, recorded_exit, spawn_in};
+    use super::super::tests::{new_spec, read_until, recorded_exit, spawn_in, spawn_spec};
     use super::*;
     use crate::pane::pty_host::PtyHost;
 
@@ -587,6 +619,24 @@ mod checks {
 
     fn until(what: &str, done: impl FnMut() -> bool) {
         crate::patience::until(what, LOOK_AGAIN, done);
+    }
+
+    /// What the jar at `socket` says of itself.
+    fn described(socket: &Path) -> Vec<(String, String)> {
+        spyc_jar::client::describe(socket).unwrap_or_default()
+    }
+
+    fn says(socket: &Path, key: &str) -> Option<String> {
+        let mut said = described(socket).into_iter();
+        said.find(|(k, _)| k == key).map(|(_, v)| v)
+    }
+
+    /// Cut `host` off its jar, and wait for the jar to know.
+    fn sever(host: &PtyHost, socket: &Path) {
+        host.sever_jar();
+        until("the jar to have no owner", || {
+            says(socket, "owner").is_some_and(|owner| owner.starts_with("none"))
+        });
     }
 
     /// End `host`'s program with a kill.
@@ -672,17 +722,10 @@ mod checks {
             let host = spawn_in(place, "exec cat", dir.path()).unwrap();
             let program = pid(&host);
             let socket = host.jar_socket().expect("its socket").to_path_buf();
-            let says = |key: &str| {
-                let said = spyc_jar::client::describe(&socket).unwrap_or_default();
-                said.into_iter().find(|(k, _)| k == key).map(|(_, v)| v)
-            };
-            assert_eq!(says("owner").as_deref(), Some("connected"));
-            host.sever_jar();
-            until("the jar to have no owner", || {
-                says("owner").is_some_and(|owner| owner.starts_with("none"))
-            });
+            assert_eq!(says(&socket, "owner").as_deref(), Some("connected"));
+            sever(&host, &socket);
             assert!(crate::running::runs(program), "the program went with it");
-            assert_eq!(says("program_pid"), Some(program.to_string()));
+            assert_eq!(says(&socket, "program_pid"), Some(program.to_string()));
         }
 
         /// A tab that is closed ends its program.
@@ -692,5 +735,219 @@ mod checks {
             host.shutdown(Duration::from_millis(500));
             until("the program to end", || !crate::running::runs(program));
         }
+
+        /// Output that waits for a tab that isn't reading comes whole, every
+        /// line in its place, as much of it as one frame holds.
+        fn output_that_waited_comes_whole(place, dir) {
+            let done = dir.path().join("done");
+            let mut host = spawn_in(
+                place,
+                &format!("seq 1 140000; : > {}; exec cat", done.display()),
+                dir.path(),
+            )
+            .unwrap();
+            until("the program to have printed it", || done.exists());
+            let got = read_until(&host, "\r\n140000\r\n");
+            let printed: String = (1..=140_000).map(|n| format!("{n}\r\n")).collect();
+            assert_eq!(got.len(), printed.len());
+            assert!(got == printed, "as long, and not the same");
+            end(&mut host);
+        }
+
+        /// What is typed reaches the program once, in order.
+        fn what_is_typed_comes_once(place, dir) {
+            let typed: String = (1..=2000).map(|n| format!("{n}\n")).collect();
+            let out = dir.path().join("out");
+            let mut host = spawn_in(
+                place,
+                &format!(
+                    "stty raw -echo; printf ready; head -c {} > {}; printf done; exec cat",
+                    typed.len(),
+                    out.display()
+                ),
+                dir.path(),
+            )
+            .unwrap();
+            read_until(&host, "ready");
+            for some in typed.as_bytes().chunks(500) {
+                host.write_all(some).unwrap();
+            }
+            read_until(&host, "done");
+            assert!(std::fs::read_to_string(&out).unwrap() == typed);
+            end(&mut host);
+        }
+
+        /// A directory that isn't there refuses the start, which spyc can't
+        /// tell from one that ran the program.
+        fn a_start_in_no_directory_is_refused(place, dir) {
+            let forget = Forget::default();
+            let gone = dir.path().join("gone");
+            let e = spawn_spec(new_spec(place, "gone"), &forget, "exec cat", &gone)
+                .err()
+                .expect("the start is refused");
+            assert!(e.is::<crate::pane::jar::Unwelcomed>(), "{e:#}");
+            assert!(forget.forgot(), "the tab knows what its start ran");
+        }
+
+        /// A jar describes its program: where it started and at what size,
+        /// what its tab said of it, and what is in front of its terminal now.
+        fn a_jar_describes_its_program(place, dir) {
+            let spec = Spec {
+                info: vec![("label".into(), "a tab".into())],
+                ..new_spec(place, "described")
+            };
+            let mut host =
+                spawn_spec(spec, &Forget::default(), "exec sh -i", dir.path()).unwrap();
+            let socket = host.jar_socket().expect("its socket").to_path_buf();
+            host.resize(31, 97).unwrap();
+            host.write_all(b"cd /; cat\n").unwrap();
+            until("cat to be in front", || {
+                says(&socket, "foreground_command").is_some_and(|front| front.ends_with("cat"))
+            });
+            let said = described(&socket);
+            let says = |key: &str| {
+                let (_, value) = said.iter().find(|(k, _)| k == key)?;
+                Some(value.as_str())
+            };
+            assert_eq!(says("label"), Some("a tab"));
+            assert_eq!(says("cwd"), dir.path().to_str());
+            assert_eq!(says("size"), Some("31x97"));
+            assert_eq!(says("program_pid"), Some(pid(&host).to_string().as_str()));
+            assert_eq!(says("program_cwd"), Some("/"));
+            assert_eq!(says("foreground_cwd"), Some("/"));
+            assert_ne!(says("foreground_pid"), says("program_pid"));
+            end(&mut host);
+        }
+
+        /// Input its program hasn't read goes with its owner.
+        fn unread_input_goes_with_its_owner(place, dir) {
+            const TYPED: usize = 200_000;
+            let (out, done) = (dir.path().join("out"), dir.path().join("done"));
+            // It reads until nothing has come for a second.
+            let program = format!(
+                "stty raw -echo; printf ready; kill -STOP $$; stty min 0 time 10; \
+                 cat > {0}; mv {0} {1}; exec sleep 1000",
+                out.display(),
+                done.display()
+            );
+            let mut host = spawn_in(place, &program, dir.path()).unwrap();
+            read_until(&host, "ready");
+            let socket = host.jar_socket().expect("its socket").to_path_buf();
+            host.write_all(&[b'z'; TYPED]).unwrap();
+            let link = host.jar_signals().expect("a jar");
+            until("the jar to take it", || link.0.input.pairs_answered() > 0);
+            sever(&host, &socket);
+            let program = Pid::from_raw(i32::try_from(pid(&host)).unwrap());
+            until("the program to have read what is there", || {
+                let _ = kill_process_group(program.expect("a pid"), Signal::CONT);
+                done.exists()
+            });
+            let read = std::fs::metadata(&done).unwrap().len();
+            assert!((1..TYPED as u64).contains(&read), "{read} of {TYPED} bytes came");
+        }
+    }
+
+    /// What a stand-in's description lacks is what [`NOT_DESCRIBED`] names, and
+    /// the rest it says as a jar does.
+    #[test]
+    fn a_stand_in_describes_itself_as_a_jar_but_for_what_is_named() {
+        let cwd = TestDir::new("jc");
+        let of = |place: &Place| {
+            let mut host = spawn_in(place, "exec cat", cwd.path()).unwrap();
+            let socket = host.jar_socket().expect("its socket").to_path_buf();
+            until("the program to be in front", || {
+                says(&socket, "owner_spyc").is_some()
+                    && says(&socket, "foreground_command").is_none_or(|f| f.ends_with("cat"))
+            });
+            let program = pid(&host).to_string();
+            let mut said = described(&socket);
+            said.sort();
+            for (_, value) in &mut said {
+                if *value == program {
+                    *value = "the program".into();
+                }
+            }
+            end(&mut host);
+            said
+        };
+        let dir = TestDir::new("jr");
+        let real = crate::pane::jar::test_dir::built_jar();
+        let mut jar = of(&crate::pane::jar::tests::place_in(dir.path(), real));
+        let dir = TestDir::new("ji");
+        let stand_in = of(&place(&dir));
+        jar.retain(|(key, _)| !NOT_DESCRIBED.contains(&key.as_str()));
+        assert_eq!(stand_in, jar);
+    }
+
+    /// Output that waited goes as one frame, as a jar joins it, and the exit on
+    /// its own once all of that has gone.
+    #[test]
+    fn waiting_output_goes_as_one_frame() {
+        let output = |offset, len| {
+            let bytes = vec![b'x'; len];
+            Msg::Output { offset, bytes }
+        };
+        let resized = Msg::Resized {
+            offset: 16384,
+            rows: 1,
+            cols: 2,
+        };
+        let mut st = State {
+            asked: true,
+            all_read: true,
+            exit: Some((3, false)),
+            ..State::default()
+        };
+        st.log
+            .extend([output(0, 8192), output(8192, 8192), resized.clone()]);
+        st.log.push_back(output(16384, 8192));
+        let mut sent = (0, false);
+        let frames = [output(0, 16384), resized, output(16384, 8192)];
+        assert_eq!(st.take_frames(&mut sent), frames);
+        let (code, signaled) = (3, false);
+        assert_eq!(st.take_frames(&mut sent), [Msg::Exited { code, signaled }]);
+    }
+
+    /// Nothing of a stand-in runs on once its exit is taken, its program's
+    /// terminal full of what it never read.
+    #[test]
+    fn a_stand_in_ends_with_its_terminal_full() {
+        let dir = TestDir::new("ji");
+        let spec = new_spec(&place(&dir), "full");
+        spec.place.prepare().unwrap();
+        let socket = spec.place.bindable_socket(&spec.name).unwrap();
+        let program = ["-c", "stty raw -echo; printf ready; exec sleep 1000"];
+        let argv = ["sh"].into_iter().chain(program).map(String::from);
+        let argv: Vec<String> = argv.collect();
+        let start = (Earlier::None, &Forget::default());
+        let jar =
+            StandIn::start(&spec, &socket, (&argv, &[]), dir.path(), (24, 80), start).unwrap();
+        let (owner, _) = places::connect(&socket, Role::Owner, WAIT, b"a test's").unwrap();
+        let (mut from_jar, to_jar) = owner.split();
+        let mut hears = |what: &str, wanted: &dyn Fn(&Msg) -> bool| {
+            until(what, || {
+                let heard = from_jar.recv(LOOK_AGAIN).expect("its jar answers");
+                heard.is_some_and(|msg| wanted(&msg))
+            });
+        };
+        let say = |msg: &Msg| to_jar.send(msg).expect("its jar hears");
+        say(&Msg::Replay { from: 0 });
+        hears(
+            "the program to be ready",
+            &|msg| matches!(msg, Msg::Output { bytes, .. } if bytes.ends_with(b"ready")),
+        );
+        say(&Msg::Input {
+            bytes: vec![b'z'; 300_000],
+        });
+        say(&Msg::Ping { n: 1 });
+        hears("the input to be taken", &|msg| *msg == Msg::Pong { n: 1 });
+        say(&Msg::Signal {
+            signal: JarSignal::Kill as i32,
+        });
+        hears("the exit", &|msg| matches!(msg, Msg::Exited { .. }));
+        say(&Msg::AckExit);
+        until("the stand-in's threads to end", || {
+            Arc::strong_count(&jar) == 1
+        });
     }
 }
