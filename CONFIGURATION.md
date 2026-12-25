@@ -144,7 +144,8 @@ spyc draws in 24-bit truecolor, and remaps every colour to the nearest of 256
 where that can't be drawn. `auto` (the default) picks 256 inside GNU screen, and
 otherwise truecolor when `$COLORTERM` says so or, with no `$COLORTERM` (as in an
 SSH login), when the terminal answers that it draws 24-bit colour; `truecolor`
-and `256` force it, and `--color` overrides it for one run. Which terminals
+and `256` force it, and `--color` overrides it for one run. `NO_COLOR` set means
+no colour, unless `--color` or `color_depth` names a depth. Which terminals
 answer, screen, and forcing it over SSH: [`docs/config/colour-depth.md`](docs/config/colour-depth.md).
 
 ### Vertical-split height — `[layout] vsplit_mode`

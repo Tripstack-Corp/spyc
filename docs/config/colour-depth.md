@@ -17,6 +17,24 @@ When not truecolor, the finished frame is remapped once before it's written, so
 **all** colours degrade — theme, syntax highlighting, diffs, and ANSI passthrough.
 `--color auto|truecolor|256` overrides the config for a single run.
 
+## No colour: `NO_COLOR`
+
+With [`NO_COLOR`](https://no-color.org) set to anything but nothing, spyc starts
+in mono and draws no colour at all: not in its own frame, in highlighted code or
+in what a program in a pane prints. Bold, dim and reverse video stay, and what a
+background marks is in reverse video, so the cursor and the picks still show. The
+first of these that applies wins:
+
+1. `--color truecolor` or `--color 256`: colour, at that depth.
+2. `color_depth = "truecolor"` or `"256"`: the same.
+3. `NO_COLOR`: no colour.
+4. `auto`: colour, at the depth the table above gives.
+
+`auto` names no depth, so neither `--color auto` nor `color_depth = "auto"`
+overrides `NO_COLOR`, and nor does a `[colors]` table. `C` turns the colours on,
+and off again, for the rest of the run. A session you attach to follows the
+terminal you attach from.
+
 ## GNU screen
 
 `auto` drops to 256 whenever it's running inside screen (`$STY` set), *even if

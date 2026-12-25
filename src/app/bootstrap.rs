@@ -87,8 +87,8 @@ impl App {
         // Resolve the render colour depth: `--color` (cli_color) > `[layout]
         // color_depth` > auto (`ui::color_depth::resolve`). When it isn't
         // TrueColor the per-frame render quantizes RGB → 256-colour for
-        // truecolor-blind terminals.
-        let color_depth = colour.resolve(cli_color, config.layout.color_depth);
+        // truecolor-blind terminals. `$NO_COLOR` counts while neither names one.
+        let colours = colour.colours(cli_color, config.layout.color_depth);
 
         // Always anchor PROJECT_HOME on the launch dir. Gating this on
         // `cwd.join(".git").exists()` would leave `project_home` None
@@ -252,7 +252,7 @@ impl App {
             state: app_state,
             // Write context once on startup so claude sees initial state
             // (context_dirty: true).
-            view: ViewState::new(theme, context_path, true, mcp_running, color_depth, active),
+            view: ViewState::new(theme, context_path, true, mcp_running, colours, active),
             exit_summary: None,
             runtime: Runtime::new(Some(git_res_rx), Some(git_req_tx), Some(mcp_cmd_rx), active),
         };

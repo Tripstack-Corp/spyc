@@ -11,9 +11,14 @@
 //! 256-colour index when the resolved [`ColorDepth`] isn't `TrueColor`. Because it
 //! runs on the finished buffer it catches *all* colour sources, not just the theme.
 //! `TrueColor` is a no-op, so capable terminals pay nothing.
+//!
+//! `$NO_COLOR` is settled here too ([`Hints::colours`], [`strip_buffer`]), and
+//! crossterm's own reading of it is turned off (`terminal::setup_terminal`): it
+//! knows nothing of `--color`, and writes a colour it leaves out as an empty
+//! SGR, a reset that undoes the bold or reverse video set just before it.
 
 use ratatui::buffer::Buffer;
-use ratatui::style::Color;
+use ratatui::style::{Color, Modifier};
 
 use crate::config::ColorMode;
 
@@ -82,9 +87,30 @@ pub struct Hints {
     pub multiplexer: bool,
     /// The terminal, asked, said it draws 24-bit colour (#2185).
     pub answered_24bit: bool,
+    /// `$NO_COLOR` set, and not empty (#2601).
+    pub no_color: bool,
+}
+
+/// How spyc colours a terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Colours {
+    /// The depth its colours are drawn at.
+    pub depth: ColorDepth,
+    /// Whether it starts with none, in mono: `$NO_COLOR` says so and nobody
+    /// named a depth. `C` turns them on, at `depth`.
+    pub none: bool,
 }
 
 impl Hints {
+    /// How to colour the terminal these hints are of. A depth named by
+    /// `--color`, or by the config, wins over `$NO_COLOR`; `auto` names none.
+    pub fn colours(&self, cli: ColorMode, config: ColorMode) -> Colours {
+        Colours {
+            depth: self.resolve(cli, config),
+            none: self.no_color && cli == ColorMode::Auto && config == ColorMode::Auto,
+        }
+    }
+
     /// Whether to ask the terminal if it draws 24-bit colour (#2185):
     /// `--color auto` (the config isn't read yet; one that forces a depth
     /// ignores the answer) with no `$COLORTERM` claim, which OpenSSH doesn't
@@ -132,6 +158,23 @@ pub fn downgrade_buffer(buf: &mut Buffer, depth: ColorDepth) {
         cell.fg = downgrade(cell.fg, depth);
         cell.bg = downgrade(cell.bg, depth);
         cell.underline_color = downgrade(cell.underline_color, depth);
+    }
+}
+
+/// Draw every cell of `buf` in the terminal's own colours, its attributes
+/// kept: a frame under `$NO_COLOR`. A background becomes reverse video, since
+/// the cursor's row, a selection and a chip are marked with nothing else, in
+/// mono too. On the finished buffer, as
+/// [`downgrade_buffer`] is, so it holds for what a program in a pane draws and
+/// for highlighted code as for the theme.
+pub fn strip_buffer(buf: &mut Buffer) {
+    for cell in &mut buf.content {
+        cell.fg = Color::Reset;
+        if cell.bg != Color::Reset {
+            cell.bg = Color::Reset;
+            cell.modifier.insert(Modifier::REVERSED);
+        }
+        cell.underline_color = Color::Reset;
     }
 }
 
@@ -198,6 +241,28 @@ fn dist2(a: (u8, u8, u8), b: (u8, u8, u8)) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #2601: `$NO_COLOR` holds until a depth is named, by either; the depth
+    /// `C` turns colours on at is worked out all the same.
+    #[test]
+    fn no_color_gives_way_to_a_named_depth() {
+        use ColorMode::{Ansi256, Auto, TrueColor};
+        let hints = Hints {
+            colorterm: Some("truecolor".into()),
+            no_color: true,
+            ..Hints::default()
+        };
+        for (cli, config, depth, none) in [
+            (Auto, Auto, ColorDepth::TrueColor, true),
+            (Ansi256, Auto, ColorDepth::Ansi256, false),
+            (Auto, TrueColor, ColorDepth::TrueColor, false),
+        ] {
+            let want = Colours { depth, none };
+            assert_eq!(hints.colours(cli, config), want, "{cli:?} {config:?}");
+        }
+        let unset = Hints::default().colours(Auto, Auto);
+        assert!(!unset.none, "nothing asked for no colour");
+    }
 
     #[test]
     fn resolve_precedence_cli_beats_config_beats_env() {

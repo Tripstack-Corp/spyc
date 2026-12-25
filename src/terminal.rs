@@ -493,6 +493,8 @@ pub fn install_signal_handlers() {
 /// asks everything ([`ask_at_start`]).
 pub fn setup_terminal() -> Result<Tui> {
     stash_restore();
+    // `$NO_COLOR` is `ui::color_depth`'s to settle, not crossterm's.
+    crossterm::style::force_color_output(true);
 
     enable_raw_mode()?;
     let mut stdout = io::stdout();

@@ -239,7 +239,8 @@ struct Cli {
     /// or the terminal answers that it draws 24-bit colour, else 256-colour),
     /// `truecolor`, or `256`. Force `256` on terminals that
     /// can't parse 24-bit SGR (notably macOS's bundled GNU screen 4.00.03, which
-    /// otherwise drops every colour). Overrides `[layout] color_depth`.
+    /// otherwise drops every colour). Overrides `[layout] color_depth`, and
+    /// either depth overrides $NO_COLOR, which otherwise means no colour.
     #[arg(long, value_name = "MODE")]
     color: Option<String>,
 

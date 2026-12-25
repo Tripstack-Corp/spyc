@@ -452,11 +452,15 @@ pub struct ViewState {
     pub(super) hud_truecolor: bool,
     /// Resolved colour depth for the terminal spyc draws on (CLI `--color` >
     /// `[layout] color_depth` > auto: its `$COLORTERM`, else its answer), set
-    /// by [`Self::set_color_depth`]. When not `TrueColor`, the per-frame
+    /// by [`Self::set_colours`]. When not `TrueColor`, the per-frame
     /// render downgrades every `Color::Rgb` to the nearest 256-colour index
     /// so terminals that can't parse 24-bit SGR (old GNU screen) still get
     /// colours. `hud_truecolor` is derived from this — they never disagree.
     pub(super) color_depth: crate::ui::color_depth::ColorDepth,
+    /// Whether the terminal spyc draws on asked for no colour (`$NO_COLOR`,
+    /// with no depth named): while the theme is mono, a frame has none, a
+    /// pane's program included ([`Self::settle_colours`]).
+    pub(super) no_colour: bool,
     /// `--color`, by which the depth is resolved again for each terminal that
     /// attaches to spyc's own jar (#2234).
     pub(super) cli_color: crate::config::ColorMode,
@@ -595,10 +599,26 @@ pub struct ViewState {
 }
 
 impl ViewState {
-    /// Draw at `depth` from the next frame on.
-    pub(super) fn set_color_depth(&mut self, depth: crate::ui::color_depth::ColorDepth) {
-        self.color_depth = depth;
-        self.hud_truecolor = depth == crate::ui::color_depth::ColorDepth::TrueColor;
+    /// Draw with `colours` from the next frame on, for the terminal that
+    /// attached. `C`'s choice stands unless this terminal's `$NO_COLOR` says
+    /// other than the last one's.
+    pub(super) const fn set_colours(&mut self, colours: crate::ui::color_depth::Colours) {
+        self.color_depth = colours.depth;
+        self.hud_truecolor = matches!(colours.depth, crate::ui::color_depth::ColorDepth::TrueColor);
+        if self.no_colour != colours.none {
+            self.no_colour = colours.none;
+            self.theme.mono = colours.none;
+        }
+    }
+
+    /// Bring the drawn frame's colours to what the terminal takes: its depth,
+    /// or none under `$NO_COLOR` until `C` turns them on.
+    pub(super) fn settle_colours(&self, buf: &mut ratatui::buffer::Buffer) {
+        if self.no_colour && self.theme.mono {
+            crate::ui::color_depth::strip_buffer(buf);
+        } else {
+            crate::ui::color_depth::downgrade_buffer(buf, self.color_depth);
+        }
     }
 
     /// Build the initial ViewState around `active`'s `ProjectView`.
@@ -611,12 +631,16 @@ impl ViewState {
         context_path: PathBuf,
         context_dirty: bool,
         mcp_running: bool,
-        color_depth: crate::ui::color_depth::ColorDepth,
+        colours: crate::ui::color_depth::Colours,
         active: super::state::ProjectId,
     ) -> Self {
         use crate::ui::color_depth::ColorDepth;
         let mut projects = std::collections::HashMap::new();
         projects.insert(active, ProjectView::new(context_path, context_dirty));
+        let theme = Theme {
+            mono: theme.mono || colours.none,
+            ..theme
+        };
         Self {
             projects,
             active,
@@ -669,8 +693,9 @@ impl ViewState {
             // Derived from the resolved depth, not a second COLORTERM read, so the
             // HUD's "truecolor" line and the gradient path always match what we
             // actually emit (forcing `--color 256` also disables the RGB gradient).
-            hud_truecolor: color_depth == ColorDepth::TrueColor,
-            color_depth,
+            hud_truecolor: colours.depth == ColorDepth::TrueColor,
+            color_depth: colours.depth,
+            no_colour: colours.none,
             cli_color: crate::config::ColorMode::default(),
             is_ssh: started_over_ssh(),
             ssh_at_start: started_over_ssh(),

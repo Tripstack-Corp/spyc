@@ -807,7 +807,7 @@ impl super::App {
             Ok((picker, colour)) => {
                 self.set_picker(picker);
                 let config = self.state.active_project().config.layout.color_depth;
-                self.view.set_color_depth(colour.resolve(cli, config));
+                self.view.set_colours(colour.colours(cli, config));
             }
             Err(e) => self
                 .state
