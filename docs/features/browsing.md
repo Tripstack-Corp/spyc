@@ -105,7 +105,8 @@ on the folder you are in, and after a moment the prompt line says `opening`.
 - **What you type at the list waits** for the folder you asked for: `Enter`
   then `dd` asks about a file in the new folder, never in the one you are
   leaving. If the folder can't be opened, or you have moved to the pane, the
-  other column or another project before it opens, those keys are dropped.
+  other column or another project before it opens, those keys are dropped. A
+  file reached by a link then stays closed, so no editor takes the pane from you.
 - **Esc** gives up and stays where you are. It drops the keys typed since and any
   `spyc -c` command still waiting.
 

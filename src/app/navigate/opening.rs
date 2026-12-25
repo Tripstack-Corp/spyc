@@ -9,7 +9,7 @@
 //! dropped, never run in the folder being left, when the opening fails, is
 //! given up or is replaced, and when the user is no longer at that list.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{Event, KeyCode};
@@ -20,7 +20,7 @@ use crate::app::route::{InputKind, InputSink, route_input};
 use crate::app::scheduler::Deadline;
 use crate::app::state::Side;
 use crate::app::state::folder::{After, DROPPED, FolderRead, Opening, TypedAhead, Want};
-use crate::app::{App, Effect, ForegroundExec, RunCtx};
+use crate::app::{ActivateIntent, App, Effect, ForegroundExec, RunCtx};
 use crate::mcp_cmd::McpResponse;
 
 /// How long a folder may take before the prompt row says it is opening
@@ -116,9 +116,7 @@ impl App {
             return Vec::new();
         };
         let has_waiting = opening.has_waiting();
-        let Opening {
-            want, mut typed, ..
-        } = opening;
+        let Opening { want, typed, .. } = opening;
         let here = !self.state.in_background && self.state.focused_side() == side;
         if here && opening.from_lua {
             self.runtime.lua_events.applying_requests = true;
@@ -129,7 +127,7 @@ impl App {
         let landed = match read {
             Ok(FolderRead::NotAFolder) => {
                 if let (true, After::IfAFile(intent)) = (here, want.after) {
-                    then = self.activate_file(&want.path, intent);
+                    then = self.open_landed(&want.path, intent, opening.from_lua);
                 }
                 Ok(())
             }
@@ -140,7 +138,7 @@ impl App {
                 .map(|()| {
                     self.arrive(side, want.focus, want.on_ok);
                     if let (true, After::OpenEntry(path, intent)) = (here, want.after) {
-                        then = self.activate_file(&path, intent);
+                        then = self.open_landed(&path, intent, opening.from_lua);
                     }
                 }),
             Err(why) => Err(why),
@@ -158,11 +156,6 @@ impl App {
             }
             return then;
         }
-        // An editor took the terminal: what was typed before it has nowhere to
-        // go once it ends, as in `dispatch_effective`.
-        if then.iter().any(runs_a_program) {
-            typed.clear();
-        }
         then.extend(opening.effects);
         then.extend(self.apply_lua_requests(opening.requests));
         if !typed.is_empty() {
@@ -176,6 +169,26 @@ impl App {
             });
         }
         then
+    }
+
+    /// What takes a key typed now.
+    fn keys_go_to(&mut self) -> InputSink {
+        self.snapshot_pane_routing();
+        route_input(self.route_snapshot(), InputKind::Paste)
+    }
+
+    /// Open the file a landing found. A user who has gone from the list to the
+    /// pane, or to a prompt, keeps the keys and the terminal, and is told. A
+    /// script may ask from anywhere.
+    fn open_landed(&mut self, path: &Path, intent: ActivateIntent, from_lua: bool) -> Vec<Effect> {
+        if from_lua || self.keys_go_to() == InputSink::Resolver {
+            return self.activate_file(path, intent);
+        }
+        let name = path.file_name().unwrap_or(path.as_os_str());
+        let name = name.to_string_lossy();
+        self.state
+            .flash_info(format!("not opened, since you had left the list: {name}"));
+        Vec::new()
     }
 
     fn say_dropped(&mut self) {
@@ -283,8 +296,7 @@ impl App {
             return;
         };
         ctx.draw.mark(2);
-        self.snapshot_pane_routing();
-        let sink = route_input(self.route_snapshot(), InputKind::Paste);
+        let sink = self.keys_go_to();
         let theirs = if ahead.to_pager {
             InputSink::PagerKey
         } else {
