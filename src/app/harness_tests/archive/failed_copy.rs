@@ -450,3 +450,33 @@ fn of_two_items_named_the_same_but_for_case_the_one_put_is_pending() {
         assert_eq!(badge(app, archive), arrived, "{how}: {said}");
     });
 }
+
+/// Finder's Locked: an archive has no such flag, and the member goes on to be saved
+/// and brought in again.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_locked_file_is_brought_in_unlocked() {
+    use std::os::macos::fs::MetadataExt as _;
+    let chflags = |flag: &str, at: &Path| {
+        let done = std::process::Command::new(crate::fork_lock::tool("chflags"))
+            .arg(flag)
+            .arg(at)
+            .fork_status();
+        assert!(done.unwrap().success(), "chflags {flag}");
+    };
+    each(|app, archive, how| {
+        let locked = outside(archive, "locked.txt");
+        for _ in 0..2 {
+            chflags("uchg", &locked);
+            let (copy, files) = started_of(app, archive, locked.clone());
+            let copied = copy.copy(&files);
+            drop(copy);
+            // For the test's folder to be removed, whatever came of it.
+            chflags("nouchg", &locked);
+            let at = &files[0].1;
+            let flags = std::fs::symlink_metadata(at).map(|m| m.st_flags()).ok();
+            assert_eq!((copied, flags), (Ok(()), Some(0)), "{how}");
+            assert_eq!(std::fs::read_to_string(at).unwrap(), NEW, "{how}");
+        }
+    });
+}

@@ -1,0 +1,328 @@
+//! What a copy leaves of the folder its files are made in, and which of them it
+//! may remove; and files that a flag or an ACL keeps from being moved.
+
+use super::tests::{NEW, OLD, names, over_another};
+use super::*;
+use crate::fs::atomic::{Step, steps_of};
+use std::cell::RefCell;
+use std::rc::Rc;
+use tempfile::tempdir;
+
+/// The folder a copy makes its files in, in `dest`, while one runs there.
+fn apart_in(dest: &Path) -> Option<PathBuf> {
+    let made = |name: &String| name.starts_with(".spyc-copy-");
+    names(dest).into_iter().find(made).map(|n| dest.join(n))
+}
+
+fn copy_folder(from: &Path, to: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::create_dir(to).unwrap();
+    fs::set_permissions(to, fs::Permissions::from_mode(0o700)).unwrap();
+    for name in names(from) {
+        fs::copy(from.join(&name), to.join(&name)).unwrap();
+    }
+}
+
+/// A folder as a killed spyc leaves it in `dest`: what a copy there had, half of
+/// its file copied.
+fn left_by_a_killed_spyc(tmp: &Path, from: &Path, dest: &Path) -> PathBuf {
+    let aside = tmp.join("aside");
+    let at = Rc::new(RefCell::new(PathBuf::new()));
+    halfway({
+        let (at, aside, dest) = (Rc::clone(&at), aside.clone(), dest.to_path_buf());
+        move || {
+            *at.borrow_mut() = apart_in(&dest).unwrap();
+            copy_folder(&at.borrow(), &aside);
+            Err(io::ErrorKind::StorageFull.into())
+        }
+    });
+    assert!(copy_selection_to(&[from], dest).is_err());
+    let at = at.borrow().clone();
+    assert!(!at.exists(), "the copy that failed left its own");
+    fs::rename(aside, &at).unwrap();
+    at
+}
+
+#[test]
+fn what_a_killed_spyc_left_goes_with_the_next_copy_there() {
+    let tmp = tempdir().unwrap();
+    let (from, dest) = over_another(tmp.path());
+    left_by_a_killed_spyc(tmp.path(), &from, &dest);
+    copy_selection_to(&[&from], &dest).unwrap();
+    assert_eq!(names(&dest), ["a.txt"]);
+}
+
+/// Left in a folder within the one copied to, where the same copy goes again.
+#[test]
+fn what_a_killed_spyc_left_further_down_goes_with_the_next_copy_there() {
+    let tmp = tempdir().unwrap();
+    let (from, dest) = over_another(tmp.path());
+    left_by_a_killed_spyc(tmp.path(), &from, &dest);
+    let (folder, again) = (from.parent().unwrap(), tmp.path().join("again"));
+    fs::create_dir(&again).unwrap();
+    fs::rename(&dest, again.join("from")).unwrap();
+    copy_selection_to(&[folder], &again).unwrap();
+    assert_eq!(names(&again.join("from")), ["a.txt"]);
+}
+
+/// Another copy's, that still runs, stays, and so does its file.
+#[test]
+fn the_folder_of_a_copy_still_running_stays() {
+    let tmp = tempdir().unwrap();
+    let (from, dest) = over_another(tmp.path());
+    let other = tmp.path().join("b.txt");
+    fs::write(&other, "another\n").unwrap();
+    halfway({
+        let dest = dest.clone();
+        move || {
+            let running = apart_in(&dest).unwrap();
+            let had = names(&running);
+            copy_selection_to(&[&other], &dest)?;
+            assert_eq!(apart_in(&dest), Some(running.clone()));
+            assert_eq!(names(&running), had);
+            Ok(())
+        }
+    });
+    copy_selection_to(&[&from], &dest).unwrap();
+    assert_eq!(names(&dest), ["a.txt", "b.txt"]);
+    assert_eq!(fs::read_to_string(dest.join("a.txt")).unwrap(), NEW);
+}
+
+/// What only looks like one spyc left is the user's: a file, a link, a folder with
+/// nothing of spyc's in it, one with a file more and one of another name.
+#[test]
+fn what_isnt_spycs_stays() {
+    let tmp = tempdir().unwrap();
+    let (from, dest) = over_another(tmp.path());
+    let left = left_by_a_killed_spyc(tmp.path(), &from, &dest);
+    let at = |name: &str| dest.join(name);
+    fs::write(at(".spyc-copy-aaaaaa"), OLD).unwrap();
+    fs::create_dir(at(".spyc-copy-bbbbbb")).unwrap();
+    fs::create_dir(at(".spyc-copy-cccccc")).unwrap();
+    fs::write(at(".spyc-copy-cccccc/new"), OLD).unwrap();
+    copy_folder(&left, &at(".spyc-copy-dddddd"));
+    fs::write(at(".spyc-copy-dddddd/notes.txt"), OLD).unwrap();
+    copy_folder(&left, &at(".spyc-copy-of-mine"));
+    let elsewhere = tmp.path().join("elsewhere");
+    fs::rename(&left, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, at(".spyc-copy-eeeeee")).unwrap();
+    let all = || {
+        let within = |name: &str| names(&dest.join(name));
+        [
+            names(&dest),
+            within(".spyc-copy-cccccc"),
+            within(".spyc-copy-dddddd"),
+            within(".spyc-copy-of-mine"),
+            names(&elsewhere),
+        ]
+    };
+    let had = all();
+    copy_selection_to(&[&from], &dest).unwrap();
+    assert_eq!(all(), had);
+}
+
+/// Links that lead one to the next are followed to the last, and stay.
+#[test]
+fn a_copy_over_a_chain_of_links_goes_where_the_last_leads() {
+    let tmp = tempdir().unwrap();
+    let (from, dest) = over_another(tmp.path());
+    let far = tmp.path().join("far");
+    fs::create_dir(&far).unwrap();
+    fs::rename(dest.join("a.txt"), far.join("c.txt")).unwrap();
+    std::os::unix::fs::symlink("../far/b.txt", dest.join("a.txt")).unwrap();
+    std::os::unix::fs::symlink("c.txt", far.join("b.txt")).unwrap();
+    copy_selection_to(&[&from], &dest).unwrap();
+    assert!(dest.join("a.txt").is_symlink() && far.join("b.txt").is_symlink());
+    assert_eq!(fs::read_to_string(far.join("c.txt")).unwrap(), NEW);
+    assert_eq!(names(&far), ["b.txt", "c.txt"]);
+}
+
+/// With each file copied by half, note which of `left` it is made in, and see to
+/// the next.
+fn note_each(left: Vec<PathBuf>, seen: Rc<RefCell<Vec<PathBuf>>>) {
+    halfway(move || {
+        let (here, others): (Vec<_>, Vec<_>) = left
+            .into_iter()
+            .partition(|folder| apart_in(folder).is_some());
+        assert_eq!(here.len(), 1, "made in {here:?}");
+        seen.borrow_mut().extend(here);
+        note_each(others, seen);
+        Ok(())
+    });
+}
+
+/// Each file of a folder is made in the folder it goes to, one that a link takes
+/// elsewhere too: a file can't be renamed to another disk.
+#[test]
+fn each_file_is_made_in_the_folder_it_goes_to() {
+    let tmp = tempdir().unwrap();
+    let (from, dest) = over_another(tmp.path());
+    let (from, over) = (from.parent().unwrap(), dest.join("from"));
+    let far = tmp.path().join("far");
+    for folder in [&from.join("sub"), &over, &over.join("sub"), &far] {
+        fs::create_dir(folder).unwrap();
+    }
+    fs::write(from.join("b.txt"), NEW).unwrap();
+    fs::write(from.join("sub/c.txt"), NEW).unwrap();
+    std::os::unix::fs::symlink("../../far/b.txt", over.join("b.txt")).unwrap();
+    let mut folders = vec![over.clone(), over.join("sub"), far.clone()];
+    let seen = Rc::default();
+    note_each(folders.clone(), Rc::clone(&seen));
+    let copied = copy_selection_to(&[from], &dest);
+    HALFWAY.take();
+    copied.unwrap();
+    let mut seen = seen.take();
+    seen.sort();
+    folders.sort();
+    assert_eq!(seen, folders);
+    assert_eq!(names(&far), ["b.txt"]);
+}
+
+/// All that can still fail for a file that replaces one, its owner, its group and
+/// its bytes on the disk, is done before it takes the old one's place.
+#[test]
+fn a_file_takes_the_old_ones_place_last() {
+    let tmp = tempdir().unwrap();
+    let (from, dest) = over_another(tmp.path());
+    let steps = steps_of(|| copy_selection_to(&[&from], &dest).unwrap());
+    assert_eq!(steps, [Step::FileSynced, Step::Renamed]);
+}
+
+#[cfg(target_os = "macos")]
+mod kept_in_place {
+    use super::*;
+    use crate::fork_lock::Fork as _;
+    use std::os::macos::fs::MetadataExt as _;
+
+    fn run(tool: &str, args: &[&str], at: &Path) {
+        let mut command = std::process::Command::new(crate::fork_lock::tool(tool));
+        let done = command.args(args).arg(at).fork_status().unwrap();
+        assert!(done.success(), "{tool} {args:?} {}", at.display());
+    }
+
+    /// Lets everything in a test's folder go, so that the folder can.
+    struct LetGo(PathBuf);
+
+    impl Drop for LetGo {
+        fn drop(&mut self) {
+            run("chflags", &["-R", "nouchg,nouappnd"], &self.0);
+            run("chmod", &["-R", "-N"], &self.0);
+        }
+    }
+
+    fn flags(path: &Path) -> u32 {
+        fs::symlink_metadata(path).unwrap().st_flags()
+    }
+
+    /// Finder's Locked, and an append-only file: the copy arrives with the flag, as
+    /// the system's own has it, and nothing is left beside it.
+    #[test]
+    fn a_locked_file_is_copied() {
+        for flag in ["uchg", "uappnd"] {
+            let tmp = tempdir().unwrap();
+            let _let_go = LetGo(tmp.path().to_path_buf());
+            let (from, dest) = over_another(tmp.path());
+            run("chflags", &[flag], &from);
+            let plain = tmp.path().join("plain");
+            fs::copy(&from, &plain).unwrap();
+            copy_selection_to(&[&from], &dest.join("b.txt")).unwrap();
+            copy_selection_to(&[&from], &dest).unwrap();
+            assert_eq!(names(&dest), ["a.txt", "b.txt"], "{flag}");
+            for name in ["a.txt", "b.txt"] {
+                let at = dest.join(name);
+                assert_eq!(fs::read_to_string(&at).unwrap(), NEW, "{flag}");
+                assert_eq!(flags(&at), flags(&plain), "{flag}, {name}");
+            }
+        }
+    }
+
+    /// One in a folder doesn't stop the others.
+    #[test]
+    fn a_folder_with_a_locked_file_is_copied_whole() {
+        let tmp = tempdir().unwrap();
+        let _let_go = LetGo(tmp.path().to_path_buf());
+        let (from, dest) = over_another(tmp.path());
+        let folder = from.parent().unwrap();
+        fs::write(folder.join("b.txt"), NEW).unwrap();
+        run("chflags", &["uchg"], &from);
+        copy_selection_to(&[folder], &dest).unwrap();
+        assert_eq!(names(&dest.join("from")), ["a.txt", "b.txt"]);
+    }
+
+    /// The copy of a locked file that fails leaves nothing either.
+    #[test]
+    fn a_locked_files_copy_that_fails_leaves_nothing() {
+        let tmp = tempdir().unwrap();
+        let _let_go = LetGo(tmp.path().to_path_buf());
+        let (from, dest) = over_another(tmp.path());
+        halfway({
+            let dest = dest.clone();
+            move || {
+                let new = apart_in(&dest).unwrap().join("new");
+                run("chflags", &["uchg"], &new);
+                Err(io::ErrorKind::StorageFull.into())
+            }
+        });
+        assert!(copy_selection_to(&[&from], &dest).is_err());
+        assert_eq!(names(&dest), ["a.txt"]);
+        assert_eq!(fs::read_to_string(dest.join("a.txt")).unwrap(), OLD);
+    }
+
+    /// What a killed spyc left of one goes too.
+    #[test]
+    fn what_a_killed_spyc_left_of_a_locked_file_goes() {
+        let tmp = tempdir().unwrap();
+        let _let_go = LetGo(tmp.path().to_path_buf());
+        let (from, dest) = over_another(tmp.path());
+        let left = left_by_a_killed_spyc(tmp.path(), &from, &dest);
+        run("chflags", &["uchg"], &left.join("new"));
+        copy_selection_to(&[&from], &dest).unwrap();
+        assert_eq!(names(&dest), ["a.txt"]);
+    }
+
+    /// The entries of `path`'s ACL, a line each.
+    fn acl(path: &Path) -> Vec<String> {
+        let mut command = std::process::Command::new(crate::fork_lock::tool("ls"));
+        let said = command.arg("-lde").arg(path).fork_output().unwrap();
+        let said = String::from_utf8_lossy(&said.stdout).into_owned();
+        said.lines().skip(1).map(str::to_owned).collect()
+    }
+
+    /// A folder whose ACL gives every file made in it one that denies its removal:
+    /// the copy arrives, with that ACL as any file made there.
+    #[test]
+    fn a_copy_into_a_folder_that_denies_removal_arrives() {
+        let tmp = tempdir().unwrap();
+        let _let_go = LetGo(tmp.path().to_path_buf());
+        let (from, dest) = over_another(tmp.path());
+        let denies = "everyone deny delete,file_inherit,directory_inherit";
+        run("chmod", &["+a", denies], &dest);
+        let plain = dest.join("plain");
+        fs::copy(&from, &plain).unwrap();
+        assert!(acl(&plain).concat().contains("deny delete"), "premise");
+        copy_selection_to(&[&from], &dest.join("b.txt")).unwrap();
+        copy_selection_to(&[&from], &dest).unwrap();
+        assert_eq!(names(&dest), ["a.txt", "b.txt", "plain"]);
+        assert_eq!(acl(&dest.join("b.txt")), acl(&plain));
+        assert_eq!(fs::read_to_string(dest.join("a.txt")).unwrap(), NEW);
+    }
+
+    /// A file's own ACL that denies its removal, and its resource fork.
+    #[test]
+    fn a_file_with_an_acl_and_a_resource_fork_is_copied() {
+        let tmp = tempdir().unwrap();
+        let _let_go = LetGo(tmp.path().to_path_buf());
+        let (from, dest) = over_another(tmp.path());
+        run("chmod", &["+a", "everyone deny delete"], &from);
+        let fork = |of: &Path| of.join("..namedfork/rsrc");
+        fs::write(fork(&from), "its fork\n").unwrap();
+        copy_selection_to(&[&from], &dest).unwrap();
+        copy_selection_to(&[&from], &dest.join("b.txt")).unwrap();
+        assert_eq!(names(&dest), ["a.txt", "b.txt"]);
+        for name in ["a.txt", "b.txt"] {
+            let at = dest.join(name);
+            assert_eq!(fs::read_to_string(&at).unwrap(), NEW);
+            assert_eq!(fs::read_to_string(fork(&at)).unwrap(), "its fork\n");
+        }
+    }
+}

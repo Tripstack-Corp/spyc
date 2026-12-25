@@ -1,0 +1,153 @@
+//! A spyc that ends, or is killed, while its `c` runs: what is left where the copy
+//! was going.
+
+use super::read_back::{SPYC, pauses};
+use super::*;
+use rustix::process::Signal;
+
+const POINT: &str = "copy.made";
+const OLD: &str = "the old one\n";
+const NEW: &str = "the new one\n";
+
+fn names(dir: &Path) -> Vec<String> {
+    let there = std::fs::read_dir(dir).unwrap();
+    let mut names: Vec<_> = there
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// A project with `big.txt` and `other.txt`, and in its `dest` a `big.txt` too.
+fn project() -> (Dirs, PathBuf) {
+    let dirs = Dirs::new();
+    let dest = dirs.project.join("dest");
+    std::fs::create_dir(&dest).unwrap();
+    std::fs::write(dest.join("big.txt"), OLD).unwrap();
+    std::fs::write(dirs.project.join("big.txt"), NEW).unwrap();
+    std::fs::write(dirs.project.join("other.txt"), NEW).unwrap();
+    (dirs, dest)
+}
+
+fn started(dirs: &Dirs, env: &[(&str, &Path)]) -> Attached {
+    let spyc = Attached::start_program(dirs, Path::new(SPYC), &[], env);
+    spyc.wait_drawn(&dirs.mark());
+    spyc
+}
+
+/// A spyc whose `c` of `big.txt` over the one in `dest` has its file copied, and
+/// not yet in place.
+fn copying(dirs: &Dirs) -> (Attached, spyc_jar::pause::Gate) {
+    let pauses = pauses(dirs, POINT);
+    let env: &[(&str, &Path)] = &[
+        ("SPYC_PAUSE", Path::new(POINT)),
+        ("SPYC_PAUSE_DIR", &pauses),
+    ];
+    let spyc = started(dirs, env);
+    // Folders are listed first.
+    spyc.type_keys(b"j");
+    eventually("on the file", || dirs.context_shows("big.txt"));
+    spyc.type_keys(b"cdest\r");
+    (spyc, held_at(pauses.join(POINT)))
+}
+
+/// The folder a copy to `dest` is made in, beside what else is there.
+fn made_in(dest: &Path) -> Option<PathBuf> {
+    let there = names(dest).into_iter();
+    let mut apart = there.filter(|name| name.starts_with(".spyc-copy-"));
+    apart.next().map(|name| dest.join(name))
+}
+
+fn only_the_old_file(dest: &Path) {
+    assert_eq!(names(dest), ["big.txt"], "beside the old file");
+    assert_eq!(std::fs::read_to_string(dest.join("big.txt")).unwrap(), OLD);
+}
+
+/// A spyc given `signal` in the middle of its `c`, and gone.
+fn signalled(signal: Signal) -> (Dirs, PathBuf) {
+    let (dirs, dest) = project();
+    let (mut spyc, _held) = copying(&dirs);
+    assert!(made_in(&dest).is_some(), "premise");
+    send_signal(spyc.child.process_id().expect("its pid"), signal);
+    let _ = spyc.exit();
+    (dirs, dest)
+}
+
+#[test]
+fn a_quit_takes_its_copys_folder_along() {
+    let (dirs, dest) = project();
+    let (mut spyc, _held) = copying(&dirs);
+    assert!(made_in(&dest).is_some(), "premise");
+    spyc.quit_spyc();
+    only_the_old_file(&dest);
+}
+
+#[test]
+fn a_closed_terminal_takes_its_copys_folder_along() {
+    only_the_old_file(&signalled(Signal::HUP).1);
+}
+
+#[test]
+fn a_terminated_spyc_takes_its_copys_folder_along() {
+    only_the_old_file(&signalled(Signal::TERM).1);
+}
+
+/// Finder's Locked: a clone has it before spyc takes it off.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_closed_terminal_takes_the_folder_of_a_locked_files_copy_along() {
+    use fork_lock::Fork as _;
+    let chflags = |flag: &str, at: &Path| {
+        let mut command = Command::new(fork_lock::tool("chflags"));
+        let done = command.args(["-R", flag]).arg(at).fork_status();
+        assert!(done.unwrap().success(), "chflags {flag}");
+    };
+    let (dirs, dest) = project();
+    chflags("uchg", &dirs.project.join("big.txt"));
+    let (mut spyc, _held) = copying(&dirs);
+    let premise = made_in(&dest).is_some();
+    send_signal(spyc.child.process_id().expect("its pid"), Signal::HUP);
+    let _ = spyc.exit();
+    let left = names(&dest);
+    chflags("nouchg", &dirs.project);
+    assert!(premise);
+    assert_eq!(left, ["big.txt"]);
+}
+
+/// Nothing of a killed spyc's runs, so its folder waits for the next copy there.
+#[test]
+fn the_next_copy_there_takes_what_a_killed_spyc_left() {
+    let (dirs, dest) = signalled(Signal::KILL);
+    assert!(made_in(&dest).is_some(), "premise");
+    assert_eq!(std::fs::read_to_string(dest.join("big.txt")).unwrap(), OLD);
+    let mut spyc = started(&dirs, &[]);
+    spyc.type_keys(b"j");
+    eventually("on the file", || dirs.context_shows("big.txt"));
+    spyc.type_keys(b"cdest\r");
+    spyc.wait_for("the copy is done", "copied 1 item");
+    assert_eq!(names(&dest), ["big.txt"]);
+    assert_eq!(std::fs::read_to_string(dest.join("big.txt")).unwrap(), NEW);
+    spyc.quit_spyc();
+}
+
+/// Another spyc's copy to the same folder leaves the one still running alone.
+#[test]
+fn a_copy_there_leaves_what_another_spyc_is_still_writing() {
+    let (dirs, dest) = project();
+    let (mut first, held) = copying(&dirs);
+    let running = made_in(&dest).expect("premise");
+    let had = names(&running);
+    let mut second = started(&dirs, &[]);
+    second.type_keys(b"jj");
+    eventually("on the other file", || dirs.context_shows("other.txt"));
+    second.type_keys(b"cdest\r");
+    second.wait_for("the copy is done", "copied 1 item");
+    assert_eq!(made_in(&dest), Some(running.clone()));
+    assert_eq!(names(&running), had);
+    drop(held);
+    first.wait_for("the first is done", "copied 1 item");
+    assert_eq!(names(&dest), ["big.txt", "other.txt"]);
+    assert_eq!(std::fs::read_to_string(dest.join("big.txt")).unwrap(), NEW);
+    second.quit_spyc();
+    first.quit_spyc();
+}

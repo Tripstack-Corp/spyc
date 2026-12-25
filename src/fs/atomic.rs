@@ -92,7 +92,9 @@ pub fn sync_file(file: &std::fs::File) -> std::io::Result<()> {
 /// for them has said so. Lighter than [`sync_file`] on macOS: a power cut may
 /// still lose them.
 pub fn flush_file(file: &std::fs::File) -> std::io::Result<()> {
-    where_there_is_one(rustix::fs::fsync(file).map_err(std::io::Error::from))
+    where_there_is_one(rustix::fs::fsync(file).map_err(std::io::Error::from))?;
+    did(Step::FileSynced);
+    Ok(())
 }
 
 /// What was renamed in `dir` on disk before this returns, on a filesystem

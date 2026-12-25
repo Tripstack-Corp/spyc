@@ -11,6 +11,7 @@
 //! rather than every BSD flag; `std::fs::copy` carries Unix permissions but not
 //! xattrs / ACLs / reflinks.
 
+use super::atomic;
 use std::fs;
 use std::io;
 use std::io::BufRead as _;
@@ -182,8 +183,10 @@ fn copy_file(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
     let folder = at.parent().filter(|p| !p.as_os_str().is_empty());
     let made = apart.inside(folder.unwrap_or(Path::new(".")))?.join("new");
     let copied = copy_bytes(src, &made)
+        .inspect(|()| crate::pause::at_once_made("copy.made"))
         .and_then(|()| old.map_or(Ok(()), |old| as_the_old_one(&made, &old)))
-        .and_then(|()| fs::rename(&made, &at));
+        .and_then(|()| fs::rename(&made, &at))
+        .inspect(|()| atomic::did(atomic::Step::Renamed));
     if copied.is_err() {
         let _ = fs::remove_file(&made);
     }
@@ -207,7 +210,7 @@ fn as_the_old_one(made: &Path, old: &fs::Metadata) -> io::Result<()> {
         fs::set_permissions(made, fs::Permissions::from_mode(mode))?;
     }
     // One its owner can't read can't be opened to ask.
-    fs::File::open(made).map_or(Ok(()), |file| crate::fs::atomic::flush_file(&file))
+    fs::File::open(made).map_or(Ok(()), |file| atomic::flush_file(&file))
 }
 
 /// The mode for a file that replaces one and was to have `mode`: that one, or, when
@@ -549,6 +552,9 @@ pub fn read_hex_window(path: &Path, cap: usize) -> io::Result<(Vec<u8>, bool)> {
 }
 
 #[cfg(test)]
+mod apart_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::fs::File;
@@ -802,7 +808,7 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
     }
 
-    fn names(dir: &Path) -> Vec<String> {
+    pub(super) fn names(dir: &Path) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(dir)
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -821,12 +827,12 @@ mod tests {
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
     }
 
-    const OLD: &str = "the old one\n";
-    const NEW: &str = "the new one\n";
+    pub(super) const OLD: &str = "the old one\n";
+    pub(super) const NEW: &str = "the new one\n";
 
     /// A file `a.txt` to copy, holding [`NEW`], and a folder that has another,
     /// holding [`OLD`].
-    fn over_another(tmp: &Path) -> (PathBuf, PathBuf) {
+    pub(super) fn over_another(tmp: &Path) -> (PathBuf, PathBuf) {
         let (from, dest) = (tmp.join("from"), tmp.join("dest"));
         fs::create_dir(&from).unwrap();
         fs::create_dir(&dest).unwrap();
