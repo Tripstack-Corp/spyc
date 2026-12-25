@@ -11,8 +11,39 @@ use unicode_width::UnicodeWidthStr;
 
 use super::{Mount, PagerView};
 
+/// How much text the pager has read, for the tests that hold a scroll step to
+/// one screen of it: a grapheme cluster measured counts one, a line copied
+/// counts its bytes.
+#[cfg(test)]
+pub(super) mod text_read {
+    use std::cell::Cell;
+
+    use ratatui::text::Line;
+
+    thread_local! {
+        static READ: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub fn add(n: usize) {
+        READ.with(|r| r.set(r.get() + n));
+    }
+
+    pub fn copied(line: &Line<'_>) {
+        add(line.spans.iter().map(|s| s.content.len()).sum());
+    }
+
+    /// What `f` reads.
+    pub fn during(f: impl FnOnce()) -> usize {
+        READ.with(|r| r.set(0));
+        f();
+        READ.with(Cell::get)
+    }
+}
+
 /// Flatten styled spans back to plain text (for case-insensitive matching).
 pub(super) fn line_plain_text(line: &Line) -> String {
+    #[cfg(test)]
+    text_read::copied(line);
     line.spans.iter().map(|s| s.content.as_ref()).collect()
 }
 
@@ -145,6 +176,8 @@ pub(super) fn visual_rows(line: &Line<'_>, width: usize, tab_width: usize) -> us
     // undercount this function exists to avoid.
     // (A tab is a Control, so it is always its own cluster — GB4/GB5.)
     for g in line.spans.iter().flat_map(|s| s.content.graphemes(true)) {
+        #[cfg(test)]
+        text_read::add(1);
         // A tab expands to `tab_width` width-1 cells (see `expand_tabs`), and
         // those cells can break across rows like any spaces — count it that way
         // so the scroll-clamp math matches the rendered (expanded) line.

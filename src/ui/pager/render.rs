@@ -507,6 +507,8 @@ fn apply_row_styling(
     abs_idx: usize,
     theme: &Theme,
 ) -> Line<'static> {
+    #[cfg(test)]
+    super::layout::text_read::copied(line);
     let mut styled = styled_line_for_render(line, view, abs_idx, theme);
     if let Some(sel) = view.visual {
         styled = paint_visual_selection(styled, sel, abs_idx, theme);
@@ -754,6 +756,8 @@ fn expand_tabs(
     show_marker: bool,
     theme: &Theme,
 ) -> Line<'static> {
+    #[cfg(test)]
+    super::layout::text_read::copied(line);
     if !line.spans.iter().any(|s| s.content.contains('\t')) {
         return line.clone();
     }
