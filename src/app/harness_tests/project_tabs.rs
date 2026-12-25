@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use super::jar_start::short_dir;
 use super::*;
 
 struct Two {
@@ -20,14 +21,14 @@ struct Two {
 
 /// `x` is active and lists `xproj/`; `y` lists `yproj/`.
 fn with_two(test: impl FnOnce(&mut Two)) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let base = std::fs::canonicalize(tmp.path()).unwrap();
     let (state_dir, x_home, y_home) = (base.join("state"), base.join("xproj"), base.join("yproj"));
     for d in [&state_dir, &x_home, &y_home] {
         std::fs::create_dir_all(d).unwrap();
     }
     crate::state::with_state_root(&state_dir, || {
-        let mut app = App::test_app(x_home.clone());
+        let mut app = App::test_app_in_jars(x_home.clone(), &tmp);
         let x = app.state.active;
         app.ready_test_project(x, &x_home);
         let y = app.add_test_project(&y_home);
@@ -368,18 +369,20 @@ pub(super) fn agent_tab_in(
     command: &str,
 ) -> String {
     app.as_project(id, |app| {
-        let wake = app.make_pane_wake();
-        let pane =
-            crate::pane::Pane::spawn("cat", 24, 80, dir, &app.view.project().context_path, wake)
-                .expect("spawn cat");
-        let entry = crate::pane::TabEntry::new(pane, TabInfo::new(command, dir));
-        let pane_id = entry.info.id.clone();
-        let slot = &mut app.runtime.project_mut().pane_tabs;
-        match slot.as_mut() {
-            Some(tabs) => tabs.push(entry),
-            None => *slot = Some(crate::pane::PaneTabs::new(entry)),
+        let focus = app.state.active_project().focus;
+        let flash = app.state.flash.take();
+        assert!(app.open_pane_tab_in("cat", dir), "the tab opens");
+        if app.state.active_project().config.pane.jars {
+            app.land_started_pane();
         }
-        pane_id
+        app.state.active_project_mut().focus = focus;
+        app.state.flash = flash;
+        let tabs = app.runtime.project_mut().pane_tabs.as_mut().expect("a tab");
+        let info = tabs.active_info_mut();
+        let id = info.id.clone();
+        *info = TabInfo::new(command, dir);
+        info.id.clone_from(&id);
+        id
     })
 }
 
@@ -604,8 +607,8 @@ fn an_agent_started_in_a_shell_tab_in_another_project_is_seen() {
         let (x_home, y_home) = (t.x_home.clone(), t.y_home.clone());
         let bin =
             super::shell_agents::fake_agents(x_home.parent().expect("a project home has a parent"));
-        app.as_project(x, |app| assert!(app.open_pane_tab_in("sh", &x_home)));
-        app.as_project(y, |app| assert!(app.open_pane_tab_in("sh", &y_home)));
+        app.as_project(x, |app| assert!(app.open_landed_tab_in("sh", &x_home)));
+        app.as_project(y, |app| assert!(app.open_landed_tab_in("sh", &y_home)));
         app.make_active(y);
         type_into(
             app,

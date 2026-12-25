@@ -52,9 +52,26 @@ impl App {
         jars: &crate::pane::jar::test_dir::TestDir,
     ) -> Self {
         let mut app = Self::test_app(cwd);
-        app.state.active_project_mut().config.pane.jars = true;
-        app.runtime.jar_place = Some(crate::pane::jar::stand_in_tests::place(jars));
+        app.take_stand_in_jars(jars);
         app
+    }
+
+    /// Start what this app starts from now on in stand-in jars in `jars`, as
+    /// [`Self::test_app_in_jars`]'s does.
+    pub(crate) fn take_stand_in_jars(&mut self, jars: &crate::pane::jar::test_dir::TestDir) {
+        for project in &mut self.state.projects {
+            project.config.pane.jars = true;
+        }
+        self.runtime.jar_place = Some(crate::pane::jar::stand_in_tests::place(jars));
+    }
+
+    /// [`Self::open_pane_tab`], its pane landed.
+    pub(crate) fn open_landed_tab(&mut self, cmd: &str) -> bool {
+        let opened = self.open_pane_tab(cmd);
+        if opened {
+            self.land_started_pane();
+        }
+        opened
     }
 
     /// [`Self::open_pane_tab_in`], its pane landed: one in a jar starts off the
@@ -78,6 +95,20 @@ impl App {
             patience.tick(|| "no pane has landed".to_string());
         }
         assert!(self.apply_pane_starts());
+    }
+
+    /// Land a `!` capture's host as the loop's drain does, once its start is
+    /// done.
+    pub(crate) fn land_started_capture(&mut self) {
+        let mut patience = crate::patience::Patience::new("the capture's host to land");
+        while !self
+            .runtime
+            .capture_starts
+            .wait(std::time::Duration::from_millis(50))
+        {
+            patience.tick(|| "no host has landed".to_string());
+        }
+        assert!(self.apply_capture_starts());
     }
 
     /// Seed the listing with fake file rows (no real fs), mirroring the
@@ -213,9 +244,11 @@ impl App {
     /// [`Self::ready_test_project`], with its context file where production
     /// keeps one (`process_context_path`). The active project stays active.
     pub(crate) fn add_test_project(&mut self, home: &std::path::Path) -> state::ProjectId {
-        let project = state::AppState::test_default(home.to_path_buf())
+        let mut project = state::AppState::test_default(home.to_path_buf())
             .projects
             .remove(0);
+        // Its tabs in jars where the active project's are.
+        project.config.pane.jars = self.state.active_project().config.pane.jars;
         let id = project.id;
         self.state.projects.push(project);
         self.runtime
@@ -273,6 +306,9 @@ impl App {
     ) -> String {
         self.as_project(id, |app| {
             assert!(app.open_pane_tab_in("cat", cwd), "the tab opens");
+            if app.state.active_project().config.pane.jars {
+                app.land_started_pane();
+            }
             let tabs = app.runtime.project().pane_tabs.as_ref().expect("a tab");
             tabs.tabs().last().expect("a tab").info.id.clone()
         })

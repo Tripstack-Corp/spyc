@@ -17,6 +17,7 @@ use strum::IntoEnumIterator;
 use crate::app::{App, Mode, Prompt, PromptKind, state};
 use crate::config::StatusPosition;
 use crate::pane::Pane;
+use crate::pane::jar::test_dir::TestDir;
 use crate::pane::tabs::{PaneTabs, TabEntry, TabInfo};
 use crate::ui::pager::{Mount, PagerView};
 
@@ -529,7 +530,7 @@ fn a_window_too_small_leaves_the_mouse_nothing_to_hit() {
 /// an agent's own start open one.
 #[test]
 fn what_an_agent_opens_below_the_floor_is_there_once_it_grows() {
-    let tmp = tempfile::tempdir().expect("tempdir");
+    let tmp = TestDir::new("js");
     crate::state::with_state_root(tmp.path(), || {
         let other = tmp.path().join("other");
         std::fs::create_dir_all(&other).expect("a directory for column b");
@@ -541,7 +542,7 @@ fn what_an_agent_opens_below_the_floor_is_there_once_it_grows() {
         let mut opened = 0;
         let mut failures = Vec::new();
         for &size in &below {
-            let mut app = App::test_app(tmp.path().to_path_buf());
+            let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
             arrange(&mut app, Layout::PaneShowing, tmp.path(), FILES);
             let mut terminal = Terminal::new(TestBackend::new(80, 24)).expect("terminal");
             draw(&mut app, &mut terminal, (80, 24));
@@ -550,7 +551,7 @@ fn what_an_agent_opens_below_the_floor_is_there_once_it_grows() {
                 let reply = app.execute_mcp_command(crate::mcp_cmd::McpCommand::OpenWorktree {
                     path: other.display().to_string(),
                 });
-                app.open_pane_tab("cat");
+                app.open_landed_tab("cat");
                 draw(&mut app, &mut terminal, size);
                 draw(&mut app, &mut terminal, (80, 24));
                 reply

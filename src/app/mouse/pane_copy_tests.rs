@@ -1,6 +1,7 @@
 //! Real PTY output, application mouse routing, rendered text and clipboard payloads.
 
 use crate::app::{App, Effect};
+use crate::pane::jar::test_dir::TestDir;
 use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{Terminal, backend::TestBackend, layout::Rect};
 use std::time::{Duration, Instant};
@@ -21,7 +22,7 @@ impl Drop for Capture {
     }
 }
 
-fn fixture(dir: &std::path::Path, mouse: bool) -> App {
+fn fixture(dir: &TestDir, mouse: bool) -> App {
     let script = dir.join("question.sh");
     let modes = if mouse { r"\033[?1002h\033[?1006h" } else { "" };
     std::fs::write(&script, format!(r"stty -echo -icanon min 1 time 0
@@ -30,9 +31,9 @@ dd bs=1 count=1 >/dev/null 2>&1
 printf '\033[3;3H\033[2Kreplacement command'
 dd bs=1 count=1 >/dev/null 2>&1
 ")).unwrap();
-    let mut app = App::test_app(dir.to_path_buf());
+    let mut app = App::test_app_in_jars(dir.to_path_buf(), dir);
     app.view.term_size = (60, 24);
-    app.open_pane_tab(&format!("/bin/sh {}", script.display()));
+    app.open_landed_tab(&format!("/bin/sh {}", script.display()));
     wait_for(&mut app, COMMAND);
     app
 }
@@ -109,9 +110,9 @@ fn repaint(app: &mut App) {
 fn ctrl_drag_copies_question_text_without_forwarding_even_during_redraw() {
     let _lock = crate::mouse_test_lock();
     let _capture = Capture::new();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = TestDir::new("js");
     crate::state::with_state_root(dir.path(), || {
-        let mut app = fixture(dir.path(), true);
+        let mut app = fixture(&dir, true);
         let (pane, row) = render(&mut app);
         assert!(row.contains(COMMAND));
         assert!(
@@ -162,9 +163,9 @@ fn ctrl_drag_copies_question_text_without_forwarding_even_during_redraw() {
 fn ordinary_spyc_drag_copies_the_text_it_held_before_redraw() {
     let _lock = crate::mouse_test_lock();
     let _capture = Capture::new();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = TestDir::new("js");
     crate::state::with_state_root(dir.path(), || {
-        let mut app = fixture(dir.path(), false);
+        let mut app = fixture(&dir, false);
         let (pane, _) = render(&mut app);
         app.handle_mouse(event(
             pane,
@@ -193,9 +194,9 @@ fn ordinary_spyc_drag_copies_the_text_it_held_before_redraw() {
 fn normal_drag_still_forwards_the_whole_gesture_to_a_mouse_child() {
     let _lock = crate::mouse_test_lock();
     let _capture = Capture::new();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = TestDir::new("js");
     crate::state::with_state_root(dir.path(), || {
-        let mut app = fixture(dir.path(), true);
+        let mut app = fixture(&dir, true);
         let (pane, _) = render(&mut app);
         for kind in [
             MouseEventKind::Down(MouseButton::Left),
@@ -210,7 +211,7 @@ fn normal_drag_still_forwards_the_whole_gesture_to_a_mouse_child() {
 }
 
 /// The mouse fixture's child, hosted as a Claude tab.
-fn agent_fixture(dir: &std::path::Path) -> App {
+fn agent_fixture(dir: &TestDir) -> App {
     let mut app = fixture(dir, true);
     app.runtime
         .project_mut()
@@ -245,9 +246,9 @@ fn sent(effects: &[Effect]) -> Vec<u8> {
 fn a_plain_drag_in_an_agent_tab_holds_and_copies_the_press_time_text() {
     let _lock = crate::mouse_test_lock();
     let _capture = Capture::new();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = TestDir::new("js");
     crate::state::with_state_root(dir.path(), || {
-        let mut app = agent_fixture(dir.path());
+        let mut app = agent_fixture(&dir);
         let (pane, _) = render(&mut app);
         let mut heard = Vec::new();
         for (kind, col) in [
@@ -288,9 +289,9 @@ fn a_plain_drag_in_an_agent_tab_holds_and_copies_the_press_time_text() {
 fn a_plain_click_in_an_agent_tab_reaches_the_child_on_release() {
     let _lock = crate::mouse_test_lock();
     let _capture = Capture::new();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = TestDir::new("js");
     crate::state::with_state_root(dir.path(), || {
-        let mut app = agent_fixture(dir.path());
+        let mut app = agent_fixture(&dir);
         let (pane, _) = render(&mut app);
         let press = app.handle_mouse(event(
             pane,
@@ -321,9 +322,9 @@ fn a_plain_click_in_an_agent_tab_reaches_the_child_on_release() {
 fn a_held_drag_with_no_release_lets_go_after_its_limit() {
     let _lock = crate::mouse_test_lock();
     let _capture = Capture::new();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = TestDir::new("js");
     crate::state::with_state_root(dir.path(), || {
-        let mut app = agent_fixture(dir.path());
+        let mut app = agent_fixture(&dir);
         let (pane, _) = render(&mut app);
         let start = Instant::now();
         for (kind, col) in [
@@ -355,9 +356,9 @@ fn a_held_drag_with_no_release_lets_go_after_its_limit() {
 fn ctrl_click_copies_nothing_and_resumes_the_live_grid() {
     let _lock = crate::mouse_test_lock();
     let _capture = Capture::new();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = TestDir::new("js");
     crate::state::with_state_root(dir.path(), || {
-        let mut app = fixture(dir.path(), true);
+        let mut app = fixture(&dir, true);
         let (pane, _) = render(&mut app);
         app.handle_mouse(event(
             pane,
@@ -381,9 +382,9 @@ fn ctrl_click_copies_nothing_and_resumes_the_live_grid() {
 fn a_key_cancels_the_held_grid_and_a_late_release_does_not_copy() {
     let _lock = crate::mouse_test_lock();
     let _capture = Capture::new();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = TestDir::new("js");
     crate::state::with_state_root(dir.path(), || {
-        let mut app = fixture(dir.path(), true);
+        let mut app = fixture(&dir, true);
         let (pane, _) = render(&mut app);
         app.handle_mouse(event(
             pane,
@@ -418,9 +419,9 @@ fn a_key_cancels_the_held_grid_and_a_late_release_does_not_copy() {
 fn changing_tabs_cancels_the_old_panes_drag() {
     let _lock = crate::mouse_test_lock();
     let _capture = Capture::new();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = TestDir::new("js");
     crate::state::with_state_root(dir.path(), || {
-        let mut app = fixture(dir.path(), true);
+        let mut app = fixture(&dir, true);
         let (pane, _) = render(&mut app);
         app.handle_mouse(event(
             pane,
@@ -434,7 +435,7 @@ fn changing_tabs_cancels_the_old_panes_drag() {
             LAST_COL,
             KeyModifiers::CONTROL,
         ));
-        app.open_pane_tab("/bin/sh -c 'exec tail -f /dev/null'");
+        app.open_landed_tab("/bin/sh -c 'exec tail -f /dev/null'");
         render(&mut app);
         let release = app.handle_mouse(event(
             pane,
@@ -455,9 +456,9 @@ fn changing_tabs_cancels_the_old_panes_drag() {
 fn changing_pane_geometry_waits_for_the_drag() {
     let _lock = crate::mouse_test_lock();
     let _capture = Capture::new();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = TestDir::new("js");
     crate::state::with_state_root(dir.path(), || {
-        let mut app = fixture(dir.path(), true);
+        let mut app = fixture(&dir, true);
         let (pane, _) = render(&mut app);
         app.handle_mouse(event(
             pane,
@@ -491,10 +492,10 @@ fn changing_pane_geometry_waits_for_the_drag() {
 fn a_paste_or_wheel_cancels_a_drag_without_copying() {
     let _lock = crate::mouse_test_lock();
     let _capture = Capture::new();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = TestDir::new("js");
     crate::state::with_state_root(dir.path(), || {
         for paste in [false, true] {
-            let mut app = fixture(dir.path(), true);
+            let mut app = fixture(&dir, true);
             let (pane, _) = render(&mut app);
             app.handle_mouse(event(
                 pane,
@@ -535,9 +536,9 @@ fn a_paste_or_wheel_cancels_a_drag_without_copying() {
 fn a_backwards_drag_copies_the_same_command() {
     let _lock = crate::mouse_test_lock();
     let _capture = Capture::new();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = TestDir::new("js");
     crate::state::with_state_root(dir.path(), || {
-        let mut app = fixture(dir.path(), true);
+        let mut app = fixture(&dir, true);
         let (pane, _) = render(&mut app);
         app.handle_mouse(event(
             pane,
@@ -560,9 +561,9 @@ fn a_backwards_drag_copies_the_same_command() {
 fn disabling_mouse_capture_cancels_the_held_grid() {
     let _lock = crate::mouse_test_lock();
     let _capture = Capture::new();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = TestDir::new("js");
     crate::state::with_state_root(dir.path(), || {
-        let mut app = fixture(dir.path(), true);
+        let mut app = fixture(&dir, true);
         let (pane, _) = render(&mut app);
         app.handle_mouse(event(
             pane,
@@ -609,9 +610,9 @@ fn command_is_highlighted(app: &mut App) -> bool {
 fn a_released_highlight_does_not_move_to_different_live_text() {
     let _lock = crate::mouse_test_lock();
     let _capture = Capture::new();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = TestDir::new("js");
     crate::state::with_state_root(dir.path(), || {
-        let mut app = fixture(dir.path(), true);
+        let mut app = fixture(&dir, true);
         let (pane, _) = render(&mut app);
         app.handle_mouse(event(
             pane,

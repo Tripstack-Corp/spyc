@@ -1077,6 +1077,7 @@ mod tests {
 #[cfg(test)]
 pub(super) mod menu_action_tests {
     use crate::app::App;
+    use crate::pane::jar::test_dir::TestDir;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use std::os::unix::fs::PermissionsExt;
 
@@ -1154,12 +1155,12 @@ pub(super) mod menu_action_tests {
     /// background tasks, as `:pane-to-task` does.
     #[test]
     fn a_key_bound_to_pane_to_task_moves_the_active_tab_to_the_tasks() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
             let dir = tmp.path().join("work");
             std::fs::create_dir(&dir).unwrap();
-            let mut app = App::test_app(dir);
-            app.open_pane_tab("tail -f /dev/null");
+            let mut app = App::test_app_in_jars(dir, &tmp);
+            app.open_landed_tab("tail -f /dev/null");
             app.set_pane_focus(false);
             bind(&mut app, "map X pane_to_task");
 

@@ -297,6 +297,7 @@ impl super::super::App {
 #[cfg(test)]
 mod tests {
     use super::super::super::{App, Effect, PaneInput};
+    use crate::pane::jar::test_dir::TestDir;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
     use std::time::{Duration, Instant};
 
@@ -369,12 +370,12 @@ mod tests {
     /// written through the pty and echoed back rather than injected — the marker
     /// and the `100%` footer arrive as codex's own would. `cat` is the child; only
     /// the command string decides which profile answers.
-    fn codex_pane_showing_the_transcript(dir: &std::path::Path) -> App {
-        let mut app = App::test_app(dir.to_path_buf());
+    fn codex_pane_showing_the_transcript(dir: &TestDir) -> App {
+        let mut app = App::test_app_in_jars(dir.to_path_buf(), dir);
         app.view.term_size = (120, 24);
         app.state.active_project_mut().config.mouse.pane_scroll_view =
             crate::config::PaneScrollView::Native;
-        app.open_pane_tab("cat");
+        app.open_landed_tab("cat");
         let tabs = app
             .runtime
             .project_mut()
@@ -415,9 +416,9 @@ mod tests {
     #[test]
     fn one_flick_past_the_bottom_sends_the_close_key_once_through_the_caller() {
         let _lock = crate::mouse_test_lock();
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = codex_pane_showing_the_transcript(tmp.path());
+            let mut app = codex_pane_showing_the_transcript(&tmp);
             let profile = crate::agent::detect("codex");
             let marker = profile
                 .transcript_open_marker()
@@ -442,13 +443,13 @@ mod tests {
     #[test]
     fn a_tick_inside_the_transcript_scrolls_instead_of_closing() {
         let _lock = crate::mouse_test_lock();
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = App::test_app(tmp.path().to_path_buf());
+            let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
             app.view.term_size = (120, 24);
             app.state.active_project_mut().config.mouse.pane_scroll_view =
                 crate::config::PaneScrollView::Native;
-            app.open_pane_tab("cat");
+            app.open_landed_tab("cat");
             let tabs = app
                 .runtime
                 .project_mut()

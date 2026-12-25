@@ -9,6 +9,7 @@ use super::menu_tests::{app_with_tab, offers};
 use super::pager_menu_tests::{menu_lines, right_click_the_pager, row_at, viewed_task};
 use super::tests::{click, press};
 use crate::app::{App, Effect, SigOk};
+use crate::pane::jar::test_dir::TestDir;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use spyc_jar::proto::JarSignal;
 
@@ -48,10 +49,10 @@ fn continues(fx: &[Effect]) -> bool {
 #[test]
 fn a_suspended_tab_moved_to_a_task_is_a_paused_task() {
     let _lock = crate::mouse_test_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = TestDir::new("js");
     crate::state::with_state_root(tmp.path(), || {
         crate::set_mouse_capture_for_test(true);
-        let mut app = app_with_tab(tmp.path(), "tail -f /dev/null");
+        let mut app = app_with_tab(&tmp, "tail -f /dev/null");
         let fx = key(&mut app, KeyCode::Char('z'), KeyModifiers::CONTROL);
         assert!(
             fx.iter()
@@ -104,10 +105,10 @@ fn a_suspended_tab_moved_to_a_task_is_a_paused_task() {
 #[test]
 fn a_running_tab_moved_to_a_task_is_a_running_task() {
     let _lock = crate::mouse_test_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = TestDir::new("js");
     crate::state::with_state_root(tmp.path(), || {
         crate::set_mouse_capture_for_test(true);
-        let mut app = app_with_tab(tmp.path(), "tail -f /dev/null");
+        let mut app = app_with_tab(&tmp, "tail -f /dev/null");
         app.set_pane_focus(false);
 
         colon(&mut app, "pane-to-task");
