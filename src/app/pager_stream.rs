@@ -607,6 +607,29 @@ mod tests {
         });
     }
 
+    /// The same under a scrollback's help (`H`), which has a stash of its own:
+    /// a transcript that lands while it shows is there when it closes.
+    #[test]
+    fn a_scrollbacks_help_preserves_its_stream() {
+        with_app(|app| {
+            let project = app.view.project_mut();
+            project.scroll_pager_help_stash = Some(pager_with_stream_id(1));
+            project.scroll_pager = Some(PagerView::new_plain("help", Vec::<String>::new()));
+            app.runtime.project_mut().scroll_stream = Some(Box::new(FakeStream {
+                id: 1,
+                outcome: Some(DrainOutcome::Changed),
+                retain: false,
+            }));
+            assert!(!app.drain_pager_stream(), "it is behind the help");
+
+            let project = app.view.project_mut();
+            project.scroll_pager = project.scroll_pager_help_stash.take();
+            assert!(app.drain_pager_stream());
+            let view = app.view.project().scroll_pager.as_ref().unwrap();
+            assert_eq!(view.lines.len(), 1);
+        });
+    }
+
     /// Regression: starting a grep (overlay stream in `view.pager`) while a
     /// transcript is loading (scroll stream in `view.scroll_pager`) must not kill
     /// the transcript's worker. The two streams now live in separate slots.
