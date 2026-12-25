@@ -271,6 +271,51 @@ fn a_store_spyc_wont_use_is_known_by_the_status_not_the_words() {
     );
 }
 
+/// A push that wasn't taken says why in words: a disk that filled up is a
+/// store that can't be written, a file cut short says how much came, and no
+/// message shows a status as the code holds it.
+#[test]
+fn a_push_not_taken_says_why_in_words() {
+    let read = |code, out: &str, err: &str| {
+        let ran = Ran {
+            code,
+            out: out.into(),
+            err: err.into(),
+        };
+        read_push(&ran, "spyc-jar", 42, "/s/spyc/jar-bin")
+    };
+    assert_eq!(read(Some(0), "placed\n", ""), Ok(()));
+    for code in [4, 5] {
+        for (err, said) in [
+            ("cat: No space left on device\n", "No space left on device"),
+            ("", "spyc-jar wasn't written whole"),
+        ] {
+            let Err(Failure::CantWrite { dir, said: why }) = read(Some(code), "", err) else {
+                panic!("{code}: a store that can't be written");
+            };
+            assert_eq!(dir, "/s/spyc/jar-bin");
+            assert!(why.contains(said), "{code}: {why}");
+        }
+    }
+    assert_eq!(
+        read(Some(6), "7\n", ""),
+        Err(Failure::Other(
+            "only 7 of spyc-jar's 42 bytes arrived: connect again".into()
+        ))
+    );
+    assert_eq!(
+        read(Some(7), "/s/spyc is a link\n", ""),
+        Err(Failure::Untrusted("/s/spyc is a link".into()))
+    );
+    for (code, out) in [(Some(0), ""), (Some(1), ""), (Some(3), ""), (Some(6), "")] {
+        let said = read(code, out, "").expect_err("not placed").to_string();
+        assert!(
+            said.contains("spyc-jar") && !said.contains("Some("),
+            "{code:?}: {said}"
+        );
+    }
+}
+
 /// The entry's files are hashed against this build's before anything in
 /// the entry runs.
 #[test]

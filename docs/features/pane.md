@@ -681,7 +681,7 @@ its own `spyc-jar` and `spyc` for that system in spyc's state directory there
 - `… became another build since spyc started`, or `… was taken away since`: spyc was
   upgraded while it ran. Nothing is sent. Restart spyc, then connect again;
 - `can't write spyc's store` or `can't run there`: spyc's state directory on the host is
-  read-only, or mounted `noexec`;
+  read-only or on a full disk, or mounted `noexec`;
 - `the far side's "…" holds …, which spyc won't put in a command`, or `… holds a line
   break`: the host's `HOME`, `XDG_STATE_HOME` or `XDG_RUNTIME_DIR` holds a space, a quote or
   another character a shell reads, a control character or one that isn't seen. Letters of any

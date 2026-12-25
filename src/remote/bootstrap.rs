@@ -483,7 +483,7 @@ fn push_script(wanted: &Wanted, name: &str, size: u64) -> String {
          t=\"$e/.incoming.$$\"; q=\"$t.hour\"; cl() {{ rm -f \"$t\" \"$q\"; }}; trap cl EXIT; \
          {SWEEP}; \
          true > \"$t\" || exit 4; cat > \"$t\" || exit 5; \
-         n=$(wc -c < \"$t\"); test $((n+0)) -eq {size} || exit 6; chmod 555 \"$t\" || exit 4; \
+         n=$(wc -c < \"$t\"); test $((n+0)) -eq {size} || {{ echo $((n+0)); exit 6; }}; chmod 555 \"$t\" || exit 4; \
          sync; mv -f \"$t\" \"$e/{name}\" || exit 4; trap - EXIT; echo placed"
     )
 }
@@ -503,17 +503,36 @@ fn push(
         Some(file),
         "sending spyc's build",
     )?;
+    read_push(&ran, name, size, &wanted.store)
+}
+
+/// [`push_script`]'s answer, by its status: 4 and 5 are a store that can't
+/// be written, 5 while the file went (a full disk), the far side's last line
+/// saying why; 6 is a file that came short, its size said; 7 is a directory
+/// spyc won't use.
+fn read_push(ran: &Ran, name: &str, size: u64, store: &str) -> Result<(), Failure> {
+    let out = super::ssh::last_line(&ran.out);
+    let err = super::ssh::last_line(&ran.err);
     match ran.code {
-        Some(0) if ran.out.trim() == "placed" => Ok(()),
-        Some(4) => Err(Failure::CantWrite {
-            dir: wanted.store.clone(),
-            said: super::ssh::last_line(&ran.err),
+        Some(0) if out == "placed" => Ok(()),
+        Some(4 | 5) => Err(Failure::CantWrite {
+            dir: store.to_string(),
+            said: if err.is_empty() {
+                format!("{name} wasn't written whole")
+            } else {
+                err
+            },
         }),
-        Some(7) => Err(Failure::Untrusted(super::ssh::last_line(&ran.out))),
-        code => Err(Failure::Other(format!(
-            "the far side didn't take {name} whole ({code:?}: {})",
-            super::ssh::last_line(&ran.err)
-        ))),
+        Some(6) => Err(Failure::Other(match out.parse::<u64>() {
+            Ok(came) => format!("only {came} of {name}'s {size} bytes arrived: connect again"),
+            Err(_) => format!("{name} didn't arrive whole: connect again"),
+        })),
+        Some(7) => Err(Failure::Untrusted(out)),
+        _ => Err(Failure::Other(if err.is_empty() {
+            format!("the far side didn't place {name}")
+        } else {
+            format!("the far side didn't place {name}: {err}")
+        })),
     }
 }
 
