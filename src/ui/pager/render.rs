@@ -213,7 +213,7 @@ fn render_single_column(frame: &mut Frame, content_area: Rect, view: &PagerView,
         // Tabs always expand to `view.tab_width` columns so indentation lines
         // up (a raw `\t` would otherwise collapse or misalign). With `w` on the
         // expansion shows a `→` marker; with `w` off it's plain indentation.
-        // `visual_rows` (scroll math) uses the same width, so wrap/scroll agree.
+        // `visual_rows_capped` (scroll math) uses the same width, so wrap/scroll agree.
         let styled = expand_tabs(&styled, view.tab_width, view.show_whitespace, theme);
         let styled = if view.show_whitespace {
             apply_whitespace_markers(&styled, theme)
