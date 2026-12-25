@@ -740,3 +740,22 @@ fn refute_the_wake_goes_whenever_the_board_does() {
         assert_eq!(ctx.scheduler.next(), None, "after Enter");
     });
 }
+
+/// Enter goes to a finished agent, which is seen there and stops waiting:
+/// `Space !` still goes on to the next after it, not back to the first.
+#[test]
+fn refute_space_bang_goes_on_from_a_done_the_board_went_to() {
+    use AgentActivity::{Blocked, Done};
+    with_projects(THREE, 0, |t| {
+        t.agent(0);
+        t.all_say(&[(1, Blocked, 1), (1, Done, 2), (2, Done, 3)]);
+        board(t);
+        highlight(t, "bproj:2");
+        press(t, KeyCode::Enter);
+        assert_eq!(whereabouts(t), (1, 1));
+        settle(t, 4, &mut RunCtx::for_test());
+        assert!(t.edit(1, 1, |info| info.unseen_done.is_none()), "seen");
+        t.app.go_to_attention();
+        assert_eq!(whereabouts(t), (2, 0), "the next after it");
+    });
+}
