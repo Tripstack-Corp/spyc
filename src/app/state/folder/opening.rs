@@ -33,6 +33,8 @@ pub(in crate::app) struct Want {
     /// What a failure's message begins with. Empty when the reason says all.
     pub err_prefix: Cow<'static, str>,
     pub after: After,
+    /// An agent asked, not the user: it takes none of their keys.
+    pub agents: bool,
 }
 
 impl Want {
@@ -45,6 +47,7 @@ impl Want {
             on_ok: None,
             err_prefix: err_prefix.into(),
             after: After::Stay,
+            agents: false,
         }
     }
 }
@@ -106,6 +109,13 @@ impl Opening {
             After::SentHome => "home, since this folder has gone".into(),
             _ => crate::paths::display_tilde(&self.want.path),
         }
+    }
+
+    /// Whether the user, or a script of theirs, asked for it. Nobody asked for
+    /// a column to be sent home, and a session's column is put back as soon as
+    /// what took its place fails.
+    pub const fn is_the_users(&self) -> bool {
+        !self.want.agents && !matches!(self.want.after, After::SentHome | After::Restored(_))
     }
 
     /// Whether anything was asked for since, to follow it.

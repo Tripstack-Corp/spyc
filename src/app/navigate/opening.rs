@@ -8,6 +8,10 @@
 //! in order once the folder is open ([`App::settle_typed_ahead`]). They are
 //! dropped, never run in the folder being left, when the opening fails, is
 //! given up or is replaced, and when the user is no longer at that list.
+//!
+//! The user didn't ask for a folder an agent opens ([`Want::agents`]), so the
+//! list's keys stay with the rows they see until it lands, and one they ask for
+//! themselves is not the agent's to replace.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -42,6 +46,14 @@ fn failure(prefix: &str, why: &str) -> String {
     format!("{prefix}: {why}")
 }
 
+/// What an agent is told whose call has to wait for `opening`.
+fn refused_for(opening: &Opening) -> McpResponse {
+    let folder = opening.shown_as();
+    McpResponse::Error {
+        message: format!("a folder is opening, {folder}: try again once it has"),
+    }
+}
+
 impl App {
     /// Move the focused column to a folder: the read to run on a worker, or
     /// `None` for a folder of a mounted archive, which is open at once.
@@ -57,7 +69,7 @@ impl App {
         if plain && self.state.enter_mounted(side, &path) {
             // An opening of its own, though it has ended already.
             self.state.folders.asked += 1;
-            self.settle_b(side);
+            self.settle_in(side, want.agents);
             self.arrive(side, want.focus, want.on_ok);
             if let After::Remember(typed) = want.after {
                 self.state.jump_history.push(&typed);
@@ -66,17 +78,26 @@ impl App {
         }
         let from_lua = self.runtime.lua_events.applying_requests;
         // A half-typed `dd` ends here, or its other key would finish it on the
-        // rows being left. A `^a` chord isn't the list's.
-        let chord = self.state.resolver.pending_display();
-        let focused = side == self.state.focused_side();
-        if focused && chord.is_some_and(|chord| !chord.contains('^')) {
-            self.state.resolver.cancel();
-            self.clear_chord_hint();
+        // rows being left. As an agent's folder opens they are still the
+        // user's, and it ends once the folder lands.
+        if !want.agents {
+            self.end_chord_of(side);
         }
         let open = self
             .state
             .begin_opening(side, want, Instant::now(), from_lua);
         Some(FileOp::OpenFolder(Box::new(open)))
+    }
+
+    /// End a chord half typed at the rows of `side`, which are giving way. A
+    /// `^a` chord isn't the list's, and one typed in another project isn't
+    /// this one's.
+    fn end_chord_of(&mut self, side: Side) {
+        let chord = self.state.resolver.pending_display();
+        if self.is_at(side) && chord.is_some_and(|chord| !chord.contains('^')) {
+            self.state.resolver.cancel();
+            self.clear_chord_hint();
+        }
     }
 
     /// Open a folder from here on, rather than return its read as an effect.
@@ -201,7 +222,7 @@ impl App {
         self.state
             .land_read(side, read, opening.users)
             .map_err(|e| format!("{e:#}"))?;
-        self.settle_b(side);
+        self.settle_in(side, opening.want.agents);
         // Nothing outside the folder left was watched as the read ran, nor was
         // one no column stood in.
         let unwatched = first || !self.state.col(side).listing.dir.starts_with(&left);
@@ -256,10 +277,17 @@ impl App {
     }
 
     /// `side` is in a folder. If it is a `b` that opens, what it covers is its
-    /// to give back.
-    fn settle_b(&mut self, side: Side) {
+    /// to give back, and an `agents` one is where its next calls go.
+    fn settle_in(&mut self, side: Side, agents: bool) {
         if side == Side::Right {
-            self.b_is_theirs();
+            let opened = self.b_is_theirs();
+            let split = self.state.active_project_mut().vsplit.as_mut();
+            if let Some(split) = split.filter(|_| opened && agents) {
+                split.focus = Side::Right;
+            }
+        }
+        if agents {
+            self.end_chord_of(side);
         }
     }
 
@@ -275,6 +303,7 @@ impl App {
         let here = self.is_at(side);
         let has_waiting = opening.has_waiting();
         let from_lua = opening.from_lua;
+        let agents = opening.want.agents;
         if here && from_lua {
             self.runtime.lua_events.applying_requests = true;
         }
@@ -286,6 +315,9 @@ impl App {
         } = opening;
         if folder {
             self.arrive(side, row.clone().or(want.focus), said.or(want.on_ok));
+        }
+        if agents {
+            typed.clear();
         }
         let mut to_pager = !folder;
         let mut then = match want.after {
@@ -433,18 +465,37 @@ impl App {
     /// Why an agent or a script may not pick or filter now: it would be in the
     /// folder being left, and go as the other lands.
     pub(in crate::app) fn no_picks_while_opening(&self) -> Option<McpResponse> {
-        let opening = self.state.cur().opening.as_ref()?;
-        let folder = opening.shown_as();
-        Some(McpResponse::Error {
-            message: format!("a folder is opening, {folder}: try again once it has"),
-        })
+        let opening = self.state.col(self.agents_column()).opening.as_ref()?;
+        Some(refused_for(opening))
+    }
+
+    /// The column an agent's calls are for: the `b` one is opening, which the
+    /// user isn't in yet, or theirs.
+    pub(super) fn agents_column(&self) -> Side {
+        let b = self.state.get_col(Side::Right);
+        let opening = b.and_then(|b| b.opening.as_ref());
+        if opening.is_some_and(|opening| opening.want.agents) {
+            return Side::Right;
+        }
+        self.state.focused_side()
+    }
+
+    /// Why an agent may not open a folder now: the user is opening one, in one
+    /// of `sides`, and would lose it, and the keys typed for it, even to a path
+    /// that isn't there.
+    pub(super) fn no_agents_folder_in(
+        &self,
+        sides: impl Iterator<Item = Side>,
+    ) -> Option<McpResponse> {
+        let mut openings = sides.filter_map(|side| self.state.col(side).opening.as_ref());
+        openings.find(|o| o.is_the_users()).map(refused_for)
     }
 
     /// Whether an action on the list's selection has to wait, and say so: the
     /// rows are about to be another folder's, and it isn't one of the list's
     /// own keys, which are held.
     pub(in crate::app) fn refused_while_opening(&mut self) -> bool {
-        let refused = self.state.cur().opening.is_some();
+        let refused = self.folder_is_opening(self.state.focused_side());
         if refused {
             self.state
                 .flash_error("a folder is opening: try again once it has, or Esc in the list");
@@ -452,9 +503,11 @@ impl App {
         refused
     }
 
-    /// Whether `side`'s rows are about to give way to another folder's.
+    /// Whether `side`'s rows are about to give way to another folder's, as the
+    /// user knows. One an agent asked for leaves them theirs until it lands.
     pub(in crate::app) fn folder_is_opening(&self, side: Side) -> bool {
-        self.state.col(side).opening.is_some()
+        let opening = self.state.col(side).opening.as_ref();
+        opening.is_some_and(|opening| !opening.want.agents)
     }
 
     /// Whether the frame can wait for the folder the focused column is
@@ -467,21 +520,34 @@ impl App {
     /// Hold a key or paste meant for the list while its folder opens, and until
     /// it has taken those typed before. `Esc` gives the folder up. A chord with
     /// `^a` isn't the list's, so it goes on.
+    ///
+    /// Nor is a key held for a folder an agent opens: it is for the rows the
+    /// user sees. A `b` an agent opens has none, and a key typed there is
+    /// dropped as it lands.
     pub(in crate::app) fn held_for_folder(&mut self, event: &Event) -> bool {
-        if self.state.cur().opening.is_none() && self.state.folders.typed_ahead.is_none() {
+        let col = self.state.cur();
+        let ahead = self.state.folders.typed_ahead.is_some();
+        if col.opening.is_none() && !ahead {
             return false;
         }
+        let agents = col.opening.as_ref().is_some_and(|o| o.want.agents);
+        let acts_on_rows = agents && !ahead && !col.unread;
         if let Event::Key(key) = event {
             let chord = self.state.resolver.is_pending();
             if crate::app::util::is_spyc_meta_when_pane_focused(*key, chord, true) {
                 return false;
             }
-            if key.code == KeyCode::Esc && key.modifiers.is_empty() {
+            let ends_chord = acts_on_rows && chord;
+            if key.code == KeyCode::Esc && key.modifiers.is_empty() && !ends_chord {
                 self.give_up_folder();
                 return true;
             }
         }
-        if let Some(opening) = self.state.cur_mut().opening.as_mut() {
+        if acts_on_rows {
+            return false;
+        }
+        let opening = self.state.cur_mut().opening.as_mut();
+        if let Some(opening) = opening.filter(|_| !(agents && ahead)) {
             opening.typed.push(event.clone());
         } else if let Some(ahead) = self.state.folders.typed_ahead.as_mut() {
             ahead.events.push(event.clone());
@@ -540,7 +606,7 @@ impl App {
             && self.state.focused_side() == ahead.side
             && self.state.cur().listing.dir == ahead.dir
             && sink == theirs;
-        let moves_on = self.state.cur().opening.is_some();
+        let moves_on = still_there && self.folder_is_opening(ahead.side);
         // A chord that opens another folder isn't what the keys before it were
         // for. An effect that came with this one is.
         if !still_there || (moves_on && ahead.after_a_chord) {
@@ -549,8 +615,10 @@ impl App {
         }
         let mut events = ahead.events.into_iter();
         loop {
-            // A key may open a folder too: those after it are for that one.
-            if let Some(opening) = self.state.cur_mut().opening.as_mut() {
+            // A key may open a folder too: those after it are for that one. One
+            // an agent opens meanwhile takes none.
+            let opening = self.state.cur_mut().opening.as_mut();
+            if let Some(opening) = opening.filter(|o| !o.want.agents) {
                 let since = std::mem::take(&mut opening.typed);
                 opening.typed = events.chain(since).collect();
                 break;

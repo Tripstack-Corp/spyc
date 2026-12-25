@@ -131,7 +131,8 @@ characters escaped. `get_file_content` gives the bytes.
   (survives `-r`), auto-released when your tab closes. Advisory — spyc never
   blocks a merge itself. Inspect in-TUI with `:agent list` / `:agent registry`.
 - **`navigate_to`** -- change directory or focus cursor on a file. Answered once
-  the folder has opened, or with why it did not
+  the folder has opened, or with why it did not. Refused while a folder the
+  user asked for is opening, as `open_worktree` is
 - **`set_filter`** -- set or clear the file listing filter (glob). Refused
   while a folder opens, as `pick_files` is
 - **`pick_files`** -- pick files matching glob patterns (additive)
@@ -171,7 +172,8 @@ characters escaped. `get_file_content` gives the bytes.
 - **`open_worktree(path)`** -- open the second spyc column (column `b`)
   at the worktree (re-targets `b` if already open), so the agent can
   work in it while the main column stays put. Answered once the folder has
-  opened, or with why it did not. After this,
+  opened, or with why it did not; until then the user stays in the column they
+  are in. After this,
   `navigate_to` / search / `pick_files` act on `b`. An agent-opened
   column `b` does **not** steal keyboard focus: the user keeps typing to
   the pane where the conversation is (only `^s n`, the user's own open,

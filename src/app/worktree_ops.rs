@@ -32,7 +32,7 @@ use std::sync::mpsc::Sender;
 
 use crate::mcp_cmd::{McpCommand, McpResponse};
 
-use super::navigate::{Asked, OpenB};
+use super::navigate::Asked;
 use super::state::folder::{Seek, Want};
 use super::{App, Wake};
 
@@ -449,10 +449,8 @@ impl App {
     ) {
         let theirs = self.state.has_project(project);
         let open_path = open_path.filter(|_| theirs);
-        let opens = open_path.is_some();
         let land = |app: &mut Self| {
-            app.after_worktree_mutation(flash, open_path);
-            if opens {
+            if app.after_worktree_mutation(flash, open_path) {
                 app.answer_once_open(Asked::Worktree(response), reply);
             } else if let Some(tree) = removed {
                 app.answer_once_home(tree, response, reply);
@@ -472,28 +470,22 @@ impl App {
     /// in column `b` (`create_worktree open=true`), surface the status flash,
     /// refresh the focused listing (the worktree lives in a sibling dir, so
     /// usually a no-op), and rewrite the context file synchronously (the client
-    /// commonly reads it right after).
+    /// commonly reads it right after). Whether `b` is opening.
     fn after_worktree_mutation(
         &mut self,
         mut flash: Option<String>,
         open_path: Option<std::path::PathBuf>,
-    ) {
-        // Background open: `b` becomes `cur()` (so the agent's follow-ups
-        // target it) without stealing the pane the user is typing into. The
-        // tree exists whatever comes of `b`, so the line says both.
-        if let Some(path) = open_path {
+    ) -> bool {
+        let opens = open_path.is_some_and(|path| {
             let created = flash.take().unwrap_or_default();
-            self.state.flash_info(created.clone());
-            let mut open = OpenB::new(path, format!("{created}; couldn't open it in b"));
-            open.want.on_ok = Some(format!("{created} (opened in b)"));
-            (open.grab_keyboard, open.agents) = (false, true);
-            self.open_b(open);
-        }
+            self.open_made_worktree(path, &created)
+        });
         if let Some(message) = flash {
             self.state.flash_info(message);
         }
         // The refresh looks for a column left in a removed tree, too.
         self.state.refresh_listing();
         self.write_context();
+        opens
     }
 }

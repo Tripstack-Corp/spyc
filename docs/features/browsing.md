@@ -120,7 +120,11 @@ slot, `gf`, the `F` and worktree pickers, a project you open and an agent's
   column, a preview or the `b` you had.
 - **`gf`, `gF` and a path opened from `^a u`** take the keyboard to the list. If
   no path is found, it goes back to the pane.
-- **Asking for another folder** before the first has opened drops the first.
+- **To ask for another folder** before the first has opened, press `Esc` first:
+  what you type at the list waits, a `J` or a `:cd` too.
+- **A folder an agent opens** takes no key from you. What you type at the list
+  is for the rows you see until it opens, and `Esc` there gives it up. If you
+  open a folder first, the agent is told to try again once it has opened.
 - **A folder that is removed** while a column shows it sends that column to
   PROJECT_HOME, or to the nearest folder above that is still there.
 

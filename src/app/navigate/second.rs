@@ -105,13 +105,20 @@ impl OpenB {
 
 impl App {
     /// Open column `b`, or point the one that is open elsewhere.
+    ///
+    /// `cur()` is `b` from now, so that keys typed next are for it. As an agent
+    /// opens it, a user in `a` stays there until it lands.
     pub(in crate::app) fn open_b(&mut self, open: OpenB) {
         let OpenB {
-            want,
-            shape,
+            mut want,
+            mut shape,
             grab_keyboard,
             agents,
         } = open;
+        want.agents = agents;
+        if agents {
+            shape.focus = self.state.focused_side();
+        }
         self.keep_what_b_covers(agents);
         let config = &self.state.active_project().config;
         let unread = Commander::unread_at(&want.path, config);
@@ -153,17 +160,18 @@ impl App {
     /// `b` has opened, or is being closed. A preview an agent's `b` covers is
     /// set aside, not discarded: the user was reading it and never asked for
     /// the commander, so closing `b` puts it back. A `b` the user asked for
-    /// owes them none.
-    pub(in crate::app) fn b_is_theirs(&mut self) {
+    /// owes them none. Whether there was one to open or close.
+    pub(in crate::app) fn b_is_theirs(&mut self) -> bool {
         let view = self.view.project_mut();
         let Some(before) = view.before_b.take() else {
-            return;
+            return false;
         };
         if !before.agents {
             view.displaced_preview = None;
         } else if let (Some(shape), Some(preview)) = (before.shape, before.preview) {
             view.displaced_preview = Some((shape, preview));
         }
+        true
     }
 
     /// `opening` ended with no `b` open: put back what was there. A user who
@@ -204,6 +212,27 @@ impl App {
         }
     }
 
+    /// Open `b` at a worktree an agent has just made, `created` as it is said.
+    /// The tree is there whatever comes of `b`. Whether `b` is opening: it
+    /// isn't while the user opens a folder ([`Self::open_b_for`]).
+    pub(in crate::app) fn open_made_worktree(&mut self, path: PathBuf, created: &str) -> bool {
+        self.state.flash_info(created);
+        if self
+            .no_agents_folder_in(self.state.active_sides())
+            .is_some()
+        {
+            self.state.flash_info(format!(
+                "{created}; not opened in b, as you were opening a folder"
+            ));
+            return false;
+        }
+        let mut open = OpenB::new(path, format!("{created}; couldn't open it in b"));
+        open.want.on_ok = Some(format!("{created} (opened in b)"));
+        (open.grab_keyboard, open.agents) = (false, true);
+        self.open_b(open);
+        true
+    }
+
     /// What is said once an agent's `b` is open. The preview it covers, if
     /// any, comes back when it closes.
     pub(in crate::app) fn agents_b_flash(&self) -> &'static str {
@@ -220,9 +249,14 @@ impl App {
     }
 
     /// `open_worktree`: open column `b` at `path` for an agent. `cur()` is `b`
-    /// from now, so a follow-up `navigate_to`, search or pick lands there while
-    /// `a` stays put.
+    /// once it has opened, so a follow-up `navigate_to`, search or pick lands
+    /// there while `a` stays put. Refused while the user opens a folder in
+    /// either column, since `b` would take them from it.
     pub(in crate::app) fn open_b_for(&mut self, path: &str, reply: Sender<McpResponse>) {
+        if let Some(refused) = self.no_agents_folder_in(self.state.active_sides()) {
+            let _ = reply.send(refused);
+            return;
+        }
         let target = match self.resolve_worktree_arg(path) {
             Ok(target) => target,
             Err(message) => {

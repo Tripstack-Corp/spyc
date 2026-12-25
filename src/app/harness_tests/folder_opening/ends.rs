@@ -117,23 +117,32 @@ fn a_folder_given_up_before_it_was_read_is_listed_by_a_refresh() {
     }
 }
 
-/// An agent's mistyped path, asked for while a new project's own folder is
-/// slow, doesn't leave that project blank.
+/// A mistyped path, asked for by an agent or by a script while a new project's
+/// own folder is slow, doesn't leave that project blank.
 #[test]
 fn a_bad_path_in_a_new_project_leaves_its_folder_to_be_listed() {
-    with_loop(|on| {
-        let start = on.ctx.last_refresh;
-        let other = on.other();
-        let slow = ReadWatch::holding(&other);
-        on.app.open_project(&other);
-        slow.until_held();
-        let _answer = serve(on, navigate(&other.join("nowhere")), None);
-        land_all(on);
-        assert!(on.app.state.cur().rows.is_empty(), "premise");
-        slow.let_go();
-        super::meanwhile::refresh_until(on, start, 0..60, |on| !on.app.state.cur().rows.is_empty());
-        assert_eq!(on.app.state.cur().rows.len(), 1);
-    });
+    for scripts in [false, true] {
+        with_loop(|on| {
+            let start = on.ctx.last_refresh;
+            let other = on.other();
+            let slow = ReadWatch::holding(&other);
+            on.app.open_project(&other);
+            slow.until_held();
+            let nowhere = other.join("nowhere");
+            if scripts {
+                on.app.navigate(&nowhere.display().to_string(), "lua");
+                land_all(on);
+            } else {
+                let answer = serve(on, navigate(&nowhere), None);
+                assert!(matches!(answer.try_recv(), Ok(McpResponse::Error { .. })));
+            }
+            assert!(on.app.state.cur().rows.is_empty(), "premise");
+            slow.let_go();
+            let listed = |on: &Loop| !on.app.state.cur().rows.is_empty();
+            super::meanwhile::refresh_until(on, start, 0..60, listed);
+            assert_eq!(on.app.state.cur().rows.len(), 1);
+        });
+    }
 }
 
 /// An agent that removed a tree waits for the columns that were in it, not for
