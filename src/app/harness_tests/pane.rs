@@ -2112,3 +2112,39 @@ fn a_new_tab_command_expands_percent_from_the_tabs_directory() {
         );
     });
 }
+
+/// Output in a tab behind the one in view marks a frame as its `+` comes up,
+/// and none after that: nothing else of it is drawn.
+#[test]
+fn a_background_tab_s_output_draws_its_mark_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        for _ in 0..2 {
+            assert!(app.open_pane_tab_in("cat", tmp.path()));
+        }
+        let mut frames = 0;
+        for line in ["first", "second", "third"] {
+            let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+            assert_eq!(tabs.active_index(), 1, "premise: the first is behind");
+            let sent = tabs.tabs_mut()[0]
+                .pane
+                .send_bytes(format!("{line}\n").as_bytes());
+            sent.unwrap();
+            let mut patience = crate::patience::Patience::new("the tab to print a line");
+            loop {
+                frames += usize::from(app.drain_pane_output().0);
+                let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
+                let shown = tabs.tabs()[0].pane.visible_lines();
+                // The terminal's echo, then `cat`'s copy.
+                if shown.iter().filter(|l| l.contains(line)).count() == 2 {
+                    break;
+                }
+                patience.tick(|| shown.join("\n"));
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            frames += usize::from(app.drain_pane_output().0);
+            assert_eq!(frames, 1, "after {line:?}");
+        }
+    });
+}
