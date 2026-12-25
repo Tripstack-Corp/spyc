@@ -440,6 +440,33 @@ mod tests {
         }
     }
 
+    /// The byte the cap falls after can look like the start of a character
+    /// and be an odd byte: what follows it in the file tells.
+    #[test]
+    fn an_odd_byte_just_before_the_cap_is_shown_and_told() {
+        let cap = MAX_PAGER_BYTES as usize;
+        for odd in [0xe9, 0xc3, 0xf0] {
+            let mut bytes = vec![b'x'; cap + 64];
+            bytes[cap - 1] = odd;
+            let (_dir, _path, view) = paged("one-line.txt", &bytes);
+            assert!(view.title.contains("not UTF-8"), "{}", view.title);
+            assert!(rows(&view)[0].ends_with("x\u{fffd}"));
+        }
+    }
+
+    /// UTF-16 text without an ASCII character in it has no NUL to call it
+    /// binary by. Its byte-order mark does, and it opens as other UTF-16 does.
+    #[test]
+    fn utf16_with_a_byte_order_mark_and_no_nul_opens_as_hex() {
+        let text = "\u{feff}漢字仮名交じり文";
+        for order in [u16::to_le_bytes, u16::to_be_bytes] {
+            let bytes: Vec<u8> = text.encode_utf16().flat_map(order).collect();
+            assert!(!bytes.contains(&0));
+            let (_dir, _path, view) = paged("notes.txt", &bytes);
+            assert_eq!(view.title, "notes.txt [hex]");
+        }
+    }
+
     /// JSON and Markdown, which have a view of their own beside the text, say
     /// it too, and in both views.
     #[test]
