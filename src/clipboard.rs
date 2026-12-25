@@ -315,25 +315,28 @@ fn capture(prog: &str, args: &[&str]) -> io::Result<String> {
     }))
 }
 
-/// Copy a PNG image to the system clipboard (the image-pager `y` verb).
+/// Copy an image to the system clipboard (the image-pager `y` verb).
 ///
 /// Text (below) stays shell-based, but there's no portable shell helper for
 /// image clipboard, so this uses `arboard`. macOS works cleanly; on Linux the
 /// image is only held while spyc runs (X11/Wayland clipboards don't persist
 /// after the owning process exits without a clipboard manager).
-pub fn copy_image(png: &[u8]) -> Result<(), String> {
-    let img = image::load_from_memory(png)
-        .map_err(|e| format!("decode: {e}"))?
-        .to_rgba8();
-    let (width, height) = (img.width() as usize, img.height() as usize);
-    let data = arboard::ImageData {
-        width,
-        height,
-        bytes: std::borrow::Cow::Owned(img.into_raw()),
-    };
+pub fn copy_image(encoded: &[u8]) -> Result<(), String> {
+    let data = pixels_of(encoded)?;
     arboard::Clipboard::new()
         .and_then(|mut cb| cb.set_image(data))
         .map_err(|e| format!("clipboard: {e}"))
+}
+
+/// The pixels a copy of the image `encoded` puts on the clipboard, which holds
+/// a picture and no tags.
+fn pixels_of(encoded: &[u8]) -> Result<arboard::ImageData<'static>, String> {
+    let img = crate::fs::picture::decode(encoded)?.0.to_rgba8();
+    Ok(arboard::ImageData {
+        width: img.width() as usize,
+        height: img.height() as usize,
+        bytes: std::borrow::Cow::Owned(img.into_raw()),
+    })
 }
 
 /// A clipboard image: PNG bytes plus its natural pixel size.

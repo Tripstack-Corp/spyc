@@ -24,9 +24,6 @@ use crate::app::state::ProjectId;
 
 /// Encoded image limit, shared by file and transcript reads.
 pub const MAX_IMAGE_BYTES: u64 = crate::state::transcript_images::MAX_IMAGE_BYTES;
-/// The decoder's output and working allocations have a separate budget:
-/// compressed byte size alone does not bound raster memory.
-const MAX_DECODE_BYTES: u64 = 256 * 1024 * 1024;
 
 /// A decoded image ready for the overlay: the blittable protocol, the extension
 /// matching the bytes it came from, and the natural pixel size.
@@ -375,15 +372,7 @@ pub fn build_view(
     if bytes.len() as u64 > MAX_IMAGE_BYTES {
         return Err("image exceeds the 64 MiB limit".into());
     }
-    let format =
-        image::guess_format(bytes).map_err(|_| "not a recognized image format".to_string())?;
-    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(16_384);
-    limits.max_image_height = Some(16_384);
-    limits.max_alloc = Some(MAX_DECODE_BYTES);
-    reader.limits(limits);
-    let img = reader.decode().map_err(|e| format!("decode: {e}"))?;
+    let (img, format) = crate::fs::picture::decode(bytes)?;
     let dims = (
         image::GenericImageView::width(&img),
         image::GenericImageView::height(&img),
