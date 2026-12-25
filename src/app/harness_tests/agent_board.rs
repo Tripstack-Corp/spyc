@@ -759,3 +759,19 @@ fn refute_space_bang_goes_on_from_a_done_the_board_went_to() {
         assert_eq!(whereabouts(t), (2, 0), "the next after it");
     });
 }
+
+/// `k` steps up over a heading as `j` steps down over one.
+#[test]
+fn refute_k_steps_up_over_a_heading() {
+    use AgentActivity::{Blocked, Working};
+    with_projects(THREE, 0, |t| {
+        t.agent(0);
+        t.all_say(&[(1, Blocked, 1), (2, Working, 2)]);
+        board(t);
+        highlight(t, "cproj:1");
+        settle(t, 3, &mut RunCtx::for_test());
+        press(t, KeyCode::Char('k'));
+        settle(t, 3, &mut RunCtx::for_test());
+        assert!(highlighted(t).contains("bproj:1"), "{}", highlighted(t));
+    });
+}
