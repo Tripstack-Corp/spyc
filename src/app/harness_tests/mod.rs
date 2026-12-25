@@ -20,6 +20,15 @@ fn parsed(json: serde_json::Value) -> crate::state::sessions::Manifest {
     crate::state::sessions::parse_manifest(json).expect("a session `-r` can read")
 }
 
+/// `saved` as a spyc that has gone left it, by a quit or a crash. One that
+/// names no spyc is a handover's (`Manifest::handed_over`).
+fn left_by_a_gone_spyc(saved: &mut crate::state::sessions::Manifest) {
+    // No process has it: Linux's and macOS's pids stop well short.
+    saved.pid = Some(i32::MAX.unsigned_abs());
+    saved.process_started = Some(1);
+    saved.process_exact = crate::state::sessions::ProcessExact::default();
+}
+
 /// A stand-in agent `dir/bin/<name>` that writes the arguments it was started
 /// with to `dir/<name>.argv`, one per line, and waits. A path-qualified
 /// command is detected by its last component, so the pane treats it as `name`.

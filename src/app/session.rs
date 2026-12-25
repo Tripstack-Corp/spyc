@@ -104,7 +104,7 @@ pub(super) fn tab_conversation(
         .and_then(|id| profile.validate_live_session_id(&tab.info.cwd, id, claude_home))
     {
         Some((id, name)) => (Some(id), name),
-        None if tab.info.held_for_its_prompt => (None, None),
+        None if tab.info.held_for_its_prompt || tab.info.came_back_ended => (None, None),
         None => profile.resolve_resume_target(
             &tab.pane,
             &tab.info.cwd,

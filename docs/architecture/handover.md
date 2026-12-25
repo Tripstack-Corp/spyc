@@ -30,6 +30,30 @@ binary, and every such terminal is close-on-exec. So `:upgrade` refuses for it
 in spyc's own jar as in a plain spyc, before anything is saved or let go
 (`App::ends_in_place`).
 
+## A handover starts nothing for a tab whose program has ended
+
+<!-- SPYC-TRAP: handover-starts-no-ended-tab -->
+A saved tab whose program had ended has nothing to look for, so a restore
+starts it at once. After a quit that is right: the session is started again.
+In a handover it runs a finished `make deploy` a second time, with no word, as
+3.0.0 and 3.0.1 did. The two are told apart by what those already write: a
+handover's save (`App::save_released`, `App::session_of`) names no pid, since
+it is no running spyc's, and a quit's, a crash's or a periodic one names its
+spyc's (`Manifest::handed_over`). So an `:upgrade` from 3.0.0 or 3.0.1 starts
+nothing either. The new spyc's first save has its own pid: a crash before it
+leaves the handover for `spyc -r` to finish by this rule, and one after it is a
+crash like any other.
+
+In a handover (`session_restore/unsent.rs`) a tab saved `ended`, or saved
+`running` with its jar and its program gone since, comes back on a stand-in,
+`[exit unknown]`. One whose jar is there is only ever taken back
+(`Record::TakingBack`), since its program may end before the jar is asked: a
+restore after a quit starts again what a signal ended (`quit_ended.rs`), and no
+quit sent this one. A jar that still holds an ended program tells its exit and
+shows its last screen; the save has neither, so a tab saved ended shows none. A
+tab caught as it started, or told to end for a `^a R`, comes back as after a
+quit: the person asked for that start.
+
 ## spyc knows its own jar by where it is
 
 <!-- SPYC-TRAP: own-jar-by-place -->

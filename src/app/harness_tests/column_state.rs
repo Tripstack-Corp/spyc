@@ -182,7 +182,7 @@ fn a_project_restored_out_of_view_gets_its_column_back() {
         let mut app = App::test_app(elsewhere);
         let held = crate::state::sessions::Held::by_running(&[]);
         let opened = app
-            .restore_out_of_view(&saved.projects[0], false, &held)
+            .restore_out_of_view(&saved.projects[0], &held)
             .expect("the project opens");
         let (picks, filter) = app.as_project(opened.id, |app| {
             (

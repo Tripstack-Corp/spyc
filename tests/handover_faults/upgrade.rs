@@ -196,7 +196,7 @@ fn words_once_owned(world: &World, jars: &[PathBuf], owner: i32) -> Vec<String> 
 
 /// This build's spyc and spyc-jar copied to `dir` under the test's root: the
 /// spyc there.
-fn copied_to(world: &World, dir: &str) -> PathBuf {
+pub fn copied_to(world: &World, dir: &str) -> PathBuf {
     let bin = world.root.join(dir);
     std::fs::create_dir(&bin).unwrap();
     let installed = bin.join("spyc");
