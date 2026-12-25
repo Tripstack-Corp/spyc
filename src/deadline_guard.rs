@@ -103,7 +103,7 @@ const PINS: &[(&str, usize)] = &[
     ("crates/spyc-jar/src/jar/mod.rs", 3),
     ("src/agent/waiting.rs", 7),
     ("src/app/activity.rs", 2),
-    ("src/app/agent_hud/tests.rs", 14),
+    ("src/app/agent_hud/tests.rs", 13),
     ("src/app/agent_status.rs", 10),
     ("src/app/attention.rs", 3),
     ("src/app/clipboard.rs", 12),
