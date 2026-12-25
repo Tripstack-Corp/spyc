@@ -22,6 +22,8 @@ use crate::ui::color_depth::ColorDepth;
 use crate::ui::pager::PagerView;
 use crate::ui::theme::Theme;
 
+mod transcripts;
+
 /// The screen every frame scenario draws on.
 pub const COLS: u16 = 200;
 /// See [`COLS`].
@@ -56,6 +58,7 @@ pub fn scenarios() -> Vec<Scenario> {
             markdown_outline()
         }),
     ];
+    all.extend(transcripts::scenarios());
     all.extend(crate::app::App::perf_scenarios());
     all
 }

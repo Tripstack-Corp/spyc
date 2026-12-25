@@ -153,7 +153,6 @@ const PINS: &[(&str, usize)] = &[
     ("src/app/pane_scroll.rs", 2),
     ("src/app/pre_recv.rs", 1),
     ("src/app/proc.rs", 2),
-    ("src/app/run.rs", 3),
     ("src/app/session.rs", 1),
     ("src/app/shell_agents.rs", 2),
     ("src/app/sources.rs", 4),

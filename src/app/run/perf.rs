@@ -6,11 +6,12 @@
 //! too: a function here named as a local elsewhere (`wake`) reads as called there.
 
 use std::path::Path;
+use std::time::Instant;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::find_picker::FindPicker;
-use crate::app::{App, PaneInput, PaneTarget};
+use crate::app::{App, Effect, PaneInput, PaneTarget, RunCtx};
 use crate::perf::{COLS, ROWS, Scenario, scenario, test_terminal};
 
 impl App {
@@ -28,6 +29,7 @@ impl App {
             scenario("find_picker_stream_50k_paths", 3, |_| stream_paths()),
             scenario("wake_quiet_8_tabs", 2_000, |dir| wake_tabs(dir, 8, "cat")),
             scenario("wake_busy_tab", 2_000, |dir| wake_tabs(dir, 1, "yes")),
+            scenario("wake_agent_strip", 2_000, wake_agent_strip),
             scenario("key_to_pane", 1_000, key_to_pane),
             scenario("app_frame_200x60", 300, app_frame),
         ]
@@ -63,6 +65,48 @@ fn wake_tabs(dir: &Path, tabs: usize, cmd: &str) -> Box<dyn FnMut()> {
         std::hint::black_box(app.drain_pane_output());
         std::hint::black_box(app.settle_key_event_types());
     })
+}
+
+/// What the agent strip costs a wake that changes nothing in it.
+fn wake_agent_strip(dir: &Path) -> Box<dyn FnMut()> {
+    let (mut app, mut ctx) = strip_app(dir);
+    Box::new(move || {
+        let effects = app.settle_agent_hud(Instant::now(), &mut ctx);
+        assert!(effects.is_empty(), "the strip is settled");
+    })
+}
+
+/// A Claude Code tab with its strip up and both plan windows reported.
+fn strip_app(dir: &Path) -> (App, RunCtx) {
+    use crate::agent::claude_statusline::{RateWindow, Statusline};
+    const SESSION: &str = "c1a0de00-0000-4000-8000-000000000001";
+    let mut app = App::perf_tabs(dir, 1, "cat");
+    let hud = &mut app.state.active_project_mut().pane.agent_hud;
+    hud.claude_home = Some(dir.to_owned());
+    hud.choice = Some(crate::config::AgentHudMode::Full);
+    let tabs = app.runtime.project_mut().pane_tabs.as_mut();
+    let info = tabs.expect("a tab is open").active_info_mut();
+    *info = crate::pane::tabs::TabInfo::new("claude", dir);
+    info.live_session_id = Some(SESSION.to_owned());
+    let id = info.id.clone();
+    let now = jiff::Timestamp::now().as_second();
+    let window = |used_percent, days: i64| RateWindow {
+        used_percent,
+        resets_at: Some(now + days * 86_400),
+    };
+    let statusline = Statusline {
+        five_hour: Some(window(23, 1)),
+        seven_day: Some(window(61, 3)),
+        ..Statusline::default()
+    };
+    app.land_statusline(&id, statusline);
+    let mut ctx = RunCtx::unwatched();
+    for effect in app.settle_agent_hud(Instant::now(), &mut ctx) {
+        if let Effect::AgentHud(binding) = effect {
+            app.execute_agent_hud(binding);
+        }
+    }
+    (app, ctx)
 }
 
 fn key_to_pane(dir: &Path) -> Box<dyn FnMut()> {

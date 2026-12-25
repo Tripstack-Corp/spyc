@@ -66,7 +66,9 @@ fn main() -> anyhow::Result<()> {
         let dir = home.join("work").join(scenario.name);
         fresh(&dir)?;
         for (name, text) in (scenario.files)() {
-            std::fs::write(dir.join(name), text)?;
+            let path = dir.join(name);
+            std::fs::create_dir_all(path.parent().context("a file has a folder")?)?;
+            std::fs::write(path, text)?;
         }
         let step = (scenario.build)(&dir);
         bench(scenario.name, scenario.iters, step);

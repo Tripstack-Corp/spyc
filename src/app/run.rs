@@ -133,12 +133,10 @@ pub struct RunCtx {
     pub(super) draw: Draw,
 }
 
-#[cfg(test)]
 impl RunCtx {
-    /// Build a `RunCtx` with no fs watcher (the loop-step unit tests never
-    /// spawn one) and fresh empty scratch — so the step methods, which now
-    /// take `&mut RunCtx`, can be driven from tests.
-    pub(super) fn for_test() -> Self {
+    /// A `RunCtx` with no fs watcher and fresh empty scratch, for a loop step
+    /// driven alone: by a unit test, or by the probe's scenarios.
+    pub(super) fn unwatched() -> Self {
         Self {
             watch_tx: None,
             watched_listing: None,
@@ -160,6 +158,11 @@ impl RunCtx {
             question_up: None,
             draw: Draw::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn for_test() -> Self {
+        Self::unwatched()
     }
 }
 
