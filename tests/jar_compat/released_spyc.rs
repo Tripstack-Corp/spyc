@@ -14,14 +14,14 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use portable_pty::{PtySize, native_pty_system};
+use portable_pty::{Child, CommandBuilder, PtyPair, PtySize, native_pty_system};
 use spyc_jar::proto::{self, Msg, Role, reason};
 
 use super::{OLD_SPYC, OldJar, patience};
 
 #[path = "../common/saved_sessions.rs"]
 mod saved_sessions;
-use crate::fork_lock::{Fork, pty_command, spawn_on};
+use crate::fork_lock::{Fork, pty_command, spawn_on, tool, write_program};
 
 /// How long one look for an event waits before the wait's patience is told.
 const POLL: Duration = Duration::from_millis(50);
@@ -82,7 +82,7 @@ impl Spyc {
         for (k, v) in extra {
             cmd.env(k, v);
         }
-        let child = spawn_on(&*pair.slave, cmd).expect("start spyc");
+        let child = started_on(&pair, cmd).unwrap_or_else(|why| panic!("start spyc: {why}"));
         drop(pair.slave);
         let keys: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(
             pair.master.take_writer().expect("the PTY's writer"),
@@ -156,6 +156,53 @@ impl Spyc {
         kill(self.pid());
         let _ = self.child.wait();
     }
+}
+
+/// Start `cmd` with `pair`'s terminal as its own, or say why it was refused.
+fn started_on(pair: &PtyPair, cmd: CommandBuilder) -> Result<Box<dyn Child + Send + Sync>, String> {
+    spawn_on(&*pair.slave, cmd).map_err(|e| format!("{e:#}"))
+}
+
+/// A terminal, and `program` for [`started_on`], in the root directory.
+fn on_a_terminal(program: &Path) -> (PtyPair, CommandBuilder) {
+    let pair = native_pty_system()
+        .openpty(PtySize::default())
+        .expect("a PTY");
+    let mut cmd = pty_command(program);
+    cmd.cwd("/");
+    (pair, cmd)
+}
+
+/// #2631: a start refused with "Operation not permitted" says which step
+/// refused it: here the terminal, another program's already.
+#[test]
+fn a_refused_start_names_the_step_that_refused_it() {
+    let (pair, holder) = on_a_terminal(&tool("cat"));
+    let mut holder = started_on(&pair, holder).expect("the terminal's first program");
+    let refused = started_on(&pair, on_a_terminal(&tool("true")).1).map(|_| ());
+    let held_by = holder.process_id().expect("a pid");
+    let _ = holder.kill();
+    let _ = holder.wait();
+    let why = refused.expect_err("premise: a terminal another session has is refused");
+    assert!(why.contains("Operation not permitted"), "premise: {why}");
+    assert!(
+        why.contains("TIOCSCTTY refused it") && why.contains(&format!("process group {held_by}'s")),
+        "{why}"
+    );
+}
+
+/// #2631: the system's refusal to run the program itself is never the error
+/// of a start: portable-pty has closed the pipe it would come back on, so the
+/// start succeeds and its process ends at once.
+#[test]
+fn a_program_that_cant_run_isnt_a_refused_start() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let program = dir.path().join("p");
+    write_program(&program, "#!/no/such/interpreter\n").expect("a program");
+    let (pair, cmd) = on_a_terminal(&program);
+    let mut child = started_on(&pair, cmd).expect("the start itself isn't refused");
+    drop(pair);
+    assert!(!child.wait().expect("its end").success(), "it can't run");
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
