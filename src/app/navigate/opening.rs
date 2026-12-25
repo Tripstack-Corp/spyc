@@ -126,8 +126,8 @@ impl App {
         let mut then = Vec::new();
         let landed = match read {
             Ok(FolderRead::NotAFolder) => {
-                if let (true, After::IfAFile(intent)) = (here, want.after) {
-                    then = self.open_landed(&want.path, intent, opening.from_lua);
+                if let After::IfAFile(intent) = want.after {
+                    then = self.open_landed(&want.path, intent, here, opening.from_lua);
                 }
                 Ok(())
             }
@@ -145,8 +145,8 @@ impl App {
                         (unwatched || opening.unheard || opening.relisted)
                             && !self.state.in_background;
                     self.arrive(side, want.focus, want.on_ok);
-                    if let (true, After::OpenEntry(path, intent)) = (here, want.after) {
-                        then = self.open_landed(&path, intent, opening.from_lua);
+                    if let After::OpenEntry(path, intent) = want.after {
+                        then = self.open_landed(&path, intent, here, opening.from_lua);
                     }
                 })
             }
@@ -186,11 +186,17 @@ impl App {
         route_input(self.route_snapshot(), InputKind::Paste)
     }
 
-    /// Open the file a landing found. A user who has gone from the list to the
-    /// pane, or to a prompt, keeps the keys and the terminal, and is told. A
-    /// script may ask from anywhere.
-    fn open_landed(&mut self, path: &Path, intent: ActivateIntent, from_lua: bool) -> Vec<Effect> {
-        if from_lua || self.keys_go_to() == InputSink::Resolver {
+    /// Open the file a landing found. A user who has gone from the list, to
+    /// the pane, a prompt or the other column (not `here`), keeps the keys and
+    /// the terminal, and is told. A script may ask from anywhere.
+    fn open_landed(
+        &mut self,
+        path: &Path,
+        intent: ActivateIntent,
+        here: bool,
+        from_lua: bool,
+    ) -> Vec<Effect> {
+        if here && (from_lua || self.keys_go_to() == InputSink::Resolver) {
             return self.activate_file(path, intent);
         }
         let name = path.file_name().unwrap_or(path.as_os_str());
