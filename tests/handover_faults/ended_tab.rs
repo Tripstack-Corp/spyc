@@ -71,14 +71,34 @@ fn home_with(world: &World, name: &str, tabs: &[String]) -> PathBuf {
     home
 }
 
-/// Wait for `names` to have started once each, and for spyc `pid` to have
-/// seen `ended` of its tabs end.
+/// Put the keys in the files, with `^a k`, on the terminal that has `seen`
+/// what its spyc drew. spyc drops a `k` that comes within 60 ms of `^a k`, so
+/// type one into a prompt until it is drawn: what is typed next arrives whole.
+fn to_files(seen: &Mutex<Vec<u8>>, type_keys: impl Fn(&[u8])) {
+    let from = seen.lock().unwrap().len();
+    let drawn = || starting_tab::drawn_since(seen, from);
+    type_keys(b"\x01k:");
+    eventually(
+        "a prompt draws a k typed after ^a k",
+        || {
+            type_keys(b"k");
+            drawn().contains("k_")
+        },
+        &drawn,
+    );
+    type_keys(b"\x03");
+}
+
+/// Wait for `names`, one a tab, to have started once each, their tabs landed,
+/// and for spyc `pid` to have seen `ended` of the tabs end.
 fn started_and_ended(world: &World, pid: i32, names: &[&str], ended: usize) {
     eventually(
         "each program has started, and spyc has seen those end that do",
         || names.iter().all(|n| runs(world, n) == 1) && ends_seen(world, pid) >= ended,
         || format!("{:?}\n{:?}", every_run(world), noted_by(world, pid)),
     );
+    // A `^d` is refused while a tab's jar is still starting.
+    came_back(world, pid, names.len());
 }
 
 /// How many of its tabs spyc `pid` has seen end.
@@ -174,16 +194,23 @@ fn a_ctrl_d_starts_no_ended_tab_again() {
     let mut a = opened(&world, &tabs, &[("ENV", rc.to_str().unwrap())]);
     a.wait_drawn("alpha-files.txt");
     started_and_ended(&world, a.pid(), &names, 4);
-    a.type_keys(b"\x01k");
-    // It runs on once it has written, as any capture may on a busy machine.
+    to_files(&a.seen, |keys| a.type_keys(keys));
+    let from = a.seen.lock().unwrap().len();
+    // It runs on once it has written: until it ends, a `q` is typed to it.
     let ran = ran_file(&world);
     a.type_keys(format!("!echo bang >> {}; sleep 1\r", ran.display()).as_bytes());
     eventually(
-        "the capture has run",
-        || runs(&world, "bang") == 1,
+        "the capture's pager says it has ended",
+        || starting_tab::drawn_since(&a.seen, from).contains("EOF—exit0"),
         || a.tail(),
     );
+    let from = a.seen.lock().unwrap().len();
     a.type_keys(b"q");
+    eventually(
+        "the pager closes",
+        || starting_tab::drawn_since(&a.seen, from).contains("alpha-files.txt"),
+        || a.tail(),
+    );
     let before = every_run(&world);
     a.type_keys(b"\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
@@ -233,7 +260,6 @@ fn an_upgrade_in_place_starts_no_ended_tab_again() {
     let mut a = Spyc::start(&world, &installed, (&home, &alpha), &[], None);
     a.wait_drawn("alpha-files.txt");
     started_and_ended(&world, a.pid(), &["zero", "three", "live"], 0);
-    came_back(&world, a.pid(), 3);
     a.type_keys(b"\x04");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     let (socket, own) = the_session(&world, &a);
@@ -258,7 +284,8 @@ fn an_upgrade_in_place_starts_no_ended_tab_again() {
         || terminal.text().contains("alpha-files.txt"),
         || terminal.text(),
     );
-    terminal.type_keys(b"\x01k:upgrade\r");
+    to_files(&terminal.seen, |keys| terminal.type_keys(keys));
+    terminal.type_keys(b":upgrade\r");
     upgrade::upgraded_there(&world, &socket, own, &terminal);
     came_back(&world, own, 3);
     assert_eq!(every_run(&world), before, ":upgrade started a tab again");
@@ -279,8 +306,8 @@ fn a_tab_that_ends_after_a_ctrl_ds_save_is_not_started_again() {
     let mut a = opened(&world, &tabs, &[]);
     a.wait_drawn("alpha-files.txt");
     started_and_ended(&world, a.pid(), &["three", "live"], 0);
-    came_back(&world, a.pid(), 2);
-    a.type_keys(b"\x01k\x04");
+    to_files(&a.seen, |keys| a.type_keys(keys));
+    a.type_keys(b"\x04");
     let gate = detach_window::hold(&fifo, "the ^d stands with its session saved");
     let _open = go(&world);
     eventually(
@@ -316,8 +343,8 @@ fn a_tab_that_ends_between_the_two_spycs_shows_its_end() {
     ));
     a.wait_drawn("alpha-files.txt");
     started_and_ended(&world, a.pid(), &["three", "termed", "live"], 0);
-    came_back(&world, a.pid(), 3);
-    a.type_keys(b"\x01k\x04");
+    to_files(&a.seen, |keys| a.type_keys(keys));
+    a.type_keys(b"\x04");
     let gate = detach_window::hold(&fifo, "the session's spyc stands at app.new");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     let jars = world.jars();
@@ -371,10 +398,11 @@ fn a_project_moves_with_its_ended_tabs(back: Taken) {
     let a = opened(&world, &tabs, &[]);
     a.wait_drawn("alpha-files.txt");
     started_and_ended(&world, a.pid(), &["zero", "three", "live"], 2);
-    // spyc drops a second `k` that comes within 60 ms of `^a k`: this name has
-    // one, so a path typed too soon never opens.
+    // The k is for `to_files`: a path typed too soon after `^a k` loses it, and
+    // never opens.
     world.project("kbeta");
-    a.type_keys(b"\x01k n\x15../kbeta\r");
+    to_files(&a.seen, |keys| a.type_keys(keys));
+    a.type_keys(b" n\x15../kbeta\r");
     a.wait_drawn("kbeta-files.txt");
     eventually(
         "kbeta's tabs have started and ended too",
@@ -382,7 +410,8 @@ fn a_project_moves_with_its_ended_tabs(back: Taken) {
         || format!("{:?}", every_run(&world)),
     );
     let before = every_run(&world);
-    a.type_keys(b"\x01k:detach project alpha\r");
+    to_files(&a.seen, |keys| a.type_keys(keys));
+    a.type_keys(b":detach project alpha\r");
     let (socket, own) = the_session(&world, &a);
     came_back(&world, own, 3);
     assert_eq!(every_run(&world), before, ":detach project started a tab");
@@ -430,7 +459,8 @@ fn a_restore_after_a_handover_died_starts_no_ended_tab() {
     ));
     a.wait_drawn("alpha-files.txt");
     started_and_ended(&world, a.pid(), &["zero", "live"], 1);
-    a.type_keys(b"\x01k\x04");
+    to_files(&a.seen, |keys| a.type_keys(keys));
+    a.type_keys(b"\x04");
     let gate = detach_window::hold(&fifo, "the session's spyc stands at app.new");
     assert!(a.exit().success(), "the ^d failed: {}", a.tail());
     let (_, own) = the_session(&world, &a);
@@ -460,7 +490,8 @@ fn a_restore_after_a_quit_starts_an_ended_tab() {
     let mut a = opened(&world, &tabs, &[]);
     a.wait_drawn("alpha-files.txt");
     started_and_ended(&world, a.pid(), &["zero", "three"], 2);
-    a.type_keys(b"\x01k:q\r");
+    to_files(&a.seen, |keys| a.type_keys(keys));
+    a.type_keys(b":q\r");
     assert!(a.exit().success(), "the quit failed: {}", a.tail());
     let name = world.saved().remove(0).name;
     let (r, _, number) = detach_window::spyc_r_row_in(&world, &name, "hr");
