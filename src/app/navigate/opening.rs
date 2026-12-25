@@ -551,7 +551,8 @@ impl App {
     }
 
     /// Stay in the folder the column is in. The read may never end: its worker
-    /// is left to it, and what it lands is dropped.
+    /// is left to it, and what it lands is dropped, unless the folder is asked
+    /// for again by then ([`Self::let_out`]).
     fn give_up_folder(&mut self) {
         self.state.folders.typed_ahead = None;
         let side = self.state.focused_side();

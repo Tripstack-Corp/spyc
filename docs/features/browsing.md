@@ -113,6 +113,10 @@ on the folder you are in, and after a moment the prompt line says `opening`.
   file reached by a link then stays closed, so no editor takes the pane from you.
 - **Esc** gives up and stays where you are. It drops the keys typed since and any
   `spyc -c` command still waiting.
+- **A folder you gave up on can be tried again.** The first few tries each ask
+  the disk afresh. After four, a try waits for what those find, so it opens as
+  soon as one is answered. Once 32 are waiting in all, no other folder is
+  opened until one is answered, and spyc says so.
 
 This holds however you got there: `Enter`, `e`, `u`, `:cd`, the keys that go to
 a known place (`gh`, `gs`, `gp`, `gw`, marks), `J` and its history, a harpoon

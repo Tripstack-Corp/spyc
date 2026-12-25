@@ -500,6 +500,7 @@ impl App {
         let changed = !(landed.iter()).all(|(_, outcome)| outcome.changes_nothing());
         let mut effects = Vec::new();
         for (origin, outcome) in landed {
+            let outcome = self.for_its_opening(outcome);
             if origin == self.state.active {
                 self.apply_one_file_outcome(outcome, &mut effects);
             } else {
@@ -766,7 +767,17 @@ impl App {
     /// The outcome is tagged with the active project, which is the one whose
     /// handler asked: `run_effects` runs in the user's project, and an MCP call
     /// in its caller's (`App::in_project`).
-    pub(crate) fn spawn_file_op(&self, op: FileOp) {
+    ///
+    /// A folder's read may be another's to make, or not be made
+    /// ([`Self::let_out`]).
+    pub(crate) fn spawn_file_op(&mut self, op: FileOp) {
+        let op = match op {
+            FileOp::OpenFolder(open) => match self.let_out(open) {
+                Some(op) => op,
+                None => return,
+            },
+            op => op,
+        };
         let origin = self.state.active;
         let results = self
             .runtime

@@ -102,6 +102,11 @@ pub(in crate::app) struct Opening {
 }
 
 impl Opening {
+    /// Whether it is the one numbered `number`.
+    pub const fn is(&self, number: u64) -> bool {
+        self.number == number
+    }
+
     /// The folder, as the user is told of it.
     pub fn shown_as(&self) -> String {
         match self.want.after {
@@ -173,7 +178,22 @@ pub struct FolderOpen {
     request: FolderRequest,
 }
 
+/// What a read was asked for: another asked for the same finds the same.
+#[derive(PartialEq, Eq)]
+pub struct FolderAsked {
+    path: PathBuf,
+    how: std::mem::Discriminant<Seek>,
+}
+
 impl FolderOpen {
+    /// What it asks for, unless that hangs on more than the path.
+    pub fn asked(&self) -> Option<FolderAsked> {
+        matches!(self.seek, Seek::Folder | Seek::OrFile | Seek::LeadsTo).then(|| FolderAsked {
+            path: self.request.path.clone(),
+            how: std::mem::discriminant(&self.seek),
+        })
+    }
+
     /// Blocks for as long as the disk takes.
     pub fn read(self) -> Result<Found, String> {
         self.find().map_err(|e| format!("{e:#}"))
