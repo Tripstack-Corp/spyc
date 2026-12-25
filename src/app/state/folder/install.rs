@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 
-use super::{FolderOnDisk, FolderRead, FolderRequest};
+use super::{FolderOnDisk, FolderRead, FolderRequest, KnownRepo, KnownStatus, RepoRead};
 use crate::app::View;
+use crate::app::state::git::RepoPlace;
 use crate::app::state::{AppState, Side};
 use crate::state::Cursor;
 
@@ -15,13 +16,33 @@ impl AppState {
     /// The request that opens `path` in `side`. A relative `path` starts from
     /// the column's own directory.
     pub fn folder_request(&self, side: Side, path: &Path) -> FolderRequest {
+        let col = self.col(side);
+        let cache = &col.git_cache;
         FolderRequest {
-            path: self.col(side).listing.dir.join(path),
+            path: col.listing.dir.join(path),
             mounts: self
                 .mounts
                 .iter()
                 .map(|mount| mount.archive().to_path_buf())
                 .collect(),
+            known: KnownRepo {
+                root: cache.current_repo_root.clone(),
+                place: RepoPlace {
+                    gitdir: cache.current_gitdir.clone(),
+                    config_path: cache.current_config_path.clone(),
+                    locked: cache.worktree_locked,
+                },
+                head: cache.head_branch_cache.clone(),
+                status: KnownStatus {
+                    of: cache
+                        .git_status_cache
+                        .as_ref()
+                        .map(|held| (held.repo_root.clone(), (held.index_mtime, held.head_mtime))),
+                    heard: (!self.misses_beneath(side)).then(|| col.listing.dir.clone()),
+                    owed: cache.pending_worktree_rewalk,
+                },
+            },
+            walk: !self.git_worker_available,
         }
     }
 
@@ -44,7 +65,7 @@ impl AppState {
     }
 
     fn install_on_disk(&mut self, side: Side, folder: FolderOnDisk) -> PathBuf {
-        let FolderOnDisk { listing } = folder;
+        let FolderOnDisk { listing, repo } = folder;
         let dir = listing.dir.clone();
         // A change is heard beneath the folder the column stands in, and there
         // only as far down as it is watched. One anywhere else in the
@@ -64,7 +85,7 @@ impl AppState {
             ));
         }
         self.install_listing(side, listing);
-        self.install_repo(side, &dir, missed);
+        self.install_repo(side, &dir, repo, missed);
         self.col_mut(side).picks.clear();
         self.col_mut(side).temp_filter = None;
         // Optimistic-delete ghosts are keyed by bare basename within the OLD
@@ -77,20 +98,41 @@ impl AppState {
         dir
     }
 
-    /// Point `side`'s git state at the repository `dir` is in. `missed` is
-    /// whether the status the column holds may lack a change.
-    fn install_repo(&mut self, side: Side, dir: &Path, missed: bool) {
-        // Resolve + cache the repo root for the new dir *before* the git
-        // calls below so they see the right root on the first run after chdir.
-        self.update_repo_root(side, dir);
+    /// Point `side`'s git state at the repository `dir` is in. The branch shows
+    /// at once. The markers come from the status the column holds and, where
+    /// that is out of date or a change was `missed`, from the walk the read made
+    /// or, with a git worker, from the one asked for here.
+    fn install_repo(&mut self, side: Side, dir: &Path, repo: RepoRead, missed: bool) {
+        let RepoRead {
+            root,
+            place,
+            key,
+            branch,
+            head,
+            walked,
+        } = repo;
+        self.drop_status_of_another_repo(side, root.as_deref());
+        self.enter_repo(side, root.clone(), place);
         let cache = &mut self.col_mut(side).git_cache;
+        if head.is_some() {
+            cache.head_branch_cache = head;
+        }
         cache.walked_here = false;
         cache.pending_worktree_rewalk |= missed;
-        let force = self.take_rewalk(side);
-        let files = self.git_file_statuses_cached(side, dir, force);
-        let info = self.compute_git_info_fast(side);
+        if let Some(walk) = walked {
+            cache.pending_worktree_rewalk = false;
+            self.install_walk(side, walk);
+        } else if self.git_worker_available
+            && let Some(root) = root
+            && (self.take_rewalk(side) || !self.holds_status(side, &root, key))
+        {
+            self.queue_status_walk(side, root);
+        }
+        let files = self.listed_statuses(side, dir);
+        let info = branch.map(|branch| self.branch_with_dirty(side, branch));
         self.col_mut(side).git.set(info, files);
-        let key = self.compute_git_mtime_key_fast(side);
+        // The key the read took, not one taken now: whatever changed since
+        // then, the next poll sees.
         self.col_mut(side).git_cache.git_poll_cache = key;
     }
 }
