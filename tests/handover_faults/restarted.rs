@@ -801,8 +801,9 @@ fn jar_of_program(world: &World, program: i32) -> i32 {
 /// the new jar are killed as spyc stands at `point`, before a save names what
 /// it started; the program ignores the hangup. The session still names the
 /// program that ended, and the next `spyc -r` starts none beside the new one.
-/// Once that has ended too, the tab starts.
-fn a_restore_crashed_with_its_jar_starts_no_second_copy(point: &str) {
+/// Once that has ended too, the tab starts. With `log_stays`, that next spyc is
+/// killed with its event log still under the name it drew.
+fn a_restore_crashed_with_its_jar_starts_no_second_copy(point: &str, log_stays: bool) {
     let _turn = Turn::take();
     let world = world_pausing_at(point);
     let home = home_running(&world, STUBBORN, true);
@@ -824,7 +825,9 @@ fn a_restore_crashed_with_its_jar_starts_no_second_copy(point: &str) {
     kill_now(jar);
     std::fs::remove_file(&go).unwrap();
     assert!(alive(second), "premise: the program outlived its jar");
-    let mut r = restored(&world);
+    let (mut r, _, number) = spyc_r_row_in(&world, &session_name(&world), "hr");
+    let _held = log_stays.then(|| hold_drawn_log(&world, &r));
+    r.type_keys(&[number]);
     eventually(
         "the next restore names what runs, or starts a program",
         || squeezed(&r.text()).contains("can'tberestarted") || world.starts().len() > 2,
@@ -839,12 +842,42 @@ fn a_restore_crashed_with_its_jar_starts_no_second_copy(point: &str) {
     assert_eq!(running_programs(&world).len(), 1, "{}", r.tail());
 }
 
+/// Lock the event log the `-r` spyc `r` has under the name it drew, written
+/// last: its lines then never move to the log of the session it restores.
+fn hold_drawn_log(world: &World, r: &Spyc) -> std::fs::File {
+    let said = format!("started, pid {}", r.pid());
+    let mut held = None;
+    eventually(
+        "the -r spyc has a log under the name it drew",
+        || {
+            held = std::fs::read_dir(world.state().join("spyc/events"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .find(|p| std::fs::read_to_string(p).is_ok_and(|text| text.contains(&said)));
+            held.is_some()
+        },
+        || r.tail(),
+    );
+    let log = std::fs::File::open(held.expect("found above")).unwrap();
+    rustix::fs::flock(&log, rustix::fs::FlockOperation::LockExclusive).unwrap();
+    log
+}
+
 #[test]
 fn a_restore_crashed_with_its_jar_before_its_save_starts_no_second_copy() {
-    a_restore_crashed_with_its_jar_starts_no_second_copy("autosave");
+    a_restore_crashed_with_its_jar_starts_no_second_copy("autosave", false);
 }
 
 #[test]
 fn a_restore_crashed_with_its_jar_before_it_lands_starts_no_second_copy() {
-    a_restore_crashed_with_its_jar_starts_no_second_copy("tab.jar-started");
+    a_restore_crashed_with_its_jar_starts_no_second_copy("tab.jar-started", false);
+}
+
+/// The last spyc but one is killed before its log goes by the session's name:
+/// `spyc -r` lists the session by that name all the same.
+#[test]
+fn a_restore_crashed_before_its_log_moves_leaves_its_session_to_restore() {
+    a_restore_crashed_with_its_jar_starts_no_second_copy("autosave", true);
 }
