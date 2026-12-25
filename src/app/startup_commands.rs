@@ -51,7 +51,9 @@ impl App {
         }
         let command = self.state.startup_commands.remove(0);
         let command = command.trim();
-        Some(self.dispatch_command(command.trim_prefix(':')))
+        let effects = self.dispatch_command(command.trim_prefix(':'));
+        self.state.folders.startup_at = Some((self.state.active, self.state.focused_side()));
+        Some(effects)
     }
 }
 

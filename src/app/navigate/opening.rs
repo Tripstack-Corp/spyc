@@ -281,7 +281,10 @@ impl App {
         let folder = crate::paths::display_tilde(&opening.want.path);
         let mut said = format!("gave up opening {folder}");
         // They were to run in it.
-        if !std::mem::take(&mut self.state.startup_commands).is_empty() {
+        let here = (self.state.active, self.state.focused_side());
+        if self.state.folders.startup_at == Some(here)
+            && !std::mem::take(&mut self.state.startup_commands).is_empty()
+        {
             said.push_str("; the `-c` commands after it were dropped");
         }
         self.state.flash_info(said);
