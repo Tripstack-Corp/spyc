@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use rustix::termios::{self, OptionalActions};
 
-use crate::client::{Client, Outbox, Receiver, Refusal, UnknownKind, Unsplit, met_in};
+use crate::client::{Client, Outbox, Receiver, Refusal, UnknownKind, Unsent, Unsplit, met_in};
 use crate::proto::{Msg, Role, reason};
 use crate::state::{OWNER_LEFT, OwnerLeft};
 
@@ -234,8 +234,8 @@ fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<Cow<'static, str>> {
         let left = typed.finish(WRITE_STALL);
         // The terminal is still raw here: a line ends in `\r\n`.
         let unsent = tx.close_and_wait(WRITE_STALL);
-        if !unsent.is_empty() {
-            eprint!("[{unsent}]\r\n");
+        if let Some(said) = said_unsent(unsent) {
+            eprint!("[{said}]\r\n");
         }
         match end {
             Ended::Leave(why) if left > 0 && why != EXITED => {
@@ -250,6 +250,11 @@ fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<Cow<'static, str>> {
         }
     }
     Ok("ended".into())
+}
+
+/// What the client says of the frames it never sent.
+fn said_unsent(unsent: Unsent) -> Option<String> {
+    (!unsent.is_empty()).then(|| unsent.to_string())
 }
 
 /// Begin connection `n`: name the terminal, replay what it hasn't shown, give
@@ -615,7 +620,27 @@ fn reconnect(
 
 #[cfg(test)]
 mod tests {
-    use super::detaches;
+    use super::{Unsent, detaches, said_unsent};
+    use crate::proto::{Msg, encode};
+
+    /// Output shown but not acknowledged as the session went, and a ping it
+    /// never took, lose nothing: a detach says nothing of them. Typed input
+    /// that never went is said, alone.
+    #[test]
+    fn only_what_is_lost_is_said_at_a_detach() {
+        let kind = |msg: &Msg| encode(msg)[4];
+        let ack = kind(&Msg::Ack { offset: 1 });
+        let ping = kind(&Msg::Ping { n: 1 });
+        let input = kind(&Msg::Input {
+            bytes: b"x".to_vec(),
+        });
+        assert_eq!(said_unsent(Unsent(vec![])), None);
+        assert_eq!(said_unsent(Unsent(vec![ack, ack, ping])), None);
+        assert_eq!(
+            said_unsent(Unsent(vec![ack, input, ack])),
+            Some(format!("1 frame not sent: kind {input} \u{d7}1"))
+        );
+    }
 
     /// `^\` detaches alone, or last of the first read, and never as part of a
     /// paste, whole, or cut before its end's mark.
