@@ -136,18 +136,37 @@ fn an_agents_stop_finds_a_change_beside_the_folder() {
         let mut app = browsing(&root.join("src"));
         assert_eq!(app.state.cur().git.info.as_deref(), Some("main"));
         std::fs::write(root.join("docs/x.txt"), "changed\n").unwrap();
-        app.state.refresh_git_state();
+        app.look_at_git();
         assert_eq!(walks(&app), 0, "the poll can't tell");
         app.state.walk_unheard();
         assert_eq!(walks(&app), 1);
         land(&mut app);
         assert_eq!(app.state.cur().git.info.as_deref(), Some("main*"));
-        app.state.refresh_git_state();
+        app.look_at_git();
         assert_eq!(walks(&app), 0, "looked at once");
 
         let mut app = browsing(&root);
         app.state.walk_unheard();
         assert_eq!(walks(&app), 0, "all of the repository is heard");
+    });
+}
+
+/// An agent stops while a look at the repository is out: the walk waits for
+/// the disk to answer, and is made then.
+#[test]
+fn an_agents_stop_during_a_look_is_walked_for_after_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let root = repository(tmp.path());
+        let mut app = browsing(&root.join("src"));
+        app.state.poll_git_state();
+        std::fs::write(root.join("docs/x.txt"), "changed\n").unwrap();
+        app.state.walk_unheard();
+        assert_eq!(walks(&app), 0, "a look is out");
+        app.land_git_looks();
+        assert_eq!(walks(&app), 1);
+        land(&mut app);
+        assert_eq!(app.state.cur().git.info.as_deref(), Some("main*"));
     });
 }
 
