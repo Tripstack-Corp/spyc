@@ -931,7 +931,7 @@ fn spawn_native(
     let input = InputWriter::new(master.take_writer()?)?;
     #[cfg(target_os = "macos")]
     settle_libnotify_before_fork();
-    let marked = super::jar::start_mark::mark_native(&spec.forget);
+    let marked = super::jar::start_mark::mark_native(&spec.forget)?;
     let super::earlier::Started::Pty(child) = super::earlier::start_program(
         spec.earlier,
         &spec.forget,
