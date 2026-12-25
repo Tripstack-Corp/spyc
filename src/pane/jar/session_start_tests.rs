@@ -608,8 +608,9 @@ mod checks {
     /// ended first.
     fn at_pause(fifo: &Path, started: &std::thread::JoinHandle<Ended>) -> Option<Gate> {
         let mut opened = None;
+        let point = fifo.file_name().unwrap().display();
         crate::patience::until(
-            "the jar at its pause point, or the start to end",
+            &format!("the jar at its pause point {point}, or the start to end"),
             LOOK,
             || {
                 opened = Gate::open_now(fifo).ok();
