@@ -277,27 +277,32 @@ fn line_break(said: &str) -> Failure {
 /// A far path that needs no quoting in any shell.
 ///
 /// Refused otherwise, naming the character it holds that isn't plain
-/// (`plain`): a control character by its code point, so none reaches the
-/// terminal raw. spyc's scripts quote every path anyway.
+/// (`plain`): a control character, or one that isn't seen, by its code point,
+/// so none reaches the terminal raw. spyc's scripts quote every path anyway.
 pub fn word(path: &str) -> Result<(), Failure> {
     let Some(c) = path.chars().find(|c| !plain(*c)) else {
         return Ok(());
     };
     let named = if c.is_control() {
         format!("U+{:04X}, a control character,", u32::from(c))
+    } else if hidden(c) {
+        format!("U+{:04X}, a character that isn't seen,", u32::from(c))
     } else if c == char::REPLACEMENT_CHARACTER {
         "bytes that aren't UTF-8,".to_string()
     } else {
         format!("{c:?},")
     };
+    // `Debug` leaves a Hangul filler as it is; `seen` doesn't.
+    let path = spyc_jar::clean::seen(&format!("{path:?}"));
     Err(Failure::Other(format!(
-        "the far side's {path:?} holds {named} which spyc won't put in a command"
+        "the far side's {path} holds {named} which spyc won't put in a command"
     )))
 }
 
 /// Whether `c` may be in a far path spyc names: an ASCII letter or digit,
 /// one of `/ . _ - + , : @ =`, or a non-ASCII character that isn't a
-/// control character (C1, U+0080 to U+009F) or U+FFFD.
+/// control character (C1, U+0080 to U+009F), one that isn't seen ([`hidden`])
+/// or U+FFFD.
 ///
 /// In UTF-8 no byte of a non-ASCII character is an ASCII byte, so no shell
 /// reads part of one. Under a GBK, Big5 or Shift-JIS far locale a byte at
@@ -311,8 +316,14 @@ fn plain(c: char) -> bool {
     if c.is_ascii() {
         c.is_ascii_alphanumeric() || "/._-+,:@=".contains(c)
     } else {
-        !c.is_control() && c != char::REPLACEMENT_CHARACTER
+        !c.is_control() && !hidden(c) && c != char::REPLACEMENT_CHARACTER
     }
+}
+
+/// Whether `c` is drawn as nothing, changes how the text around it is drawn
+/// or breaks its line: a path holding one reads as another path.
+const fn hidden(c: char) -> bool {
+    spyc_jar::clean::unseen(c) || spyc_jar::clean::separator(c)
 }
 
 /// What an entry on the far side holds.

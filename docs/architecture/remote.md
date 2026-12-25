@@ -77,12 +77,14 @@ The scripts that do this are one line with no quote, backslash, `!` or newline,
 so the far side's login shell, whichever it is, hands them to `/bin/sh` whole.
 The far paths in them hold only plain characters (`remote::word`) and are quoted
 all the same. Of ASCII, those are letters, digits and `/ . _ - + , : @ =`. Any
-other character passes but a control character, C0 or C1, or U+FFFD, the mark of
-bytes that weren't UTF-8. A non-ASCII character holds no ASCII byte in UTF-8, so
-a far `HOME` of `/home/josé` is a plain word. Under a GBK, Big5 or Shift-JIS far
-locale a byte at or above `0x80` can take the next as its second, but no quote
-is one it takes, and the ASCII characters a shell reads that are (`\`, `` ` ``,
-`|`) are refused, so the closing quote of a path is never swallowed.
+other character passes but a control character, C0 or C1, one that isn't seen (a
+zero-width or bidi one, a line separator), as the path it is in would read as
+another, or U+FFFD, the mark of bytes that weren't UTF-8. A non-ASCII
+character holds no ASCII byte in UTF-8, so a far `HOME` of `/home/josé` is a
+plain word. Under a GBK, Big5 or Shift-JIS far locale a byte at or above `0x80`
+can take the next as its second, but no quote is one it takes, and the ASCII
+characters a shell reads that are (`\`, `` ` ``, `|`) are refused, so the closing
+quote of a path is never swallowed.
 
 Another target's binaries come from `<prefix>/lib/spyc/targets/<triple>/` beside
 `<prefix>/bin/spyc`, with that target's `build-info` written where it was built,

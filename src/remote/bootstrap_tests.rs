@@ -120,6 +120,7 @@ fn a_far_path_holding_a_character_that_isnt_seen_is_refused_and_named() {
         '\u{202E}',
         '\u{2060}',
         '\u{206F}',
+        '\u{3164}',
         '\u{FEFF}',
         '\u{E0041}',
     ] {
