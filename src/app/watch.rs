@@ -64,8 +64,9 @@ pub(super) const fn is_readonly_access(kind: EventKind) -> bool {
 }
 
 /// What the watcher asks to hear: everything but opens and reads. Dropped here
-/// alone they would still fill inotify's queue, so that counting a large tree,
-/// or walking it for git, would overflow it, which asks for both again.
+/// alone they still take room in inotify's queue, where counting a large tree,
+/// or walking it for git, can crowd out what matters, and an overflow asks for
+/// both again.
 fn listening_for() -> notify::Config {
     let kinds = EventKindMask::CORE | EventKindMask::ACCESS_CLOSE;
     notify::Config::default().with_event_kinds(kinds)

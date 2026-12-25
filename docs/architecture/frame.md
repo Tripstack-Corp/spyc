@@ -45,8 +45,8 @@ through. Removing the filter silently reintroduces the storm on Linux/WSL.
 
 inotify's queue holds 16,384 events and drops what comes past them, saying only
 that it did. spyc then reads both columns again and counts the trees it watches
-whole again. Opens would fill that queue as the trees are counted or walked for
-git, and each answer would ask for the next, so they are never asked for.
+whole again. Opens can fill that queue as the trees are counted or walked for
+git, and each answer could then ask for the next, so they are never asked for.
 
 ## Repaint strategy: event-driven, dirty-frame
 
