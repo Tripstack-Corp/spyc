@@ -130,6 +130,16 @@ impl App {
         assert!(self.apply_capture_starts());
     }
 
+    /// Land a `!` capture still starting as its test ends: left to itself, it
+    /// makes its jar's directory again once the test's has gone.
+    pub(crate) fn land_unlanded_capture(&mut self) {
+        let starting = (self.runtime.pending_capture.as_ref())
+            .is_some_and(|capture| capture.jar_start.is_some());
+        if starting {
+            self.land_started_capture();
+        }
+    }
+
     /// Seed the listing with fake file rows (no real fs), mirroring the
     /// `state_with_rows` pattern; clamps the cursor into range.
     pub(crate) fn seed_rows(&mut self, names: &[&str]) {

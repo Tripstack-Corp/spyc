@@ -698,6 +698,7 @@ fn a_captured_dot_slash_percent_runs_the_selected_script() {
             patience.tick(|| "./% never ran the script".to_string());
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
+        app.land_unlanded_capture();
     });
 }
 

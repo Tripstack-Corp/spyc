@@ -116,6 +116,7 @@ fn right_and_left_move_along_a_line_across_columns() {
             title.contains("! make target-17"),
             "`Enter` fired it: {title}"
         );
+        app.land_unlanded_capture();
     });
 }
 

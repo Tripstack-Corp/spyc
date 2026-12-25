@@ -1132,6 +1132,7 @@ pub(super) mod menu_action_tests {
                 .as_ref()
                 .expect("`:exec` started a capture");
             assert_eq!(capture.title, "! ./hello.sh");
+            app.land_unlanded_capture();
         });
     }
 

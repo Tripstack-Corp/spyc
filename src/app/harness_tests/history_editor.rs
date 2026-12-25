@@ -175,6 +175,7 @@ fn an_edited_command_runs_and_is_remembered() {
             history(app).last().map(String::as_str),
             Some("echo two again")
         );
+        app.land_unlanded_capture();
     });
 }
 

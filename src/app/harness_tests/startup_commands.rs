@@ -96,6 +96,7 @@ fn a_capture_runs_where_an_earlier_cd_went() {
             "{:?}",
             app.flash_text()
         );
+        app.land_unlanded_capture();
     });
 }
 
@@ -137,6 +138,7 @@ fn percent_names_the_row_an_earlier_cd_left_the_cursor_on() {
             "{:?}",
             app.flash_text()
         );
+        app.land_unlanded_capture();
     });
 }
 
@@ -220,6 +222,7 @@ fn a_command_after_a_lua_command_waits_for_it_to_land() {
             "{:?}",
             app.flash_text()
         );
+        app.land_unlanded_capture();
     });
 }
 

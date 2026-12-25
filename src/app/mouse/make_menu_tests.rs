@@ -302,6 +302,7 @@ fn a_click_on_a_target_runs_it_as_a_capture() {
             screen.contains("background the capture"),
             "the capture's menu backgrounds it"
         );
+        app.land_unlanded_capture();
     });
 }
 
@@ -320,6 +321,7 @@ fn arrows_and_enter_run_a_target() {
 
         let title = pager_title(&app).unwrap_or_default();
         assert!(title.contains("! make test"), "the second row: {title}");
+        app.land_unlanded_capture();
     });
 }
 
@@ -652,6 +654,7 @@ fn a_makefile_make_would_not_pick_runs_with_f() {
 
         let title = pager_title(&app).unwrap_or_default();
         assert!(title.contains("! make -f Makefile plain"), "{title}");
+        app.land_unlanded_capture();
     });
 }
 

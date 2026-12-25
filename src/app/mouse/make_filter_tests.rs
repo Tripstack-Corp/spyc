@@ -81,6 +81,7 @@ fn typing_narrows_the_targets_and_enter_runs_the_first_match() {
             title.contains("! make check"),
             "the first match ran: {title}"
         );
+        app.land_unlanded_capture();
     });
 }
 
@@ -99,6 +100,7 @@ fn the_arrows_move_among_the_matches() {
             title.contains("! make chmod-all"),
             "the second match: {title}"
         );
+        app.land_unlanded_capture();
     });
 }
 
@@ -205,6 +207,7 @@ fn the_filter_finds_a_target_the_fitted_list_cut_off() {
         special(&mut app, KeyCode::Enter);
         let title = pager_title(&app).unwrap_or_default();
         assert!(title.contains("! make test-07"), "{title}");
+        app.land_unlanded_capture();
     });
 }
 
@@ -223,6 +226,7 @@ fn a_click_on_a_filtered_row_names_its_command() {
         assert!(title.contains("! make chmod-all"), "{title}");
         let hint = pager_flash(&app).unwrap_or_default();
         assert!(hint.contains(":make chmod-all"), "the hint: {hint:?}");
+        app.land_unlanded_capture();
     });
 }
 
