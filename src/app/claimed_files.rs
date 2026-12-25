@@ -11,11 +11,12 @@
 //! A path a claim names is relative to its agent's checkout, which often isn't
 //! the one the user is looking at, so both sides are compared by their place in
 //! the repository its worktrees share, and outside one by their real path. That
-//! takes the disk, so a worker reads it, once for each claim and for each
-//! directory a column shows while anything is claimed; the name appears when it
-//! lands ([`Wake::ClaimLooks`]). A claim on a whole checkout is that checkout's
-//! alone. A glob matches as the registry's own overlap rule has it, `*` crossing
-//! a `/`, so what shows here is what a waiting merge waits on.
+//! takes the disk, so a worker reads it, once for each claim and, while anything
+//! is claimed, for each directory a column shows and for the folder or link
+//! under the cursor; the name appears when it lands ([`Wake::ClaimLooks`]). A
+//! claim on a whole checkout is that checkout's alone, and one on a folder is on
+//! no checkout inside it. A glob matches as the registry's own overlap rule has
+//! it, `*` crossing a `/`, so what shows here is what a waiting merge waits on.
 //!
 //! What a claim says is never shown: only its tab's label, cleaned.
 
@@ -25,7 +26,7 @@ use std::path::{Path, PathBuf};
 use super::landing::spawn_worker;
 use super::state::find_repo_root;
 use super::view_state::CommandRow;
-use super::{App, Effect, HintEntry, View, Wake};
+use super::{App, Effect, EntryKind, HintEntry, View, Wake};
 use crate::pane::TabEntry;
 use crate::state::scope_registry::ScopeClaim;
 use crate::ui::status::truncate_middle;
@@ -44,17 +45,20 @@ const SHORT_TABS: usize = 2;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Place {
     real: PathBuf,
+    /// The root of the checkout it is in.
+    root: Option<PathBuf>,
     repo: Option<(PathBuf, PathBuf)>,
 }
 
 impl Place {
     /// Read where `real`, a path with no link left to follow, is.
     fn read(real: PathBuf) -> Self {
-        let repo = find_repo_root(&real).and_then(|root| {
-            let shared = crate::git::discovery::common_dir(&root)?;
-            Some((shared, real.strip_prefix(&root).ok()?.to_path_buf()))
+        let root = find_repo_root(&real);
+        let repo = root.as_ref().and_then(|root| {
+            let shared = crate::git::discovery::common_dir(root)?;
+            Some((shared, real.strip_prefix(root).ok()?.to_path_buf()))
         });
-        Self { real, repo }
+        Self { real, root, repo }
     }
 
     /// The place of `inside`, a path relative to this one.
@@ -62,26 +66,32 @@ impl Place {
         let repo = self.repo.as_ref();
         Self {
             real: self.real.join(inside),
+            root: self.root.clone(),
             repo: repo.map(|(shared, at)| (shared.clone(), at.join(inside))),
         }
     }
 
-    /// The repository's part of a claim here, none for a whole checkout: a
-    /// claim on one worktree is no claim on every other.
-    fn claimed_in_repo(&self) -> Option<&(PathBuf, PathBuf)> {
-        let repo = self.repo.as_ref();
-        repo.filter(|(_, at)| !at.as_os_str().is_empty())
+    /// The checkout this is the root of.
+    fn whole_checkout(&self) -> Option<Cover> {
+        let root = self.root.as_ref().filter(|root| **root == self.real);
+        root.cloned().map(Cover::Checkout)
     }
 }
 
 /// What one path of a claim covers.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Cover {
+    /// The checkout with this root.
+    Checkout(PathBuf),
     /// A file, or a directory and all in it.
     Under(Place),
-    /// What a glob matches, and all in a directory it matches: by real path,
-    /// and by path in the repository.
-    Glob(glob::Pattern, Option<(PathBuf, glob::Pattern)>),
+    /// What a glob matches, and all in a directory it matches.
+    Glob {
+        /// The checkout it is claimed in.
+        root: Option<PathBuf>,
+        real: glob::Pattern,
+        repo: Option<(PathBuf, glob::Pattern)>,
+    },
 }
 
 impl Cover {
@@ -91,16 +101,18 @@ impl Cover {
             repo.map(|(_, at)| at.as_path())
         };
         let hit = |glob: &glob::Pattern, at: &Path| at.ancestors().any(|at| glob.matches_path(at));
+        // By real path a claim made in a checkout ends where another begins.
+        let reaches = |root: Option<&PathBuf>| root.is_none() || root == file.root.as_ref();
         match self {
+            Self::Checkout(root) => file.root.as_ref() == Some(root) || file.real == *root,
             Self::Under(claimed) => {
-                let in_repo = claimed.claimed_in_repo();
-                file.real.starts_with(&claimed.real)
-                    || in_repo.is_some_and(|(shared, under)| {
+                reaches(claimed.root.as_ref()) && file.real.starts_with(&claimed.real)
+                    || claimed.repo.as_ref().is_some_and(|(shared, under)| {
                         same_repo(shared).is_some_and(|at| at.starts_with(under))
                     })
             }
-            Self::Glob(real, repo) => {
-                hit(real, &file.real)
+            Self::Glob { root, real, repo } => {
+                reaches(root.as_ref()) && hit(real, &file.real)
                     || repo.as_ref().is_some_and(|(shared, glob)| {
                         same_repo(shared).is_some_and(|at| hit(glob, at))
                     })
@@ -167,7 +179,8 @@ fn covers(paths: &[String], cwd: &Path) -> Vec<Cover> {
         // in `app/[id]/page.tsx`.
         let named = base.join(&path);
         for at in [real_name(&named), real(&named)] {
-            let cover = Cover::Under(Place::read(at));
+            let place = Place::read(at);
+            let cover = place.whole_checkout().unwrap_or(Cover::Under(place));
             if !out.contains(&cover) {
                 out.push(cover);
             }
@@ -186,19 +199,21 @@ fn glob_cover(dir: &Place, glob: &Path) -> Option<Cover> {
         glob::Pattern::new(Path::new(&at).join(glob).to_str()?).ok()
     };
     let everything = ["*", "**", "**/*"].iter().any(|all| glob == Path::new(all));
-    let repo = if everything {
-        dir.claimed_in_repo()
-    } else {
-        dir.repo.as_ref()
-    };
-    let repo = repo.and_then(|(shared, at)| Some((shared.clone(), under(at)?)));
-    Some(Cover::Glob(under(&dir.real)?, repo))
+    if let Some(checkout) = dir.whole_checkout().filter(|_| everything) {
+        return Some(checkout);
+    }
+    let repo = dir.repo.as_ref();
+    Some(Cover::Glob {
+        root: dir.root.clone(),
+        real: under(&dir.real)?,
+        repo: repo.and_then(|(shared, at)| Some((shared.clone(), under(at)?))),
+    })
 }
 
 /// What a worker read.
 pub(super) enum Looked {
     Claim(ScopeClaim, Vec<Cover>),
-    Dir(PathBuf, Option<Place>),
+    At(PathBuf, Option<Place>),
 }
 
 /// A claim of the registry's.
@@ -216,8 +231,9 @@ struct Claimed {
 #[derive(Default)]
 pub(super) struct ClaimedFiles {
     claims: Vec<Claimed>,
-    /// Each open column's directory, `None` until its look lands.
-    dirs: HashMap<PathBuf, Option<Place>>,
+    /// Where each open column's directory and the cursor's folder or link are,
+    /// each `None` until its look lands.
+    places: HashMap<PathBuf, Option<Place>>,
     /// Who claimed the cursor's file, as the frame being drawn says.
     here: Vec<Claimer>,
 }
@@ -273,8 +289,8 @@ impl App {
         let any = !landed.is_empty();
         for looked in landed {
             match looked {
-                Looked::Dir(dir, place) => {
-                    if let Some(known) = files.dirs.get_mut(&dir) {
+                Looked::At(path, place) => {
+                    if let Some(known) = files.places.get_mut(&path) {
                         *known = place;
                     }
                 }
@@ -289,9 +305,9 @@ impl App {
     }
 
     /// Bring the copy of the claims up to the registry, and start a look at
-    /// each claim and each open column not looked at yet. Runs after the MCP
-    /// calls, which make and release claims. Returns whether a claim came or
-    /// went.
+    /// each claim, open column and folder or link under the cursor not looked
+    /// at yet. Runs after the MCP calls, which make and release claims. Returns
+    /// whether a claim came or went.
     pub(super) fn settle_claimed_files(&mut self) -> bool {
         let registry = &self.state.scope_registry;
         let files = &mut self.view.claimed_files;
@@ -312,29 +328,34 @@ impl App {
             files.claims = claims.collect();
         }
         if files.claims.is_empty() {
-            files.dirs.clear();
+            files.places.clear();
             return changed;
         }
         let sides = self.state.active_sides();
-        let open: Vec<&PathBuf> = sides
+        let mut open: Vec<&PathBuf> = sides
             .map(|side| &self.state.col(side).listing.dir)
             .collect();
-        files.dirs.retain(|dir, _| open.contains(&dir));
-        for dir in open {
-            if files.dirs.contains_key(dir) {
+        let c = self.state.cur();
+        let row = c.rows.get(c.cursor.index).filter(|_| c.view == View::Dir);
+        // Another checkout may start at a folder, and a link leads elsewhere.
+        let elsewhere = |kind| matches!(kind, EntryKind::Dir | EntryKind::Symlink);
+        open.extend(row.filter(|r| elsewhere(r.kind)).map(|r| &r.path));
+        files.places.retain(|path, _| open.contains(&path));
+        for path in open {
+            if files.places.contains_key(path) {
                 continue;
             }
-            files.dirs.insert(dir.clone(), None);
-            let (dir, failed) = (dir.clone(), dir.clone());
+            files.places.insert(path.clone(), None);
+            let (path, failed) = (path.clone(), path.clone());
             spawn_worker(
                 self.runtime
                     .claim_looks
                     .sender(self.runtime.pane_wake_tx.clone(), Wake::ClaimLooks),
                 move || {
-                    let place = Place::read(real(&dir));
-                    Looked::Dir(dir, Some(place))
+                    let place = Place::read(real(&path));
+                    Looked::At(path, Some(place))
                 },
-                move |_| Looked::Dir(failed, None),
+                move |_| Looked::At(failed, None),
             );
         }
         for known in files.claims.iter_mut().filter(|c| !c.asked) {
@@ -365,7 +386,7 @@ impl App {
     pub(super) fn claims_are_known(&self) -> bool {
         let files = &self.view.claimed_files;
         files.claims.iter().all(|c| !c.asked || c.covers.is_some())
-            && files.dirs.values().all(Option::is_some)
+            && files.places.values().all(Option::is_some)
     }
 
     /// The agents that claimed the entry under the cursor, in the order they
@@ -376,18 +397,19 @@ impl App {
         if files.claims.is_empty() || c.view != View::Dir {
             return Vec::new();
         }
-        let dir = &c.listing.dir;
-        let row = c.rows.get(c.cursor.index);
-        let file = row.and_then(|row| {
-            let place = files.dirs.get(dir)?.as_ref()?;
-            Some(place.join(row.path.strip_prefix(dir).ok()?))
-        });
-        let Some(file) = file else {
+        let Some(row) = c.rows.get(c.cursor.index) else {
             return Vec::new();
         };
+        let place = |path: &Path| files.places.get(path)?.as_ref();
+        let dir = &c.listing.dir;
+        // A folder's own look says which checkout it is in.
+        let named = place(dir).filter(|_| row.kind != EntryKind::Dir);
+        let named = named.and_then(|at| Some(at.join(row.path.strip_prefix(dir).ok()?)));
+        let at: Vec<&Place> = named.iter().chain(place(&row.path)).collect();
         let mut out: Vec<Claimer> = Vec::new();
         for known in &files.claims {
-            if !known.covers.iter().flatten().any(|cover| cover.has(&file)) {
+            let mut covers = known.covers.iter().flatten();
+            if !covers.any(|cover| at.iter().any(|file| cover.has(file))) {
                 continue;
             }
             let claimer = self.claimer(&known.claim.owner);
