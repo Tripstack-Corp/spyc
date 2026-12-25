@@ -27,6 +27,11 @@ mod seam_contract {
     }
 
     #[test]
+    fn a_row_reads_as_its_cells_do() {
+        conformance::a_row_reads_as_its_cells_do::<GhosttyEngine>();
+    }
+
+    #[test]
     fn mouse_protocol_maps_through_the_model_enums() {
         conformance::mouse_protocol_maps_through_the_model_enums::<GhosttyEngine>();
     }
@@ -89,7 +94,7 @@ mod seam_contract {
         assert_eq!(via_rs.wrapped, via_grid.wrapped, "row wrap flags");
         let text_of = |f: &Frame| {
             (0..f.rows)
-                .map(|r| row_string(f, r))
+                .map(|r| f.row_string(r))
                 .collect::<Vec<_>>()
                 .join("\n")
         };

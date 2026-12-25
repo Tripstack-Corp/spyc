@@ -63,9 +63,7 @@ pub fn tail_lines_from_scrollback<S: TerminalScreen>(
     max: usize,
 ) -> Vec<Line<'static>> {
     let saved_offset = screen.scrollback();
-    let (rows_u16, cols_u16) = screen.size();
-    let rows_len = rows_u16 as usize;
-    let cols_len = cols_u16;
+    let rows_len = screen.size().0 as usize;
 
     // A zero-row screen has nothing to render — and the paging loop
     // below would spin forever (`chunk = remaining.min(0)` never
@@ -91,7 +89,7 @@ pub fn tail_lines_from_scrollback<S: TerminalScreen>(
         let chunk = remaining.min(rows_len);
         screen.set_scrollback(remaining);
         for row in 0..chunk {
-            out.push(line_from_visible_row(screen, row as u16, cols_len));
+            out.push(line_from_visible_row(screen, row as u16));
         }
         remaining -= chunk;
     }
@@ -99,7 +97,7 @@ pub fn tail_lines_from_scrollback<S: TerminalScreen>(
     // Live screen (offset = 0): the current rows_len rows.
     screen.set_scrollback(0);
     for row in 0..rows_len {
-        out.push(line_from_visible_row(screen, row as u16, cols_len));
+        out.push(line_from_visible_row(screen, row as u16));
     }
 
     screen.set_scrollback(saved_offset);
@@ -143,28 +141,19 @@ pub fn scrollback_len<S: TerminalScreen>(screen: &mut S) -> usize {
 /// current visible window. Adjacent cells with identical styles
 /// are merged into one span; trailing whitespace at the row's
 /// right edge is dropped (preserving leading / interior spaces).
-fn line_from_visible_row<S: TerminalScreen>(screen: &S, row: u16, cols: u16) -> Line<'static> {
+fn line_from_visible_row<S: TerminalScreen>(screen: &S, row: u16) -> Line<'static> {
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut current_text = String::new();
     let mut current_style: Option<Style> = None;
 
-    // Scratch for one cell's text, reused across the row.
-    let mut cell_buf = String::new();
-    for col in 0..cols {
-        let Some(cs) = screen.cell_style(row, col) else {
-            break;
-        };
+    screen.read_row(row, |_, cs, text| {
         // A wide glyph's continuation cell carries no text of its own. Skip it
         // so the head carries the full glyph and we don't emit a stray empty
         // span, which would split a run of identical style in two.
         if cs.wide == Wide::Tail {
-            continue;
+            return;
         }
         let style = cell_style(cs);
-        cell_buf.clear();
-        screen.cell_text(row, col, &mut cell_buf);
-        let ch: &str = if cell_buf.is_empty() { " " } else { &cell_buf };
-
         if Some(style) != current_style {
             if !current_text.is_empty() {
                 spans.push(Span::styled(
@@ -174,8 +163,8 @@ fn line_from_visible_row<S: TerminalScreen>(screen: &S, row: u16, cols: u16) -> 
             }
             current_style = Some(style);
         }
-        current_text.push_str(ch);
-    }
+        current_text.push_str(if text.is_empty() { " " } else { text });
+    });
     if !current_text.is_empty() {
         spans.push(Span::styled(
             current_text,

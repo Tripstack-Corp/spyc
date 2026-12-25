@@ -49,7 +49,9 @@ use spyc_vt_sys::{ffi, scrollback};
 
 use super::engine::{CellStyle, Color, Engine, MouseEncoding, MouseMode, TerminalScreen, Wide};
 use super::modes::{Modes, SharedModes};
+use frame::Frame;
 
+mod frame;
 #[cfg(test)]
 mod jar_fidelity;
 mod jar_snapshot;
@@ -63,40 +65,6 @@ const MODE_GRAPHEME_CLUSTER: u16 = 2027;
 
 /// DEC mode 2026 — synchronized output.
 const MODE_SYNCHRONIZED_OUTPUT: u16 = 2026;
-
-/// One materialized frame: what every read answers from.
-///
-/// Text is a flat `String` with a span per cell rather than a `String` per
-/// cell — 1,920 allocations a frame is the shape this exists to avoid.
-#[derive(Default)]
-struct Frame {
-    rows: u16,
-    cols: u16,
-    styles: Vec<CellStyle>,
-    text: String,
-    spans: Vec<(u32, u32)>,
-    /// Per row: does it continue into the next one (a soft wrap)?
-    wrapped: Vec<bool>,
-    /// The cursor when the frame was filled, which a held frame presents.
-    cursor: (u16, u16),
-    cursor_hidden: bool,
-}
-
-impl Frame {
-    fn idx(&self, row: u16, col: u16) -> Option<usize> {
-        (row < self.rows && col < self.cols)
-            .then(|| usize::from(row) * usize::from(self.cols) + usize::from(col))
-    }
-
-    fn clear_for(&mut self, rows: u16, cols: u16) {
-        self.rows = rows;
-        self.cols = cols;
-        self.styles.clear();
-        self.text.clear();
-        self.spans.clear();
-        self.wrapped.clear();
-    }
-}
 
 /// The `unsafe` blocks below lean on three facts. `t` is live from `new`,
 /// which asserts it, to `Drop`. `rs`, `it` and `rc` are null if their
@@ -728,10 +696,14 @@ impl TerminalScreen for GhosttyScreen {
         })
     }
 
+    fn read_row(&self, row: u16, cell: impl FnMut(u16, CellStyle, &str)) {
+        self.with_frame(|f| f.read_row(row, cell));
+    }
+
     fn contents(&self) -> String {
         self.with_frame(|f| {
             (0..f.rows)
-                .map(|r| row_string(f, r))
+                .map(|r| f.row_string(r))
                 .collect::<Vec<_>>()
                 .join("\n")
         })
@@ -778,22 +750,6 @@ impl TerminalScreen for GhosttyScreen {
             self.invalidate();
         }
     }
-}
-
-fn row_string(frame: &Frame, row: u16) -> String {
-    let mut out = String::with_capacity(usize::from(frame.cols));
-    for col in 0..frame.cols {
-        let Some(i) = frame.idx(row, col) else { break };
-        let (start, end) = frame.spans[i];
-        if start == end {
-            if frame.styles[i].wide != Wide::Tail {
-                out.push(' ');
-            }
-        } else {
-            out.push_str(&frame.text[start as usize..end as usize]);
-        }
-    }
-    out.trim_end().to_string()
 }
 
 /// spyc's settings on a terminal, new or restored from a snapshot: grapheme
