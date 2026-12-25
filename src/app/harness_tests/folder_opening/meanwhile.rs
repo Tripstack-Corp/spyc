@@ -231,6 +231,31 @@ fn late_file_is_listed(landed_first: bool) {
     });
 }
 
+/// The event's refresh has gone out for the folder being left, and is still out
+/// as the other lands: nothing is left to say that a file was made there.
+#[test]
+fn a_file_whose_refresh_is_still_out_as_its_folder_lands_is_listed() {
+    with_loop(|on| {
+        let start = on.ctx.last_refresh;
+        let op = on.app.ask_for_folder(opens(on.sub.clone())).unwrap();
+        let (number, read) = read_now(op);
+        let late = on.sub.join("0late.txt");
+        std::fs::write(&late, "").unwrap();
+        on.ctx
+            .fs_pending
+            .push(notify::Event::new(notify::EventKind::Any).add_path(late));
+        for second in 0..2 {
+            let now = start + Duration::from_secs(second);
+            on.app.ingest_fs_and_maybe_refresh(now, &mut on.ctx);
+        }
+        assert_eq!(on.ctx.last_event_at, None, "premise: the event is spent");
+        let then = on.app.land_folder(number, read);
+        on.run(then);
+        refresh_until(on, start, 2..12, |on| lists(on, "0late"));
+        assert!(lists(on, "0late"));
+    });
+}
+
 /// Pass the loop once for each of `seconds` after `start`, so that each
 /// debounce runs out and lands, until `done`.
 fn refresh_until(
