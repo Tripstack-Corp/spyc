@@ -191,6 +191,124 @@ fn a_far_side_with_openssl_alone_checks_the_entry() {
     assert_eq!(found(&wanted), Found::Untrusted, "another spyc");
 }
 
+/// How a push's script ends in [`push_in`].
+#[derive(Debug, Clone, Copy)]
+enum Ends {
+    /// The whole file comes.
+    Whole,
+    /// Half of it comes, then the input ends and nobody reads the answer, as
+    /// when the link is cut.
+    Cut,
+    /// The far shell is sent these signals with half of it come.
+    Signals(&'static [rustix::process::Signal]),
+}
+
+/// [`push_script`] run by `shell` under the name `sh`, ended as `ends`
+/// says: how it ended, what it said and what the entry holds then.
+fn push_in(shell: &Path, ends: Ends) -> (std::process::ExitStatus, String, Vec<String>) {
+    use crate::fork_lock::{Fork as _, close_unforked, pair_unforked};
+    use std::io::{Read as _, Write as _};
+    use std::os::unix::process::CommandExt as _;
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = std::fs::canonicalize(dir.path()).expect("its real path");
+    let shown = |path: &str| root.join(path).display().to_string();
+    let wanted = Wanted {
+        state: shown("state"),
+        store: shown("state/jar-bin"),
+        entry: shown("state/jar-bin/entry"),
+        ..wanted()
+    };
+    let entry = Path::new(&wanted.entry);
+    let held = || -> Vec<(String, u64)> {
+        std::fs::read_dir(entry)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| {
+                let size = e.metadata().map_or(0, |m| m.len());
+                (e.file_name().to_string_lossy().into_owned(), size)
+            })
+            .collect()
+    };
+    let (mut answer, theirs) = pair_unforked().expect("a socketpair");
+    let mut command = std::process::Command::new(shell);
+    command
+        .arg0("sh")
+        .args(["-c", &push_script(&wanted, "spyc-jar", 8)])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::os::fd::OwnedFd::from(theirs));
+    let mut child = command.fork_spawn().expect("run the script");
+    close_unforked(command);
+    let mut input = child.stdin.take().expect("its input");
+    input.write_all(b"half").expect("half the file");
+    let mut patience = crate::patience::Patience::new("half the file to be written");
+    while !held().iter().any(|(_, size)| *size == 4) {
+        patience.tick(|| format!("{shell:?}, {ends:?}: {:?}", held()));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let mut said = String::new();
+    match ends {
+        Ends::Whole => {
+            input.write_all(b"half").expect("the other half");
+            close_unforked(input);
+            answer.read_to_string(&mut said).expect("its answer");
+        }
+        Ends::Cut => {
+            close_unforked(answer);
+            close_unforked(input);
+        }
+        Ends::Signals(signals) => {
+            let pid = rustix::process::Pid::from_child(&child);
+            for &signal in signals {
+                rustix::process::kill_process(pid, signal).expect("signal the far shell");
+            }
+            close_unforked(input);
+        }
+    }
+    let status = child.wait().expect("the script's end");
+    let left = held().into_iter().map(|(name, _)| name).collect();
+    (status, said, left)
+}
+
+/// A push cut off takes its temporary file away in every `sh` a far side may
+/// have: bash runs an `EXIT` trap when a signal ends it, and dash, busybox's
+/// ash and zsh don't, so a write to the cut link (`SIGPIPE`) alone would end
+/// them with the file left. A whole one is placed.
+#[test]
+fn a_push_cut_off_leaves_no_file_in_any_shell() {
+    use rustix::process::Signal;
+    let mut wrong = Vec::new();
+    for name in ["sh", "dash", "bash", "busybox", "zsh"] {
+        let shell = crate::fork_lock::tool(name);
+        if !shell.is_file() {
+            assert_ne!(name, "sh", "every system has one");
+            eprintln!("skipped: no {name} on PATH");
+            continue;
+        }
+        let (status, said, left) = push_in(&shell, Ends::Whole);
+        assert!(status.success(), "{name}: {status}");
+        assert_eq!(
+            (said.as_str(), left),
+            ("placed\n", vec!["spyc-jar".into()]),
+            "{name}"
+        );
+        for ends in [
+            Ends::Cut,
+            Ends::Signals(&[Signal::HUP]),
+            Ends::Signals(&[Signal::INT]),
+            Ends::Signals(&[Signal::TERM]),
+            // As systemd ends a session.
+            Ends::Signals(&[Signal::TERM, Signal::HUP]),
+        ] {
+            let (status, _, left) = push_in(&shell, ends);
+            if !left.is_empty() {
+                wrong.push(format!("{name}, {ends:?}: {left:?}, {status}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "left behind:\n{}", wrong.join("\n"));
+}
+
 /// A far path with a character a shell reads, or white space, is refused;
 /// an ordinary one isn't.
 #[test]
