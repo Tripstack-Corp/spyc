@@ -7,28 +7,46 @@
 //! by any other move of the column. Whatever lands for one that has ended is
 //! dropped, and what waited in it goes with it.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::Result;
 use crossterm::event::Event;
 
-use super::{FolderRead, FolderRequest};
+use super::seek::Place;
+use super::{FolderRead, FolderRequest, Seek};
 use crate::app::state::{AppState, ProjectId, Side};
 use crate::app::{ActivateIntent, Effect};
 use crate::lua::LuaRequest;
+use crate::state::sessions::SavedColumn;
 
 /// A folder to open, and what to do there.
 pub(in crate::app) struct Want {
     /// A relative path starts from the column's folder.
     pub path: PathBuf,
-    /// The row to put the cursor on.
+    pub seek: Seek,
+    /// The row to put the cursor on, unless the read finds another.
     pub focus: Option<PathBuf>,
     /// What to say once it is open.
     pub on_ok: Option<String>,
-    /// What a failure's message begins with.
-    pub err_prefix: &'static str,
+    /// What a failure's message begins with. Empty when the reason says all.
+    pub err_prefix: Cow<'static, str>,
     pub after: After,
+}
+
+impl Want {
+    /// `path`, with nothing to do there.
+    pub fn new(path: PathBuf, seek: Seek, err_prefix: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            path,
+            seek,
+            focus: None,
+            on_ok: None,
+            err_prefix: err_prefix.into(),
+            after: After::Stay,
+        }
+    }
 }
 
 /// What follows an opening, besides what waits in it.
@@ -36,8 +54,22 @@ pub(in crate::app) enum After {
     Stay,
     /// Open this entry of the folder: `Enter` in the inventory, on an item.
     OpenEntry(PathBuf, ActivateIntent),
-    /// The path is a link. Open it as a file if it leads to no folder.
+    /// Open the path as a file if it leads to no folder ([`Seek::OrFile`]).
     IfAFile(ActivateIntent),
+    /// The pane printed it: open the file at its line, or say the line.
+    Printed {
+        open: bool,
+    },
+    /// Put this in the `J` history.
+    Remember(String),
+    /// Put back what a session's column showed, unless the cursor is on the
+    /// archive it was in.
+    Restored(Box<SavedColumn>),
+    /// The folder the column was in has gone. What was typed at its rows is for
+    /// neither.
+    SentHome,
+    /// An agent or a script navigated: say so, and write the context it reads.
+    Navigated,
 }
 
 /// An opening under way.
@@ -48,6 +80,8 @@ pub(in crate::app) struct Opening {
     pub users: bool,
     /// A Lua handler asked, so landing must not fire `dir_changed` at it.
     pub from_lua: bool,
+    /// The user asked from the pane, and goes back to it if nothing opens.
+    pub from_pane: bool,
     pub asked: Instant,
     /// The prompt row says so.
     pub shown: bool,
@@ -65,6 +99,15 @@ pub(in crate::app) struct Opening {
 }
 
 impl Opening {
+    /// The folder, as the user is told of it.
+    pub fn shown_as(&self) -> String {
+        match self.want.after {
+            After::Printed { .. } => "the path the pane printed".into(),
+            After::SentHome => "home, since this folder has gone".into(),
+            _ => crate::paths::display_tilde(&self.want.path),
+        }
+    }
+
     /// Whether anything was asked for since, to follow it.
     pub const fn has_waiting(&self) -> bool {
         !(self.typed.is_empty() && self.effects.is_empty() && self.requests.is_empty())
@@ -80,6 +123,11 @@ pub(in crate::app) struct Folders {
     /// How many have begun: the last one's number.
     pub asked: u64,
     pub typed_ahead: Option<TypedAhead>,
+    /// The column the last `spyc -c` command ran in, where those after it are
+    /// to run too.
+    pub startup_at: Option<(ProjectId, Side)>,
+    /// The columns whose folder may have gone.
+    pub check: Vec<(ProjectId, Side)>,
     /// A folder that landed may lack what changed as it opened: the next
     /// refresh reads the columns again.
     pub relist: bool,
@@ -97,17 +145,65 @@ pub(in crate::app) struct TypedAhead {
     pub after_a_chord: bool,
 }
 
+/// What an opening's read found.
+pub struct Found {
+    pub read: FolderRead,
+    /// The row that leads to what was asked for, and the line in it.
+    pub row: Option<PathBuf>,
+    pub line: Option<usize>,
+    /// What to say of it.
+    pub said: Option<String>,
+}
+
 /// An opening's read, for a worker.
 #[derive(Debug)]
 pub struct FolderOpen {
     pub number: u64,
+    seek: Seek,
     request: FolderRequest,
 }
 
 impl FolderOpen {
-    /// Blocks for as long as the disk takes ([`FolderRequest::read`]).
-    pub fn read(self) -> Result<FolderRead, String> {
-        self.request.read().map_err(|e| format!("{e:#}"))
+    /// Blocks for as long as the disk takes.
+    pub fn read(self) -> Result<Found, String> {
+        self.find().map_err(|e| format!("{e:#}"))
+    }
+
+    fn find(mut self) -> Result<Found> {
+        let (row, line, said) = match self.seek.follow(&self.request.path)? {
+            Place::Folder {
+                path,
+                row,
+                line,
+                said,
+            } => {
+                self.request.path = path;
+                (row, line, said)
+            }
+            Place::Same { row, line } => {
+                return Ok(Found {
+                    read: FolderRead::Same,
+                    row: Some(row),
+                    line,
+                    said: None,
+                });
+            }
+            Place::NotAFolder => {
+                return Ok(Found {
+                    read: FolderRead::NotAFolder,
+                    row: None,
+                    line: None,
+                    said: None,
+                });
+            }
+        };
+        let read = self.request.read()?;
+        Ok(Found {
+            read,
+            row,
+            line,
+            said,
+        })
     }
 }
 
@@ -127,16 +223,14 @@ impl AppState {
     pub(in crate::app) fn begin_opening(
         &mut self,
         side: Side,
-        want: Want,
+        mut want: Want,
         asked: Instant,
         from_lua: bool,
     ) -> FolderOpen {
         self.folders.asked += 1;
         let number = self.folders.asked;
-        let request = FolderRequest {
-            may_be_a_file: matches!(want.after, After::IfAFile(_)),
-            ..self.folder_request(side, &want.path)
-        };
+        let request = self.folder_request(side, &want.path);
+        let seek = std::mem::take(&mut want.seek);
         let users = !self.in_background;
         self.drop_opening(side);
         self.col_mut(side).opening = Some(Opening {
@@ -144,6 +238,7 @@ impl AppState {
             want,
             users,
             from_lua,
+            from_pane: false,
             asked,
             shown: false,
             unheard: false,
@@ -152,12 +247,16 @@ impl AppState {
             effects: Vec::new(),
             requests: Vec::new(),
         });
-        FolderOpen { number, request }
+        FolderOpen {
+            number,
+            seek,
+            request,
+        }
     }
 
     /// End what `side` is opening: the column goes elsewhere. What waited for
     /// that folder goes with it, and the user is told.
-    pub(in crate::app::state) fn drop_opening(&mut self, side: Side) {
+    pub(in crate::app) fn drop_opening(&mut self, side: Side) {
         let opening = self.col_mut(side).opening.take();
         if opening.is_some_and(|opening| opening.has_waiting()) {
             self.flash_info(DROPPED);
@@ -175,6 +274,11 @@ impl AppState {
             }
             read => read,
         }
+    }
+
+    /// Whether `project` is still opening the folder numbered `number`.
+    pub(in crate::app) fn is_opening(&self, project: ProjectId, number: u64) -> bool {
+        self.openings_in(project).any(|o| o.number == number)
     }
 
     /// End the opening `number` of the active project, if it is still under way.

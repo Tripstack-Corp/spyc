@@ -229,7 +229,7 @@ impl App {
     /// reads App state incl. the occupied guard), then hand the gix/copy IO to
     /// a worker that replies once the main loop has re-applied refresh+context.
     /// Everything else is served synchronously, replying inline.
-    fn serve_mcp(&mut self, command: McpCommand, reply: Sender<McpResponse>) {
+    pub(super) fn serve_mcp(&mut self, command: McpCommand, reply: Sender<McpResponse>) {
         if let Some(refused) = self.mcp_refused_mid_handover(&command) {
             let _ = reply.send(refused);
         } else if let McpCommand::WaitForScopeClear {
@@ -240,6 +240,10 @@ impl App {
         } = command
         {
             self.handle_scope_wait(pane_id, pane, paths, timeout_ms, reply);
+        } else if let McpCommand::NavigateTo { path } = command {
+            self.navigate_for(&path, reply);
+        } else if let McpCommand::OpenWorktree { path } = command {
+            self.open_b_for(&path, reply);
         } else if let Some(planned) = self.plan_worktree_job(&command) {
             match planned {
                 Ok(job) => {

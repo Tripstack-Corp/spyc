@@ -180,7 +180,7 @@ mod guard_tests {
     /// `history_entry`; `J`'s jump history keeps directories only.
     #[test]
     fn every_prompt_history_write_names_a_setenv_alone() {
-        const ALLOW: &[(&str, &str)] = &[("pickers.rs", "jump_history.push(")];
+        const ALLOW: &[(&str, &str)] = &[("opening.rs", "jump_history.push(")];
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let (mut writes, mut offenders) = (0usize, Vec::new());
         scan_rs(&src, &mut |path, text| {

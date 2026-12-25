@@ -111,10 +111,16 @@ impl App {
     }
 
     /// Wait for the folders being opened to land, as the loop's drain lands
-    /// them, and return what is to follow. Nothing when none is.
+    /// them, answer the agents that waited and return what is to follow.
     pub(crate) fn land_open_folders(&mut self) -> Vec<Effect> {
         let mut follows = Vec::new();
-        while self.state.a_folder_is_opening() {
+        loop {
+            self.settle_gone_columns();
+            let looking = |p: &runtime::ProjectRuntime| !p.gone_looks.is_empty();
+            if !self.state.a_folder_is_opening() && !self.runtime.projects.values().any(looking) {
+                self.settle_folder_answers();
+                return follows;
+            }
             let results = &mut self.runtime.file_results;
             crate::patience::until(
                 "a folder to land",
@@ -123,7 +129,39 @@ impl App {
             );
             follows.extend(self.apply_file_outcomes().1);
         }
-        follows
+    }
+
+    /// `^s n` with home at `dir`, once column `b` has opened.
+    pub(crate) fn open_second_commander_at(&mut self, dir: &std::path::Path) {
+        let mut open = navigate::OpenB::new(dir.to_path_buf(), "open");
+        open.want.on_ok = Some(navigate::USERS_B.into());
+        self.open_b(open);
+        self.land_open_folders();
+    }
+
+    /// An agent's `open_worktree` of `dir`, once it is answered.
+    pub(crate) fn open_second_commander_at_background(
+        &mut self,
+        dir: &std::path::Path,
+    ) -> anyhow::Result<()> {
+        let path = dir.display().to_string();
+        match self.answer_to(crate::mcp_cmd::McpCommand::OpenWorktree { path }) {
+            crate::mcp_cmd::McpResponse::Error { message } => anyhow::bail!(message),
+            crate::mcp_cmd::McpResponse::Ok { .. } => Ok(()),
+        }
+    }
+
+    /// What an agent is answered in the project in view, once the folder it
+    /// asks for has opened or failed to.
+    pub(crate) fn answer_to(
+        &mut self,
+        command: crate::mcp_cmd::McpCommand,
+    ) -> crate::mcp_cmd::McpResponse {
+        let (reply, answer) = std::sync::mpsc::channel();
+        self.serve_mcp(command, reply);
+        self.land_open_folders();
+        self.settle_folder_answers();
+        answer.try_recv().expect("an answer")
     }
 
     /// Flash message text, if any — compact assertion helper.

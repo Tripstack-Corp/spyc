@@ -75,6 +75,7 @@ impl Loop {
         }
         self.app
             .settle_typed_ahead(&mut self.ctx, &mut self.terminal, &self.fg);
+        self.app.settle_folders();
     }
 
     /// Drain what landed, as each pass begins.
@@ -84,17 +85,26 @@ impl Loop {
         self.settle();
     }
 
-    /// Wait for one worker's result, then take it.
+    /// Wait for one worker's result, then take it. A look that finds a column's
+    /// folder where it was isn't one: it changes nothing.
     fn land(&mut self) {
+        use crate::app::file_ops::FileOutcome;
         let results = &mut self.app.runtime.file_results;
         crate::patience::until("a read to land", Duration::from_millis(1), || {
-            !results.is_empty()
+            results.any(|(_, outcome)| {
+                !matches!(outcome, FileOutcome::FoundGone(look) if look.found_nothing())
+            })
         });
         self.pass();
     }
 
     fn dir(&self) -> &Path {
         &self.app.state.cur().listing.dir
+    }
+
+    /// `root/other`, which holds `o.txt`.
+    fn other(&self) -> PathBuf {
+        self.here.parent().unwrap().join("other")
     }
 
     /// Put the cursor on `path`'s row.
@@ -291,8 +301,8 @@ fn a_newer_open_drops_the_older() {
     });
 }
 
-/// An agent's `navigate_to` answers with the new folder at once, so it takes
-/// the column from an open still under way, and from the keys typed for it.
+/// A column that is moved on the loop, as by a mount's unmounting, is taken
+/// from an open still under way, and from the keys typed for it.
 #[test]
 fn a_move_made_meanwhile_drops_the_open_and_its_keys() {
     with_loop(|on| {
@@ -787,4 +797,9 @@ fn keys_typed_after_a_quit_are_dropped() {
     });
 }
 
+mod ends;
+mod gone;
+mod jumps;
 mod meanwhile;
+mod refute;
+mod whose;

@@ -606,6 +606,7 @@ impl AppState {
     }
 
     /// Whether a column of any project is opening a folder.
+    #[cfg(test)]
     pub(in crate::app) fn a_folder_is_opening(&self) -> bool {
         self.projects.iter().any(|p| {
             let mut columns = std::iter::once(&p.left).chain(p.right.as_ref());
@@ -720,6 +721,23 @@ impl AppState {
     /// Open `commander` as the second column, replacing one already open.
     pub fn open_second(&mut self, commander: Commander) {
         self.active_project_mut().right = Some(commander);
+    }
+
+    /// Put `commander`, if any, in the active project's right column, and
+    /// return the one it takes the place of.
+    pub fn swap_right(&mut self, commander: Option<Commander>) -> Option<Commander> {
+        std::mem::replace(&mut self.active_project_mut().right, commander)
+    }
+
+    /// The folders `project`'s columns are opening.
+    pub(in crate::app) fn openings_in(
+        &self,
+        project: ProjectId,
+    ) -> impl Iterator<Item = &folder::Opening> {
+        self.project(project)
+            .into_iter()
+            .flat_map(|p| std::iter::once(&p.left).chain(p.right.as_ref()))
+            .filter_map(|column| column.opening.as_ref())
     }
 
     /// Close the second column. `false` when none was open.
@@ -903,6 +921,7 @@ impl AppState {
             harpoon_filter_set: std::collections::HashSet::new(),
             pending_ghosts: std::collections::HashSet::new(),
             restored_cursor: None,
+            unread: false,
             opening: None,
         };
         let pane = PaneLayout {

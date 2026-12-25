@@ -62,6 +62,11 @@ pub(super) struct ProjectRuntime {
     /// `restore_active_tab_scrollback_pager`.
     pub(super) stashed_pager_streams:
         std::collections::HashMap<u32, Box<dyn pager_stream::PagerStream>>,
+    /// The columns a worker is looking for the folder of
+    /// (`App::settle_gone_columns`).
+    pub(super) gone_looks: Vec<(super::state::Side, std::path::PathBuf)>,
+    /// The agents that wait for a folder to open.
+    pub(super) folder_answers: Vec<super::navigate::FolderAnswer>,
 }
 
 /// A parked `wait_for_scope_clear` MCP call: the caller's resolved owner key +
@@ -707,6 +712,15 @@ impl Runtime {
         self.projects
             .iter_mut()
             .filter_map(|(id, project)| Some((*id, project.pane_tabs.as_mut()?)))
+    }
+
+    /// The projects with an agent that waits for a folder.
+    pub(super) fn answers_wait_in(&self) -> Vec<super::state::ProjectId> {
+        let waiting = self.projects.iter();
+        waiting
+            .filter(|(_, project)| !project.folder_answers.is_empty())
+            .map(|(id, _)| *id)
+            .collect()
     }
 
     /// The project holding the live tab `pane_id`, whichever one that is.

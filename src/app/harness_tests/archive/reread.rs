@@ -132,6 +132,46 @@ fn a_column_in_an_archive_that_couldnt_be_read_again_goes_home() {
         std::fs::write(archive, "no archive\n").unwrap();
         settle(app, again);
         app.state.refresh_listing();
+        app.land_open_folders();
         assert_eq!(app.state.cur().listing.dir, project);
+    });
+}
+
+/// A mounted archive opens at once, so an agent that opens one in `b` is
+/// answered at once, whatever the other column is opening.
+#[test]
+fn an_agent_that_opens_an_archive_doesnt_wait_for_the_other_column() {
+    use crate::app::state::folder::{Seek, Want};
+    in_src("pkg.zip", |app, dir, archive| {
+        let slow = crate::fs::read_watch::ReadWatch::holding(dir);
+        app.open_folder(Want::new(dir.to_path_buf(), Seek::Folder, "chdir"));
+        slow.until_held();
+        let (reply, answer) = std::sync::mpsc::channel();
+        let path = archive.join("src").display().to_string();
+        app.serve_mcp(crate::mcp_cmd::McpCommand::OpenWorktree { path }, reply);
+        let answer = answer.try_recv();
+        assert!(
+            matches!(answer, Ok(crate::mcp_cmd::McpResponse::Ok { .. })),
+            "{answer:?}"
+        );
+        assert_eq!(app.state.col(Side::Right).listing.dir, archive.join("src"));
+    });
+}
+
+/// The `b` that a slow folder is opened over is still in its archive, which
+/// can't be unmounted from under it.
+#[test]
+fn an_archive_a_covered_b_is_in_stays_mounted() {
+    in_src("pkg.zip", |app, dir, archive| {
+        let src = archive.join("src");
+        app.state.chdir(dir).unwrap();
+        app.open_second_commander_at(&src);
+        assert_eq!(app.state.col(Side::Right).listing.dir, src, "premise");
+        let slow = crate::fs::read_watch::ReadWatch::holding(dir);
+        app.state.active_project_mut().home = Some(dir.to_path_buf());
+        app.open_second_commander();
+        slow.until_held();
+        app.unmount_archive(archive);
+        assert!(app.state.mounts.get(archive).is_some());
     });
 }

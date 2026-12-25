@@ -4,6 +4,7 @@
 use super::App;
 use super::file_ops::FileOp;
 use super::state::ProjectId;
+use super::state::folder::{Seek, Want};
 use crate::ui::theme::Theme;
 
 impl App {
@@ -35,6 +36,7 @@ impl App {
         }
         self.runtime.pane_scroll_settle = None;
         self.set_active(id);
+        self.open_unread_columns();
         self.relist_columns();
         self.state.refresh_git_state();
         let mono = self.view.theme.mono;
@@ -52,6 +54,18 @@ impl App {
         let reads = self.state.relist_columns();
         if !reads.is_empty() {
             self.spawn_file_op(FileOp::RelistColumns { reads });
+        }
+    }
+
+    /// Open the folder of each column of the project in view that has shown
+    /// nothing yet: what is typed before it does is for that folder.
+    fn open_unread_columns(&mut self) {
+        for side in self.state.active_sides() {
+            let col = self.state.col(side);
+            if col.unread && col.opening.is_none() {
+                let dir = col.listing.dir.clone();
+                self.open_folder_in(side, Want::new(dir, Seek::Folder, "open project"));
+            }
         }
     }
 }

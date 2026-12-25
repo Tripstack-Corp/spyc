@@ -264,7 +264,8 @@ fn a_relative_jump_after_a_navigation_goes_there_from_the_column() {
 
         press(&mut app, KeyCode::Char('J'));
         type_str(&mut app, "agent_hud");
-        press(&mut app, KeyCode::Enter);
+        let effects = press(&mut app, KeyCode::Enter);
+        run(&mut app, effects);
 
         assert_eq!(
             app.state.cur().listing.dir,
@@ -292,7 +293,8 @@ fn a_relative_jump_history_entry_goes_there_from_the_column() {
             app.view.pending_jump_history.is_some(),
             "`Space` in the `J` prompt opened no jump history"
         );
-        press(&mut app, KeyCode::Enter);
+        let effects = press(&mut app, KeyCode::Enter);
+        run(&mut app, effects);
 
         assert_eq!(
             app.state.cur().listing.dir,

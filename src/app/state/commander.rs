@@ -81,6 +81,8 @@ pub struct Commander {
     /// The file a restore put the cursor on, which each rebuild puts it back
     /// on until the column's first git walk lands (`AppState::keep_restored_cursor`).
     pub restored_cursor: Option<RestoredCursor>,
+    /// Its folder hasn't been read yet: `listing` only names it.
+    pub unread: bool,
     /// The folder this column is on its way to (#60).
     pub(in crate::app) opening: Option<super::folder::Opening>,
 }
@@ -102,27 +104,20 @@ impl Commander {
         masks
     }
 
-    /// Build a fresh commander rooted at `dir`: read + sort the listing and
-    /// seed masks from `config`, with empty picks/filter and the cursor at the
-    /// top. `rows` is left empty — the caller runs `rebuild_rows()` once this
-    /// is the focused commander (it builds rows through `cur()`). Used to open
-    /// the second (right) column; mirrors the `left` init in `bootstrap`.
-    pub fn for_dir(dir: &Path, config: &Config) -> anyhow::Result<Self> {
-        let mut commander = Self::unread_at(dir, config);
-        commander.listing = Listing::read(dir)?;
-        commander
-            .listing
-            .sort(commander.sort_order, commander.sort_reversed);
-        Ok(commander)
+    /// A column in `dir`, which a worker is still to read.
+    pub fn unread_at(dir: &Path, config: &Config) -> Self {
+        Self {
+            unread: true,
+            ..Self::showing(Listing::empty(dir.to_path_buf()), config)
+        }
     }
 
-    /// [`Self::for_dir`] with its listing not yet read: a column a worker
-    /// reads, as a project's columns are when the user switches to it.
-    pub fn unread_at(dir: &Path, config: &Config) -> Self {
+    /// A column that shows `listing`, with nothing else about it known.
+    pub fn showing(listing: Listing, config: &Config) -> Self {
         let sort_order = crate::fs::listing::SortMode::Name;
         let masks = Self::masks_for(config);
         Self {
-            listing: Listing::empty(dir.to_path_buf()),
+            listing,
             picks: Picks::new(),
             masks,
             temp_filter: None,
@@ -142,6 +137,7 @@ impl Commander {
             harpoon_filter_set: std::collections::HashSet::new(),
             pending_ghosts: std::collections::HashSet::new(),
             restored_cursor: None,
+            unread: false,
             opening: None,
         }
     }

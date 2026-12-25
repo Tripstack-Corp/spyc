@@ -161,47 +161,10 @@ impl App {
             raw
         };
         // A column sitting inside the target is NOT refused: the removal
-        // proceeds, and `reset_orphaned_columns_to_home` (run in
+        // proceeds, and `App::settle_gone_columns` (which
         // `after_worktree_mutation`) snaps that column back to PROJECT_HOME with
         // a flash — preferred over stranding the user with a refusal.
         Ok(target)
-    }
-
-    /// `open_worktree`: open (or re-target) column `b` at `path`, answering
-    /// with where it opened or why it didn't.
-    fn mcp_open_worktree(&mut self, path: &str) -> crate::mcp_cmd::McpResponse {
-        use crate::mcp_cmd::McpResponse;
-        let path = path.trim();
-        if path.is_empty() {
-            return McpResponse::Error {
-                message: "missing required parameter: path".into(),
-            };
-        }
-        let raw = std::path::PathBuf::from(path);
-        let target = if raw.is_relative() {
-            self.state.active_project().anchor().join(&raw)
-        } else {
-            raw
-        };
-        if !target.is_dir() {
-            return McpResponse::Error {
-                message: format!("not a directory: {}", target.display()),
-            };
-        }
-        // Open (or re-target) column `b` at the worktree. `cur()` now
-        // resolves to `b`, so a follow-up navigate_to/search/pick lands
-        // there while `a` stays put. Background open: the user keeps
-        // typing to the pane below — we don't steal keyboard focus.
-        if let Err(e) = self.open_second_commander_at_background(&target) {
-            let message = format!("open {}: {e:#}", target.display());
-            self.state.flash_error(format!("[mcp] {message}"));
-            return McpResponse::Error { message };
-        }
-        let opened = self.state.cur().listing.dir.clone();
-        self.write_context();
-        McpResponse::Ok {
-            message: format!("opened column b at {}", opened.display()),
-        }
     }
 
     /// Execute a writable MCP command from Claude. Runs on the main
@@ -230,29 +193,6 @@ impl App {
             };
         }
         match cmd {
-            McpCommand::NavigateTo { path } => {
-                match self.state.jump_to(&path) {
-                    Ok(()) => {
-                        self.state.flash_info(format!(
-                            "[mcp] navigated to {}",
-                            self.state.cur().listing.dir.display()
-                        ));
-                        // Write synchronously: an MCP client commonly
-                        // calls get_spyc_context right after a mutation,
-                        // and that reads the on-disk context file. The
-                        // debounced gate can lag seconds behind under a
-                        // typing burst, so the follow-up read would see
-                        // stale state. (Non-MCP edits stay debounced.)
-                        self.write_context();
-                        let ctx = self.snapshot_context();
-                        let json = serde_json::to_string_pretty(&ctx).unwrap_or_default();
-                        McpResponse::Ok { message: json }
-                    }
-                    Err(e) => McpResponse::Error {
-                        message: format!("navigate failed: {e}"),
-                    },
-                }
-            }
             McpCommand::SetFilter { pattern } => self.mcp_set_filter(pattern),
             McpCommand::PickFiles { patterns } => self.mcp_pick_files(&patterns),
             McpCommand::ClearPicks => self.mcp_clear_picks(),
@@ -263,12 +203,14 @@ impl App {
             McpCommand::Release { answer } => self.release_session(answer),
             McpCommand::CreateWorktree { .. }
             | McpCommand::RemoveWorktree { .. }
-            | McpCommand::CleanWorktree { .. } => {
-                // Routed above via `plan_worktree_job` (sync) or by the drain
-                // (off-thread) — never reached through this match.
-                unreachable!("worktree create/remove/clean go through plan_worktree_job")
+            | McpCommand::CleanWorktree { .. }
+            | McpCommand::OpenWorktree { .. }
+            | McpCommand::NavigateTo { .. } => {
+                // The first three went above via `plan_worktree_job` (sync) or by
+                // the drain (off-thread). `navigate_for` and `open_b_for` answer
+                // the others once a folder has opened.
+                unreachable!("answered elsewhere, once done")
             }
-            McpCommand::OpenWorktree { path } => self.mcp_open_worktree(&path),
             McpCommand::ReportStatus {
                 pane_id,
                 pane,

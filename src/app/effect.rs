@@ -772,6 +772,7 @@ pub mod matchers {
                 | FileOp::OpenSpecialFile { .. }
                 | FileOp::RefreshListing { .. }
                 | FileOp::RelistColumns { .. }
+                | FileOp::FindGone { .. }
                 | FileOp::OpenFolder(_) => false,
             },
             Effect::Archive(op) => held_back(op).is_some_and(types_at_a_child),

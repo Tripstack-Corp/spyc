@@ -38,7 +38,6 @@ impl AppState {
                 },
             },
             walk: !self.git_worker_available,
-            may_be_a_file: false,
         }
     }
 
@@ -57,6 +56,7 @@ impl AppState {
                 Ok(None)
             }
             FolderRead::OnDisk(folder) => Ok(Some(self.install_on_disk(side, *folder))),
+            FolderRead::Same => Ok(None),
             FolderRead::NotAFolder => bail!("not a folder"),
         }
     }
@@ -69,7 +69,7 @@ impl AppState {
         // repository, or before the column came to it, went unheard.
         let missed = self.misses_beneath(side) || !dir.starts_with(&self.col(side).listing.dir);
         let focused = self.focused_side() == side;
-        if focused && self.col(side).listing.dir != dir {
+        if focused && !self.col(side).unread && self.col(side).listing.dir != dir {
             self.active_project_mut().prev_dir = Some(self.col(side).listing.dir.clone());
         }
         // If the directory had more than `MAX_ENTRIES`, the read

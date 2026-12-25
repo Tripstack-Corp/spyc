@@ -5,31 +5,25 @@
 use super::*;
 use crate::app::Mode;
 use crate::app::file_ops::{FileOp, FileOutcome, run_file_op};
-use crate::app::state::folder::{After, DROPPED, FolderRead, Want};
+use crate::app::state::folder::{DROPPED, Found, Seek, Want};
 use crate::app::state::{Side, ZoomTarget};
 use crate::mcp_cmd::{McpCommand, McpResponse};
 
 /// Do what a worker does with `op`, here, up to the landing.
-fn read_now(op: FileOp) -> (u64, Result<FolderRead, String>) {
+pub(super) fn read_now(op: FileOp) -> (u64, Result<Found, String>) {
     match run_file_op(op) {
         FileOutcome::FolderOpened { number, read } => (number, read),
         _ => panic!("a folder read"),
     }
 }
 
-fn lists(on: &Loop, name: &str) -> bool {
+pub(super) fn lists(on: &Loop, name: &str) -> bool {
     let rows = &on.app.state.cur().rows;
     rows.iter().any(|row| row.display.contains(name))
 }
 
-fn opens(path: PathBuf) -> Want {
-    Want {
-        path,
-        focus: None,
-        on_ok: None,
-        err_prefix: "chdir",
-        after: After::Stay,
-    }
+pub(super) fn opens(path: PathBuf) -> Want {
+    Want::new(path, Seek::Folder, "chdir")
 }
 
 /// What a run of keys leaves behind it.
@@ -258,7 +252,7 @@ fn a_file_whose_refresh_is_still_out_as_its_folder_lands_is_listed() {
 
 /// Pass the loop once for each of `seconds` after `start`, so that each
 /// debounce runs out and lands, until `done`.
-fn refresh_until(
+pub(super) fn refresh_until(
     on: &mut Loop,
     start: std::time::Instant,
     seconds: std::ops::Range<u64>,

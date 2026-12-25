@@ -437,6 +437,7 @@ impl App {
         // `release_scope` may have landed in the drain just above) + honour
         // their deadlines. Armed only while a waiter is parked ⇒ 0 dps idle.
         self.settle_scope_waiters(now_pre, ctx);
+        self.settle_folders();
 
         // Drain the git-worker results buffered into `ctx.git_pending` — the
         // SOLE apply/count/take site (see `drain_git_pending`).
