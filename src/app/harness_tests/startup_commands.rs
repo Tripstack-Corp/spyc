@@ -5,8 +5,8 @@
 //! Every test starts in [`tree`] and moves only its column: nothing here moves
 //! the process cwd.
 
-use super::*;
 use super::jar_start::short_dir;
+use super::*;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 

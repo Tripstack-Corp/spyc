@@ -6,8 +6,8 @@
 //! the run, and puts the process cwd back when it ends: anything that moves
 //! it moves it for every test running beside this one.
 
-use super::*;
 use super::jar_start::short_dir;
+use super::*;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 

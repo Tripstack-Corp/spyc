@@ -1,5 +1,5 @@
-use super::*;
 use super::jar_start::short_dir;
+use super::*;
 
 use crate::fs::listing::SortMode;
 use crossterm::event::KeyCode;

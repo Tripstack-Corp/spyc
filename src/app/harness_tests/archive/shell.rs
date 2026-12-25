@@ -5,8 +5,8 @@
 
 use super::*;
 
-use crate::app::harness_tests::process_cwd::wait_until_in;
 use crate::app::harness_tests::jar_start::short_dir;
+use crate::app::harness_tests::process_cwd::wait_until_in;
 
 fn press(app: &mut App, code: KeyCode) {
     app.handle_key(KeyEvent::new(code, KeyModifiers::empty()))

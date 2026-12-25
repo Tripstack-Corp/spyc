@@ -1,7 +1,7 @@
 use crate::fork_lock::Fork;
 
-use super::*;
 use super::jar_start::short_dir;
+use super::*;
 use crate::app::{RowData, View};
 use crate::fs::EntryKind;
 
