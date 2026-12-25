@@ -430,14 +430,19 @@ fn in_zip(archive: &Path, member: &str) -> Option<String> {
 }
 
 /// By keys: `b.txt` is read, renamed and that written, then another `b.txt` put
-/// in and written. The renamed member keeps its own text (#2591).
-#[test]
-fn a_file_put_in_under_a_renamed_members_old_name_leaves_that_member_alone() {
+/// in and written, spyc held at `point` from the write until a `p` was typed. The
+/// renamed member keeps its own text (#2591).
+fn another_file_is_put_in_under_a_renamed_members_old_name(point: Option<&str>) {
     let dirs = Dirs::new();
     put(&dirs, ZIP, &["a.txt", "b.txt"]);
     let zip = dirs.project.join(ZIP);
     std::fs::write(dirs.project.join("b.txt"), "a new b\n").unwrap();
-    let mut spyc = Attached::start_program(&dirs, Path::new(SPYC), &[], &[]);
+    let pauses = pauses(&dirs, point.unwrap_or("none"));
+    let env: &[(&str, &Path)] = &[
+        ("SPYC_PAUSE", Path::new(point.unwrap_or_default())),
+        ("SPYC_PAUSE_DIR", &pauses),
+    ];
+    let mut spyc = Attached::start_program(&dirs, Path::new(SPYC), &[], env);
     spyc.wait_drawn(&dirs.mark());
     eventually("on the file outside", || dirs.context_shows("b.txt"));
     spyc.type_keys(b"yyj");
@@ -455,14 +460,20 @@ fn a_file_put_in_under_a_renamed_members_old_name_leaves_that_member_alone() {
         listed(&dirs).contains("old.txt")
     });
     spyc.type_keys(b":archive write\r");
+    let mut held = point.map(|point| held_at(pauses.join(point)));
     eventually("the rename is written", || {
         in_zip(&zip, "old.txt").is_some()
     });
     // Refused until the archive is read again, and once the file is there.
     eventually("the file is put in", || {
         spyc.type_keys(b"p");
-        listed(&dirs).contains("b.txt")
+        let put_in = listed(&dirs).contains("b.txt");
+        if !put_in {
+            held = None;
+        }
+        put_in
     });
+    drop(held.take());
     eventually("its bytes are there", || {
         copies_of_b(&archives(&dirs), "a new b\n") > 0
     });
@@ -473,4 +484,15 @@ fn a_file_put_in_under_a_renamed_members_old_name_leaves_that_member_alone() {
     assert_eq!(in_zip(&zip, "old.txt").as_deref(), Some("as archived\n"));
     spyc.type_keys(b":q\r");
     assert!(spyc.exit().success(), "{:?}", spyc.text());
+}
+
+#[test]
+fn a_file_put_in_under_a_renamed_members_old_name_leaves_that_member_alone() {
+    another_file_is_put_in_under_a_renamed_members_old_name(None);
+}
+
+/// The zip is written and spyc hasn't heard so: its list still has the rename.
+#[test]
+fn a_file_put_in_under_an_old_name_before_the_rename_is_known_written_goes_in_after() {
+    another_file_is_put_in_under_a_renamed_members_old_name(Some("archive.written"));
 }
