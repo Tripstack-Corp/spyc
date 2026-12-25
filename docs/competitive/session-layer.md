@@ -169,7 +169,7 @@ its docs don't cover them yet.
 | Hex | yes, of any file | a binary file's first 64 KiB |
 | JSON | laid out and coloured | the same, and `m` shows it as written |
 | CSV and TSV | a table; the demo pages through 150,000 rows | plain text (#288, #291) |
-| Pictures | yes, and turns a phone photo upright from its EXIF data | yes, but doesn't read the EXIF orientation (#2484) |
+| Pictures | yes, and turns a phone photo upright from its EXIF data | the same (#2484, for 3.1) |
 | zip, tar, tar.gz | lists what is inside | walks in as a directory, opens members, writes changes back |
 | Markdown, Mermaid diagrams | not mentioned | rendered |
 | Git diff, show and blame | not mentioned | yes |
@@ -190,9 +190,9 @@ wouldn't open (#2486, fixed for 3.1).
 **What it means for spyc.** Rex is no longer only a layer beneath: it is growing
 a file manager, and its agents can ask it which file is selected, which is the
 kind of context spyc's MCP server gives. spyc is well ahead on what a developer
-reads (Markdown, diffs, blame, archives) and behind on tables, photo rotation,
-choosing a viewer and dragging files. CSV tables are the largest gap. #288, #291
-and #2484 to #2487 are in the 3.1 milestone; #83 and #913 have no milestone.
+reads (Markdown, diffs, blame, archives) and behind on tables, choosing a viewer
+and dragging files. CSV tables are the largest gap. #288, #291 and #2484 to #2487
+are in the 3.1 milestone; #83 and #913 have no milestone.
 Next to watch: the browser and viewer reaching Rex's stable channel, a documented
 SDK, and the graphical blocks and web browser the demo promises.
 

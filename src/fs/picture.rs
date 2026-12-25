@@ -1,14 +1,18 @@
-//! Decoding a picture's bytes, for the screen and for the clipboard.
+//! Decoding a picture's bytes, for the screen and for the clipboard, the right
+//! way up.
 
+use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder as _, ImageFormat};
 
 /// The most the decoder may allocate, the raster included: compressed byte
-/// size alone does not bound raster memory.
+/// size alone does not bound raster memory. A quarter turn needs a second
+/// raster of the same size for a moment.
 const MAX_DECODE_BYTES: u64 = 256 * 1024 * 1024;
 /// The longest side of a picture, in pixels.
 const MAX_SIDE: u32 = 16_384;
 
-/// The picture `encoded` holds, and the format it was in.
+/// The picture `encoded` holds, turned as its EXIF orientation says, and the
+/// format it was in.
 pub fn decode(encoded: &[u8]) -> Result<(DynamicImage, ImageFormat), String> {
     let format =
         image::guess_format(encoded).map_err(|_| "not a recognized image format".to_string())?;
@@ -29,7 +33,11 @@ fn decode_within_limits(encoded: &[u8], format: ImageFormat) -> image::ImageResu
     // asked for by itself doesn't.
     limits.reserve(decoder.total_bytes())?;
     decoder.set_limits(limits)?;
-    DynamicImage::from_decoder(decoder)
+    // A picture whose tag can't be read is still worth showing as it is stored.
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut picture = DynamicImage::from_decoder(decoder)?;
+    picture.apply_orientation(orientation);
+    Ok(picture)
 }
 
 /// Made-up pictures with an EXIF orientation, for the tests of what shows and
@@ -160,7 +168,7 @@ mod tests {
         let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\x40\0\0\0\x40\0\x08\x06\0\0\0".to_vec();
         png.extend_from_slice(b"\xa9\xc8\x10\x84");
         png.extend_from_slice(b"\0\0\0\0IDAT\x35\xaf\x06\x1e\0\0\0\0IEND\xae\x42\x60\x82");
-        let error = decode(&png).err().expect("over the limit");
+        let error = decode(&png).expect_err("over the limit");
         assert_eq!(error, "decode: Memory limit exceeded");
     }
 }
