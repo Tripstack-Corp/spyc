@@ -1060,12 +1060,17 @@ fn a_read_only_entry_says_the_store_cant_be_written() {
 /// A runtime directory holding `%`, as `XDG_RUNTIME_DIR` or `TMPDIR`
 /// may: ssh reads none of it as one of its `%` tokens, so the master's
 /// socket is where spyc names it, the bootstrap runs through it, and a
-/// forward is asked of it.
+/// forward is asked of it. It is under `/tmp`: beneath macOS's own `TMPDIR`
+/// the socket's path would be too long.
 #[test]
 fn a_runtime_directory_holding_a_percent_sign_holds_the_masters_socket() {
     use spyc::remote::{ForwardRequest, ForwardSpec};
+    let short = tempfile::Builder::new()
+        .prefix("rp")
+        .tempdir_in("/tmp")
+        .expect("a short directory");
     let Some(mut far) = Far::start() else { return };
-    let control = far.host.local_dir().join("run%h%%d/spyc/ssh");
+    let control = short.path().join("run%h%%d/spyc/ssh");
     std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700)
         .create(&control)
         .expect("the control sockets' directory");
