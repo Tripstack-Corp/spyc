@@ -684,7 +684,8 @@ mod drain_tests {
     }
 
     /// What a wait saw when its hang guard ended it: the live capture's child
-    /// and the bytes it delivered, and each background task's.
+    /// and the bytes it delivered, each background task's, and the pager's
+    /// last rows.
     fn seen(app: &mut App) -> String {
         let mut parts = Vec::new();
         match app.runtime.pending_capture.as_mut() {
@@ -708,6 +709,11 @@ mod drain_tests {
                 child_state(&mut task.host),
                 task.buffer.len()
             ));
+        }
+        if app.view.project().pager.is_some() {
+            let rows = pager_text(app);
+            let last = &rows[rows.len().saturating_sub(6)..];
+            parts.push(format!("the pager's last rows: {last:?}"));
         }
         parts.join("; ")
     }
@@ -924,7 +930,13 @@ mod drain_tests {
     #[test]
     fn the_pager_follows_output_only_for_a_reader_at_the_bottom() {
         with_app(|app| {
-            app.start_capture("cat", "cat", "cat");
+            // A `cat` held between line 29 and its newline while line 30 is
+            // typed: the terminal's echo lands in the middle of its line.
+            app.start_capture(
+                "head -n 28; read -r l; printf %s \"$l\"; read -r l; printf '\\n%s\\n' \"$l\"; cat",
+                "cat",
+                "cat",
+            );
             app.view
                 .project()
                 .pager
@@ -932,8 +944,12 @@ mod drain_tests {
                 .unwrap()
                 .last_viewport_h
                 .set(10);
-            let lines = numbered_lines("line ", 1..=30);
+            let lines = numbered_lines("line ", 1..=29);
             write_to_capture(app, lines.as_bytes());
+            drain_capture_until(app, "the program's line 29", |a| {
+                pager_rows(a).iter().filter(|l| *l == "line 29").count() == 2
+            });
+            write_to_capture(app, b"line 30\n");
             drain_capture_until(app, "thirty lines", |a| {
                 pager_rows(a).iter().filter(|l| *l == "line 30").count() == 2
             });
