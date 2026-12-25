@@ -711,7 +711,8 @@ pub(super) fn new_spec(place: &Place, name: &str) -> Spec {
 
 /// [`spawn_in`], for the tab `name`.
 fn spawn_named(place: &Place, name: &str, command: &str, cwd: &Path) -> anyhow::Result<PtyHost> {
-    spawn_spec(new_spec(place, name), &Default::default(), command, cwd)
+    let forget = crate::pane::earlier::Forget::default();
+    spawn_spec(new_spec(place, name), &forget, command, cwd)
 }
 
 /// [`spawn_in`], as `spec` says, its tab's program forgotten by `forget`.
