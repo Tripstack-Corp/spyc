@@ -830,12 +830,17 @@ mod drain_tests {
     #[test]
     fn a_failing_exit_closes_the_pager_with_a_cross_and_its_code() {
         with_app(|app| {
-            app.start_capture("printf 'x\\n'; sleep 0.2; exit 3", "fails", "fails");
-            // A loaded machine's first look, later than the exit.
-            std::thread::sleep(Duration::from_secs(1));
+            // It exits when told, once its output has been seen, and the
+            // terminal doesn't print what tells it.
+            app.start_capture(
+                "stty -echo; printf 'x\\n'; read -r go; exit 3",
+                "fails",
+                "fails",
+            );
             drain_capture_until(app, "the output", |a| {
                 pager_rows(a).iter().any(|l| l == "x")
             });
+            write_to_capture(app, b"\n");
             let answers = drain_capture_to_exit(app);
             assert_eq!(answers.last(), Some(&true), "the exit frame must draw");
             let view = app.view.project().pager.as_ref().unwrap();
