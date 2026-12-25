@@ -1016,7 +1016,9 @@ mod checks {
             let socket = host.jar_socket().expect("its socket").to_path_buf();
             until("the program to be in front", || {
                 says(&socket, "owner_spyc").is_some()
-                    && says(&socket, "foreground_command").is_none_or(|f| f.ends_with("cat"))
+                    // Not the shell before its `exec`, whose words end in
+                    // the program's name.
+                    && says(&socket, "foreground_command").as_deref() == Some("cat")
             });
             let program = pid(&host).to_string();
             let mut said = described(&socket);
