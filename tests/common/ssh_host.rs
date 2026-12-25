@@ -381,7 +381,7 @@ impl SshHost {
         let far = FarSide {
             home,
             env: far_env,
-            forwards: true,
+            forwards: !setup.refuses_forwarding,
             relay: door
                 .as_ref()
                 .map(|l| l.local_addr().expect("the relay's address").port()),

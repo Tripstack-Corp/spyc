@@ -65,10 +65,14 @@ impl Relay {
 
     /// Hold what crosses the link so an answer takes `round_trip` at the
     /// least, half of it each way; what is crossing now too.
-    pub fn set_round_trip(&self, _round_trip: Duration) {}
+    pub fn set_round_trip(&self, round_trip: Duration) {
+        self.link.change(|state| state.one_way = round_trip / 2);
+    }
 
     /// Fault point: the link goes down until [`Self::restore_link`].
-    pub fn drop_link(&self) {}
+    pub fn drop_link(&self) {
+        self.link.change(|state| state.down = true);
+    }
 
     /// The link is up again.
     pub fn restore_link(&self) {
