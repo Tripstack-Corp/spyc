@@ -108,6 +108,14 @@ impl App {
         assert!(self.apply_pane_starts());
     }
 
+    /// [`Self::start_capture`], its host landed when it is in a jar.
+    pub(crate) fn start_landed_capture(&mut self, expanded: &str, title: &str, display: &str) {
+        self.start_capture(expanded, title, display);
+        if self.state.active_project().config.pane.jars {
+            self.land_started_capture();
+        }
+    }
+
     /// Land a `!` capture's host as the loop's drain does, once its start is
     /// done.
     pub(crate) fn land_started_capture(&mut self) {

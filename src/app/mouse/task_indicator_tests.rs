@@ -34,10 +34,12 @@ fn app_with_tasks(tmp: &TestDir, count: usize, pane: bool) -> App {
         app.set_pane_focus(false);
         app
     } else {
-        app_over_entries(tmp)
+        let mut app = app_over_entries(tmp);
+        app.take_stand_in_jars(tmp);
+        app
     };
     for _ in 0..count {
-        app.start_capture("cat", "cat", "cat");
+        app.start_landed_capture("cat", "cat", "cat");
         app.background_capture();
     }
     assert_eq!(

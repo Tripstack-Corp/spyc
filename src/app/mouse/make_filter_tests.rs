@@ -11,10 +11,10 @@ use super::make_menu_tests::{
 use super::menu_tests::app_over_entries;
 use super::tests::{FRAME, click, press};
 use crate::app::App;
+use crate::pane::jar::test_dir::TestDir;
 use crossterm::event::KeyCode;
 use ratatui::layout::Rect;
 use std::fmt::Write as _;
-use std::path::Path;
 
 const MAKEFILE: &str = "\
 build: ## Build it
@@ -26,8 +26,9 @@ chmod-all: ## Make every script executable
 ";
 
 /// An App over `work/`, holding `makefile`, with its make menu open.
-fn make_menu_over(tmp: &Path, makefile: &str) -> App {
+fn make_menu_over(tmp: &TestDir, makefile: &str) -> App {
     let mut app = app_over(&tmp.join("work"), &[("Makefile", makefile)]);
+    app.take_stand_in_jars(tmp);
     let fx = space_m(&mut app);
     land_make_menu(&mut app, fx);
     app
@@ -176,6 +177,7 @@ fn the_filter_finds_a_target_the_fitted_list_cut_off() {
             writeln!(text, "test-{i:02}: ## Test part {i:02}\n\t@true").unwrap();
         }
         let mut app = app_over(&tmp.join("work"), &[("Makefile", &text)]);
+        app.take_stand_in_jars(tmp);
         let small = Rect::new(0, 0, 80, 24);
         app.view.term_size = (small.width, small.height);
         let fx = space_m(&mut app);

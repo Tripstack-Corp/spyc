@@ -1,6 +1,7 @@
 use crate::fork_lock::Fork;
 
 use super::*;
+use super::jar_start::short_dir;
 use crate::app::{RowData, View};
 use crate::fs::EntryKind;
 
@@ -9,17 +10,17 @@ use crate::fs::EntryKind;
 /// hardcoded `state.left.listing.dir`.
 #[test]
 fn capture_runs_in_the_focused_columns_dir() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let a = std::fs::canonicalize(tmp.path()).unwrap().join("a");
         let b = std::fs::canonicalize(tmp.path()).unwrap().join("b");
         std::fs::create_dir(&a).unwrap();
         std::fs::create_dir(&b).unwrap();
-        let mut app = App::test_app(a.clone());
+        let mut app = App::test_app_in_jars(a.clone(), &tmp);
         app.open_second_commander_at(&b); // b focused
         assert_eq!(app.focused_side(), state::Side::Right);
 
-        app.start_capture("touch marker.txt", "touch", "!touch marker.txt");
+        app.start_landed_capture("touch marker.txt", "touch", "!touch marker.txt");
 
         // `touch` is near-instant; poll briefly for the spawned subprocess.
         let in_b = b.join("marker.txt");

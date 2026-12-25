@@ -955,6 +955,7 @@ mod spill_tests {
 mod tests {
     use super::{BackgroundTasks, DoneCounts, TaskStatus, status_glyph};
     use crate::pane::jar::Lost;
+    use crate::pane::jar::test_dir::TestDir;
     use crate::pane::pty_host::ProgramEnd;
 
     #[test]
@@ -990,13 +991,13 @@ mod tests {
     /// `count` `cat` captures, each sent to the background with `^Z`: tasks
     /// #1 to #`count`, oldest first.
     fn with_background_cats(count: usize, test: impl FnOnce(&mut crate::app::App)) {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
             let dir = tmp.path().join("w");
             std::fs::create_dir(&dir).unwrap();
-            let mut app = crate::app::App::test_app(dir);
+            let mut app = crate::app::App::test_app_in_jars(dir, &tmp);
             for _ in 0..count {
-                app.start_capture("cat", "cat", "cat");
+                app.start_landed_capture("cat", "cat", "cat");
                 app.background_capture();
             }
             test(&mut app);
@@ -1118,9 +1119,10 @@ pub(super) mod menu_action_tests {
     /// live pager, as `!./name` would.
     #[test]
     fn exec_runs_the_executable_under_the_cursor_as_a_capture() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
             let mut app = app_on_file(tmp.path(), "hello.sh", 0o755);
+            app.take_stand_in_jars(&tmp);
 
             app.dispatch_command("exec");
 

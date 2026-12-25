@@ -669,7 +669,7 @@ fn rapid_pane_next_prev_chords_each_switch_tabs() {
 #[test]
 fn a_captured_dot_slash_percent_runs_the_selected_script() {
     use std::os::unix::fs::PermissionsExt;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let root = std::fs::canonicalize(tmp.path()).unwrap();
         let dir = root.join("w");
@@ -686,7 +686,7 @@ fn a_captured_dot_slash_percent_runs_the_selected_script() {
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         app.state.active_project_mut().left.listing = crate::fs::Listing::read(&dir).unwrap();
         app.state.rebuild_rows();
         app.run_captured_shell("./%", "./%");
@@ -706,12 +706,12 @@ fn a_captured_dot_slash_percent_runs_the_selected_script() {
 /// the list.
 #[test]
 fn capture_backgrounds_with_ctrl_z_then_foregrounds_with_fg() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("w");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.start_capture("cat", "cat", "cat"); // real running capture
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.start_landed_capture("cat", "cat", "cat"); // real running capture
         assert!(app.runtime.pending_capture.is_some(), "capture is live");
         assert!(
             app.view.project().pager.is_some(),
@@ -763,12 +763,12 @@ fn capture_backgrounds_with_ctrl_z_then_foregrounds_with_fg() {
 #[cfg(unix)]
 #[test]
 fn capture_ctrl_c_signals_the_group_not_the_byte() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("w");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.start_capture("cat", "cat", "cat");
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.start_landed_capture("cat", "cat", "cat");
         let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
         let fx = app.handle_key(ctrl_c).unwrap();
         assert_eq!(
@@ -792,12 +792,12 @@ fn capture_ctrl_c_signals_the_group_not_the_byte() {
 /// spyc-managed.
 #[test]
 fn capture_plain_key_forwards_bytes() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("w");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.start_capture("cat", "cat", "cat");
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.start_landed_capture("cat", "cat", "cat");
         let y = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::empty());
         let fx = app.handle_key(y).unwrap();
         assert!(
@@ -811,12 +811,12 @@ fn capture_plain_key_forwards_bytes() {
 /// is dropped.
 #[test]
 fn capture_ctrl_backslash_tears_down() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("w");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.start_capture("cat", "cat", "cat");
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.start_landed_capture("cat", "cat", "cat");
         let ctrl_bs = KeyEvent::new(KeyCode::Char('\\'), KeyModifiers::CONTROL);
         app.handle_key(ctrl_bs).unwrap();
         assert!(
@@ -840,12 +840,12 @@ fn capture_ctrl_backslash_tears_down() {
 /// and the pager tracks its id.
 #[test]
 fn open_task_viewer_views_without_taking_ownership() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("w");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.start_capture("cat", "cat", "cat");
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.start_landed_capture("cat", "cat", "cat");
         app.background_capture();
         // Mark unread so we can prove the view clears it.
         app.runtime.background_tasks.tasks[0].has_unread_output = true;
@@ -873,14 +873,14 @@ fn open_task_viewer_views_without_taking_ownership() {
 /// each without taking ownership.
 #[test]
 fn cycle_task_viewer_wraps_across_tasks() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("w");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.start_capture("cat", "cat", "cat");
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.start_landed_capture("cat", "cat", "cat");
         app.background_capture(); // task #1
-        app.start_capture("cat", "cat", "cat");
+        app.start_landed_capture("cat", "cat", "cat");
         app.background_capture(); // task #2
         assert_eq!(app.runtime.background_tasks.tasks.len(), 2);
 

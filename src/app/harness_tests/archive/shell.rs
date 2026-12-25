@@ -6,6 +6,7 @@
 use super::*;
 
 use crate::app::harness_tests::process_cwd::wait_until_in;
+use crate::app::harness_tests::jar_start::short_dir;
 
 fn press(app: &mut App, code: KeyCode) {
     app.handle_key(KeyEvent::new(code, KeyModifiers::empty()))
@@ -23,12 +24,12 @@ fn submit(app: &mut App, text: &str) {
 /// A canonical temp root holding `pkg.zip`, with the state dir isolated
 /// inside it, and an app whose column is in `pkg.zip/src/`.
 fn inside_a_mount(test: impl FnOnce(&Path, &mut App)) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let root = std::fs::canonicalize(tmp.path()).unwrap();
     crate::state::with_state_root(&root.join("state"), || {
         let archive = root.join("pkg.zip");
         build_zip(&archive);
-        let mut app = App::test_app(root.clone());
+        let mut app = App::test_app_in_jars(root.clone(), &tmp);
         mount_inline(&mut app, &archive, &root.join("staging"));
         // The cursor sits on `src/`, the first row; `Enter` descends into it.
         app.apply(&Action::EnterOrDisplay).unwrap();
@@ -135,6 +136,7 @@ fn a_captured_command_at_the_colon_prompt_runs_beside_a_mounted_archive() {
     beside_a_mount(|root, app| {
         press(app, KeyCode::Char(':'));
         submit(app, "!sleep 30");
+        app.land_started_capture();
 
         let capture = app
             .runtime

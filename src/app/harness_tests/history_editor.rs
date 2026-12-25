@@ -1,4 +1,5 @@
 use super::*;
+use super::jar_start::short_dir;
 
 use crate::fs::listing::SortMode;
 use crossterm::event::KeyCode;
@@ -10,11 +11,11 @@ use crossterm::event::KeyCode;
 
 /// An `App` showing the history popup over `commands`, oldest first.
 fn editing_history(commands: &[&str], test: impl FnOnce(&mut App)) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("w");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
+        let mut app = App::test_app_in_jars(dir, &tmp);
         for command in commands {
             app.state.history.push(command);
         }

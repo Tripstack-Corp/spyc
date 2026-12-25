@@ -8,6 +8,7 @@ use super::make_menu_tests::{app_over, land_make_menu, pager_title, space_m, spe
 use super::menu_tests::{app_over_entries, cursor_on};
 use super::tests::{drawn, menu_in, press};
 use crate::app::App;
+use crate::pane::jar::test_dir::TestDir;
 use crossterm::event::KeyCode;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -29,8 +30,9 @@ fn makefile(n: usize, first: Option<&str>) -> String {
 }
 
 /// An App over `work/` with the make menu of `n` targets open.
-fn make_menu_of(tmp: &std::path::Path, n: usize, first: Option<&str>) -> App {
+fn make_menu_of(tmp: &TestDir, n: usize, first: Option<&str>) -> App {
     let mut app = app_over(&tmp.join("work"), &[("Makefile", &makefile(n, first))]);
+    app.take_stand_in_jars(tmp);
     let fx = space_m(&mut app);
     land_make_menu(&mut app, fx);
     app
