@@ -33,6 +33,7 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -616,6 +617,9 @@ pub fn last_line(text: &str) -> String {
 #[derive(Default)]
 pub struct Hosts {
     masters: Mutex<HashMap<String, Arc<Master>>>,
+    /// Set by [`Hosts::end_all`], under `masters`' lock: no master starts
+    /// after it.
+    ended: AtomicBool,
     readied: Mutex<HashMap<String, (Link, super::Ready)>>,
 }
 
@@ -624,11 +628,15 @@ impl Hosts {
     /// when it still runs, else a new one. A master that has gone is ended
     /// and forgotten. A connect that finds the master another connect
     /// started still logging in waits for that connect's answer, and shares
-    /// it.
+    /// it. Once [`Self::end_all`] has run, none is given: a connect that
+    /// was still asking its `ssh` what it knows would start one nothing ends.
     pub fn master(&self, ssh: &Ssh, name: &str, alias: &str) -> Result<Arc<Master>, Failure> {
         // Asked before the lock is taken, which the loop takes to end them.
         let foreground = ssh.foreground_option();
         let mut masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.ended.load(Ordering::SeqCst) {
+            return Err(Failure::CantConnect("spyc is ending".into()));
+        }
         let running = masters
             .get(name)
             .filter(|m| m.alias == alias && m.alive())
@@ -707,16 +715,13 @@ impl Hosts {
         }
     }
 
-    /// End every master, each by its own pid.
+    /// End every master, each by its own pid, and start none after.
     pub fn end_all(&self) {
-        let masters: Vec<Arc<Master>> = self
-            .masters
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .drain()
-            .map(|(_, m)| m)
-            .collect();
-        for master in masters {
+        let mut masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
+        self.ended.store(true, Ordering::SeqCst);
+        let ending: Vec<Arc<Master>> = masters.drain().map(|(_, m)| m).collect();
+        drop(masters);
+        for master in ending {
             master.end_by_pid();
         }
     }
