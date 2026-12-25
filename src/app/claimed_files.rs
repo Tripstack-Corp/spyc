@@ -85,9 +85,6 @@ pub(super) enum Cover {
 
 impl Cover {
     fn has(&self, file: &Place) -> bool {
-        if file.real.is_absolute() {
-            return false;
-        }
         let same_repo = |shared: &PathBuf| {
             let repo = file.repo.as_ref().filter(|(own, _)| own == shared);
             repo.map(|(_, at)| at.as_path())
