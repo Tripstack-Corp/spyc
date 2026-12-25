@@ -1,7 +1,8 @@
 //! Ordered, bounded input delivery; the child never owns the UI thread.
 //!
 //! A jarred program's replies to its queries go to a writer of their own, as
-//! the jar's `Reply` frames (R15), so a jar can tell them from keystrokes.
+//! the jar's `Reply` frames (`JAR_PROTOCOL.md` R15), so a jar can tell them
+//! from keystrokes.
 //!
 //! A jar answers each write before the next goes (`jar::link::input`), so a
 //! jarred program's input queued meanwhile goes together, as the next write:
@@ -215,8 +216,8 @@ impl InputWriter {
                         Some(r) if batch.reply => r,
                         _ => &mut writer,
                     };
-                    // One write refused ends nothing (C5): the next is
-                    // written, or fails on its own.
+                    // One write refused ends nothing: the next is written, or
+                    // fails on its own.
                     if let Err(error) = out.write_all(&bytes).and_then(|()| out.flush()) {
                         crate::spyc_debug!("pty input write failed: {error}");
                         if !batch.reply && error.kind() == io::ErrorKind::NotConnected {
@@ -364,7 +365,7 @@ impl ReplyWriter {
 }
 
 /// What a tab says of input it couldn't send: its queue full, or its jar's
-/// inbox (C4).
+/// inbox.
 pub const NOT_SENT: &str = "child input queue full; input was not sent";
 
 fn queue_full() -> io::Error {
@@ -566,7 +567,7 @@ mod tests {
         ));
     }
 
-    /// C5: one batch the writer fails on ends nothing: the next reaches it.
+    /// One batch the writer fails on ends nothing: the next reaches it.
     #[test]
     fn one_failed_batch_leaves_the_input_worker_running() {
         struct FailsOnce(bool, mpsc::Sender<Vec<u8>>);
@@ -695,7 +696,7 @@ mod tests {
         assert_eq!(back, [b"a".to_vec(), b"bc".to_vec()]);
     }
 
-    /// R15: a jarred pane's answers to its program's queries reach their own
+    /// A jarred pane's answers to its program's queries reach their own
     /// writer, its keystrokes the input's, each in order.
     #[test]
     fn replies_go_to_their_own_writer_when_given_one() {

@@ -250,13 +250,13 @@ impl AppState {
         None
     }
 
-    // --- Selection/data helpers (Phase 2) ---
+    // --- Selection/data helpers ---
 
-    /// `'<letter>` — jump to a saved mark. MVU Phase 5: the chdir is a
-    /// deferred [`Effect::ChangeDir`] (returned for the `apply()` arm to
-    /// emit), carrying the mark's saved `focus` and the success flash so the
-    /// executor reproduces this site byte-for-byte. The mark-not-set case
-    /// flashes and returns no effect.
+    /// `'<letter>` — jump to a saved mark. The chdir is a deferred
+    /// [`Effect::ChangeDir`] (returned for the `apply()` arm to emit), carrying
+    /// the mark's saved `focus` and the success flash so the executor
+    /// reproduces this site byte-for-byte. The mark-not-set case flashes and
+    /// returns no effect.
     pub fn jump_to_mark(&mut self, letter: char) -> Vec<Effect> {
         let Some(mark) = self.marks.get(letter).cloned() else {
             self.flash_error(format!("mark '{letter}' not set"));

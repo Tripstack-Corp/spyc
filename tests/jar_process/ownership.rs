@@ -34,10 +34,10 @@ fn a_jar_holding_its_program_for_a_first_owner_waits_idle_past_the_grace() {
     );
 }
 
-/// R21: a lease ends when its connection drops or its owner misses the
-/// liveness deadline. An owner that pings on time but has stopped reading
-/// (its spyc's pane is busy) keeps the lease, its program paced meanwhile,
-/// and reads on with nothing lost.
+/// A lease ends when its connection drops or its owner misses the liveness
+/// deadline. An owner that pings on time but has stopped reading (its spyc's
+/// pane is busy) keeps the lease, its program paced meanwhile, and reads on
+/// with nothing lost.
 #[test]
 fn an_owner_that_pings_keeps_its_lease_while_it_stops_reading() {
     let deadline = Duration::from_millis(1000);
@@ -166,10 +166,9 @@ fn a_lookup_sent_what_isnt_its_question_is_closed_at_its_deadline() {
     }
 }
 
-/// The refuter on #1789: a lookup's 5 s bound its answers too. One that
-/// sends frames the jar answers and never takes the answers is closed at its
-/// deadline, whatever its answers are doing: before a lookup welcomed after
-/// it is.
+/// A lookup's 5 s bound its answers too. One that sends frames the jar answers
+/// and never takes the answers is closed at its deadline, whatever its answers
+/// are doing: before a lookup welcomed after it is (#1789).
 #[test]
 fn a_lookup_that_wont_take_its_answers_is_closed_at_its_deadline() {
     let jar = Jar::start(&[], &["/bin/cat"]);
@@ -179,12 +178,11 @@ fn a_lookup_that_wont_take_its_answers_is_closed_at_its_deadline() {
     );
 }
 
-/// The refuter on #1789, round 4: a lookup's 5 s bound its answer however
-/// slowly it is taken. A description too big for the socket, read 32 KiB a
-/// second, is cut at the lookup's deadline: the jar has shut it by the time
-/// it closes, unasked, a lookup it welcomed later. A jar that gives each of
-/// the answer's writes what is left of the 5 s anew writes it for half a
-/// minute.
+/// A lookup's 5 s bound its answer however slowly it is taken. A description
+/// too big for the socket, read 32 KiB a second, is cut at the lookup's
+/// deadline: the jar has shut it by the time it closes, unasked, a lookup it
+/// welcomed later. A jar that gives each of the answer's writes what is left of
+/// the 5 s anew writes it for half a minute (#1789).
 #[test]
 fn a_lookup_that_takes_its_answer_slowly_is_closed_at_its_deadline() {
     let mut jar = Jar::start(&[], &["/bin/cat"]);
@@ -297,10 +295,10 @@ fn an_owner_paused_mid_frame_inside_its_deadline_keeps_its_lease() {
     assert!(seen.contains("paused-mid-frame"));
 }
 
-/// R21: an owner that begins a frame and stops past its deadline loses its
-/// lease, and the jar says it went silent: a frame begun is no word from it.
-/// That its 1 s deadline has passed is a fact a lookup reports: the jar
-/// closes, unasked, one it welcomed after the owner stopped, at its 5 s.
+/// An owner that begins a frame and stops past its deadline loses its lease,
+/// and the jar says it went silent: a frame begun is no word from it. That its
+/// 1 s deadline has passed is a fact a lookup reports: the jar closes, unasked,
+/// one it welcomed after the owner stopped, at its 5 s.
 #[test]
 fn an_owner_that_stops_mid_frame_past_its_deadline_loses_its_lease() {
     let mut jar = Jar::start(&["--deadline-ms", "1000"], &["/bin/cat"]);

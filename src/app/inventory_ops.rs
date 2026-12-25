@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use super::{App, Wake};
 use crate::state::inventory::Inventory;
 
-/// Tier 5: Inventory operations that involve filesystem IO.
+/// Inventory operations that involve filesystem IO.
 ///
 /// These run on detached worker threads without serialization, so rapid
 /// concurrent operations (double-yanking) can race during the read-modify-write

@@ -441,7 +441,7 @@ fn apply_jump_prev_dir() {
     assert!(matches!(s.flash.as_ref().unwrap().kind, FlashKind::Error));
 }
 
-// ── ChangeDir effect emission (MVU Phase 5 / PR7) ──────────────
+// ── ChangeDir effect emission ─────────────────────────────────
 // The pure-Model `apply()` Action arms emit a deferred
 // `Effect::ChangeDir` instead of calling `chdir` inline; `run_effects`
 // runs the IO. These tests pin the emitted effect's fields byte-for-byte
@@ -569,7 +569,7 @@ fn apply_clamps_cursor_after_action() {
     assert_eq!(s.active_project().left.cursor.index, 1); // clamped to last valid
 }
 
-// ── COMMAND_TABLE registry sanity (MVU Phase 6) ───────────────
+// ── COMMAND_TABLE registry sanity ─────────────────────────────
 // (`command_table_is_sorted_and_unique` lives with the table in
 // `command_table.rs`; this test stays here because it exercises
 // `AppState::dispatch_command`'s routing.)

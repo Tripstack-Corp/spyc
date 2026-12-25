@@ -4,32 +4,32 @@
 //! "already under way" (reason 5) for the jar's life, and a jar left parked
 //! serves nothing for good.
 //!
-//! The upgrade analysis's 19 states, each with the test that puts a jar
-//! there and shows it askable again, or held:
+//! The 19 states of an upgrade, each with the test that puts a jar there and
+//! shows it askable again, or held:
 //!
 //! | State | Test |
 //! |---|---|
-//! | S1 the program not started | `upgrade_states::s01_a_jar_asked_before_its_program_starts_upgrades_once_it_has` |
-//! | S2 held | `contain::a_new_image_that_cant_decode_the_blob_holds_the_program` and its neighbours |
-//! | S3 the token lost | `upgrade_states::s03_a_jar_found_by_a_lookup_names_itself_and_its_program` |
-//! | S4 a path that isn't UTF-8 | `paths::a_jar_whose_program_runs_in_a_directory_that_isnt_utf8_upgrades` and `a_jar_whose_socket_is_in_a_directory_that_isnt_utf8_upgrades` (Linux) |
-//! | S5 a blob that only grows | `upgrade_states::s05_the_owners_pairs_are_bounded`, `s05_the_snapshots_kept_are_bounded` |
-//! | S6 input the program never reads | `jar_process::a_paste_the_program_never_reads_does_not_block_its_owner` |
-//! | S7 more than 200 connections | `upgrade_states::s07_a_handover_carries_200_connections_and_no_more` |
-//! | S8 an owner stopped mid-frame | `ownership::an_owner_paused_mid_frame_makes_an_upgrade_busy` |
-//! | S9 a validator or holder that leaves its group | the three `s09_` tests below |
-//! | S10 a validator's child that leaves its group | `upgrade_states::s10_a_validators_child_that_leaves_its_group_leaks_no_thread` |
-//! | S11 a slow new image | `timers::a_new_image_slower_than_the_holders_old_limit_keeps_every_connection` |
-//! | S12 after a failed `exec` | `upgrade_states::s12_a_jar_whose_exec_failed_upgrades_after` |
-//! | S13 a jar with no store | `jar_process::a_jar_upgrades_again_after_an_upgrade` |
-//! | S14 spyc's policy | `app::jar_upgrades::tests::a_refused_upgrade_stops_this_session_only` |
-//! | S15 parked | `jar_attach::a_client_back_while_its_jar_is_parked_attaches_once_the_park_ends` |
-//! | S16 a panic in the upgrade | `s16_a_panic_in_the_upgrade_gives_its_claim_back` below |
-//! | S17 a park and its wakeups, again and again | `upgrade_states::s17_a_jar_parked_and_unparked_again_and_again_still_upgrades` |
-//! | S18 an ended program | `upgrade_states::s18_a_jar_whose_program_has_ended_upgrades` |
-//! | S19 a second request | `upgrade_states::s19_a_second_request_is_busy_and_the_first_goes_ahead` |
+//! | the program not started | `upgrade_states::s01_a_jar_asked_before_its_program_starts_upgrades_once_it_has` |
+//! | held | `contain::a_new_image_that_cant_decode_the_blob_holds_the_program` and its neighbours |
+//! | the token lost | `upgrade_states::s03_a_jar_found_by_a_lookup_names_itself_and_its_program` |
+//! | a path that isn't UTF-8 | `paths::a_jar_whose_program_runs_in_a_directory_that_isnt_utf8_upgrades` and `a_jar_whose_socket_is_in_a_directory_that_isnt_utf8_upgrades` (Linux) |
+//! | a blob that only grows | `upgrade_states::s05_the_owner_keeps_256_pairs_at_most`, `s05_the_owners_pairs_hold_1_mib_at_most`, `s05_the_owner_cant_set_the_jars_own_pairs`, `s05_the_snapshots_kept_hold_32_mib_at_most` |
+//! | input the program never reads | `jar_process::a_paste_the_program_never_reads_does_not_block_its_owner` |
+//! | more than 200 connections | `upgrade_states::s07_the_jar_admits_what_a_handover_carries_its_owner_included` |
+//! | an owner stopped mid-frame | `ownership::an_owner_paused_mid_frame_makes_an_upgrade_busy` |
+//! | a validator or holder that leaves its group | the three `s09_` tests below |
+//! | a validator's child that leaves its group | `upgrade_states::s10_a_validators_child_that_leaves_its_group_leaks_no_thread` |
+//! | a slow new image | `timers::a_new_image_slower_than_the_holders_old_limit_keeps_every_connection` |
+//! | after a failed `exec` | `upgrade_states::s12_a_jar_whose_exec_failed_upgrades_after` |
+//! | a jar with no store | `jar_process::a_jar_upgrades_again_after_an_upgrade` |
+//! | spyc's policy | `app::jar_upgrades::tests::a_refused_upgrade_stops_this_session_only` |
+//! | parked | `jar_attach::a_client_back_while_its_jar_is_parked_attaches_once_the_park_ends` |
+//! | a panic in the upgrade | `s16_a_panic_in_the_upgrade_gives_its_claim_back` below |
+//! | a park and its wakeups, again and again | `upgrade_states::s17_a_jar_parked_and_unparked_again_and_again_still_upgrades` |
+//! | an ended program | `upgrade_states::s18_a_jar_whose_program_has_ended_upgrades` |
+//! | a second request | `upgrade_states::s19_a_second_request_is_busy_and_the_first_goes_ahead` |
 //!
-//! S11's slow image is contained; one that hangs before it takes its
+//! A slow new image is contained; one that hangs before it takes its
 //! descriptors runs after the `exec`, in the new binary, where no code of a
 //! version-1 jar runs.
 
@@ -118,11 +118,11 @@ fn assert_busy(answer: Option<&Msg>, what: &str) {
     );
 }
 
-/// S9, the first validation: a validator that leaves the process group the
-/// jar ends, and runs on past the deadline (this jar keeps it), is ended all
-/// the same, and the upgrade is busy. The jar ended only the group and then waited on the
-/// validator with no limit, its upgrade claimed for good: every later
-/// request heard "already under way" for the jar's life.
+/// At the first validation, a validator that leaves the process group the jar
+/// ends, and runs on past the deadline (this jar keeps it), is ended all the
+/// same, and the upgrade is busy. A jar that ended only the group, then waited
+/// on the validator with no limit, would keep its upgrade claimed for good:
+/// every later request would hear "already under way" for the jar's life.
 #[test]
 fn s09_a_validator_that_leaves_its_group_cannot_keep_the_upgrade_claimed() {
     let (mut jar, mut owner, mut seen) =
@@ -149,8 +149,8 @@ fn s09_a_validator_that_leaves_its_group_cannot_keep_the_upgrade_claimed() {
     assert_program_survives(&mut jar, owner, "a validator out of its group");
 }
 
-/// S9, the parked validation: the same validator on its second call, with
-/// the jar parked. The jar stayed parked for good: its program unserved,
+/// The same validator at the parked validation, its second call. Waited on with
+/// no limit, it would keep the jar parked for good: its program unserved,
 /// nothing answered.
 #[test]
 fn s09_a_parked_validator_that_leaves_its_group_cannot_hold_the_jar_parked() {
@@ -181,9 +181,8 @@ fn s09_a_parked_validator_that_leaves_its_group_cannot_hold_the_jar_parked() {
     assert_program_survives(&mut jar, owner, "a parked validator out of its group");
 }
 
-/// S9, the holder: one that leaves its group and never answers. The jar
-/// ended only the group and waited on the holder with no limit, parked for
-/// good.
+/// A holder that leaves its group and never answers. Were only the group ended,
+/// and the holder waited on with no limit, the jar would stay parked for good.
 #[test]
 fn s09_a_holder_that_leaves_its_group_cannot_hold_the_jar_parked() {
     let (mut jar, mut owner, mut seen) = counting();
@@ -209,13 +208,13 @@ fn s09_a_holder_that_leaves_its_group_cannot_hold_the_jar_parked() {
     assert_program_survives(&mut jar, owner, "a holder out of its group");
 }
 
-/// S16: a panic in the upgrade's own thread (a debug build's
+/// A panic in the upgrade's own thread (a debug build's
 /// `SPYC_JAR_PANIC=jar-upgrade`, a fault point in `run_upgrade`) passes the
 /// claim's one release point like any other way out: the requester hears a
-/// refusal, the program runs on, and the next request is answered, not
-/// "already under way". Without the fault point the upgrade simply happens;
-/// a jar thread's panic ends the jar today (SPYC-TRAP
-/// `jar-panic-ends-the-jar`), which loses the program.
+/// refusal, the program runs on, and the next request is answered, not "already
+/// under way". Without the fault point the upgrade simply happens; any other
+/// jar thread's panic ends the jar (SPYC-TRAP `jar-panic-ends-the-jar`), which
+/// loses the program.
 #[test]
 fn s16_a_panic_in_the_upgrade_gives_its_claim_back() {
     let panic: &std::path::Path = "jar-upgrade".as_ref();
@@ -245,12 +244,11 @@ fn assert_panicked(answer: Option<&Msg>, what: &str) {
     );
 }
 
-/// Refuter round 1 on #1721: a holder whose socket closes before its
-/// deadline and that hasn't gone by then ran out of its deadline, and the
-/// upgrade is busy (5), as for one that never answers. Its status was read
-/// only until the deadline, so a holder that exits 71 (the machine's
-/// shortage) a moment after it was answered failed (7), and spyc stops
-/// upgrading for the session on a 7.
+/// A holder whose socket closes before its deadline and that hasn't gone by
+/// then ran out of its deadline, and the upgrade is busy (5), as for one that
+/// never answers. Were its status read only until the deadline, a holder that
+/// exits 71 (the machine's shortage) a moment after it would be answered failed
+/// (7), and spyc stops upgrading for the session on a 7 (#1721).
 #[test]
 fn a_holder_still_running_at_its_deadline_is_busy_though_its_socket_closed() {
     let (mut jar, mut owner, mut seen) = counting();
@@ -299,10 +297,10 @@ fn counting_paused(pause: &Pause) -> (Jar, Client, Seen) {
     (jar, owner, seen)
 }
 
-/// Refuter round 1 on #1721, every wait in the old image bounded: a step
-/// that never finishes, as on a file system that hangs, held here at its
-/// debug pause point `point`, is busy by `what`'s deadline, its claim given
-/// back and the program served. Let go, the next request upgrades.
+/// Every wait in the old image is bounded: a step that never finishes, as on a
+/// file system that hangs, held here at its debug pause point `point`, is busy
+/// by `what`'s deadline, its claim given back and the program served. Let go,
+/// the next request upgrades (#1721).
 fn a_step_that_never_finishes_is_busy(point: &str, what: &str) {
     let pause = Pause::new(&[point]);
     let (mut jar, mut owner, mut seen) = counting_paused(&pause);
@@ -310,8 +308,8 @@ fn a_step_that_never_finishes_is_busy(point: &str, what: &str) {
     let next = next_binary(jar.dir.path());
     let (answer, _) = upgrade_answer(&mut owner, &mut seen, &next, UPGRADE_AT_MOST);
     assert_busy(answer.as_ref(), what);
-    // The owner's ruling on a hung mount: the jar's record says what the
-    // upgrade gave up waiting on, a note, as the jar runs on (#1792).
+    // The jar's record says what the upgrade gave up waiting on, a note, as the
+    // jar runs on (#1792).
     let record = std::fs::read_to_string(spyc_jar::record::path(&jar.socket)).unwrap_or_default();
     assert!(
         noted_only(&record, "gave up waiting on"),
@@ -397,11 +395,10 @@ fn a_holder_that_never_starts_is_busy() {
     a_step_that_never_finishes_is_busy("holder-starting", "a holder that never starts");
 }
 
-/// Refuter round 2 on #1721: a step given up on still runs (here a copy held
-/// at its pause point, as a hung file system would hold it), so the next
-/// request is busy at once, and starts no thread of its own: requests asked
-/// again and again can't leave a thread each behind. Once the step ends,
-/// the next request upgrades.
+/// A step given up on still runs (here a copy held at its pause point, as a
+/// hung file system would hold it), so the next request is busy at once, and
+/// starts no thread of its own: requests asked again and again can't leave a
+/// thread each behind. Once the step ends, the next request upgrades (#1721).
 #[test]
 fn a_step_still_running_from_an_earlier_request_keeps_the_next_busy() {
     let pause = Pause::new(&["upgrade-copying"]);
@@ -425,10 +422,9 @@ fn a_step_still_running_from_an_earlier_request_keeps_the_next_busy() {
     assert_program_survives(&mut jar, owner, "a copy that hung, then ended");
 }
 
-/// Refuter round 2 on #1721: removing a refused upgrade's copy, which a
-/// file system that hangs can hold (here at a debug pause point), comes
-/// after the answer and the claim's release: the requester hears the
-/// refusal, and the next request runs.
+/// Removing a refused upgrade's copy, which a file system that hangs can hold
+/// (here at a debug pause point), comes after the answer and the claim's
+/// release: the requester hears the refusal, and the next request runs (#1721).
 #[test]
 fn a_copy_whose_removal_hangs_holds_neither_the_answer_nor_the_claim() {
     let pause = Pause::new(&["copy-removing"]);
@@ -476,12 +472,11 @@ const PANIC_POINTS: [&str; 9] = [
     "upgrade-held",
 ];
 
-/// The owner's ruling on S16 (#1721): a panic in an upgrade's own threads is
-/// written to the jar's record and refused, the validator and holder it ran
-/// are ended, the program runs on, and the next request upgrades. A jar
-/// thread's panic ended the jar, the program with it. Refuter round 3: a
-/// panic has one answer wherever it is, failed (7), which spyc doesn't ask
-/// again; one in a step on a thread of its own was busy (5), "no thread".
+/// A panic in an upgrade's own threads is written to the jar's record and
+/// refused, the validator and holder it ran are ended, the program runs on, and
+/// the next request upgrades. A panic has one answer wherever it is, a step on
+/// a thread of its own included: failed (7), which spyc doesn't ask again
+/// (#1721).
 #[test]
 fn a_panic_at_any_upgrade_step_is_refused_and_the_jar_runs_on() {
     for point in PANIC_POINTS {
@@ -530,8 +525,8 @@ fn a_panic_at_any_upgrade_step_is_refused_and_the_jar_runs_on() {
     }
 }
 
-/// Refuter round 3: a panic removing a refused upgrade's copy, after the
-/// answer, is written down, and the jar runs on: the next request upgrades.
+/// A panic removing a refused upgrade's copy, after the answer, is written
+/// down, and the jar runs on: the next request upgrades.
 #[test]
 fn a_panic_removing_a_copy_leaves_the_jar_running() {
     let at: &std::path::Path = "copy-removing".as_ref();
@@ -571,12 +566,12 @@ fn a_panic_removing_a_copy_leaves_the_jar_running() {
     assert_program_survives(&mut jar, owner, "a panic removing a copy");
 }
 
-/// Refuter round 3: a step given up on (a copy held at its pause point, as
-/// a hung file system would hold it) that panics once let go
-/// (`upgrade-copied`), or whose clean-up panics (`step-landed`), is written
-/// down as `said`, and upgrades run again. A panic in the clean-up left
-/// every later request busy for the jar's life, and one in the step left
-/// the record without the step's end.
+/// A step given up on (a copy held at its pause point, as a hung file system
+/// would hold it) that panics once let go (`upgrade-copied`), or whose clean-up
+/// panics (`step-landed`), is written down as `said`, and upgrades run again.
+/// Unhandled, a panic in the clean-up would leave every later request busy for
+/// the jar's life, and one in the step would leave the record without the
+/// step's end.
 fn a_step_given_up_on_panics(at: &str, said: &str) {
     let pause = Pause::new(&["upgrade-copying"]);
     let [paused, dir] = pause.env();
@@ -676,14 +671,14 @@ fn a_holder_that_closed_before_its_answer_is_waited_for_is_named_as_gone() {
     assert_program_survives(&mut jar, owner, "a holder that closed unanswered");
 }
 
-/// Refuter round 3: a holder is ended with its group from its start on. A
-/// panic after the sockets are sent to it, before it has answered
-/// (`holder-answering`), ends it: one that never reads its end held the
-/// jar's sockets until it chose to go. The jar is held at `holder-started`,
-/// the holder running and the sockets not yet sent, until the holder has
-/// written its pid, which it may do before the jar is there: the test lets
-/// go only once its open of the point's FIFO has returned, which says the
-/// jar is there. Let go before, the jar waited at the point for good.
+/// A holder is ended with its group from its start on. A panic after the
+/// sockets are sent to it, before it has answered (`holder-answering`), ends
+/// it: one that never reads its end would hold the jar's sockets until it chose
+/// to go. The jar is held at `holder-started`, the holder running and the
+/// sockets not yet sent, until the holder has written its pid, which it may do
+/// before the jar is there: the test lets go only once its open of the point's
+/// FIFO has returned, which says the jar is there. Let go before, the jar would
+/// wait at the point for good.
 #[test]
 fn a_panic_before_the_holder_answers_ends_it() {
     let pause = Pause::new(&["holder-started"]);
@@ -731,11 +726,11 @@ fn a_panic_before_the_holder_answers_ends_it() {
     assert_program_survives(&mut jar, owner, "a panic before the holder answered");
 }
 
-/// Refuter round 3 on the sweep: a panic unwinds through an upgrade whose
-/// copy's removal a file system that hangs holds (here at its pause point).
-/// The claim goes first, the jar unparked, and the panic is answered; the
-/// removal holds a thread of its own. Before, the removal ran first and
-/// held the jar parked, its program unserved, until the mount came back.
+/// A panic unwinds through an upgrade whose copy's removal a file system that
+/// hangs holds (here at its pause point). The claim goes first, the jar
+/// unparked, and the panic is answered; the removal holds a thread of its own.
+/// Run first, the removal would hold the jar parked, its program unserved,
+/// until the mount came back.
 #[test]
 fn a_panic_whose_copy_removal_hangs_is_answered_and_the_jar_runs_on() {
     let pause = Pause::new(&["copy-removing"]);

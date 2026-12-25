@@ -6,10 +6,9 @@
 //! master writer so the user can answer prompts, and Ctrl+C kills the
 //! child outright.
 //!
-//! Extracted verbatim from `app/mod.rs` (REFACTOR_PLAN Phase 1). The
-//! capture lifecycle (spawn, drain, `:fg`/`^Z` round-trip, pager
-//! attach) stays in `app` and reads these fields directly, so the
-//! struct and its fields are `pub`.
+//! The capture lifecycle (spawn, drain, `:fg`/`^Z` round-trip, pager attach)
+//! stays in `app` and reads these fields directly, so the struct and its fields
+//! are `pub`.
 
 use crate::pane::pty_host::PtyHost;
 
@@ -20,10 +19,9 @@ use crate::pane::pty_host::PtyHost;
 /// live, typed keys are forwarded to the child via the master writer
 /// so the user can answer prompts. Ctrl+C kills the child outright.
 pub struct PendingCapture {
-    /// Shared pty kernel (master / writer / child / reader-thread /
-    /// event channel / closed / exit_status / last_size). v1.5
-    /// Phase 6a unified the pty plumbing across PendingCapture,
-    /// BackgroundTask, and Pane.
+    /// Shared pty kernel (master / writer / child / reader-thread / event
+    /// channel / closed / exit_status / last_size). `BackgroundTask` and `Pane`
+    /// hold the same.
     pub host: PtyHost,
     /// Accumulated raw bytes for the pager (ANSI included).
     pub buffer: Vec<u8>,

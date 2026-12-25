@@ -1,4 +1,4 @@
-//! #99 step 5e, pair 1: what a second project needs before a key opens one.
+//! #99: what a second project needs before a key opens one.
 //!
 //! Two projects in one `App`: `x`, where the user starts, and `y`.
 

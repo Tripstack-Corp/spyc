@@ -588,7 +588,7 @@ impl Drop for Proxy {
 
 /// A released MCP proxy, run by an agent in a tab of this build's spyc,
 /// reaches that spyc; after a `kill -9` and `spyc -r` it follows the tab's
-/// jar to the spyc that took it back (R30a).
+/// jar to the spyc that took it back.
 #[test]
 fn a_released_mcp_proxy_reaches_this_builds_spyc_and_follows_its_jar() {
     let probe = tempfile::NamedTempFile::new_in("/tmp").expect("a file");
@@ -697,8 +697,8 @@ const VERSION_1_JAR_KINDS: std::ops::RangeInclusive<u8> = 64..=77;
 const OWNER_ROLE: u8 = 1;
 
 /// A frame from a jar that a client which listed no capability may never be
-/// sent (P2's jar half): a kind version 1 doesn't name, sent critical. Every
-/// connection in this file lists none.
+/// sent: a kind version 1 doesn't name, sent critical. Every connection in
+/// this file lists none.
 fn unnamed(kind: u8, flags: u8) -> Option<String> {
     (!VERSION_1_JAR_KINDS.contains(&kind) && flags & proto::CRITICAL != 0)
         .then(|| format!("kind {kind}, flags {flags:#04x}"))
@@ -734,9 +734,9 @@ fn no_unnamed_kind() {
 /// A relay in front of a jar, at the path a released spyc reaches it by,
 /// passing every byte on and noting the first frame from the jar that
 /// [`unnamed`] names. Through it the jar's `owner_pid` is this test's own
-/// process, the relay's (P11): see [`owned_through`]. Nothing the tapped
-/// attach test does signals an owner a jar names: `spyc attach` signals one
-/// only when the jar has an owner as it starts, and none has.
+/// process, the relay's: see [`owned_through`]. Nothing the tapped attach
+/// test does signals an owner a jar names: `spyc attach` signals one only
+/// when the jar has an owner as it starts, and none has.
 struct Tap {
     at: PathBuf,
     seen: Arc<Mutex<Option<String>>>,
@@ -900,9 +900,9 @@ fn relay(
 }
 
 /// Whether the jar at `socket` is owned through `tap`. Through a tap the jar
-/// names the tap's process, this test's own, as its owner (P11), so the
-/// owner is the tap's open owner connection, which only the spyc under test
-/// makes. The direct tests above compare the owner's pid; these can't.
+/// names the tap's process, this test's own, as its owner, so the owner is
+/// the tap's open owner connection, which only the spyc under test makes. The
+/// direct tests above compare the owner's pid; these can't.
 fn owned_through(socket: &Path, tap: &Tap) -> bool {
     described(socket, "owner_pid") == Some(std::process::id().to_string()) && tap.owners() > 0
 }

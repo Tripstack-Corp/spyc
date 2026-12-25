@@ -327,7 +327,7 @@ impl App {
         }
         let adopt = !running && others.unopened.is_empty() && judged.unanswered.is_empty();
         if adopt {
-            // Read before any save rewrites the file (owner ruling 92).
+            // Read before any save rewrites the file.
             others.saved_for_2x = crate::state::sessions::saved_for_2x(manifest.id);
             self.adopt_session(manifest);
         }
@@ -336,9 +336,8 @@ impl App {
             self.restore_tasks(&manifest.tasks);
             self.keep_tasks_and_closed_projects(read, &judged.unanswered);
         }
-        // P2: restore the scope-coordination registry, once every
-        // project's tabs are back — independent of tab-restore success. A
-        // claim whose owning
+        // Restore the scope-coordination registry, once every project's tabs
+        // are back — independent of tab-restore success. A claim whose owning
         // tab failed to respawn (or whose save predates `claim_owner`) just
         // shows up "orphaned" on the registry / orchestration screen, still
         // informative and releasable rather than silently lost. A running
@@ -641,10 +640,10 @@ impl App {
             entry
                 .info
                 .relabel(&crate::pane::tabs::strip_exit_suffix(&tab.label));
-            // P2: re-bind this respawned tab to its pre-restore scope-
-            // claim owner key (empty on an older save, or a tab that
-            // never had one) — leave the fresh one `TabInfo::new` just
-            // assigned rather than overwrite with an empty string.
+            // Re-bind this respawned tab to its pre-restore scope-claim owner
+            // key (empty on an older save, or a tab that never had one) — leave
+            // the fresh one `TabInfo::new` just assigned rather than overwrite
+            // with an empty string.
             if !tab.claim_owner.is_empty() {
                 entry.info.claim_owner.clone_from(&tab.claim_owner);
             }
@@ -693,7 +692,7 @@ impl App {
             self.adopt_name(&manifest.name);
         }
         // Continue overwriting the restored session's own `<id>.json` on
-        // subsequent saves/autosaves (P3-2), rather than forking a new file.
+        // subsequent saves/autosaves, rather than forking a new file.
         self.state.session_id = Some(manifest.id);
         // The file's closed projects are this spyc's to reopen and save now.
         self.state.adopt_closed(&manifest.closed_projects);
@@ -721,9 +720,9 @@ impl App {
     }
 
     /// Restore a saved vertical split: reopen the second commander at its saved
-    /// cwd (PR G) or re-load the Stage-1 preview file, then apply the saved
-    /// shape. Split out of `restore_project` so it's unit-testable without the
-    /// rest of a session.
+    /// cwd or re-load the preview file, then apply the saved shape. Split out
+    /// of `restore_project` so it's unit-testable without the rest of a
+    /// session.
     pub(super) fn restore_vsplit(
         &mut self,
         sv: &crate::state::sessions::SavedVsplit,
@@ -780,7 +779,7 @@ impl App {
             return;
         }
         if let Some(right_cwd) = sv.right_cwd.as_ref().filter(|p| p.is_dir()) {
-            // PR G: reopen the second commander at its saved cwd (this sets
+            // Reopen the second commander at its saved cwd (this sets
             // `state.right` + `vsplit` + git/harpoon + rows), then override the
             // split shape with the saved one (open_* uses defaults).
             self.open_second_commander_at(right_cwd);
@@ -911,9 +910,9 @@ mod tests {
 
     pub(super) const UUID: &str = "019e8b21-9e7c-7553-a118-d1cdada725fd";
 
-    /// #1848, the owner's rulings of 2026-12-14: a copy holds every tab whose
-    /// record doesn't say spyc built its command, whatever its words, but the
-    /// person's own shell, and starts every tab whose record does.
+    /// #1848: a copy holds every tab whose record doesn't say spyc built its
+    /// command, whatever its words, but the person's own shell, and starts
+    /// every tab whose record does.
     #[test]
     fn a_copy_holds_every_tab_spyc_didnt_build_whatever_its_words() {
         let commands = [

@@ -2,11 +2,11 @@
 //! the jar.
 //!
 //! A snapshot follows a second of quiet, and every five seconds while output
-//! flows, so a gap in a long stream restores from a recent one (R17e). Two at
-//! a time across every pane (R17d): thirty at once held each parser's lock
-//! many times as long. Each is stored in both forms (decision I), at the jar
-//! offset of the last byte it reflects (finding 8). The binary form carries
-//! the build and pin that made it, since only those can decode it.
+//! flows, so a gap in a long stream restores from a recent one. Two at a time
+//! across every pane: thirty at once held each parser's lock many times as
+//! long. Each is stored in both forms, at the jar offset of the last byte it
+//! reflects. The binary form carries the build and pin that made it, since
+//! only those can decode it.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -162,8 +162,8 @@ impl Snapshotter {
     }
 
     /// Whether the terminal's answers to what was parsed so far go to the
-    /// program: none to a replayed tail's queries (R15a, C7), decided by the
-    /// jar offset the parser has reached.
+    /// program: none to a replayed tail's queries, decided by the jar offset
+    /// the parser has reached.
     pub fn replies_pass(&self) -> bool {
         let link = &self.sink.0;
         let parsed_to = link
@@ -280,9 +280,9 @@ pub fn engine_from(snapshot: &Snapshot, (rows, cols): (u16, u16)) -> PaneEngine 
     e
 }
 
-/// R17b and R12c: the snapshot an adoption starts from. The newest this
-/// build can use, binary before portable at one offset; one older than the
-/// jar's oldest byte too, since past a gap it's still where the program's
+/// The snapshot an adoption starts from (`JAR_PROTOCOL.md` R17b). The newest
+/// this build can use, binary before portable at one offset; one older than
+/// the jar's oldest byte too, since past a gap it's still where the program's
 /// modes and history come back from.
 pub(super) fn choose(
     fetched: &[Snapshot],

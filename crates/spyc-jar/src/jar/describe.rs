@@ -1,14 +1,14 @@
-//! What a jar says about itself (R31): its identity, its program, its owner,
-//! its log, for `spyc --jars` and a spyc looking for its jars.
+//! What a jar says about itself: its identity, its program, its owner, its log,
+//! for `spyc --jars` and a spyc looking for its jars.
 
 use super::Shared;
 
-/// R31: what this jar is, for `spyc --jars` and a spyc looking for its jars.
+/// What this jar is (`JAR_PROTOCOL.md` R31), for `spyc --jars` and a spyc
+/// looking for its jars.
 ///
 /// What the file system says (the jar's own path and its build) is read
 /// before the state's lock, and once: a file system that hangs, a network
-/// home directory's, must not stop the jar under that lock (review finding
-/// B8).
+/// home directory's, must not stop the jar under that lock.
 pub(super) fn describe(shared: &Shared) -> Vec<(String, String)> {
     let (jar, build) = from_the_file_system(shared);
     let [
@@ -119,7 +119,7 @@ pub(super) fn describe(shared: &Shared) -> Vec<(String, String)> {
 /// can't be read. The group in front is read now: with no owner connected,
 /// nothing else has the jar read it since the program's last output. The
 /// rest is read with the state's lock let go: reading another process's
-/// command line can wait on that process (review finding B8).
+/// command line can wait on that process.
 fn live(shared: &Shared) -> [(&'static str, String); 4] {
     use crate::process::{command_of, cwd_of};
     let fg = {
@@ -158,7 +158,7 @@ fn from_the_file_system(shared: &Shared) -> (String, String) {
     .clone()
 }
 
-/// How long the program runs on with no owner (R32a).
+/// How long the program runs on with no owner.
 fn linger(shared: &Shared) -> String {
     shared.cfg.linger.map_or_else(
         || "until an owner returns".into(),

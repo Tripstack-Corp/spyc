@@ -896,8 +896,7 @@ mod tests {
 
     /// The state root swapped for a link after spyc's start checked and held
     /// it: a new entry's compressed size is its tarball's in the checked root,
-    /// not what a look by path through the link finds (refuter round 3's
-    /// surviving mutant M61).
+    /// not what a look by path through the link finds.
     #[cfg(unix)]
     #[test]
     fn a_new_entrys_size_is_looked_at_in_the_checked_root() {

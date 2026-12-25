@@ -167,7 +167,7 @@ fn empty_fs_batch_builds_no_gitignore_checker() {
 
 /// Dual fs-watch: with a second commander open, the fs-event path predicates
 /// recognize column `b`'s tree + gitdir too — so `b`'s working-tree edits and
-/// index/HEAD changes drive a refresh, not just the ≤1 s poll PR E left.
+/// index/HEAD changes drive a refresh, not just the ≤1 s poll.
 #[test]
 fn fs_predicates_recognize_the_second_column() {
     let tmp = tempfile::tempdir().unwrap();
@@ -258,10 +258,10 @@ fn slash_search_targets_the_focused_column() {
     });
 }
 
-/// Dual git (PR E): each column resolves + shows its OWN repo's markers and
-/// branch — `b` in a different repo doesn't inherit `a`'s state, and the two
-/// don't collide on a single generation. (Sync walk: test harness has no
-/// worker, so `git_file_statuses_cached` runs inline.)
+/// Dual git: each column resolves + shows its OWN repo's markers and branch —
+/// `b` in a different repo doesn't inherit `a`'s state, and the two don't
+/// collide on a single generation. (Sync walk: test harness has no worker, so
+/// `git_file_statuses_cached` runs inline.)
 #[test]
 fn dual_git_each_column_shows_its_own_repo() {
     use std::path::Path;

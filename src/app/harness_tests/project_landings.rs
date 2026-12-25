@@ -1,5 +1,5 @@
-//! #99 step 5: work started in one project lands in that project, whichever
-//! project the user is looking at when it finishes.
+//! #99: work started in one project lands in that project, whichever project
+//! the user is looking at when it finishes.
 //!
 //! Two projects in one `App`, `x` (where the work starts) and `y` (where the
 //! user has gone by the time it lands). The work runs on the real worker
@@ -190,7 +190,7 @@ fn a_pipe_kicked_in_x_never_types_into_ys_agent() {
     });
 }
 
-// ── Archive mounts (step 5b) ─────────────────────────────────────────────────
+// ── Archive mounts ───────────────────────────────────────────────────────────
 //
 // The mount worker runs inline (`run_archive_op`) and its outcome is filed for
 // the drain (`file_archive_outcome`), as `run_effects`' worker does. A remount
@@ -988,7 +988,7 @@ fn a_member_edited_in_the_pane_from_x_opens_no_overlay() {
     });
 }
 
-// ── Images (step 5b) ─────────────────────────────────────────────────────────
+// ── Images ───────────────────────────────────────────────────────────────────
 //
 // The image worker runs inline and its outcome is filed for the drain
 // (`file_image_outcome`) while X is in view, as `run_effects`' worker does.
@@ -1129,7 +1129,7 @@ fn a_paste_captured_in_x_is_kept_for_xs_tab() {
     });
 }
 
-// ── Lua (step 5b) ────────────────────────────────────────────────────────────
+// ── Lua ──────────────────────────────────────────────────────────────────────
 //
 // A script runs on the real worker. It is started in X, and its requests are
 // drained (`handle_lua_done`) once the worker wakes the loop.
@@ -1257,7 +1257,7 @@ fn a_lua_error_from_x_is_named_for_x() {
     });
 }
 
-// ── Git views (step 5b) ──────────────────────────────────────────────────────
+// ── Git views ────────────────────────────────────────────────────────────────
 
 use crate::app::git_view_session::{DiffScope, GitViewKind};
 

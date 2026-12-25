@@ -122,7 +122,7 @@ impl App {
         self.view.needs_full_repaint = true;
     }
 
-    // ---- Path references (M13) ------------------------------------------------
+    // ---- Path references ------------------------------------------------------
 
     /// `gf` / `gF` — scan the active pane's visible output for a file path
     /// reference, navigate the file list there, and optionally open the
@@ -130,8 +130,8 @@ impl App {
     /// Resolve a path reference from already-read pane `lines` and navigate to
     /// it (chdir + focus); `open_at_line` (gF) also opens the file in the pager
     /// at the referenced line. The pickable read + the pane's cwd are supplied
-    /// by the `ReadPaneText` / `GotoFile` executor (PR 5b) so the live-pane read
-    /// lives in `run_effects` — this half stays pure of the Runtime handle.
+    /// by the `ReadPaneText` / `GotoFile` executor so the live-pane read lives
+    /// in `run_effects` — this half stays pure of the Runtime handle.
     pub fn goto_file_navigate(
         &mut self,
         lines: Vec<String>,

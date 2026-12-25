@@ -8,13 +8,13 @@
 //! no variable and its points do nothing, as `SPYC_HANDOVER_FAULT` is for a
 //! handover and `SPYC_JAR_RESUME_FAULT` for the jar's resume.
 //!
-//! The points, each with the finding of the 3.0 review it lets a test reach:
+//! The points:
 //! - `attach.relay`: the attach client (`spyc attach`, `spyc-jar attach`),
-//!   its terminal raw, before it relays anything (G8b).
+//!   its terminal raw, before it relays anything (#1448).
 //! - `attach.output`: the attach client's thread that writes the program's
-//!   output to the terminal, at the first output (G8c).
+//!   output to the terminal, at the first output (#1448).
 //! - `tui.input`: spyc's input reader, at the first F12 it reads, a key no
-//!   other test types (G8d).
+//!   other test types (#1448).
 //! - `tui.command`: spyc's UI thread, at the first `:` command it runs, its
 //!   tabs' jars linked (#1875).
 //! - `tui.start`: a tab's start, on its worker, its program started in its

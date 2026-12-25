@@ -1,6 +1,6 @@
-//! S2 and S3 on Linux, read by pid from `/proc`: no `ptrace`, no
-//! `/proc/<pid>/mem`, and not `cmdline` or `environ` either, which the
-//! kernel serves by reading the process's memory.
+//! The syscall each thread waits in, and CPU and disk use, on Linux, read by
+//! pid from `/proc`: no `ptrace`, no `/proc/<pid>/mem`, and not `cmdline` or
+//! `environ` either, which the kernel serves by reading the process's memory.
 
 use serde_json::{Value, json};
 
@@ -225,7 +225,8 @@ fn epoll_targets(pid: u32, epfd: u64, tty: &Tty) -> Value {
     json!(out)
 }
 
-/// Everything S2 and S3 read for one process.
+/// One process: the syscall each of its threads waits in, its CPU and disk
+/// use.
 pub fn member(pid: u32, tty: &Tty) -> Value {
     let mut v = json!({"pid": pid});
     match stat(&format!("/proc/{pid}/stat")) {

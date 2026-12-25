@@ -366,7 +366,7 @@ pub(super) fn dispatch_for(
         "ping" => send_result(w, &id, json!({})),
         super::statusline::METHOD => super::statusline::handle(w, &id, &parsed["params"], cmd_tx),
         // Never asked of the loop, which may be waiting on a foreground child
-        // (#1991, B5).
+        // (#1991).
         BEHIND_METHOD => match super::behind::answer() {
             Ok(answer) => send_as_is(w, &id, &answer),
             Err(why) => send_error(w, id, -32000, why),

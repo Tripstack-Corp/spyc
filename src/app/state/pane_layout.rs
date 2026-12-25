@@ -16,9 +16,9 @@ pub struct PaneLayout {
     /// Accepted submission invalidates clipboard reads still running for that
     /// draft. A late result must not become an unsent image in the next prompt.
     pub image_capture_epochs: std::collections::HashMap<String, u64>,
-    /// MVU Phase 5: active-pane routing flags, refreshed at loop-top (see
-    /// [`PaneSnapshot`]). Read by `route_snapshot` so routing reads the
-    /// Model, not the live pane host.
+    /// Active-pane routing flags, refreshed at loop-top (see [`PaneSnapshot`]).
+    /// Read by `route_snapshot` so routing reads the Model, not the live pane
+    /// host.
     pub pane_snapshot: PaneSnapshot,
     /// Bounded telemetry for the one visible consumer, never persisted.
     pub agent_hud: agent_hud::AgentHudState,

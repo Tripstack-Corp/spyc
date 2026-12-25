@@ -18,8 +18,8 @@
 //! The interactive `W n` (worktree-create) key also runs its `gix` checkout on
 //! this worker — a `WorktreeCompletion::InteractiveCreate` outcome that chdirs
 //! the focused column into the new tree when it lands, instead of an MCP reply
-//! (the full-tree checkout froze the input thread when it ran inline — the
-//! code-review HIGH). `W d` removal stays synchronous (a plain
+//! (the full-tree checkout would freeze the input thread if it ran inline).
+//! `W d` removal stays synchronous (a plain
 //! `git::worktree::remove`, no checkout). The synchronous
 //! `App::execute_mcp_command` path (direct callers / tests) and this async path
 //! share `plan_worktree_job` + `run_worktree_job` + `after_worktree_mutation`,

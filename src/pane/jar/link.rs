@@ -3,11 +3,11 @@
 //! drives a jarred program as it drives a local one.
 //!
 //! One reader thread takes the jar's frames. Output goes to `PtyHost`'s reader
-//! through a bounded channel, whose backpressure paces the program (R11), and
-//! is acknowledged once handed over. Everything spyc sends goes through the
-//! connection's [`Outbox`], whose own thread does the writing and the pings
-//! (finding 4). The foreground process group (R4) and the exit arrive as
-//! frames and are kept, so no call here waits on the jar.
+//! through a bounded channel, whose backpressure paces the program, and is
+//! acknowledged once handed over. Everything spyc sends goes through the
+//! connection's [`Outbox`], whose own thread does the writing and the pings.
+//! The foreground process group and the exit arrive as frames and are kept, so
+//! no call here waits on the jar.
 
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
@@ -43,20 +43,20 @@ pub(super) struct Link {
     /// The jar's process, learned as the connection was made; `None` when
     /// the socket or the process table couldn't say.
     pub jar: Option<super::JarProcess>,
-    /// The foreground process group the jar last reported (R4); 0 unknown.
+    /// The foreground process group the jar last reported; 0 unknown.
     pub fg: AtomicU32,
     pub exit: Mutex<Option<ExitStatus>>,
     pub exited: Condvar,
-    /// Which jar offset each byte handed to the pane came from (finding 8).
+    /// Which jar offset each byte handed to the pane came from.
     pub offsets: Mutex<Offsets>,
-    /// When the terminal's replies may reach the program again (R15a).
+    /// When the terminal's replies may reach the program again.
     pub gate: ReplayGate,
     /// The PTY's size as the pane has it: a repaint's size a row off is
     /// never kept here.
     pub size: Mutex<PtySize>,
-    /// What this connection last told the jar it holds (R18), by key.
+    /// What this connection last told the jar it holds, by key.
     pub told: Mutex<Vec<(String, String)>>,
-    /// The jar's answer to the upgrade this connection asked for (S3).
+    /// The jar's answer to the upgrade this connection asked for.
     pub upgrade: Mutex<Option<super::UpgradeAnswer>>,
     pub upgrade_answered: Condvar,
     /// Upgrades asked over this connection the jar hasn't answered yet: a
@@ -65,12 +65,12 @@ pub(super) struct Link {
     /// it can be 0 while the tab's own request waits (#2123).
     pub upgrades_unanswered: AtomicU32,
     /// What the jar refused of this connection's requests, for the user to
-    /// hear (C4): input it couldn't take, said as a full input queue is.
+    /// hear: input it couldn't take, said as a full input queue is.
     pub notes: Mutex<Vec<String>>,
     /// Wakes whoever says the notes, once a pane is around the link.
     pub notice: Mutex<Option<crate::pane::PaneWake>>,
-    /// The jar has answered nothing for a while after a ping (`silence`, C3):
-    /// its tab says so until its next frame. The connection stands.
+    /// The jar has answered nothing for a while after a ping (`silence`): its
+    /// tab says so until its next frame. The connection stands.
     pub silent: AtomicBool,
     /// `silent` changed since the tab last looked.
     pub silence_changed: AtomicBool,
@@ -133,13 +133,13 @@ impl Link {
     }
 }
 
-/// R15a: a replayed tail makes the engine see the program's old queries
-/// again, and the program must never get a second answer to a question it
-/// asked before the crash. The parser asks the gate with the jar offset it
-/// has parsed to when it has answers to send (C7): an answer to bytes up to
-/// the jar's head at the takeover is the replay's, and dropped; the first to
-/// bytes past it opens the gate for good. No clock: the parser's own count
-/// decides.
+/// `JAR_PROTOCOL.md` R15a: a replayed tail makes the engine see the program's
+/// old queries again, and the program must never get a second answer to a
+/// question it asked before the crash. The parser asks the gate with the jar
+/// offset it has parsed to when it has answers to send (#1432): an answer to
+/// bytes up to the jar's head at the takeover is the replay's, and dropped;
+/// the first to bytes past it opens the gate for good. No clock: the parser's
+/// own count decides.
 pub(super) struct ReplayGate {
     /// The jar's head when this spyc took over: the bytes before it are
     /// replay. `None`: nothing to replay.
@@ -256,8 +256,8 @@ impl Link {
 
     /// A refusal the jar sent: an upgrade's answers its waiter, one between
     /// the input's pongs answers that frame, and one nobody waits on is
-    /// still said, never dropped (C4). Its text came off the socket, so only
-    /// what a client shows of it goes on.
+    /// still said, never dropped. Its text came off the socket, so only what
+    /// a client shows of it goes on.
     ///
     /// The jar refuses an `Input` frame in the order of the connection's
     /// frames: while its inbox is full (`INVALID`), or once this
@@ -304,8 +304,7 @@ impl Link {
         self.wake();
     }
 
-    /// Whether the jar is answering, as its tab says (C3); a change wakes
-    /// the tab.
+    /// Whether the jar is answering, as its tab says; a change wakes the tab.
     fn set_silent(&self, silent: bool) {
         if self.silent.swap(silent, Ordering::AcqRel) != silent {
             self.silence_changed.store(true, Ordering::Release);
@@ -437,8 +436,8 @@ pub(super) fn read_frames(
                 if jumped {
                     after_gap(link, &mut repaint, end);
                 }
-                // C7: the replay's end and live output can come in one frame
-                // (the jar coalesces them); split there, so the parser never
+                // The replay's end and live output can come in one frame (the
+                // jar coalesces them); split there, so the parser never
                 // answers a replayed query and a live one from one chunk.
                 let cut = link.gate.cut_in(offset, end);
                 let (replayed, live) = b.split_at(cut);
@@ -663,8 +662,8 @@ pub(super) fn aside_note(aside: &std::path::Path) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lost {
     /// The jar still runs, and this owner's connection to it is over: the jar
-    /// ended the lease (decision G), or spyc closed the connection under the
-    /// client rule and the lease goes once the jar has read to its end.
+    /// ended the lease, or spyc closed the connection under the client rule
+    /// and the lease goes once the jar has read to its end.
     Held,
     /// The jar is gone, its program's end unseen.
     Gone,
@@ -715,7 +714,7 @@ impl Read for JarReader {
     }
 }
 
-/// The terminal's answers to the program's queries, as `Reply` frames (R15).
+/// The terminal's answers to the program's queries, as `Reply` frames.
 pub(super) struct JarReplies(pub Arc<Link>);
 
 impl Write for JarReplies {
@@ -796,7 +795,8 @@ impl MasterPty for JarMaster {
 }
 
 /// The program in the jar. Its pid is the jar's report, for reading what the
-/// process is doing; every signal goes through the jar (finding 10).
+/// process is doing; every signal goes through the jar, since the pid may be
+/// another process's by then.
 pub(super) struct JarChild(pub Arc<Link>);
 
 impl std::fmt::Debug for JarChild {
@@ -862,7 +862,7 @@ impl ChildKiller for JarKiller {
 
 /// A detached tab's stand-ins: its jar runs on without this spyc, so here
 /// there is no output, no input and no program, only `why` on its screen
-/// and the exit that labels the tab `[detached]` (C12).
+/// and the exit that labels the tab `[detached]`.
 pub(super) fn detached(socket: &std::path::Path, why: &str, size: (u16, u16)) -> super::Jarred {
     stand_in(
         super::as_screen(why).as_bytes(),
@@ -968,9 +968,9 @@ mod tests {
         assert!(note.contains("this tab's jar failed"), "{note}");
     }
 
-    /// The owner's ruling on #1792: a line is read by its marker, never its
-    /// wording, and a line spyc doesn't know, a later jar's marker or none,
-    /// which no release wrote, is shown and decides nothing.
+    /// #1792: a line is read by its marker, never its wording, and a line
+    /// spyc doesn't know, a later jar's marker or none, which no release
+    /// wrote, is shown and decides nothing.
     #[test]
     fn a_records_lines_are_read_by_their_marker_and_an_unknown_one_decides_nothing() {
         let dir = TestDir::new("jlk");
@@ -1051,11 +1051,10 @@ mod tests {
         }
     }
 
-    /// The owner's ruling on the record's kinds (#1792): a jar that refused
-    /// an upgrade, its panic or a step it gave up waiting on written down as
-    /// notes, and was lost later doesn't read as failed. The notes decide
-    /// nothing, and a program-end after them still says how the program
-    /// ended.
+    /// #1792: a jar that refused an upgrade, its panic or a step it gave up
+    /// waiting on written down as notes, and was lost later doesn't read as
+    /// failed. The notes decide nothing, and a program-end after them still
+    /// says how the program ended.
     #[test]
     fn a_jar_that_refused_an_upgrade_and_was_lost_later_doesnt_read_failed() {
         let dir = TestDir::new("jln");
@@ -1087,10 +1086,10 @@ mod tests {
         }
     }
 
-    /// The owner's ruling on the record's kinds (#1792): a reader meeting a
-    /// note decides nothing from it, and never shows it as why the jar ended
-    /// or failed. After a failure, the record says the jar failed and quotes
-    /// the failure; after a program's end, how the program ended.
+    /// #1792: a reader meeting a note decides nothing from it, and never
+    /// shows it as why the jar ended or failed. After a failure, the record
+    /// says the jar failed and quotes the failure; after a program's end, how
+    /// the program ended.
     #[test]
     fn a_note_a_reader_meets_decides_nothing() {
         let dir = TestDir::new("jlo");
@@ -1120,10 +1119,9 @@ mod tests {
         );
     }
 
-    /// The owner's ruling on the record's kinds (#1792): as a tab's next jar
-    /// starts, a record set aside that holds only notes, or lines spyc
-    /// doesn't know, is said to be a record the last jar left, never a
-    /// failure.
+    /// #1792: as a tab's next jar starts, a record set aside that holds only
+    /// notes, or lines spyc doesn't know, is said to be a record the last jar
+    /// left, never a failure.
     #[test]
     fn a_set_aside_record_of_notes_or_unknown_lines_doesnt_read_failed() {
         let dir = TestDir::new("jla");
@@ -1143,11 +1141,11 @@ mod tests {
         }
     }
 
-    /// #1792, the refuter's round on the reader: a line is read as a kind
-    /// only when its whole header is one a jar writes (its time in seconds,
-    /// `spyc-jar`, a version, `pid` and a number, then the marker). Bytes
-    /// before it, an escape sequence among them, or a near miss of the marker
-    /// make a line spyc doesn't know, which decides nothing.
+    /// #1792: a line is read as a kind only when its whole header is one a
+    /// jar writes (its time in seconds, `spyc-jar`, a version, `pid` and a
+    /// number, then the marker). Bytes before it, an escape sequence among
+    /// them, or a near miss of the marker make a line spyc doesn't know,
+    /// which decides nothing.
     #[test]
     fn a_line_whose_header_isnt_a_jars_decides_nothing() {
         let dir = TestDir::new("jlh");
@@ -1174,9 +1172,9 @@ mod tests {
         }
     }
 
-    /// #1792, the refuter's round 2: a record that says the jar failed, a
-    /// held jar's or a panic's, then that its program ended, is a failure's:
-    /// the tab quotes the failure, not the program's end.
+    /// #1792: a record that says the jar failed, a held jar's or a panic's,
+    /// then that its program ended, is a failure's: the tab quotes the
+    /// failure, not the program's end.
     #[test]
     fn a_jar_that_failed_before_its_program_ended_says_it_failed() {
         let dir = TestDir::new("jlf");
@@ -1202,9 +1200,8 @@ mod tests {
         }
     }
 
-    /// #1792, the refuter's round on c86eef869: a failure or a program's end
-    /// with no text still says what the record holds, and quotes nothing
-    /// rather than an empty quote.
+    /// #1792: a failure or a program's end with no text still says what the
+    /// record holds, and quotes nothing rather than an empty quote.
     #[test]
     fn a_marked_line_with_no_text_quotes_nothing() {
         let dir = TestDir::new("jle");
@@ -1232,9 +1229,8 @@ mod tests {
         );
     }
 
-    /// #1792, the refuter's probe: a record ending in a blank line, as a hand
-    /// that added to it can leave, still quotes its last line with something
-    /// in it, never nothing.
+    /// #1792: a record ending in a blank line, as a hand that added to it can
+    /// leave, still quotes its last line with something in it, never nothing.
     #[test]
     fn a_record_ending_in_a_blank_line_quotes_its_last_words() {
         let dir = TestDir::new("jlb");
@@ -1254,9 +1250,9 @@ mod tests {
         }
     }
 
-    /// #1792, the refuter's round on c86eef869: a failure or a program's end
-    /// noted with a blank line after it, as a note that ends in a line break
-    /// is written, still quotes the line with something in it, never nothing.
+    /// #1792: a failure or a program's end noted with a blank line after it,
+    /// as a note that ends in a line break is written, still quotes the line
+    /// with something in it, never nothing.
     #[test]
     fn a_marked_line_followed_by_a_blank_one_of_its_kind_is_still_quoted() {
         let dir = TestDir::new("jlm");

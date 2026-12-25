@@ -1,9 +1,9 @@
-//! What refuter round 4b's second round found (#1792): a start whose own
-//! jar may run a program other than the one it replaced must not name the
-//! replaced one. A restart whose new jar started its program and then
-//! refused spyc's hello, or died before welcoming it, and a restore of a
-//! save taken mid-restart left `[detached]` at the restart's own jar, start
-//! no copy beside the program that jar started, on `^a R` or on a restore.
+//! #1792: a start whose own jar may run a program other than the one it
+//! replaced must not name the replaced one. A restart whose new jar started
+//! its program and then refused spyc's hello, or died before welcoming it,
+//! and a restore of a save taken mid-restart left `[detached]` at the
+//! restart's own jar, start no copy beside the program that jar started, on
+//! `^a R` or on a restore.
 
 use super::*;
 use crate::app::pane_tabs::TabSlot;
@@ -48,11 +48,11 @@ enum Fails {
     Dies,
 }
 
-/// A tab whose program (P0) is known; ^a R and y end P0 in its jar, its end
-/// seen, and the restart's new jar starts the program (A), which ignores
-/// the hangup, then fails spyc as `fails` says before welcoming it. With A
-/// running, ^a R again (`restore` false), or a save, a crash and a restore
-/// (`restore` true), must start no copy beside A.
+/// A tab whose first program is known; ^a R and y end that program in its
+/// jar, its end seen, and the restart's new jar starts the program (A), which
+/// ignores the hangup, then fails spyc as `fails` says before welcoming it.
+/// With A running, ^a R again (`restore` false), or a save, a crash and a
+/// restore (`restore` true), must start no copy beside A.
 fn restart_whose_new_jar_fails(fails: Fails, restore: bool) {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {

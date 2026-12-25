@@ -112,16 +112,14 @@ fn an_upgrade_runs_a_spyc_that_knows_none_of_this_ones_flags() {
     );
 }
 
-/// `:upgrade` in place hands the new binary no knob, in its environment or
-/// as an argument (the owner's ruling on #1793). The binary installed may
-/// be a build that doesn't take knobs, a release build or a debug build from
-/// before #1793, which keeps every knob it is handed in its environment and
-/// passes it on to everything it starts: a release spyc handed four knobs
-/// passed all four on to `claude mcp` (rref45's finding 4.1). Every spyc
-/// here is started with every knob, which the spyc in the session's jar
-/// holds as hidden arguments; the stand-in writes each argument it was run
-/// with, then its environment, for the upgrade's run and not for the one
-/// that asked its version.
+/// `:upgrade` in place hands the new binary no knob, in its environment or as
+/// an argument (#1793). The binary installed may be a build that doesn't take
+/// knobs, a release build or a debug build from before #1793, which keeps
+/// every knob it is handed in its environment and passes it on to everything
+/// it starts, `claude mcp` among it. Every spyc here is started with every
+/// knob, which the spyc in the session's jar holds as hidden arguments; the
+/// stand-in writes each argument it was run with, then its environment, for
+/// the upgrade's run and not for the one that asked its version.
 #[cfg(debug_assertions)]
 #[test]
 fn an_upgrade_hands_the_new_binary_no_knob() {
@@ -340,12 +338,11 @@ fn an_install_as_the_sessions_spyc_starts_is_found_once() {
     assert_eq!(world.starts(), starts, "a tab's program started again");
 }
 
-/// Owner ruling 77 (B6): a spyc names itself to its jars as
-/// `PID#INSTANCE@HOST`, and `:upgrade` in place, which keeps the pid,
-/// keeps the instance too: the image it `exec`s names itself to the jars it
-/// takes back in the word the one before it gave, so a jar whose last
-/// connection from the earlier image lingers is never taken for another
-/// spyc's.
+/// A spyc names itself to its jars as `PID#INSTANCE@HOST`, and `:upgrade` in
+/// place, which keeps the pid, keeps the instance too: the image it `exec`s
+/// names itself to the jars it takes back in the word the one before it gave,
+/// so a jar whose last connection from the earlier image lingers is never
+/// taken for another spyc's.
 #[test]
 fn an_upgrade_in_place_keeps_the_owners_word() {
     let _turn = Turn::take();

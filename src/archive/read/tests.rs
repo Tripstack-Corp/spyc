@@ -1308,23 +1308,21 @@ fn a_reservation_is_capped_however_large_the_claim() {
 /// Every declared-size allocation in `src/archive/` goes through
 /// [`reserve_for`].
 ///
-/// HIGH-1 named three sites. Two were fixed and `reserve_for` was unit-tested,
-/// and `write.rs`'s `read_at` kept `Vec::with_capacity(usize::try_from(size))`
-/// for the whole campaign — reachable, because a plain `.tar` is seekable, so
-/// mounting one extracts nothing and the extract budget never inspects it: a
-/// header lying about its size mounts fine and lands there on the first
+/// `write.rs`'s `read_at` is why that matters: a plain `.tar` is seekable, so
+/// mounting one extracts nothing and the extract budget never inspects it, and
+/// a header lying about its size mounts fine and lands there on the first
 /// `:archive write`.
 ///
-/// Nothing caught it. The end-to-end test pins the *read* (which `take` bounds
-/// anyway) and the unit test pins the *function* — neither connects the function
-/// to its call sites, and the allocation itself can't be provoked from a tar
-/// header on a 64-bit host (octal sizes cap at ~64 GB, which overcommit absorbs).
+/// No other test would catch a site that doesn't. The end-to-end test pins the
+/// *read* (which `take` bounds anyway) and the unit test pins the *function*:
+/// neither connects the function to its call sites, and the allocation itself
+/// can't be provoked from a tar header on a 64-bit host (octal sizes cap at
+/// ~64 GB, which overcommit absorbs).
 ///
-/// So the property has to be checked structurally — across **every** shape that
-/// sizes an allocation from a number, not just `with_capacity`. Checking one
-/// spelling while claiming to check the class is how the `write.rs` site
-/// survived a whole campaign: `vec![0u8; declared]`, `.reserve(declared)` and
-/// `.reserve_exact(declared)` allocate exactly the same way and were invisible.
+/// So the property is checked structurally, across **every** shape that sizes
+/// an allocation from a number, not just `with_capacity`:
+/// `vec![0u8; declared]`, `.reserve(declared)` and `.reserve_exact(declared)`
+/// allocate exactly the same way.
 #[test]
 fn every_declared_size_allocation_is_capped() {
     // Split so this guard's own source can't match the needle.
@@ -1755,7 +1753,7 @@ fn a_member_extracted_after_a_root_swap_lands_in_the_checked_root() {
 /// The state root swapped for a link after spyc's start checked and held
 /// it, the folder it leads to holding a member at its staged place: a refill
 /// looks for the member in the checked root, finds it missing and puts it
-/// back there (refuter round 3's surviving mutant M62).
+/// back there.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_refill_after_a_root_swap_looks_in_the_checked_root() {

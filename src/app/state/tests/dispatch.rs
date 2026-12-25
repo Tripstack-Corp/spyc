@@ -443,10 +443,10 @@ fn command_table_dispatches_without_unknown() {
     }
 }
 
-// ── :cd → Effect::ChangeDir emission (MVU Phase 5 / PR9) ───────
-// `:cd` no longer chdirs inline; it emits a deferred `Effect::ChangeDir`
-// via the new `CommandResult::Post` carrier (run by `run_effects`),
-// matching the `apply()` Action arms from PR7. Pure (no chdir IO here).
+// ── :cd → Effect::ChangeDir emission ──────────────────────────
+// `:cd` doesn't chdir inline: it emits a deferred `Effect::ChangeDir` via the
+// `CommandResult::Post` carrier (run by `run_effects`), matching the `apply()`
+// Action arms. Pure (no chdir IO here).
 
 #[test]
 fn cd_command_emits_change_dir() {

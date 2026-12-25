@@ -4,8 +4,8 @@
 //! line (so session restore can re-derive a clean baseline) and parse
 //! `agy --list-sessions` output. They are pure decisions with no
 //! `App` or OS dependency — they live here, next to the `AgentProfile` impls
-//! that call them, rather than in `crate::app` (MVU Stage 4: the agent layer
-//! shouldn't reach back up into `app` for its own behaviour).
+//! that call them, rather than in `crate::app` (the agent layer shouldn't
+//! reach back up into `app` for its own behaviour).
 
 use super::options::{AGY, Agent, Bundle, CLAUDE, FRESH_ZOT, Id, Takes, ZOT};
 

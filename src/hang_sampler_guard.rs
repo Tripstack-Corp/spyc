@@ -258,8 +258,8 @@ fn a_comment_or_a_string_is_no_install_and_a_comment_no_hang_guard() {
     assert_eq!(unsampled(src), (1, vec![(4, Fault::Unsampled)]));
 }
 
-/// The refuter's re-wrap of `tests/session_jar.rs`: a line continuation
-/// between "not" and "a verdict".
+/// A hang guard's words wrapped, as `tests/session_jar.rs`'s could be: a line
+/// continuation between "not" and "a verdict".
 #[test]
 fn a_hang_guard_wrapped_over_lines_is_found() {
     let src = "fn connect() {\n\
@@ -271,9 +271,9 @@ fn a_hang_guard_wrapped_over_lines_is_found() {
     assert_eq!(unsampled(&installed), (1, vec![]));
 }
 
-/// The refuter's `format!` of `exit_ack_tests.rs`, and a `concat!`: found,
-/// and refused, since only the words whole in one literal show the hook
-/// will see them.
+/// A hang guard's words built by a `format!` or a `concat!`: found, and
+/// refused, since only the words whole in one literal show the hook will see
+/// them.
 #[test]
 fn a_hang_guard_built_from_pieces_is_found_and_refused() {
     let src = "fn wait() {\n\
@@ -290,8 +290,7 @@ fn a_hang_guard_built_from_pieces_is_found_and_refused() {
     );
 }
 
-/// The refuter's fixtures that passed: an install that doesn't run before
-/// the hang guard, in each shape.
+/// An install that doesn't run before the hang guard, in each shape.
 #[test]
 fn an_install_in_a_block_the_hang_guard_is_outside_is_not_enough() {
     for (shape, src) in [

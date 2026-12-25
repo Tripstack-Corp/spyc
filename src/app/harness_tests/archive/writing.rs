@@ -516,10 +516,10 @@ fn an_editor_is_handed_a_private_copy_and_its_save_is_put_back() {
     });
 }
 
-/// Refuter round 4: the editor's copy sits in a folder under TMPDIR. When
-/// that folder is swapped after the editor got it, as anyone who can write
-/// in a TMPDIR without the sticky bit can do, what is in its place is never
-/// put back in the staged copy: only the file spyc made is.
+/// The editor's copy sits in a folder under TMPDIR. When that folder is
+/// swapped after the editor got it, as anyone who can write in a TMPDIR
+/// without the sticky bit can do, what is in its place is never put back in
+/// the staged copy: only the file spyc made is.
 #[test]
 fn a_copy_folder_swapped_since_the_editor_got_it_is_never_put_back() {
     let tmp = tempfile::tempdir().unwrap();

@@ -579,10 +579,10 @@ impl App {
     /// was severed first, as a tab moved to another session's is: the
     /// closed tab's id.
     pub(super) fn drop_active_tab(&mut self) -> Option<String> {
-        // Capture the closing tab's scope-claim owner key *before* it's removed,
-        // so we can auto-release its claims — a closed tab never holds a stale
-        // one (P2). `claim_owner` is unique per tab, so this drops exactly its
-        // claims, not a sibling's.
+        // Capture the closing tab's scope-claim owner key *before* it's
+        // removed, so we can auto-release its claims — a closed tab never holds
+        // a stale one. `claim_owner` is unique per tab, so this drops exactly
+        // its claims, not a sibling's.
         let closing_id = self
             .runtime
             .project()
@@ -742,7 +742,7 @@ impl App {
             }
         }
         // Otherwise the replacement carries a fresh `claim_owner`, so the old
-        // child's P2 scope claims can never be released by it — drop them now
+        // child's scope claims can never be released by it — drop them now
         // (mirrors `close_active_tab_now`) instead of orphaning them.
         if !restart.resumes {
             self.state.scope_registry.retain(|c| c.owner != owner);
@@ -887,8 +887,8 @@ impl App {
 }
 
 /// What a test lists for the jar at a socket, run once where a restart has
-/// read that jar and its start hasn't yet looked: the window in which a jar
-/// can go (#1792, the refuter's round 4).
+/// read that jar and its start hasn't yet looked: the window in which a jar can
+/// go (#1792).
 #[cfg(test)]
 pub(super) static BETWEEN_READ_AND_START: std::sync::Mutex<Vec<(std::path::PathBuf, Between)>> =
     std::sync::Mutex::new(Vec::new());

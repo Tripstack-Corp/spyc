@@ -255,9 +255,9 @@ mod checks {
 
     /// A refusal that answers no frame of the input's, heard while no input
     /// waits on the jar, is said as the jar's refusal of a request, never
-    /// kept for the input (C4). The upgrade's answer comes behind it on the
-    /// same connection, so once the upgrade has its answer, the tab has heard
-    /// the refusal.
+    /// kept for the input. The upgrade's answer comes behind it on the same
+    /// connection, so once the upgrade has its answer, the tab has heard the
+    /// refusal.
     #[test]
     fn a_refusal_while_no_input_waits_is_said_never_kept_for_the_input() {
         use super::super::fake::host_in_fake_jar;

@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 
 use super::super::{App, Deadline, RunCtx};
 
-/// P3-2 debounce window: persist this long after the last session-relevant
-/// change. Bounds SIGKILL data loss to ~this window while coalescing bursts of
+/// Debounce window: persist this long after the last session-relevant change.
+/// Bounds SIGKILL data loss to ~this window while coalescing bursts of
 /// navigation / tab churn — short enough to be recovery-sufficient, long enough
 /// not to write on every keystroke.
 const AUTOSAVE_DEBOUNCE: Duration = Duration::from_secs(2);
@@ -210,13 +210,13 @@ impl App {
         Some(failing.why.clone())
     }
 
-    /// P3-2 crash-sufficient autosave (PRE-recv settle). Debounce: a
+    /// Crash-sufficient autosave (PRE-recv settle). Debounce: a
     /// session-relevant change arms `Deadline::Autosave` `AUTOSAVE_DEBOUNCE`
     /// out; when it has passed, persist, on a worker (`autosave_worker`). A
-    /// start that landed is saved without the wait, once no other is under
-    /// way (#2539). A save that failed is due again after its wait. Only armed
-    /// while there is something to save ⇒ a clean/idle session wakes nothing
-    /// (0 dps). Needs a redraw only when it flashes a failure.
+    /// start that landed is saved without the wait, once no other is under way
+    /// (#2539). A save that failed is due again after its wait. Only armed
+    /// while there is something to save ⇒ a clean/idle session wakes nothing (0
+    /// dps). Needs a redraw only when it flashes a failure.
     pub(crate) fn settle_autosave(&mut self, now: Instant, ctx: &mut RunCtx) {
         // A bare launch (no tabs, split or scope claims) never writes an empty
         // session, which would take a picker slot. Once this spyc has saved

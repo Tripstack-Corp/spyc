@@ -4,10 +4,9 @@
 //! walker progresses. Re-rank runs on every keystroke and on every
 //! fresh batch arrival (cheap: ~1us per candidate).
 //!
-//! Extracted from `app/mod.rs` (REFACTOR_PLAN Phase 1 + the impl-extraction
-//! sweep). Fields are `pub` (built via a struct literal). The `F` open /
-//! render / key-handler `impl App` methods live here too (`pub`, called from
-//! `actions` / `key_dispatch` / the run loop).
+//! Fields are `pub` (built via a struct literal). The `F` open / render /
+//! key-handler `impl App` methods live here too (`pub`, called from `actions` /
+//! `key_dispatch` / the run loop).
 //!
 //! Key handling splits the `route.rs` / `focus.rs` way: the pure
 //! [`decide_find_picker_key`] maps a `Copy` snapshot + key to a
@@ -162,10 +161,10 @@ impl App {
         let root = self.state.tool_root(self.state.focused_side());
         let (tx, rx) = std::sync::mpsc::channel();
         let walk_root = root.clone();
-        // MVU Phase 3d: wake the loop on each candidate batch (via
-        // WakingSender) and once more after the walk returns — that final
-        // wake drives the last drain_walk, which sees the rx disconnect and
-        // flips `walk_complete` (title → final count) without the poll floor.
+        // Wake the loop on each candidate batch (via WakingSender) and once
+        // more after the walk returns — that final wake drives the last
+        // drain_walk, which sees the rx disconnect and flips `walk_complete`
+        // (title → final count).
         let wake = self.make_find_wake();
         let final_wake = std::sync::Arc::clone(&wake);
         let tx = crate::fs::WakingSender::new(tx, wake);

@@ -11,13 +11,13 @@ use crate::app::{App, ForegroundExec, PagerReturn, image_ops, mermaid_ops, workt
 
 impl App {
     /// Execute a tick's worth of effects, in emission order. The **sole**
-    /// side-effect executor for the run loop (MVU Phase 4).
+    /// side-effect executor for the run loop.
     ///
-    /// Borrow split: A-class effects (later slices) need `&mut self`;
-    /// `ForegroundExec` needs `terminal` AND the loop-local
-    /// `foreground_exec` (which owns the park/ack `Arc`s and is *not*
-    /// reachable through `&mut self`), so `fg` is passed in. The three
-    /// borrows are disjoint — `ForegroundExec::run` takes `&self`.
+    /// Borrow split: A-class effects need `&mut self`; `ForegroundExec` needs
+    /// `terminal` AND the loop-local `foreground_exec` (which owns the park/ack
+    /// `Arc`s and is *not* reachable through `&mut self`), so `fg` is passed
+    /// in. The three borrows are disjoint — `ForegroundExec::run` takes
+    /// `&self`.
     pub(in crate::app) fn run_effects(
         &mut self,
         effects: Vec<Effect>,
@@ -116,12 +116,12 @@ impl App {
                 Effect::SetMouseMode { capture } => self.set_mouse_mode(terminal, capture),
                 Effect::SetKeyEventTypes { on } => self.set_key_event_types(terminal, on),
                 Effect::Notify { system, osc9, bell } => notify(system, osc9, bell),
-                // C-class: the chdir de-IO fork (MVU Phase 5). The blocking
-                // listing read runs here in the executor — never in the pure
-                // `apply()` transition that emitted us — then focus + flash via
-                // the shared `change_dir`. Synchronous: it completes before the
-                // next render, so the first post-action frame shows the new dir
-                // (mark-jump / `..` / `gs` / `gp` / `gh` / prev-dir).
+                // C-class: the chdir. The blocking listing read runs here in
+                // the executor — never in the pure `apply()` transition that
+                // emitted us — then focus + flash via the shared `change_dir`.
+                // Synchronous: it completes before the next render, so the
+                // first post-action frame shows the new dir (mark-jump / `..` /
+                // `gs` / `gp` / `gh` / prev-dir).
                 Effect::ChangeDir {
                     path,
                     focus,

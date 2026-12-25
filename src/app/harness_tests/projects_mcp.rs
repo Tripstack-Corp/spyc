@@ -1,5 +1,5 @@
-//! #99 step 3: an MCP connection answers for, and acts on, its own project,
-//! and an agent's acts for its own tab alone (#916).
+//! #99: an MCP connection answers for, and acts on, its own project, and an
+//! agent's acts for its own tab alone (#916).
 //!
 //! Two projects in one `App`: `a` is active, the one the user sees, and `b` is
 //! another, whose agent must neither read `a` nor move it. Most tests speak the

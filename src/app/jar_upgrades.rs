@@ -1,9 +1,9 @@
-//! S3: spyc upgrades the jars it owns to the build it starts jars from, so
-//! agents started on one install run on under the next with nothing restarted
-//! (R33: same PID, program and connections). Once startup has settled and the
-//! jar store has this build's entry, the loop looks at one tab at a time, on a
-//! worker: a jar on this build already is left alone, any other is asked to
-//! upgrade, and its `upgraded` answer must name this build.
+//! spyc upgrades the jars it owns to the build it starts jars from, so agents
+//! started on one install run on under the next with nothing restarted
+//! (`JAR_PROTOCOL.md` R33: same PID, program and connections). Once startup has
+//! settled and the jar store has this build's entry, the loop looks at one tab
+//! at a time, on a worker: a jar on this build already is left alone, any other
+//! is asked to upgrade, and its `upgraded` answer must name this build.
 //!
 //! Never a jar mid-turn (its tab working, waiting on the user or on its
 //! background work), one still starting, one on a newer version than this
@@ -131,8 +131,8 @@ fn choose<'a>(
 }
 
 /// What an upgrade may name: an entry of this session's store, never the
-/// `spyc-jar` beside spyc or any other path, so an upgrade reads no file
-/// system but the store's (the owner's ruling on a hung mount).
+/// `spyc-jar` beside spyc or any other path, so an upgrade reads no file system
+/// but the store's (a hung mount elsewhere can't hold it).
 fn upgrade_target(binary: Option<Binary>) -> Option<PathBuf> {
     match binary? {
         Binary::Entry(entry) => Some(entry),
@@ -202,8 +202,8 @@ impl App {
     }
 
     /// Say, once a session, that jars start from the `spyc-jar` beside spyc
-    /// because the store's copy couldn't be used, and why (C11): the user
-    /// hears it, not only `:stderr`. Whether it said it now.
+    /// because the store's copy couldn't be used, and why: the user hears it,
+    /// not only `:stderr`. Whether it said it now.
     fn say_store_fallback(&mut self, binary: Option<&Binary>) -> bool {
         let Some(Binary::Beside(at, why)) = binary else {
             return false;
@@ -413,11 +413,10 @@ fn own_copy(named: &str, socket: &Path, entry: &Path) -> bool {
 }
 
 /// That the jar `says` a newer version than `build`'s, the store entry's: a
-/// running tab is never moved to an older build on its own (#1439, the owner's
-/// ruling). A jar outside a store has no version in its build's name, and says
-/// it first in its `jar` field. One that says neither, a stopped one, is known
-/// by the entry its process `runs`; one no version is found for is upgraded as
-/// any other.
+/// running tab is never moved to an older build on its own (#1439). A jar
+/// outside a store has no version in its build's name, and says it first in its
+/// `jar` field. One that says neither, a stopped one, is known by the entry its
+/// process `runs`; one no version is found for is upgraded as any other.
 fn newer(
     says: &[(String, String)],
     runs: impl FnOnce() -> Option<String>,
@@ -463,8 +462,8 @@ fn look(
         return newer;
     }
     let before = Image::of_jar(jar);
-    // C9: the jar's `upgraded` frame names the build it resumed as, the
-    // same name its description gives: no second, clocked look.
+    // The jar's `upgraded` frame names the build it resumed as, the same name
+    // its description gives: no second, clocked look.
     let read = |answer| match answer {
         UpgradeAnswer::Upgraded(now) if ours(&now) => Looked::Upgraded(build.to_string()),
         UpgradeAnswer::Upgraded(now) => Looked::Short(UpgradeAnswer::Refused(format!(
@@ -528,9 +527,9 @@ mod tests {
         assert_eq!(choose(&tabs, &ups, now), (None, None));
     }
 
-    /// C9: an upgrade the jar confirms (its `upgraded` frame names the build
-    /// it resumed as) is an upgrade, however slow the jar is to describe
-    /// itself after: the fake jar never answers a lookup.
+    /// An upgrade the jar confirms (its `upgraded` frame names the build it
+    /// resumed as) is an upgrade, however slow the jar is to describe itself
+    /// after: the fake jar never answers a lookup.
     #[test]
     fn an_upgrade_the_jar_confirms_is_one_however_slow_its_description() {
         use spyc_jar::proto::Msg;
@@ -644,8 +643,7 @@ mod tests {
     /// The state root swapped for a link to another folder after spyc's start
     /// checked and held it, that folder holding a file in the store entry's
     /// place, as another user who can write above the root can: the path an
-    /// upgrade names to the jar leads to the checked entry, never to theirs
-    /// (refuter round 3, finding 1).
+    /// upgrade names to the jar leads to the checked entry, never to theirs.
     #[cfg(target_os = "linux")]
     #[test]
     fn an_upgrade_names_the_checked_entry_after_a_root_swap() {
@@ -705,9 +703,8 @@ mod tests {
         drop(host);
     }
 
-    /// The owner's ruling on a hung mount, part (a): an upgrade names an
-    /// entry of the store, never the `spyc-jar` beside spyc, and nothing when
-    /// the store has no answer yet.
+    /// An upgrade names an entry of the store, never the `spyc-jar` beside
+    /// spyc, and nothing when the store has no answer yet.
     #[test]
     fn an_upgrade_names_only_an_entry_of_the_store() {
         let entry = PathBuf::from("/state/jar-store/2.5.0-test-0123456789ab/spyc-jar");
@@ -788,8 +785,7 @@ mod tests {
         })
     }
 
-    /// Refuter round 3: a request built inside a call or an `if let` is
-    /// found; a pattern isn't.
+    /// A request built inside a call or an `if let` is found; a pattern isn't.
     #[test]
     fn a_request_built_anywhere_is_found_and_a_pattern_isnt() {
         for built in [
@@ -810,8 +806,8 @@ mod tests {
         }
     }
 
-    /// C11: the store's fallback to the `spyc-jar` beside spyc is said to
-    /// the user, once, with its reason.
+    /// The store's fallback to the `spyc-jar` beside spyc is said to the user,
+    /// once, with its reason.
     #[test]
     fn the_stores_fallback_is_said_once() {
         let dir = tempfile::tempdir().unwrap();
@@ -830,10 +826,9 @@ mod tests {
         assert!(!app.say_store_fallback(Some(&beside)), "said once");
     }
 
-    /// S14 of the upgrade analysis: a rejected or failed upgrade stops
-    /// upgrades for this session only, and a jar busy past its last pause is
-    /// left for the next start. Nothing of either is saved: the next spyc
-    /// asks every jar again.
+    /// A rejected or failed upgrade stops upgrades for this session only, and a
+    /// jar busy past its last pause is left for the next start. Nothing of
+    /// either is saved: the next spyc asks every jar again.
     #[test]
     fn a_refused_upgrade_stops_this_session_only() {
         let dir = tempfile::tempdir().unwrap();
@@ -961,9 +956,9 @@ mod tests {
         }
     }
 
-    /// #2345, owner ruling 76.6: a jar busy past its last try is said to have
-    /// stayed on its build, with what each try was answered, a reason given
-    /// more than once counted, and upgrades go on.
+    /// #2345: a jar busy past its last try is said to have stayed on its build,
+    /// with what each try was answered, a reason given more than once counted,
+    /// and upgrades go on.
     #[test]
     fn a_jar_busy_past_its_last_try_says_what_each_try_met() {
         let dir = tempfile::tempdir().unwrap();

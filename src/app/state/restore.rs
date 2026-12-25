@@ -56,12 +56,12 @@ impl AppState {
     }
 
     /// After a rebuild of column `side`: the cursor back on the file a restore
-    /// put it on, while that file is listed (G6 of the 3.0 review). A rebuild
-    /// keeps the cursor's row number, so rows listed above it, or a column
-    /// that lists nothing until its git walk lands (`=git`), would leave it on
-    /// another file, and the next `dd` act on that one. It lets go once the
-    /// user moves the cursor or the column its directory or its view, and once
-    /// the column's first git walk has landed (`App::apply_git_worker_result`).
+    /// put it on, while that file is listed (#1436). A rebuild keeps the
+    /// cursor's row number, so rows listed above it, or a column that lists
+    /// nothing until its git walk lands (`=git`), would leave it on another
+    /// file, and the next `dd` act on that one. It lets go once the user moves
+    /// the cursor or the column its directory or its view, and once the
+    /// column's first git walk has landed (`App::apply_git_worker_result`).
     pub(super) fn keep_restored_cursor(&mut self, side: Side, was_at: usize) {
         let col = self.col_mut(side);
         if col.view != View::Dir {

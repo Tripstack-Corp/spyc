@@ -1,8 +1,8 @@
 //! `spyc attach`'s question about a session whose spyc runs from a file
 //! replaced since: this spyc, installed there now. Older than the session's,
-//! it is called older, and the answer when none is given is no (#1439, the
-//! owner's ruling); of the same version, a newer one, or one the session's
-//! spyc doesn't say, it is an upgrade, and the answer is yes.
+//! it is called older, and the answer when none is given is no (#1439); of
+//! the same version, a newer one, or one the session's spyc doesn't say, it
+//! is an upgrade, and the answer is yes.
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
@@ -80,8 +80,8 @@ mod tests {
         (taken, String::from_utf8(said).unwrap())
     }
 
-    /// #1439, the owner's ruling: an older install is called older, and only a
-    /// `y` or a `yes` moves the session to it.
+    /// #1439: an older install is called older, and only a `y` or a `yes`
+    /// moves the session to it.
     #[test]
     fn an_older_install_is_called_older_and_no_is_the_default() {
         for (answer, moves) in [

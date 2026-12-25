@@ -1,6 +1,6 @@
-//! A quit's end of the tabs still starting (owner ruling 93): `:q`, and
-//! `spyc shutdown`, end every tab's program, a tab whose start is still on
-//! its worker included, as they end a landed tab's.
+//! A quit's end of the tabs still starting: `:q`, and `spyc shutdown`, end
+//! every tab's program, a tab whose start is still on its worker included, as
+//! they end a landed tab's.
 //!
 //! By then the teardown has ended each tab's stand-in, which tells its start
 //! the tab wants nothing (`jar::Watch::wanted`): a start not yet past its

@@ -286,9 +286,9 @@ fn a_program_of_another_boot_left_nothing_here() {
     assert_eq!(here, vec![member], "this boot's program's survivor");
 }
 
-/// #1708, the refuter's: an exact start of 0 is none, as a start in seconds
-/// of 0 is, so a record with good seconds and a zero exact field is judged
-/// by its seconds, read from a file or held in memory.
+/// #1708: an exact start of 0 is none, as a start in seconds of 0 is, so a
+/// record with good seconds and a zero exact field is judged by its seconds,
+/// read from a file or held in memory.
 #[test]
 fn a_zero_exact_start_is_none_and_the_seconds_decide() {
     let me = std::process::id();
@@ -315,9 +315,9 @@ fn a_zero_exact_start_is_none_and_the_seconds_decide() {
     assert!(runs(held), "a zero exact start in memory read as a start");
 }
 
-/// #1708, the refuter's (#1438's rule): an exact field of the wrong shape is
-/// none, and the record holding it still loads, a jar's and a manifest's
-/// alike, so no session is lost to it.
+/// #1708, by #1438's rule: an exact field of the wrong shape is none, and the
+/// record holding it still loads, a jar's and a manifest's alike, so no
+/// session is lost to it.
 #[test]
 fn a_malformed_exact_field_is_none_and_its_record_still_loads() {
     let me = std::process::id();
@@ -351,9 +351,8 @@ fn a_malformed_exact_field_is_none_and_its_record_still_loads() {
     }
 }
 
-/// #1708, the refuter's round 2: this boot's id, read through
-/// `this_boot`'s own path, is read again after a read that fails rather
-/// than held as none.
+/// #1708: this boot's id, read through `this_boot`'s own path, is read again
+/// after a read that fails rather than held as none.
 #[test]
 fn a_boot_id_read_that_fails_is_read_again() {
     use crate::proc_group::exact::this_boot_from;

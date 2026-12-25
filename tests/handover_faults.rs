@@ -1,11 +1,11 @@
 #![cfg(unix)]
-//! G2 of the 3.0 review: spyc killed at each named point of a handover
-//! (`handover_fault`: a debug build's `SPYC_HANDOVER_FAULT`) loses no jar,
-//! starts no program twice, and leaves its session to come back whole, each
-//! tab on the jar it had: by `spyc -r`, or, where the session's own jar
-//! runs, by the spyc there, which `spyc attach` reaches. Driven through the
-//! binaries, every directory the test's own. Each tab's program adds its pid
-//! to a file as it starts, so a second start shows.
+//! #1451: spyc killed at each named point of a handover (`handover_fault`: a
+//! debug build's `SPYC_HANDOVER_FAULT`) loses no jar, starts no program
+//! twice, and leaves its session to come back whole, each tab on the jar it
+//! had: by `spyc -r`, or, where the session's own jar runs, by the spyc
+//! there, which `spyc attach` reaches. Driven through the binaries, every
+//! directory the test's own. Each tab's program adds its pid to a file as it
+//! starts, so a second start shows.
 // Helpers outside `#[test]` fns, where `.config/clippy.toml`'s test allowance stops.
 #![allow(clippy::unwrap_used)]
 
@@ -2220,11 +2220,10 @@ fn opened_to_write(fifo: &Path) -> Option<Gate> {
     Gate::open_now(fifo).ok()
 }
 
-/// #1423 (the refuter's fourth round): the run-time check. A write in a
-/// handover with no fault point after it, however it is spelled, ends a
-/// debug build's spyc there and says which write and where.
-/// `SPYC_HANDOVER_FAULT=probe.unmarked-write` has `release_jars` save the
-/// session once more, with no point after it.
+/// #1423: the run-time check. A write in a handover with no fault point after
+/// it, however it is spelled, ends a debug build's spyc there and says which
+/// write and where. `SPYC_HANDOVER_FAULT=probe.unmarked-write` has
+/// `release_jars` save the session once more, with no point after it.
 #[test]
 fn a_write_with_no_point_after_it_ends_the_handover_and_says_so() {
     let _turn = Turn::take();
@@ -2261,10 +2260,10 @@ fn a_write_with_no_point_after_it_ends_the_handover_and_says_so() {
     );
 }
 
-/// #1423 (the refuter's fifth round): a write on a worker a handover starts,
-/// with no fault point after it, is found as one on the handover's own
-/// thread is. `SPYC_HANDOVER_FAULT=probe.worker-write` has `:detach tab`'s
-/// session-jar worker save a session once more after its point.
+/// #1423: a write on a worker a handover starts, with no fault point after
+/// it, is found as one on the handover's own thread is.
+/// `SPYC_HANDOVER_FAULT=probe.worker-write` has `:detach tab`'s session-jar
+/// worker save a session once more after its point.
 #[test]
 fn a_write_on_a_handovers_worker_with_no_point_after_it_is_found() {
     let _turn = Turn::take();
@@ -2294,12 +2293,11 @@ fn a_write_on_a_handovers_worker_with_no_point_after_it_is_found() {
     );
 }
 
-/// The refuter's sixth round on #1423: a spyc with no tabs of its own runs
-/// `:attach project` while a jar a crash left (its socket, lock and token)
-/// is old enough to sweep. Its first jar is one the take starts on a worker
-/// inside the handover's step; the jar sweep runs at a spyc's first jar, and
-/// its token forgets are no handover's writes. The take brings every tab back
-/// and no run-time check fires.
+/// #1423: a spyc with no tabs of its own runs `:attach project` while a jar a
+/// crash left (its socket, lock and token) is old enough to sweep. Its first
+/// jar is one the take starts on a worker inside the handover's step; the jar
+/// sweep runs at a spyc's first jar, and its token forgets are no handover's
+/// writes. The take brings every tab back and no run-time check fires.
 #[test]
 fn a_stale_jar_swept_at_a_takes_first_jar_fires_no_check() {
     let _turn = Turn::take();
@@ -2349,12 +2347,11 @@ fn a_stale_jar_swept_at_a_takes_first_jar_fires_no_check() {
     no_check_fired(&world, "after the take");
 }
 
-/// The refuter's sixth round on #1423: `:detach project alpha`, then a new
-/// tab in the project that stays. The tab's jar starts on its own worker, no
-/// step of the handover's: its token is no handover's write, and no run-time
-/// check fires. Keys are dropped while the moved session's jar starts
-/// (#2037), so the tab is opened once the move is done: one typed sooner is
-/// dropped.
+/// #1423: `:detach project alpha`, then a new tab in the project that stays.
+/// The tab's jar starts on its own worker, no step of the handover's: its
+/// token is no handover's write, and no run-time check fires. Keys are
+/// dropped while the moved session's jar starts (#2037), so the tab is opened
+/// once the move is done: one typed sooner is dropped.
 #[test]
 fn a_tab_opened_after_a_move_fires_no_check() {
     let _turn = Turn::take();

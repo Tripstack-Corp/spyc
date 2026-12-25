@@ -1,6 +1,4 @@
-//! Pager visual / block / placement selection + state-clamp tests,
-//! split out of `pager/tests.rs` (800-LoC campaign). Behaviour-identical;
-//! relocated verbatim.
+//! Pager visual / block / placement selection + state-clamp tests.
 
 use super::*;
 
@@ -215,7 +213,7 @@ fn visual_status_pluralizes_correctly_for_single_line() {
     assert!(s.contains("(1 line)"), "expected singular, got: {s}");
 }
 
-// ── v1.5 Phase 4: visual block (columnar) mode ─────────────────
+// ── Visual block (columnar) mode ───────────────────────────────
 
 fn block_view_with(content: &[&str]) -> PagerView {
     PagerView::new_plain("v", content.iter().map(|&s| s.to_string()).collect())

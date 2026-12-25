@@ -1,8 +1,8 @@
 //! A tab closed, or its spyc quit, while its program is still being taken back
 //! from its jar: here the session's spyc waits for a `spyc-jar` that hasn't
 //! said its build (#1926), so no tab is back yet. The program is ended in the
-//! jar it runs in, which needs nothing of the new `spyc-jar` (owner ruling
-//! 93), and one whose own jar doesn't answer is named.
+//! jar it runs in, which needs nothing of the new `spyc-jar`, and one whose
+//! own jar doesn't answer is named.
 //!
 //! Each program ignores the ask to end and the hangup, so only a kill ends it.
 //!

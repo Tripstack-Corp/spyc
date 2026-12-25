@@ -3,7 +3,7 @@
 //! protects (the SPYC-TRAPs `jar-start-marked-first` and
 //! `jar-look-reads-sessions-last`), the window between a take-back's
 //! tries (#1793), `app.new`, just before `App::new` with the terminal
-//! already taken (G8i), and a spyc giving its session up (#1943):
+//! already taken (#1448), and a spyc giving its session up (#1943):
 //! `release.answer`, its socket thread holding the loop's answer to
 //! `spyc/release` before it writes it, `release.written`, once that write
 //! has returned, `release.severed`, every jar let go and the context files

@@ -1,5 +1,5 @@
-//! #99 step 5d: a switch to another project brings it up to date, and what
-//! the project left behind was doing carries on.
+//! #99: a switch to another project brings it up to date, and what the
+//! project left behind was doing carries on.
 //!
 //! Two projects in one `App`: `x`, where the user starts, and `y`. Neither the
 //! watcher nor the git poll looks at a project the user isn't in, so whatever

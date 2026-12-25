@@ -65,8 +65,8 @@ pub mod reason {
 pub enum Role {
     Owner = 1,
     Reader = 2,
-    /// R30a: asks only `Describe` and `Ping`, and needs no token: what a
-    /// jar says of itself reveals nothing to type into or watch it with.
+    /// Asks only `Describe` and `Ping`, and needs no token: what a jar says of
+    /// itself reveals nothing to type into or watch it with.
     Lookup = 3,
     /// The jar's own program, known by its pid rather than a token: it hears
     /// when a client attaches and detaches, and may ask the jar to detach it.
@@ -110,8 +110,9 @@ impl JarSignal {
     }
 }
 
-/// The two snapshot formats (R17a): the engine's binary snapshot, valid for
-/// the same build only, and its VT formatter emit, portable across versions.
+/// The two snapshot formats (`JAR_PROTOCOL.md` R17a): the engine's binary
+/// snapshot, valid for the same build only, and its VT formatter emit, portable
+/// across versions.
 pub const SNAPSHOT_BINARY: u16 = 1;
 pub const SNAPSHOT_VT: u16 = 2;
 
@@ -130,18 +131,18 @@ pub enum Msg {
     Hello {
         version: u16,
         role: Role,
-        /// R26: the jar's token, which every role but [`Role::Lookup`] must
-        /// present. On the wire it is length-prefixed (`u16`), and whatever
-        /// follows it is left for capabilities (R34), which a jar that knows
-        /// none reads past.
+        /// The jar's token, which every role but [`Role::Lookup`] must present
+        /// (`JAR_PROTOCOL.md` R26). On the wire it is length-prefixed (`u16`),
+        /// and whatever follows it is left for capabilities, which a jar that
+        /// knows none reads past.
         token: Vec<u8>,
     },
     Input {
         bytes: Vec<u8>,
     },
-    /// The owner's answer to one of the program's terminal queries (R15):
-    /// written to the PTY as input is, but its own kind, so a replayed query
-    /// is never answered by mistake.
+    /// The owner's answer to one of the program's terminal queries
+    /// (`JAR_PROTOCOL.md` R15): written to the PTY as input is, but its own
+    /// kind, so a replayed query is never answered by mistake.
     Reply {
         bytes: Vec<u8>,
     },
@@ -151,7 +152,7 @@ pub enum Msg {
         px_w: u16,
         px_h: u16,
     },
-    /// The owner has parsed every byte before `offset` (R11).
+    /// The owner has parsed every byte before `offset` (`JAR_PROTOCOL.md` R11).
     Ack {
         offset: u64,
     },
@@ -183,13 +184,13 @@ pub enum Msg {
         offset: u64,
         bytes: Vec<u8>,
     },
-    /// The PTY took this size at `offset` (R9a).
+    /// The PTY took this size at `offset`.
     Resized {
         offset: u64,
         rows: u16,
         cols: u16,
     },
-    /// Bytes `from..to` were dropped (R12a).
+    /// Bytes `from..to` were dropped.
     Gap {
         from: u64,
         to: u64,
@@ -211,14 +212,14 @@ pub enum Msg {
     Unsupported {
         kind: u8,
     },
-    /// The PTY's foreground process group changed (R4): `tcgetpgrp`, which
-    /// only the master's holder can read.
+    /// The PTY's foreground process group changed: `tcgetpgrp`, which only the
+    /// master's holder can read.
     Foreground {
         pgid: u32,
     },
-    /// Stage 3 (R33): replace the jar's binary with the one at `binary`, which
-    /// must first accept the jar's handover blob. Only a connection that
-    /// presented the token may ask.
+    /// Replace the jar's binary with the one at `binary`, which must first
+    /// accept the jar's handover blob (`JAR_PROTOCOL.md` R33). Only a
+    /// connection that presented the token may ask.
     Upgrade {
         binary: String,
     },
@@ -228,12 +229,11 @@ pub enum Msg {
     Upgraded {
         build: String,
     },
-    /// R31: ask the jar to describe itself. Any role may, [`Role::Lookup`]
-    /// included.
+    /// Ask the jar to describe itself. Any role may, [`Role::Lookup`] included.
     Describe,
-    /// R18: one entry in the jar's key/value store, which the owner writes.
-    /// `owner_mcp` is where the owner's MCP socket is (R30a); the jar forgets
-    /// it when the owner goes.
+    /// One entry in the jar's key/value store, which the owner writes
+    /// (`JAR_PROTOCOL.md` R18). `owner_mcp` is where the owner's MCP socket is;
+    /// the jar forgets it when the owner goes.
     SetInfo {
         key: String,
         value: String,
@@ -629,7 +629,7 @@ impl Cursor<'_> {
         let version = self.u16()?;
         let role = Role::from_wire(self.u8()?).ok_or(ReadError::Malformed("unknown role"))?;
         let n = usize::from(self.u16()?);
-        // What follows the token is for capabilities (R34).
+        // What follows the token is for capabilities.
         let (token, _) = self
             .0
             .split_at_checked(n)

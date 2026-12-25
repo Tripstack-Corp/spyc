@@ -381,7 +381,7 @@ impl AppState {
                 }
             }
             // `g w` — jump the FOCUSED column to its OWN repo/worktree root
-            // (per-column, from PR E's `current_repo_root`). `g h` jumps to the
+            // (per-column, from its `current_repo_root`). `g h` jumps to the
             // overall PROJECT_HOME; this is the column-bound worktree home.
             Action::JumpWorktreeRoot => match self.cur().git_cache.current_repo_root.clone() {
                 Some(root) => {

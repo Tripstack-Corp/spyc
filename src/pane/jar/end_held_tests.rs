@@ -280,8 +280,8 @@ mod checks {
 
     /// Once the kill has gone, the restart's connection outlasts the jar's
     /// deadline, however long the program's end takes to come: the restart
-    /// is heard from, so the jar keeps it, and no timer refuses it (the
-    /// refuter's round 2, #1792). The end comes over that one connection.
+    /// is heard from, so the jar keeps it, and no timer refuses it (#1792).
+    /// The end comes over that one connection.
     #[test]
     fn a_restart_waiting_on_its_programs_end_keeps_its_connection() {
         let dir = TestDir::new("jw");
@@ -314,7 +314,7 @@ mod checks {
     /// A live tab's restart whose jar reads its own connection but never
     /// answers the restart's ping, as a stopped jar doesn't, is refused
     /// having sent the program nothing: no kill waits in the connection for
-    /// the jar to carry out when it reads again (#1792, the refuter's RF-A).
+    /// the jar to carry out when it reads again (#1792).
     #[test]
     fn a_restart_whose_jar_doesnt_answer_its_own_connection_sends_nothing() {
         let (jar, host) = host_in_deaf_fake_jar(4242);
@@ -338,13 +338,13 @@ mod checks {
     }
 
     /// A connection's end is no exit: a jar that drops each owner while it
-    /// still runs, and so may its program, is refused, never read as ended
-    /// (the refuter's probe): at the restart's bound while no kill has
-    /// reached it, and as its connection closes once one has. It is asked
-    /// again at most once a `LET_GO_POLL`, never in a spin: each ask
-    /// after the first comes a poll after the one before, and none comes past
-    /// the restart's bound, so there are at most as many as polls fit in it,
-    /// and one more. Load only makes fewer.
+    /// still runs, and so may its program, is refused, never read as ended:
+    /// at the restart's bound while no kill has reached it, and as its
+    /// connection closes once one has. It is asked again at most once a
+    /// `LET_GO_POLL`, never in a spin: each ask after the first comes a poll
+    /// after the one before, and none comes past the restart's bound, so
+    /// there are at most as many as polls fit in it, and one more. Load only
+    /// makes fewer.
     #[test]
     fn a_jar_that_drops_each_owner_while_it_runs_is_refused_never_ended() {
         let dir = TestDir::new("jd");
@@ -437,12 +437,11 @@ mod checks {
     }
 
     /// Once the kill has gone, no timer refuses the restart, not even a
-    /// jar's look that comes round again (the refuter's round 3, mutant
-    /// 2098b): a jar that takes the kill, then takes its socket away and
-    /// closes the connection but runs on past the checks' time, is waited
-    /// out. Once it has gone, the program's end unseen, whether the program
-    /// outlived it is its caller's to look (`GoneUnseen`), never refused
-    /// as told to end.
+    /// jar's look that comes round again: a jar that takes the kill, then
+    /// takes its socket away and closes the connection but runs on past the
+    /// checks' time, is waited out. Once it has gone, the program's end
+    /// unseen, whether the program outlived it is its caller's to look
+    /// (`GoneUnseen`), never refused as told to end.
     #[test]
     fn a_jar_that_runs_on_past_the_checks_once_told_to_end_is_waited_out() {
         let dir = TestDir::new("jq");

@@ -1,10 +1,10 @@
 //! A child process's input and output as files, never pipes, wherever a
-//! reader waits for their end (slice A's finding, review 3.0 slice B). spyc
-//! spawns from many threads, and Rust on macOS marks a pipe close-on-exec
-//! only a moment after making it: a child another thread spawns in that
-//! moment keeps the pipe's writer, and a reader waiting for the end waits as
-//! long as that child lives. A file is close-on-exec from the first, nameless
-//! from the first, and ends where its bytes do, whoever else holds it.
+//! reader waits for their end (#1350). spyc spawns from many threads, and
+//! Rust on macOS marks a pipe close-on-exec only a moment after making it: a
+//! child another thread spawns in that moment keeps the pipe's writer, and a
+//! reader waiting for the end waits as long as that child lives. A file is
+//! close-on-exec from the first, nameless from the first, and ends where its
+//! bytes do, whoever else holds it.
 
 use std::fs::File;
 use std::io::{self, Read, Seek, Write};

@@ -1,7 +1,7 @@
 //! Ending the program a start was to take back, or to end first, when that
-//! start has gone without it: its tab closed, or spyc quits (owner ruling
-//! 93). It goes through the jar the program runs in, by its socket and token,
-//! so it needs nothing of the `spyc-jar` a start waits for (#1926).
+//! start has gone without it: its tab closed, or spyc quits. It goes through
+//! the jar the program runs in, by its socket and token, so it needs nothing
+//! of the `spyc-jar` a start waits for (#1926).
 //!
 //! It ends only the program the start was for: a jar that is another process
 //! than the record names is left alone, and so is one another spyc owns. It is

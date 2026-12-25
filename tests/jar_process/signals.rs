@@ -1,4 +1,4 @@
-//! The signals an owner sends the program (R3), whenever they come.
+//! The signals an owner sends the program, whenever they come.
 
 use super::*;
 
@@ -45,13 +45,13 @@ fn a_signal_sent_before_the_program_has_its_own_group_reaches_it() {
     );
 }
 
-/// Round 7 of slice J's refuter, a later note: an owner's signal never goes
-/// to a program that ended after the jar looked. `deliver_for` looked at the
-/// exit, then took the state's lock to send; an exit recorded between the
-/// two sent the signal to the reaped program's pid, which another process
-/// may have taken by then. The jar stands between the look and the lock
-/// (`signal-looked`) while the program ends; let go, the signal must be
-/// refused as for an ended program, and sent nowhere.
+/// An owner's signal never goes to a program that ended after the jar looked.
+/// `deliver_for` looks at the exit, then takes the state's lock to send, and
+/// looks again: an exit recorded between the two would otherwise send the
+/// signal to the reaped program's pid, which another process may have taken by
+/// then. The jar stands between the look and the lock (`signal-looked`) while
+/// the program ends; let go, the signal must be refused as for an ended
+/// program, and sent nowhere.
 #[test]
 fn a_signal_for_a_program_that_ended_meanwhile_goes_nowhere() {
     use spyc_jar::proto::reason;

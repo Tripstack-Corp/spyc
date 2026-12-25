@@ -1,5 +1,5 @@
 //! How long the jar has been silent, for the reader of its frames: when the
-//! reader asks it to answer, and when its tab says that it doesn't (C3).
+//! reader asks it to answer, and when its tab says that it doesn't (#1428).
 
 use std::time::Duration;
 
@@ -11,7 +11,7 @@ use super::super::PING_EVERY;
 const ASK_AFTER: Duration = PING_EVERY.saturating_add(Duration::from_millis(500));
 
 /// How long after its own ping a jar that has sent nothing is shown as not
-/// answering (C3): four of an idle owner's pings after it was last heard. It
+/// answering: four of an idle owner's pings after it was last heard. It
 /// decides only that label, which says no more than that: the connection
 /// stays, and the jar's next frame clears it.
 const ANSWER_DUE: Duration = PING_EVERY.saturating_mul(4).saturating_sub(ASK_AFTER);

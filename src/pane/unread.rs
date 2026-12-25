@@ -1,7 +1,7 @@
 //! Whether a jar may still hold input its program hasn't taken (#2613).
 //!
 //! A jar holds the input its program's terminal has no room for, and drops it
-//! as its owner goes (R21 in `docs/JAR_PROTOCOL.md`); no frame or description
+//! as its owner goes (`docs/JAR_PROTOCOL.md` R21); no frame or description
 //! says how much it holds. Two things spyc can see say it. Input a terminal
 //! surely holds ([`SURE`]), counted since the jar was last known to hold none
 //! (`InputWriter::given`), never waits in a jar. Past that, the terminal and

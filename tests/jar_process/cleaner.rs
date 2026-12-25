@@ -2,8 +2,7 @@
 //! there whose times are days old, and a jar's socket and lock file are
 //! otherwise never touched after they are made, so a jar that lived for days
 //! could lose both at once, and a spyc looking for it in the minute before
-//! its next socket check would start its program again (round 2 of slice J's
-//! refuter, R2-1).
+//! its next socket check would start its program again (#1425).
 
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -42,11 +41,11 @@ pub fn oldest_time(path: &Path) -> SystemTime {
     accessed.min(modified)
 }
 
-/// R2-1: a jar refreshes the times of its socket and lock file at each
-/// socket check, so a cleaner of `$TMPDIR` never finds them old. The test
-/// back-dates both while the jar stands at the start of a check
-/// (`socket-check`), lets it go, and reads their times once it has finished
-/// that check (`socket-checked`): both must have left the back-dated time.
+/// A jar refreshes the times of its socket and lock file at each socket check,
+/// so a cleaner of `$TMPDIR` never finds them old. The test back-dates both
+/// while the jar stands at the start of a check (`socket-check`), lets it go,
+/// and reads their times once it has finished that check (`socket-checked`):
+/// both must have left the back-dated time.
 #[test]
 fn a_jar_keeps_its_files_from_looking_old_to_a_cleaner() {
     let pause = Pause::new(&["socket-check", "socket-checked"]);

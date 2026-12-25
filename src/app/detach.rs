@@ -1,19 +1,18 @@
-//! `^d` and `:detach` (S4): the terminal goes, and spyc stays. spyc in its
-//! own jar (`pane::jar::session`) writes its terminal's reset and has the jar
-//! end the client (`settle_detach`). A plain spyc hands itself over first.
-//! It saves the session as no running spyc's, synced (`prepare_handover`),
-//! and starts the session's own jar, with a spyc running there at once told
-//! this spyc's pid, on a worker so the loop runs on (`apply_handover_starts`
-//! takes its answer). Meanwhile keys are dropped and nothing saves the
-//! session again (`session_out_of_hand`), so the session the new spyc
-//! restores is the one saved. When either fails it stays, and says why. Only
-//! then does it leave the loop, end each jar's connection as a crash would, and
-//! end, naming the session `spyc attach` takes (`hand_over`, from `lib.rs`).
-//! Letting the jars go (`release_jars`, for `^d`, `:upgrade` and another
-//! spyc's `:attach`) first marks every tab's pane moved
-//! (`mcp::panes_moved`): an agent's call from then until spyc exits is
-//! answered "not run", never as a call of a project that has closed, and its
-//! proxy follows the jar to the spyc that takes it (#2155).
+//! `^d` and `:detach`: the terminal goes, and spyc stays. spyc in its own jar
+//! (`pane::jar::session`) writes its terminal's reset and has the jar end the
+//! client (`settle_detach`). A plain spyc hands itself over first. It saves the
+//! session as no running spyc's, synced (`prepare_handover`), and starts the
+//! session's own jar, with a spyc running there at once told this spyc's pid,
+//! on a worker so the loop runs on (`apply_handover_starts` takes its answer).
+//! Meanwhile keys are dropped and nothing saves the session again
+//! (`session_out_of_hand`), so the session the new spyc restores is the one
+//! saved. When either fails it stays, and says why. Only then does it leave the
+//! loop, end each jar's connection as a crash would, and end, naming the
+//! session `spyc attach` takes (`hand_over`, from `lib.rs`). Letting the jars
+//! go (`release_jars`, for `^d`, `:upgrade` and another spyc's `:attach`) first
+//! marks every tab's pane moved (`mcp::panes_moved`): an agent's call from then
+//! until spyc exits is answered "not run", never as a call of a project that
+//! has closed, and its proxy follows the jar to the spyc that takes it (#2155).
 //! The spyc the jar starts restores the save this one made, by its id, and
 //! takes each jar back once this spyc has let it go (`restore_own_session`,
 //! `pane::jar::take`): until then it waits on each jar, never taking one for
@@ -649,9 +648,8 @@ impl App {
         self.wait_for_reads(&mut std::io::stderr());
         // One jar at a time, its queue sent and its connection ended before
         // the next's, under one deadline: each `released` point has let one
-        // more jar go. A capture's jar goes with the others, and the
-        // session's spyc takes it back as a background task (#1424, the
-        // owner's word).
+        // more jar go. A capture's jar goes with the others, and the session's
+        // spyc takes it back as a background task (#1424).
         let until = std::time::Instant::now() + crate::pane::jar::WRITE_STALL;
         for (what, host) in self.jar_hosts() {
             super::run::send_its_queue(&what, host, until, &mut std::io::stderr());
@@ -892,14 +890,13 @@ impl App {
 
     /// A control request (`method`, carrying `token`) is acted on only in a
     /// spyc that runs in a session jar of its own, and only with that
-    /// session's token (the 3.0 review, E1): any process of the user reaches
-    /// the socket, and one request would otherwise end spyc and every tab.
-    /// The token is checked by the jar itself, which holds the only copy
-    /// that counts (the socket thread asks it, `session::admits`), never by
-    /// the token file another process may have written. With the jar's
-    /// `refused`, this says so. No prompt: a detached spyc has no one to ask.
-    /// A refusal is flashed and logged, so the session shows who was turned
-    /// away.
+    /// session's token (#1406): any process of the user reaches the socket, and
+    /// one request would otherwise end spyc and every tab. The token is checked
+    /// by the jar itself, which holds the only copy that counts (the socket
+    /// thread asks it, `session::admits`), never by the token file another
+    /// process may have written. With the jar's `refused`, this says so. No
+    /// prompt: a detached spyc has no one to ask. A refusal is flashed and
+    /// logged, so the session shows who was turned away.
     fn authorize_control(
         &mut self,
         method: &str,
@@ -1075,10 +1072,9 @@ mod tests {
         });
     }
 
-    /// #1742, the owner's ruling: a `^d` whose session jar hasn't answered
-    /// says so on the status line, and how to stop waiting; `^d` before then
-    /// stops nothing, `^d` after it stops the wait, and the `^d` stays,
-    /// saying it stopped.
+    /// #1742: a `^d` whose session jar hasn't answered says so on the status
+    /// line, and how to stop waiting; `^d` before then stops nothing, `^d`
+    /// after it stops the wait, and the `^d` stays, saying it stopped.
     #[test]
     fn a_detach_whose_jar_hasnt_answered_says_so_and_ctrl_d_stops_it() {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -1266,8 +1262,8 @@ mod tests {
         });
     }
 
-    /// #1742, the refuter's: a rename on a refused bind is seen, not covered at
-    /// once by the start that follows it.
+    /// #1742: a rename on a refused bind is seen, not covered at once by the
+    /// start that follows it.
     #[test]
     fn a_detachs_rename_is_seen() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1354,9 +1350,9 @@ mod tests {
         });
     }
 
-    /// #1742, the refuter's: the spyc a `^d` starts restores the save its
-    /// `^d` made, named by its id, never a newer one going by the same name
-    /// that another spyc's `^d` made at the same moment.
+    /// #1742: the spyc a `^d` starts restores the save its `^d` made, named by
+    /// its id, never a newer one going by the same name that another spyc's
+    /// `^d` made at the same moment.
     #[test]
     fn a_handed_over_session_is_the_save_its_detach_made() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1426,9 +1422,9 @@ mod tests {
         });
     }
 
-    /// #1742, the refuter's fourth round: a `^d`'s rename passes over a name
-    /// an ended session left a log under, which its try would write the
-    /// session's history into beside that session's.
+    /// #1742: a `^d`'s rename passes over a name an ended session left a log
+    /// under, which its try would write the session's history into beside that
+    /// session's.
     #[test]
     fn a_name_taken_is_none_a_log_is_kept_under() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1464,10 +1460,10 @@ mod tests {
         assert!(then.replaced_by(&BinaryStamp::of(&path).unwrap()));
     }
 
-    /// Owner ruling 77: a link into a versioned folder moved to the next
-    /// version's file. A spyc that runs from the link's path finds a new
-    /// install there; one that runs from the old version's file finds none,
-    /// the install having left that file as it was.
+    /// A link into a versioned folder moved to the next version's file. A spyc
+    /// that runs from the link's path finds a new install there; one that runs
+    /// from the old version's file finds none, the install having left that
+    /// file as it was.
     #[test]
     fn a_link_moved_to_the_next_version_is_an_install_only_at_the_link() {
         let dir = tempfile::tempdir().unwrap();
@@ -1719,12 +1715,12 @@ mod tests {
         });
     }
 
-    /// #1742, the refuter's third round: a `^d` that takes another name, its
-    /// own another session's too, and stays keeps each line once, and where
-    /// a session goes by its name: the name it tried had a log of what this
-    /// session holds while the try lasted, gone once it is no session's;
-    /// what was noted meanwhile is in the log of the name it goes by again,
-    /// beside what the other session wrote there.
+    /// #1742: a `^d` that takes another name, its own another session's too,
+    /// and stays keeps each line once, and where a session goes by its name:
+    /// the name it tried had a log of what this session holds while the try
+    /// lasted, gone once it is no session's; what was noted meanwhile is in the
+    /// log of the name it goes by again, beside what the other session wrote
+    /// there.
     #[test]
     fn a_detach_that_renames_and_stays_keeps_each_line_once_where_it_belongs() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1855,10 +1851,10 @@ mod tests {
         });
     }
 
-    /// D1: a name the session's socket couldn't be bound at is refused when
+    /// #1379: a name the session's socket couldn't be bound at is refused when
     /// it's given, as `:name` and a click on the session's name give it, and
-    /// the session keeps the name it had: `^d` would otherwise start its jar
-    /// at a path no socket can have.
+    /// the session keeps the name it had: `^d` would otherwise start its jar at
+    /// a path no socket can have.
     #[test]
     fn a_name_whose_session_socket_would_not_fit_is_refused() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1933,11 +1929,10 @@ mod tests {
         assert!(app.input_held_for_handover(Some(&ctrl_d)));
     }
 
-    /// The owner's ruling of 2026-12-10, at `^d`: the session's name holds a
-    /// crash's leftovers, a socket nothing listens at, with a lock file
-    /// nothing holds or with none. `^d` starts its jar there, never refusing
-    /// as can't tell; held at `lock-taken`, that jar then hasn't answered,
-    /// and `^d` again stops it.
+    /// At `^d`, the session's name holds a crash's leftovers, a socket nothing
+    /// listens at, with a lock file nothing holds or with none. `^d` starts its
+    /// jar there, never refusing as can't tell; held at `lock-taken`, that jar
+    /// then hasn't answered, and `^d` again stops it.
     fn detach_at_a_dead_socket(lock_file: bool) {
         let tmp = tempfile::Builder::new()
             .prefix("dd")
@@ -1981,11 +1976,10 @@ mod tests {
         detach_at_a_dead_socket(true);
     }
 
-    /// The owner's rulings, at `^d`: a `^d` that can't tell who holds its
-    /// session's name stays under that name and says so, naming the socket;
-    /// it takes no other name, which only another session's jar there
-    /// does. Here a socket with no lock file beside it, something listening
-    /// there, turns a connection away with `EACCES`.
+    /// A `^d` that can't tell who holds its session's name stays under that
+    /// name and says so, naming the socket; it takes no other name, which only
+    /// another session's jar there does. Here a socket with no lock file beside
+    /// it, something listening there, turns a connection away with `EACCES`.
     #[test]
     fn a_detach_that_cant_tell_who_holds_its_name_stays_under_it() {
         use std::os::unix::fs::PermissionsExt;
@@ -2020,11 +2014,10 @@ mod tests {
         });
     }
 
-    /// The owner's ruling, at `^d`, its start's own worker and notes: the
-    /// jar never answers; the status line says so and how to stop; `^d`
-    /// again stops the wait, the worker ends that jar by its pid, and the
-    /// `^d` stays, saying so. The stop an earlier `^d` left set stops
-    /// nothing.
+    /// At `^d`, with its start's own worker and notes, the jar never answers;
+    /// the status line says so and how to stop; `^d` again stops the wait, the
+    /// worker ends that jar by its pid, and the `^d` stays, saying so. The stop
+    /// an earlier `^d` left set stops nothing.
     #[test]
     fn a_detach_whose_jar_never_answers_is_stopped_by_ctrl_d_again() {
         let tmp = tempfile::Builder::new()

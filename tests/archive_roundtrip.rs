@@ -60,7 +60,7 @@ macro_rules! row_names {
 }
 
 /// A zip mounts without extracting anything, lists its tree, and hands back one
-/// member's bytes on request — the read path PR 2 and PR 3 are built on.
+/// member's bytes on request.
 #[test]
 fn a_zip_indexes_lists_and_materializes_one_member() {
     let tmp = tempfile::tempdir().unwrap();

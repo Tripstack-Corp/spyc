@@ -4,10 +4,9 @@
 //! (`src/app/state.rs`); this method tries that first, then handles the
 //! arms that need terminal / pane / session access.
 //!
-//! Extracted from `app/mod.rs` (REFACTOR_PLAN Phase 2), same child-module
-//! `impl App` pattern as `render` / `pager_handler`: reads App's private
-//! state via the descendant rule, `pub` because `dispatch_prompt` in
-//! `app` calls it.
+//! The same child-module `impl App` pattern as `render` / `pager_handler`:
+//! reads App's private state via the descendant rule, `pub` because
+//! `dispatch_prompt` in `app` calls it.
 
 use crate::keymap::Action;
 use crate::pane::PaneTabs;
@@ -94,8 +93,8 @@ impl App {
             self.refresh_harpoon_for_limit(token);
         }
         // Try the pure-domain handler first, normalized to the unified
-        // `Update` (MVU Stage 3C). `Handled`/`Post` collapse into
-        // `Handled(effects)` (the run loop executes whatever's there).
+        // `Update`. `Handled`/`Post` collapse into `Handled(effects)` (the run
+        // loop executes whatever's there).
         match Update::from(self.state.dispatch_command(input)) {
             Update::Handled(effects) => return effects,
             Update::OpenPager(req) => {
@@ -526,9 +525,9 @@ pub(super) fn cmd_agent(app: &mut App, args: &str) -> Vec<Effect> {
     Vec::new()
 }
 
-/// Build the `:agent registry` dump — every P2 scope claim, with its owner
-/// tab's project while several are open, + the parked-waiter count. Pure read
-/// of the Model registry + Runtime waiters.
+/// Build the `:agent registry` dump — every scope claim, with its owner tab's
+/// project while several are open, + the parked-waiter count. Pure read of the
+/// Model registry + Runtime waiters.
 fn agent_registry_lines(app: &App) -> Vec<String> {
     let now = crate::sysinfo::epoch_secs();
     let mut out = vec![format!(

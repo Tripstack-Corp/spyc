@@ -1,13 +1,13 @@
 //! A pane's engine as a jar snapshot (`JAR_PROTOCOL.md`, R17 to R17c), in both
-//! forms every pane keeps (decision I).
+//! forms every pane keeps.
 //!
 //! The binary form is libghostty's own snapshot of the whole terminal,
 //! scrollback included. It is taken under the pane's parser lock, and only the
-//! same build and pin can decode it (R17a). The portable form is VT that any
-//! version replays: the formatter's emit, plus what its extras don't carry
-//! (R17c). It is made from the binary form in a scratch engine, so the pane's
-//! own engine stays unlocked meanwhile. `jar_fidelity` checks it against the
-//! binary form case by case.
+//! same build and pin can decode it. The portable form is VT that any version
+//! replays: the formatter's emit, plus what its extras don't carry. It is made
+//! from the binary form in a scratch engine, so the pane's own engine stays
+//! unlocked meanwhile. `jar_fidelity` checks it against the binary form case
+//! by case.
 
 use spyc_vt_sys::ffi;
 
@@ -470,7 +470,7 @@ mod costs {
 
     /// Thirty full agent panes go quiet at the same moment (a broadcast), each
     /// snapshotting on its own thread: binary under the lock, then the
-    /// portable form from it, off the lock (R17d).
+    /// portable form from it, off the lock.
     #[test]
     #[ignore = "a measurement, run in release by hand"]
     fn thirty_panes_at_once() {

@@ -1,8 +1,8 @@
-//! The state directory is this user's alone, whatever the umask (the owner's
-//! ruling of 2026-12-14): what spyc makes there is `0700` and `0600`, it
-//! trusts a directory there by the jars' one check, a state directory that
-//! isn't this user's stops spyc, and nothing in it that isn't this user's, or
-//! is a link, is read or written through.
+//! The state directory is this user's alone, whatever the umask: what spyc
+//! makes there is `0700` and `0600`, it trusts a directory there by the jars'
+//! one check, a state directory that isn't this user's stops spyc, and
+//! nothing in it that isn't this user's, or is a link, is read or written
+//! through.
 //!
 //! Another user is stood in for by [`super::private::as_uid`]: run as another
 //! uid, spyc sees what this user made as that user's, which a test can't make
@@ -334,8 +334,7 @@ fn a_state_directory_not_this_users_stops_spyc() {
 
 /// The state root swapped again and again for a link to another folder after
 /// spyc's start checked it, as another user who can write in the folder above
-/// it can: nothing spyc writes after the check goes through the link
-/// (refuter round 1, F1).
+/// it can: nothing spyc writes after the check goes through the link.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_state_root_swapped_after_its_check_redirects_no_write() {
@@ -424,11 +423,10 @@ fn contents(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
 }
 
 /// The state root renamed away after spyc's start checked and held it, and a
-/// link to a folder of the user's put in its place (refuter round 2, F3): the
-/// session save and its prune, a session's removal, the stderr logs' sweep,
-/// the MCP sidecars' and context files' sweeps and the start's health check
-/// write, read and delete nothing in that folder. What they do goes to the
-/// root spyc checked.
+/// link to a folder of the user's put in its place: the session save and its
+/// prune, a session's removal, the stderr logs' sweep, the MCP sidecars' and
+/// context files' sweeps and the start's health check write, read and delete
+/// nothing in that folder. What they do goes to the root spyc checked.
 #[test]
 fn nothing_follows_a_link_swapped_in_for_the_held_state_root() {
     let tmp = tempfile::tempdir().unwrap();
@@ -498,7 +496,7 @@ fn nothing_follows_a_link_swapped_in_for_the_held_state_root() {
 /// A jar's binary in the state directory's store is run through the root
 /// spyc's start checked and holds: with the root swapped for a link to a
 /// folder that holds another file in the same place, the path spyc runs
-/// names the checked file (refuter round 2, F3).
+/// names the checked file.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_store_binary_is_run_from_the_held_state_root() {
@@ -553,7 +551,7 @@ fn a_store_binary_not_this_users_is_refused() {
 
 /// A folder above the state root and below `$HOME` that is another user's
 /// stops spyc, naming it and its owner: that user could swap the state root
-/// for a link (refuter round 1, F1).
+/// for a link.
 #[test]
 fn a_folder_above_the_state_root_of_another_users_stops_spyc() {
     let tmp = tempfile::tempdir().unwrap();
@@ -574,7 +572,7 @@ fn a_folder_above_the_state_root_of_another_users_stops_spyc() {
 
 /// A link in the state directory, another user's at `<state>/sessions` say,
 /// stops spyc at its start, naming the link and who made it, as a folder
-/// there that isn't this user's does (refuter round 1, F2).
+/// there that isn't this user's does.
 #[test]
 fn a_link_in_the_state_directory_stops_spyc() {
     let tmp = tempfile::tempdir().unwrap();
@@ -659,7 +657,7 @@ fn an_old_command_history_others_could_write_is_not_read_back() {
 /// spyc left it at umask 002, read at a start and rewritten whole as the
 /// user adds to it, is moved aside, said once, never emptied: its lines are
 /// kept in `command_history.open-to-others`, and the new file holds none of
-/// them (refuter round 2, F4).
+/// them.
 #[test]
 fn an_old_command_history_others_could_write_is_moved_aside_whole() {
     let tmp = tempfile::tempdir().unwrap();
@@ -883,8 +881,7 @@ fn a_fifo_in_the_state_directory_holds_up_no_read_or_write() {
 /// A file in the state directory with a second link, as another user in its
 /// group can plant on macOS (which has no `protected_hardlinks`) to a file of
 /// this user's elsewhere, is never appended to or read: the file it shares
-/// stays as it was, and the next write starts a new one (refuter round 3,
-/// finding 3; condition 3's "refuses a link").
+/// stays as it was, and the next write starts a new one.
 #[test]
 fn a_state_file_with_a_second_link_is_never_written_through() {
     use std::io::Write as _;

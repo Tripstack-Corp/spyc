@@ -1,9 +1,6 @@
 //! Pane/overlay sizing: `^W +`/`^W -` resize, `^a z` zoom (and its
 //! layout-driven pty resize + fullscreen-tab follow-up), and the two pure
-//! geometry functions `PaneTabs`/overlays spawn at. Split out of
-//! `pane_tabs.rs` (a cohesive block per that file's own module doc — the
-//! file-size ratchet asked for a split once #99 step 1's accessor rewrite
-//! pushed it over 1,000 lines).
+//! geometry functions `PaneTabs`/overlays spawn at.
 
 use super::{App, StatusPosition, state};
 

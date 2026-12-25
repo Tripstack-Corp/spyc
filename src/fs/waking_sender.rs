@@ -1,8 +1,8 @@
-//! MVU Phase 3d: an mpsc `Sender` wrapper that fires a wake closure after
-//! every send, so a worker thread streaming onto a per-source channel also
-//! wakes the unified `App::run` event loop (which then re-drains that
-//! channel). Used for the finder walker and the pager-stream workers (grep /
-//! git-view / transcript) once the poll floor is gone.
+//! An mpsc `Sender` wrapper that fires a wake closure after every send, so a
+//! worker thread streaming onto a per-source channel also wakes the unified
+//! `App::run` event loop (which then re-drains that channel). Used for the
+//! finder walker and the pager-stream workers (grep / git-view / transcript):
+//! the loop blocks on its channel and polls none of theirs.
 //!
 //! Holds only an `Arc<dyn Fn() + Send + Sync>` — never `app::Message` — so
 //! `crate::fs` gains no dependency on the app layer. The app builds the wake

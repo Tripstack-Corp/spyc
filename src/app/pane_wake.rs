@@ -1,11 +1,9 @@
-//! MVU Phase 3b: pane wake identity + closure construction.
+//! Pane wake identity + closure construction.
 //!
-//! `SinkId` is a runtime-only, monotonically-allocated pane identifier
-//! carried by [`super::Wake::Pane`]. In 3b it only *labels* the
-//! wake — the loop re-scans every live pane on any `PaneOutput` rather than
-//! targeting by id — but it is the shared identity that 3c's
-//! `SinkOutput { sink }` (capture/task drains) and the later
-//! sink-reassignment work build on, so it is introduced here.
+//! `SinkId` is a runtime-only, monotonically-allocated identifier carried by
+//! [`super::Wake::Pane`] and [`super::Wake::Sink`]. It only *labels* the wake:
+//! the loop re-scans every live pane, capture and task on any of them rather
+//! than targeting by id.
 //!
 //! The wake closure is built here (in `crate::app`, where `Message` is in
 //! scope) and handed to `Pane::adopt` as an opaque [`crate::pane::PaneWake`]
@@ -64,13 +62,12 @@ impl App {
         })
     }
 
-    /// MVU Phase 3c: mint a `SinkId` and build a `Wake` for a main-loop-
-    /// drained capture/task. The fire closure sends `Wake::Sink`;
-    /// the fresh `pending` flag is the edge the `PtyHost` reader CASes and
-    /// the main loop clears (`clear_wake_pending`). Install it on the host
-    /// via `host.set_wake(...)`. No-op fire before `run()` installs the
-    /// sender — harmless: nothing is looping pre-`run()` (the old poll floor /
-    /// `MAX_IDLE_CAP` backstop is gone, MVU Phase 3c/3d).
+    /// Mint a `SinkId` and build a `Wake` for a main-loop-drained capture/task.
+    /// The fire closure sends `Wake::Sink`; the fresh `pending` flag is the
+    /// edge the `PtyHost` reader CASes and the main loop clears
+    /// (`clear_wake_pending`). Install it on the host via `host.set_wake(...)`.
+    /// No-op fire before `run()` installs the sender — harmless: nothing is
+    /// looping pre-`run()`.
     pub(crate) fn make_sink_wake(&mut self) -> crate::pane::pty_host::Wake {
         let sink = self.alloc_sink_id();
         let fire: PaneWake = match &self.runtime.pane_wake_tx {
@@ -106,9 +103,10 @@ impl App {
         }
     }
 
-    /// MVU Phase 3d: build the F-finder walker's wake — a payloadless
-    /// `Message::Wake(Wake::Find)` send (the candidates ride `FindPicker.walk_rx`,
-    /// re-drained by `drain_walk`). No-op before `run()` installs the sender.
+    /// Build the F-finder walker's wake — a payloadless
+    /// `Message::Wake(Wake::Find)` send (the candidates ride
+    /// `FindPicker.walk_rx`, re-drained by `drain_walk`). No-op before `run()`
+    /// installs the sender.
     pub(crate) fn make_find_wake(&self) -> PaneWake {
         match &self.runtime.pane_wake_tx {
             Some(tx) => {

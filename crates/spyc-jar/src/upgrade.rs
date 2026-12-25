@@ -1,4 +1,5 @@
-//! Stage 3 (R33): the jar replaces its own binary while its program runs on.
+//! The jar replaces its own binary while its program runs on
+//! (`JAR_PROTOCOL.md` R33).
 //!
 //! 1. Every thread that may hold bytes in flight parks at a safe point: the
 //!    PTY reader between reads, each connection's reader between frames and
@@ -14,7 +15,7 @@
 //!    end-of-file. The collector looks only at sockets that were once in
 //!    flight themselves, so the socketpair that carries them doesn't count as
 //!    holding them; the holder's copies do. The holder writes the blob into
-//!    the pipe, so the blob is only ever in memory (R19).
+//!    the pipe, so the blob is only ever in memory.
 //! 4. The pipe's read end, the listener, the PTY master and every connection
 //!    travel as `SCM_RIGHTS` over a socketpair whose other end becomes the new
 //!    image's standard input, so the new image receives them as owned
@@ -27,18 +28,17 @@
 //! the old jar runs on as if nothing happened. A new image that can't decode
 //! the blob or start from it holds what crossed instead (`held.rs`).
 //!
-//! Every step runs one file (decision L, [`crate::store`]): the named binary
-//! when it's an entry of the jar's store, or the jar's own copy of it, made
-//! before anything parks. The named path is never looked up again, so a
-//! file replaced there meanwhile never runs. The validator must print its
-//! proof line, since its exit status alone proves nothing, and it has one
-//! deadline for its exit and its output, after which its whole process
-//! group is ended.
+//! Every step runs one file ([`crate::store`]): the named binary when it's an
+//! entry of the jar's store, or the jar's own copy of it, made before anything
+//! parks. The named path is never looked up again, so a file replaced there
+//! meanwhile never runs. The validator must print its proof line, since its
+//! exit status alone proves nothing, and it has one deadline for its exit and
+//! its output, after which its whole process group is ended.
 //!
 //! Lookups and connections yet to say `hello` are neither waited for nor
-//! carried: they hold nothing, and are closed at the `exec` (review finding
-//! 5). Input the program hasn't taken can't be carried either, so an upgrade
-//! waits until there is none.
+//! carried: they hold nothing, and are closed at the `exec`. Input the program
+//! hasn't taken can't be carried either, so an upgrade waits until there is
+//! none.
 
 use std::collections::HashMap;
 use std::io::{IoSlice, Read, Write};
@@ -71,13 +71,12 @@ pub const FDS_TAG: &[u8; 8] = b"SPYCJARF";
 pub(crate) const HOLDER_ANSWER: Duration = Duration::from_secs(5);
 /// A holder's exit status when the machine can't give it what it needs now.
 ///
-/// It goes before it answers (no thread, review finding A2, or no watch on
-/// the jar's process for want of a descriptor or memory), and the upgrade
-/// is busy (reason 5) rather than failed. A signal other than a crash's
-/// (`validation::a_crash`) that ends the holder before it answers, as an
-/// out-of-memory killer's does, makes it busy too (#2070, owner ruling
-/// 76.6); any other exit before the answer, a crash among them, is the
-/// binary's failure (reason 7). No other exit of the binary gives it,
+/// It goes before it answers (no thread, or no watch on the jar's process for
+/// want of a descriptor or memory), and the upgrade is busy (reason 5) rather
+/// than failed. A signal other than a crash's (`validation::a_crash`) that ends
+/// the holder before it answers, as an out-of-memory killer's does, makes it
+/// busy too (#2070); any other exit before the answer, a crash among them, is
+/// the binary's failure (reason 7). No other exit of the binary gives it,
 /// `cli::WIRE_NOT_SERVED` (an unknown subcommand) above all: a jar reads
 /// this status for its whole life, so it is `EX_OSERR`, the binary's alone.
 pub const HOLDER_BUSY: i32 = 71;
@@ -139,10 +138,10 @@ pub(crate) fn begin(shared: &Arc<Shared>, reply: &Arc<Conn>, binary: String) {
         let shared = Arc::clone(shared);
         let reply = Arc::clone(reply);
         crate::threads::start_contained("jar-upgrade", move || {
-            // A panic here (S16, #1721) unwinds through the claim and the
-            // validator or holder it ran, each given back or ended as it
-            // drops; the hook has written it down. The requester hears it,
-            // unless it has its answer already.
+            // A panic here (#1721) unwinds through the claim and the validator
+            // or holder it ran, each given back or ended as it drops; the hook
+            // has written it down. The requester hears it, unless it has its
+            // answer already.
             let answered = AtomicBool::new(false);
             let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 run_upgrade(claim, &shared, &reply, &binary, &answered);
@@ -161,8 +160,8 @@ pub(crate) fn begin(shared: &Arc<Shared>, reply: &Arc<Conn>, binary: String) {
             }
         })
     };
-    // No thread for the upgrade (review finding B1): it is busy, and the
-    // claim went with the thread's closure, so the next one may run.
+    // No thread for the upgrade: it is busy, and the claim went with the
+    // thread's closure, so the next one may run.
     if let Err(e) = started {
         reply.send(
             shared,
@@ -175,9 +174,9 @@ pub(crate) fn begin(shared: &Arc<Shared>, reply: &Arc<Conn>, binary: String) {
 }
 
 /// A copy an upgrade made and was busy with, kept for the next request
-/// naming the same file (the owner's ruling on refuter round 2's R2): run
-/// again when it is still a copy of that file (`store::still_a_copy_of`),
-/// so a new file's first run, which macOS checks, is paid once.
+/// naming the same file (#1721): run again when it is still a copy of that file
+/// (`store::still_a_copy_of`), so a new file's first run, which macOS checks,
+/// is paid once.
 struct Kept {
     named: String,
     copy: PathBuf,
@@ -211,7 +210,7 @@ impl Waited {
 
 /// Write in the jar's record that an upgrade gave up waiting on `what`, or
 /// that it has since finished or panicked (`step`): a step a file system
-/// that hangs holds (the owner's ruling on a hung mount).
+/// that hangs holds.
 fn note_waiting(what: &str, step: Waited) {
     if let Some(socket) = RECORD_AT.get() {
         let line = match step {
@@ -265,7 +264,7 @@ fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str, answer
     // What the upgrade leaves goes as it ends, however it ends.
     let mut gone = crate::store::Leftovers::default();
     // Declared after `gone`, so a panic's unwinding lets the claim go, the
-    // jar unparked, before `gone` is dropped (refuter round 3's blocker).
+    // jar unparked, before `gone` is dropped.
     let claim = claim;
     let kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner).take();
     // A kept copy of another file goes; one of this file may run again.
@@ -278,8 +277,8 @@ fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str, answer
         (k.named == binary).then_some(k.copy)
     });
     let mut copied = None;
-    // The blob always has a program (decision M): nothing is copied or run
-    // for an upgrade asked before it has started.
+    // The blob always has a program: nothing is copied or run for an upgrade
+    // asked before it has started.
     let (why, err) = if shared.child_pid() == 0 {
         (
             reason::UPGRADE_BUSY,
@@ -303,11 +302,11 @@ fn run_upgrade(claim: Claim, shared: &Shared, reply: &Conn, binary: &str, answer
             Err(e) => e,
         }
     };
-    // Review finding A3: a copy made for an upgrade that didn't happen goes;
-    // a store entry stays. A busy upgrade's copy is kept, locked, for the
-    // next request instead, decided under the claim and before the answer,
-    // which a request may follow at once (#1964): no other upgrade can keep
-    // its own meanwhile, and this one emptied `KEPT` as it began.
+    // A copy made for an upgrade that didn't happen goes; a store entry stays.
+    // A busy upgrade's copy is kept, locked, for the next request instead,
+    // decided under the claim and before the answer, which a request may follow
+    // at once (#1964): no other upgrade can keep its own meanwhile, and this
+    // one emptied `KEPT` as it began.
     if why == reason::UPGRADE_BUSY
         && let Some(copy) = copied
     {
@@ -402,8 +401,8 @@ pub(crate) fn panicked(text: &str) -> (u16, anyhow::Error) {
     (reason::UPGRADE_FAILED, anyhow!("it panicked: {text}"))
 }
 
-/// The one file an upgrade to `binary` runs (decision L, part 1), copied
-/// into `copies` for a jar with no store.
+/// The one file an upgrade to `binary` runs, copied into `copies` for a jar
+/// with no store.
 fn one_file(
     binary: &str,
     copies: &Path,
@@ -484,7 +483,7 @@ fn try_run(
     let blob = handover::encode_parts(&shared.cfg, shared.child_pid(), &st, &states);
     crate::validation::validate(binary, &blob, shared.cfg.instance, PARKED_VALIDATION, None)?;
 
-    // No descriptor for these is the machine's for now (review finding A2).
+    // No descriptor for these is the machine's shortage, so busy.
     let (blob_read, blob_write) = pipe().map_err(busy)?;
     let (to_image, image_stdin) = crate::jar::pair().context("socketpair").map_err(busy)?;
     // Held across the handover: the holder and the new image take this
@@ -722,7 +721,7 @@ fn hold(
     ];
     let child = start_by(binary, Start::HOLDER, stdio, until)?.map_err(|e| {
         // The OS that won't start the holder now (no process, descriptor
-        // or memory) only defers the upgrade (review finding A2).
+        // or memory) only defers the upgrade.
         let why = if crate::validation::the_binarys_fault(&e) {
             reason::UPGRADE_FAILED
         } else {
@@ -879,7 +878,7 @@ pub(crate) fn start_by(
 }
 
 /// A validator or a holder, ended with its group ([`end_group`]) when it
-/// drops, a panic's unwinding included (S16, #1721), unless ended already.
+/// drops, a panic's unwinding included (#1721), unless ended already.
 pub(crate) struct Group(Option<std::process::Child>);
 
 impl Group {

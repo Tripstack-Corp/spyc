@@ -1,11 +1,11 @@
 //! Every thread the crate starts, started so that the OS's refusal comes back
 //! as an error: `std::thread::spawn` panics instead, which on the jar's main
 //! thread ends the jar and its program, and on a connection's thread leaves a
-//! lease or an upgrade claimed for good (review finding B1). A thread the OS
-//! refuses (`RLIMIT_NPROC`, no memory for a stack) is the failure of what
-//! wanted it: that connection is closed and its lease freed, that upgrade
-//! is busy, that start fails. Bare `std::thread::spawn` is kept out of the
-//! crate by a guard (`every_thread_the_jar_starts_can_be_refused`).
+//! lease or an upgrade claimed for good. A thread the OS refuses
+//! (`RLIMIT_NPROC`, no memory for a stack) is the failure of what wanted it:
+//! that connection is closed and its lease freed, that upgrade is busy, that
+//! start fails. Bare `std::thread::spawn` is kept out of the crate by a guard
+//! (`every_thread_the_jar_starts_can_be_refused`).
 //!
 //! A debug build refuses, once each, the threads named in
 //! `SPYC_JAR_THREAD_FAULT` (comma-separated), so a test can refuse one where
@@ -31,7 +31,7 @@ where
 
 thread_local! {
     /// Whether this thread is one of an upgrade's own, whose panic the
-    /// upgrade contains: it is refused, and the jar runs on (S16, #1721).
+    /// upgrade contains: it is refused, and the jar runs on (#1721).
     static CONTAINED: Cell<bool> = const { Cell::new(false) };
 }
 

@@ -19,8 +19,7 @@
 //!   as one ([`PATH_READS`], [`PATH_WORDS`]) or a `let` bound from one,
 //!   and nothing imports a cleaner by name, so every call reads `clean::`.
 //!
-//! It matches words, so a shape it doesn't know passes. What it can't see,
-//! as #1868's round-3 refuter got past it:
+//! It matches words, so a shape it doesn't know passes. What it can't see:
 //!
 //! - the cleaner reached another way: `use spyc_jar::clean as c`, or a
 //!   cleaner taken as a value (`let cut = clean::shown_name;`);
@@ -45,8 +44,7 @@
 //! one may hold it.
 //!
 //! A wrapper type for text spyc didn't write, which only a cleaner turns into
-//! text to show, is the replacement for this word-matching: B4, staged as an
-//! issue of its own.
+//! text to show, would take the place of this word-matching.
 
 use std::path::{Path, PathBuf};
 

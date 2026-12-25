@@ -921,10 +921,10 @@ const AT_3: &[(&str, &[(&str, Loss)])] = &[
 /// `tasks`.
 const ADDED_SINCE_3: &[(&str, Loss, u32)] = &[];
 
-/// #1449's pin, #1438's ruling (b): an unknown field is dropped, so each
-/// field of each struct a manifest holds, found by the walk from
-/// `Manifest`, is listed with whether its loss changes what runs, and one
-/// added anywhere fails this until it is listed in [`ADDED_SINCE_3`].
+/// An unknown field is dropped (#1438, #1449), so each field of each struct a
+/// manifest holds, found by the walk from `Manifest`, is listed with whether
+/// its loss changes what runs, and one added anywhere fails this until it is
+/// listed in [`ADDED_SINCE_3`].
 #[test]
 fn every_manifest_field_has_a_decision_on_the_version() {
     let walk = walk(&["Manifest"]);

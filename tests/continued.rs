@@ -315,11 +315,9 @@ fn debug_log(state: &Path) -> String {
         .collect()
 }
 
-/// P1 and B12: on Linux a stop and continue of spyc, however short, ended
-/// every jarred tab's link at once (each reader's wait failed with `EINTR`),
-/// and sent each tab through a retake that raced the connection it hadn't
-/// yet closed. A jarred tab's link outlasts a short stop: none ends, none is
-/// left `[detached]`, and spyc stays each jar's owner.
+/// A jarred tab's link outlasts a short stop and continue of spyc, though on
+/// Linux each reader's wait then fails with `EINTR` (#1344): none ends, none
+/// is left `[detached]`, and spyc stays each jar's owner.
 #[test]
 fn a_short_stop_and_continue_leaves_every_jarred_tab_its_link() {
     const TABS: usize = 3;

@@ -1,7 +1,7 @@
-//! No build tells a release from the rc before it (the 3.0 review's S6):
-//! an rc soaks the code its release ships only if nothing decides what a
-//! build does by its version. `pane::jar::honoured()` did, and a build
-//! versioned 3.0.0 would have run every tab outside a jar.
+//! No build tells a release from the rc before it (#1355): an rc soaks the
+//! code its release ships only if nothing decides what a build does by its
+//! version. `pane::jar::honoured()` did, and a build versioned 3.0.0 would
+//! have run every tab outside a jar.
 //!
 //! So every read of spyc's version is named here, by its file, the item it
 //! sits in and its text, with why; each prints or names the version whole, but

@@ -1,9 +1,9 @@
 //! What `^d`'s session jar start tells the loop while it waits, and how the
-//! user stops waiting (#1742, the owner's ruling): the start runs on a
-//! worker, so each note lands as a [`Progress`] and the loop shows it, and
-//! the stop is a flag the worker reads. A jar that hasn't answered after a
-//! few seconds is said so, with how to stop; `^d` again then sets the flag,
-//! and the worker ends its own jar by its pid.
+//! user stops waiting (#1742): the start runs on a worker, so each note lands
+//! as a [`Progress`] and the loop shows it, and the stop is a flag the worker
+//! reads. A jar that hasn't answered after a few seconds is said so, with how
+//! to stop; `^d` again then sets the flag, and the worker ends its own jar by
+//! its pid.
 
 use super::super::App;
 use super::super::landing::Progress;

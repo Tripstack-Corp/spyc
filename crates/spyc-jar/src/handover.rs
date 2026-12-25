@@ -1,4 +1,4 @@
-//! The blob a jar hands the binary that replaces it across `exec` (R33).
+//! The blob a jar hands the binary that replaces it across `exec`.
 //!
 //! The new binary validates it first, as `spyc-jar validate-handover`
 //! with the blob on standard input, and the old jar `exec`s only when that

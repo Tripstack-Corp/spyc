@@ -1,9 +1,8 @@
 //! Whose jar holds a session's name, told from facts with no deadline
-//! (#1742, the refuter's findings and the owner's rulings): a start whose
-//! own jar exited didn't start, a start whose name another live jar holds is
-//! taken, one that can't read the holder says so, and no clock decides any
-//! of them. The jars here are this build's, held at a debug build's pause
-//! points.
+//! (#1742): a start whose own jar exited didn't start, a start whose name
+//! another live jar holds is taken, one that can't read the holder says so,
+//! and no clock decides any of them. The jars here are this build's, held at
+//! a debug build's pause points.
 
 // A module of its own, which the jar's source scans read as a test's.
 #[cfg(test)]
@@ -150,8 +149,8 @@ mod checks {
         }
     }
 
-    /// Owner's ruling 1: a start whose own jar exited didn't start, and says
-    /// how it exited; it takes no other name.
+    /// A start whose own jar exited didn't start, and says how it exited; it
+    /// takes no other name.
     #[test]
     fn a_start_whose_jar_exits_says_how_and_takes_no_other_name() {
         let state = tempfile::tempdir().unwrap();
@@ -345,9 +344,9 @@ mod checks {
         );
     }
 
-    /// The refuter's finding 1: the start's own jar binds, takes the start's
-    /// connection into its queue (held at `accepting`) and dies before its
-    /// welcome. The start didn't start; the name is no one's.
+    /// The start's own jar binds, takes the start's connection into its queue
+    /// (held at `accepting`) and dies before its welcome. The start didn't
+    /// start; the name is no one's.
     #[test]
     fn a_start_whose_jar_binds_and_dies_before_its_welcome_didnt_start() {
         let state = tempfile::tempdir().unwrap();
@@ -377,10 +376,10 @@ mod checks {
         );
     }
 
-    /// The refuter's finding 2, and the owner's rule: a clock may bound a
-    /// wait, never conclude a fact. The start's own jar, bound and holding
-    /// its lock, is slow to welcome (held at `accepting`) past the start's
-    /// hold; the start waits on, and has the name once the jar answers.
+    /// A clock may bound a wait, never conclude a fact. The start's own jar,
+    /// bound and holding its lock, is slow to welcome (held at `accepting`)
+    /// past the start's hold; the start waits on, and has the name once the
+    /// jar answers.
     #[test]
     fn a_start_whose_jar_is_slow_to_welcome_is_not_called_taken_by_a_clock() {
         let state = tempfile::tempdir().unwrap();
@@ -418,11 +417,11 @@ mod checks {
         );
     }
 
-    /// Owner's rulings: a start that can't tell who holds its name refuses,
-    /// naming the socket, and isn't taken, so it takes no other name. Here a
-    /// socket with no lock file beside it, something listening there, turns
-    /// a connection away with `EACCES` (its mode lets no one connect): only
-    /// a refusal (`ECONNREFUSED`) says nothing listens.
+    /// A start that can't tell who holds its name refuses, naming the socket,
+    /// and isn't taken, so it takes no other name. Here a socket with no lock
+    /// file beside it, something listening there, turns a connection away
+    /// with `EACCES` (its mode lets no one connect): only a refusal
+    /// (`ECONNREFUSED`) says nothing listens.
     #[test]
     fn a_start_that_cant_tell_who_holds_its_name_refuses_without_taking_another() {
         use std::os::unix::fs::PermissionsExt;
@@ -453,9 +452,9 @@ mod checks {
         );
     }
 
-    /// Owner's ruling 1: a live jar of another session holds the name's lock
-    /// (unbound, held at `lock-taken`): the start is taken, and that jar
-    /// and its token are left alone.
+    /// A live jar of another session holds the name's lock (unbound, held at
+    /// `lock-taken`): the start is taken, and that jar and its token are left
+    /// alone.
     #[test]
     fn a_start_where_another_live_jar_holds_the_lock_is_taken() {
         use spyc_jar::lock::{LockState, state as lock_state};
@@ -515,11 +514,10 @@ mod checks {
         );
     }
 
-    /// Owner's ruling 2: a jar that never welcomes is waited for with no
-    /// time limit; the start says it hasn't answered, and once the one who
-    /// asked stops waiting it ends its own jar, by that jar's pid and no
-    /// other way, and says it stopped. A process going by the jar's name
-    /// is left alone.
+    /// A jar that never welcomes is waited for with no time limit; the start
+    /// says it hasn't answered, and once the one who asked stops waiting it
+    /// ends its own jar, by that jar's pid and no other way, and says it
+    /// stopped. A process going by the jar's name is left alone.
     #[test]
     fn a_start_stopped_while_its_jar_never_answers_ends_its_own_jar() {
         use std::os::unix::process::CommandExt;
@@ -625,12 +623,11 @@ mod checks {
         opened
     }
 
-    /// The owner's ruling of 2026-12-10: a crash's leftovers at the name, a
-    /// socket nothing listens at, with its lock file and nothing holding it,
-    /// or with no lock file (a cleaner of the runtime directory took it, or a
-    /// jar from before the lock left the socket), are no one's. The start
-    /// starts there, its jar taking the name's lock and then the socket's
-    /// place.
+    /// A crash's leftovers at the name, a socket nothing listens at, with its
+    /// lock file and nothing holding it, or with no lock file (a cleaner of
+    /// the runtime directory took it, or a jar from before the lock left the
+    /// socket), are no one's. The start starts there, its jar taking the
+    /// name's lock and then the socket's place.
     fn starts_at_a_dead_socket(tag: &str, lock_file: bool) {
         let state = tempfile::tempdir().unwrap();
         let dir = TestDir::new(tag);
@@ -665,9 +662,8 @@ mod checks {
         starts_at_a_dead_socket("d1", true);
     }
 
-    /// The owner's ruling of 2026-12-10: two starts at one dead socket with
-    /// no lock file; exactly one starts, and the other finds the winner's
-    /// jar holding the name: taken.
+    /// Two starts at one dead socket with no lock file; exactly one starts,
+    /// and the other finds the winner's jar holding the name: taken.
     #[test]
     fn two_starts_at_a_dead_socket_with_no_lock_file_one_starts_and_one_is_taken() {
         let state = tempfile::tempdir().unwrap();
@@ -694,13 +690,13 @@ mod checks {
         );
     }
 
-    /// The owner's ruling of 2026-12-10: only the jar holding the name's lock
-    /// removes a dead socket there, and removing it lets go of nothing. While
-    /// the jar holds its lock (`lock-taken`) the dead socket is still there,
-    /// so the start removed nothing; once the jar has removed it
-    /// (`stale-removed`), its lock still reads held by it from another
-    /// process. An `fcntl` lock is the process's: had the jar opened the
-    /// lock file again and closed it, it would hold the lock no more.
+    /// Only the jar holding the name's lock removes a dead socket there, and
+    /// removing it lets go of nothing. While the jar holds its lock
+    /// (`lock-taken`) the dead socket is still there, so the start removed
+    /// nothing; once the jar has removed it (`stale-removed`), its lock still
+    /// reads held by it from another process. An `fcntl` lock is the
+    /// process's: had the jar opened the lock file again and closed it, it
+    /// would hold the lock no more.
     #[test]
     fn a_jar_holds_the_names_lock_after_it_removes_a_dead_socket() {
         use std::os::unix::fs::MetadataExt;
@@ -850,12 +846,12 @@ mod checks {
         }
     }
 
-    /// The refuter's round 2, break 1: a process that only reads the name's
-    /// lock (`lock::state` takes a read lock for its moment, and every
-    /// spyc's launch reads every session's) holds no jar there. Beside a
-    /// killed jar's leftovers, its socket and its lock file with nothing
-    /// holding it, a reader holding a read lock is no holder: a start isn't
-    /// taken, and its jar waits for the reader to let go, then runs (#1913).
+    /// A process that only reads the name's lock (`lock::state` takes a read
+    /// lock for its moment, and every spyc's launch reads every session's)
+    /// holds no jar there. Beside a killed jar's leftovers, its socket and
+    /// its lock file with nothing holding it, a reader holding a read lock is
+    /// no holder: a start isn't taken, and its jar waits for the reader to
+    /// let go, then runs (#1913).
     #[test]
     fn a_reader_of_the_names_lock_is_not_another_sessions_jar() {
         let state = tempfile::tempdir().unwrap();
@@ -924,9 +920,8 @@ mod checks {
         );
     }
 
-    /// The refuter's round 2: a link planted at the name, to a socket that
-    /// answers elsewhere, is no trusted jar's. The start can't tell, isn't
-    /// taken, and removes nothing.
+    /// A link planted at the name, to a socket that answers elsewhere, is no
+    /// trusted jar's. The start can't tell, isn't taken, and removes nothing.
     #[test]
     fn a_link_at_the_name_to_a_live_socket_is_not_taken() {
         let state = tempfile::tempdir().unwrap();
@@ -955,11 +950,10 @@ mod checks {
         );
     }
 
-    /// The owner's ruling of 2026-12-10 (later): spyc's own check before a
-    /// start ([`clear_for`]) removes nothing at the name, whatever its lock
-    /// says; only the jar holding the name's lock removes a socket there.
-    /// Here the name's lock file is there and nothing holds it: `NAME`'s
-    /// socket path in a sessions directory made in `dir`.
+    /// spyc's own check before a start ([`clear_for`]) removes nothing at the
+    /// name, whatever its lock says; only the jar holding the name's lock
+    /// removes a socket there. Here the name's lock file is there and nothing
+    /// holds it: `NAME`'s socket path in a sessions directory made in `dir`.
     fn at_a_free_lock(dir: &Path) -> PathBuf {
         let place = place(dir, dir, PathBuf::new(), Duration::from_secs(60));
         let socket = socket_in(&place.prepare_sessions().unwrap(), NAME).unwrap();
@@ -1234,12 +1228,11 @@ mod checks {
         );
     }
 
-    /// Refuter round 4's q8: a session jar's standard error, where it says
-    /// why it refused to run, is a file with no name that only this user
-    /// can read, `0600` at whatever umask this process has
-    /// (`state::private_tests` runs it at each), where a plain create at the
-    /// usual umask 022 is `0644`. Read through the jar's `/proc` entry while
-    /// it waits at `lock-taken`.
+    /// A session jar's standard error, where it says why it refused to run,
+    /// is a file with no name that only this user can read, `0600` at
+    /// whatever umask this process has (`state::private_tests` runs it at
+    /// each), where a plain create at the usual umask 022 is `0644`. Read
+    /// through the jar's `/proc` entry while it waits at `lock-taken`.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_session_jars_error_file_is_this_users_alone() {
@@ -1344,11 +1337,10 @@ mod checks {
             .unwrap()
     }
 
-    /// The owner's ruling of 2026-12-10 (later), with the name's lock file
-    /// there and free: spyc's check removes nothing. A dead socket of this
-    /// user's in a trusted directory is still there, the same file, once the
-    /// start's own jar holds the name's lock (`lock-taken`); the jar then
-    /// removes it and starts.
+    /// With the name's lock file there and free, spyc's check removes
+    /// nothing. A dead socket of this user's in a trusted directory is still
+    /// there, the same file, once the start's own jar holds the name's lock
+    /// (`lock-taken`); the jar then removes it and starts.
     #[test]
     fn spycs_check_leaves_a_dead_socket_at_a_free_lock_for_the_jar() {
         let state = tempfile::tempdir().unwrap();
@@ -1474,10 +1466,10 @@ mod checks {
         );
     }
 
-    /// The lead's (c): a dead socket with no lock file in a sessions
-    /// directory that fails the ownership check (mode 0755). The jar alone
-    /// refuses to run, takes no lock there and leaves the socket; spyc's
-    /// check can't tell, naming it, and spyc's start refuses and leaves it.
+    /// A dead socket with no lock file in a sessions directory that fails the
+    /// ownership check (mode 0755). The jar alone refuses to run, takes no
+    /// lock there and leaves the socket; spyc's check can't tell, naming it,
+    /// and spyc's start refuses and leaves it.
     #[test]
     fn a_dead_socket_in_a_directory_that_fails_the_ownership_check_is_left() {
         use std::os::unix::fs::PermissionsExt;
@@ -1721,15 +1713,14 @@ mod checks {
         );
     }
 
-    /// The owner's ruling of 2026-12-12: the start's connection to a full
-    /// backlog at its name concludes nothing from a count of tries or a
-    /// clock, and only being told to stop (`^d`) ends it. Each try asks
-    /// whether to stop, and tries are at least `CONNECT_RETRY` (10 ms)
-    /// apart, so the asks seen after the backlog was bound hold the test past
-    /// `TRIES` tries and past 20 s, more than any clock a give-up would
-    /// read (the start's hold, 2 s here, the welcome's 5 s): a hold that an
-    /// event ends, not a verdict. The start is still trying then, and ends
-    /// only once told to stop, saying it stopped.
+    /// The start's connection to a full backlog at its name concludes nothing
+    /// from a count of tries or a clock, and only being told to stop (`^d`)
+    /// ends it. Each try asks whether to stop, and tries are at least
+    /// `CONNECT_RETRY` (10 ms) apart, so the asks seen after the backlog was
+    /// bound hold the test past `TRIES` tries and past 20 s, more than any
+    /// clock a give-up would read (the start's hold, 2 s here, the welcome's
+    /// 5 s): a hold that an event ends, not a verdict. The start is still
+    /// trying then, and ends only once told to stop, saying it stopped.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_start_tries_its_connection_until_told_to_stop_whatever_the_tries_or_the_time() {
@@ -1788,10 +1779,10 @@ mod checks {
         panics_before_it_runs("fp", "unset RUST_BACKTRACE RUST_LIB_BACKTRACE");
     }
 
-    /// The same jar with `RUST_BACKTRACE=full` set (refuter round 4's q7):
-    /// a full backtrace follows the panic's report, longer than the 4 KiB a
-    /// start reads first from the end of the jar's standard error. The start
-    /// shows the panic's message, not a frame.
+    /// The same jar with `RUST_BACKTRACE=full` set: a full backtrace follows
+    /// the panic's report, longer than the 4 KiB a start reads first from the
+    /// end of the jar's standard error. The start shows the panic's message,
+    /// not a frame.
     #[test]
     fn a_jar_that_panics_before_it_runs_shows_the_panic_past_a_full_backtrace() {
         panics_before_it_runs("fk", "export RUST_BACKTRACE=full");

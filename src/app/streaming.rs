@@ -1,34 +1,27 @@
-//! MVU Phase 3c: the streaming pull-source drains (foreground `!` capture +
-//! background tasks + the task-viewer refresh), extracted from the `App::run`
-//! loop body. These are `impl App` methods living in a child module, reading
-//! App's private state directly via the descendant-module rule.
+//! The streaming pull-source drains (foreground `!` capture + background tasks +
+//! the task-viewer refresh), extracted from the `App::run` loop body. These are
+//! `impl App` methods living in a child module, reading App's private state
+//! directly via the descendant-module rule.
 //!
-//! Each returns whether it produced a redraw-worthy change this tick; the
-//! run loop sets `needs_draw`/`draw_reason` from the return. Behaviour is
-//! unchanged from the pre-3c inline blocks except for the `clear_wake_pending`
-//! calls (the clear-before-read half of the lost-wakeup protocol — a no-op
-//! until a capture/task installs its wake slot in this phase).
+//! Each returns whether it produced a redraw-worthy change this tick; the run
+//! loop sets `needs_draw`/`draw_reason` from the return. The capture's and the
+//! tasks' drains call `clear_wake_pending` before they read, the
+//! clear-before-read half of the lost-wakeup protocol.
 
 use super::jarred_tasks::{ended_words, say_let_go};
 use super::{App, TASK_BUFFER_CAP, TaskStatus, buffer_to_lines, eof_marker_line};
 use crate::pane::pty_host::ExitOutcome;
 
-/// MVU Phase 5 PR8: a child-exit event, finalized by [`App::apply_exit_event`].
+/// A child-exit event, finalized by [`App::apply_exit_event`].
 ///
-/// **Design B** (chosen over the plan's waiter-thread sketch): the child stays
-/// on the main thread and is reaped *synchronously* in the pre-recv scan via
-/// the bounded [`crate::pane::pty_host::PtyHost::reap_exit`] (EOF ⇒ the child
-/// has already exited, so the reap returns immediately — never speculative).
-/// These are therefore loop-synthesized **synchronous** events, NOT channel
-/// `Message`s: the producer is the loop's own reap, so a channel round-trip
-/// would only add latency + reorder the exit behind a concurrent keystroke.
-/// They realize the plan's `CaptureExit` / `TaskExited`; `PaneExited` (and
-/// `PaneTarget::Sink`) are deferred — both need a pane-stored `SinkId` (which
-/// doesn't exist yet; the id today is only a wake-closure trace label), and a
-/// pane exit has no inline blocking reap to relocate (it's a non-blocking
-/// `try_wait` + a `[exited N]` tab label in `tabs::mark_exited`). Phase 6 can
-/// promote these into the unified `update(&mut Model, Message)` if exits ever
-/// become worker-produced.
+/// The child stays on the main thread and is reaped *synchronously* in the
+/// pre-recv scan via the bounded [`crate::pane::pty_host::PtyHost::reap_exit`]
+/// (EOF ⇒ the child has already exited, so the reap returns immediately — never
+/// speculative). These are therefore loop-synthesized **synchronous** events,
+/// NOT channel `Message`s: the producer is the loop's own reap, so a channel
+/// round-trip would only add latency + reorder the exit behind a concurrent
+/// keystroke. A pane's exit isn't one of them: it has no blocking reap, only a
+/// non-blocking `try_wait` + a `[exited N]` tab label in `tabs::mark_exited`.
 enum ExitEvent {
     /// The foreground `!` capture's child exited — write the ✓/✗ pager
     /// title + `[EOF]` frame and clear `pending_capture`.
@@ -71,11 +64,9 @@ fn finished_capture_lines(
 }
 
 impl App {
-    /// MVU Phase 5 PR8: finalize a child exit. The single handler the two
-    /// streaming drains dispatch into once they've detected `newly_closed`
-    /// and bounded-reaped the status — the update-shaped seam Phase 6 lifts
-    /// into the unified `update`. Each arm reproduces the pre-PR8 inline
-    /// finalize byte-for-byte; only the reap moved a frame upstream.
+    /// Finalize a child exit. The single handler the two streaming drains
+    /// dispatch into once they've detected `newly_closed` and bounded-reaped
+    /// the status.
     fn apply_exit_event(&mut self, ev: ExitEvent) {
         match ev {
             ExitEvent::CaptureExit { status } => {
@@ -178,21 +169,21 @@ impl App {
     }
 
     /// Drain the foreground `!` capture into its pager and finalize on EOF.
-    /// Returns whether a redraw is needed. MVU Phase 3c PR3: with the poll
-    /// floor gone, this is gated on actual change — new output, the exit
-    /// frame, or the elapsed-timer's displayed seconds ticking over — so a
-    /// quiet running capture redraws ~1 Hz (driven by the MAX_IDLE_CAP wake)
-    /// rather than every iteration, and idle draws stay at 0.
+    /// Returns whether a redraw is needed. This is gated on actual change — new
+    /// output, the exit frame, or the elapsed-timer's displayed seconds ticking
+    /// over — so a quiet running capture redraws ~1 Hz (driven by
+    /// `Deadline::CaptureTick`) rather than every iteration, and idle draws
+    /// stay at 0.
     pub(crate) fn drain_pending_capture(&mut self) -> bool {
         let mut redraw = false;
-        // MVU Phase 5 PR8: the reaped exit, dispatched to `apply_exit_event`
-        // after the `&mut self.runtime.pending_capture` borrow below ends.
+        // The reaped exit, dispatched to `apply_exit_event` after the
+        // `&mut self.runtime.pending_capture` borrow below ends.
         let mut exit = None;
         // A jar that ended this spyc's lease, with where the capture had read
-        // it to: taken back, never reported as an exit (C6).
+        // it to: taken back, never reported as an exit.
         let mut lapsed = None;
         if let Some(capture) = &mut self.runtime.pending_capture {
-            // MVU Phase 3c: clear-before-read (paired with the reader CAS).
+            // Clear-before-read (paired with the reader CAS).
             capture.host.clear_wake_pending();
             let mut got_data = false;
             let mut chunks: Vec<Vec<u8>> = Vec::new();
@@ -272,10 +263,10 @@ impl App {
                 }
             }
             if capture.finished {
-                // MVU Phase 5 PR8: bounded reap (the reader already saw EOF,
-                // so this returns immediately — see `PtyHost::reap_exit`).
-                // Defer the ✓/✗ title + [EOF] finalize to `apply_exit_event`
-                // once this `&mut self.runtime.pending_capture` borrow ends.
+                // Bounded reap (the reader already saw EOF, so this returns
+                // immediately — see `PtyHost::reap_exit`). Defer the ✓/✗ title +
+                // [EOF] finalize to `apply_exit_event` once this
+                // `&mut self.runtime.pending_capture` borrow ends.
                 exit = Some(capture.host.reap_exit());
             }
         }
@@ -296,26 +287,26 @@ impl App {
         redraw
     }
 
-    /// Drain every running background task into its buffer and harvest exit
-    /// on EOF. Returns `true` when a redraw is needed: a task finished (the
-    /// toast + divider), OR a backgrounded task's `[N+]` divider just
-    /// appeared (its `has_unread_output` flipped false→true this tick). MVU
-    /// Phase 3c PR3: with the floor gone, the divider-appearance redraw must
-    /// be driven here; further chunks don't change the glyph, so only the
-    /// transition redraws (idle draws stay at 0 for a chatty quiet-divider task).
+    /// Drain every running background task into its buffer and harvest exit on
+    /// EOF. Returns `true` when a redraw is needed: a task finished (the toast +
+    /// divider), OR a backgrounded task's `[N+]` divider just appeared (its
+    /// `has_unread_output` flipped false→true this tick). With no poll floor,
+    /// the divider-appearance redraw must be driven here; further chunks don't
+    /// change the glyph, so only the transition redraws (idle draws stay at 0
+    /// for a chatty quiet-divider task).
     pub(crate) fn drain_background_tasks(&mut self) -> bool {
-        // MVU Phase 5 PR8: reaped exits, dispatched to `apply_exit_event`
-        // after the `&mut self.runtime.background_tasks.tasks` loop borrow ends.
+        // Reaped exits, dispatched to `apply_exit_event` after the
+        // `&mut self.runtime.background_tasks.tasks` loop borrow ends.
         let mut exited: Vec<(u32, ExitOutcome)> = Vec::new();
-        // Tasks whose jar ended this spyc's lease: taken back, never
-        // reported as an exit (C6).
+        // Tasks whose jar ended this spyc's lease: taken back, never reported
+        // as an exit.
         let mut lapsed = Vec::new();
         let mut divider_appeared = false;
         for task in &mut self.runtime.background_tasks.tasks {
             if !matches!(task.status, TaskStatus::Running) {
                 continue;
             }
-            // MVU Phase 3c: clear-before-read (paired with the reader CAS).
+            // Clear-before-read (paired with the reader CAS).
             task.host.clear_wake_pending();
             let was_unread = task.has_unread_output;
             let mut chunks: Vec<Vec<u8>> = Vec::new();
@@ -331,13 +322,13 @@ impl App {
                 divider_appeared = true;
             }
             if drain.newly_closed {
-                // MVU Phase 5 PR8: bounded reap now, while the host is
-                // borrowed (the reader saw EOF → the child is gone, so this
-                // returns immediately). The `TaskExited` finalize (flash +
-                // `TaskStatus`) runs after the loop releases the tasks borrow.
-                // The task stays `Running` until then — still within this same
-                // pre-recv scan, before the drain returns — so the subsequent
-                // `refresh_task_viewer` observes the finalized status.
+                // Bounded reap now, while the host is borrowed (the reader saw
+                // EOF → the child is gone, so this returns immediately). The
+                // `TaskExited` finalize (flash + `TaskStatus`) runs after the
+                // loop releases the tasks borrow. The task stays `Running`
+                // until then — still within this same pre-recv scan, before the
+                // drain returns — so the subsequent `refresh_task_viewer`
+                // observes the finalized status.
                 match task.host.lapsed_lease() {
                     Some(lapse) => lapsed.push((task.id, lapse)),
                     None => exited.push((task.id, task.host.reap_exit())),
@@ -405,15 +396,15 @@ impl App {
         false
     }
 
-    /// MVU Phase 6 PR-C: the pre-recv pane-output scan. Drains every project's
-    /// tabs + the top overlays of the project in view (Acquire-load on each
-    /// worker's `parser_gen`), flips the background-tab `has_activity` divider
-    /// glyph, and marks exited tabs. A tab in a project the user isn't in is
-    /// stamped, flagged and marked like any other, but asks for no redraw:
-    /// nothing on screen shows it.
-    /// Returns `(needs_draw, draw_reason)` — `draw_reason` is 1 for pane output
-    /// and 3 for a newly-exited tab (last-writer-wins, matching the inline
-    /// order); the caller folds them into the loop's `needs_draw`/`draw_reason`.
+    /// The pre-recv pane-output scan. Drains every project's tabs + the top
+    /// overlays of the project in view (Acquire-load on each worker's
+    /// `parser_gen`), flips the background-tab `has_activity` divider glyph,
+    /// and marks exited tabs. A tab in a project the user isn't in is stamped,
+    /// flagged and marked like any other, but asks for no redraw: nothing on
+    /// screen shows it. Returns `(needs_draw, draw_reason)` — `draw_reason` is
+    /// 1 for pane output and 3 for a newly-exited tab (last-writer-wins,
+    /// matching the inline order); the caller folds them into the loop's
+    /// `needs_draw`/`draw_reason`.
     ///
     /// CAS-CRITICAL: `clear_wake()` is the SOLE clear site and stays
     /// immediately before `drain_output()` (clear-before-read) — it must NOT
@@ -425,11 +416,11 @@ impl App {
         let mut draw_reason = 0u8;
         let mut pane_had_output = false;
         let in_view = self.runtime.active;
-        // Stamp the moment of output for the agent-activity signal (P0).
-        // `&mut` settle step, so reading the clock here is fine (render is
-        // the pure half). The Working↔Idle derive is `settle_agent_activity`.
+        // Stamp the moment of output for the agent-activity signal. `&mut`
+        // settle step, so reading the clock here is fine (render is the pure
+        // half). The Working↔Idle derive is `settle_agent_activity`.
         let now = std::time::Instant::now();
-        // What a jar refused of what its tab sent: said, never dropped (C4).
+        // What a jar refused of what its tab sent: said, never dropped.
         let mut refused = Vec::new();
         let (mark, mut shown) = (self.runtime.attach.mark, false);
         for (project, tabs) in self.runtime.every_tab_set_mut() {
@@ -466,7 +457,7 @@ impl App {
                         }
                         super::shell_agents::schedule_look(&mut entry.info, now);
                     }
-                    // P1-2 scrape fallback: mark dirty so `settle_scrape_quiet`
+                    // Scrape fallback: mark dirty so `settle_scrape_quiet`
                     // scans the screen after `SCRAPE_QUIET_WINDOW` of silence.
                     if !entry.info.agent().detection_rules().is_empty() {
                         entry.info.scrape_dirty = true;

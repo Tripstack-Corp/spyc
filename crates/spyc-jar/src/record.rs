@@ -1,10 +1,9 @@
 //! A jar's record of how it failed: `<socket>.log`, beside its socket.
 //!
 //! It is private to its user, so a tab that says its jar was lost, or a bug
-//! report, has something to read (review finding B2). spyc starts a tab's
-//! jar with its standard error on `/dev/null` (a session's on a file only its
-//! start reads), and a jar outlives the spyc that started it, so the jar
-//! writes it itself.
+//! report, has something to read. spyc starts a tab's jar with its standard
+//! error on `/dev/null` (a session's on a file only its start reads), and a jar
+//! outlives the spyc that started it, so the jar writes it itself.
 //!
 //! It holds why a jar ended other than well, a panic in any of its threads,
 //! which ends the jar (code 101) rather than leave it half-alive, and how its
@@ -356,9 +355,8 @@ mod tests {
         }
     }
 
-    /// #1792, the refuter's round on c86eef869: a failure noted with no
-    /// text is still a line of its own, marked a failure, so the record says
-    /// the jar failed.
+    /// A failure noted with no text is still a line of its own, marked a
+    /// failure, so the record says the jar failed (#1792).
     #[test]
     fn a_failure_with_no_text_is_one_marked_line() {
         let dir = records_dir("record-empty");
@@ -392,9 +390,9 @@ mod tests {
         assert_eq!((others, own), (false, true));
     }
 
-    /// #1792, the refuter's round 2: a header's version is printing ASCII
-    /// only. A line whose version holds a control character, a delete or a
-    /// character past ASCII isn't a jar's line, and decides nothing.
+    /// A header's version is printing ASCII only. A line whose version holds a
+    /// control character, a delete or a character past ASCII isn't a jar's
+    /// line, and decides nothing (#1792).
     #[test]
     fn a_line_whose_version_isnt_printing_ascii_decides_nothing() {
         for version in [
@@ -413,9 +411,8 @@ mod tests {
         );
     }
 
-    /// #1792, the refuter's probe: a line a writer cut short (a jar killed
-    /// mid-write, a full disk) doesn't swallow the next one: a failure noted
-    /// after it reads as one.
+    /// A line a writer cut short (a jar killed mid-write, a full disk) doesn't
+    /// swallow the next one: a failure noted after it reads as one (#1792).
     #[test]
     fn a_line_after_a_torn_one_reads_as_its_own() {
         let dir = records_dir("record-torn");
@@ -435,9 +432,9 @@ mod tests {
         );
     }
 
-    /// #1792, the refuter's probe: one line longer than half the cap doesn't
-    /// take the record with it when the record is next trimmed: the newest
-    /// failure, however long, is kept, and the record stays within its cap.
+    /// One line longer than half the cap doesn't take the record with it when
+    /// the record is next trimmed: the newest failure, however long, is kept,
+    /// and the record stays within its cap (#1792).
     #[test]
     fn one_long_failure_survives_a_trim() {
         let dir = records_dir("record-long");

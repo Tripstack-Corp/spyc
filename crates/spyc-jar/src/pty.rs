@@ -4,7 +4,7 @@
 //! pty-child`, which leaves
 //! the jar's session, takes the PTY as its controlling terminal and `exec`s
 //! the program, all as safe calls. The master stays a plain descriptor, so it
-//! can cross an upgrade's `exec` (R33).
+//! can cross an upgrade's `exec`.
 
 use std::fs::File;
 use std::os::fd::OwnedFd;
@@ -80,14 +80,14 @@ pub(crate) fn start(cfg: &Config, slave: File) -> anyhow::Result<u32> {
 }
 
 /// Run `program` in this process's place with every signal at its default
-/// and none blocked (review finding B6, issue #1696): what it returns is why
-/// it couldn't. An ignored signal stays ignored across `exec`, as does the
-/// signal mask, and the jar's starter passes on both: spyc ignores `SIGTTOU`,
-/// so a jarred shell's `stty tostop` did nothing, and a `nohup` spyc
-/// ignores `SIGHUP`, so closing a tab couldn't hang its program up. macOS's
-/// `posix_spawn` sets both in an `exec` of its own (`POSIX_SPAWN_SETEXEC`),
-/// and runs a file `exec` refuses (`ENOEXEC`, a script with no `#!` line)
-/// through `/bin/sh`, as the `execvp` before it did.
+/// and none blocked (#1696): what it returns is why it couldn't. An ignored
+/// signal stays ignored across `exec`, as does the signal mask, and the jar's
+/// starter passes on both: spyc ignores `SIGTTOU`, so a jarred shell's
+/// `stty tostop` would do nothing, and a `nohup` spyc ignores `SIGHUP`, so
+/// closing a tab couldn't hang its program up. macOS's `posix_spawn` sets both
+/// in an `exec` of its own (`POSIX_SPAWN_SETEXEC`), and runs a file `exec`
+/// refuses (`ENOEXEC`, a script with no `#!` line) through `/bin/sh`, as the
+/// `execvp` before it did.
 // SPYC-TRAP(jar-program-ttou-default): the program's signals are a plain
 // child's, every one at its default and the mask empty; the jar's starter,
 // spyc, ignores SIGTTOU, and may ignore SIGHUP or block signals. Linux can't

@@ -34,7 +34,7 @@ pub struct Crossed {
 }
 
 struct Held {
-    /// The jar's user: the one user a connection is answered for (R26).
+    /// The jar's user: the one user a connection is answered for.
     uid: u32,
     why: String,
     socket: Option<PathBuf>,
@@ -175,9 +175,9 @@ pub fn hold(crossed: Crossed, cause: &str) -> ! {
         lookups: Mutex::new(VecDeque::new()),
         acceptor: Mutex::new(None),
     });
-    // A thread the OS refuses here (review finding B1) costs what it would
-    // have done, never what is held: undrained, the program waits on a full
-    // terminal; unreaped, the jar ends with its last connection instead.
+    // A thread the OS refuses here costs what it would have done, never what is
+    // held: undrained, the program waits on a full terminal; unreaped, the jar
+    // ends with its last connection instead.
     if let Some(pty) = held.master.as_ref().and_then(|m| m.try_clone().ok()) {
         let held = Arc::clone(&held);
         let _ = crate::threads::start("held-drain", move || drain(&held, File::from(pty)));
@@ -347,9 +347,8 @@ fn keep(held: &Arc<Held>, socket: &Path) -> ! {
 
 /// Serve `listener`, bound again at the jar's path, in place of the acceptor
 /// on the socket that went: that one is stopped and, run on a thread of its
-/// own, joined, so it and its descriptors don't outlive its socket (round 4
-/// of slice J's refuter). An acceptor with no bell, made when a pipe
-/// couldn't be, is left to wait on.
+/// own, joined, so it and its descriptors don't outlive its socket. An acceptor
+/// with no bell, made when a pipe couldn't be, is left to wait on.
 fn serve(held: &Arc<Held>, listener: UnixListener) {
     let stop = crate::jar::Bell::new().ok().map(Arc::new);
     let started = {
@@ -638,10 +637,10 @@ mod tests {
         }
     }
 
-    /// Review finding F6, held mode's own check (R26): a held jar answers
-    /// a lookup only from its own user. Held as another user's, the test's
-    /// connection is closed before a byte of it is read; held as its own,
-    /// the same lookup is welcomed.
+    /// Held mode's own check of who connects: a held jar answers a lookup only
+    /// from its own user. Held as another user's, the test's connection is
+    /// closed before a byte of it is read; held as its own, the same lookup is
+    /// welcomed.
     #[test]
     fn a_held_jar_answers_no_other_user() {
         let me = rustix::process::geteuid().as_raw();
@@ -727,12 +726,12 @@ mod tests {
         );
     }
 
-    /// Round 5 of slice J's refuter: a stopped acceptor stops before it
-    /// takes another connection. One that took the listener's readiness
-    /// first, at the jar's descriptor limit, could take no connection and
-    /// tried again and again while its stop went unheard, and the keeper,
-    /// joining it, held off the jar's socket checks. Stopped with a
-    /// connection queued, it returns and leaves that connection queued.
+    /// A stopped acceptor stops before it takes another connection. One that
+    /// took the listener's readiness first, at the jar's descriptor limit,
+    /// could take no connection and would try again and again while its stop
+    /// went unheard, and the keeper, joining it, would hold off the jar's
+    /// socket checks. Stopped with a connection queued, it returns and leaves
+    /// that connection queued.
     #[test]
     fn a_stopped_acceptor_takes_no_queued_connection() {
         let path = std::env::temp_dir().join(format!("held-stop-{}.sock", std::process::id()));

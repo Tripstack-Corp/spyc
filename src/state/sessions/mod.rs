@@ -123,8 +123,8 @@ pub struct SavedTab {
     /// none, and on older saves: their restore reads spyc's own.
     #[serde(flatten, with = "saved_path::opt::claude_home")]
     pub claude_home: Option<PathBuf>,
-    /// P2 scope-coordination owner key (`TabInfo::claim_owner`) — persisted so
-    /// a restored tab can reclaim its pre-crash `ScopeClaim`s. Absent on older
+    /// Scope-coordination owner key (`TabInfo::claim_owner`) — persisted so a
+    /// restored tab can reclaim its pre-crash `ScopeClaim`s. Absent on older
     /// saves (`#[serde(default)]`); an empty string means "no claim owner was
     /// ever assigned to restore onto" — `restore_session` leaves the freshly
     /// spawned tab's own fresh key in that case.
@@ -145,7 +145,7 @@ pub struct SavedTab {
     pub unopened: bool,
     /// The socket of the jar the tab's program ran in (`[pane] jars`), which
     /// a restore takes back while it still runs. Recorded, never worked out
-    /// again from an environment that may have changed (finding 14).
+    /// again from an environment that may have changed.
     #[serde(flatten, with = "saved_path::opt::jar_socket")]
     pub jar_socket: Option<PathBuf>,
     /// That jar as a process, its pid and start time: a restore that finds
@@ -236,12 +236,12 @@ pub struct SavedVsplit {
     pub full_height: bool,
     /// `true` = the right column (`b`) owned the keyboard.
     pub focus_right: bool,
-    /// The previewed file, re-loaded into the right column on restore (Stage-1
-    /// preview split). Mutually exclusive with `right_cwd`.
+    /// The previewed file, re-loaded into the right column on restore, for a
+    /// preview split. Mutually exclusive with `right_cwd`.
     #[serde(flatten, with = "saved_path::opt::preview_path")]
     pub preview_path: Option<PathBuf>,
-    /// The second *commander*'s (column `b`) cwd, reopened on restore (PR G).
-    /// `None` for a preview split; `Some` for a full second commander.
+    /// The second *commander*'s (column `b`) cwd, reopened on restore. `None`
+    /// for a preview split; `Some` for a full second commander.
     #[serde(flatten, with = "saved_path::opt::right_cwd")]
     pub right_cwd: Option<PathBuf>,
     /// Column `b`'s cursor, picks and filter, for a second commander.
@@ -319,7 +319,7 @@ pub fn save_session_in(dir: &std::path::Path, manifest: &Manifest) -> std::io::R
 }
 
 /// [`save_session`], and an error with nowhere to save it: a moved project's
-/// tabs are found by this file once spyc lets their jars go (finding 6).
+/// tabs are found by this file once spyc lets their jars go.
 #[track_caller]
 pub fn save_session_durably(manifest: &Manifest) -> std::io::Result<()> {
     let dir = sessions_dir()

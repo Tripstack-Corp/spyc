@@ -345,12 +345,11 @@ impl AppState {
     /// the async path staleness-checks `list_generation` before calling).
     pub fn apply_refreshed_listing(&mut self, new: Listing) {
         self.install_listing(self.focused_side(), new);
-        // Event-driven refresh touches the FOCUSED column's git. With
-        // dual fs-watch (PR D) both columns' trees + gitdirs fire
-        // events, so the focused column refreshes here on its own edits;
-        // `.git` index/HEAD events refresh BOTH columns via the
-        // git-event path (`refresh_git_state`). A non-focused column's
-        // working-tree edits still wait for the 1 Hz poll.
+        // Event-driven refresh touches the FOCUSED column's git. With dual
+        // fs-watch both columns' trees + gitdirs fire events, so the focused
+        // column refreshes here on its own edits; `.git` index/HEAD events
+        // refresh BOTH columns via the git-event path (`refresh_git_state`). A
+        // non-focused column's working-tree edits still wait for the 1 Hz poll.
         let side = self.focused_side();
         // Refresh the top-bar branch/dirty string too — without
         // this the bar stays on `main` after edits and only
@@ -665,13 +664,13 @@ impl AppState {
     }
 
     /// `..` / `h` — climb to the parent directory (or leave the inventory
-    /// view). MVU Phase 5: the parent chdir is a deferred [`Effect::ChangeDir`]
-    /// (returned for the `apply()` arm to emit) so this stays a pure-Model
-    /// transition. Focus is by the just-left directory's path — the parent's
-    /// row for that child has `r.path == old_dir`, so it lands on the same row
-    /// the former by-display-name match did. The inventory-exit branch does no
-    /// IO and clamps the cursor itself (it previously relied on `apply()`'s
-    /// trailing clamp, which the effect early-return now skips).
+    /// view). The parent chdir is a deferred [`Effect::ChangeDir`] (returned
+    /// for the `apply()` arm to emit) so this stays a pure-Model transition.
+    /// Focus is by the just-left directory's path — the parent's row for that
+    /// child has `r.path == old_dir`, so it lands on the same row the former
+    /// by-display-name match did. The inventory-exit branch does no IO and
+    /// clamps the cursor itself (it previously relied on `apply()`'s trailing
+    /// clamp, which the effect early-return now skips).
     pub fn climb(&mut self) -> Vec<Effect> {
         if self.cur().view == View::Inventory {
             self.cur_mut().view = View::Dir;

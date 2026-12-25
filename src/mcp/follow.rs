@@ -1,12 +1,13 @@
-//! An agent's MCP proxy follows its pane's jar (R30a). The proxy reaches the
-//! spyc that launched the agent; when that spyc goes (a crash, the handover
-//! `^d` makes, an upgrade), the agent's tab runs on in its jar, which a new
-//! spyc takes back. The proxy then asks the jar, named by `SPYC_JAR_SOCKET`,
-//! where its owner's MCP socket is now, connects there, and replays the
-//! `initialize` and `initialized` it began with, so the new spyc knows the
-//! pane, `initialize` asking for the protocol version its session negotiated.
-//! While no spyc owns the jar, a request waits for one within its own wait,
-//! then gets an error, and the proxy carries on for the next.
+//! An agent's MCP proxy follows its pane's jar (`JAR_PROTOCOL.md` R30a). The
+//! proxy reaches the spyc that launched the agent; when that spyc goes (a
+//! crash, the handover `^d` makes, an upgrade), the agent's tab runs on in
+//! its jar, which a new spyc takes back. The proxy then asks the jar, named
+//! by `SPYC_JAR_SOCKET`, where its owner's MCP socket is now, connects there,
+//! and replays the `initialize` and `initialized` it began with, so the new
+//! spyc knows the pane, `initialize` asking for the protocol version its
+//! session negotiated. While no spyc owns the jar, a request waits for one
+//! within its own wait, then gets an error, and the proxy carries on for the
+//! next.
 //!
 //! A spyc the proxy reaches may be a later build: the proxy waits on the
 //! reply budgets it published, and takes as a request's reply only a reply

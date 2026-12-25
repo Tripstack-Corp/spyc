@@ -234,8 +234,8 @@ fn bystander() -> std::process::Child {
         .unwrap()
 }
 
-/// Finding 10: shutting a jarred pane down asks its jar, and never signals
-/// the pid the jar reported, which may be someone else's by then.
+/// Shutting a jarred pane down asks its jar, and never signals the pid the
+/// jar reported, which may be someone else's by then.
 #[test]
 fn every_signal_goes_through_the_jar() {
     let mut other = bystander();
@@ -283,8 +283,8 @@ fn a_dropped_jarred_pane_asks_its_jar_to_kill_the_program() {
     let _ = other.wait();
 }
 
-/// R11 and R15: output reaches the pane and is acknowledged; keystrokes go
-/// as `Input` and the terminal's answers as `Reply`.
+/// Output reaches the pane and is acknowledged; keystrokes go as `Input` and
+/// the terminal's answers as `Reply`.
 #[test]
 fn output_input_and_replies_each_travel_as_their_own_kind() {
     let (mut jar, mut host) = host_in_fake_jar(std::process::id());
@@ -320,9 +320,9 @@ fn output_input_and_replies_each_travel_as_their_own_kind() {
     );
 }
 
-/// Finding 8: after a gap the pane is handed one resynchronizing byte, then
-/// what follows; and a snapshot of everything it was handed is stored at the
-/// jar offset of the last byte, not at the count of bytes it parsed.
+/// After a gap the pane is handed one resynchronizing byte, then what
+/// follows; and a snapshot of everything it was handed is stored at the jar
+/// offset of the last byte, not at the count of bytes it parsed.
 #[test]
 fn a_snapshot_after_a_gap_is_stored_at_the_jars_offset() {
     let (mut jar, host) = host_in_fake_jar(std::process::id());
@@ -378,10 +378,10 @@ fn next_resize(jar: &FakeJar) -> (u16, u16) {
     }
 }
 
-/// R12c, finding 9: past a gap the program is given its size a row off,
-/// held from the jar's word that its PTY took it, then the pane's size: the
-/// pane's as it is when the hold ends, a resize meanwhile included. Output
-/// without a gap moves nothing.
+/// Past a gap the program is given its size a row off, held from the jar's
+/// word that its PTY took it, then the pane's size: the pane's as it is when
+/// the hold ends, a resize meanwhile included. Output without a gap moves
+/// nothing.
 #[test]
 fn a_gap_holds_the_size_a_row_off_then_gives_the_panes_back() {
     let (mut jar, mut host) = host_in_fake_jar(std::process::id());
@@ -557,8 +557,8 @@ fn with_jars_on_no_path_launches_the_program_outside_its_jar() {
     );
 }
 
-/// Finding 14: with no runtime directory or `TMPDIR`, jars live in a
-/// directory of this user's own, never a `/tmp/spyc` anyone could make.
+/// With no runtime directory or `TMPDIR`, jars live in a directory of this
+/// user's own, never a `/tmp/spyc` anyone could make.
 #[test]
 fn the_socket_directory_is_per_user_without_a_runtime_dir() {
     let dirs = |r: Option<&str>, t: Option<&str>| {
@@ -585,8 +585,8 @@ fn the_socket_directory_is_per_user_without_a_runtime_dir() {
     );
 }
 
-/// Finding 14: a socket directory is trusted only when it's this user's,
-/// `0700` and not a link.
+/// A socket directory is trusted only when it's this user's, `0700` and not a
+/// link.
 #[test]
 fn a_socket_directory_others_could_reach_is_refused() {
     use std::os::unix::fs::PermissionsExt;
@@ -615,8 +615,8 @@ fn a_socket_directory_others_could_reach_is_refused() {
     assert!(format!("{e:#}").contains("isn't a directory"), "{e:#}");
 }
 
-/// R32: a sweep removes a socket nothing answers, and its token, but not one
-/// too new to judge (a jar binds a moment before it listens), a live one, one
+/// A sweep removes a socket nothing answers, and its token, but not one too
+/// new to judge (a jar binds a moment before it listens), a live one, one
 /// whose lock can't be read, or anything else.
 #[test]
 fn a_sweep_removes_only_old_sockets_whose_lock_is_free() {
@@ -803,9 +803,9 @@ fn a_jar_is_named_for_the_program_its_tab_runs() {
     }
 }
 
-/// Finding 7, for a start: a tab whose jar still runs (its spyc crashed)
-/// doesn't open, so its program never runs twice; a restart, which sees its
-/// last jar go before it starts, gets a new one.
+/// A tab whose jar still runs (its spyc crashed) doesn't open, so its program
+/// never runs twice; a restart, which sees its last jar go before it starts,
+/// gets a new one.
 #[test]
 fn a_tab_whose_jar_still_runs_never_starts_its_program_twice() {
     let dir = short_dir();
@@ -1054,8 +1054,8 @@ fn an_ending_jar_leaves_no_socket_for_its_tab_to_be_refused_on() {
     assert_eq!(left, SocketState::Missing, "the jar left its socket");
 }
 
-/// R17e: a snapshot follows a second of quiet, never a frame the program
-/// holds open, and isn't taken again until more is parsed.
+/// A snapshot follows a second of quiet, never a frame the program holds
+/// open, and isn't taken again until more is parsed.
 #[test]
 fn a_snapshot_follows_a_second_of_quiet_and_never_a_held_frame() {
     let (jar, host) = host_in_fake_jar(std::process::id());
@@ -1177,8 +1177,8 @@ fn reader_threads() -> String {
     }
 }
 
-/// Decision G's labels: a connection the jar ended while it still runs
-/// leaves the tab `[detached]`; one whose jar is gone, `[jar lost]`.
+/// A connection the jar ended while it still runs leaves the tab
+/// `[detached]`; one whose jar is gone, `[jar lost]`.
 #[test]
 fn a_lost_connection_says_whether_the_jar_still_runs() {
     let (jar, mut host) = host_in_fake_jar(std::process::id());
@@ -1261,9 +1261,9 @@ fn a_quiet_pane_leaves_both_snapshots_in_its_jar() {
     pane.shutdown_reporting(END, || {});
 }
 
-/// R17b: the newest snapshot this build can use, binary before portable at
-/// one offset; a binary one it can't decode, or one past the jar's head,
-/// never; past a gap (R12c), the newest anyway.
+/// The newest snapshot this build can use, binary before portable at one
+/// offset; a binary one it can't decode, or one past the jar's head, never;
+/// past a gap, the newest anyway.
 #[test]
 fn an_adoption_starts_from_the_newest_snapshot_this_build_can_use() {
     let snap = |format, offset, blob: &[u8]| Snapshot {
@@ -1298,8 +1298,8 @@ fn an_adoption_starts_from_the_newest_snapshot_this_build_can_use() {
     assert_eq!(pick(&[], 200), None);
 }
 
-/// R15a: answers to a replayed tail's queries go nowhere, decided by how far
-/// the parser has read (C7): bytes up to the jar's head at the takeover are
+/// Answers to a replayed tail's queries go nowhere, decided by how far the
+/// parser has read (#1432): bytes up to the jar's head at the takeover are
 /// replay; the first answer past it opens the gate for good. Nothing to
 /// replay, it is open from the start.
 #[test]
@@ -1480,10 +1480,10 @@ fn log_printed_and_base(socket: &Path) -> (u64, u64) {
     (printed.parse().unwrap(), number("from "))
 }
 
-/// R12c, finding 9: a tab taken back across a gap, whose jar dropped bytes
-/// while no spyc owned it, has its program draw its screen again: the
-/// program is given its size a row off, then its own size back. It follows
-/// a resize after that too, though it reads its size as ncurses does (#1849).
+/// A tab taken back across a gap, whose jar dropped bytes while no spyc owned
+/// it, has its program draw its screen again: the program is given its size a
+/// row off, then its own size back. It follows a resize after that too,
+/// though it reads its size as ncurses does (#1849).
 #[test]
 fn a_tab_taken_back_across_a_gap_has_its_program_repaint() {
     let dir = short_dir();
@@ -1540,9 +1540,8 @@ fn a_tab_taken_back_across_a_gap_has_its_program_repaint() {
     second.shutdown_reporting(END, || {});
 }
 
-/// Finding 7: a jar another spyc still owns, or one this spyc has no token
-/// for, isn't taken, and nothing is started in its place: the tab is
-/// detached.
+/// A jar another spyc still owns, or one this spyc has no token for, isn't
+/// taken, and nothing is started in its place: the tab is detached.
 #[test]
 fn a_restored_tab_whose_jar_wont_take_it_is_detached_and_starts_nothing() {
     let dir = short_dir();
@@ -1618,9 +1617,9 @@ fn a_restored_tab_whose_jar_is_gone_starts_again() {
     pane.shutdown_reporting(END, || {});
 }
 
-/// R15a end to end: a query the program made before the crash is replayed
-/// into the new pane's engine and goes unanswered. `cat -v` shows every
-/// answer it reads on the line `done` ends: one answer, the first spyc's.
+/// End to end: a query the program made before the crash is replayed into the
+/// new pane's engine and goes unanswered. `cat -v` shows every answer it
+/// reads on the line `done` ends: one answer, the first spyc's.
 #[test]
 fn a_replayed_query_is_not_answered_again() {
     let dir = short_dir();
@@ -1694,11 +1693,10 @@ fn inode(path: &Path) -> u64 {
     std::fs::metadata(path).unwrap().ino()
 }
 
-/// Decision L: this build's `spyc-jar` goes into the store under its version
-/// and the first 12 hex digits of its SHA-256,
-/// written whole, `0700` (this user's alone, the owner's ruling of
-/// 2026-12-14), in a marked private directory a jar knows as a store; a
-/// second start uses that entry again, never writing it twice.
+/// This build's `spyc-jar` goes into the store under its version and the
+/// first 12 hex digits of its SHA-256, written whole, `0700` (this user's
+/// alone), in a marked private directory a jar knows as a store; a second
+/// start uses that entry again, never writing it twice.
 #[test]
 fn the_store_holds_this_build_under_its_hash() {
     use std::os::unix::fs::PermissionsExt;
@@ -1970,10 +1968,10 @@ fn the_store_sweep_removes_only_old_entries_nothing_runs() {
     host.shutdown(END);
 }
 
-/// Decision M: a pane's jar holds its program until spyc, its first owner,
-/// connects, so the program's start-up probes are answered by an owner, and
-/// for as long as spyc waits for it to answer. Read from what spyc hands the
-/// real jar, through a wrapper that keeps a copy.
+/// A pane's jar holds its program until spyc, its first owner, connects, so
+/// the program's start-up probes are answered by an owner, and for as long as
+/// spyc waits for it to answer. Read from what spyc hands the real jar,
+/// through a wrapper that keeps a copy.
 #[test]
 fn a_panes_jar_holds_its_program_for_its_first_owner() {
     use std::os::unix::fs::PermissionsExt;
@@ -2039,9 +2037,9 @@ fn judged(place: &Place, socket: &Path) -> Option<(SocketState, usize)> {
     rx.recv_timeout(WAIT).ok()
 }
 
-/// R32b, finding 4: a socket counts as gone only when its jar's lock is
-/// free. A real jar that isn't accepting (stopped, its backlog full, so
-/// macOS refuses a connection) holds its lock: live, and never swept.
+/// A socket counts as gone only when its jar's lock is free. A real jar that
+/// isn't accepting (stopped, its backlog full, so macOS refuses a connection)
+/// holds its lock: live, and never swept.
 #[test]
 fn a_jar_holding_its_lock_is_never_judged_gone_however_busy() {
     use rustix::process::{Pid, Signal, kill_process};
@@ -2080,9 +2078,9 @@ fn a_jar_holding_its_lock_is_never_judged_gone_however_busy() {
     host.shutdown(END);
 }
 
-/// R32b: with no lock file to read, a socket nothing accepts at once is
-/// unknown: answered for at once, never a blocking connect, and never
-/// swept with its token.
+/// With no lock file to read, a socket nothing accepts at once is unknown:
+/// answered for at once, never a blocking connect, and never swept with its
+/// token.
 #[test]
 fn a_socket_without_a_lock_file_is_never_judged_gone() {
     let dir = short_dir();
@@ -2278,11 +2276,10 @@ fn tabs_made_together_have_sockets_of_their_own() {
     assert_eq!(sockets.len(), 1000, "tabs made together shared a socket");
 }
 
-/// Review finding B1: no thread in the `spyc-jar` crate is started so that
-/// the OS's refusal panics (ending the jar on its main thread, or leaving a
-/// lease or an upgrade claimed on another). Every one goes through
-/// `threads::start`, which hands the refusal back for the site to fail what
-/// wanted the thread.
+/// #1370: no thread in the `spyc-jar` crate is started so that the OS's
+/// refusal panics (ending the jar on its main thread, or leaving a lease or
+/// an upgrade claimed on another). Every one goes through `threads::start`,
+/// which hands the refusal back for the site to fail what wanted the thread.
 ///
 /// Read from each file's syntax (`syn`), production code only. It refuses,
 /// anywhere but `threads.rs`:
@@ -2575,11 +2572,11 @@ fn every_thread_the_jar_starts_can_be_refused() {
     );
 }
 
-/// Review finding A1: a jar whose upgrade `exec` failed has `SIGPIPE` at its
-/// default, so no send of the jar's may raise it (SPYC-TRAP `jar-no-sigpipe`):
-/// every `sendmsg` carries `NO_SIGNAL`, every socketpair comes from
-/// `jar::pair`, and nothing writes a socket with `writev`, which std sends
-/// without `MSG_NOSIGNAL`.
+/// #1374: a jar whose upgrade `exec` failed has `SIGPIPE` at its default, so
+/// no send of the jar's may raise it (SPYC-TRAP `jar-no-sigpipe`): every
+/// `sendmsg` carries `NO_SIGNAL`, every socketpair comes from `jar::pair`, and
+/// nothing writes a socket with `writev`, which std sends without
+/// `MSG_NOSIGNAL`.
 #[test]
 fn every_send_the_jar_makes_answers_a_gone_peer_with_epipe() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src");
@@ -2757,8 +2754,8 @@ fn running(pid: u32) -> bool {
     crate::running::runs(pid)
 }
 
-/// S2c: a live jar with no owner, whose token this spyc keeps, is found by
-/// what it holds; one owned, or whose token isn't here, isn't.
+/// A live jar with no owner, whose token this spyc keeps, is found by what it
+/// holds; one owned, or whose token isn't here, isn't.
 #[test]
 fn jars_no_spyc_owns_are_found_by_what_they_hold() {
     let dir = short_dir();
@@ -2819,8 +2816,8 @@ fn jars_no_spyc_owns_are_found_by_what_they_hold() {
     }
 }
 
-/// S2c: a discarded jar ends, its program with it, its socket and token
-/// gone after.
+/// A discarded jar ends, its program with it, its socket and token gone
+/// after.
 #[test]
 fn a_discarded_jar_ends_with_its_program() {
     let dir = short_dir();
@@ -2836,11 +2833,10 @@ fn a_discarded_jar_ends_with_its_program() {
     assert!(!token_of(&place, &socket).exists(), "its token was kept");
 }
 
-/// R4-1: a record that names its jar's process holds a socket with neither
-/// its file nor its lock while that process runs, and only then: as the one
-/// judge of a saved process says, another user's process is no jar of
-/// theirs (D1), and a live one of theirs whose start can't be read just now
-/// is held.
+/// A record that names its jar's process holds a socket with neither its file
+/// nor its lock while that process runs, and only then: as the one judge of a
+/// saved process says, another user's process is no jar of theirs, and a live
+/// one of theirs whose start can't be read just now is held.
 #[test]
 fn a_record_naming_a_running_jar_is_held_though_its_files_are_gone() {
     use crate::proc_group::Start;
@@ -2886,10 +2882,10 @@ fn a_record_naming_a_running_jar_is_held_though_its_files_are_gone() {
     ));
 }
 
-/// R4-1, refuter round 3 (D1): a saved jar's pid now held by another user's
-/// process (pid 1, launchd or init) names no running jar: `kill(pid, 0)`
-/// answers `EPERM`, and on macOS its start can't be read. A restored tab
-/// whose socket has gone isn't held for it, said to be its jar.
+/// A saved jar's pid now held by another user's process (pid 1, launchd or
+/// init) names no running jar: `kill(pid, 0)` answers `EPERM`, and on macOS
+/// its start can't be read. A restored tab whose socket has gone isn't held
+/// for it, said to be its jar.
 #[test]
 fn a_pid_another_user_holds_names_no_running_jar() {
     use crate::running::{Signalable, signalable};

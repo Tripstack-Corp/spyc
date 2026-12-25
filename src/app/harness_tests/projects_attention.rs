@@ -1,6 +1,6 @@
-//! #99 step 6c: every open project's attention, where the user looks first: a
-//! chip for each project in the status bar, a blocked count in the terminal
-//! title, and a glyph on each switcher row.
+//! #99: every open project's attention, where the user looks first: a chip
+//! for each project in the status bar, a blocked count in the terminal title,
+//! and a glyph on each switcher row.
 //!
 //! Four projects in one `App`, opened in the order `x`, `y`, `z`, `v`, with the
 //! user in `y`. Each case gives the others agents and reports, then draws the

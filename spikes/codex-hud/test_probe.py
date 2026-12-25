@@ -1,4 +1,4 @@
-"""Privacy, identity and bounded-read checks for the one-shot B1 probe."""
+"""Privacy, identity and bounded-read checks for the one-shot field probe."""
 import json
 import pathlib
 import tempfile

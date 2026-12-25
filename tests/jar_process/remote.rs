@@ -23,11 +23,11 @@ fn probe(socket: &Path) -> (bool, String) {
     )
 }
 
-/// J4: `spyc-jar probe`, run where the jar runs, reads the jar's lock (R32b)
-/// as spyc reads it locally: `held` while the jar lives, however busy;
-/// `free` once it has gone, its lock file left behind; `none` where no jar
-/// took a lock, which concludes nothing. A forward always answers, so this
-/// is how a busy remote jar is told from a gone one.
+/// `spyc-jar probe`, run where the jar runs, reads the jar's lock as spyc reads
+/// it locally: `held` while the jar lives, however busy; `free` once it has
+/// gone, its lock file left behind; `none` where no jar took a lock, which
+/// concludes nothing. A forward always answers, so this is how a busy remote
+/// jar is told from a gone one.
 #[test]
 fn a_probe_tells_a_live_jar_from_a_gone_one_by_its_lock() {
     let mut jar = Jar::start(&[], &["/bin/cat"]);
@@ -107,11 +107,11 @@ fn line_after(text: &[u8], tag: &str) -> Option<String> {
     Some(rest[..end].to_string())
 }
 
-/// J2: through ssh a jar gets sshd's login environment, not spyc's, so a
-/// start carries the program's own (the tab's `SPYC_PANE_ID`, `TERM`, its
-/// `[pane]` pairs) after its arguments, on standard input like the rest of
-/// it, never on a command line `ps` shows. `--env` says it is there. The
-/// jar's own `SPYC_JAR_SOCKET` still names the jar.
+/// Through ssh a jar gets sshd's login environment, not spyc's, so a start
+/// carries the program's own (the tab's `SPYC_PANE_ID`, `TERM`, its `[pane]`
+/// pairs) after its arguments, on standard input like the rest of it, never on
+/// a command line `ps` shows. `--env` says it is there. The jar's own
+/// `SPYC_JAR_SOCKET` still names the jar.
 #[test]
 fn a_start_carries_its_programs_environment() {
     let env = b"3\0SPYC_PANE_ID=pane-2182\0TERM=xterm-2182\0SPYC_JAR_SOCKET=/elsewhere\0";
@@ -137,10 +137,10 @@ fn bytes_after(text: &[u8], tag: &[u8]) -> Option<Vec<u8>> {
     Some(rest[..end].to_vec())
 }
 
-/// U2 (ruling 75): a start's environment is bytes, so the program gets a
-/// value that isn't UTF-8 as it was written; the pairs a start tells the jar
-/// after it are taken only when every one is UTF-8. One that isn't, and the
-/// jar holds none of them, and the start goes on.
+/// A start's environment is bytes, so the program gets a value that isn't UTF-8
+/// as it was written; the pairs a start tells the jar after it are taken only
+/// when every one is UTF-8. One that isn't, and the jar holds none of them, and
+/// the start goes on.
 #[test]
 fn a_start_whose_pairs_arent_all_utf8_holds_none_and_runs_its_program() {
     let env = b"1\0RAW=caf\xe9\0";
@@ -170,13 +170,13 @@ fn a_start_whose_pairs_arent_all_utf8_holds_none_and_runs_its_program() {
     );
 }
 
-/// J3: spyc reads a tab's live directory and the job in front of its program
-/// from its own process table, by the pids the jar names, and a remote jar's
-/// pids name nothing there. So the jar says them itself, read on its own
-/// host: `program_cwd`, the program's directory now, and for the process
-/// group in front of its terminal, `foreground_pid`, its command and its
-/// directory. Linux reads them from `/proc`, macOS from the kernel's
-/// process table (`proc_pidinfo`, `sysctl`).
+/// spyc reads a tab's live directory and the job in front of its program from
+/// its own process table, by the pids the jar names, and a remote jar's pids
+/// name nothing there. So the jar says them itself, read on its own host:
+/// `program_cwd`, the program's directory now, and for the process group in
+/// front of its terminal, `foreground_pid`, its command and its directory.
+/// Linux reads them from `/proc`, macOS from the kernel's process table
+/// (`proc_pidinfo`, `sysctl`).
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn a_jar_says_where_its_program_is_and_what_runs_in_front() {
@@ -262,9 +262,9 @@ fn children_running(parent: u32, command: &str) -> Vec<u32> {
     out
 }
 
-/// J3: with no owner connected, nothing has the jar read which group is in
-/// front of its terminal: no output, no owner's word. A lookup's
-/// `describe` still names the job in front now, not the one before it.
+/// With no owner connected, nothing has the jar read which group is in front of
+/// its terminal: no output, no owner's word. A lookup's `describe` still names
+/// the job in front now, not the one before it.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_lookup_with_no_owner_hears_the_job_in_front_now() {
@@ -364,13 +364,12 @@ fn detached_start_from(input: Stdio) -> (bool, String, String) {
     )
 }
 
-/// J1: `ssh host spyc-jar …` returns only once every descriptor of the
-/// session's is closed, and spyc can't watch for a socket on another host.
-/// So a detached start reads its start, leaves a jar running in a session of
-/// its own, and exits 0 once that jar holds its lock and listens, having
-/// printed one line, `ready PID INSTANCE`: the jar's pid and its instance,
-/// as its `describe` gives them. Neither its output nor its errors stay
-/// open behind it.
+/// `ssh host spyc-jar …` returns only once every descriptor of the session's is
+/// closed, and spyc can't watch for a socket on another host. So a detached
+/// start reads its start, leaves a jar running in a session of its own, and
+/// exits 0 once that jar holds its lock and listens, having printed one line,
+/// `ready PID INSTANCE`: the jar's pid and its instance, as its `describe`
+/// gives them. Neither its output nor its errors stay open behind it.
 #[test]
 fn a_detached_start_returns_once_its_jar_is_ready_and_names_it() {
     let dir = socket_dir();

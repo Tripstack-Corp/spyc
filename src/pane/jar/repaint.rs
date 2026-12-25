@@ -1,5 +1,5 @@
-//! The repaint after a gap (R12c, finding 9). Bytes a jar dropped can't be
-//! replayed, so the program is made to draw its screen again: its PTY is
+//! The repaint after a gap (`JAR_PROTOCOL.md` R12c). Bytes a jar dropped can't
+//! be replayed, so the program is made to draw its screen again: its PTY is
 //! given a size a row off, held there for [`REPAINT_HOLD`], then given its own
 //! size again. A `SIGWINCH` at an unchanged size repaints nothing, and two
 //! sizes that reach the PTY back to back reach a program as one: a Node
@@ -7,13 +7,13 @@
 //! busy, and in all 40 held.
 //!
 //! The hold starts on the jar's word that the PTY took the size a row off,
-//! its `Resized` frame (R9a), never on spyc's send: a jar whose owner's
-//! frames queued up behind a stall reads both sizes together, however long
-//! spyc held between sending them (#1497). Only a word from after the size
-//! went out counts, never a replayed one at that size. A jar dropping events
-//! can drop that word too, so another gap while it waits starts the hold as
-//! well: then the program may get both sizes together again, but it is never
-//! left a row off, and later gaps repaint.
+//! its `Resized` frame, never on spyc's send: a jar whose owner's frames
+//! queued up behind a stall reads both sizes together, however long spyc held
+//! between sending them (#1497). Only a word from after the size went out
+//! counts, never a replayed one at that size. A jar dropping events can drop
+//! that word too, so another gap while it waits starts the hold as well: then
+//! the program may get both sizes together again, but it is never left a row
+//! off, and later gaps repaint.
 //!
 //! The hold isn't cut short when output arrives: bytes the program wrote
 //! before it handled the signal can reach the jar after the resize, and

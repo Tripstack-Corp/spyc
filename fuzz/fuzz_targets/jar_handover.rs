@@ -1,10 +1,10 @@
-//! The blob a new `spyc-jar` binary validates before the old one `exec`s it
-//! (R33): the most dangerous parser in the jar's design, since a malformed
-//! blob that gets through takes over a live PTY. It must never panic, and
-//! whatever it accepts must encode to a blob it accepts again, which encodes
-//! to the same bytes. How long the jar has had no owner crosses as time
-//! elapsed, which moves between two encodings: whether it is there must
-//! survive the round trip, and the bytes are compared without its value.
+//! The blob a new `spyc-jar` binary validates before the old one `exec`s it:
+//! the most dangerous parser in the jar's design, since a malformed blob that
+//! gets through takes over a live PTY. It must never panic, and whatever it
+//! accepts must encode to a blob it accepts again, which encodes to the same
+//! bytes. How long the jar has had no owner crosses as time elapsed, which
+//! moves between two encodings: whether it is there must survive the round
+//! trip, and the bytes are compared without its value.
 #![no_main]
 use libfuzzer_sys::fuzz_target;
 

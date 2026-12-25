@@ -54,10 +54,9 @@ fn a_jar_that_resumed_as_its_own_copy_of_the_entry_counts_as_upgraded() {
     });
 }
 
-/// #1439, the owner's ruling: a running tab is never moved back to an older
-/// build on its own. A jar on a newer build than this spyc's store has is left
-/// on it, and that is said; one on the same version, built from other sources,
-/// is still upgraded.
+/// #1439: a running tab is never moved back to an older build on its own. A
+/// jar on a newer build than this spyc's store has is left on it, and that is
+/// said; one on the same version, built from other sources, is still upgraded.
 #[test]
 fn a_jar_on_a_newer_build_is_never_upgraded_to_an_older_entry() {
     let dir = short_dir();

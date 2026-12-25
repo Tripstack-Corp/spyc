@@ -1,10 +1,10 @@
-//! An owner's last frames (the owner's ruling of 2026-12-06): a connection is
-//! an ordered stream, and every whole frame an owner sent before it shut its
-//! side or closed is the owner's and is acted on. The jar writes to the owner
-//! after its end, as a program that prints does, while its reader still holds
-//! those frames: the lease stays until the reader reaches the end of what the
-//! owner sent, an end of file or, for an owner that closed with output unread,
-//! a reset. A partial frame at the end is dropped.
+//! An owner's last frames: a connection is an ordered stream, and every whole
+//! frame an owner sent before it shut its side or closed is the owner's and is
+//! acted on. The jar writes to the owner after its end, as a program that
+//! prints does, while its reader still holds those frames: the lease stays
+//! until the reader reaches the end of what the owner sent, an end of file or,
+//! for an owner that closed with output unread, a reset. A partial frame at the
+//! end is dropped.
 
 use super::*;
 use crate::fork_lock::Fork;
@@ -294,14 +294,13 @@ fn read_to_the_end(s: &mut UnixStream) {
     }
 }
 
-/// The owner's ruling of 2026-12-06 on a full outbox (#1827): the jar stops
-/// writing to an owner whose outbox fills, as to one it can't write to, and
-/// that ends neither the lease nor the reading of what the owner sends. The
-/// owner asks for more answers than its outbox holds and reads none until
-/// the jar has read a pair behind its questions, unread when the jar stops
-/// (on macOS a close of the reading half discards it). The owner reads to
+/// The jar stops writing to an owner whose outbox fills, as to one it can't
+/// write to, and that ends neither the lease nor the reading of what the owner
+/// sends. The owner asks for more answers than its outbox holds and reads none
+/// until the jar has read a pair behind its questions, unread when the jar
+/// stops (on macOS a close of the reading half discards it). The owner reads to
 /// the end of the jar's side, then sends another pair: it is kept, and the
-/// lease stays until the owner closes.
+/// lease stays until the owner closes (#1827).
 #[test]
 fn an_owner_whose_outbox_fills_keeps_its_connection() {
     let jar = Jar::start(&["--deadline-ms", "60000"], &["/bin/cat"]);
@@ -345,13 +344,13 @@ fn an_owner_whose_outbox_fills_keeps_its_connection() {
 }
 
 /// An owner that takes nothing more (it shuts its reading side) stops the
-/// jar's writes to it, and nothing more (R21): whole frames it sent that the
-/// jar hadn't read when a write failed are acted on, and so are frames it
-/// sends after, its lease kept until it closes. Its first frame, a line,
-/// holds the jar's reader (`owner-acts`), with a snapshot and a pair behind
-/// it unread; the owner shuts its reading side and the program prints, so
-/// the jar's next write to it fails (`writer-stops`). Linux only: macOS
-/// isn't known to fail a write to a client that shut only its reading side.
+/// jar's writes to it, and nothing more: whole frames it sent that the jar
+/// hadn't read when a write failed are acted on, and so are frames it sends
+/// after, its lease kept until it closes. Its first frame, a line, holds the
+/// jar's reader (`owner-acts`), with a snapshot and a pair behind it unread;
+/// the owner shuts its reading side and the program prints, so the jar's next
+/// write to it fails (`writer-stops`). Linux only: macOS isn't known to fail a
+/// write to a client that shut only its reading side.
 #[cfg(target_os = "linux")]
 #[test]
 fn an_owner_that_takes_nothing_more_keeps_its_connection() {
@@ -458,11 +457,10 @@ enum Going {
     OutboxFull,
 }
 
-/// The owner's ruling of 2026-12-06 on input left unwritten: an owner's last
-/// frame is a line, and its connection ends (`going`) while the program
-/// reads, the jar's input thread holding the line (`input-chunk`) before it
-/// writes it. The lease goes at the end of what the owner sent, and the
-/// program must get the line all the same, once, ahead of a successor's.
+/// An owner's last frame is a line, and its connection ends (`going`) while the
+/// program reads, the jar's input thread holding the line (`input-chunk`)
+/// before it writes it. The lease goes at the end of what the owner sent, and
+/// the program must get the line all the same, once, ahead of a successor's.
 fn an_owners_last_line_reaches_a_program_that_reads(going: Going) {
     let out = tempfile::NamedTempFile::new().expect("a file for the program's input");
     let unread = matches!(going, Going::ClosedUnread);
@@ -640,12 +638,11 @@ fn one_fetch_of_the_largest_snapshots_a_jar_keeps_is_answered_whole() {
     assert_eq!(described(&jar, "owner"), "connected", "the owner's lease");
 }
 
-/// #2090, F23's other half: a detach asked for after the owner has closed
-/// leaves its last frames its own. The jar's reader holds the first of them
-/// (`owner-acts`) while the owner closes, the jar's writer stops at a write it
-/// can't make, and the program asks to be detached. The detach must leave the
-/// lease to the reader (`detach-waits-on-reader`), and the pair sent last is
-/// kept.
+/// A detach asked for after the owner has closed leaves its last frames its
+/// own. The jar's reader holds the first of them (`owner-acts`) while the owner
+/// closes, the jar's writer stops at a write it can't make, and the program
+/// asks to be detached. The detach must leave the lease to the reader
+/// (`detach-waits-on-reader`), and the pair sent last is kept (#2090).
 #[test]
 fn a_detach_leaves_a_closed_owners_last_frames_its_own() {
     let files = socket_dir();

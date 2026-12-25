@@ -1,25 +1,24 @@
 //! Where this user's jars live: their sockets in a private directory under the
-//! runtime directory, their tokens under spyc's state (R26), and the
-//! `spyc-jar` binary beside spyc.
+//! runtime directory, their tokens under spyc's state, and the `spyc-jar`
+//! binary beside spyc.
 //!
 //! The socket directory is `$XDG_RUNTIME_DIR/spyc/jars`, else
 //! `$TMPDIR/spyc/jars`, else `/tmp/spyc-<uid>/jars`, and each directory spyc
 //! makes there must be this user's, `0700` and not a link before a socket in
-//! it is trusted (finding 14): another user who made `/tmp/spyc-<uid>` first
-//! could otherwise put a socket where spyc expects a jar. A pane's jar is found
-//! by the path spyc started it at, never worked out again from a changed
-//! environment.
+//! it is trusted: another user who made `/tmp/spyc-<uid>` first could otherwise
+//! put a socket where spyc expects a jar. A pane's jar is found by the path
+//! spyc started it at, never worked out again from a changed environment.
 //!
-//! Every client reaches a jar's socket through this one check (the 3.0
-//! review, E2): [`trusted_dir`] before a directory of sockets is read,
-//! [`trusted`] before a socket is reached, and the wrappers [`connect`],
-//! [`connect_owner`], [`connect_owner_asking`], [`connect_owner_at_most`],
-//! [`connect_while`], [`connect_asking`], [`connect_at_most`], [`describe`],
-//! [`describe_within`] and [`attach`], the only places spyc connects to a jar.
-//! Spawn, adopt, retake, a session's start, `spyc attach`, `spyc shutdown`,
-//! `spyc --jars`, the orphan finder, the store's sweep and the MCP proxy that
-//! follows `SPYC_JAR_SOCKET` all pass through them, and so does the SSH-agent
-//! links' directory beside them (`pane::ssh_agent::prepare`).
+//! Every client reaches a jar's socket through this one check (#1404):
+//! [`trusted_dir`] before a directory of sockets is read, [`trusted`] before a
+//! socket is reached, and the wrappers [`connect`], [`connect_owner`],
+//! [`connect_owner_asking`], [`connect_owner_at_most`], [`connect_while`],
+//! [`connect_asking`], [`connect_at_most`], [`describe`], [`describe_within`]
+//! and [`attach`], the only places spyc connects to a jar. Spawn, adopt,
+//! retake, a session's start, `spyc attach`, `spyc shutdown`, `spyc --jars`,
+//! the orphan finder, the store's sweep and the MCP proxy that follows
+//! `SPYC_JAR_SOCKET` all pass through them, and so does the SSH-agent links'
+//! directory beside them (`pane::ssh_agent::prepare`).
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -37,9 +36,9 @@ pub struct Place {
     /// Where each jar's token is kept, `0600`, by its socket's name.
     pub tokens: PathBuf,
     /// How long a jar started here holds its program for this spyc to
-    /// connect (decision M): it ends, having started nothing, when no owner
-    /// comes in that time. spyc waits for it to answer while its process runs,
-    /// so spyc never gives up on a jar that may still start the program.
+    /// connect: it ends, having started nothing, when no owner comes in that
+    /// time. spyc waits for it to answer while its process runs, so spyc never
+    /// gives up on a jar that may still start the program.
     pub hold: std::time::Duration,
     /// How long a repaint after a gap holds the program's size a row off
     /// ([`super::repaint`]).
@@ -265,10 +264,9 @@ pub(super) fn sessions_dir(dirs: &[PathBuf]) -> PathBuf {
 pub use crate::state::private::private_dir;
 
 /// The one check before a client trusts what a directory of jar sockets
-/// holds (finding 14, the 3.0 review's E2): `dir` and the directory it is in,
-/// the runtime directory's `spyc`, are this user's alone and not links. The
-/// one above matters too: whoever can write there can put another `dir` in
-/// its place.
+/// holds (#1404): `dir` and the directory it is in, the runtime directory's
+/// `spyc`, are this user's alone and not links. The one above matters too:
+/// whoever can write there can put another `dir` in its place.
 pub fn trusted_dir(dir: &Path) -> anyhow::Result<()> {
     let base = dir
         .parent()
@@ -500,7 +498,7 @@ pub enum SocketState {
     /// A jar holds the socket's lock, however busy, or one from before the
     /// lock answers there.
     Live,
-    /// The lock is free: its jar is gone (R32).
+    /// The lock is free: its jar is gone.
     Stale,
     /// Nothing can be told: no lock file, and nothing answered at once.
     /// Never removed.
@@ -509,9 +507,9 @@ pub enum SocketState {
 }
 
 /// SPYC-TRAP(jar-gone-on-evidence): a socket counts as gone only when its
-/// jar's lock is free (R32b). A refused connection proves nothing (macOS
-/// refuses a full backlog), and deleting a live jar's socket and token
-/// can't be undone.
+/// jar's lock is free (`JAR_PROTOCOL.md` R32b). A refused connection proves
+/// nothing (macOS refuses a full backlog), and deleting a live jar's socket
+/// and token can't be undone.
 pub fn socket_state(socket: &Path) -> SocketState {
     use spyc_jar::lock::LockState;
     let lock = spyc_jar::lock::state(socket);
@@ -605,12 +603,10 @@ pub(super) fn judge_end(
 pub(super) const SWEEP_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Remove the sockets in `place` at least `age` old whose jars are gone, and
-/// their tokens and lock files (R32): the pane jars' and the sessions' (the
-/// 3.0 review, E7), and the names gone sessions went by. A gone jar whose
-/// socket a saved session names is left for that session's restore, and
-/// every gone jar while a saved session can't be read or is in a newer
-/// format (#1934).
-/// How many.
+/// their tokens and lock files: the pane jars' and the sessions' (#1402), and
+/// the names gone sessions went by. A gone jar whose socket a saved session
+/// names is left for that session's restore, and every gone jar while a saved
+/// session can't be read or is in a newer format (#1934). Returns how many.
 pub(super) fn sweep(place: &Place, age: std::time::Duration) -> usize {
     debug_assert!(
         !crate::handover_fault::in_step(),
@@ -874,7 +870,7 @@ pub(super) fn set_record_aside(socket: &Path) -> Option<PathBuf> {
     }
     let kept = asides_of(socket);
     let aside = aside_record(socket, kept.last().map_or(1, |n| n + 1));
-    // D3: past the bound the oldest go, never the newest, and it says so.
+    // Past the bound the oldest go, never the newest, and it says so.
     let mut went = 0;
     for n in &kept[..kept.len().saturating_sub(ASIDE_AT_MOST - 1)] {
         let old = aside_record(socket, *n);

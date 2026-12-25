@@ -1,4 +1,4 @@
-//! S2c: a `!` capture's program runs in a jar, started off the loop
+//! A `!` capture's program runs in a jar, started off the loop
 //! (`app::capture_starts`): the capture opens at once, its jar's host lands
 //! in its place, its output streams in, and its jar ends once spyc reads its
 //! exit. A capture with no usable jar says why and offers to run without
@@ -225,8 +225,8 @@ fn a_released_spycs_teardown_leaves_its_task_running() {
     });
 }
 
-/// S2c: a session saved while a capture runs in a jar records the capture
-/// and its jar, so a restore after a crash can take it back.
+/// A session saved while a capture runs in a jar records the capture and its
+/// jar, so a restore after a crash can take it back.
 #[test]
 fn a_saved_session_records_a_running_capture_and_its_jar() {
     let dir = short_dir();
@@ -257,9 +257,8 @@ fn a_saved_session_records_a_running_capture_and_its_jar() {
     });
 }
 
-/// S2c: a restore takes back a saved capture's jar as a background task,
-/// the same program, its output reaching the task, and starts nothing
-/// afresh.
+/// A restore takes back a saved capture's jar as a background task, the same
+/// program, its output reaching the task, and starts nothing afresh.
 #[test]
 fn a_restore_takes_a_captures_jar_back_as_a_task() {
     let dir = short_dir();
@@ -422,7 +421,8 @@ impl Drop for EndIfOutlived {
 
 /// `^C` in a capture in a jar interrupts its command where the capture's
 /// shell runs it as a job of its own, in raw mode, as a real `^C` does
-/// (the refuter on E3: the byte was read as data, `GOT3`).
+/// (#1400): the byte is never read as data, which the job answers with
+/// `GOT3`.
 #[test]
 fn ctrl_c_interrupts_a_raw_reader_its_shell_runs_as_a_job() {
     let dir = short_dir();
@@ -450,8 +450,8 @@ fn ctrl_c_interrupts_a_raw_reader_its_shell_runs_as_a_job() {
 }
 
 /// `^\\` in a capture in a jar kills its command's job too, even one that
-/// ignores a hangup and an interrupt (the refuter on E3: it reached the job
-/// only by its shell's hangup, and the job outlived the capture).
+/// ignores a hangup and an interrupt (#1400): its shell's hangup alone would
+/// leave such a job running.
 #[test]
 fn ctrl_backslash_kills_a_job_that_ignores_hangup() {
     let dir = short_dir();
@@ -473,10 +473,9 @@ fn ctrl_backslash_kills_a_job_that_ignores_hangup() {
     });
 }
 
-/// #1424 (the owner's word: a capture's jar goes with the session's other
-/// jars): a `!` capture running in its jar when `^d` hands the session over
-/// is let go with the tabs' and tasks' jars, so the spyc in the session's
-/// jar takes it back as a background task. Ending this spyc doesn't end the
+/// #1424: a `!` capture running in its jar when `^d` hands the session over
+/// is let go with the tabs' and tasks' jars, so the spyc in the session's jar
+/// takes it back as a background task. Ending this spyc doesn't end the
 /// capture's program, which a host still linked would signal on its way out.
 #[test]
 fn a_capture_runs_on_in_its_jar_across_a_handover() {

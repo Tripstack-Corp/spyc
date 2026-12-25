@@ -1,6 +1,6 @@
 //! What a jar answers to an upgrade, as `Signals::upgrade` returns it.
 
-/// A jar's answer to an upgrade spyc asked for (S3), or how the wait for one
+/// A jar's answer to an upgrade spyc asked for, or how the wait for one
 /// ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpgradeAnswer {

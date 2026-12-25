@@ -36,7 +36,7 @@ struct Waiting {
     tab: String,
     /// A restored tab's jar, which may still run.
     socket: Option<PathBuf>,
-    /// That jar as a process, when its record names it (R4-1).
+    /// That jar as a process, when its record names it.
     process: Option<crate::pane::jar::JarProcess>,
 }
 
@@ -110,7 +110,7 @@ impl App {
             KeyCode::Char('y' | 'Y') => {
                 self.runtime.jarless.asked = true;
                 self.runtime.jarless.chosen = true;
-                // C13: asking a tab's jar is the executor's.
+                // Asking a tab's jar is the executor's.
                 return vec![Effect::RunTabsWithoutJars];
             }
             KeyCode::Char('n' | 'N') | KeyCode::Esc => {
@@ -177,8 +177,8 @@ mod tests {
         std::fs::read_to_string(path).map_or(0, |t| t.lines().count())
     }
 
-    /// C13: the answer that runs tabs without jars is work for the executor,
-    /// an effect: the handler probes no jar and starts no tab.
+    /// The answer that runs tabs without jars is work for the executor, an
+    /// effect: the handler probes no jar and starts no tab.
     #[test]
     fn running_tabs_without_jars_is_an_effect() {
         let dir = tempfile::tempdir().unwrap();
@@ -200,9 +200,9 @@ mod tests {
         });
     }
 
-    /// Finding 7: a restored tab whose jar may still run (here one nothing
-    /// can tell about) isn't started again without a jar, even once the user
-    /// chose that: its program would run twice.
+    /// A restored tab whose jar may still run (here one nothing can tell about)
+    /// isn't started again without a jar, even once the user chose that: its
+    /// program would run twice.
     #[test]
     fn a_tab_whose_jar_may_still_run_is_not_started_without_one() {
         let dir = tempfile::tempdir().unwrap();

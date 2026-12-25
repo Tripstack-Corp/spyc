@@ -1,7 +1,6 @@
-//! S5: `:detach project` (`app::project_move`): what it refuses, that a
-//! project it can't save stays where it is, and the session it saves for the
-//! project it moves. The move itself, through real jars, is
-//! `tests/jar_adopt.rs`'s.
+//! `:detach project` (`app::project_move`): what it refuses, that a project
+//! it can't save stays where it is, and the session it saves for the project
+//! it moves. The move itself, through real jars, is `tests/jar_adopt.rs`'s.
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -92,8 +91,8 @@ fn a_detach_is_refused_while_a_tab_of_the_project_runs_outside_a_jar() {
     });
 }
 
-/// Finding 6: nothing is let go before the moved project is saved, so one
-/// that can't be saved stays, in view, with its claims.
+/// Nothing is let go before the moved project is saved, so one that can't be
+/// saved stays, in view, with its claims.
 #[test]
 fn a_project_that_cant_be_saved_stays_where_it_is() {
     with_two(|app, [x, _], _, state| {
@@ -191,12 +190,12 @@ fn a_spyc_never_starts_with_a_running_sessions_name() {
     );
 }
 
-/// #1732, the refuter's: a running session's jar holds its lock, and the
-/// lock is what a launch reads; a dead session's name, its lock free, can
-/// be drawn again. A launch lists the sessions by their sockets: the
-/// running one starts with the plain jar, and is listed once its start
-/// returns (#2021). It passes without the start's wait for its jar's
-/// socket too, so it is no red for that wait;
+/// #1732: a running session's jar holds its lock, and the lock is what a
+/// launch reads; a dead session's name, its lock free, can be drawn again. A
+/// launch lists the sessions by their sockets: the running one starts with
+/// the plain jar, and is listed once its start returns (#2021). It passes
+/// without the start's wait for its jar's socket too, so it is no red for
+/// that wait;
 /// `session::tests::a_start_whose_jar_holds_its_lock_before_binding_is_not_refused_as_taken`
 /// is.
 #[test]
@@ -340,15 +339,10 @@ fn test_place(dir: &std::path::Path) -> crate::pane::jar::Place {
     }
 }
 
-/// #1742, the refuter's race: two session jars started at the same moment
-/// under one name. One binds it; the other start is refused as taken, never
-/// told its own jar started (its spyc would hand over and leave its tabs'
-/// jars to no one). The token kept for the name admits a client to the jar
-/// that bound it.
-/// #1742, the refuter's second round: a start is its own only when the jar
-/// bound at the name is the one it started, by its pid; here a wrapper's
-/// child binds, as a starter that skipped the start lock would. Refused as
-/// taken, the token file holds again what it held before the start.
+/// #1742: a start is its own only when the jar bound at the name is the one
+/// it started, by its pid; here a wrapper's child binds, as a starter that
+/// skipped the start lock would. Refused as taken, the token file holds again
+/// what it held before the start.
 #[test]
 fn a_start_whose_bound_jar_is_another_process_is_taken() {
     use crate::fork_lock::Fork as _;
@@ -404,6 +398,10 @@ fn a_start_whose_bound_jar_is_another_process_is_taken() {
     );
 }
 
+/// #1742: two session jars started at the same moment under one name. One
+/// binds it; the other start is refused as taken, never told its own jar
+/// started (its spyc would hand over and leave its tabs' jars to no one). The
+/// token kept for the name admits a client to the jar that bound it.
 #[test]
 fn two_starts_at_once_under_one_name_bind_it_once() {
     use std::sync::{Arc, Barrier};

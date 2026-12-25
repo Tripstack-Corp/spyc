@@ -81,11 +81,9 @@ mod stable_walk_tests {
 
 #[cfg(test)]
 mod map_tests {
-    //! Path-mapping rules: `decode_porcelain` → `map_to_listing`. Relocated
-    //! from `sysinfo::tests` when the porcelain parser was split into the
-    //! shared decode + map stages (gix flip, PR 5). These pin the
-    //! prefix/basename/parent-dir-aggregation behaviour that both backends
-    //! share.
+    //! Path-mapping rules: `decode_porcelain` → `map_to_listing`. These pin
+    //! the prefix/basename/parent-dir-aggregation behaviour, which
+    //! production's gix walk goes through too.
     use super::super::{decode_porcelain, map_to_listing};
     use crate::ui::list_view::{GitChange, GitFileStatus};
     use std::collections::HashMap;

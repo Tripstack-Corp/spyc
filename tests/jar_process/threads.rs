@@ -1,7 +1,7 @@
-//! Review finding B1: a thread the OS refuses the jar is the failure of the
-//! connection or the upgrade that wanted it, with the jar's state put back:
-//! the jar goes on serving, a lease it can't serve is free for the next
-//! owner, and an upgrade it can't run is busy.
+//! A thread the OS refuses the jar is the failure of the connection or the
+//! upgrade that wanted it, with the jar's state put back: the jar goes on
+//! serving, a lease it can't serve is free for the next owner, and an upgrade
+//! it can't run is busy.
 //!
 //! On Linux the refusal is the OS's own: the jar's soft `RLIMIT_NPROC` goes
 //! to 0 while a test needs it, so every thread it asks for is refused with
@@ -260,10 +260,9 @@ fn an_upgrade_whose_threads_are_refused_is_busy_and_the_next_one_runs() {
 }
 
 /// A holder whose thread for the blob is refused says so before it goes,
-/// and the upgrade is busy (5), as any start the machine can't give now is
-/// (review finding A2, the owner's choice of 2026-11-25): it used to be read
-/// as the binary's failure (7), which stops upgrades for the session. The old
-/// jar runs on.
+/// and the upgrade is busy (5), as any start the machine can't give now is:
+/// read as the binary's failure (7), it would stop upgrades for the session.
+/// The old jar runs on.
 #[test]
 fn a_holder_whose_thread_is_refused_is_busy_and_the_jar_runs_on() {
     let mut jar = refusing("jar-blob-out", &sh("cat"));

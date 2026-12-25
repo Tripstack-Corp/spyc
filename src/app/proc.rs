@@ -1,9 +1,9 @@
 //! Process I/O machinery for the event loop: the parkable crossterm
 //! input-reader thread (`ReaderHandle` / `spawn_input_reader`) and the
 //! TUI-teardown foreground-exec runner (`ForegroundExec` /
-//! `run_child_in_foreground`). Moved verbatim from `app/mod.rs` (800-LoC
-//! campaign). And a terminal attaching to spyc's own jar, which is set up with
-//! the reader parked as a foreground child's return is (`settle_own_jar`).
+//! `run_child_in_foreground`). And a terminal attaching to spyc's own jar,
+//! which is set up with the reader parked as a foreground child's return is
+//! (`settle_own_jar`).
 
 use std::time::Duration;
 
@@ -30,11 +30,10 @@ fn f12_panic_point(ev: &Event) {
     }
 }
 
-/// Owns the parkable crossterm input-reader thread (MVU Phase 1). The
-/// reader becomes the SOLE caller of `event::poll`/`event::read`. Modelled
-/// on `ParserWorker` (src/pane/mod.rs): a stop flag set on `Drop`, then
-/// `unpark` + `join`. See `docs/MVU_PLAN.md` Phase 1 for the
-/// park/ack/drain handshake the executor below relies on.
+/// Owns the parkable crossterm input-reader thread. The reader becomes the SOLE
+/// caller of `event::poll`/`event::read`. Modelled on `ParserWorker`
+/// (src/pane/mod.rs): a stop flag set on `Drop`, then `unpark` + `join`.
+/// [`ForegroundExec`] below relies on its park/ack/drain handshake.
 pub(super) struct ReaderHandle {
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub(super) park: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -274,9 +273,9 @@ impl Reader {
                 Err(e) => {
                     let _ = self.err_tx.send(e);
                     self.done.store(true, Release);
-                    // MVU Phase 3d death-wake: error THEN flag, so the
-                    // loop-top Acquire-load sees the error. With no poll
-                    // floor, this kicks the blocking recv.
+                    // Death-wake: error THEN flag, so the loop-top Acquire-load
+                    // sees the error. With no poll floor, this kicks the
+                    // blocking recv.
                     let _ = self.tx.send(Message::Wake(Wake::ReaderExited));
                     return;
                 }
@@ -299,10 +298,10 @@ impl Reader {
     }
 }
 
-/// Parking-aware wrapper around `run_child_in_foreground` (MVU Phase 1).
-/// Synchronously parks + acks + drains the input reader BEFORE the child
-/// takes the tty, and re-arms it after — so only the child reads stdin
-/// during the takeover (no keystroke leakage either direction).
+/// Parking-aware wrapper around `run_child_in_foreground`. Synchronously parks +
+/// acks + drains the input reader BEFORE the child takes the tty, and re-arms
+/// it after — so only the child reads stdin during the takeover (no keystroke
+/// leakage either direction).
 pub(super) struct ForegroundExec {
     pub(super) park: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub(super) acked: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -1264,12 +1263,11 @@ mod foreground_exec_tests {
         assert!(!super::endings::reader_panicked(&Ok(())));
     }
 
-    /// #2075, the owner's ruling: a closed terminal is a crash, not a quit,
-    /// however the loss is seen first. A read of the terminal that failed
-    /// (`EIO`, or the end of its file) and a frame it refused each leave
-    /// every jar running, as the reader's panic does; only a quit, or an error
-    /// of spyc's own, ends the tabs' programs. The terminal's error reads as it
-    /// did.
+    /// #2075: a closed terminal is a crash, not a quit, however the loss is
+    /// seen first. A read of the terminal that failed (`EIO`, or the end of its
+    /// file) and a frame it refused each leave every jar running, as the
+    /// reader's panic does; only a quit, or an error of spyc's own, ends the
+    /// tabs' programs. The terminal's error reads as it did.
     #[test]
     fn a_lost_terminal_is_a_crash_however_it_is_seen() {
         use super::Ending;

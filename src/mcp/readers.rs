@@ -842,9 +842,9 @@ mod tests {
     use super::*;
     use crate::git::test_support::run_git;
 
-    /// #1977, ruling 5: the `Binary files`, both `Submodule` and `diff error:`
-    /// lines name their file cleaned, as every line spyc writes around a
-    /// patch does. The model is built here, one file for each line.
+    /// #1977: the `Binary files`, both `Submodule` and `diff error:` lines
+    /// name their file cleaned, as every line spyc writes around a patch does.
+    /// The model is built here, one file for each line.
     #[test]
     fn the_binary_submodule_and_error_lines_name_their_file_cleaned() {
         let hostile = "x \u{9b}31m\u{202e}\u{200b}\u{1b}[2Jevil";

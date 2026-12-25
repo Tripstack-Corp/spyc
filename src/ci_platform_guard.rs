@@ -1,12 +1,11 @@
-//! The jar's tests run on macOS in CI (F3 of the pre-3.0 review). The jar's
-//! macOS-only paths (the upgrade's holder, `getpeereid` and `LOCAL_PEERPID`,
-//! `SO_NOSIGPIPE`, sockets under `$TMPDIR`) are tested nowhere else in CI, so
-//! a workflow runs `make test` on a macOS runner on every version tag, by hand,
-//! and on each PR that changes the jar's code or its tests (until 3.0.0, every
-//! PR that changes Rust code or a Cargo file). The workflow starts on every
-//! PR and skips its tests on one that changes none of those paths, so its
-//! check reports on each PR and can be required. Read as text: no
-//! YAML parser is a dependency, and the reading fails closed.
+//! The jar's tests run on macOS in CI. The jar's macOS-only paths (the
+//! upgrade's holder, `getpeereid` and `LOCAL_PEERPID`, `SO_NOSIGPIPE`, sockets
+//! under `$TMPDIR`) are tested nowhere else in CI, so a workflow runs
+//! `make test` on a macOS runner on every version tag, by hand, and on each PR
+//! that changes Rust code or a Cargo file. The workflow starts on every PR and
+//! skips its tests on one that changes neither, so its check reports on each
+//! PR and can be required. Read as text: no YAML parser is a dependency, and
+//! the reading fails closed.
 
 use std::path::{Path, PathBuf};
 

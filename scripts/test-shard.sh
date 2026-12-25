@@ -22,6 +22,7 @@ docs=(
   app::mod_tests::guard_tests::every_app_module_is_in_the_agents_index
   app::mod_tests::guard_tests::traps_
   changelog_guards::
+  comment_label_guard::
   config::dsl::tests::every_shipped_keymap_example_parses
   config::dsl::tests::the_action_name_table_lists_every_action
   keymap::resolver::tests::documented::

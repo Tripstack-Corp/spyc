@@ -450,13 +450,12 @@ mod checks {
         );
     }
 
-    /// Owner ruling 77 (B6): a spyc names itself to a jar as
-    /// `PID#INSTANCE@HOST`, its pid in decimal and its instance in hex, so
-    /// two spycs with one pid on one host (two pid namespaces under one
-    /// host's name) are two owners. A word that names this spyc's pid and
-    /// host but another instance is another spyc's, to a take-back
-    /// (`holder`) and to `^a R`'s ask (`owned_elsewhere_now`), whatever pid
-    /// the jar gives; this spyc's own word is this spyc's.
+    /// A spyc names itself to a jar as `PID#INSTANCE@HOST`, its pid in
+    /// decimal and its instance in hex, so two spycs with one pid on one host
+    /// (two pid namespaces under one host's name) are two owners. A word that
+    /// names this spyc's pid and host but another instance is another spyc's,
+    /// to a take-back (`holder`) and to `^a R`'s ask (`owned_elsewhere_now`),
+    /// whatever pid the jar gives; this spyc's own word is this spyc's.
     #[test]
     fn a_spyc_with_this_pid_and_host_but_another_instance_is_another_owner() {
         use super::super::take::{Holder, OtherSpyc, owned_elsewhere_now};
@@ -507,13 +506,12 @@ mod checks {
         assert_eq!(owned_elsewhere_now(&socket, WAIT), None, "{word}");
     }
 
-    /// Owner ruling 77 (B6): a spyc from before the ruling named itself to a
-    /// jar `PID@HOST`, no instance, and an `:upgrade` in place from such a
-    /// build leaves that word on a jar until the jar sees the earlier
-    /// image's connection gone. Such a word is known by its pid and host, as
-    /// before: this spyc's pid on this host is this spyc, any other pid a
-    /// process here has another spyc (#2225: one no process has is a spyc
-    /// that has gone).
+    /// A spyc from before the instance named itself to a jar `PID@HOST`, and
+    /// an `:upgrade` in place from such a build leaves that word on a jar
+    /// until the jar sees the earlier image's connection gone. Such a word is
+    /// known by its pid and host: this spyc's pid on this host is this spyc,
+    /// any other pid a process here has another spyc (#2225: one no process
+    /// has is a spyc that has gone).
     #[test]
     fn a_word_from_before_the_instance_is_known_by_its_pid_and_host() {
         use super::super::take::Holder;
@@ -674,11 +672,11 @@ mod checks {
         }
     }
 
-    /// #2225 with #2380, owner ruling 92: a jar that answers a `-r` picker
-    /// naming, as its owner, a spyc of this host that has gone is held by no
-    /// spyc as it was asked, as one naming no owner is. The judge counts it
-    /// among the jars that answered with no owner, so a pick that finds it
-    /// ended since names its program as ended, never as a crash's.
+    /// #2225 with #2380: a jar that answers a `-r` picker naming, as its
+    /// owner, a spyc of this host that has gone is held by no spyc as it was
+    /// asked, as one naming no owner is. The judge counts it among the jars
+    /// that answered with no owner, so a pick that finds it ended since names
+    /// its program as ended, never as a crash's.
     #[test]
     fn a_jar_naming_a_gone_spyc_answered_the_judge_with_no_owner() {
         use crate::fork_lock::Fork;
@@ -723,11 +721,11 @@ mod checks {
         );
     }
 
-    /// #2380 with #2225, the refuter's pid reused before the picker: a jar
-    /// naming, as its owner, a spyc whose pid another live process now has
-    /// holds its session back as on its way to that process. The judge
-    /// counts it among the jars it found there (`Judged::asked`), so a pick
-    /// that asks again and finds it ended since names its program.
+    /// #2380 with #2225, the pid reused before the picker: a jar naming, as
+    /// its owner, a spyc whose pid another live process now has holds its
+    /// session back as on its way to that process. The judge counts it among
+    /// the jars it found there (`Judged::asked`), so a pick that asks again
+    /// and finds it ended since names its program.
     #[test]
     fn a_jar_naming_a_live_other_process_is_among_the_jars_a_picker_found() {
         use crate::fork_lock::Fork;

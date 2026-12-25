@@ -100,13 +100,12 @@ pub fn leave(socket: &Path) -> Option<MutexGuard<'static, ()>> {
 pub const PANICKED: i32 = 101;
 
 /// From now on, a panic in any of this jar's threads is written to its log
-/// and ends the jar with [`PANICKED`] (review finding B2): a thread that
-/// ended alone would leave it half-alive, its PTY undrained or its input
-/// unwritten, with nothing to say why. An upgrade's own threads
-/// ([`crate::threads::start_contained`]) are the exception: their panic is
-/// written down and unwinds to the thread's end, and the jar runs on. An
-/// upgrade that is still to answer refuses it then; a thread that reaps a
-/// child or reads a validator's output ends alone.
+/// and ends the jar with [`PANICKED`]: a thread that ended alone would leave it
+/// half-alive, its PTY undrained or its input unwritten, with nothing to say
+/// why. An upgrade's own threads ([`crate::threads::start_contained`]) are the
+/// exception: their panic is written down and unwinds to the thread's end, and
+/// the jar runs on. An upgrade that is still to answer refuses it then; a
+/// thread that reaps a child or reads a validator's output ends alone.
 // SPYC-TRAP(jar-panic-ends-the-jar): a jar thread's panic ends the jar and
 // is written down, but for an upgrade's own threads, whose upgrade
 // contains it; one that ends its thread alone leaves a jar half-alive.
@@ -116,10 +115,10 @@ pub(super) fn on_panic(socket: PathBuf) {
             || "an unnamed thread".to_string(),
             |n| format!("thread {n}"),
         );
-        // One of an upgrade's own threads (S16, #1721): the panic unwinds
-        // to the thread's end, its validator and holder ended with it, and
-        // the jar runs on. Whether an upgrade is refused for it is the
-        // upgrade's to say: one already answered, or a reaper's, isn't.
+        // One of an upgrade's own threads (#1721): the panic unwinds to the
+        // thread's end, its validator and holder ended with it, and the jar
+        // runs on. Whether an upgrade is refused for it is the upgrade's to
+        // say: one already answered, or a reaper's, isn't.
         if crate::threads::contained() {
             crate::record::note(
                 &socket,

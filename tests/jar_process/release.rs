@@ -29,17 +29,16 @@ fn a_query_during_an_owners_release_sees_it_whole_or_gone() {
     );
 }
 
-/// Issue #1425, as its refuter found it, and the owner's ruling of
-/// 2026-12-06: what an owner that has gone sent and the program isn't taking
-/// goes with it, the chunk the input's writer had already taken included.
-/// The program reads nothing until the test says so, and the owner's input
-/// fills its terminal before the bytes that matter. The writer is held with
-/// the first chunk (`input-chunk`) while the owner goes; let on once the jar
-/// has seen it go, it writes nothing more of it, and the program, reading at
-/// last, gets what its terminal took and a later owner's line, never the
-/// owner's last bytes. The filler's words are numbered, so what the program
-/// reads must be an in-order start of it, then the later owner's line: a
-/// chunk of it written again shows.
+/// What an owner that has gone sent and the program isn't taking goes with it,
+/// the chunk the input's writer had already taken included. The program reads
+/// nothing until the test says so, and the owner's input fills its terminal
+/// before the bytes that matter. The writer is held with the first chunk
+/// (`input-chunk`) while the owner goes; let on once the jar has seen it go, it
+/// writes nothing more of it, and the program, reading at last, gets what its
+/// terminal took and a later owner's line, never the owner's last bytes. The
+/// filler's words are numbered, so what the program reads must be an in-order
+/// start of it, then the later owner's line: a chunk of it written again shows
+/// (#1425).
 #[test]
 fn a_gone_owners_input_never_reaches_the_program() {
     let out = tempfile::NamedTempFile::new().expect("a file for the program's input");
@@ -110,14 +109,13 @@ fn a_gone_owners_input_never_reaches_the_program() {
     });
 }
 
-/// Issue #1425's held chunk under the owner's ruling of 2026-12-06: the
-/// input's writer is held with the first chunk of an owner's input
-/// (`input-chunk`), all of it GONE, while the owner goes. The program
-/// reads, so the release hands it what it takes at once of that input, the
-/// held chunk's bytes included, and the test waits for the release to have
-/// run (`owner-closed`). Let on, the writer writes nothing of its chunk: the
+/// The input's writer is held with the first chunk of an owner's input
+/// (`input-chunk`), all of it GONE, while the owner goes. The program reads, so
+/// the release hands it what it takes at once of that input, the held chunk's
+/// bytes included, and the test waits for the release to have run
+/// (`owner-closed`). Let on, the writer writes nothing of its chunk: the
 /// program gets the gone owner's input once, in order, then a later owner's
-/// line.
+/// line (#1425).
 #[test]
 fn the_input_writer_never_writes_a_chunk_it_held_for_a_gone_owner() {
     let out = tempfile::NamedTempFile::new().expect("a file for the program's input");
@@ -201,14 +199,13 @@ fn a_detached_owner_is_gone_once_its_connection_ends() {
     );
 }
 
-/// Round 7 of slice J's refuter, on #1474: an owner's message the jar has
-/// taken for the owner's never acts once the lease has gone, even when
-/// another thread let it go between the jar's look and the act. The owner
-/// sends a line; the jar's reader stands just before acting on it
-/// (`owner-acts`) while the program has the jar detach the owner, which
-/// lets the lease go on another thread. Let on, the line must not reach the
-/// program's terminal: a successor's line, which the terminal echoes, comes
-/// alone.
+/// An owner's message the jar has taken for the owner's never acts once the
+/// lease has gone, even when another thread let it go between the jar's look
+/// and the act. The owner sends a line; the jar's reader stands just before
+/// acting on it (`owner-acts`) while the program has the jar detach the owner,
+/// which lets the lease go on another thread. Let on, the line must not reach
+/// the program's terminal: a successor's line, which the terminal echoes, comes
+/// alone (#1474).
 #[test]
 fn a_line_taken_before_the_owner_went_never_reaches_the_program() {
     let files = socket_dir();
@@ -267,15 +264,14 @@ fn a_line_taken_before_the_owner_went_never_reaches_the_program() {
         String::from_utf8_lossy(&seen.text)
     );
 }
-/// Issues #2458 and #2081, R21: what a gone owner sent and the program isn't
-/// taking is dropped before the next owner can have the lease. The program
-/// reads nothing until the test says so, and the first owner sends more than
-/// its terminal takes, then goes, the jar held once the lease has gone
-/// (`owner-released`). A new owner connects and types there, its line known
-/// queued by the answer to a ping sent after it. Let on, and the program
-/// reading at last, it gets what its terminal took of the first owner's
-/// input, then the new owner's line: never the first owner's input to its
-/// end, which waited in the jar.
+/// What a gone owner sent and the program isn't taking is dropped before the
+/// next owner can have the lease. The program reads nothing until the test says
+/// so, and the first owner sends more than its terminal takes, then goes, the
+/// jar held once the lease has gone (`owner-released`). A new owner connects
+/// and types there, its line known queued by the answer to a ping sent after
+/// it. Let on, and the program reading at last, it gets what its terminal took
+/// of the first owner's input, then the new owner's line: never the first
+/// owner's input to its end, which waited in the jar (#2081, #2458).
 #[test]
 fn the_next_owners_first_input_never_carries_the_last_owners() {
     let out = tempfile::NamedTempFile::new().expect("a file for the program's input");
@@ -469,8 +465,8 @@ fn a_gone_owners_snapshot_never_replaces_the_next_owners() {
 }
 
 /// Issue #2085: a pair a gone owner set too late never takes the place of
-/// the next owner's: here its MCP socket (R30a), which the lease's going has
-/// just dropped.
+/// the next owner's: here its MCP socket, which the lease's going has just
+/// dropped.
 #[test]
 fn a_gone_owners_pair_is_never_the_next_owners() {
     let pair = |value: &str| Msg::SetInfo {
@@ -493,13 +489,13 @@ fn a_gone_owners_pair_is_never_the_next_owners() {
     assert_eq!(refused, Some(reason::ROLE_NOT_PERMITTED), "its answer");
 }
 
-/// Issue #2085, R11: a gone owner's late ack never counts as the next
-/// owner's, which would let the program print on past the window the next
-/// owner has yet to read. The first owner read most of a window and its ack
-/// of it is late; the new owner has acknowledged nothing. The program then
-/// prints without end, and the new owner acknowledges a little at a time:
-/// at every step the jar has read no more than one read (`PTY_READ`, 8 KiB)
-/// past the window from what the new owner acknowledged.
+/// A gone owner's late ack never counts as the next owner's, which would let
+/// the program print on past the window the next owner has yet to read. The
+/// first owner read most of a window and its ack of it is late; the new owner
+/// has acknowledged nothing. The program then prints without end, and the new
+/// owner acknowledges a little at a time: at every step the jar has read no
+/// more than one read (`PTY_READ`, 8 KiB) past the window from what the new
+/// owner acknowledged (#2085).
 #[test]
 fn a_gone_owners_ack_opens_no_window_for_the_next_owner() {
     const WINDOW: u64 = 65_536;
@@ -1061,11 +1057,11 @@ fn a_detached_owners_connection_is_read_no_more() {
     );
 }
 
-/// #2090, F23: a program that asks to be detached is, though its owner takes
-/// nothing more (it shut its reading side) and so never gets the program's
-/// last words. The jar waited for them to go out for as long as that owner
-/// kept its lease, here until it fell silent. Linux only: macOS isn't known
-/// to fail a write to a client that shut only its reading side.
+/// A program that asks to be detached is, though its owner takes nothing more
+/// (it shut its reading side) and so never gets the program's last words. The
+/// jar doesn't wait for them to go out for as long as that owner keeps its
+/// lease, here until it falls silent (#2090). Linux only: macOS isn't known to
+/// fail a write to a client that shut only its reading side.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_detach_doesnt_wait_on_an_owner_that_takes_nothing_more() {

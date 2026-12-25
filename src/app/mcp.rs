@@ -108,11 +108,10 @@ impl App {
         if self.view.project().last_context.as_ref() == Some(&ctx) {
             return;
         }
-        // MVU Phase 3d: only advance the dedup cache when the write actually
-        // landed. If the write fails, `last_context` stays behind disk, so a
-        // later identical-state mutation still writes instead of dedup-skipping
-        // into a stale file. (The 500ms cap used to mask this by re-running the
-        // debounced writer; it's gone now.)
+        // Only advance the dedup cache when the write actually landed. If the
+        // write fails, `last_context` stays behind disk, so a later
+        // identical-state mutation still writes instead of dedup-skipping into
+        // a stale file.
         if crate::context::write_context_file(&self.view.project().context_path, &ctx).is_ok() {
             // The sidecar is discovery's record of the roots, every open
             // project's (#99), so it moves when one does (a `spyc -r` restoring
@@ -582,12 +581,12 @@ impl App {
         }
     }
 
-    /// P2 `wait_for_scope_clear`: answer immediately if the caller's queried
-    /// scope is already clear, else **park** the reply sender until
+    /// `wait_for_scope_clear`: answer immediately if the caller's queried scope
+    /// is already clear, else **park** the reply sender until
     /// `settle_scope_waiters` fires it on a clear / timeout. Owns its reply
     /// (park-or-answer) rather than returning an `McpResponse` inline. Resolves
-    /// the caller's owner key from the same pane targeting as `report_status`, so
-    /// the caller's *own* claims never block it.
+    /// the caller's owner key from the same pane targeting as `report_status`,
+    /// so the caller's *own* claims never block it.
     pub(crate) fn handle_scope_wait(
         &mut self,
         pane_id: Option<String>,
@@ -636,7 +635,7 @@ impl App {
         });
     }
 
-    /// P2 `wait_for_scope_clear` settle (PRE-recv): resolve each parked waiter —
+    /// `wait_for_scope_clear` settle (PRE-recv): resolve each parked waiter —
     /// `cleared` once its scope has no blocking `Merging` conflict, `timed_out`
     /// once its deadline passes — and re-arm `Deadline::ScopeWait` at the
     /// earliest remaining deadline (disarmed when none remain, so idle stays 0
@@ -839,8 +838,8 @@ impl App {
 }
 
 /// What a status report answers: set, or recorded with why it wasn't applied.
-/// `tab` is the tab's label whole, which `mcp::answer` cleans on its way
-/// out, never cut (owner's ruling 6, #1977).
+/// `tab` is the tab's label whole, which `mcp::answer` cleans on its way out,
+/// never cut (#1977).
 fn report_answer(
     status: &str,
     pane: usize,
@@ -927,10 +926,10 @@ fn hold_waiting(
 }
 
 /// The state a report names, one this spyc doesn't know read as `working`,
-/// the nearest known state (#1449 H11): a status hook runs the installed
-/// spyc, which a later install may have taught a state this running spyc
-/// predates, and the tab's dot should move rather than stay where it was.
-/// An empty name, or `unknown`, stays as it is, and is refused
+/// the nearest known state (#1449): a status hook runs the installed spyc,
+/// which a later install may have taught a state this running spyc predates,
+/// and the tab's dot should move rather than stay where it was. An empty name,
+/// or `unknown`, stays as it is, and is refused
 /// ([`crate::mcp_cmd::applied_status`]).
 fn known_status(status: String) -> String {
     let applied = crate::mcp_cmd::applied_status(&status).map(str::to_owned);
@@ -949,13 +948,13 @@ fn report_activity(status: &str) -> Option<crate::pane::AgentActivity> {
     }
 }
 
-/// P1-3: a live session id piggybacked on the hook report supersedes the
+/// A live session id piggybacked on the hook report supersedes the
 /// spawn-proximity resolver at save time — route it to the id field for this
-/// tab's agent. claude reports `session_id` and agy `conversationId` (both
-/// land in `live_session_id`); codex has its own spawn-ordered rollout claim.
-/// A claude tab also pins the Claude home its hook ran in (#917) and the
-/// credential its claude sends requests with; a report naming neither keeps
-/// the last.
+/// tab's agent. claude reports `session_id` and agy `conversationId` (both land
+/// in `live_session_id`); codex has its own spawn-ordered rollout claim. A
+/// claude tab also pins the Claude home its hook ran in (#917) and the
+/// credential its claude sends requests with; a report naming neither keeps the
+/// last.
 fn pin_live_session(
     info: &mut crate::pane::tabs::TabInfo,
     kind: crate::state::sessions::AgentKind,

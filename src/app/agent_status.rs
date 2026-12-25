@@ -1,5 +1,5 @@
-//! MVU Phase 6: the active pane's status-line agent short-id, resolved OFF the
-//! render thread.
+//! The active pane's status-line agent short-id, resolved OFF the render
+//! thread.
 //!
 //! Extracted from `app/mod.rs` (same descendant-module `impl App` pattern as
 //! `streaming` / `commands` — reads App's private state directly). Keeps the
@@ -28,7 +28,7 @@ use notify::{Subject, notification_for_transition, notification_text};
 /// enough to bridge the sub-second gaps between streamed token chunks; short
 /// enough that "the agent stopped" reads as `Idle` promptly. A silent thinking
 /// pause longer than this reads as `Idle` — true working-through-silence needs
-/// the P1 semantic hook (`docs/archive/AGENT_AWARENESS_PLAN.md`), not output timing.
+/// the agent's own status report, not output timing.
 const AGENT_ACTIVE_WINDOW: Duration = Duration::from_secs(2);
 
 /// Screen-scan debounce. Codex's complete approval forms are checked this long
@@ -71,7 +71,7 @@ fn forget_closed_agent(info: &mut crate::pane::tabs::TabInfo) {
     info.program.clear();
 }
 
-/// Total lifetime of a P3-1 visual-bell border pulse before it clears.
+/// Total lifetime of a visual-bell border pulse before it clears.
 const VISUAL_BELL_DURATION: Duration = Duration::from_millis(480);
 /// Cadence of the pulse's gradient sweep (~16 Hz). Armed only while a flash is
 /// live, so an idle pane never wakes for it.
@@ -271,11 +271,11 @@ impl ActivityScan<'_> {
             self.any_working = true;
         }
         self.settle_attention(&mut entry.info, new, project.tab_in_view == Some(index));
-        // P3-1 notification edge: compare `new` against `notified` (this
-        // settle owns it), NOT `activity` — the MCP `report_status` handler
-        // pre-sets `activity` for an instant dot, which would otherwise erase
-        // the Idle→Blocked edge before we see it (→ no ping). Decide against
-        // the old `notified`, then advance it.
+        // Notification edge: compare `new` against `notified` (this settle owns
+        // it), NOT `activity` — the MCP `report_status` handler pre-sets
+        // `activity` for an instant dot, which would otherwise erase the
+        // Idle→Blocked edge before we see it (→ no ping). Decide against the
+        // old `notified`, then advance it.
         if new != entry.info.notified {
             let label = entry.info.shown_label();
             let who = Subject {
@@ -400,14 +400,13 @@ impl App {
             .is_some_and(|c| c.kind == kind && c.cwd == cwd && c.spawn_epoch_secs == spawn)
     }
 
-    /// MVU Phase 6 / render-purity: kick an off-thread agent-status refresh when
-    /// the cache is stale / missing / for a different pane, with none already in
-    /// flight. Called from the PRE-RECV SCAN (a `&mut` settle point), NOT from
-    /// the `&self` draw pass — this is the half of the old `active_agent_status`
-    /// that spawned a thread and stored a Runtime atomic, which the draw must
-    /// not do. Co-located with `apply_landed_agent_status` (the scan also owns
-    /// the landing-slot drain), so the kick fires regardless of which render
-    /// path runs and the two halves no longer need to explain a split.
+    /// Kick an off-thread agent-status refresh when the cache is stale / missing
+    /// / for a different pane, with none already in flight. Called from the
+    /// PRE-RECV SCAN (a `&mut` settle point), NOT from the `&self` draw pass —
+    /// it spawns a thread and writes to the Runtime, which the draw must not do.
+    /// Co-located with `apply_landed_agent_status` (the scan also owns the
+    /// landing-slot drain), so the kick fires regardless of which render path
+    /// runs.
     ///
     /// The resolver scans every `~/.claude/sessions/*.json` (a sample once
     /// showed ~65% of main-thread CPU here on a long-running user), so it runs
@@ -469,14 +468,13 @@ impl App {
         );
     }
 
-    /// MVU Phase 6: drain a landed off-thread agent-status result into the
-    /// cache, ending the refresh in flight. Called from the PRE-RECV SCAN every
-    /// loop iteration, so the landing is ALWAYS emptied — regardless of which
-    /// render path runs (the status bar, hence `active_agent_status`, is skipped
-    /// while an overlay / top-pager is open; draining only there would leave
-    /// the landing full and the scan's redraw nudge would busy-spin). Applies the result
-    /// only if it's for the CURRENT active pane — a late result for a
-    /// since-switched pane is discarded, never clobbering the active cache.
+    /// Drain a landed off-thread agent-status result into the cache, ending the refresh
+    /// in flight. Called from the PRE-RECV SCAN every loop iteration, so the landing is
+    /// ALWAYS emptied — regardless of which render path runs (the status bar, hence
+    /// `active_agent_status`, is skipped while an overlay / top-pager is open; draining
+    /// only there would leave the landing full and the scan's redraw nudge would
+    /// busy-spin). Applies the result only if it's for the CURRENT active pane — a late
+    /// result for a since-switched pane is discarded, never clobbering the active cache.
     /// Returns whether the cache changed (the caller sets `needs_draw`).
     pub(crate) fn apply_landed_agent_status(&mut self) -> bool {
         let Some(result) = self.runtime.agent_status_pending.latest() else {
@@ -560,7 +558,7 @@ impl App {
         if let Some(program) = program {
             return program;
         }
-        // P1-2 scrape fallback: `settle_scrape_quiet` debounces the screen read.
+        // Scrape fallback: `settle_scrape_quiet` debounces the screen read.
         // Codex's complete forms have a bounded delay; other agents wait for
         // silence. Report precedence is resolved here, after that screen read.
         if let Some(s) = scrape {
@@ -569,8 +567,8 @@ impl App {
         Self::activity_for(true, last_output_at, now)
     }
 
-    /// P1-2 pure debounce step for one dirty tab: skip it, scan its screen now,
-    /// or wait until its debounce expires. The caller chooses the first pending
+    /// Pure debounce step for one dirty tab: skip it, scan its screen now, or
+    /// wait until its debounce expires. The caller chooses the first pending
     /// repaint for Codex and the last output for other agents. A missing start
     /// reads as due so the function is total.
     ///
@@ -669,10 +667,10 @@ impl App {
         changed
     }
 
-    /// Agent-activity (P0): derive each agent tab's [`AgentActivity`] from the
-    /// `last_output_at` that `drain_pane_output` stamps, advance the spicy
-    /// pulse, and arm the two activity deadlines. Returns whether the frame
-    /// changed (the caller marks a redraw).
+    /// Derive each agent tab's [`AgentActivity`] from the `last_output_at` that
+    /// `drain_pane_output` stamps, advance the spicy pulse, and arm the two
+    /// activity deadlines. Returns whether the frame changed (the caller marks
+    /// a redraw).
     ///
     /// `&mut` settle point (pre-recv) — NOT the pure draw — because it reads the
     /// clock (`now`) and re-arms timers. A tab counts as `Working` while its
@@ -784,9 +782,10 @@ impl App {
         } else {
             ctx.scheduler.disarm(Deadline::AgentAnim);
         }
-        // P3-1 visual bell: a Blocked/Done transition asked for a flash (and
+        // Visual bell: a Blocked/Done transition asked for a flash (and
         // `[notify].visual` is on) → start (or restart) the spice-heat border
-        // pulse and arm its sweep tick. `settle_visual_bell` advances + clears it.
+        // pulse and arm its sweep tick. `settle_visual_bell` advances + clears
+        // it.
         if start_visual {
             self.view.visual_bell = Some(VisualBell {
                 start: now,
@@ -858,7 +857,7 @@ impl App {
         });
     }
 
-    /// Advance / decay the P3-1 visual-bell border pulse (a `&mut` settle point,
+    /// Advance / decay the visual-bell border pulse (a `&mut` settle point,
     /// PRE-recv — the pure draw can't read the clock). Clears the flash once
     /// [`VISUAL_BELL_DURATION`] elapses (disarming the tick, so an idle pane
     /// returns to 0 dps), else advances the sweep `frame` and re-arms. Returns
@@ -957,9 +956,9 @@ mod tests {
         assert!(!app.runtime.agent_status_refreshing);
     }
 
-    // Agent-activity (P0): the requirement behind the dot — Working only while
-    // output is within the active window, Idle once quiet, Unknown (no dot) for
-    // a non-agent tab. Tests the pure derivation directly (no RunCtx needed).
+    // The requirement behind the dot — Working only while output is within the
+    // active window, Idle once quiet, Unknown (no dot) for a non-agent tab.
+    // Tests the pure derivation directly (no RunCtx needed).
     #[test]
     fn activity_for_tracks_the_output_window() {
         use crate::pane::AgentActivity;
@@ -991,8 +990,8 @@ mod tests {
         );
     }
 
-    // P1 authority: a live semantic report wins over output timing; an expired
-    // report falls back to timing; a non-agent ignores it.
+    // A live status report wins over output timing; an expired report falls
+    // back to timing; a non-agent ignores it.
     #[test]
     fn effective_activity_honors_live_reports_then_falls_back() {
         use crate::pane::{AgentActivity, ReportedStatus};
@@ -1001,7 +1000,7 @@ mod tests {
         let report = |status, at, expiry| Some(ReportedStatus::new(status, at, expiry));
 
         // A live `working` report wins even with NO output (silent thinking) —
-        // the headline win over the timing-only P0 dot.
+        // output timing alone would show it idle.
         assert_eq!(
             App::effective_activity(
                 report(AgentActivity::Working, base, base + Duration::from_secs(60)).as_ref(),
@@ -1076,9 +1075,9 @@ mod tests {
         }
     }
 
-    // P1-2: the scrape fallback sits BETWEEN a live report and output timing —
-    // consulted only when there's no report, and itself beaten by one.
-    // The debounced `settle_scrape_quiet` guarantees a scrape result is only
+    // The scrape fallback sits BETWEEN a live report and output timing —
+    // consulted only when there's no report, and itself beaten by one. The
+    // debounced `settle_scrape_quiet` guarantees a scrape result is only
     // written after silence, so effective_activity trusts it unconditionally.
     #[test]
     fn effective_activity_scrape_fallback_sits_between_report_and_timing() {
@@ -1160,8 +1159,8 @@ mod tests {
         );
     }
 
-    // P1-2 debounce: a dirty tab is scanned only once its output has gone quiet
-    // for SCRAPE_QUIET_WINDOW, so the scan reads a settled screen instead of a
+    // Debounce: a dirty tab is scanned only once its output has gone quiet for
+    // SCRAPE_QUIET_WINDOW, so the scan reads a settled screen instead of a
     // half-drawn prompt. Below the window it reports when to re-check, which is
     // what `settle_scrape_quiet` arms `Deadline::ScrapeQuiet` on.
     #[test]
@@ -1393,8 +1392,9 @@ mod tests {
         );
     }
 
-    // P3-1: the pure transition → notification decision (the core of the ping).
-    // `false` = not the focused tab; `false` = not over SSH (so `auto` → system).
+    // The pure transition → notification decision (the core of the ping).
+    // `false` = not the focused tab; `false` = not over SSH (so `auto` →
+    // system).
     #[test]
     fn notify_fires_on_blocked_and_done_transitions() {
         use crate::config::NotifyConfig;

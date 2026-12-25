@@ -159,7 +159,7 @@ fn run_reporter_with(
         .env_remove("SPYC_MCP_DEBUG")
         .env_remove("CLAUDE_CONFIG_DIR")
         // The test's own tab may run in a jar whose spyc the report would
-        // reach first (R30a), rather than the socket this test listens on.
+        // reach first, rather than the socket this test listens on.
         .env_remove("SPYC_JAR_SOCKET");
     if let Some(home) = claude_home {
         command.env("CLAUDE_CONFIG_DIR", home);

@@ -305,9 +305,9 @@ fn contains(hay: &[u8], needle: &[u8]) -> bool {
 /// the jar would keep the lease for an owner that takes nothing, its writer
 /// waiting on it, while the tab says it is detached and a take-back is
 /// refused for the owner the jar still has. Nothing after the kind is acted
-/// on. The tab stays `[detached]`, its screen naming the kind in the owner's
-/// words, its program running on in the jar, and its lease isn't taken for
-/// lapsed, so nothing takes it back on its own or on a timer (#1790).
+/// on. The tab stays `[detached]`, its screen naming the kind (`met_screen`),
+/// its program running on in the jar, and its lease isn't taken for lapsed, so
+/// nothing takes it back on its own or on a timer (#1790).
 #[test]
 fn the_owner_link_meeting_an_unknown_critical_kind_lets_go_and_stays_detached_naming_it() {
     use spyc_jar::proto::{CRITICAL, Msg};
@@ -362,8 +362,7 @@ fn the_owner_link_meeting_an_unknown_critical_kind_lets_go_and_stays_detached_na
     }
 }
 
-/// The screen of a tab whose jar sent the critical `kind`, as the owner
-/// ruled it word for word.
+/// The screen of a tab whose jar sent the critical `kind`, word for word.
 fn met_screen(kind: u8) -> String {
     format!(
         "[spyc: this tab's jar sent a message this spyc doesn't know (kind {kind}), so the tab \
@@ -637,11 +636,11 @@ fn a_take_back_stops_at_the_first_lookup_that_meets_an_unknown_critical_kind() {
     );
 }
 
-/// #1793, the refuter's note 1: a take-back whose jar welcomes it and then
-/// sends a kind spyc doesn't know ends with its tab detached, the jar no
-/// spyc's. It leaves no mark naming this spyc as the jar's taker: such a mark
-/// would hide the jar from every other spyc's look for as long as this one
-/// runs, and no save of this spyc's would ever list the jar to take it.
+/// #1793: a take-back whose jar welcomes it and then sends a kind spyc
+/// doesn't know ends with its tab detached, the jar no spyc's. It leaves no
+/// mark naming this spyc as the jar's taker: such a mark would hide the jar
+/// from every other spyc's look for as long as this one runs, and no save of
+/// this spyc's would ever list the jar to take it.
 #[test]
 fn a_take_back_that_meets_an_unknown_kind_leaves_its_jar_unmarked() {
     let dir = super::test_dir::TestDir::new("jk");

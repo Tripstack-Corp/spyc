@@ -304,8 +304,7 @@ fn expand_tabs(s: &str) -> String {
 mod tests {
     /// The state root swapped for a link after spyc's start checked and held
     /// it, the folder it leads to holding another file at a member's staged
-    /// place: the pager shows the checked root's copy (refuter round 3,
-    /// finding 2).
+    /// place: the pager shows the checked root's copy.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_staged_member_is_paged_from_the_checked_root_after_a_root_swap() {

@@ -168,8 +168,8 @@ fn a_pane_forwards_the_projection_to_its_spyc() {
 
 /// The spyc that launched an agent may be gone: a crash and `spyc -r`, `^d`'s
 /// handover or an upgrade put another in its place. Its pane's jar names the
-/// spyc that owns it now (R30a), and the projection goes there, so the HUD
-/// keeps the tab's context and plan figures.
+/// spyc that owns it now, and the projection goes there, so the HUD keeps the
+/// tab's context and plan figures.
 #[test]
 fn a_pane_forwards_the_projection_to_the_spyc_that_owns_its_jar_now() {
     use std::os::unix::fs::PermissionsExt;

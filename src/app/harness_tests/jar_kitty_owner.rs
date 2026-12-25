@@ -1,7 +1,7 @@
-//! G8h (#1448): a tab taken back from its jar knows which process group turned
-//! the kitty keyboard flags on from the jar (`kitty_owner` in its
-//! description), not from the group in front when spyc first looks, so keys
-//! go to the program by those flags only while that group is in front.
+//! #1448: a tab taken back from its jar knows which process group turned the
+//! kitty keyboard flags on from the jar (`kitty_owner` in its description),
+//! not from the group in front when spyc first looks, so keys go to the
+//! program by those flags only while that group is in front.
 
 use super::jar_start::{built_jar, end, jar_app, land, short_dir, shows, tabs, type_into};
 use super::*;

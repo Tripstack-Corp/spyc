@@ -85,7 +85,7 @@ If spyc or required filesystem approval is unavailable, ask before editing — d
 
 ## Conventions
 
-The rules, one each. [`CONTRIBUTING.md`](CONTRIBUTING.md) has the longer forms and the incidents behind them.
+One rule each. [`CONTRIBUTING.md`](CONTRIBUTING.md) has the longer forms.
 
 - **Rust house style (load-bearing divergences — don't "modernize" away):** sync-only — `std::thread` + `mpsc`, no async runtime; off-thread work is a detached thread that wakes the loop with a `Message`. Errors are **`anyhow`**. No `.unwrap()` in production (`clippy::unwrap_used`; tests may): `.expect("…")` names the invariant (`SPYC-TRAP` when the failure is silent), and a lock whose data survives a panic takes `unwrap_or_else(PoisonError::into_inner)`. Every `unsafe` carries a `// SAFETY:` comment naming its invariant. CONTRIBUTING.md → "Rust style".
 - **Action dispatch:** a new feature is an `Action` variant + a keymap binding + a handler arm in `actions.rs` (`apply_inner`) or the pure half in `AppState::apply`. Not `mod.rs`.
@@ -98,7 +98,7 @@ The rules, one each. [`CONTRIBUTING.md`](CONTRIBUTING.md) has the longer forms a
 - **Guards fail closed.** A source-scan guard splits production from tests with `guard_support::production_half`, never `split("#[cfg(test)]")`, and asserts it found something to check: a guard that silently checks nothing is worse than none.
 - **No OS in the pure layers (enforced).** The Model and the draw pass don't block, spawn, read env or fork. Blocking work goes off-thread on the `graveyard_ops` template; the render half is guarded by `app::render::purity_guard` (`PURE_DRAW`).
 - **Prose is Canadian English** (`colour`, `centre`, `grey`) with the American `-ize`/`-yze` endings (never `organise`). No serial comma unless clarity needs it. Prose only: code keeps upstream's names (`Color::Rgb`, `--color`). **Backticks are the contract**: the guard (`prose_is_canadian_english`) skips code spans, so config keys, flags, env vars, file names and API items wear them.
-- **Comments state what IS, not what's planned.** No "for now" or "until X lands"; a comment explains a non-obvious decision, invariant or gotcha, never narrates the code or reasoning in progress (`comments_carry_no_reasoning_leakage`).
+- **Comments state what IS, not what's planned.** No "for now" or "until X lands"; a comment explains a non-obvious decision, invariant or gotcha, never the code or reasoning in progress. It cites `#NNNN`, never a private label ("S4") or review history (`comment_label_guard`).
 - **Load-bearing trap anchors (`SPYC-TRAP`).** An invariant whose failure is silent gets `// SPYC-TRAP(<slug>): <one-liner>` at the code site and a `<!-- SPYC-TRAP: <slug> -->` rationale in ARCHITECTURE.md. Read the rationale before editing; never delete an anchor without instruction (`traps_resolve_against_architecture_anchors`).
 - **Reach a column by handle.** `cur()`/`cur_mut()` is where the user works, `col(side)`/`get_col(side)` a named column, `active_sides()`/`columns_mut()` every open one; only render and fs-watch name `left`/`right`. Holding a `side`, use `rebuild_rows_for(side)`: `rebuild_rows()` rebuilds `cur()` and leaves the other column drawing stale rows (`columns_are_addressed_through_handles`).
 - **A flashed error carries its cause:** `{e:#}`, never `{e}`, with context at the failure site, since a bare `?` on an fs call names no path (`flashed_errors_render_their_whole_chain`).

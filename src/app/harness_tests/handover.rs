@@ -1,6 +1,6 @@
-//! `^d`'s handover, whose session jar fails to start (D2 of the 3.0
-//! review): spyc stays with its tabs, each still linked to its jar, none let
-//! go before the start has landed.
+//! `^d`'s handover, whose session jar fails to start (#1381): spyc stays with
+//! its tabs, each still linked to its jar, none let go before the start has
+//! landed.
 
 use super::jar_start::{built_jar, jar_app, live_tab, script, short_dir, shows, tabs, type_into};
 use super::*;

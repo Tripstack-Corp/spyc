@@ -1,6 +1,6 @@
 //! `App::new` — the constructor/bootstrap: reads config + args, builds the
 //! initial `Listing` / `Runtime` / `ViewState`, wires the resolver and session
-//! restore, and arms MCP. Moved verbatim from `app/mod.rs` (800-LoC campaign).
+//! restore, and arms MCP.
 
 use std::path::PathBuf;
 
@@ -22,10 +22,9 @@ impl App {
         self.runtime.picker = picker;
     }
 
-    /// spyc runs in its own jar (S4): the session takes the name the jar's
-    /// session goes by, which `spyc attach` finds it by. The colour depth is
-    /// resolved for each terminal that attaches, by `cli_color` as it was at
-    /// start.
+    /// spyc runs in its own jar: the session takes the name the jar's session
+    /// goes by, which `spyc attach` finds it by. The colour depth is resolved
+    /// for each terminal that attaches, by `cli_color` as it was at start.
     pub fn set_own_jar(
         &mut self,
         jar: Option<crate::pane::jar::session::OwnJar>,
@@ -103,7 +102,7 @@ impl App {
         let project_home = Some(cwd.clone());
         let sessions_dir = crate::pane::jar::place::this_users_sessions();
         let name_hold = launch_name(&sessions_dir);
-        // Stable per-process session file id: assigned once here so the P3-2
+        // Stable per-process session file id: assigned once here so the
         // debounced autosave and the quit-time save overwrite one `<id>.json`
         // (no per-save file churn that would evict other projects' sessions).
         let session_id = Some(crate::state::sessions::new_id());

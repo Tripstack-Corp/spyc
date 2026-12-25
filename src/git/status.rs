@@ -99,16 +99,16 @@ fn decode_porcelain(porcelain: &str) -> Vec<StatusEntry> {
     entries
 }
 
-/// Stage 2: map decoded [`StatusEntry`]s to the basename-keyed
-/// [`GitFileStatus`] map for one listing dir.
+/// Map decoded [`StatusEntry`]s to the basename-keyed [`GitFileStatus`] map
+/// for one listing dir.
 ///
-/// Lifted verbatim (behaviour-identical) from the original
-/// `parse_porcelain_statuses`: strip `prefix`, give in-this-dir files a
-/// basename entry, and aggregate deep files onto their top-level parent dir
-/// (untracked-only subtree → untracked dir; any tracked change →
-/// unstaged-Modified dir; tracked outranks untracked and never downgrades).
+/// Strips `prefix`, gives in-this-dir files a basename entry, and aggregates
+/// deep files onto their top-level parent dir (untracked-only subtree →
+/// untracked dir; any tracked change → unstaged-Modified dir; tracked
+/// outranks untracked and never downgrades).
 ///
-/// Shared by both backends so the path-mapping rules live in exactly one place.
+/// The parity tests' porcelain decoder maps through it too, so the path-mapping
+/// rules live in exactly one place.
 #[must_use]
 pub fn map_to_listing(entries: &[StatusEntry], prefix: &str) -> HashMap<String, GitFileStatus> {
     let mut map: HashMap<String, GitFileStatus> = HashMap::new();

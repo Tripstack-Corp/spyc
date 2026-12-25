@@ -134,8 +134,8 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
                 shared.wake_parked();
             })
         };
-        // A connection the jar has no writer for (review finding B1) ends
-        // here, and an owner's lease with it, as if it had closed.
+        // A connection the jar has no writer for ends here, and an owner's
+        // lease with it, as if it had closed.
         let Ok(writer) = started else {
             release(shared, id);
             conn.close();
@@ -200,8 +200,8 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
             }
             Err(_) => break,
         };
-        // R4: a job started without printing shows at the owner's next word,
-        // a ping at most its interval away, rather than on a timer (#1425).
+        // A job started without printing shows at the owner's next word, a ping
+        // at most its interval away, rather than on a timer (#1425).
         if owner {
             super::life::read_foreground(shared, &mut shared.lock());
         }
@@ -245,9 +245,9 @@ pub(super) fn run_conn(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>) {
 
 /// Reads of a frame `conn` has begun, given up at its deadline. For the
 /// owner it is its lease's: one paused mid-frame is waited for as long as a
-/// silent one (R21), and holds off an upgrade meanwhile, which is busy. For
-/// anyone else it is a frame's own; a lookup's question, however it
-/// trickles, ends sooner, when the acceptor closes the lookup at its 5 s.
+/// silent one, and holds off an upgrade meanwhile, which is busy. For anyone
+/// else it is a frame's own; a lookup's question, however it trickles, ends
+/// sooner, when the acceptor closes the lookup at its 5 s.
 fn frame_reads<'a>(shared: &Shared, conn: &'a Conn) -> By<'a> {
     if conn.role == Role::Owner {
         By::until(&conn.sock, Instant::now() + shared.cfg.deadline)
@@ -312,8 +312,7 @@ fn act(shared: &Arc<Shared>, id: u64, conn: &Arc<Conn>, msg: Msg) -> Next {
             *cursor = Some((seq, from));
             conn.replays.fetch_add(1, Ordering::SeqCst);
             drop(cursor);
-            // The writer looks at its cursor under the state's lock (review
-            // finding B9).
+            // The writer looks at its cursor under the state's lock.
             shared.wake();
         }
         Msg::Ping { n } => {
@@ -427,7 +426,7 @@ fn act_as_owner(shared: &Shared, id: u64, conn: &Conn, msg: Msg) {
             let Some(mut st) = held_by(shared, id, conn) else {
                 return;
             };
-            // S5 (#1723): a pair past what a jar keeps is refused.
+            // A pair past what a jar keeps is refused (#1723).
             match crate::state::pair_fits(&st.info, &key, &value) {
                 Ok(()) => set_info(&mut st, &key, &value),
                 Err(why) => {
@@ -486,7 +485,7 @@ fn store_snapshot(shared: &Shared, id: u64, conn: &Conn, snap: Snapshot) {
     let Some(mut st) = held_by(shared, id, conn) else {
         return;
     };
-    // S5 (#1723): snapshots past what a jar keeps are refused.
+    // Snapshots past what a jar keeps are refused (#1723).
     let fits = if snap.offset > st.log.head {
         Err("a snapshot past what the program printed")
     } else {
@@ -528,7 +527,7 @@ pub(super) fn release(shared: &Shared, id: u64) {
     if was_owner {
         st.owner = None;
         st.ownerless_since = Some(Instant::now());
-        // The owner's own: its MCP socket (R30a) and which spyc it is (#2182).
+        // The owner's own: its MCP socket and which spyc it is (#2182).
         st.info
             .retain(|(k, _)| k != "owner_mcp" && k != "owner_spyc");
         // Unless it was told why as it went, it closed its connection.
@@ -631,8 +630,8 @@ enum Wrote {
 /// Write `bytes` whole, or say why not. A client other than the owner that
 /// takes nothing for the jar's deadline has stalled. The owner is only ever
 /// waited for: its lease ends at the end of what it sent or when it falls
-/// silent past the deadline (R21), which its reader enforces, never because
-/// it is slow to read, and the window bounds what waits for it meanwhile.
+/// silent past the deadline, which its reader enforces, never because it is
+/// slow to read, and the window bounds what waits for it meanwhile.
 fn send_all(shared: &Shared, conn: &Conn, bytes: &[u8]) -> Wrote {
     let mut sent = 0;
     let mut progress = Instant::now();
@@ -699,9 +698,9 @@ fn next_batch(shared: &Shared, id: u64, conn: &Conn) -> Option<Batch> {
         };
         let mut log = None;
         if let Some((seq, from)) = pos {
-            // A reader that fell behind the ring is told what it missed (R12a),
-            // as a replay from before the ring is, and goes on from the oldest
-            // byte still held.
+            // A reader that fell behind the ring is told what it missed, as a
+            // replay from before the ring is, and goes on from the oldest byte
+            // still held.
             let missed = (from < st.log.base).then_some(Msg::Gap {
                 from,
                 to: st.log.base,

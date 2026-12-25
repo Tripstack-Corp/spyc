@@ -231,10 +231,9 @@ fn land_walk(app: &mut App, side: Side) {
     });
 }
 
-/// G6 of the 3.0 review (#1436): column `b` under `=git` lists nothing until
-/// its first git walk lands off the loop, so its saved file can't be found at
-/// the restore; once the walk lands, the cursor is on it, not on the first
-/// changed file.
+/// #1436: column `b` under `=git` lists nothing until its first git walk
+/// lands off the loop, so its saved file can't be found at the restore; once
+/// the walk lands, the cursor is on it, not on the first changed file.
 #[test]
 fn a_restored_cursor_finds_its_file_once_the_git_walk_lands() {
     let tmp = tempfile::tempdir().unwrap();
@@ -264,9 +263,9 @@ fn a_restored_cursor_finds_its_file_once_the_git_walk_lands() {
     });
 }
 
-/// G6 (#1436): a rebuild that lists a row above the restored cursor's file,
-/// as a git walk landing with a deleted file's row does, leaves the cursor on
-/// its file.
+/// #1436: a rebuild that lists a row above the restored cursor's file, as a
+/// git walk landing with a deleted file's row does, leaves the cursor on its
+/// file.
 #[test]
 fn a_rebuild_never_moves_a_restored_cursor_off_its_file() {
     let tmp = tempfile::tempdir().unwrap();
@@ -298,8 +297,8 @@ fn a_rebuild_never_moves_a_restored_cursor_off_its_file() {
 }
 
 /// Each column takes back what it showed when the path it was saved at leads
-/// to where it lands, written however the session file writes it: column
-/// `a` and column `b` decide alike (G8p).
+/// to where it lands, written however the session file writes it: column `a`
+/// and column `b` decide alike (#1448).
 #[test]
 fn both_columns_know_their_place_however_its_path_is_written() {
     let tmp = tempfile::tempdir().unwrap();

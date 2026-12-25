@@ -1,10 +1,9 @@
-//! A start in a tab's place looks at the program the tab had at the moment
-//! it would start another, not at what an earlier read said (#1792, the
-//! refuter's round 4): a jar that dies between a restart's read and its
-//! start, a jar that ended unwelcomed with the program started, and a
-//! jars-off restored tab whose jar goes, each start no second copy beside
-//! a program that outlived its jar. A tab from a session saved before jars
-//! names no program, and starts as it did.
+//! A start in a tab's place looks at the program the tab had at the moment it
+//! would start another, not at what an earlier read said (#1792): a jar that
+//! dies between a restart's read and its start, a jar that ended unwelcomed
+//! with the program started, and a jars-off restored tab whose jar goes, each
+//! start no second copy beside a program that outlived its jar. A tab from a
+//! session saved before jars names no program, and starts as it did.
 
 use super::*;
 
@@ -97,8 +96,8 @@ fn a_hooks_restart_whose_jar_dies_after_its_read_starts_no_second_copy() {
 }
 
 /// A tab restored with jars off whose jar runs a program that ignores the
-/// hangup: left `[detached]` (C1). Its program's pid, socket and jar. The
-/// save names the program, as a session's does.
+/// hangup: left `[detached]`. Its program's pid, socket and jar. The save
+/// names the program, as a session's does.
 fn jars_off_detached(app: &mut App, dir: &Path) -> (i32, PathBuf, rustix::process::Pid) {
     let (first, socket, jar) = hup_tab(app, dir);
     let mut saved = saved_tab(app, dir, &socket);
@@ -187,10 +186,10 @@ fn a_jars_off_restart_whose_jar_died_before_y_starts_no_second_copy() {
     });
 }
 
-/// A jars-off restored tab left `[detached]` (C1, the table's D9) names no
-/// program, none having welcomed this spyc (option 1): once its jar has
-/// gone, `^a R` refuses, naming the jar and `^a x`, and starts no copy, and
-/// still refuses once the program has ended.
+/// A jars-off restored tab left `[detached]` names no program, none having
+/// welcomed this spyc: once its jar has gone, `^a R` refuses, naming the jar
+/// and `^a x`, and starts no copy, and still refuses once the program has
+/// ended.
 #[test]
 fn a_jars_off_restored_tab_names_no_program_and_a_restart_refuses_naming_its_jar() {
     let dir = short_dir();
@@ -233,9 +232,9 @@ fn a_jars_off_restored_tab_names_no_program_and_a_restart_refuses_naming_its_jar
     });
 }
 
-/// C11: a new tab's jar that started the program, which ignores the
-/// hangup, then ended without welcoming spyc: `[jar lost]`, no socket and
-/// no program named. `^a R` starts no second copy while that one runs.
+/// A new tab's jar that started the program, which ignores the hangup, then
+/// ended without welcoming spyc: `[jar lost]`, no socket and no program
+/// named. `^a R` starts no second copy while that one runs.
 #[test]
 fn a_restart_after_a_jar_that_ended_unwelcomed_starts_no_second_copy() {
     let dir = short_dir();

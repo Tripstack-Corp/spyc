@@ -8,14 +8,13 @@
 //!   - `chrome`   — pane status-line, status-bar header, list-rows cache
 //!   - `overlays` — harpoon menu + activity (`A`) monitor
 //!
-//! Extracted from `app/mod.rs` (REFACTOR_PLAN Phase 2). These are `impl App`
-//! methods living in child modules, so they read App's private state directly
-//! via the descendant-module rule — no field is made `pub`. Only the two
-//! entry points the run loop calls (`render` and the `compute_layout`
-//! associated fn) are `pub`; the render-internal helpers are `pub(super)`
-//! (visible across the `render` module group, nowhere else). `FrameLayout`
-//! stays in `app` because callers on both sides of the split construct and
-//! read it.
+//! These are `impl App` methods living in child modules, so they read App's
+//! private state directly via the descendant-module rule — no field is made
+//! `pub`. Only the two entry points the run loop calls (`render` and the
+//! `compute_layout` associated fn) are `pub`; the render-internal helpers are
+//! `pub(super)` (visible across the `render` module group, nowhere else).
+//! `FrameLayout` stays in `app` because callers on both sides of the split
+//! construct and read it.
 
 use ratatui::Frame;
 
@@ -224,9 +223,8 @@ impl App {
             self.render_too_small(frame);
             return;
         }
-        // MVU Stage 2: settle the frame's derived state (layout + the list
-        // rows/grid) BEFORE drawing, so the draw path itself performs no
-        // domain/view transitions.
+        // Settle the frame's derived state (layout + the list rows/grid) BEFORE
+        // drawing, so the draw path itself performs no domain/view transitions.
         let layout = self.prepare_frame(frame.area());
         self.forget_drawn_rows();
         // The two structural rules a centred popup border could land on (and so
@@ -240,7 +238,7 @@ impl App {
         // activity HUD (different corners; the HUD wins any overlap).
         self.render_chord_hint(frame, frame_area, h_divider_row, v_divider_col);
         self.render_activity_hud(frame, frame_area);
-        // P3-1 visual bell: the spice-heat gradient border pulse over the outer
+        // Visual bell: the spice-heat gradient border pulse over the outer
         // ring, above the chrome + HUD (an attention flash), below the mermaid
         // image. A no-op unless a flash is live (only armed on a transition).
         self.render_visual_bell(frame, frame_area);
@@ -367,8 +365,8 @@ impl App {
     /// Settle the Runtime-owned pane/overlay state for this frame BEFORE the
     /// draw: resize the panes/overlay to their laid-out rects, drain pending
     /// output, clear the per-pane `output_dirty`, flag overlay dismissal, and
-    /// run the LowerPane pager's first-frame scroll snap. Relocated out of
-    /// `render_inner` (MVU Stage 2) so the draw path performs no mutations.
+    /// run the LowerPane pager's first-frame scroll snap. Kept out of
+    /// `render_inner` so the draw path performs no mutations.
     ///
     /// Behaviour-equivalent to the old in-draw calls: `prepare_frame` runs
     /// immediately before `render_inner` with nothing between them, so the
@@ -496,8 +494,8 @@ impl App {
     /// Rebuild the list-rows cache and place each column on the page holding
     /// its cursor. Pure derived state: reads the listing/cursor + the list rect,
     /// writes `cached_rows`, the page caches, `grid_dims`, `page` and
-    /// `cursor.view_top`. No drawing, no IO — extracted from the draw path
-    /// (MVU Stage 2) so `render` stays mutation-free.
+    /// `cursor.view_top`. No drawing, no IO — extracted from the draw path so
+    /// `render` stays mutation-free.
     fn settle_list_grid(&mut self, layout: &FrameLayout) {
         if self.view.project().cached_rows_gen != self.state.active_project().left.list_generation {
             self.view.project_mut().cached_rows = self.build_rows();
@@ -1152,11 +1150,10 @@ mod render_tests {
 #[cfg(test)]
 mod purity_guard {
     //! Mechanical guard for the AGENTS.md contract "Render is pure (`&self`);
-    //! the draw pass reads … and mutates nothing." The June-2026 deep review
-    //! found three OS-in-draw violations (`agent_status.rs:80`, `tabs.rs:239`,
-    //! `overlays.rs:215`) where the `&self` draw spawned threads / forked
-    //! `lsof` / read env per frame — each individually plausible, collectively
-    //! a documented invariant that had silently eroded. The fixes (#346–#348)
+    //! the draw pass reads … and mutates nothing." It once had three OS-in-draw
+    //! violations, where the `&self` draw spawned threads / forked `lsof` /
+    //! read env per frame — each individually plausible, collectively a
+    //! documented invariant that had silently eroded. The fixes (#346–#348)
     //! moved every side effect to the `&mut` `prepare_*` settle steps or an
     //! `Effect`. This test stops the regression at write time, the same way
     //! `mod_rs_stays_decomposed` / the `COMMAND_TABLE` build-error guard turn

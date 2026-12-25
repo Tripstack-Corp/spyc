@@ -1,10 +1,9 @@
-# Released binaries beside this build, on macOS (the 3.0 review's A8). Every
-# release's spyc and spyc-jar from 3.0.0-rc.1 on is a fixture
-# (`scripts/jar_fixtures.py`); `ci.yml`'s test job drives Linux's, the
-# static musl build each release ships, and this job drives the Apple
-# silicon one. With no release yet, it runs `tests/jar_compat.rs` against
-# this build's own binaries; once one exists, a release it can't fetch fails
-# the job rather than skip it.
+# Released binaries beside this build, on macOS (#1361). Every release's spyc
+# and spyc-jar from 3.0.0-rc.1 on is a fixture (`scripts/jar_fixtures.py`);
+# `ci.yml`'s test job drives Linux's, the static musl build each release
+# ships, and this job drives the Apple silicon one. With no release yet, it
+# runs `tests/jar_compat.rs` against this build's own binaries; once one
+# exists, a release it can't fetch fails the job rather than skip it.
 #
 # It runs when what it checks can change, as `macos.yml`'s jobs do (macOS
 # runners are often short): a PR that touches the jar, its clients or this

@@ -7,9 +7,8 @@
 //! contents into the graveyard (recoverable via `:graveyard` / `:undo`), force-removes
 //! the worktree, and then deletes its branch **iff that branch is merged** into
 //! the repo's integration base (`delete_branch: auto`) — an unmerged branch's
-//! ref is kept, since the ref itself is the commit backup (owner decisions,
-//! 2026-06-24). A *claimed* (locked) worktree is still refused — a lease is
-//! honoured even here; release it first.
+//! ref is kept, since the ref itself is the commit backup. A *claimed* (locked)
+//! worktree is still refused — a lease is honoured even here; release it first.
 //!
 //! Why archive file *contents* rather than a `.patch`: the current files are
 //! the work, they round-trip through the graveyard's existing tree-archive

@@ -1,8 +1,8 @@
 #![cfg(unix)]
 //! A state directory spyc can't trust stops spyc before it does anything
 //! else: it says where, and runs nothing. A link put in place of the state
-//! directory is one a single user can make; another user's is the
-//! refuter's (SECURITY.md, "The state directory").
+//! directory is one a single user can make (SECURITY.md, "The state
+//! directory").
 // Helpers outside `#[test]` fns, where `clippy.toml`'s test allowance stops.
 #![allow(clippy::unwrap_used)]
 
@@ -53,8 +53,8 @@ fn a_state_directory_that_is_a_link_stops_spyc() {
 
 /// The folders above the state directory, up to `$HOME`, left open by an
 /// older spyc at umask 002: another user in the group could swap the state
-/// directory for a link after spyc checked it. spyc closes this user's own
-/// to `0700` and says so (refuter round 1, F1).
+/// directory for a link after spyc checked it. spyc closes this user's own to
+/// `0700` and says so.
 #[test]
 fn the_folders_above_the_state_directory_are_closed() {
     use std::os::unix::fs::PermissionsExt;

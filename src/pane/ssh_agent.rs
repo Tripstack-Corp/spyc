@@ -249,10 +249,10 @@ mod tests {
     use super::*;
 
     /// The links' directory goes through the one ownership check, the
-    /// directory above it included (the refuter on E2): where another user
-    /// made or can write in `<runtime>/spyc`, as `/tmp/spyc-<uid>` can be,
-    /// they could move the links away and put their own directory in its
-    /// place. Refused, with nothing made in their directory.
+    /// directory above it included: where another user made or can write in
+    /// `<runtime>/spyc`, as `/tmp/spyc-<uid>` can be, they could move the
+    /// links away and put their own directory in its place. Refused, with
+    /// nothing made in their directory.
     #[test]
     fn a_links_directory_under_one_open_to_others_is_refused() {
         let root = private_dir();

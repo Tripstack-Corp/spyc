@@ -123,10 +123,10 @@ fn a_later_spycs_unasked_messages_reach_the_agent_and_each_request_its_own_reply
     );
 }
 
-/// Refuter, #1440: a later spyc that asks the agent something in the middle
-/// of a call (`roots/list`, an elicitation) and replies once answered. The
-/// proxy holds the spyc's request until the call's reply, which never comes,
-/// so the call times out and the proxy ends.
+/// #1440: a later spyc asks the agent something in the middle of a call
+/// (`roots/list`, an elicitation) and replies once answered. The proxy passes
+/// the spyc's request on before the call's reply, which would otherwise never
+/// come.
 #[test]
 fn refute_1440_a_spycs_request_mid_call_reaches_the_agent_before_the_calls_reply() {
     let (agent_side, server_side) = UnixStream::pair().unwrap();

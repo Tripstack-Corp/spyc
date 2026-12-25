@@ -1,6 +1,6 @@
-//! Input a jarred tab's program doesn't read (the 3.0 review, C4): past the
-//! jar's inbox the jar refuses it, and spyc says the jar's refusal in the
-//! jar's words, never dropping it unsaid.
+//! Input a jarred tab's program doesn't read (#1429): past the jar's inbox
+//! the jar refuses it, and spyc says the jar's refusal in the jar's words,
+//! never dropping it unsaid.
 
 use super::jar_start::{built_jar, jar_app, land, short_dir, shows, tabs};
 use std::time::Duration;
@@ -14,12 +14,12 @@ const NOT_SENT: &str = "input was not sent";
 /// The jar's reason for refusing input (version 1's text).
 const UNREAD: &str = "the program isn't reading its input";
 
-/// C4: a program that never reads its input, sent more than the jar's inbox
-/// holds a megabyte at a time (each write a full input queue refuses is made
-/// again, as a user would): the jar refuses some, and the tab says so in the
-/// jar's words. The program holds its terminal raw: a canonical one discards
-/// a line past its limit rather than fill, so the jar's writes never wait and
-/// its inbox fills only as a race.
+/// A program that never reads its input, sent more than the jar's inbox holds
+/// a megabyte at a time (each write a full input queue refuses is made again,
+/// as a user would): the jar refuses some, and the tab says so in the jar's
+/// words. The program holds its terminal raw: a canonical one discards a line
+/// past its limit rather than fill, so the jar's writes never wait and its
+/// inbox fills only as a race.
 #[test]
 fn input_a_jarred_program_never_reads_is_said_in_the_jars_words() {
     let dir = short_dir();

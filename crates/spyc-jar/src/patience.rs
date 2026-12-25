@@ -1,9 +1,9 @@
 //! A test's wait for a state, which a clock may bound but never decides.
 //!
-//! The owner's rule: a loaded machine slows what a test waits for; it doesn't
-//! make it wrong. So a wait polls its state, says so every
-//! [`SAY_EVERY`] it still waits, and fails only past [`HANG_GUARD`], whose
-//! message says it is a guard against a test that never ends, not a verdict.
+//! A loaded machine slows what a test waits for; it doesn't make it wrong. So a
+//! wait polls its state, says so every [`SAY_EVERY`] it still waits, and fails
+//! only past [`HANG_GUARD`], whose message says it is a guard against a test
+//! that never ends, not a verdict.
 //!
 //! One copy for every test crate, here behind the `test-support` feature,
 //! which no build that ships turns on: spyc-jar's tests reach it as

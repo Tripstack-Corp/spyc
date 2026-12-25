@@ -3,7 +3,7 @@
 
 use super::*;
 
-/// S5: `:detach project NAME` moves a project into a session of its own. Its
+/// `:detach project NAME` moves a project into a session of its own. Its
 /// tab's program runs on, taken back by the spyc the new session's jar
 /// starts, and the spyc it left runs on without it. The agent's MCP proxy
 /// follows its jar there, its scope claim goes with it, and so does the
@@ -230,8 +230,8 @@ fn detach_project_moves_a_project_and_its_agent_into_a_session_of_its_own() {
     );
 }
 
-/// S5: `:detach tab` moves one tab into a session of its own, its program
-/// running on, its claim and MCP going with it, while its project stays here.
+/// `:detach tab` moves one tab into a session of its own, its program running
+/// on, its claim and MCP going with it, while its project stays here.
 /// `:attach project` won't take a project that is open here too, and points
 /// to `:attach tab NAME`, which brings the tab back into the project in view,
 /// the session's spyc gone and its file with it.

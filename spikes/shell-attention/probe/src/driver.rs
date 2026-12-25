@@ -153,8 +153,9 @@ impl Io {
         let _ = rustix::io::write(&self.master, b);
     }
 
-    /// S4: output quiet, and the bytes after the last newline, escape
-    /// sequences dropped, hold something visible.
+    /// The quiet-output signal: how long output has been quiet, and whether
+    /// the bytes after the last newline, escape sequences dropped, hold
+    /// something visible.
     pub fn s4(&self) -> Value {
         let last_nl = self
             .buf

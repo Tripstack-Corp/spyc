@@ -8,8 +8,7 @@
 //! (`src/app/state.rs`), and the arms here are the ones that need
 //! terminal / pane / pager / session access.
 //!
-//! Extracted from `app/mod.rs` (REFACTOR_PLAN Phase 2 tidy-up), same
-//! child-module `impl App` pattern: reads App's private state via the
+//! An `impl App` block in a child module: reads App's private state via the
 //! descendant-module rule. `apply` (called from `commands` / `key_dispatch`)
 //! and `reconcile_harpoon` (called from `app` and siblings) are `pub`;
 //! `apply_inner` stays private.
@@ -164,7 +163,7 @@ impl App {
         }
 
         // Try pure-domain dispatch first, normalized to the unified `Update`
-        // (MVU Stage 3C — `Handled` and `Post` collapse into `Handled(fx)`).
+        // (`Handled` and `Post` collapse into `Handled(fx)`).
         match state::Update::from(self.state.apply(action)) {
             state::Update::Handled(post) => {
                 // Yolo mode: `[delete] confirm = false` opts out of
@@ -433,9 +432,9 @@ impl App {
             Action::Project(p) => self.move_between_projects(*p),
 
             Action::GotoFile | Action::GotoFileLine => {
-                // Emit a `ReadPaneText`/`GotoFile` effect (PR 5b): the executor
-                // reads the pickable lines + the pane's cwd and navigates, so
-                // the live-pane read lives in `run_effects`.
+                // Emit a `ReadPaneText`/`GotoFile` effect: the executor reads
+                // the pickable lines + the pane's cwd and navigates, so the
+                // live-pane read lives in `run_effects`.
                 effects = vec![Effect::ReadPaneText {
                     kind: PaneTextKind::Pickable(200),
                     then: PaneTextSink::GotoFile {
@@ -459,8 +458,8 @@ impl App {
         Some(match action {
             // In dir view, `p` (Drop) means "put inventory to cwd".
             Action::Drop if self.state.cur().view == View::Dir => self.put_inventory_to_cwd(),
-            // yp — yank visible pane output to system clipboard. MVU Phase 5:
-            // emit a `ReadPaneText` effect so the live-pane read + guards run in
+            // yp — yank visible pane output to system clipboard: emit a
+            // `ReadPaneText` effect so the live-pane read + guards run in
             // `run_effects` (handler stays pure-Model, no Runtime read).
             Action::YankPrompt => vec![Effect::ReadPaneText {
                 kind: PaneTextKind::Visible,
@@ -470,8 +469,8 @@ impl App {
             }],
             // yP — yank last typed pane prompt to system clipboard.
             Action::YankLastPrompt => self.yank_last_prompt_to_clipboard(),
-            // ya — yank full pane scrollback to system clipboard. MVU Phase 5:
-            // emits `ReadPaneText` (see `yp`).
+            // ya — yank full pane scrollback to system clipboard: emits
+            // `ReadPaneText` (see `yp`).
             Action::YankScrollback => vec![Effect::ReadPaneText {
                 kind: PaneTextKind::Scrollback(10_000),
                 then: PaneTextSink::Clipboard {

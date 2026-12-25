@@ -29,24 +29,24 @@ pub(super) fn only_true<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, 
 /// this one: v1 requires `cwd`, `tabs` and the pane fields at the top level,
 /// and versions 2 and 3 write none of them.
 ///
-/// H1 (review 3.0): 2.4.0, the release before jars, reads version 2 and
-/// restores each tab by starting its program again. A file that may name a
-/// tab's jar is therefore never version 2, so 2.4.0 skips it rather than run
-/// every program a second time beside its jar.
+/// 2.4.0, the release before jars, reads version 2 and restores each tab by
+/// starting its program again. A file that may name a tab's jar is therefore
+/// never version 2, so 2.4.0 skips it rather than run every program a second
+/// time beside its jar.
 pub const MANIFEST_VERSION: u32 = 3;
 
 /// The version before jars, which this build still reads.
 const BEFORE_JARS: u32 = 2;
 
 /// Whether the spyc a manifest saves still runs, given what became of its
-/// process (`proc_group::saved`, the judge R4-1's jars share) and, for a
-/// process not this user's, whether a session jar going by the manifest's
-/// name holds its lock (`held_named`, #1352): such a process runs while one
-/// does, and isn't otherwise, since a spyc writes only this user's
-/// manifests. A live one of this user's whose start can't be read just now
-/// runs whatever a lock says (#2079): a free lock says its jar has gone,
-/// never which process ran in it, so one an earlier spyc left by the same
-/// name says nothing of the spyc at the pid.
+/// process (`proc_group::saved_spyc`, which goes by the rule a saved jar's
+/// process does) and, for a process not this user's, whether a session jar
+/// going by the manifest's name holds its lock (`held_named`, #1352): such a
+/// process runs while one does, and isn't otherwise, since a spyc writes
+/// only this user's manifests. A live one of this user's whose start can't
+/// be read just now runs whatever a lock says (#2079): a free lock says its
+/// jar has gone, never which process ran in it, so one an earlier spyc left
+/// by the same name says nothing of the spyc at the pid.
 fn running_on(saved: crate::proc_group::Saved, held_named: impl FnOnce() -> bool) -> bool {
     use crate::proc_group::Saved;
     match saved {
@@ -106,7 +106,7 @@ pub struct Manifest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub closed_projects: Vec<ClosedProject>,
     /// The `!` captures and background tasks whose programs run in jars, for
-    /// a restore to take back (S2c). A build before them ignores the field.
+    /// a restore to take back. A build before them ignores the field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tasks: Vec<SavedTask>,
 }
@@ -1132,8 +1132,9 @@ mod tests {
         );
     }
 
-    /// A version 2 file, as 2.4.0 and the rcs before H1 wrote it, still
-    /// reads, jar records and all, and is saved again as this version.
+    /// A version 2 file, as 2.4.0 and the 3.0 builds before version 3 wrote
+    /// it, still reads, jar records and all, and is saved again as this
+    /// version.
     #[test]
     fn a_version_2_manifest_reads_as_this_version() {
         let mut text = serde_json::to_value(parse_manifest(v1()).unwrap()).unwrap();
@@ -1257,7 +1258,7 @@ mod tests {
 
     /// #1352: a readable start time is decided by the slack; a live
     /// process of this user's whose start can't be read just now, with no
-    /// lock to say otherwise, is taken for the spyc (the refuter's M2).
+    /// lock to say otherwise, is taken for the spyc.
     #[test]
     fn an_unreadable_start_time_is_no_running_spyc() {
         use crate::proc_group::{START_SLACK_SECS, Signalable::Yes, Start, judge};
@@ -1297,11 +1298,11 @@ mod tests {
     }
 
     /// #1352's done-when, as #2079 leaves it: a live process of this user's
-    /// whose start can't be read runs whatever a session jar's lock says
-    /// (the refuter's M2), since a lock tells of its jar and never of the
-    /// process at the pid. A start that reads is decided by it, whatever a
-    /// lock says. Another user's process runs only while a session jar going
-    /// by the session's name holds its lock.
+    /// whose start can't be read runs whatever a session jar's lock says,
+    /// since a lock tells of its jar and never of the process at the pid. A
+    /// start that reads is decided by it, whatever a lock says. Another
+    /// user's process runs only while a session jar going by the session's
+    /// name holds its lock.
     #[test]
     fn an_unreadable_start_time_runs_whatever_a_lock_says() {
         use crate::proc_group::{START_SLACK_SECS, Signalable, Start, judge};
@@ -1826,10 +1827,10 @@ mod tests {
         assert!(!m.running_in(&sessions, None), "its session jar has gone");
     }
 
-    /// H1: every manifest spyc writes is this version, which 2.4.0 skips:
-    /// each `Manifest` built in `src` (and each `Self` in its own `impl`)
-    /// sets `version` to [`MANIFEST_VERSION`], and nothing sets it to
-    /// anything else afterwards. Parsed, not read as text. Fails closed.
+    /// Every manifest spyc writes is this version, which 2.4.0 skips: each
+    /// `Manifest` built in `src` (and each `Self` in its own `impl`) sets
+    /// `version` to [`MANIFEST_VERSION`], and nothing sets it to anything
+    /// else afterwards. Parsed, not read as text. Fails closed.
     #[test]
     fn every_manifest_written_is_this_version() {
         use syn::visit::Visit;
@@ -2028,10 +2029,10 @@ mod tests {
         assert_eq!(m.without_jars(&HashSet::new()).projects.len(), 2);
     }
 
-    /// #2037, the refuter's F3: several session jars go by one name, one
-    /// running its program and the rest lingering over their dead programs,
-    /// holding their exit and their lock. The session is taken whichever the
-    /// directory lists first.
+    /// #2037: several session jars go by one name, one running its program
+    /// and the rest lingering over their dead programs, holding their exit
+    /// and their lock. The session is taken whichever the directory lists
+    /// first.
     #[test]
     fn a_dead_session_jar_by_the_same_name_hides_no_running_one() {
         by_one_name(false, "jmy");
@@ -2179,10 +2180,10 @@ mod tests {
         (m, there, listening)
     }
 
-    /// #2380, the refuter's `r10_2`: a session's spyc runs, and goes on
-    /// naming the jar of a tab whose program has ended, since it keeps the
-    /// tab. A picker that marks its row `running`, asking no jar, found only
-    /// the jars that were still there.
+    /// #2380: a session's spyc runs, and goes on naming the jar of a tab
+    /// whose program has ended, since it keeps the tab. A picker that marks
+    /// its row `running`, asking no jar, found only the jars that were still
+    /// there.
     #[test]
     fn a_running_verdict_found_only_the_jars_still_there() {
         let dir = tempfile::tempdir().unwrap();

@@ -1,9 +1,9 @@
-//! #1848, the owner's rulings of 2026-12-15: a tab a copy of a session saved
-//! elsewhere starts on its own, and its restarts (`^a R`, `:hooks on!`,
-//! `^a F`), get this machine's environment and none of the variables its
-//! project saved where it ran; the copy saves this machine's environment for
-//! the project, so a restore of its own record brings none of them back; and a
-//! held tab keeps every saved variable, and only `^a R` starts it.
+//! #1848: a tab a copy of a session saved elsewhere starts on its own, and its
+//! restarts (`^a R`, `:hooks on!`, `^a F`), get this machine's environment and
+//! none of the variables its project saved where it ran; the copy saves this
+//! machine's environment for the project, so a restore of its own record
+//! brings none of them back; and a held tab keeps every saved variable, and
+//! only `^a R` starts it.
 
 use super::*;
 use crate::app::harness_tests::jar_start as js;
@@ -359,9 +359,9 @@ fn a_copy_saves_this_machines_environment_and_its_record_brings_none_back() {
     });
 }
 
-/// R5-1: an agent found on this machine's PATH whose `#!` names its
-/// interpreter through `env`, as an npm-installed claude or codex does: the
-/// saved PATH's interpreter never runs.
+/// An agent found on this machine's PATH whose `#!` names its interpreter
+/// through `env`, as an npm-installed claude or codex does: the saved PATH's
+/// interpreter never runs.
 #[test]
 fn a_copys_agent_never_finds_its_interpreter_on_the_saved_path() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -417,8 +417,8 @@ fn copys_shell(dir: &Path, name: &str, real: &str, env: serde_json::Value) -> Ap
     app
 }
 
-/// R5-2: with `$SHELL` bash and a tab `bash`, neither the wrapper nor the
-/// shell runs the saved `BASH_ENV`, and the shell never runs the saved
+/// With `$SHELL` bash and a tab `bash`, neither the wrapper nor the shell
+/// runs the saved `BASH_ENV`, and the shell never runs the saved
 /// `PROMPT_COMMAND`.
 #[test]
 fn a_copys_bash_never_runs_the_saved_bash_env_or_prompt_command() {
@@ -446,8 +446,8 @@ fn a_copys_bash_never_runs_the_saved_bash_env_or_prompt_command() {
     });
 }
 
-/// R5-3: with `$SHELL` zsh and a tab `zsh`, zsh never reads the start-up
-/// files in the `HOME` the project saved.
+/// With `$SHELL` zsh and a tab `zsh`, zsh never reads the start-up files in
+/// the `HOME` the project saved.
 #[test]
 fn a_copys_zsh_never_reads_the_saved_homes_start_up_files() {
     let Some(zsh) = installed(&["/bin/zsh", "/usr/bin/zsh"], "the saved HOME test") else {
@@ -486,9 +486,9 @@ fn two_shs(dir: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
     (here, m_here, there, m_there)
 }
 
-/// #1848 probe E: this machine's `$SHELL` is a bare name, `sh`, and the saved
-/// PATH has a planted `sh` first. The copy's shell and its wrapper are the
-/// `sh` spyc's own PATH finds, and the planted one never runs.
+/// #1848: this machine's `$SHELL` is a bare name, `sh`, and the saved PATH
+/// has a planted `sh` first. The copy's shell and its wrapper are the `sh`
+/// spyc's own PATH finds, and the planted one never runs.
 #[test]
 fn a_bare_shell_is_found_on_spycs_own_path() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -511,9 +511,9 @@ fn a_bare_shell_is_found_on_spycs_own_path() {
     });
 }
 
-/// #1848 probe J2: probe E's copy with jars on, then `^a R`: the jar's start
-/// and its restart run the `sh` spyc's own PATH finds, and never the saved
-/// PATH's.
+/// #1848: the same copy, its `$SHELL` a bare `sh`, with jars on, then `^a R`:
+/// the jar's start and its restart run the `sh` spyc's own PATH finds, and
+/// never the saved PATH's.
 #[test]
 fn a_jarred_copy_with_a_bare_shell_runs_the_sh_spycs_own_path_finds() {
     let d = js::short_dir();

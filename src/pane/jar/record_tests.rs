@@ -90,10 +90,10 @@ mod checks {
         );
     }
 
-    /// #1427, the refuter's round-2 probe: a restored tab whose jar failed
-    /// while no spyc ran starts a new jar at the same socket. The old record
-    /// was never shown, and the new jar ends well, removing its own record.
-    /// What the old one said is still kept beside the socket.
+    /// #1427: a restored tab whose jar failed while no spyc ran starts a new
+    /// jar at the same socket. The old record was never shown, and the new
+    /// jar ends well, removing its own record. What the old one said is still
+    /// kept beside the socket.
     #[test]
     fn a_new_jar_ending_well_keeps_the_old_unshown_record() {
         let dir = TestDir::new("jrp");

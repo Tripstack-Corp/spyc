@@ -1,5 +1,5 @@
-//! #99 step 5c: what spyc does for its tabs, it does for every open project's
-//! tabs, not only the project in view.
+//! #99: what spyc does for its tabs, it does for every open project's tabs,
+//! not only the project in view.
 //!
 //! Two projects in one `App`, `x` (where the tab runs) and `y` (where the user
 //! is). Each case opens a real `cat` tab in X, switches to Y, and then runs the
@@ -686,7 +686,7 @@ fn a_codex_session_claimed_in_one_project_is_not_given_to_another() {
     });
 }
 
-// ── #99 step 6a: attention across projects ─────────────────────────────────
+// ── Attention across projects ──────────────────────────────────────────────
 
 /// Change project `id`'s tab `index`.
 fn edit_tab(app: &mut App, id: state::ProjectId, index: usize, f: impl FnOnce(&mut TabInfo)) {
@@ -1094,7 +1094,7 @@ fn an_mcp_calls_flash_names_the_tab_that_made_it() {
     });
 }
 
-// ── #99 step 6b: `Space !` and `^a !`, to the agent that needs you ─────────
+// ── `Space !` and `^a !`, to the agent that needs you ─────────
 
 /// `Space !` from the file list.
 fn space_bang(app: &mut App) {

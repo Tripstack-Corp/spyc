@@ -1,8 +1,8 @@
-//! The jar's lock (finding 4 of the ownership-timer audit): a jar holds an
-//! `fcntl` lock on a file beside its socket for as long as it lives, across
-//! every upgrade's `exec`, and nothing it started holds it once it's gone.
-//! A client reads it as spyc does, taking it without waiting and letting go
-//! at once: held, the jar is alive, however busy; free, the jar is gone.
+//! The jar's lock: a jar holds an `fcntl` lock on a file beside its socket for
+//! as long as it lives, across every upgrade's `exec`, and nothing it started
+//! holds it once it's gone. A client reads it as spyc does, taking it without
+//! waiting and letting go at once: held, the jar is alive, however busy; free,
+//! the jar is gone.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -144,10 +144,10 @@ fn a_jar_whose_lock_file_was_deleted_makes_and_holds_it_again() {
     lock_becomes(&jar.socket, Lock::Held, "a jar whose lock file was deleted");
 }
 
-/// Review finding A10 (issue #1442): a jar making its lock file again, after
-/// a cleaner deleted it, never leaves an unlocked file at the lock's path,
-/// which a client reads as the jar gone. Paused once the file is back at its
-/// path (`lock-remade`), the lock reads held.
+/// A jar making its lock file again, after a cleaner deleted it, never leaves
+/// an unlocked file at the lock's path, which a client reads as the jar gone.
+/// Paused once the file is back at its path (`lock-remade`), the lock reads
+/// held (#1442).
 #[test]
 fn a_lock_file_made_again_is_never_seen_unlocked() {
     let pause = Pause::new(&["lock-remade"]);

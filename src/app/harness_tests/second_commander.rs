@@ -274,7 +274,7 @@ fn an_agent_open_sets_the_users_preview_aside_and_gives_it_back() {
     });
 }
 
-/// PR G: a session saved with a second commander open persists its cwd
+/// A session saved with a second commander open persists its cwd
 /// (`right_cwd`) + split shape, and restore reopens column `b` there — the
 /// left column returns to the anchor, `b` to its own saved dir.
 #[test]

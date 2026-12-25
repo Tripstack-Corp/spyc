@@ -1,10 +1,9 @@
 //! The one-line input prompt: `Prompt` (kind + prefix + buffer +
 //! optional vi line editor) and `PromptKind` (the full vocabulary of
-//! prompt contexts). Extracted verbatim from `app/mod.rs`
-//! (REFACTOR_PLAN Phase 1) and re-exported from `crate::app` so the
-//! existing `super::{Prompt, PromptKind}` imports in `state`/`route`
-//! keep resolving. The `simple`/`shell` ctors are `pub` because both
-//! `app` and its sibling `state` module construct prompts.
+//! prompt contexts). Re-exported from `crate::app` so the
+//! `super::{Prompt, PromptKind}` imports in `state`/`route` keep resolving. The
+//! `simple`/`shell` ctors are `pub` because both `app` and its sibling `state`
+//! module construct prompts.
 //!
 //! The `impl App` block holds the submit/cancel methods: `cancel_prompt` and
 //! `dispatch_prompt` (the terminal-touching half of prompt submission; the
@@ -330,7 +329,7 @@ impl App {
 
         self.refresh_harpoon_for_prompt(&prompt);
         // Try the pure-domain handler first, normalized to the unified
-        // `Update` (MVU Stage 3C).
+        // `Update`.
         match Update::from(self.state.dispatch_prompt(&prompt.kind, &prompt.buffer)) {
             Update::Handled(_) => {
                 // Some pure-domain prompts can shift PROJECT_HOME; `apply`'s
@@ -418,11 +417,10 @@ impl App {
             // Jump / MakeDir / Worktree do unbounded blocking IO (chdir,
             // create_dir_all, in-process gix worktree ops — repo opens +
             // checkout writes), so the pure-domain
-            // `AppState::dispatch_prompt` punts them here (MVU Stage 3 de-IO).
-            // Each reconciles harpoon afterward — they used to return
-            // `Handled`, whose App-side path called `reconcile_harpoon`; the
-            // worktree arms re-anchor `project_home`, so the reconcile must
-            // still run.
+            // `AppState::dispatch_prompt` punts them here. Each reconciles
+            // harpoon afterward — they used to return `Handled`, whose App-side
+            // path called `reconcile_harpoon`; the worktree arms re-anchor
+            // `project_home`, so the reconcile must still run.
             PromptKind::Jump => {
                 let trimmed = prompt.buffer.trim();
                 if !trimmed.is_empty() {
@@ -470,8 +468,8 @@ impl App {
                     .as_deref()
                     .and_then(crate::git::branch::default_base);
                 // The `gix` checkout in `worktree::add` is a full-tree write that
-                // froze the input thread when it ran inline (code-review HIGH) —
-                // hand it to the worktree worker. `apply_worktree_outcomes`
+                // would freeze the input thread if it ran inline: hand it to the
+                // worktree worker. `apply_worktree_outcomes`
                 // chdirs the focused column into the new tree + flashes +
                 // reconciles harpoon when it lands. `g w` then jumps to this
                 // worktree's root, `g h` to PROJECT_HOME (the overall anchor).

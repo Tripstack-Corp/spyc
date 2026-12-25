@@ -38,7 +38,7 @@ pub(super) fn report_status_command(
     tx: &std::sync::mpsc::Sender<McpRequest>,
 ) -> Result<McpCommand, String> {
     // A state this spyc doesn't know, from a later install's hook, goes on
-    // as `working` (#1449 H11).
+    // as `working` (#1449).
     let Some(status) =
         crate::mcp_cmd::applied_status(args["status"].as_str().unwrap_or("")).map(String::from)
     else {

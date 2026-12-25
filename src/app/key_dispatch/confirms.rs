@@ -621,9 +621,8 @@ mod tests {
             }
         });
     }
-    /// The refuter's finding on #1421: a chorded key at the hook consent
-    /// defers it and reaches what has focus as typed (#326): `^D` there does
-    /// what `^D` does without it.
+    /// #1421: a chorded key at the hook consent defers it and reaches what has
+    /// focus as typed (#326): `^D` there does what `^D` does without it.
     #[test]
     fn a_chorded_key_at_hook_consent_is_passed_on_whole() {
         let tmp = tempfile::tempdir().unwrap();

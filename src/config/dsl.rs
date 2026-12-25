@@ -792,9 +792,9 @@ mod tests {
         assert!(matches!(b.action, BoundAction::Plain(Action::TogglePane)));
     }
 
-    // ── parser fuzzing via proptest (testing campaign, cluster 8) ──
-    // cargo-fuzz would need a lib target (spyc is bin-only); proptest gets the
-    // same panic-freedom property in-crate — no nightly, runs in `make check`.
+    // ── parser fuzzing via proptest ──
+    // The property `fuzz/fuzz_targets/dsl_parse.rs` checks with cargo-fuzz, on
+    // demand and on nightly: proptest checks it on every `make check`.
     proptest::proptest! {
         /// The DSL parser must never panic on *any* input — it returns
         /// Ok(binding) / Ok(None) / Err for everything, never an unwrap or an

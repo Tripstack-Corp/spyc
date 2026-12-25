@@ -71,7 +71,7 @@ pub(in crate::app) fn cmd_upgrade(app: &mut App, _args: &str) -> Vec<super::supe
 
 impl App {
     /// `spyc/upgrade`, from `spyc attach`: answered before anything starts
-    /// (H7), `{"upgrading": true}` with the upgrade under way, or why it
+    /// (#1408), `{"upgrading": true}` with the upgrade under way, or why it
     /// won't be, which `spyc attach` says and attaches at once.
     pub(in crate::app) fn accept_upgrade(&mut self) -> crate::mcp_cmd::McpResponse {
         use crate::mcp_cmd::McpResponse;
@@ -134,7 +134,7 @@ impl App {
     /// Note the binary spyc runs from, at its start, and publish its path and
     /// how the socket thread tells whether a newer one is installed there
     /// since: it answers `spyc/behind` itself, so a loop that waits on a
-    /// foreground child still answers it (#1991, B5).
+    /// foreground child still answers it (#1991).
     pub(in crate::app) fn note_started_from(&mut self) {
         let started = BinaryStamp::running();
         let published = started.clone();

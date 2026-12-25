@@ -1,9 +1,9 @@
-//! What each tab's jar knows about the tab (R18): that it holds a pane, the
-//! tab's id and label, its agent, and its project. A tab demoted to a task
-//! keeps its jar, which then holds a task. A spyc that finds a jar no
-//! session describes, after a crash, says what it is from these; `spyc
-//! --jars` lists jars by them. Each tab's jar is told only what changed, on
-//! the loop's pass before it waits, so a rename reaches it however made.
+//! What each tab's jar knows about the tab (`JAR_PROTOCOL.md` R18): that it
+//! holds a pane, the tab's id and label, its agent, and its project. A tab
+//! demoted to a task keeps its jar, which then holds a task. A spyc that finds
+//! a jar no session describes, after a crash, says what it is from these;
+//! `spyc --jars` lists jars by them. Each tab's jar is told only what changed,
+//! on the loop's pass before it waits, so a rename reaches it however made.
 
 use std::collections::HashMap;
 

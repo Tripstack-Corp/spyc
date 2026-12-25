@@ -1,10 +1,10 @@
-//! A jarred tab's start, off the loop (finding 5): the tab opens at once on a
-//! stand-in saying it's starting while its jar is slow, goes live when the
-//! jar answers with its program run once, and drops what's typed meanwhile. A
-//! jar that never answers fails the tab, having run nothing, and `^a R`
-//! starts it again. A restored tab whose jar is stopped is taken back once
-//! it answers. Slowness comes from wrapper binaries held on a file and from
-//! `SIGSTOP`, never from timing.
+//! A jarred tab's start, off the loop: the tab opens at once on a stand-in
+//! saying it's starting while its jar is slow, goes live when the jar answers
+//! with its program run once, and drops what's typed meanwhile. A jar that
+//! never answers fails the tab, having run nothing, and `^a R` starts it
+//! again. A restored tab whose jar is stopped is taken back once it answers.
+//! Slowness comes from wrapper binaries held on a file and from `SIGSTOP`,
+//! never from timing.
 
 use crate::fork_lock::Fork;
 
@@ -462,9 +462,9 @@ pub(super) fn lapse(app: &mut App) {
     });
 }
 
-/// S2b at the tab: a tab whose jar ended its lease (as a spyc stopped past
-/// the deadline finds) is taken back, the same program, what it printed
-/// before still shown, and typing reaches it.
+/// A tab whose jar ended its lease (as a spyc stopped past the deadline
+/// finds) is taken back, the same program, what it printed before still
+/// shown, and typing reaches it.
 #[test]
 fn a_tab_whose_jar_ended_its_lease_is_taken_back() {
     let dir = short_dir();
@@ -685,7 +685,7 @@ pub(super) fn offering(app: &App) -> bool {
 /// No usable jar, with jars on: the tab doesn't start, says to check spyc's
 /// installation, and spyc offers to run tabs without jars. Taken, the tab's
 /// program runs once, outside any jar, and so does a tab opened after: its
-/// jar's spawn failed, so nothing ran in its place (#1792, the owner's (B)).
+/// jar's spawn failed, so nothing ran in its place (#1792).
 #[test]
 fn with_no_usable_jar_a_tab_opened_once_the_user_says_so_runs_without_one() {
     let dir = short_dir();
@@ -887,9 +887,9 @@ fn saved_by_the_loop(app: &mut App) {
     app.finish_autosave();
 }
 
-/// R18: a tab's jar knows what it is, whose tab, in which project, so a
-/// spyc that finds it with no session describing it can say. A rename
-/// reaches the jar too.
+/// A tab's jar knows what it is, whose tab, in which project, so a spyc that
+/// finds it with no session describing it can say. A rename reaches the jar
+/// too.
 #[test]
 fn a_tabs_jar_knows_what_it_holds_and_hears_a_rename() {
     let dir = short_dir();
@@ -950,9 +950,9 @@ fn a_tabs_jar_landing_makes_the_session_save_again() {
     });
 }
 
-/// S2c: a tab demoted to a task keeps its jar and its program, which goes on
-/// printing into the task, and the jar hears it holds a task; brought back
-/// as a tab, a pane again.
+/// A tab demoted to a task keeps its jar and its program, which goes on
+/// printing into the task, and the jar hears it holds a task; brought back as
+/// a tab, a pane again.
 #[test]
 fn a_demoted_tab_keeps_its_jar_and_the_jar_hears_it_holds_a_task() {
     let dir = short_dir();
@@ -989,11 +989,11 @@ fn a_demoted_tab_keeps_its_jar_and_the_jar_hears_it_holds_a_task() {
     });
 }
 
-/// Review 3.0, unit C (red): a restored tab whose jar still runs is never
-/// started a second time, whatever `[pane] jars` says now. With jars off
-/// (`[pane] jars = false`, the way back, or a build that doesn't honour the
-/// setting) `launch_tab_pane` starts the saved command on a PTY of spyc's
-/// while the jar's program runs on.
+/// A restored tab whose jar still runs is never started a second time,
+/// whatever `[pane] jars` says now. With jars off (`[pane] jars = false`, or
+/// a build that doesn't honour the setting) `launch_tab_pane` doesn't start
+/// the saved command on a PTY of spyc's while the jar's program runs on
+/// (#1344).
 #[test]
 fn review_c_a_restored_tab_whose_jar_runs_is_not_started_again_with_jars_off() {
     let dir = short_dir();

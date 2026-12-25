@@ -1,13 +1,13 @@
-//! Why a new jar's start failed before the jar welcomed spyc (C11, #1473):
-//! a jar that ended after spyc's hello reached it may have started the
-//! tab's program, so its tab reads `[jar lost]`; one that ended before, or
-//! that doesn't speak this wire version, started nothing. A session's
-//! start whose own jar exited says so here too, in the same words (#1742).
+//! Why a new jar's start failed before the jar welcomed spyc (#1473): a jar
+//! that ended after spyc's hello reached it may have started the tab's
+//! program, so its tab reads `[jar lost]`; one that ended before, or that
+//! doesn't speak this wire version, started nothing. A session's start whose
+//! own jar exited says so here too, in the same words (#1742).
 
 use super::NoUsableJar;
 
 /// A new jar that ended after spyc's hello reached it, before it welcomed
-/// spyc (C11): it may have started the tab's program, so its tab reads
+/// spyc: it may have started the tab's program, so its tab reads
 /// `[jar lost]`, never that nothing was started. Its exit status, once
 /// collected: its connection closing after the hello counts as its end, and
 /// can come first.
@@ -46,8 +46,7 @@ impl std::error::Error for Unwelcomed {}
 
 /// Why a new jar's start failed once its socket was there, other than by
 /// its connection closing: the jar may have started the tab's program by
-/// then (#1792, refuter round 4b), so it is [`Unwelcomed`], what went wrong
-/// kept beside it.
+/// then (#1792), so it is [`Unwelcomed`], what went wrong kept beside it.
 pub(super) fn unwelcomed_after(e: &anyhow::Error, socket: &std::path::Path) -> anyhow::Error {
     anyhow::Error::new(Unwelcomed(None))
         .context(format!("start a jar at {}: {e:#}", socket.display()))

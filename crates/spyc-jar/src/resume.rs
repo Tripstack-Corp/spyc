@@ -1,4 +1,4 @@
-//! The new image's side of an upgrade (R33, step 5 of [`crate::upgrade`]):
+//! The new image's side of an upgrade (step 5 of [`crate::upgrade`]):
 //! `spyc-jar resume-handover`, run by the old image's `exec`. It takes the
 //! descriptors waiting on standard input and the blob from the holder's
 //! pipe, ends the holder, and resumes the jar, or holds what crossed when it
@@ -26,9 +26,9 @@ const BLOB_NUDGE: Duration = Duration::from_secs(1);
 /// `spyc-jar resume-handover`: take over from the jar that just `exec`ed this
 /// binary, from the descriptors waiting on standard input.
 ///
-/// Whatever fails after the `exec` holds what crossed (review finding A5):
-/// receiving the descriptors and the head included, the descriptors that
-/// did come are held, the PTY master among them.
+/// Whatever fails after the `exec` holds what crossed: receiving the
+/// descriptors and the head included, the descriptors that did come are held,
+/// the PTY master among them.
 pub fn resume() -> anyhow::Result<()> {
     crate::clean_slate::settle();
     let mut fds: Vec<OwnedFd> = Vec::new();
@@ -167,8 +167,7 @@ pub fn holder_of(head: &[u8]) -> Option<u32> {
 
 /// End the holder and reap it. It holds nothing the new image needs once the
 /// image has its descriptors, and `SIGKILL` ends one that ignores
-/// `SIGTERM` or has stopped, which the reaping would wait on for good
-/// (review finding A6).
+/// `SIGTERM` or has stopped, which the reaping would wait on for good.
 // SPYC-TRAP(jar-holder-killed): the holder is ended with `SIGKILL`; one a
 // gentler signal doesn't end holds the new image, and the program, for good.
 fn end_holder(pid: u32) {

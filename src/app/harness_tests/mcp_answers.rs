@@ -393,11 +393,11 @@ const WOMAN_TECHNOLOGIST: &str = "\u{1F469}\u{200D}\u{1F4BB}";
 /// A Persian word with U+200C inside it.
 const PERSIAN: &str = "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}";
 
-/// Owner's ruling 7: a name with one or two joiners between letters comes
-/// back as it is on disk, so an agent hands it back and it works: a file read
-/// by the name `search_paths` gave, a worktree made, claimed, read in,
-/// released and removed by the path `create_worktree` gave. Three joiners in
-/// a row, or one at either end, come back escaped; runs of spaces are kept.
+/// A name with one or two joiners between letters comes back as it is on
+/// disk, so an agent hands it back and it works: a file read by the name
+/// `search_paths` gave, a worktree made, claimed, read in, released and
+/// removed by the path `create_worktree` gave. Three joiners in a row, or one
+/// at either end, come back escaped; runs of spaces are kept.
 #[test]
 fn a_name_with_a_joiner_round_trips_through_every_tool() {
     let zwj = format!("zwj-{WOMAN_TECHNOLOGIST}.txt");
@@ -525,9 +525,9 @@ fn a_name_with_a_joiner_round_trips_through_every_tool() {
     });
 }
 
-/// Owner's ruling 6: a path, a name or an id an answer carries is escaped,
-/// never cut. A 300-character tab label, branch, file path, scope note and
-/// PR come back whole from every tool that answers them.
+/// A path, a name or an id an answer carries is escaped, never cut. A
+/// 300-character tab label, branch, file path, scope note and PR come back
+/// whole from every tool that answers them.
 #[test]
 fn nothing_an_answer_carries_is_cut() {
     let label = format!("label-{}", "l".repeat(294));
@@ -602,10 +602,10 @@ fn nothing_an_answer_carries_is_cut() {
     });
 }
 
-/// Owner's ruling 5: `git_diff`'s patch keeps the files' lines as they are,
-/// and the names spyc writes around them, in the `diff --git`, `---`/`+++`,
-/// rename and `Binary files` lines, are cleaned. (The `Submodule` line's
-/// name is `mcp::readers`' unit test's to read.)
+/// `git_diff`'s patch keeps the files' lines as they are, and the names spyc
+/// writes around them, in the `diff --git`, `---`/`+++`, rename and
+/// `Binary files` lines, are cleaned. (The `Submodule` line's name is
+/// `mcp::readers`' unit test's to read.)
 #[test]
 fn a_diff_keeps_the_files_lines_raw_and_cleans_the_names_around_them() {
     with_hostile(|h| {

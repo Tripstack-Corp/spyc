@@ -9,9 +9,9 @@ use super::*;
 /// name all its jars, and each tab's program (its last autosave, which a
 /// crash leaves behind: one made while a tab starts names its jar alone,
 /// #2523), and each of its tabs to have landed on its loop (a `^d` while a
-/// tab's jar is still starting is refused, ruling 89): what runs before the
-/// fault. Every jar under the test's directory is in it, the ones a handover
-/// moves and the ones that stay.
+/// tab's jar is still starting is refused): what runs before the fault. Every
+/// jar under the test's directory is in it, the ones a handover moves and the
+/// ones that stay.
 pub fn running(world: &World, owning: &[(i32, usize)]) -> Before {
     let total: usize = owning.iter().map(|(_, n)| n).sum();
     let owned = || {

@@ -1,7 +1,7 @@
-//! What a tab says once a start in its place has refused, or once a kill
-//! has gone to its program (#1792, the last refuter's RL1, RL3 and RL4): a
-//! kill line says what comes after it (#1910), and gives `^a x`; nothing says the tab restarted or started when nothing did; and once a
-//! kill has gone, nothing says its program still runs.
+//! What a tab says once a start in its place has refused, or once a kill has
+//! gone to its program (#1792): a kill line says what comes after it (#1910),
+//! and gives `^a x`; nothing says the tab restarted or started when nothing
+//! did; and once a kill has gone, nothing says its program still runs.
 
 use super::*;
 
@@ -10,7 +10,7 @@ use super::*;
 /// and the refusal's kill line says `^a R` starts the tab once the kill has
 /// ended what still runs, and gives `^a x`, since the tab still looks for
 /// that program (#1910). Nothing in the flash or the session's log says the
-/// tab restarted or started (the last refuter's RL1).
+/// tab restarted or started.
 #[test]
 fn a_kill_line_beside_a_lost_jar_says_what_starts_the_tab_after_it() {
     let dir = short_dir();
@@ -181,8 +181,7 @@ fn restart_says(app: &mut App) -> String {
 /// A tab saved as told to end whose jar still runs, restored by a spyc that
 /// runs tabs without jars, is left to its jar, and never says its program
 /// still runs, nor do `^a R` and `:hooks on!` on it: a kill went, its end
-/// wasn't seen, and the jar is held (the never-twice rule; the last
-/// refuter's RL3).
+/// wasn't seen, and the jar is held (the never-twice rule).
 #[test]
 fn a_told_tab_restored_with_jars_off_never_says_its_program_still_runs() {
     let dir = short_dir();
@@ -208,7 +207,7 @@ fn a_told_tab_restored_with_jars_off_never_says_its_program_still_runs() {
 
 /// The same tab restored with jars on by a spyc without its jar's token: it
 /// is left to its jar, and never says its program still runs, nor do `^a R`
-/// and `:hooks on!` on it (the last refuter's RL4).
+/// and `:hooks on!` on it.
 #[test]
 fn a_told_tab_restored_without_its_token_never_says_its_program_still_runs() {
     let dir = short_dir();

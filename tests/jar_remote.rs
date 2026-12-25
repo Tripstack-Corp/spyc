@@ -6,9 +6,9 @@
 //! today's jar behind a Unix-socket forward of a real `ssh` connection, and
 //! the harness's fault points on that connection (`common/ssh_host.rs`).
 //! The spike's runs, as tests: an attach over the forward, the link killed
-//! mid-output, the link stalled past the jar's deadline (R21), and a reverse
-//! forward dropped. Each skips, saying why, where OpenSSH can't run; on
-//! CI's Linux jobs it fails instead.
+//! mid-output, the link stalled past the jar's deadline, and a reverse
+//! forward dropped. Each skips, saying why, where OpenSSH can't run; on CI's
+//! Linux jobs it fails instead.
 
 use std::ffi::OsStr;
 use std::fmt::Write as _;
@@ -564,12 +564,12 @@ fn the_link_killed_mid_output_loses_nothing() {
     );
 }
 
-/// Spike run 5, R21 through a stalled link: the far side's `sshd` stopped,
-/// the owner's pings stop reaching the jar, and the jar drops it as silent at
-/// its deadline while the program runs on. The deadline is the one the jar
-/// was started with: the owner pings only after a quiet past the default's,
-/// and is kept through it. Once the link runs again, the owner hears its
-/// connection end.
+/// `JAR_PROTOCOL.md` R21 through a stalled link: the far side's `sshd`
+/// stopped, the owner's pings stop reaching the jar, and the jar drops it as
+/// silent at its deadline while the program runs on. The deadline is the one
+/// the jar was started with: the owner pings only after a quiet past the
+/// default's, and is kept through it. Once the link runs again, the owner
+/// hears its connection end.
 #[test]
 fn a_stalled_link_loses_its_owner_at_the_jars_deadline() {
     let Some(mut host) = SshHost::start() else {
@@ -674,12 +674,12 @@ fn a_dropped_reverse_forward_takes_no_connection() {
 #[path = "../src/pane/jar/owner_word.rs"]
 mod owner_word;
 
-/// Owner ruling 77 (B6), through a forward: the word an owner names itself
-/// by to a far jar (`owner_spyc`), read through the forward as spyc reads
-/// it (`src/pane/jar/owner_word.rs`), tells two spycs with one pid and one
-/// host apart by their instance, where the pid the jar gives for its owner
-/// is the far side's `sshd`'s. This spyc's own word is this spyc's, and a
-/// `PID@HOST` word from a spyc before the ruling is known by its pid and
+/// Through a forward: the word an owner names itself by to a far jar
+/// (`owner_spyc`), read through the forward as spyc reads it
+/// (`src/pane/jar/owner_word.rs`), tells two spycs with one pid and one host
+/// apart by their instance, where the pid the jar gives for its owner is the
+/// far side's `sshd`'s. This spyc's own word is this spyc's, and a `PID@HOST`
+/// word, which an older spyc writes with no instance, is known by its pid and
 /// host.
 #[test]
 fn a_far_owner_with_this_pid_and_host_but_another_instance_is_another_spyc() {

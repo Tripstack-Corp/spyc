@@ -1,8 +1,8 @@
-//! P1-2 scrape fallback (`docs/archive/AGENT_AWARENESS_PLAN.md`): a declarative,
+//! Scrape fallback (`docs/archive/AGENT_AWARENESS_PLAN.md`): a declarative,
 //! data-driven detection ruleset for states agents cannot self-report over the
-//! MCP/hook channel — the tunable fallback spyc's P1-1 self-report path was
-//! always meant to have, never the primary path (that's herdr's fragility
-//! class; see the plan's "Explicitly OUT of scope").
+//! MCP/hook channel — the tunable fallback spyc's self-report path was always
+//! meant to have, never the primary path (that's herdr's fragility class; see
+//! the plan's "Explicitly OUT of scope").
 //!
 //! Kept deliberately small: one [`Region`] (the bottom of the pane's visible
 //! text, where an interactive prompt renders) and [`Matcher`] variants anchored

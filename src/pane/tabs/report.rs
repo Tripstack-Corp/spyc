@@ -20,7 +20,7 @@ pub struct Away {
 }
 
 /// A semantic activity self-report from a cooperative agent via the
-/// `report_status` MCP tool — the P1 channel that supersedes output timing.
+/// `report_status` MCP tool — the channel that supersedes output timing.
 ///
 /// Authority model (`App::effective_activity`): a report wins over the timing
 /// fallback until it expires (`expiry`, a backstop against a crashed agent's

@@ -1,8 +1,8 @@
-//! A `!` capture or a background task whose jar ends spyc's lease (the 3.0
-//! review, C6), as a spyc stopped past its jars' deadline finds: taken back
-//! as a tab is, its program still running, what it prints after shown, and
-//! never reported as ended. The lapse is made by cutting the host's
-//! connection, as the jar does.
+//! A `!` capture or a background task whose jar ends spyc's lease (#1431), as
+//! a spyc stopped past its jars' deadline finds: taken back as a tab is, its
+//! program still running, what it prints after shown, and never reported as
+//! ended. The lapse is made by cutting the host's connection, as the jar
+//! does.
 
 use super::jar_start::{built_jar, eventually, jar_app, short_dir};
 use super::*;
@@ -45,7 +45,7 @@ fn task_printed(app: &mut App) -> String {
 /// next, then a wait for another.
 const PROGRAM: &str = "printf 'be''fore\\n'; read go; printf 'af''ter\\n'; read again";
 
-/// C6: a capture whose jar ended spyc's lease is taken back, still running.
+/// A capture whose jar ended spyc's lease is taken back, still running.
 #[test]
 fn a_capture_whose_jar_ended_its_lease_is_taken_back() {
     let dir = short_dir();
@@ -80,7 +80,7 @@ fn a_capture_whose_jar_ended_its_lease_is_taken_back() {
     });
 }
 
-/// C6: a background task whose jar ended spyc's lease is taken back, still
+/// A background task whose jar ended spyc's lease is taken back, still
 /// running.
 #[test]
 fn a_task_whose_jar_ended_its_lease_is_taken_back() {

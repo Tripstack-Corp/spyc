@@ -215,9 +215,8 @@ impl App {
 mod tests {
     use super::*;
 
-    /// Ruling 89: a tab whose jar is still starting is refused for only
-    /// when no tab runs outside a jar, whichever comes first; a jarred tab
-    /// never is.
+    /// A tab whose jar is still starting is refused for only when no tab runs
+    /// outside a jar, whichever comes first; a jarred tab never is.
     #[test]
     fn a_tab_outside_a_jar_is_refused_for_before_one_whose_jar_starts() {
         use TabJar::{Jarred, Outside, Starting};
@@ -261,8 +260,7 @@ mod tests {
         assert_eq!(TabJar::of(false, false), TabJar::Outside);
     }
 
-    /// Ruling 89's words: a tab whose jar is still starting is never said
-    /// to run outside a jar.
+    /// A tab whose jar is still starting is never said to run outside a jar.
     #[test]
     fn a_starting_tab_is_said_to_be_starting() {
         let tab = || "the tab sh".to_string();

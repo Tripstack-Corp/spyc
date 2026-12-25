@@ -68,9 +68,9 @@ const AHEAD_AT_MOST: std::time::Duration = std::time::Duration::from_hours(1);
 /// more than [`AHEAD_AT_MOST`] ahead of `now`, whose dates say nothing of when
 /// they were written (#2116), then the least recently written; never `keep`,
 /// the file the current save just wrote, and none `spared` says so of: a
-/// session whose spyc runs keeps its file however long it has sat idle (H8 of
-/// the 3.0 review). `spared` is asked only of a file that would go or that
-/// holds only tasks, and no file is read while `max` or fewer are there.
+/// session whose spyc runs keeps its file however long it has sat idle
+/// (#1441). `spared` is asked only of a file that would go or that holds only
+/// tasks, and no file is read while `max` or fewer are there.
 ///
 /// SPYC-TRAP(session-prune-by-last-save): rank by write time, never by name.
 fn prune_sparing(

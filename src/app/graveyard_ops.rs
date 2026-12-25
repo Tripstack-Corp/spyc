@@ -1,5 +1,5 @@
-//! Tier 5: the `R`-delete archive, `:undo` restore, and graveyard `Z`
-//! purge-all run their tar+zstd / trash IO OFF the input thread.
+//! The `R`-delete archive, `:undo` restore, and graveyard `Z` purge-all run
+//! their tar+zstd / trash IO OFF the input thread.
 //!
 //! `handle_remove_confirm_key` / `undo_last_remove` /
 //! `handle_graveyard_purge_all_confirm` used to call `Graveyard::write_entry` +

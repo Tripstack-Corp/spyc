@@ -1,8 +1,8 @@
 //! A jar whose socket was deleted binds it again only in a directory that is
-//! its user's alone (the 3.0 review, E2): one open to others, which another
-//! user could have made where the jar's was, isn't trusted, and the jar says
-//! so on its standard error rather than listen there. A jar whose directory
-//! has gone where it can't make it again (a logout's) looks again soon.
+//! its user's alone: one open to others, which another user could have made
+//! where the jar's was, isn't trusted, and the jar says so on its standard
+//! error rather than listen there. A jar whose directory has gone where it
+//! can't make it again (a logout's) looks again soon.
 
 use super::*;
 
@@ -40,13 +40,12 @@ fn a_jar_never_binds_its_socket_again_in_a_directory_open_to_others() {
     });
 }
 
-/// R3-1 (issue #1425, round 3 of slice J's refuter): on Linux without
-/// lingering, logind removes `/run/user/UID` at the user's last logout
-/// while a jar runs on, and the jar can't make it again under the root-owned
-/// `/run/user`. At the next login the directory comes back empty, and a
-/// `spyc -r` before the jar's next socket check, a minute away, finds
-/// nothing there and starts the program again. So a check that can't put
-/// the jar's files back is followed by a short one, not the minute.
+/// On Linux without lingering, logind removes `/run/user/UID` at the user's
+/// last logout while a jar runs on, and the jar can't make it again under the
+/// root-owned `/run/user`. At the next login the directory comes back empty,
+/// and a `spyc -r` before the jar's next socket check, a minute away, finds
+/// nothing there and starts the program again. So a check that can't put the
+/// jar's files back is followed by a short one, not the minute (#1425).
 ///
 /// Here the first check comes at once and every one after it an hour later,
 /// so only a short check can bring the socket back within the test. As the

@@ -303,8 +303,8 @@ mod tests {
         tmp
     }
 
-    /// The owner's decision on #1363: a launch writes no merge driver into the
-    /// git config of a repository that doesn't ask for spyc's.
+    /// #1363: a launch writes no merge driver into the git config of a
+    /// repository that doesn't ask for spyc's.
     #[test]
     fn a_launch_writes_no_merge_driver_into_a_fresh_repository() {
         let repo = fresh_repo(None);

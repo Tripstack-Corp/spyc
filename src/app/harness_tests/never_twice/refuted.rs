@@ -1,8 +1,8 @@
-//! What refuter round 4b found (#1792): a second restart while a restart's
-//! start is in flight, its program started and its pane not yet landed,
-//! starts nothing beside it, jars on or off and from `:hooks on!`; and a
-//! tab whose new jar refused spyc's hello, the program it started running
-//! on, starts nothing unchecked on `^a R` or on a restore.
+//! #1792: a second restart while a restart's start is in flight, its program
+//! started and its pane not yet landed, starts nothing beside it, jars on or
+//! off and from `:hooks on!`; and a tab whose new jar refused spyc's hello,
+//! the program it started running on, starts nothing unchecked on `^a R` or
+//! on a restore.
 
 use super::*;
 use crate::app::pane_tabs::TabSlot;
@@ -13,7 +13,7 @@ fn live(all: &[i32]) -> Vec<i32> {
 }
 
 /// A tab restored with jars off whose jar runs [`marking`]: left
-/// `[detached]` (C1), its save naming the program. Its program's pid.
+/// `[detached]`, its save naming the program. Its program's pid.
 fn jars_off_detached_marking(app: &mut App, dir: &Path) -> i32 {
     let (first, socket) = marked_tab(app, dir);
     let mut saved = saved_tab(app, dir, &socket);

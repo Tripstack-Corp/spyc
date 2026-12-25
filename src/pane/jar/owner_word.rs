@@ -1,8 +1,8 @@
 //! A spyc's word for itself to the jars it owns (`owner_spyc`, #2182):
 //! `PID#INSTANCE@HOST`, its pid in decimal, its instance in hex, its host
-//! last (owner ruling 77). Written and read here alone, a leaf that
-//! `tests/jar_remote.rs` includes too, so a jar's word read through an ssh
-//! forward is read as spyc reads it.
+//! last. Written and read here alone, a leaf that `tests/jar_remote.rs`
+//! includes too, so a jar's word read through an ssh forward is read as spyc
+//! reads it.
 
 /// A spyc as it names itself to a jar.
 #[derive(Debug, Clone, Copy)]
@@ -23,10 +23,9 @@ impl Spyc<'_> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Read {
     /// That spyc: its pid, its instance and its host. A word with no
-    /// instance, `PID@HOST` from a spyc before owner ruling 77, is that
-    /// spyc's by its pid and host, as it was before the ruling: an
-    /// `:upgrade` in place from such a build leaves the word on the jars its
-    /// earlier image still holds.
+    /// instance, `PID@HOST` from an earlier build, is that spyc's by its pid
+    /// and host: an `:upgrade` in place from such a build leaves the word on
+    /// the jars its earlier image still holds.
     Me,
     /// Another spyc on its host, by its pid when the word gives one: one
     /// with another pid, or with its pid and another instance.

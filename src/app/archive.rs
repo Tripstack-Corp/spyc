@@ -988,8 +988,8 @@ fn display_name(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     /// The state root swapped for a link after spyc's start checked and held
-    /// it: the start's sweep of staging trees deletes nothing in the folder
-    /// the link leads to (refuter round 2, F3).
+    /// it: the start's sweep of staging trees deletes nothing in the folder the
+    /// link leads to.
     #[test]
     fn the_staging_sweep_follows_no_link_swapped_in_for_the_held_state_root() {
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};

@@ -1,8 +1,8 @@
-//! A guard over the jar tests: no fixed wait concludes a fact (the 3.0
-//! review, B3 and F5). A clock may bound a wait for a state; it may not
-//! decide that something did or didn't happen, nor time a whole operation
-//! against a number of seconds: a loaded machine slows everything, and a
-//! fast one hides a jar that waits too long. Three shapes are caught:
+//! A guard over the jar tests: no fixed wait concludes a fact. A clock may
+//! bound a wait for a state; it may not decide that something did or didn't
+//! happen, nor time a whole operation against a number of seconds: a loaded
+//! machine slows everything, and a fast one hides a jar that waits too long.
+//! Three shapes are caught:
 //!
 //! - **sleep, then assert**: a `sleep` (`thread::sleep(`, `park_timeout(` or
 //!   a bare `sleep(Duration`) followed by an assertion (`assert!`,

@@ -20,8 +20,8 @@
 //! watch for the socket: `ssh host spyc-jar --wire 1 --detach`.
 //!
 //! `spyc-jar probe SOCKET` prints `held`, `free` or `none`, what the lock
-//! of the jar at `SOCKET` says (R32b), for a client that can't read it: one
-//! on another host.
+//! of the jar at `SOCKET` says, for a client that can't read it: one on another
+//! host.
 //!
 //! `--wire N` names the protocol version its starter speaks. A jar that
 //! doesn't speak it exits with [`WIRE_NOT_SERVED`] before it reads anything
@@ -125,12 +125,12 @@ pub fn main() -> anyhow::Result<()> {
     }
 }
 
-/// What `spyc-jar probe SOCKET` prints for a jar's lock (R32b): `held` while
-/// a jar lives, however busy, `free` once it has gone, and `none` where no
-/// lock can be read, which concludes nothing. Run on the jar's host, it
-/// tells a busy jar from a gone one where spyc can't read the lock itself:
-/// through an ssh forward, which accepts a connection whether or not the
-/// jar behind it lives (#2182).
+/// What `spyc-jar probe SOCKET` prints for a jar's lock: `held` while a jar
+/// lives, however busy, `free` once it has gone, and `none` where no lock can
+/// be read, which concludes nothing. Run on the jar's host, it tells a busy jar
+/// from a gone one where spyc can't read the lock itself: through an ssh
+/// forward, which accepts a connection whether or not the jar behind it lives
+/// (#2182).
 const fn probed(state: crate::lock::LockState) -> &'static str {
     match state {
         crate::lock::LockState::Held => "held",
@@ -243,10 +243,10 @@ fn start_jar(
     ready: bool,
 ) -> anyhow::Result<()> {
     (cfg.socket, cfg.cwd, cfg.argv, cfg.env) = (start.socket, start.cwd, start.argv, env);
-    // The jar works in `/` (review finding B6): the directory its starter
-    // was in, a volume open in one of spyc's columns, can then be ejected
-    // while it runs. Its program still starts where it was started, and the
-    // socket's path still names the same file.
+    // The jar works in `/`: the directory its starter was in, a volume open in
+    // one of spyc's columns, can then be ejected while it runs. Its program
+    // still starts where it was started, and the socket's path still names the
+    // same file.
     // Only a relative path needs the starter's directory, which may be gone
     // by now (a column showing a directory something deleted): spyc names
     // both absolutely, and a jar started without one runs its program in `/`.
@@ -457,13 +457,12 @@ fn say_ready(instance: u64) -> anyhow::Result<()> {
 }
 
 /// Make way for this jar's socket at `socket`, in the directory
-/// [`private_dir`] passed, with the name's lock held (#1742, the owner's
-/// ruling of 2026-12-10): a socket of this user's there that refuses a
-/// connection (`ECONNREFUSED`) is a dead jar's, and is removed. Only the
-/// lock's holder removes it, never through a link, and never opens the lock
-/// file again: closing any descriptor of it would let go of the lock.
-/// Anything else at the path refuses the start, naming it: a jar that
-/// answers, or a file that can't be told about.
+/// [`private_dir`] passed, with the name's lock held (#1742): a socket of this
+/// user's there that refuses a connection (`ECONNREFUSED`) is a dead jar's, and
+/// is removed. Only the lock's holder removes it, never through a link, and
+/// never opens the lock file again: closing any descriptor of it would let go
+/// of the lock. Anything else at the path refuses the start, naming it: a jar
+/// that answers, or a file that can't be told about.
 fn clear_dead_socket(socket: &Path) -> anyhow::Result<()> {
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
     let meta = match socket.symlink_metadata() {
@@ -490,7 +489,7 @@ fn clear_dead_socket(socket: &Path) -> anyhow::Result<()> {
 }
 
 /// A jar listens only in a directory that is this user's alone: anyone else
-/// who could write there could put their own socket in its place (finding 14).
+/// who could write there could put their own socket in its place.
 fn socket_dir(dir: &std::path::Path) -> anyhow::Result<()> {
     use crate::store::{Untrusted, trust_dir};
     let uid = rustix::process::getuid().as_raw();
@@ -537,8 +536,8 @@ fn parse(mut args: impl Iterator<Item = String>) -> anyhow::Result<Config> {
             "--deadline-ms" => {
                 cfg.deadline = Duration::from_millis(value("--deadline-ms")?.parse()?);
             }
-            // R32a: end the program after this long with no owner; 0 ends it
-            // as soon as its owner goes.
+            // End the program after this long with no owner; 0 ends it as soon
+            // as its owner goes.
             "--linger-ownerless-ms" => {
                 cfg.linger = Some(Duration::from_millis(
                     value("--linger-ownerless-ms")?.parse()?,
@@ -551,9 +550,8 @@ fn parse(mut args: impl Iterator<Item = String>) -> anyhow::Result<Config> {
             other => bail!("unknown argument {other}"),
         }
     }
-    // R11: a live owner may be a window plus one read behind, and all of it
-    // must stay in the ring, or the log drops bytes the owner was never sent
-    // (review finding 18).
+    // A live owner may be a window plus one read behind, and all of it must
+    // stay in the ring, or the log drops bytes the owner was never sent.
     if cfg.window.saturating_add(jar::PTY_READ as u64) > cfg.ring_cap as u64 {
         bail!(
             "a window of {} bytes needs a ring of at least {}, not {}",
@@ -572,7 +570,7 @@ pub const START_MAX: u64 = 1 << 20;
 /// What a jar's starter writes to its standard input before closing it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Start {
-    /// R26: what every client but a lookup presents; 16 bytes or more.
+    /// What every client but a lookup presents; 16 bytes or more.
     pub token: Vec<u8>,
     /// Where the jar listens, an absolute path: its program is handed it.
     pub socket: PathBuf,
@@ -581,9 +579,9 @@ pub struct Start {
     /// The PTY's size when the program starts.
     pub rows: u16,
     pub cols: u16,
-    /// Decision M: the program starts when the first owner's `hello` is
-    /// accepted, and the jar ends having started nothing if none comes within
-    /// this long; `None` starts it at once.
+    /// The program starts when the first owner's `hello` is accepted, and the
+    /// jar ends having started nothing if none comes within this long; `None`
+    /// starts it at once.
     pub hold: Option<Duration>,
     /// How long the program's output and exit are kept once it has ended,
     /// for an owner that isn't there; `None` for the jar's default.
@@ -771,7 +769,7 @@ impl Start {
     }
 }
 
-/// R26: the token its starter hands the jar on stdin, never in argv or the
+/// The token its starter hands the jar on stdin, never in argv or the
 /// environment, which other processes can read, and the program with it. A
 /// jar without them refuses to run: every client but a lookup would be
 /// refused.
@@ -1207,8 +1205,8 @@ mod tests {
         }
     }
 
-    /// #1742, the owner's ruling of 2026-12-10: a dead socket at the jar's
-    /// path, which refuses a connection, is removed.
+    /// A dead socket at the jar's path, which refuses a connection, is removed
+    /// (#1742).
     #[test]
     fn a_dead_socket_is_removed() {
         let dir = SocketDir::new("dead");

@@ -3,8 +3,7 @@
 //!
 //! An owner that must never wait on its jar splits into an [`Outbox`]: frames
 //! queue for a writer thread of their own, which pings whenever it has been
-//! idle, so a jar that stops reading stalls nothing but that thread
-//! (finding 4).
+//! idle, so a jar that stops reading stalls nothing but that thread.
 //!
 //! An owner that leaves waits for its outbox: [`Outbox::close_and_wait`]
 //! ends the connection once what is queued has been written, or at its
@@ -135,11 +134,11 @@ const WELCOME_WAIT: Duration = Duration::from_secs(5);
 const _: () = assert!(WELCOME_WAIT.as_secs() < 10);
 
 impl Client {
-    /// Connect to the jar at `socket` as `role`, presenting its `token`
-    /// (R26), and retrying until `wait` passes so a jar still starting is
-    /// waited for. Returns the jar's `Welcome`, or its refusal as an error.
-    /// The welcome is waited for as long as `wait`, and never less than
-    /// [`WELCOME_WAIT`]: a jar that accepted may still be busy.
+    /// Connect to the jar at `socket` as `role`, presenting its `token`, and
+    /// retrying until `wait` passes so a jar still starting is waited for.
+    /// Returns the jar's `Welcome`, or its refusal as an error. The welcome is
+    /// waited for as long as `wait`, and never less than [`WELCOME_WAIT`]: a
+    /// jar that accepted may still be busy.
     pub fn connect(
         socket: &Path,
         role: Role,
@@ -169,8 +168,8 @@ impl Client {
     /// [`Self::connect_while`], its connection tried without waiting, and
     /// tried again while `waiting` holds, asked between tries: a socket
     /// whose backlog is full takes a blocking connect on Linux for ever. Only
-    /// `waiting` ends the tries, never a count of them or a clock (#1742,
-    /// the owner's ruling of 2026-12-12); the clock only paces them.
+    /// `waiting` ends the tries, never a count of them or a clock (#1742); the
+    /// clock only paces them.
     pub fn connect_asking(
         socket: &Path,
         role: Role,
@@ -350,7 +349,7 @@ impl Client {
                     {
                         return Ok(None);
                     }
-                    // B12: Linux fails a read with a timeout that a signal
+                    // Linux fails a read with a timeout that a signal
                     // interrupts, `SA_RESTART` or not, and every one a stop
                     // and continue finds waiting. The connection is as it
                     // was: the wait goes on to its end, never past it.
@@ -878,8 +877,8 @@ const DESCRIBE_POLL: Duration = Duration::from_millis(200);
 /// How often a client tries again to reach a jar it couldn't yet.
 const CONNECT_RETRY: Duration = Duration::from_millis(10);
 
-/// R31: ask the jar at `socket` to describe itself, as a [`Role::Lookup`],
-/// which needs no token.
+/// Ask the jar at `socket` to describe itself, as a [`Role::Lookup`], which
+/// needs no token.
 pub fn describe(socket: &Path) -> anyhow::Result<Vec<(String, String)>> {
     let (mut c, _) = Client::connect(socket, Role::Lookup, DESCRIBE_WAIT, &[])?;
     c.send(&Msg::Describe)?;
@@ -1232,8 +1231,8 @@ pub mod tests {
         );
     }
 
-    /// Finding 4: a jar that reads nothing holds up no sender. Sixty-four
-    /// MiB is far past what the socket's buffer takes.
+    /// A jar that reads nothing holds up no sender. Sixty-four MiB is far past
+    /// what the socket's buffer takes.
     #[test]
     fn a_send_returns_while_the_jar_reads_nothing() {
         let (client, _jar) = pair();

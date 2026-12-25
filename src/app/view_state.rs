@@ -175,8 +175,8 @@ pub struct MenuState {
     pub(super) make: Option<super::make_menu::MakeMenu>,
 }
 
-/// A brief spice-heat border-pulse flash — the P3-1 visual bell. `start` times
-/// the ~half-second decay; `frame` is the animation step advanced in
+/// A brief spice-heat border-pulse flash, the visual bell. `start` times the
+/// ~half-second decay; `frame` is the animation step advanced in
 /// `settle_visual_bell` (a `&mut` settle — the pure draw can't read the clock)
 /// so the perimeter pulse can sweep its pepper→ember→orange→spark gradient.
 /// `None` on `view.visual_bell` means no flash is active.
@@ -186,11 +186,11 @@ pub struct VisualBell {
     pub(super) frame: u64,
 }
 
-/// The per-project half of `ViewState` (#99 step 1,
-/// `docs/archive/PROJECTS_PLAN.md` §1d): the pagers open over one project's
-/// columns and panes, their history, each column's row cache, the bookkeeping
-/// of `ProjectRuntime`'s overlay slots, and the project's MCP context file.
-/// Reached only through [`ViewState::project`] / [`ViewState::project_mut`].
+/// The per-project half of `ViewState` (#99): the pagers open over one
+/// project's columns and panes, their history, each column's row cache, the
+/// bookkeeping of `ProjectRuntime`'s overlay slots, and the project's MCP
+/// context file. Reached only through [`ViewState::project`] /
+/// [`ViewState::project_mut`].
 pub(super) struct ProjectView {
     /// The top-region / centred pager: `Mount::Overlay` (grep, git-view,
     /// help, command output, file viewers) or `Mount::TopPane` (`D`). Drives
@@ -211,11 +211,11 @@ pub(super) struct ProjectView {
     /// (The full-frame modals — grep / git-view / help / `;cmd` output — stay in
     /// the single [`Self::pager`] slot; only the column-scoped `D` mirrors here.)
     pub(super) pager_right: Option<PagerView>,
-    /// The right-column pager of a vertical split (the live-reloading
-    /// preview). Its **own** slot, like [`Self::scroll_pager`], so it coexists
-    /// with the top and bottom region pagers — render draws it into
-    /// `layout.right`. `None` until the vsplit keys (PR4) open a split; it is
-    /// re-read + re-rendered off-thread when its `source_path` changes (PR5).
+    /// The right-column pager of a vertical split (the live-reloading preview).
+    /// Its **own** slot, like [`Self::scroll_pager`], so it coexists with the
+    /// top and bottom region pagers — render draws it into `layout.right`.
+    /// `None` until the vsplit keys open a split; it is re-read + re-rendered
+    /// off-thread when its `source_path` changes.
     pub(super) right_pager: Option<PagerView>,
     /// A preview an **agent** displaced: `create_worktree(open:true)` /
     /// `open_worktree` put a commander in the right column while the user was
@@ -372,7 +372,7 @@ pub struct ViewState {
     /// Bumped when the config dirs must be sent to the watch worker again
     /// though their list is the same: one has just been made (`sync_watch`).
     pub(super) config_watch_gen: u64,
-    // --- D3: the remaining UI-layer ephemerals + activity counters ---
+    // --- The remaining UI-layer ephemerals + activity counters ---
     /// Active harpoon menu overlay (interactive: reorder, delete, jump).
     // Module-private (type `HarpoonMenu` is module-private).
     pub(super) harpoon_menu: Option<HarpoonMenu>,
@@ -427,7 +427,7 @@ pub struct ViewState {
     pub(super) pane_send_at: Option<std::time::Instant>,
     /// `App::run` process start (activity-monitor uptime).
     pub(super) started_at: std::time::Instant,
-    /// Agent-activity (P0) "spicy pulse" animation frame, advanced in
+    /// The agent-activity "spicy pulse" animation frame, advanced in
     /// `settle_agent_activity` (a `&mut` settle point — render is pure and
     /// can't read the clock) while ≥1 agent tab is Working. The pure draw maps
     /// it to a warm heat colour for the per-tab dot.
@@ -436,11 +436,11 @@ pub struct ViewState {
     /// ([`super::cooking`]), advanced by `settle_cooking`; `None` while
     /// nothing has cooked past its grace.
     pub(super) cooking_frame: Option<u64>,
-    /// Active spice-heat border-pulse flash (P3-1 visual bell), or `None`.
+    /// Active spice-heat border-pulse flash (the visual bell), or `None`.
     /// Started by `settle_agent_activity` on a Blocked/Done transition when
     /// `[notify].visual` is set (on by default); advanced + cleared by
-    /// `settle_visual_bell`. The pure draw reads it to paint the perimeter ring —
-    /// armed only on a transition, so idle panes never touch it.
+    /// `settle_visual_bell`. The pure draw reads it to paint the perimeter ring
+    /// — armed only on a transition, so idle panes never touch it.
     pub(super) visual_bell: Option<VisualBell>,
     /// Process-lifetime constants for the activity HUD, snapshotted ONCE at
     /// construction so the pure `&self` render pass never reads the OS / env
@@ -460,12 +460,13 @@ pub struct ViewState {
     /// `--color`, by which the depth is resolved again for each terminal that
     /// attaches to spyc's own jar (#2234).
     pub(super) cli_color: crate::config::ColorMode,
-    /// Whether what spyc sends its terminal goes over SSH. Drives the P3-1
+    /// Whether what spyc sends its terminal goes over SSH. Drives the
     /// `desktop_via = "auto"` routing (OSC-9, client-side, over SSH; the OS
     /// notifier locally) and the clipboard's, so the pure
     /// `notification_for_transition` never reads env. From spyc's own
-    /// `$SSH_CONNECTION`/`$SSH_TTY`/`$SSH_CLIENT` at start ([`Self::ssh_at_start`]);
-    /// in spyc's own jar, from the terminal attached now (`app::proc`).
+    /// `$SSH_CONNECTION`/`$SSH_TTY`/`$SSH_CLIENT` at start
+    /// ([`Self::ssh_at_start`]); in spyc's own jar, from the terminal attached
+    /// now (`app::proc`).
     pub(super) is_ssh: bool,
     /// Whether spyc itself started over SSH.
     pub(super) ssh_at_start: bool,

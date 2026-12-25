@@ -2,8 +2,8 @@
 //! worker (`tab.jar-started`), its jar owned and its program running, its
 //! pane not yet landed on the loop. spyc refuses the `^d` and says the jar
 //! is still starting, and a second `^d` once the tab has landed detaches,
-//! losing nothing. A `:q` there ends the starting tab's program too, once
-//! its start lands (ruling 93).
+//! losing nothing. A `:q` there ends the starting tab's program too, once its
+//! start lands.
 
 use super::*;
 
@@ -90,11 +90,11 @@ fn one_tab_starting_in(world: &World, landing: &Path, home: &Path) -> (Spyc, Gat
     (a, held.expect("the held start's gate"), before)
 }
 
-/// Ruling 89: a `^d` that meets a tab whose jar is still starting is
-/// refused, and the refusal says so and to try again, never that the tab
-/// runs outside a jar. A second `^d`, once the tab has landed,
-/// detaches: the session's own jar runs its spyc, which takes back both
-/// tabs' jars, each program the one that ran before.
+/// A `^d` that meets a tab whose jar is still starting is refused, and the
+/// refusal says so and to try again, never that the tab runs outside a jar. A
+/// second `^d`, once the tab has landed, detaches: the session's own jar runs
+/// its spyc, which takes back both tabs' jars, each program the one that ran
+/// before.
 #[test]
 fn a_detach_while_a_tabs_jar_starts_says_so_and_a_second_detaches() {
     let _turn = Turn::take();
@@ -154,12 +154,12 @@ fn a_detach_while_a_tabs_jar_starts_says_so_and_a_second_detaches() {
     no_check_fired(&world, "a second ^d once the tab landed");
 }
 
-/// Ruling 93: a `:q` while a tab's jar starts ends that tab's program too,
-/// as it ends a landed tab's. spyc waits for the held start to land, then
-/// ends its program and its jar, and the next spyc's look for jars no spyc
-/// owns offers none. Each program answers a poke: one that answers a poke
-/// written after its jar let its owner go ran on with no Kill, which fails
-/// the test at once (`panics::ran_on_unowned`).
+/// A `:q` while a tab's jar starts ends that tab's program too, as it ends a
+/// landed tab's. spyc waits for the held start to land, then ends its program
+/// and its jar, and the next spyc's look for jars no spyc owns offers none.
+/// Each program answers a poke: one that answers a poke written after its jar
+/// let its owner go ran on with no Kill, which fails the test at once
+/// (`panics::ran_on_unowned`).
 #[test]
 fn a_quit_while_a_tabs_jar_starts_ends_that_tabs_program_too() {
     let _turn = Turn::take();

@@ -1,7 +1,7 @@
-//! What a tab says or keeps that no other test pinned: the program that
-//! runs on when its jar ends (#1851's refuter), the program of a jar
-//! another spyc owns, a kill kept through a take-back, a kept program that
-//! an autosave notices, and what a mid-start save's tab promises.
+//! What a tab says or keeps that no other test pinned: the program that runs
+//! on when its jar ends, the program of a jar another spyc owns, a kill kept
+//! through a take-back, a kept program that an autosave notices, and what a
+//! mid-start save's tab promises.
 
 use super::files_gone::files_gone;
 use super::saved::{restored, saved_now};

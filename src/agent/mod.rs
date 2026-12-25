@@ -290,7 +290,7 @@ pub trait AgentProfile: Sync {
     }
 
     /// Activity-status lifecycle hooks, if spyc can auto-install them for this
-    /// agent (claude/codex/agy). Default: none — the dot then rides P0 output
+    /// agent (claude/codex/agy). Default: none — the dot then rides output
     /// timing only (no semantic working/blocked/done self-report via hooks).
     fn status_hooks(&self) -> Option<StatusHookSupport> {
         None
@@ -303,11 +303,11 @@ pub trait AgentProfile: Sync {
         None
     }
 
-    /// P1-2 scrape fallback: priority-ordered pane-text detection rules for an
+    /// Scrape fallback: priority-ordered pane-text detection rules for an
     /// state the agent cannot self-report. Codex's verified command approval
     /// temporarily overrides non-blocked reports; semantic blocks retain
     /// precedence (see `app::agent_status::effective_activity`). Default:
-    /// empty — no fallback beyond P0 output timing, which is correct for any
+    /// empty — no fallback beyond output timing, which is correct for any
     /// agent whose prompt text isn't verified here (guessing at UI text spyc
     /// hasn't observed would be worse than no fallback).
     fn detection_rules(&self) -> &'static [DetectionRule] {
@@ -679,14 +679,14 @@ impl AgentProfile for CodexProfile {
     }
 }
 
-/// P1-2: agy DOES have `status_hooks()`, but its event vocabulary is
-/// `PreToolUse` / `PostToolUse` / `PreInvocation` / `PostInvocation` / `Stop`
-/// (agy's own `agy-customizations/docs/hooks.md`) — none of which fires when
-/// agy asks the *user* to approve a tool call. `PreToolUse` covers the OTHER way
-/// agy waits on you, its `ask_question` tool (see `mcp::hooks`), but it can't cover
-/// this one: matching every tool would put spyc in charge of agy's permissions,
-/// since a `PreToolUse` handler must answer with `allow`/`deny`/`ask`. So the
-/// approval prompt is read off the screen instead.
+/// agy DOES have `status_hooks()`, but its event vocabulary is `PreToolUse` /
+/// `PostToolUse` / `PreInvocation` / `PostInvocation` / `Stop` (agy's own
+/// `agy-customizations/docs/hooks.md`) — none of which fires when agy asks the
+/// *user* to approve a tool call. `PreToolUse` covers the OTHER way agy waits on
+/// you, its `ask_question` tool (see `mcp::hooks`), but it can't cover this one:
+/// matching every tool would put spyc in charge of agy's permissions, since a
+/// `PreToolUse` handler must answer with `allow`/`deny`/`ask`. So the approval
+/// prompt is read off the screen instead.
 ///
 /// [`detect_rules::Matcher::AgyApproval`] anchors the match to where `agy`
 /// draws a live approval menu at the bottom of the viewport: the dialog header
@@ -896,7 +896,7 @@ impl AgentProfile for ZotProfile {
     // on disk to implement faithfully. Follow-up: add `zot_transcript`
     // + flip `transcript()` to `Some`, and capture the active session
     // path for `--session`-based specific resume.
-    // detection_rules: default `&[]` (P1-2 scrape fallback) — no verified
+    // detection_rules: default `&[]` (no scrape fallback) — no verified
     // prompt/UI text for zot to build a rule from; add one once observed.
 }
 

@@ -1,4 +1,4 @@
-"""spyc-jar carries spyc's version, in lockstep (the 3.0 review's F2).
+"""spyc-jar carries spyc's version, in lockstep (#1357).
 
 `cargo install spyc` builds spyc's `spyc-jar` binary from the `spyc-jar`
 crate that crates.io holds at the version spyc's manifest asks for. A jar

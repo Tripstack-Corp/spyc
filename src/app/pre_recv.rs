@@ -36,10 +36,9 @@ impl App {
         foreground_exec: &ForegroundExec,
     ) {
         ctx.question_up = self.question_up();
-        // MVU Phase 3c: drain the streaming pull sources (extracted to
-        // streaming.rs). Each returns whether it needs a redraw. These
-        // wake the channel themselves now (`SinkOutput`), so the poll
-        // floor that once backstopped them is gone (see below).
+        // Drain the streaming pull sources (streaming.rs), which wake the
+        // channel themselves (`Wake::Sink`). Each returns whether it needs a
+        // redraw.
         // A worker that panicked, said once.
         if self.show_worker_panics() {
             ctx.draw.mark(3);
@@ -59,13 +58,13 @@ impl App {
             ctx.draw.mark(3);
         }
 
-        // MVU Phase 6: drain any off-thread agent-status resolve that
-        // landed (it woke us via `Message::Wake(Wake::AgentStatus)`). Done HERE,
-        // in the always-run scan — not in `active_agent_status` — because
-        // the status bar (and thus `active_agent_status`) is skipped on the
-        // overlay / top-pager render paths; draining only there would leave
-        // the landing full and this nudge would busy-spin. Applying the result
-        // updates the cache so the next render shows the short-id.
+        // Drain any off-thread agent-status resolve that landed (it woke us via
+        // `Message::Wake(Wake::AgentStatus)`). Done HERE, in the always-run
+        // scan — not in `active_agent_status` — because the status bar (and
+        // thus `active_agent_status`) is skipped on the overlay / top-pager
+        // render paths; draining only there would leave the landing full and
+        // this nudge would busy-spin. Applying the result updates the cache so
+        // the next render shows the short-id.
         if self.apply_landed_agent_status() {
             ctx.draw.mark(3);
         }
@@ -83,10 +82,10 @@ impl App {
         self.apply_codex_session_pins();
         self.kick_codex_session_scan();
 
-        // Tier 5: drain any off-thread graveyard op (archive / restore /
-        // purge-all) that landed (it woke us via `Message::Wake(Wake::Graveyard)`).
-        // Always drained here — the landing holds the outcome regardless of
-        // which wake survived coalescing; the apply does the flash + refresh.
+        // Drain any off-thread graveyard op (archive / restore / purge-all)
+        // that landed (it woke us via `Message::Wake(Wake::Graveyard)`). Always
+        // drained here — the landing holds the outcome regardless of which wake
+        // survived coalescing; the apply does the flash + refresh.
         if self.apply_graveyard_outcomes() {
             ctx.draw.mark(3);
         }
@@ -223,9 +222,9 @@ impl App {
             ctx.draw.mark(3);
         }
 
-        // MVU Phase 5: snapshot the active pane's routing flags into the
-        // Model, AFTER the drain + `mark_exited` finalized `is_closed` and
-        // BEFORE `recv` (see `snapshot_pane_routing`).
+        // Snapshot the active pane's routing flags into the Model, AFTER the
+        // drain + `mark_exited` finalized `is_closed` and BEFORE `recv` (see
+        // `snapshot_pane_routing`).
         self.snapshot_pane_routing();
         if self.apply_agent_hud_updates() {
             ctx.draw.mark(3);
@@ -240,17 +239,16 @@ impl App {
         terminal: &mut Tui,
         foreground_exec: &ForegroundExec,
     ) {
-        // MVU Phase 2: one clock read for all PRE-recv timers
-        // (send_pending_resumes / watcher-stamp / refresh / git poll), matching their old
-        // pre-recv local reads. POST-recv timers (activity rollover,
-        // context-write) use `now_post` captured after recv returns.
+        // One clock read for all PRE-recv timers (send_pending_resumes /
+        // watcher-stamp / refresh / git poll). POST-recv timers (activity
+        // rollover, context-write) use `now_post` captured after recv returns.
         let now_pre = std::time::Instant::now();
 
         // Session-restore: deferred `/resume` sends (see
         // `handle_restore_resumes`).
         self.handle_restore_resumes(now_pre, ctx);
 
-        // R18: each tab's jar told what it holds, where that changed.
+        // Each tab's jar told what it holds, where that changed.
         self.settle_jar_info();
 
         // A tab with no usable jar, its offer held while another prompt was
@@ -281,18 +279,18 @@ impl App {
             ctx.draw.mark(3);
         }
 
-        // P1-2 viewport scan: bounded Codex delay; other agents wait for quiet.
-        // Runs BEFORE settle_agent_activity so scrape_status is fresh.
-        // Armed only while a dirty tab exists ⇒ idle stays 0 dps.
+        // Viewport scan: bounded Codex delay; other agents wait for quiet. Runs
+        // BEFORE settle_agent_activity so scrape_status is fresh. Armed only
+        // while a dirty tab exists ⇒ idle stays 0 dps.
         if self.settle_scrape_quiet(now_pre, ctx) {
             ctx.draw.mark(3);
         }
 
-        // Agent-activity (P0): derive each agent tab's Working/Idle from the
-        // `last_output_at` stamped in `drain_pane_output`, advance the spicy
-        // pulse frame, and arm AgentIdle (flip Working→Idle) + AgentAnim
-        // (pulse while working). Idle when all tabs quiet ⇒ both disarmed ⇒
-        // 0 dps preserved (see `settle_agent_activity`).
+        // Derive each agent tab's Working/Idle from the `last_output_at`
+        // stamped in `drain_pane_output`, advance the spicy pulse frame, and
+        // arm AgentIdle (flip Working→Idle) + AgentAnim (pulse while working).
+        // Idle when all tabs quiet ⇒ both disarmed ⇒ 0 dps preserved (see
+        // `settle_agent_activity`).
         let (agent_draw, agent_fx) = self.settle_agent_activity(now_pre, ctx);
         if agent_draw {
             ctx.draw.mark(3);
@@ -304,8 +302,8 @@ impl App {
         let hud_fx = self.settle_agent_hud(now_pre, ctx);
         self.run_effects(hud_fx, terminal, foreground_exec);
 
-        // S3: one jar at a time to this build, once its tab is between turns
-        // (after the activity settle above).
+        // One jar at a time to this build, once its tab is between turns (after
+        // the activity settle above).
         self.settle_jar_upgrades(now_pre, ctx);
         if self.settle_store_wait(now_pre, ctx) {
             ctx.draw.mark(3);
@@ -315,9 +313,9 @@ impl App {
         // to draw.
         self.settle_ssh_links(now_pre, std::time::SystemTime::now(), ctx);
 
-        // P3-1 visual bell: advance/decay the spice-heat border-pulse flash
-        // (armed only after a Blocked/Done transition when `[notify].visual`
-        // is set; a no-op otherwise, so idle stays 0 dps).
+        // Visual bell: advance/decay the spice-heat border-pulse flash (armed
+        // only after a Blocked/Done transition when `[notify].visual` is set; a
+        // no-op otherwise, so idle stays 0 dps).
         if self.settle_visual_bell(now_pre, ctx) {
             ctx.draw.mark(3);
         }
@@ -352,11 +350,11 @@ impl App {
             ctx.draw.mark(3);
         }
 
-        // P3-2 crash-sufficient autosave: debounce a session save after any
+        // Crash-sufficient autosave: debounce a session save after any
         // session-relevant change (tab/cwd/vsplit/project-home/geometry),
-        // firing ~AUTOSAVE_DEBOUNCE after the last change so a SIGKILL loses
-        // at most that window. Armed only while dirty ⇒ idle stays 0 dps. It
-        // marks a redraw itself when it flashes a failed save.
+        // firing ~AUTOSAVE_DEBOUNCE after the last change so a SIGKILL loses at
+        // most that window. Armed only while dirty ⇒ idle stays 0 dps. It marks
+        // a redraw itself when it flashes a failed save.
         self.settle_autosave(now_pre, ctx);
 
         // An `$EDITOR` (or an agent) writing a member spyc extracted leaves no
@@ -428,7 +426,7 @@ impl App {
             ctx.draw.mark(3);
         }
 
-        // P2 `wait_for_scope_clear`: resolve parked scope-waiters (a
+        // `wait_for_scope_clear`: resolve parked scope-waiters (a
         // `release_scope` may have landed in the drain just above) + honour
         // their deadlines. Armed only while a waiter is parked ⇒ 0 dps idle.
         self.settle_scope_waiters(now_pre, ctx);

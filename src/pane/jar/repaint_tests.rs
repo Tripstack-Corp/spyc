@@ -1,7 +1,7 @@
-//! R12c's repaint after a gap, judged on the jar's evidence (#1497): the
-//! program gets its own size back only once the jar says its PTY took the
-//! size a row off, so a stalled owner's two sizes never reach the program as
-//! one `SIGWINCH`.
+//! The repaint after a gap, judged on the jar's evidence (#1497): the program
+//! gets its own size back only once the jar says its PTY took the size a row
+//! off, so a stalled owner's two sizes never reach the program as one
+//! `SIGWINCH`.
 
 use std::time::Duration;
 

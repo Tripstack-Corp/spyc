@@ -1,7 +1,7 @@
-//! What a jar says about itself (R31), and what saying it costs the jar.
-//! These tests live here, not beside `crates/spyc-jar/tests/wire_v1.rs`:
-//! the jar binary is built by spyc's package, so the `spyc-jar` crate's own
-//! tests can't start one.
+//! What a jar says about itself, and what saying it costs the jar. These tests
+//! live here, not beside `crates/spyc-jar/tests/wire_v1.rs`: the jar binary is
+//! built by spyc's package, so the `spyc-jar` crate's own tests can't start
+//! one.
 
 use super::*;
 
@@ -20,11 +20,10 @@ fn a_jar_handed_to_a_test_has_bound_its_socket() {
     spyc_jar::client::describe(&jar.socket).expect("the first describe reaches the jar");
 }
 
-/// Review finding B8 (issue #1443): a `describe` does no file-system work
-/// under the jar's lock, so a slow file system (a hung network home) can't
-/// stop the jar serving its owner. A lookup's `describe` pauses as it is
-/// about to ask the file system (`describe-reads`); the owner's ping is
-/// answered meanwhile.
+/// A `describe` does no file-system work under the jar's lock, so a slow file
+/// system (a hung network home) can't stop the jar serving its owner. A
+/// lookup's `describe` pauses as it is about to ask the file system
+/// (`describe-reads`); the owner's ping is answered meanwhile (#1443).
 #[test]
 fn a_describe_waiting_on_the_file_system_holds_up_nobody() {
     let pause = Pause::new(&["describe-reads"]);
@@ -58,15 +57,14 @@ fn number_after(text: &[u8], tag: &str) -> Option<u32> {
     rest[..end].trim().parse().ok()
 }
 
-/// G8h (issue #1448): a spyc that takes a pane back from its jar (a
-/// restore, `:upgrade`, `:attach`) can't tell which process group turned
-/// the kitty keyboard flags in force on, and takes the group in front for
-/// it: a shell in front of a stopped program that left its flags on is then
-/// sent kitty-encoded keys it can't read; so is one in front of a program
-/// that ended without turning them off. The jar, which reads every byte the
-/// program prints, says which group it was (`kitty_owner` in its
-/// description). A job pushes the flags, waits until the test has seen it
-/// print (so the jar read the push while that job was in front), then ends
+/// A spyc that takes a pane back from its jar (a restore, `:upgrade`,
+/// `:attach`) can't tell which process group turned the kitty keyboard flags in
+/// force on. Taking the group in front for it would send kitty-encoded keys to
+/// a shell that can't read them, in front of a stopped program that left its
+/// flags on or of one that ended without turning them off. The jar, which reads
+/// every byte the program prints, says which group it was (`kitty_owner` in its
+/// description, #1448). A job pushes the flags, waits until the test has seen
+/// it print (so the jar read the push while that job was in front), then ends
 /// without popping them, and its shell takes the terminal back. (A shell
 /// that isn't interactive doesn't go on past a job that stops.)
 #[test]
@@ -135,8 +133,7 @@ fn is_count(value: &str) -> bool {
     !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// Whether `value` is an instance as frozen (owner ruling 83): exactly 16
-/// lowercase hex digits.
+/// Whether `value` is an instance as frozen: exactly 16 lowercase hex digits.
 fn is_instance(value: &str) -> bool {
     value.len() == 16
         && value
@@ -172,11 +169,11 @@ fn taken_in(owner: &mut Client, msg: &Msg, n: u64) {
     }
 }
 
-/// #1449 H9: each `describe` key spyc reads from a jar is there, in the
-/// grammar spyc reads it in, from a jar of this build: while an owner is
-/// attached, once its program has exited, and once that owner has gone. A
-/// later spyc reads these from a version-1 jar for as long as it runs, so a
-/// key renamed, or a value spelled another way, is a new version.
+/// Each `describe` key spyc reads from a jar is there, in the grammar spyc
+/// reads it in, from a jar of this build: while an owner is attached, once its
+/// program has exited, and once that owner has gone. A later spyc reads these
+/// from a version-1 jar for as long as it runs, so a key renamed, or a value
+/// spelled another way, is a new version (#1449).
 #[test]
 fn every_describe_key_spyc_reads_keeps_its_grammar() {
     // The program pushes kitty keyboard flags, so the jar names their owner.
@@ -217,8 +214,8 @@ fn every_describe_key_spyc_reads_keeps_its_grammar() {
         host: "host-a",
     }
     .word();
-    // spyc's own socket, which the pane's hooks follow (R30a), and what kind
-    // of terminal an attached client is (R18).
+    // spyc's own socket, which the pane's hooks follow, and what kind of
+    // terminal an attached client is.
     let kinds = [
         ("owner_mcp", "/tmp/spyc/mcp-4242.sock"),
         ("terminal", "ssh"),
@@ -253,7 +250,7 @@ fn every_describe_key_spyc_reads_keeps_its_grammar() {
         "the owner's pid, in decimal: {fields:?}"
     );
     // `program` isn't pinned: its value is for people to read, and spyc
-    // decides nothing by it (owner ruling 77).
+    // decides nothing by it.
     assert_eq!(
         pair(&fields, "program_pid"),
         Some(program.to_string().as_str()),
@@ -324,7 +321,7 @@ fn every_describe_key_spyc_reads_keeps_its_grammar() {
         "`owner_spyc` is `PID#INSTANCE@HOST`, its instance 16 lowercase hex digits: {spyc:?}"
     );
     // The jar's own instance, which a spyc in its own jar takes as its own
-    // (`pane/jar/take.rs`, `in_own_jar`; owner ruling 83).
+    // (`pane/jar/take.rs`, `in_own_jar`).
     let instance = pair(&fields, "instance").expect("the jar's instance");
     assert!(
         is_instance(instance),

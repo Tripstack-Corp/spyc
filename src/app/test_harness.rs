@@ -1,16 +1,14 @@
-//! Shared test harness: `App::test_app` / `seed_rows` / `flash_text`, used
-//! by unit tests across the app child modules. Relocated from mod.rs (800-LoC
-//! campaign).
+//! Shared test harness: `App::test_app` / `seed_rows` / `flash_text`, used by
+//! unit tests across the app child modules.
 
 use super::*;
 
 impl App {
-    /// Test-only `App` constructor for workflow-harness tests
-    /// (`docs/archive/TESTING_STRATEGY.md` Phase 1). Builds a deterministic
-    /// `App` with **no** terminal, **no** MCP socket server, **no**
-    /// git-status worker thread, and **no** real-env cwd — unlike
-    /// `App::new`. Drive it with `apply(&Action)` / `handle_key(KeyEvent)`
-    /// and assert on `self.state.*`, `self.runtime.project().pane_tabs`,
+    /// Test-only `App` constructor for workflow-harness tests. Builds a
+    /// deterministic `App` with **no** terminal, **no** MCP socket server,
+    /// **no** git-status worker thread, and **no** real-env cwd — unlike
+    /// `App::new`. Drive it with `apply(&Action)` / `handle_key(KeyEvent)` and
+    /// assert on `self.state.*`, `self.runtime.project().pane_tabs`,
     /// `self.view.project().pager`, etc.
     ///
     /// Wrap callers in `crate::state::with_state_root(tmp, || …)` so the
@@ -19,7 +17,7 @@ impl App {
         // No MCP server / git worker is spawned. The harness never drives
         // `run()`'s drain loop, and `apply` / `handle_key` don't read these
         // receivers, so both `mcp_cmd_rx` and `git_result_rx` are `None`
-        // (Phase 3a/3d: `run()` is the only `.take()` site).
+        // (`run()` is the only `.take()` site).
         let context_path = crate::context::context_path(&cwd);
         let state = state::AppState::test_default(cwd);
         let active = state.active;

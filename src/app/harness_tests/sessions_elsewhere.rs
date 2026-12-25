@@ -236,10 +236,9 @@ fn copy_with_a_shell_a_command_and_an_agent(dir: &std::path::Path, ran: &std::pa
     app
 }
 
-/// The owner's ruling of 2026-12-13 on #1848: a copy of a session saved
-/// elsewhere starts the user's shell, and its agents fresh, but no tab's own
-/// program, which may still run where the session was saved. That tab says
-/// so, and that `^a R` starts it.
+/// #1848: a copy of a session saved elsewhere starts the user's shell, and
+/// its agents fresh, but no tab's own program, which may still run where the
+/// session was saved. That tab says so, and that `^a R` starts it.
 #[test]
 fn a_copy_of_a_session_saved_elsewhere_starts_its_shell_and_agent_but_no_command() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -1172,7 +1171,7 @@ fn t_asks_again_for_a_claim_made_past(past: u32) {
     });
 }
 
-/// The refuter's gap: slot 1 free, the new claim in slot 2.
+/// A gap: slot 1 free, the new claim in slot 2.
 #[test]
 fn t_asks_again_for_a_claim_made_past_a_gap() {
     t_asks_again_for_a_claim_made_past(2);
@@ -1574,9 +1573,9 @@ fn tab_sockets(app: &mut App) -> Vec<std::path::PathBuf> {
         .collect()
 }
 
-/// #2037 at #1848's take-over (refuter 9): while a take-over waits on its
-/// jars, `^a c` and a command, as a person opens a tab, open none that the
-/// restore then ends: a restore ends no tab it didn't make.
+/// #2037 at #1848's take-over: while a take-over waits on its jars, `^a c`
+/// and a command, as a person opens a tab, open none that the restore then
+/// ends: a restore ends no tab it didn't make.
 #[test]
 fn a_take_over_ends_no_tab_it_didnt_make() {
     let dir = super::jar_start::short_dir();
@@ -1617,9 +1616,9 @@ fn a_take_over_ends_no_tab_it_didnt_make() {
     });
 }
 
-/// #2037 at #1848's take-over (refuter 9): closing what a take-over waits in
-/// drops it, and says so, and that `spyc -r` restores it: its record is this
-/// spyc's already.
+/// #2037 at #1848's take-over: closing what a take-over waits in drops it,
+/// and says so, and that `spyc -r` restores it: its record is this spyc's
+/// already.
 #[test]
 fn a_dropped_take_over_says_spyc_r_restores_it() {
     let dir = super::jar_start::short_dir();

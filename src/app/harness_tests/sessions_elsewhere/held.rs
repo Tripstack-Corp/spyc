@@ -257,11 +257,10 @@ fn a_held_program_started_by_a_restart_is_started_by_a_later_restore() {
     });
 }
 
-/// The owner's ruling of the night of 2026-12-13 on #1848: in a copy, a
-/// wrapper that runs an agent (a plain program with an agent hint) is held
-/// back like any program, and so is an agent whose own command resumes a
-/// conversation, which the original may still be in. Each says why, and
-/// `^a R` starts it.
+/// #1848: in a copy, a wrapper that runs an agent (a plain program with an
+/// agent hint) is held back like any program, and so is an agent whose own
+/// command resumes a conversation, which the original may still be in. Each
+/// says why, and `^a R` starts it.
 #[test]
 fn a_copy_holds_back_a_wrapped_agent_and_an_agent_resuming_a_conversation() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -319,10 +318,10 @@ fn a_copy_holds_back_a_wrapped_agent_and_an_agent_resuming_a_conversation() {
     });
 }
 
-/// The owner's ruling of late night 2026-12-13 on #1848: `^a R` on a held
-/// agent tab starts the saved command exactly, argument for argument, for
-/// each agent (a codex tab included), and the tab's notice says what that
-/// does; the copy's save keeps the held command as it was.
+/// #1848: `^a R` on a held agent tab starts the saved command exactly,
+/// argument for argument, for each agent (a codex tab included), and the
+/// tab's notice says what that does; the copy's save keeps the held command
+/// as it was.
 #[test]
 fn a_held_agent_tab_restarts_as_its_saved_command_argument_for_argument() {
     use crate::state::sessions::AgentKind::{Agy, Claude, Codex, Zot};
@@ -423,12 +422,12 @@ fn set_on_tab(path: &std::path::Path, idx: usize, key: &str, value: serde_json::
 /// The key a saved tab records a command spyc built itself under (#1848).
 const BUILT: &str = "built_by_spyc";
 
-/// The owner's ruling of 2026-12-14 on #1848: a copy holds every command
-/// spyc didn't build itself, whatever its words: a claude the user typed,
-/// with arguments or without, a wrapper, and a tab whose record doesn't say
-/// spyc built it, an older save's or one marked with anything but `true`,
-/// even when its words are the very ones spyc builds. Each says why. A tab
-/// whose record says spyc built its command starts fresh.
+/// #1848: a copy holds every command spyc didn't build itself, whatever its
+/// words: a claude the user typed, with arguments or without, a wrapper, and
+/// a tab whose record doesn't say spyc built it, an older save's or one
+/// marked with anything but `true`, even when its words are the very ones
+/// spyc builds. Each says why. A tab whose record says spyc built its command
+/// starts fresh.
 #[test]
 fn a_copy_holds_every_command_spyc_didnt_build_and_starts_what_it_did() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -597,13 +596,12 @@ fn set_on_project(path: &std::path::Path, key: &str, value: serde_json::Value) {
     .expect("save the session");
 }
 
-/// The owner's ruling of 2026-12-14 on #1848: in a copy, a tab whose saved
-/// command is exactly the person's `$SHELL` or its bare name, with nothing
-/// else on the line once spaces are trimmed, starts without `^a R`.
-/// `$SHELL` is the machine's the copy opens on, never the one the project
-/// saved with `:setenv -p` where it ran. Anything else is held: a shell with
-/// arguments or a second command, another shell, a path that differs, and a
-/// claude the person typed.
+/// #1848: in a copy, a tab whose saved command is exactly the person's
+/// `$SHELL` or its bare name, with nothing else on the line once spaces are
+/// trimmed, starts without `^a R`. `$SHELL` is the machine's the copy opens
+/// on, never the one the project saved with `:setenv -p` where it ran.
+/// Anything else is held: a shell with arguments or a second command, another
+/// shell, a path that differs, and a claude the person typed.
 #[test]
 fn a_copy_starts_the_users_own_shell_and_holds_everything_else() {
     use crate::app::session_restore::shell_tab::with_login_shell;
@@ -715,10 +713,10 @@ fn copys_saved_commands() -> Vec<String> {
         .collect()
 }
 
-/// The owner's ruling of 2026-12-14 on #1848 (F1): a copy starts the
-/// person's shell as this machine's `$SHELL` path, never as whatever its
-/// bare name finds on the `PATH` the project saved with `:setenv -p` where
-/// it ran. The tab records that path, so a save and `^a R` run it too.
+/// #1848: a copy starts the person's shell as this machine's `$SHELL` path,
+/// never as whatever its bare name finds on the `PATH` the project saved with
+/// `:setenv -p` where it ran. The tab records that path, so a save and `^a R`
+/// run it too.
 #[test]
 fn a_copys_shell_is_this_machines_shell_whatever_the_saved_path_finds() {
     use crate::app::session_restore::shell_tab::with_login_shell;
@@ -819,10 +817,10 @@ fn copy_with_two_claudes(
     app
 }
 
-/// The owner's ruling of 2026-12-14 on #1848: what a copy starts by
-/// itself, a tab spyc built (`F9`'s `claude --resume`), finds its program
-/// in this machine's own environment, never on the `PATH` the project
-/// saved where it ran, and the tab records what it started.
+/// #1848: what a copy starts by itself, a tab spyc built (`F9`'s
+/// `claude --resume`), finds its program in this machine's own environment,
+/// never on the `PATH` the project saved where it ran, and the tab records
+/// what it started.
 #[test]
 fn a_copy_starts_a_built_agent_as_this_machines_path_finds_it() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -856,9 +854,8 @@ fn a_copy_starts_a_built_agent_as_this_machines_path_finds_it() {
     });
 }
 
-/// The owner's ruling of 2026-12-14 on #1848: a held tab is unchanged.
-/// `^a R` starts its saved command as saved, in the project's saved
-/// environment, and the tab keeps that command.
+/// #1848: a held tab is unchanged. `^a R` starts its saved command as saved,
+/// in the project's saved environment, and the tab keeps that command.
 #[test]
 fn a_held_tab_restarts_as_saved_in_the_saved_environment() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -904,10 +901,10 @@ fn saved_shell(dir: &std::path::Path, mark: &std::path::Path) -> String {
         .to_string()
 }
 
-/// The owner's ruling of 2026-12-14 on #1848: what a copy starts without
-/// `^a R` runs through this machine's own `$SHELL`, never through the one
-/// the project saved with `:setenv -p` where it ran. Neither the person's
-/// shell nor a tab spyc built starts through the saved one.
+/// #1848: what a copy starts without `^a R` runs through this machine's own
+/// `$SHELL`, never through the one the project saved with `:setenv -p` where
+/// it ran. Neither the person's shell nor a tab spyc built starts through the
+/// saved one.
 #[test]
 fn a_copy_starts_its_tabs_through_this_machines_shell_never_the_saved_one() {
     const PROMPT: &str = "R1848-WRAP> ";
@@ -955,9 +952,9 @@ fn a_copy_starts_its_tabs_through_this_machines_shell_never_the_saved_one() {
     });
 }
 
-/// The owner's ruling of 2026-12-14 on #1848: a held tab is unchanged. `^a R`
-/// starts its saved command as saved, in the project's saved environment,
-/// through the `$SHELL` the project saved with `:setenv -p`.
+/// #1848: a held tab is unchanged. `^a R` starts its saved command as saved,
+/// in the project's saved environment, through the `$SHELL` the project saved
+/// with `:setenv -p`.
 #[test]
 fn a_held_tab_restarts_through_the_saved_shell() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -995,12 +992,11 @@ fn a_held_tab_restarts_through_the_saved_shell() {
     });
 }
 
-/// The owner's ruling of 2026-12-14 on #1848: what a copy starts without
-/// `^a R` leaves out the `ENV` and `ZDOTDIR` the project saved with
-/// `:setenv -p`, so its shell reads only this machine's own start-up files.
-/// The copy's shell never reads the saved `ENV` file, and neither variable
-/// reaches the agent spyc built. Since the ruling of 2026-12-15 no other saved
-/// variable does either (`own_env`), so `R1848_KEPT` is left out too.
+/// #1848: what a copy starts without `^a R` leaves out the `ENV` and `ZDOTDIR`
+/// the project saved with `:setenv -p`, so its shell reads only this machine's
+/// own start-up files. The copy's shell never reads the saved `ENV` file, and
+/// neither variable reaches the agent spyc built. No other saved variable does
+/// either (`own_env`), so `R1848_KEPT` is left out too.
 #[test]
 fn a_copys_own_starts_leave_out_the_saved_env_and_zdotdir() {
     const PROMPT: &str = "R1848-ENV> ";
@@ -1081,9 +1077,8 @@ fn a_copys_own_starts_leave_out_the_saved_env_and_zdotdir() {
     });
 }
 
-/// The owner's ruling of 2026-12-14 on #1848: a held tab keeps every saved
-/// variable. `^a R` starts it with the `ENV` and `ZDOTDIR` the project
-/// saved with `:setenv -p`.
+/// #1848: a held tab keeps every saved variable. `^a R` starts it with the
+/// `ENV` and `ZDOTDIR` the project saved with `:setenv -p`.
 #[test]
 fn a_held_tab_restarts_with_the_saved_env_and_zdotdir() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -1173,10 +1168,9 @@ fn a_copy_of_a_session_running_here_starts_its_tabs_in_the_projects_environment(
     });
 }
 
-/// The owner's rulings of 2026-12-15 on #1848: a tab a copy started by
-/// itself keeps, at `^a R`, what its first start had. This machine's `$SHELL`
-/// runs it again, never the one the project saved with `:setenv -p`, and the
-/// saved `ENV` is left out again.
+/// #1848: a tab a copy started by itself keeps, at `^a R`, what its first
+/// start had. This machine's `$SHELL` runs it again, never the one the
+/// project saved with `:setenv -p`, and the saved `ENV` is left out again.
 #[test]
 fn a_copys_own_tab_restarts_through_this_machines_shell_without_the_saved_env() {
     const PROMPT: &str = "R1848-AGAIN> ";
@@ -1236,12 +1230,11 @@ fn lines_of(path: &std::path::Path) -> Vec<String> {
         .collect()
 }
 
-/// The owner's rulings of 2026-12-15 on #1848: the program in a tab a copy
-/// started by itself, and in its `^a R`, has this machine's `$SHELL` as its
-/// `SHELL`, never the one the project saved with `:setenv -p`. This machine's
-/// shell here is a program that prints how many arguments it was given and
-/// its `SHELL`, as it wraps the tab's command and as the command, which is
-/// given none.
+/// #1848: the program in a tab a copy started by itself, and in its `^a R`,
+/// has this machine's `$SHELL` as its `SHELL`, never the one the project
+/// saved with `:setenv -p`. This machine's shell here is a program that
+/// prints how many arguments it was given and its `SHELL`, as it wraps the
+/// tab's command and as the command, which is given none.
 #[test]
 fn a_copys_own_tab_and_its_restart_have_this_machines_shell_as_shell() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -1295,9 +1288,9 @@ fn a_copys_own_tab_and_its_restart_have_this_machines_shell_as_shell() {
     });
 }
 
-/// The owner's rulings of 2026-12-15 on #1848: with no `$SHELL` on this
-/// machine, the program in a tab a copy started by itself still never has
-/// the `SHELL` the project saved with `:setenv -p`.
+/// #1848: with no `$SHELL` on this machine, the program in a tab a copy
+/// started by itself still never has the `SHELL` the project saved with
+/// `:setenv -p`.
 #[test]
 fn with_no_shell_here_a_copys_own_tab_never_has_the_saved_shell() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -1340,8 +1333,8 @@ fn with_no_shell_here_a_copys_own_tab_never_has_the_saved_shell() {
     });
 }
 
-/// The owner's rulings of 2026-12-15 on #1848: a held tab is unchanged. `^a R`
-/// gives its program the `SHELL` the project saved with `:setenv -p`.
+/// #1848: a held tab is unchanged. `^a R` gives its program the `SHELL` the
+/// project saved with `:setenv -p`.
 #[test]
 fn a_held_tab_restarts_with_the_saved_shell_as_shell() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -1374,11 +1367,11 @@ fn a_held_tab_restarts_with_the_saved_shell_as_shell() {
     });
 }
 
-/// The owner's ruling of 2026-12-14 on #1848, by a zsh: neither the zsh a
-/// copy starts by itself nor its `^a R` reads the start-up files in the
-/// `ZDOTDIR` the project saved with `:setenv -p`. This machine's zsh
-/// (`own_env::this_machines`) keeps the test's own home's from running. Needs
-/// zsh, which CI installs (`own_env::installed`).
+/// #1848, with a zsh: neither the zsh a copy starts by itself nor its `^a R`
+/// reads the start-up files in the `ZDOTDIR` the project saved with
+/// `:setenv -p`. This machine's zsh (`own_env::this_machines`) keeps the
+/// test's own home's from running. Needs zsh, which CI installs
+/// (`own_env::installed`).
 #[test]
 fn a_copys_own_zsh_never_reads_the_saved_zdotdir() {
     let Some(zsh) = own_env::installed(
