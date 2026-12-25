@@ -127,7 +127,6 @@ impl App {
                 }
             }
         }
-        let wake = self.runtime.pane_wake_tx.clone();
         let places = &mut self.runtime.board_places;
         places.found.retain(|pane, _| open.contains(pane));
         places.looked.retain(|pane, _| open.contains(pane));
@@ -136,7 +135,9 @@ impl App {
             places.looked.insert(look.pane.clone(), now);
             let pane = look.pane.clone();
             spawn_worker(
-                places.landed.sender(wake.clone(), Wake::BoardPlaces),
+                places
+                    .landed
+                    .sender(self.runtime.pane_wake_tx.clone(), Wake::BoardPlaces),
                 move || (look.pane.clone(), look.read()),
                 move |_| (pane, Checkout::default()),
             );
