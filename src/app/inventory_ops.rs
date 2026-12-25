@@ -58,7 +58,10 @@ pub enum InventoryOutcome {
     Cleared,
     Put {
         count: usize,
+        /// The first item that wasn't put, and why.
         err: Option<String>,
+        /// The first that was, but without its mode.
+        refused: Option<String>,
         dest_dir: PathBuf,
     },
 }
@@ -101,9 +104,11 @@ pub fn run_inventory_op(op: InventoryOp) -> InventoryOutcome {
             let mut count = 0;
             let mut removed = Vec::new();
             let mut first_err = None;
+            let mut refused = None;
             for id in &ids {
                 match inv.put_item(id, &dest_dir) {
-                    Ok(_) => {
+                    Ok(put) => {
+                        refused = refused.or(put.refused);
                         count += 1;
                         removed.push(id.clone());
                     }
@@ -120,6 +125,7 @@ pub fn run_inventory_op(op: InventoryOp) -> InventoryOutcome {
             InventoryOutcome::Put {
                 count,
                 err: first_err,
+                refused,
                 dest_dir,
             }
         }
@@ -224,6 +230,7 @@ impl App {
             InventoryOutcome::Put {
                 count,
                 err,
+                refused,
                 dest_dir,
             } => {
                 if count > 0 {
@@ -231,7 +238,7 @@ impl App {
                     self.state
                         .flash_info(format!("put {count} file(s) to {}", dest.display()));
                 }
-                if let Some(e) = err {
+                if let Some(e) = err.or(refused) {
                     self.state.flash_error(e);
                 }
             }

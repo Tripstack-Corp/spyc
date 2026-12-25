@@ -212,6 +212,10 @@ Inside the **inventory view** (`i`):
 - **x / d** remove item to graveyard
 - **ESC** return to directory view
 
+A `p` that fails part-way, as on a full disk, leaves no part of the file and keeps
+the item. On a disk that refuses the file's mode, the file is put without it and
+spyc says so.
+
 Picks feed into file operations and shell commands, where they become
 `%`. Inventory files are put down with `p` or piped to the pane with
 `^a i`.

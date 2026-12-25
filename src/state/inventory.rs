@@ -30,6 +30,14 @@ pub struct CachedItem {
     pub mode: Option<u32>,
 }
 
+/// An item's file, whole, where it was put.
+#[derive(Debug)]
+pub struct Put {
+    pub at: PathBuf,
+    /// Why the file hasn't the item's mode, when the folder refused it.
+    pub refused: Option<String>,
+}
+
 /// File-backed inventory. Items live in the cache directory as
 /// `<id>.json` + `<id>.dat` pairs.
 #[derive(Debug, Clone)]
@@ -138,8 +146,8 @@ impl Inventory {
     }
 
     /// Put a cached item to a destination directory. Copies the cached
-    /// content with the original filename. Returns the destination path.
-    pub fn put_item(&self, id: &str, dest_dir: &Path) -> Result<PathBuf, String> {
+    /// content with the original filename.
+    pub fn put_item(&self, id: &str, dest_dir: &Path) -> Result<Put, String> {
         let item = self
             .items
             .get(id)
@@ -147,6 +155,7 @@ impl Inventory {
         let Some(dir) = inventory_dir() else {
             return Err("no state directory".into());
         };
+        use std::os::unix::fs::MetadataExt as _;
         let src = dir.join(format!("{id}.dat"));
         let dst = dest_dir.join(&item.filename);
         // This user's own plain file, checked on the handle read from.
@@ -166,13 +175,23 @@ impl Inventory {
             Err(e) => return Err(format!("put failed: {}: {e}", dst.display())),
         };
         crate::pause::at_once_made("copy.begun");
-        let put = std::io::copy(&mut from, &mut to).and_then(|_| give_mode(&to, mode & 0o7777));
-        if let Err(e) = put {
-            // No part of it is left, to be taken for the file.
-            let _ = std::fs::remove_file(&dst);
+        if let Err(e) = std::io::copy(&mut from, &mut to) {
+            // No part of it is left, to be taken for the file. One saved or
+            // copied there since is another's.
+            let id = |m: std::fs::Metadata| (m.dev(), m.ino());
+            let made = to.metadata().map(id).ok();
+            if made.is_some() && made == std::fs::symlink_metadata(&dst).map(id).ok() {
+                let _ = std::fs::remove_file(&dst);
+            }
             return Err(format!("put failed: {}: {e}", item.filename));
         }
-        Ok(dst)
+        let mode = mode & 0o7777;
+        let allowed = give_mode(&to, mode);
+        let refused = allowed.err().map(|e| {
+            let name = &item.filename;
+            format!("{name} is put, but its mode {mode:o} was refused: {e}")
+        });
+        Ok(Put { at: dst, refused })
     }
 
     /// Put items to dest_dir: picked items if any, else all.
