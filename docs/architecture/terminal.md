@@ -13,6 +13,8 @@ Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): spyc's own terminal and input.
   focus and an agent's reads over MCP (`McpCommand::only_reads`) mark none.
   What a new kind of input or read changes on the screen must be in those
   checks: a frame too many costs time, one too few leaves the screen stale.
+  Output in a tab behind the one in view marks a frame as its `+` comes up or
+  as the program reports on itself; its dot marks its own.
 - Per-frame: colour-depth downgrade. The theme is 24-bit `Color::Rgb`;
   terminals that can't parse `\x1b[38;2…m` (old GNU screen) drop all
   colour. `ui::color_depth::downgrade_buffer` rewrites the finished

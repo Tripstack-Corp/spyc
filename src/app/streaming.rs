@@ -467,8 +467,9 @@ impl App {
                     if i == active_idx && project == in_view {
                         pane_had_output = true;
                     } else {
-                        entry.info.has_activity = true;
-                        if project == in_view {
+                        // Its `+` is all a frame shows of the output itself.
+                        let marked = std::mem::replace(&mut entry.info.has_activity, true);
+                        if project == in_view && (!marked || !events.is_empty()) {
                             needs_draw = true;
                             draw_reason = 1;
                         }
