@@ -5,6 +5,7 @@
 //! `term_title_effect` helper. `App::new` (the constructor) lives in
 //! `bootstrap.rs`.
 
+mod input;
 mod perf;
 
 use crate::spyc_debug;
@@ -324,53 +325,9 @@ impl App {
                 self.run_effects(effects, terminal, foreground_exec);
             }
             Ok(Message::Input(ev)) => {
-                ctx.draw.mark(2);
-                match ev {
-                    Event::Key(key)
-                        if key.kind == KeyEventKind::Press || key.kind == KeyEventKind::Repeat =>
-                    {
-                        // Arm the typing-burst window — see the poll-ms
-                        // computation above. Cheap; just stores an
-                        // Instant.
-                        ctx.last_input_at = Some(std::time::Instant::now());
-                        // Mark the context file dirty: every keypress
-                        // is potentially a state-mutating action
-                        // (cursor move, pick toggle, chdir, etc.).
-                        // The end-of-iteration write is debounced and
-                        // serializes-then-skips when JSON is unchanged,
-                        // so a no-op keystroke (e.g. pressing keys in
-                        // a chord prefix) won't actually touch disk.
-                        self.view.project_mut().context_dirty = true;
-                        if self.arrow_is_throttled(&key, std::time::Instant::now()) {
-                            // Early-out: skip the rest of this iteration.
-                            return Ok(DispatchFlow::Continue);
-                        }
-                        // The handler returns a list of effects; `run_effects`
-                        // is the sole executor (the ForegroundExec arm carries
-                        // the former inline spawn + its after-work).
-                        let effects = self.handle_input(Event::Key(key))?;
-                        self.run_effects(effects, terminal, foreground_exec);
-                        // An executor's flash (e.g. `SignalGroup`'s "task #N
-                        // paused") lands after the handler, so re-home it here
-                        // too — the pager still covers the status bar (#166).
-                        if std::mem::take(&mut self.view.input_went_to_pager) {
-                            self.relocate_flash_into_pager();
-                        }
-                    }
-                    Event::Paste(text) => {
-                        let effects = self.handle_input(Event::Paste(text))?;
-                        self.run_effects(effects, terminal, foreground_exec);
-                    }
-                    Event::Resize(cols, rows) => self.follow_window(Some((cols, rows))),
-                    // Only arrives while `[mouse] capture` is on — with it off the
-                    // terminal sends DEC 1007 arrow keys instead. The decision is
-                    // pure and lives in `mouse.rs`; this arm is the wire.
-                    Event::Mouse(m) => {
-                        let effects = self.handle_input(Event::Mouse(m))?;
-                        self.run_effects(effects, terminal, foreground_exec);
-                    }
-                    _ => {}
-                }
+                return self.take_input(ev, ctx, &mut |app, effects| {
+                    app.run_effects(effects, terminal, foreground_exec);
+                });
             }
             // No input this tick: re-poll the still-polled sources; no redraw
             // (matches the old `event::poll(...) == false`). The loop never
