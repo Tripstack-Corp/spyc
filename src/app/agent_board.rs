@@ -176,7 +176,8 @@ impl App {
             let at = (w.project, w.tab);
             if let Some(entry) = tabs.get(&ids[w.project]).and_then(|t| t.tabs().get(w.tab)) {
                 needing.insert(at);
-                let since = w.since.or_else(|| entry.info.state_began());
+                // Not `w.since`, which for a finish is the first one not seen.
+                let since = entry.info.state_began().or(w.since);
                 rows.add(at, entry, Group::NeedsYou, since);
             }
         }

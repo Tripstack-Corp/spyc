@@ -106,7 +106,8 @@ across its tabs.
 
 Each row has the agent's tab dot, its tab's name, where it is (`web:2` is tab 2
 of the project `web`; `tab 2` with one project open), how long it has been so,
-and why:
+and why. An agent that finished again before you looked shows the age of its
+last finish, and keeps the place its first one gave it:
 
 | It says | The agent |
 |---|---|
