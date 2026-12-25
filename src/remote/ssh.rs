@@ -14,7 +14,7 @@
 //! are the user's own session's, which may hold their ports already. No
 //! `ssh` spyc runs forwards an agent or X11 ([`NO_FORWARDING`]): every one
 //! is made by one function, which puts those options first. The master
-//! doesn't fork once it has logged in (`ForkAfterAuthentication=no`): the
+//! doesn't fork once it has logged in ([`FOREGROUND`]): the
 //! master is the child spyc started, which spyc ends by its pid. The
 //! master's keepalive (`ServerAliveInterval`) ends a master whose link
 //! stalled, and a helper through it with it.
@@ -96,14 +96,31 @@ impl Ssh {
         ssh_command(&self.program, &self.args, &self.env)
     }
 
-    /// The master's `ssh` for `alias`, its control socket `control`.
-    fn master_command(&self, alias: &str, control: &Path) -> Command {
+    /// [`FOREGROUND`] when this `ssh` knows it, else nothing. ssh itself says,
+    /// not its version: it reads its options in order, so `-V` is reached,
+    /// and ends well, only past an option it knows. It connects to nothing.
+    fn foreground_option(&self) -> &'static [&'static str] {
+        let mut command = self.base_command();
+        command
+            .args(FOREGROUND)
+            .arg("-V")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let known = crate::fork_lock::forking(|| command.spawn())
+            .and_then(|mut c| c.wait())
+            .is_ok_and(|s| s.code() == Some(0));
+        if known { &FOREGROUND } else { &[] }
+    }
+
+    /// The master's `ssh` for `alias`, its control socket `control`, with
+    /// `foreground` ([`Self::foreground_option`]).
+    fn master_command(&self, alias: &str, control: &Path, foreground: &[&str]) -> Command {
         let mut control_option = OsString::from("ControlPath=");
         control_option.push(as_ssh_path(control));
         let mut command = self.base_command();
         command
             .args(["-N", "-T", "-o", "RemoteCommand=none"])
-            .args(["-o", "ForkAfterAuthentication=no"])
+            .args(foreground)
             .args(["-o", "ClearAllForwardings=yes", "-o", "GatewayPorts=no"])
             .args(["-o", "ControlMaster=yes", "-o", "ControlPersist=no"])
             .arg("-o")
@@ -213,9 +230,8 @@ pub struct Ran {
 /// and the far side). `RemoteCommand=none`: the command spyc gives runs,
 /// not the configuration's. `ClearAllForwardings`: it asks the master for
 /// none of the forwards the user's configuration names for the host, which
-/// are the user's own session's. `ForkAfterAuthentication=no`: it stays in
-/// the foreground, so its status and output are the command's.
-pub const HELPER_OPTIONS: [&str; 15] = [
+/// are the user's own session's.
+pub const HELPER_OPTIONS: [&str; 13] = [
     "-T",
     "-e",
     "none",
@@ -229,9 +245,16 @@ pub const HELPER_OPTIONS: [&str; 15] = [
     "RemoteCommand=none",
     "-o",
     "ClearAllForwardings=yes",
-    "-o",
-    "ForkAfterAuthentication=no",
 ];
+
+/// The option that keeps an `ssh` in the foreground whatever the user's
+/// configuration says.
+///
+/// Its status and output are then the command's, and a master stays the child
+/// spyc started. An `ssh` before OpenSSH 8.7 doesn't know it and refuses to
+/// run with it (`Ssh::foreground_option`); nor can the user's configuration
+/// ask such an `ssh` to fork.
+pub const FOREGROUND: [&str; 2] = ["-o", "ForkAfterAuthentication=no"];
 
 /// How to run `ssh` through a host's master, for what later runs on the
 /// far side (a jar's start, a probe) and the forwards it carries.
@@ -333,6 +356,8 @@ pub enum ForwardSpec<'a> {
 pub struct Master {
     alias: String,
     control: PathBuf,
+    /// What every `ssh` through it takes too ([`Ssh::foreground_option`]).
+    foreground: &'static [&'static str],
     child: Mutex<Option<Child>>,
     said: Mutex<File>,
     /// How its login went, once the connect that started it knows, for
@@ -342,8 +367,14 @@ pub struct Master {
 }
 
 impl Master {
-    /// Start the master for `alias` at `control`, not yet waited for.
-    fn spawn(ssh: &Ssh, alias: &str, control: PathBuf) -> Result<Self, Failure> {
+    /// Start the master for `alias` at `control`, with `foreground`
+    /// ([`Ssh::foreground_option`]), not yet waited for.
+    fn spawn(
+        ssh: &Ssh,
+        alias: &str,
+        control: PathBuf,
+        foreground: &'static [&'static str],
+    ) -> Result<Self, Failure> {
         // ssh has no way to be given a `${` it won't read as a variable's.
         if control.to_string_lossy().contains("${") {
             return Err(Failure::Other(format!(
@@ -361,13 +392,14 @@ impl Master {
         let _ = crate::state::private::remove(&control);
         let (said, theirs) = crate::child_io::output()
             .map_err(|e| Failure::Other(format!("a file for ssh: {e}")))?;
-        let mut command = ssh.master_command(alias, &control);
+        let mut command = ssh.master_command(alias, &control, foreground);
         command.stdout(Stdio::null()).stderr(theirs);
         let child = crate::fork_lock::forking(|| command.spawn())
             .map_err(|e| Failure::CantConnect(format!("run {}: {e}", ssh.program.display())))?;
         Ok(Self {
             alias: alias.to_string(),
             control,
+            foreground,
             child: Mutex::new(Some(child)),
             said: Mutex::new(said),
             answered: Mutex::new(None),
@@ -425,13 +457,13 @@ impl Master {
     /// Whether the master answers `-O check`. ssh won't go to the
     /// background with no command to run, so a user's
     /// `ForkAfterAuthentication yes` would fail the check: it takes
-    /// `ForkAfterAuthentication=no`, as the master does.
+    /// [`FOREGROUND`], as the master does.
     fn check(&self, ssh: &Ssh) -> bool {
         let mut command = ssh.base_command();
         command
             .arg("-S")
             .arg(as_ssh_path(&self.control))
-            .args(["-o", "ForkAfterAuthentication=no"])
+            .args(self.foreground)
             .args(["-O", "check"])
             .arg(&self.alias)
             .stdout(Stdio::null())
@@ -442,7 +474,7 @@ impl Master {
     }
 
     /// How to run `ssh` through this master: `ssh`'s own arguments, then
-    /// [`HELPER_OPTIONS`].
+    /// [`HELPER_OPTIONS`] and [`FOREGROUND`] where `ssh` knows it.
     pub fn link(&self, ssh: &Ssh) -> Link {
         Link {
             program: ssh.program.clone(),
@@ -451,6 +483,7 @@ impl Master {
                 .iter()
                 .cloned()
                 .chain(HELPER_OPTIONS.iter().map(OsString::from))
+                .chain(self.foreground.iter().map(OsString::from))
                 .collect(),
             env: ssh.env.clone(),
             control: Some(self.control.clone()),
@@ -597,6 +630,8 @@ impl Hosts {
     /// started still logging in waits for that connect's answer, and shares
     /// it.
     pub fn master(&self, ssh: &Ssh, name: &str, alias: &str) -> Result<Arc<Master>, Failure> {
+        // Asked before the lock is taken, which the loop takes to end them.
+        let foreground = ssh.foreground_option();
         let mut masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
         let running = masters
             .get(name)
@@ -610,7 +645,12 @@ impl Hosts {
                 old.end_by_pid();
             }
             // Registered before it answers, so an end meanwhile ends it.
-            let master = Arc::new(Master::spawn(ssh, alias, ssh.control_path(name))?);
+            let master = Arc::new(Master::spawn(
+                ssh,
+                alias,
+                ssh.control_path(name),
+                foreground,
+            )?);
             masters.insert(name.to_string(), Arc::clone(&master));
             drop(masters);
             (master, true)
@@ -862,7 +902,10 @@ mod tests {
                 .expect("a link with a socket")
         };
         for (what, command) in [
-            ("the master", ssh.master_command("buildbox", &control)),
+            (
+                "the master",
+                ssh.master_command("buildbox", &control, &FOREGROUND),
+            ),
             ("a check of the master", ssh.base_command()),
             ("a helper", link.far_command()),
             ("a forward", forward(ForwardRequest::Forward)),
@@ -923,7 +966,7 @@ mod tests {
             );
         }
         let control = ssh.control_path("buildbox");
-        let taken = read(&args_of(&ssh.master_command("buildbox", &control)));
+        let taken = read(&args_of(&ssh.master_command("buildbox", &control, &[])));
         for keyword in keywords {
             assert!(
                 taken.lines().any(|l| l == format!("{keyword} no")),

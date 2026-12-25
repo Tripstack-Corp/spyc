@@ -47,7 +47,10 @@ the user's configuration may not decide, spyc's own options do:
   on, so a host takes a key or an agent.
 - **No fork.** The master and every helper take `ForkAfterAuthentication=no`. A
   master that forked once it logged in would leave spyc holding a process that
-  had exited, and would run on where spyc can't end it.
+  had exited, and would run on where spyc can't end it. An `ssh` before OpenSSH
+  8.7 refuses to run with an option it doesn't know, so each connect first asks
+  `ssh` itself, with that option and `-V`, and leaves it out where it is
+  unknown: such an `ssh` can't be told to fork by its configuration either.
 
 All of it blocks, so it runs on a worker (`app::remote_host`, the `Effect` →
 worker → landing → `Wake` template). The masters sit in a registry the loop and
