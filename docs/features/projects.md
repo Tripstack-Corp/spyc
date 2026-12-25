@@ -114,6 +114,7 @@ and why:
 | `permission: Bash` | asks to use a tool, with what for when [`[notify] blocked_detail`](../config/notifications.md) is on |
 | `question`, `plan` | asks you a question, or has a plan for you to approve |
 | `error: rate limit` | stopped on an error |
+| `error` | runs a program that [reported one](pane.md) itself; its dot is a red `✕` |
 | `finished` | ended its turn; under **Needs you** until you have looked at its tab |
 | `needs you` | is blocked, and didn't say on what |
 | `waiting: 2 background tasks` | ended its turn with work running that will wake it |
