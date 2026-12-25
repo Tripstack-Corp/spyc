@@ -5,7 +5,16 @@
 //! `term_title_effect` helper. `App::new` (the constructor) lives in
 //! `bootstrap.rs`.
 
+mod burst;
+#[cfg(test)]
+mod frame_tests;
+mod input;
+mod pace;
+mod perf;
+
 use crate::spyc_debug;
+
+pub(super) use pace::Draw;
 
 use super::proc::Ending;
 use super::sources::{coalesce_recv, take_reader_result};
@@ -14,40 +23,6 @@ use super::{
     App, Duration, Effect, Event, ForegroundExec, KeyEventKind, Message, PathBuf, Result,
     Scheduler, Tui, spawn_input_reader,
 };
-
-/// Per-iteration draw accumulator for the event loop. `dirty` is an OR
-/// across every step in an iteration; `reason` is last-writer-wins,
-/// matching the old `draw_reason = N` overwrite semantics. Reset by the
-/// render block each iteration.
-///
-/// `reason` codes: 0 = none, 1 = pane output, 2 = input/git, 3 = other
-/// (refresh / config / repaint / activity).
-#[derive(Clone, Copy, Default)]
-pub(super) struct Draw {
-    dirty: bool,
-    reason: u8,
-}
-
-impl Draw {
-    /// Mark the frame dirty and set the reason (last writer wins).
-    pub(super) const fn mark(&mut self, reason: u8) {
-        self.dirty = true;
-        self.reason = reason;
-    }
-
-    #[cfg(test)]
-    pub(super) const fn is_dirty(self) -> bool {
-        self.dirty
-    }
-
-    /// Mark dirty WITHOUT touching `reason` — for the activity-only
-    /// rollover redraw, which must not bump a real `draw_reason` (the
-    /// render-stats block reads `reason` and skips counting activity-only
-    /// frames).
-    pub(super) const fn set_dirty(&mut self) {
-        self.dirty = true;
-    }
-}
 
 /// Outcome of dispatching one coalesced `effective` message (the result of
 /// `App::dispatch_effective`). Lets the dispatch logic live in a method while
@@ -128,14 +103,14 @@ pub struct RunCtx {
     /// The question up as the loop's pass began (`unseen_ends`).
     pub(super) question_up: Option<String>,
     pub(super) draw: Draw,
+    /// The input that ended a burst (`burst.rs`), the next to be taken.
+    next_input: Option<Event>,
 }
 
-#[cfg(test)]
 impl RunCtx {
-    /// Build a `RunCtx` with no fs watcher (the loop-step unit tests never
-    /// spawn one) and fresh empty scratch — so the step methods, which now
-    /// take `&mut RunCtx`, can be driven from tests.
-    pub(super) fn for_test() -> Self {
+    /// A `RunCtx` with no fs watcher and fresh empty scratch, for a loop step
+    /// driven alone: by a unit test, or by the probe's scenarios.
+    pub(super) fn unwatched() -> Self {
         Self {
             watch_tx: None,
             watched_listing: None,
@@ -156,7 +131,13 @@ impl RunCtx {
             last_input_at: None,
             question_up: None,
             draw: Draw::default(),
+            next_input: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn for_test() -> Self {
+        Self::unwatched()
     }
 }
 
@@ -267,12 +248,14 @@ impl App {
             // keystroke so claude's input echo isn't yanked mid-type.
             last_input_at: None,
             question_up: None,
-            // Draw at least once on startup (reason: 3 = other), with the first
-            // folder's rows if it opens at once (`settle_folder_notice`).
-            draw: Draw {
-                dirty: !self.folder_may_be_quick(),
-                reason: 3,
+            // Draw at least once on startup, with the first folder's rows if it
+            // opens at once (`settle_folder_notice`).
+            draw: if self.folder_may_be_quick() {
+                Draw::default()
+            } else {
+                Draw::first()
             },
+            next_input: None,
         };
         self.sync_watch(&mut ctx);
         ctx
@@ -324,59 +307,9 @@ impl App {
                 self.run_effects(effects, terminal, foreground_exec);
             }
             Ok(Message::Input(ev)) => {
-                let (draw, asked) = (ctx.draw, self.state.folders.asked);
-                ctx.draw.mark(2);
-                match ev {
-                    Event::Key(key)
-                        if key.kind == KeyEventKind::Press || key.kind == KeyEventKind::Repeat =>
-                    {
-                        // Arm the typing-burst window — see the poll-ms
-                        // computation above. Cheap; just stores an
-                        // Instant.
-                        ctx.last_input_at = Some(std::time::Instant::now());
-                        // Mark the context file dirty: every keypress
-                        // is potentially a state-mutating action
-                        // (cursor move, pick toggle, chdir, etc.).
-                        // The end-of-iteration write is debounced and
-                        // serializes-then-skips when JSON is unchanged,
-                        // so a no-op keystroke (e.g. pressing keys in
-                        // a chord prefix) won't actually touch disk.
-                        self.view.project_mut().context_dirty = true;
-                        if self.arrow_is_throttled(&key, std::time::Instant::now()) {
-                            // Early-out: skip the rest of this iteration.
-                            return Ok(DispatchFlow::Continue);
-                        }
-                        // The handler returns a list of effects; `run_effects`
-                        // is the sole executor (the ForegroundExec arm carries
-                        // the former inline spawn + its after-work).
-                        let effects = self.handle_input(Event::Key(key))?;
-                        self.run_effects(effects, terminal, foreground_exec);
-                        // An executor's flash (e.g. `SignalGroup`'s "task #N
-                        // paused") lands after the handler, so re-home it here
-                        // too — the pager still covers the status bar (#166).
-                        if std::mem::take(&mut self.view.input_went_to_pager) {
-                            self.relocate_flash_into_pager();
-                        }
-                    }
-                    Event::Paste(text) => {
-                        let effects = self.handle_input(Event::Paste(text))?;
-                        self.run_effects(effects, terminal, foreground_exec);
-                    }
-                    Event::Resize(cols, rows) => self.follow_window(Some((cols, rows))),
-                    // Only arrives while `[mouse] capture` is on — with it off the
-                    // terminal sends DEC 1007 arrow keys instead. The decision is
-                    // pure and lives in `mouse.rs`; this arm is the wire.
-                    Event::Mouse(m) => {
-                        let effects = self.handle_input(Event::Mouse(m))?;
-                        self.run_effects(effects, terminal, foreground_exec);
-                    }
-                    _ => {}
-                }
-                // The frame waits for the folder this asked for, which most often
-                // lands at once. A slow one is drawn by `settle_folder_notice`.
-                if self.state.folders.asked != asked && self.folder_may_be_quick() {
-                    ctx.draw = draw;
-                }
+                return self.take_input(ev, std::time::Instant::now(), ctx, &mut |app, effects| {
+                    app.run_effects(effects, terminal, foreground_exec);
+                });
             }
             // No input this tick: re-poll the still-polled sources; no redraw
             // (matches the old `event::poll(...) == false`). The loop never
@@ -434,8 +367,8 @@ impl App {
         Ok(DispatchFlow::Proceed)
     }
 
-    /// Render one frame iff the accumulator is dirty (extracted verbatim from
-    /// the loop's `if ctx.draw.dirty { … }` block). Composes the term-title
+    /// Render the frame owed, if one is due at `now` (extracted verbatim from
+    /// the loop's draw block). Composes the term-title
     /// effect, wraps the draw in a DEC 2026 synchronized update, honours the
     /// per-iteration `pending_clear`, times the build/whole-frame for the
     /// activity monitor, and counts the draw (skipping `activity_only` frames
@@ -448,13 +381,13 @@ impl App {
         foreground_exec: &ForegroundExec,
         pending_clear: bool,
         activity_only: bool,
+        now: std::time::Instant,
         ctx: &mut RunCtx,
     ) -> Result<()> {
-        // Only redraw when something actually changed.
-        if !ctx.draw.dirty {
+        // Only redraw when something actually changed, and output at its pace.
+        if !ctx.draw.take(now) {
             return Ok(());
         }
-        ctx.draw.dirty = false;
         // spyc in its own jar with no terminal set up has nothing to draw on;
         // the next attach repaints in full.
         if !self.has_terminal() || self.frame_waits(pending_clear) {
@@ -473,8 +406,9 @@ impl App {
         // wrap there costs nothing.
         use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
         let sync_update = self.view.image_view.is_none();
+        let drawing = crate::term_out::frame();
         if sync_update {
-            let _ = crossterm::execute!(terminal.backend_mut(), BeginSynchronizedUpdate);
+            crossterm::queue!(terminal.backend_mut(), BeginSynchronizedUpdate)?;
         }
         if pending_clear {
             // SPYC-TRAP(cursor-read-ssh): keep this on `force_full_repaint`, NOT
@@ -504,14 +438,17 @@ impl App {
                 }
             })?
             .area;
+        if sync_update {
+            crossterm::queue!(terminal.backend_mut(), EndSynchronizedUpdate)?;
+        }
+        // The frame's one flush, and what says that an earlier write failed.
+        drop(drawing);
+        std::io::Write::flush(terminal.backend_mut())?;
         // Whole-frame peak (build + diff + emission) = the full
         // main-thread render stall. `frame - render` ≈ diff + emission.
         if self.view.show_activity {
             let us = u64::try_from(draw_start.elapsed().as_micros()).unwrap_or(u64::MAX);
             self.view.activity.peaks_live.frame_us = self.view.activity.peaks_live.frame_us.max(us);
-        }
-        if sync_update {
-            let _ = crossterm::execute!(terminal.backend_mut(), EndSynchronizedUpdate);
         }
         // Read once the frame is written: input the reader sent by then was
         // typed before anything this frame shows was on the screen.
@@ -827,30 +764,11 @@ impl App {
             // clock JUST before recv so a deadline-driven sleep lands on the
             // deadline, not deadline + body-cost.
             let wait_now = std::time::Instant::now();
-            // If the pre-recv drains already dirtied the frame, DON'T block —
-            // a zero-timeout recv falls straight through to the ctx.draw this
-            // iteration. Blocking here delayed already-drained pane output
-            // (e.g. a keystroke echo) until the next message/deadline arrived,
-            // a visible per-keystroke render lag. (Draw-before-you-block.)
-            let wait = if ctx.draw.dirty {
-                Some(Duration::ZERO)
-            } else {
-                ctx.scheduler.next().map(|when| {
-                    when.saturating_duration_since(wait_now)
-                        .max(Duration::from_millis(1))
-                })
-            };
-            let recvd = match wait {
-                // Deadline armed → bounded wait.
-                Some(d) => msg_rx.recv_timeout(d),
-                // Nothing armed → block until a real message. A dead reader
-                // can't strand the loop: it sends `ReaderExited` on death
-                // (kicking this recv), and the loop-top `reader_done` check is
-                // the authoritative exit.
-                None => msg_rx
-                    .recv()
-                    .map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected),
-            };
+            // A frame that is due has the loop wait for nothing: blocking
+            // here would leave a keystroke's drained echo unseen until the
+            // next message. One held for its pace is a deadline (`pace.rs`).
+            let wait = ctx.wait(wait_now);
+            let recvd = ctx.receive(&msg_rx, wait);
 
             // Having received, *coalesce* — buffer the burst into the pending
             // Vecs and surface only an Input (or Tick/Timeout/Disconnected) to
@@ -860,15 +778,16 @@ impl App {
             // Dispatch the coalesced message (Input → Key/Paste/Resize, or a
             // Tick/Timeout/Disconnected reader-death check). The returned
             // DispatchFlow keeps control flow loop-side: Continue is the
-            // scroll-throttle early-out, Exit is reader death.
-            match self.dispatch_effective(
-                effective,
-                terminal,
-                &foreground_exec,
-                &reader_done,
-                read_err,
-                &mut ctx,
-            ) {
+            // scroll-throttle early-out, Exit is reader death. Inputs that
+            // queued up behind one like them are dispatched with it.
+            let flow = ctx.take_burst(effective, &msg_rx, |ctx, message, follows| {
+                if follows {
+                    self.snapshot_pane_routing();
+                }
+                let exec = &foreground_exec;
+                self.dispatch_effective(message, terminal, exec, &reader_done, read_err, ctx)
+            });
+            match flow {
                 Ok(DispatchFlow::Continue) => {
                     // The scroll-throttle skips this iteration's render. But
                     // `step_pager_repaint` above already consumed
@@ -896,7 +815,7 @@ impl App {
             // Activity monitor: roll over the 1-second window (snapshot +
             // reset + proc-stat refresh; see `roll_activity_window`). Returns
             // whether an overlay-only redraw is warranted this tick.
-            let activity_only_draw = self.roll_activity_window(now_post, ctx.draw.dirty);
+            let activity_only_draw = self.roll_activity_window(now_post, ctx.draw.is_dirty());
             if activity_only_draw {
                 ctx.draw.set_dirty();
             }
@@ -918,6 +837,7 @@ impl App {
                 &foreground_exec,
                 pending_clear,
                 activity_only_draw,
+                now_post,
                 &mut ctx,
             ) {
                 break Err(super::proc::lost_on_write(e));

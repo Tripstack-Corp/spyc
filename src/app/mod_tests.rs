@@ -922,6 +922,7 @@ mod guard_tests {
             "capture_starts",
             "orphan_jars",
             "proc",
+            "run",
             "tasks",
             "watch",
         ];

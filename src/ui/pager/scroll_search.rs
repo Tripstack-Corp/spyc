@@ -4,7 +4,18 @@
 
 use super::{PagerView, Search, VisualKind};
 
-use super::layout::{partition_lines_static, visual_rows};
+use super::layout::{partition_lines_static, visual_rows_capped};
+
+/// The document's bottom in a viewport ([`PagerView::content_end`]).
+#[derive(Clone, Copy)]
+struct ContentEnd {
+    /// The greatest scroll that pins the last line to the bottom row.
+    /// [`PagerView::scroll_max`] adds the end marker's row to it.
+    scroll: usize,
+    /// The document takes the whole viewport there, so the `[EOF]` / `~` end
+    /// marker has no spare row.
+    fills: bool,
+}
 
 /// The footer prompt sigil for a search's direction: `?` backward, `/` forward.
 const fn search_sigil(backward: bool) -> char {
@@ -97,70 +108,55 @@ impl PagerView {
                 viewport_height,
             );
         }
-        let base = self.scroll_max_content(viewport_height);
-        // Reserve one extra row at the true bottom so the `[EOF]` / `~` end
-        // marker is reachable when the content leaves no spare row for it (the
-        // doc scrolls one row past the last line, like vim/less). Skipped while
-        // streaming (no marker yet) or when `[EOF]` is already a content line.
-        //
-        // `fills_viewport`, not `base > 0`: `base` is 0 both for a doc shorter
-        // than the viewport (spare row, marker renders unaided) and for one that
-        // fills it exactly (no spare row, and no reservation to make one).
-        if self.fills_viewport(viewport_height) && !self.streaming && !self.eof_in_content {
-            base.saturating_add(1)
+        self.end_scroll(self.content_end(viewport_height))
+    }
+
+    /// The greatest scroll, given where the content ends: one row past it when
+    /// the content leaves no spare row for the `[EOF]` / `~` end marker, so the
+    /// marker is reachable (the doc scrolls one row past the last line, like
+    /// vim/less). Not while streaming (no marker yet) or when `[EOF]` is
+    /// already a content line.
+    ///
+    /// `fills`, not `scroll > 0`: the scroll is 0 both for a doc shorter than
+    /// the viewport (spare row, marker renders unaided) and for one that fills
+    /// it exactly (no spare row, and no reservation to make one).
+    const fn end_scroll(&self, end: ContentEnd) -> usize {
+        if end.fills && !self.streaming && !self.eof_in_content {
+            end.scroll.saturating_add(1)
         } else {
-            base
+            end.scroll
         }
     }
 
-    /// True when the document occupies the whole viewport at its content-pinned
-    /// bottom — i.e. there is no spare row for the `[EOF]` / `~` end marker.
-    /// Wrap-aware, and walks from the end so it stops at `viewport_height` rows
-    /// instead of measuring the whole document.
-    fn fills_viewport(&self, viewport_height: u16) -> bool {
+    /// Where the content is pinned to the bottom of the viewport. Wrap-aware,
+    /// and it walks from the end, so it measures one viewport of rows and not
+    /// the document.
+    fn content_end(&self, viewport_height: u16) -> ContentEnd {
         let vh = viewport_height as usize;
-        if vh == 0 {
-            return false;
-        }
         let body_w = self.last_body_w.get() as usize;
-        if !self.wrap || body_w == 0 {
-            return self.lines.len() >= vh;
+        if !self.wrap || body_w == 0 || vh == 0 {
+            return ContentEnd {
+                scroll: self.lines.len().saturating_sub(vh),
+                fills: vh > 0 && self.lines.len() >= vh,
+            };
         }
-        let mut acc = 0usize;
-        for line in self.lines.iter().rev() {
-            acc = acc.saturating_add(visual_rows(line, body_w, self.tab_width));
-            if acc >= vh {
-                return true;
-            }
-        }
-        false
-    }
-
-    /// The greatest scroll that pins the last line to the bottom row (the
-    /// viewport fills exactly, no room for an end marker). [`Self::scroll_max`]
-    /// adds the `[EOF]` reservation on top of this.
-    fn scroll_max_content(&self, viewport_height: u16) -> usize {
-        let vh = viewport_height as usize;
-        let logical_max = self.lines.len().saturating_sub(vh);
-        let body_w = self.last_body_w.get() as usize;
-        if !self.wrap || body_w == 0 || viewport_height == 0 {
-            return logical_max;
-        }
-        // Walk from the end backwards, accumulating visual rows.
-        // The first logical line index `i` whose visual-row sum
-        // (including itself) reaches `viewport_height` is the
-        // greatest scroll value that still keeps the last line
-        // visible: starting from `i`, the renderer fills exactly
-        // viewport_h rows ending at the document's last line.
+        // The first line from the end whose rows, with those below it, reach
+        // the viewport's height is the greatest scroll that still shows the
+        // last line: drawn from there, the viewport ends at the document's end.
         let mut acc = 0usize;
         for (i, line) in self.lines.iter().enumerate().rev() {
-            acc = acc.saturating_add(visual_rows(line, body_w, self.tab_width));
+            acc += visual_rows_capped(line, body_w, self.tab_width, vh - acc);
             if acc >= vh {
-                return i;
+                return ContentEnd {
+                    scroll: i,
+                    fills: true,
+                };
             }
         }
-        // Whole document fits in the viewport — no scrolling needed.
-        0
+        ContentEnd {
+            scroll: 0,
+            fills: false,
+        }
     }
 
     fn clamp_scroll(&mut self, viewport_height: u16) {
@@ -186,7 +182,7 @@ impl PagerView {
     /// select on the marker row, so a drag held past the bottom scrolled into
     /// empty space and showed a `~`.
     pub fn scroll_by_within_content(&mut self, delta: i32, viewport_height: u16) {
-        let max = self.scroll_max_content(viewport_height);
+        let max = self.content_end(viewport_height).scroll;
         let current = self.scroll as i64;
         let new = (current + i64::from(delta)).clamp(0, max as i64);
         self.scroll = usize::try_from(new).unwrap_or(0);
@@ -261,28 +257,21 @@ impl PagerView {
         format!("{pct}%")
     }
 
-    /// True when every content line is on screen right now — the "All" label.
-    /// Distinct from `scroll_max(vh) == 0`, which the end-marker reservation
-    /// makes non-zero for a document that exactly fills the viewport.
-    fn all_content_visible(&self, viewport_height: u16) -> bool {
-        if self.columns.max(1) as usize > 1 {
-            // Multi-col scrolls each chunk independently; "all visible" is
-            // "the longest chunk fits", which is exactly its scroll_max == 0.
-            return self.scroll_max(viewport_height) == 0;
-        }
-        self.scroll == 0 && self.scroll_max_content(viewport_height) == 0
-    }
-
     /// Position indicator: "Top", "Bot", "All", or "NN%".
     /// Percentage is based on scroll progress through the "effective"
     /// document length — in multi-col that's the longest chunk, not the
     /// total line count, since each column's chunk scrolls independently.
     pub fn position_indicator(&self, viewport_height: u16) -> String {
-        Self::indicator_string(
-            self.scroll,
-            self.scroll_max(viewport_height),
-            self.all_content_visible(viewport_height),
-        )
+        if self.columns > 1 {
+            // Multi-col scrolls each chunk independently; "all visible" is
+            // "the longest chunk fits", which is exactly its scroll_max == 0.
+            let max = self.scroll_max(viewport_height);
+            return Self::indicator_string(self.scroll, max, max == 0);
+        }
+        // One walk for both, as this runs on every frame.
+        let end = self.content_end(viewport_height);
+        let all_visible = self.scroll == 0 && end.scroll == 0;
+        Self::indicator_string(self.scroll, self.end_scroll(end), all_visible)
     }
 
     /// Like [`Self::position_indicator`] but for a multi-column layout whose

@@ -15,7 +15,7 @@ use super::{Mount, PagerView, VisualKind};
 
 use super::layout::{
     COL_GAP, line_display_width, line_plain_text, pager_inner_area, partition_lines_static,
-    shown_title, wrap_line_capped,
+    shown_part, shown_title, wrap_line_capped,
 };
 
 pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
@@ -176,6 +176,48 @@ fn record_body_width(view: &PagerView, content_w: u16) -> usize {
     body_w
 }
 
+/// Whether lines wrap at `body_w`. Block visual mode forces wrap off — the
+/// column-based selection rectangle only makes sense against logical rows; with
+/// wrap on, a "row" the user is selecting could be split across multiple visual
+/// rows and the rectangle would smear. Vim does the same.
+fn wraps(view: &PagerView, body_w: usize) -> bool {
+    let block_mode = view.visual.is_some_and(|v| v.kind == VisualKind::Block);
+    view.wrap && body_w > 0 && !block_mode
+}
+
+/// Source line `abs_idx` as it is drawn: styled, its tabs and whitespace
+/// markers in place, split into up to `budget` rows if the view wraps.
+pub(super) fn line_rows(
+    line: &Line<'static>,
+    view: &PagerView,
+    abs_idx: usize,
+    body_w: usize,
+    budget: usize,
+    theme: &Theme,
+) -> Vec<Line<'static>> {
+    // Apply per-source-line styling: match highlight, picker
+    // cursor highlight, optional whitespace markers. The `$`
+    // end-of-line marker naturally ends up on the last wrapped
+    // piece because we apply markers *before* wrap.
+    let mut styled = apply_row_styling(line, view, abs_idx, theme);
+    // Tabs always expand to `view.tab_width` columns so indentation lines
+    // up (a raw `\t` would otherwise collapse or misalign). With `w` on the
+    // expansion shows a `→` marker; with `w` off it's plain indentation.
+    // `visual_rows_capped` (scroll math) uses the same width, so wrap/scroll
+    // agree.
+    if styled.spans.iter().any(|s| s.content.contains('\t')) {
+        styled = expand_tabs(&styled, view.tab_width, view.show_whitespace, theme);
+    }
+    if view.show_whitespace {
+        styled = apply_whitespace_markers(&styled, theme);
+    }
+    if wraps(view, body_w) {
+        wrap_line_capped(&styled, body_w, budget)
+    } else {
+        vec![styled]
+    }
+}
+
 fn render_single_column(frame: &mut Frame, content_area: Rect, view: &PagerView, theme: &Theme) {
     let viewport_h = content_area.height as usize;
     let start = view.scroll;
@@ -206,38 +248,16 @@ fn render_single_column(frame: &mut Frame, content_area: Rect, view: &PagerView,
     while src_idx < content_end && display_lines.len() < viewport_h {
         let line = &view.lines[src_idx];
         let abs_idx = src_idx;
-        // Apply per-source-line styling: match highlight, picker
-        // cursor highlight, optional whitespace markers. The `$`
-        // end-of-line marker naturally ends up on the last wrapped
-        // piece because we apply markers *before* wrap.
-        let styled = apply_row_styling(line, view, abs_idx, theme);
-        // Tabs always expand to `view.tab_width` columns so indentation lines
-        // up (a raw `\t` would otherwise collapse or misalign). With `w` on the
-        // expansion shows a `→` marker; with `w` off it's plain indentation.
-        // `visual_rows` (scroll math) uses the same width, so wrap/scroll agree.
-        let styled = expand_tabs(&styled, view.tab_width, view.show_whitespace, theme);
-        let styled = if view.show_whitespace {
-            apply_whitespace_markers(&styled, theme)
+        // Only as many rows as still fit the viewport; one, cut at the right
+        // edge, for a line that isn't wrapped.
+        let wraps = wraps(view, body_w);
+        let budget = if wraps {
+            viewport_h - display_lines.len()
         } else {
-            styled
+            1
         };
-        // Split into 1+ visual rows. wrap=false ⇒ exactly one piece;
-        // wrap=true with body_w available width gives a Vec of
-        // visually-bounded chunks, preserving styling per-span.
-        // Block visual mode forces wrap off — the column-based
-        // selection rectangle only makes sense against logical
-        // rows; with wrap on, a "row" the user is selecting could
-        // be split across multiple visual rows and the rectangle
-        // would smear. Vim does the same.
-        let block_mode = view.visual.is_some_and(|v| v.kind == VisualKind::Block);
-        let pieces = if view.wrap && body_w > 0 && !block_mode {
-            // Only wrap as many rows as still fit the viewport — a single
-            // 10k-char line shouldn't allocate 100s of off-screen pieces.
-            let budget = viewport_h.saturating_sub(display_lines.len());
-            wrap_line_capped(&styled, body_w, budget)
-        } else {
-            vec![styled]
-        };
+        let line = shown_part(line, body_w, budget, view.tab_width, view.show_whitespace);
+        let pieces = line_rows(&line, view, abs_idx, body_w, budget, theme);
         // Padded per piece (after tab expansion and wrap) so the pad width is
         // measured against what actually reaches the screen; the gutter is
         // prepended below and stays outside the highlight, as vim's is.
@@ -477,9 +497,8 @@ fn paint_visual_selection(
             // to its end column.
             VisualKind::Char => {
                 let ((s_line, s_col), (e_line, e_col)) = sel.char_endpoints();
-                let eol = line_plain_text(&styled).chars().count().saturating_sub(1);
                 let from = if abs_idx == s_line { s_col } else { 0 };
-                let to = if abs_idx == e_line { e_col } else { eol };
+                let to = if abs_idx == e_line { e_col } else { usize::MAX };
                 let cursor_col = if abs_idx == sel.cursor {
                     Some(sel.cursor_col)
                 } else {
@@ -508,6 +527,8 @@ fn apply_row_styling(
     abs_idx: usize,
     theme: &Theme,
 ) -> Line<'static> {
+    #[cfg(test)]
+    super::layout::text_read::copied(line);
     let mut styled = styled_line_for_render(line, view, abs_idx, theme);
     if let Some(sel) = view.visual {
         styled = paint_visual_selection(styled, sel, abs_idx, theme);
@@ -748,16 +769,15 @@ fn styled_line_for_render(
 /// whitespace-marker style and the rest is blank fill; otherwise the tab
 /// becomes plain spaces carrying the original span's style. Fixed width per tab
 /// — one indent level = one `tab_width`, matching how editors show a tab
-/// indent. A line with no tabs is returned untouched (the common fast path).
+/// indent.
 fn expand_tabs(
     line: &Line<'static>,
     tab_width: usize,
     show_marker: bool,
     theme: &Theme,
 ) -> Line<'static> {
-    if !line.spans.iter().any(|s| s.content.contains('\t')) {
-        return line.clone();
-    }
+    #[cfg(test)]
+    super::layout::text_read::copied(line);
     let width = tab_width.max(1);
     let ws_style = Style::default().fg(theme.pick).add_modifier(Modifier::DIM);
     let mut out: Vec<Span<'static>> = Vec::new();

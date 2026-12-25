@@ -4,6 +4,17 @@ Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): spyc's own terminal and input.
 
 ## Repaint strategy: event-driven, dirty-frame
 
+- A frame is drawn when a step of the loop marks it, and a step marks it when
+  something drawn may have changed. An input marks it unless a program took
+  it (`run/input.rs`): the program's echo marks the frame that shows it, so a
+  typed key costs one frame. A key that also ends a flash, a selection, a
+  prompt or a chord, or that answers an agent (Enter, `Esc`, `^C`), marks its
+  own as well. An arrow the wheel's throttle drops, a change of the window's
+  focus and an agent's reads over MCP (`McpCommand::only_reads`) mark none.
+  What a new kind of input or read changes on the screen must be in those
+  checks: a frame too many costs time, one too few leaves the screen stale.
+  Output in a tab behind the one in view marks a frame as its `+` comes up or
+  as the program reports on itself; its dot marks its own.
 - Per-frame: colour-depth downgrade. The theme is 24-bit `Color::Rgb`;
   terminals that can't parse `\x1b[38;2…m` (old GNU screen) drop all
   colour. `ui::color_depth::downgrade_buffer` rewrites the finished
@@ -41,7 +52,9 @@ writer alone, and the loop goes on answering every agent's MCP call. While the
 writer has bytes the loop draws no frame; the writer wakes it once the terminal
 has taken them all, and it draws the screen as it is then. Frames coalesce and
 none is dropped or reordered, so ratatui's last frame stays what the terminal
-was sent. A write straight to standard output from the loop waits on such a
+was sent. A frame is handed over in one flush, from the synchronized update's
+begin to its end: `term_out::frame` holds the flushes ratatui makes on the way.
+A write straight to standard output from the loop waits on such a
 terminal again, and can land between a frame's bytes: code that must write or
 read the terminal itself (a probe, a foreground program, the way out) first
 waits for the writer (`term_out::drain`).

@@ -2114,3 +2114,138 @@ fn a_new_tab_command_expands_percent_from_the_tabs_directory() {
         );
     });
 }
+
+/// Output in a tab behind the one in view marks a frame as its `+` comes up,
+/// and none after that: nothing else of it is drawn.
+#[test]
+fn a_background_tab_s_output_draws_its_mark_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        for _ in 0..2 {
+            assert!(app.open_pane_tab_in("cat", tmp.path()));
+        }
+        let mut frames = 0;
+        for line in ["first", "second", "third"] {
+            let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+            assert_eq!(tabs.active_index(), 1, "premise: the first is behind");
+            let sent = tabs.tabs_mut()[0]
+                .pane
+                .send_bytes(format!("{line}\n").as_bytes());
+            sent.unwrap();
+            let mut patience = crate::patience::Patience::new("the tab to print a line");
+            loop {
+                frames += usize::from(app.drain_pane_output().0);
+                let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
+                let shown = tabs.tabs()[0].pane.visible_lines();
+                // The terminal's echo, then `cat`'s copy.
+                if shown.iter().filter(|l| l.contains(line)).count() == 2 {
+                    break;
+                }
+                patience.tick(|| shown.join("\n"));
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            frames += usize::from(app.drain_pane_output().0);
+            assert_eq!(frames, 1, "after {line:?}");
+        }
+    });
+}
+
+/// An overlay whose program ends with nothing left to print marks the frame
+/// that takes it down: until then it holds the keyboard for a program gone.
+#[test]
+fn an_overlay_s_silent_end_draws_the_frame_that_closes_it() {
+    fn overlay(app: &mut App) -> Option<&mut crate::pane::Pane> {
+        let project = app.runtime.project_mut();
+        (project.top_overlay.as_mut()).or(project.top_overlay_right.as_mut())
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        for right in [false, true] {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            let context = app.view.project().context_path.clone();
+            let wake = app.make_pane_wake();
+            let program = "/bin/sh -c 'stty -echo; printf UP; read x'";
+            let ends =
+                crate::pane::Pane::spawn(program, 24, 80, tmp.path(), &context, wake).unwrap();
+            let project = app.runtime.project_mut();
+            if right {
+                project.top_overlay_right = Some(ends);
+            } else {
+                project.top_overlay = Some(ends);
+                app.view.project_mut().overlay_auto_dismiss = true;
+            }
+            let mut patience = crate::patience::Patience::new("the overlay to start, then end");
+            while !app.drain_pane_output().0 {
+                patience.tick(String::new);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(!app.drain_pane_output().0, "premise: it printed once");
+            overlay(&mut app).unwrap().send_bytes(b"\n").unwrap();
+            let marked = loop {
+                let marked = app.drain_pane_output().0;
+                if overlay(&mut app).unwrap().is_closed() {
+                    break marked;
+                }
+                assert!(!marked, "premise: it prints nothing more");
+                patience.tick(String::new);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            };
+            assert!(marked, "right={right}: its end draws no frame");
+            screen_rows(&mut app, 80, 24);
+            assert!(
+                overlay(&mut app).is_none(),
+                "right={right}: the frame takes it down"
+            );
+            assert!(!app.drain_pane_output().0, "right={right}: and only one");
+        }
+    });
+}
+
+/// An overlay whose program has ended where no frame can take it down marks
+/// one frame, not one a pass: below the size a frame is laid out in, and with
+/// no terminal attached. A mark a pass has the loop wait for nothing, so it
+/// spins until the terminal grows or comes back.
+#[test]
+fn an_ended_overlay_no_frame_can_take_down_marks_one_frame() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        for (right, detached) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            if detached {
+                let socket = tmp.path().join("SAGE.sock");
+                app.runtime.own_jar =
+                    Some(crate::pane::jar::session::OwnJar::named("SAGE", socket));
+                assert!(!app.has_terminal(), "premise: nothing to draw on");
+            } else {
+                app.view.term_size = (9, 2);
+                assert!(app.frame_too_small(), "premise: no room for a frame");
+            }
+            let context = app.view.project().context_path.clone();
+            let wake = app.make_pane_wake();
+            let ends = crate::pane::Pane::spawn("true", 24, 80, tmp.path(), &context, wake);
+            let project = app.runtime.project_mut();
+            if right {
+                project.top_overlay_right = Some(ends.unwrap());
+            } else {
+                project.top_overlay = Some(ends.unwrap());
+            }
+            let mut patience = crate::patience::Patience::new("the overlay's end marked");
+            while !app.drain_pane_output().0 {
+                patience.tick(String::new);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let mut passes = 0;
+            for _ in 0..50 {
+                if !detached {
+                    screen_rows(&mut app, 9, 2);
+                }
+                passes += usize::from(app.drain_pane_output().0);
+            }
+            assert!(
+                passes <= 1,
+                "right={right} detached={detached}: {passes} of 50 idle passes asked for a frame"
+            );
+        }
+    });
+}

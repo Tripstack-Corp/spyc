@@ -2,8 +2,11 @@
 //! wrapping + multi-column partitioning, visual-row counting, word-motion
 //! boundaries. Split from `pager` verbatim.
 
+use std::borrow::Cow;
+
 use ratatui::{
     layout::Rect,
+    style::Style,
     text::{Line, Span},
 };
 use unicode_segmentation::UnicodeSegmentation;
@@ -12,8 +15,39 @@ use unicode_width::UnicodeWidthStr;
 use super::{Mount, NOT_UTF8, PagerView};
 use crate::ui::{display_width, status::truncate_middle};
 
+/// How much text the pager has read, for the tests that hold a scroll step to
+/// one screen of it: a grapheme cluster measured counts one, a line copied
+/// counts its bytes.
+#[cfg(test)]
+pub(super) mod text_read {
+    use std::cell::Cell;
+
+    use ratatui::text::Line;
+
+    thread_local! {
+        static READ: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub fn add(n: usize) {
+        READ.with(|r| r.set(r.get() + n));
+    }
+
+    pub fn copied(line: &Line<'_>) {
+        add(line.spans.iter().map(|s| s.content.len()).sum());
+    }
+
+    /// What `f` reads.
+    pub fn during(f: impl FnOnce()) -> usize {
+        READ.with(|r| r.set(0));
+        f();
+        READ.with(Cell::get)
+    }
+}
+
 /// Flatten styled spans back to plain text (for case-insensitive matching).
 pub(super) fn line_plain_text(line: &Line) -> String {
+    #[cfg(test)]
+    text_read::copied(line);
     line.spans.iter().map(|s| s.content.as_ref()).collect()
 }
 
@@ -121,7 +155,9 @@ pub(super) fn prev_word_start(chars: &[char], col: usize) -> Option<usize> {
 /// at `width`. Mirrors `wrap_line`'s greedy hard-break policy
 /// **exactly** (cells filled left-to-right; a char that would overflow
 /// the current row starts a new one — wasting the leftover cells), but
-/// doesn't allocate — used by `scroll_max` on every keystroke.
+/// doesn't allocate — used by `scroll_max` on every keystroke. It stops at
+/// `cap` rows, so a line of a megabyte costs the screen it is measured for: the
+/// answer is exact below `cap`, and `cap` or more says only "at least `cap`".
 ///
 /// A simple `total_width.div_ceil(width)` *underestimates*: it assumes
 /// perfect packing, but a wide (CJK / emoji, 2-cell) char that doesn't
@@ -134,7 +170,12 @@ pub(super) fn prev_word_start(chars: &[char], col: usize) -> Option<usize> {
 /// short-circuit. A char wider than `width` is forced onto a row by
 /// itself (matching `wrap_line`'s "force at least one char" guard), so a
 /// row is never left empty.
-pub(super) fn visual_rows(line: &Line<'_>, width: usize, tab_width: usize) -> usize {
+pub(super) fn visual_rows_capped(
+    line: &Line<'_>,
+    width: usize,
+    tab_width: usize,
+    cap: usize,
+) -> usize {
     if width == 0 {
         return 1;
     }
@@ -146,6 +187,11 @@ pub(super) fn visual_rows(line: &Line<'_>, width: usize, tab_width: usize) -> us
     // undercount this function exists to avoid.
     // (A tab is a Control, so it is always its own cluster — GB4/GB5.)
     for g in line.spans.iter().flat_map(|s| s.content.graphemes(true)) {
+        if rows >= cap {
+            break;
+        }
+        #[cfg(test)]
+        text_read::add(1);
         // A tab expands to `tab_width` width-1 cells (see `expand_tabs`), and
         // those cells can break across rows like any spaces — count it that way
         // so the scroll-clamp math matches the rendered (expanded) line.
@@ -175,6 +221,12 @@ pub(super) fn visual_rows(line: &Line<'_>, width: usize, tab_width: usize) -> us
         }
     }
     rows
+}
+
+/// [`visual_rows_capped`] of the whole line.
+#[cfg(test)]
+pub(super) fn visual_rows(line: &Line<'_>, width: usize, tab_width: usize) -> usize {
+    visual_rows_capped(line, width, tab_width, usize::MAX)
 }
 
 /// Split a styled line into 1+ visual rows, each at most `width`
@@ -263,6 +315,113 @@ pub(super) fn wrap_line_capped(
         pieces.pop();
     }
     pieces.into_iter().map(Line::from).collect()
+}
+
+/// The start of `line` that `rows` rows of `width` cells can show, or all of
+/// it: what the draw pass copies, styles and wraps, so that a line of a
+/// megabyte costs the screen and not the line.
+///
+/// It is drawn exactly as the whole line would be, which holds because
+/// - it may be longer than what shows, never shorter ([`cells_at_least`]), and
+///   is measured over its spans' text as one, since restyling joins spans of
+///   one style and so the clusters that straddled them;
+/// - whatever a line's end adds (the cell of a cursor past it, the `$` marker)
+///   falls after `width * rows` cells, out of sight;
+/// - `ends_in_text`, for the whitespace markers, takes it on to a cluster that
+///   isn't whitespace, so spaces are marked as trailing only if they are.
+pub(super) fn shown_part<'a>(
+    line: &'a Line<'static>,
+    width: usize,
+    rows: usize,
+    tab_width: usize,
+    ends_in_text: bool,
+) -> Cow<'a, Line<'static>> {
+    let cells = width.saturating_mul(rows);
+    // Bytes to look at first: enough for text of any script, in one go.
+    let mut look = cells.saturating_mul(4).max(64);
+    loop {
+        let (text, whole) = joined_start(line, look);
+        #[cfg(test)]
+        text_read::add(text.len());
+        // A line that is short in bytes is cheap as it is.
+        if whole && text.len() <= cells {
+            return Cow::Borrowed(line);
+        }
+        // Plain ASCII is a cell a byte, but for the last of it, which what
+        // follows may combine with.
+        let ascii = text.bytes().take_while(|b| (b' '..=b'~').contains(b));
+        let ascii = ascii.count().saturating_sub(1).min(cells);
+        let mut filled = ascii;
+        let mut in_text = !text[..ascii].ends_with(' ') && ascii > 0;
+        for (at, g) in text[ascii..].grapheme_indices(true) {
+            let takes = cells_at_least(g, width, tab_width);
+            if takes > 0 && filled >= cells && (in_text || !ends_in_text) {
+                return Cow::Owned(line_start(line, ascii + at));
+            }
+            filled += takes;
+            in_text = !g.ends_with(char::is_whitespace);
+        }
+        if whole {
+            return Cow::Borrowed(line);
+        }
+        look = look.saturating_mul(4);
+    }
+}
+
+/// The text of `line`'s spans as one, up to about `max` bytes, and whether
+/// that is all of it.
+fn joined_start(line: &Line<'_>, max: usize) -> (String, bool) {
+    let mut text = String::new();
+    for span in &line.spans {
+        let room = max - text.len();
+        if span.content.len() > room {
+            text.push_str(&span.content[..span.content.floor_char_boundary(room)]);
+            return (text, false);
+        }
+        text.push_str(&span.content);
+    }
+    (text, true)
+}
+
+/// The fewest cells cluster `g` takes on a row of `width`, however restyling
+/// splits it: a wide one or a sequence of several characters counts one, and
+/// one that ratatui may leave out counts none. That is a control character,
+/// and a part of `g` wider than the row; a character is at most three cells.
+fn cells_at_least(g: &str, width: usize, tab_width: usize) -> usize {
+    if g == "\t" {
+        return tab_width.max(1);
+    }
+    let left_out = g.contains(char::is_control) || (g.len() > 1 && 3 * g.chars().count() > width);
+    usize::from(!left_out && g.width() > 0)
+}
+
+/// `line` up to byte `end` of its text.
+fn line_start(line: &Line<'static>, end: usize) -> Line<'static> {
+    let mut spans = Vec::new();
+    let mut rest = line.spans.iter();
+    let mut left = end;
+    let mut tab_after = false;
+    for span in rest.by_ref() {
+        let kept = left.min(span.content.len());
+        if kept > 0 {
+            spans.push(Span::styled(span.content[..kept].to_string(), span.style));
+        }
+        left -= kept;
+        if left == 0 {
+            tab_after = span.content[kept..].contains('\t');
+            break;
+        }
+    }
+    let plain = line.style == Style::default() && line.alignment.is_none();
+    // Expanding a tab anywhere in a line drops the line's own style.
+    if plain || tab_after || rest.any(|s| s.content.contains('\t')) {
+        return Line::from(spans);
+    }
+    Line {
+        style: line.style,
+        alignment: line.alignment,
+        spans,
+    }
 }
 
 /// Partition lines into `ncols` chunks at section boundaries (blank lines),
@@ -426,7 +585,7 @@ fn fit_content_rows(box_w: u16, cap: u16, view: &PagerView) -> u16 {
     let cap = cap as usize;
     let mut rows = 0usize;
     for line in &view.lines {
-        rows = rows.saturating_add(visual_rows(line, body_w, view.tab_width));
+        rows += visual_rows_capped(line, body_w, view.tab_width, cap.saturating_sub(rows));
         if rows >= cap {
             break;
         }

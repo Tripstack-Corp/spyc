@@ -23,6 +23,13 @@ use super::{App, Message, Wake};
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct SinkId(NonZeroU64);
 
+#[cfg(test)]
+impl SinkId {
+    pub(crate) const fn for_test(id: NonZeroU64) -> Self {
+        Self(id)
+    }
+}
+
 impl App {
     /// Mint a fresh `SinkId`. Monotonic, never reused — a wake for a closed
     /// or demoted pane carries a stale id that simply matches nothing, so

@@ -172,22 +172,24 @@ impl App {
         let wall = Timestamp::now();
         let (cols, rows) = self.view.term_size;
         let rect = self.frame_layout(Rect::new(0, 0, cols, rows)).agent_hud;
-        let before = rect.map(|rect| self.agent_hud_lines(rect));
-        // A plan window reset, or a countdown ticked over, since the last settle.
+        // What can change the strip on its own since the last settle: a plan
+        // window reset or a countdown ticked over, a sample gone stale, the
+        // system's zone. Its lines are laid out, to compare, only then.
+        let hud = &self.state.active_project().pane.agent_hud;
         let reset_passed = rect
-            .and(self.state.active_project().pane.agent_hud.as_of)
+            .and(hud.as_of)
             .and_then(|since| self.agent_hud_reset_edge(since))
             .is_some_and(|edge| edge <= wall.as_second());
-        let tz_moved = rect.is_some() && self.refresh_local_tz();
-        let aged = self
-            .state
-            .active_project_mut()
-            .pane
-            .agent_hud
-            .advance_time(wall);
-        if (aged || reset_passed || tz_moved)
-            && before != rect.map(|rect| self.agent_hud_lines(rect))
-        {
+        let aged = hud.ages_by(wall);
+        let tz = rect.and_then(|_| self.moved_local_tz());
+        let before = rect
+            .filter(|_| reset_passed || aged || tz.is_some())
+            .map(|rect| (rect, self.agent_hud_lines(rect)));
+        if let Some(tz) = tz {
+            self.view.local_tz = tz;
+        }
+        self.state.active_project_mut().pane.agent_hud.as_of = Some(wall);
+        if before.is_some_and(|(rect, lines)| lines != self.agent_hud_lines(rect)) {
             ctx.draw.mark(3);
         }
         let next = [
@@ -262,15 +264,12 @@ impl App {
             .min()
     }
 
-    /// Follows the system's zone, so a laptop that changes zone reads its new
-    /// local time. jiff caches the lookup, so this is cheap to repeat.
-    fn refresh_local_tz(&mut self) -> bool {
+    /// The system's zone, when it isn't the one the strip reads, so a laptop
+    /// that changes zone reads its new local time. jiff caches the lookup, so
+    /// this is cheap to repeat.
+    fn moved_local_tz(&self) -> Option<jiff::tz::TimeZone> {
         let tz = jiff::tz::TimeZone::system();
-        let moved = tz != self.view.local_tz;
-        if moved {
-            self.view.local_tz = tz;
-        }
-        moved
+        (tz != self.view.local_tz).then_some(tz)
     }
 
     pub(super) fn cmd_agent_hud(&mut self, args: &str) -> Vec<Effect> {
@@ -313,6 +312,23 @@ pub(super) const fn feed(kind: AgentKind) -> Option<Feed> {
         AgentKind::Agy => Some(Feed::Agy),
         _ => None,
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static LINES_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The strip's lines are being laid out ([`lines_built`]).
+#[cfg(test)]
+pub(super) fn note_lines_built() {
+    LINES_BUILT.set(LINES_BUILT.get() + 1);
+}
+
+/// How often this thread has laid the strip's lines out since it last asked.
+#[cfg(test)]
+fn lines_built() -> usize {
+    LINES_BUILT.take()
 }
 
 #[cfg(test)]

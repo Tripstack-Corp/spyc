@@ -37,6 +37,7 @@ pub mod jar;
 mod kitty;
 mod launch;
 pub mod launch_env;
+pub mod modes;
 pub mod paste;
 pub mod pty_host;
 mod scroll;
@@ -98,6 +99,9 @@ pub struct Pane {
     /// grid. Lock contention is small because each lock window is
     /// brief.
     parser: Arc<Mutex<PaneEngine>>,
+    /// What the program asked of its terminal, as the engine behind `parser`
+    /// last published it: read without its lock.
+    modes: modes::SharedModes,
     /// Generation counter incremented by the parser worker each
     /// time it processes a byte chunk. `drain_output()` compares
     /// this to `last_seen_gen` to detect new output without locking
@@ -113,6 +117,9 @@ pub struct Pane {
     /// The generation a test holds every drain at ([`Pane::hold_output`]).
     #[cfg(test)]
     held_gen: Option<u64>,
+    /// How often this pane, not its worker, has locked the parser.
+    #[cfg(test)]
+    parser_locks: std::cell::Cell<usize>,
     /// Lost-wakeup-safe edge flag. The worker CASes it `false → true` after
     /// bumping `parser_gen` and fires the wake only on the 0→1 transition (so
     /// a byte storm collapses to one channel message). The main loop CLEARS
@@ -174,6 +181,7 @@ impl Pane {
     /// the (mutex-wrapped) parser. Main thread reads grid state via
     /// `with_screen` / `with_screen_mut`.
     pub fn adopt(mut host: PtyHost, parser: PaneEngine, wake: PaneWake) -> Self {
+        let modes = parser.modes().clone();
         let parser = Arc::new(Mutex::new(parser));
         let parser_gen = Arc::new(AtomicU64::new(0));
         let stop = Arc::new(AtomicBool::new(false));
@@ -223,11 +231,14 @@ impl Pane {
         Self {
             host,
             parser,
+            modes,
             parser_gen,
             last_seen_gen: 0,
             caught_up_gen: 0,
             #[cfg(test)]
             held_gen: None,
+            #[cfg(test)]
+            parser_locks: std::cell::Cell::new(0),
             wake_pending,
             worker: ParserWorker {
                 stop,
@@ -530,6 +541,8 @@ impl Pane {
     /// guard here would otherwise crash the render thread, turning a
     /// recoverable one-frame glitch into a whole-session crash.
     fn lock_parser(&self) -> std::sync::MutexGuard<'_, PaneEngine> {
+        #[cfg(test)]
+        self.parser_locks.set(self.parser_locks.get() + 1);
         self.parser
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -538,6 +551,9 @@ impl Pane {
     /// Take what the program said about itself since the last call: its
     /// status reports and the shell's prompt starts, oldest first (#927).
     pub fn take_program_events(&self) -> Vec<engine::ProgramEvent> {
+        if !self.modes.get().program_events {
+            return Vec::new();
+        }
         engine::Engine::take_program_events(&mut *self.lock_parser())
     }
 
@@ -558,7 +574,7 @@ impl Pane {
     /// can flash a hint pointing the user at the app's own history
     /// viewer instead.
     pub fn is_alternate_screen(&self) -> bool {
-        self.with_screen(engine::TerminalScreen::alternate_screen)
+        self.modes.get().alternate_screen
     }
 
     /// Has the child enabled bracketed-paste mode (DECSET 2004)? Gates paste
@@ -566,7 +582,7 @@ impl Pane {
     /// markers; a plain shell that never turned it on (e.g. a remote `/bin/sh`
     /// over ssh) would take those bytes as literal input.
     pub fn bracketed_paste_enabled(&self) -> bool {
-        self.with_screen(engine::TerminalScreen::bracketed_paste)
+        self.modes.get().bracketed_paste
     }
 
     /// Has the child asked for mouse reporting, and in which protocol/encoding?
@@ -575,12 +591,12 @@ impl Pane {
     /// and the escape bytes would land as literal input at its prompt — the same
     /// failure [`Self::bracketed_paste_enabled`] exists to prevent (#170).
     pub fn mouse_protocol(&self) -> (engine::MouseMode, engine::MouseEncoding) {
-        self.with_screen(engine::TerminalScreen::mouse_protocol)
+        self.modes.get().mouse
     }
 
     /// True when the child requested any mouse reporting.
     pub fn wants_mouse(&self) -> bool {
-        self.with_screen(|s| engine::TerminalScreen::mouse_protocol(s).0 != engine::MouseMode::None)
+        self.mouse_protocol().0 != engine::MouseMode::None
     }
 
     /// Has the child switched its cursor keys to application mode (DECCKM,
@@ -588,7 +604,7 @@ impl Pane {
     /// child in this mode drops the CSI form, which presents as a pane whose
     /// arrows do nothing while bare control bytes (`^C`) still land.
     pub fn application_cursor(&self) -> bool {
-        self.with_screen(engine::TerminalScreen::application_cursor)
+        self.modes.get().application_cursor
     }
 
     /// Return visible screen content as individual lines (plain text,
@@ -661,7 +677,9 @@ fn append_pty_debug(bytes: &[u8]) {
 /// (it tears cell/cursor state, not dimensions).
 fn rebuild_parser_preserving_size(p: &mut PaneEngine) {
     let (rows, cols) = engine::TerminalScreen::size(engine::Engine::screen(p));
+    let modes = p.modes().clone();
     *p = <PaneEngine as engine::Engine>::new(rows, cols, 10_000);
+    p.publish_in(modes);
 }
 
 /// How long a child's synchronized update may stay open before the pane shows
@@ -988,6 +1006,8 @@ fn preview_bytes(bytes: &[u8]) -> String {
 mod idle_tests;
 #[cfg(test)]
 mod kitty_take_back_tests;
+#[cfg(test)]
+mod modes_tests;
 #[cfg(test)]
 mod tests;
 mod waits;

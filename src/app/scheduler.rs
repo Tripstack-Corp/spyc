@@ -118,6 +118,9 @@ pub enum Deadline {
     /// only while there is an agent and a running tab; it draws nothing.
     /// PRE-recv (`settle_ssh_links`).
     SshLinks,
+    /// A frame that only shows output, held for its pace (`run/pace.rs`).
+    /// Armed only while one is owed, so idle stays 0 dps. PRE-recv.
+    PaneFrame,
 }
 
 /// Run()-local deadline scheduler. **Advisory** — it only computes the
