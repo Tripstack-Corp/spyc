@@ -1,5 +1,6 @@
 //! The agent board (`Space b`, #2424): every agent in every open project, under
-//! what it needs from you, and why it needs you (#2425). Enter goes to one.
+//! what it needs from you, and why it needs you (#2425). Enter goes to one,
+//! `s` marks its finished turn seen and `<` puts it off (#2426).
 //!
 //! A pager picker, made as `Space j`'s is. [`App::agent_board`] gathers the
 //! rows: those needing you are exactly the agents `Space !` walks, in its order
@@ -20,7 +21,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::run::RunCtx;
 use super::scheduler::Deadline;
@@ -32,7 +33,10 @@ use crate::ui::agent_board::{Board, Dot, Group, Row, age, next_age};
 use crate::ui::pager::{PickerKind, pager_inner_area};
 use crate::ui::project_chips::ProjectAttention;
 
-const TITLE: &str = "agents — j/k+Enter to go, / to search, q to close";
+const TITLE: &str = "agents — Enter to go, s seen, < later, / to search, q to close";
+
+/// What a key on a row says once its tab is gone.
+const CLOSED: &str = "that tab has closed";
 
 /// Whether the board lists a tab: it runs an agent, or its program has said
 /// what it is doing (OSC 7501), as `Space !` goes to such a tab too.
@@ -40,9 +44,10 @@ fn listed(info: &TabInfo) -> bool {
     info.agent().kind() != AgentKind::Other || info.activity != AgentActivity::Unknown
 }
 
-/// Which group a tab that doesn't need the user is in.
-const fn quiet_group(info: &TabInfo, closed: bool) -> Group {
+/// Which group a tab `Space !` doesn't go to is in.
+fn quiet_group(info: &TabInfo, closed: bool) -> Group {
     match info.activity {
+        _ if attention::put_off(info) => Group::Later,
         AgentActivity::Working | AgentActivity::Waiting if !info.suspended && !closed => {
             Group::Working
         }
@@ -57,12 +62,13 @@ fn why(info: &TabInfo, group: Group, closed: bool) -> String {
         let said = info.reported.as_ref().filter(|r| r.status == status);
         said.and_then(|r| r.note.as_deref())
     };
+    let needed = matches!(group, Group::NeedsYou | Group::Later);
     let word = match info.activity {
-        AgentActivity::Blocked if group == Group::NeedsYou && info.blocked_on().is_none() => {
+        AgentActivity::Blocked if needed && info.blocked_on().is_none() => {
             return note(AgentActivity::Blocked)
                 .map_or_else(|| "needs you".to_owned(), |n| format!("needs you: {n}"));
         }
-        _ if group == Group::NeedsYou => return attention::reason(info),
+        _ if needed => return attention::reason(info),
         _ if closed => "ended",
         _ if info.suspended => "suspended",
         AgentActivity::Waiting => {
@@ -79,13 +85,14 @@ fn why(info: &TabInfo, group: Group, closed: bool) -> String {
 
 /// The tab's dot, for one with something to show.
 const fn dot(info: &TabInfo, group: Group) -> Option<Dot> {
-    Some(Dot::As(match (group, info.activity) {
-        (Group::NeedsYou, AgentActivity::Error) => return Some(Dot::Failed),
-        (Group::NeedsYou, AgentActivity::Blocked) => ProjectAttention::Blocked,
-        (Group::NeedsYou, _) => ProjectAttention::UnseenDone,
-        (Group::Working, AgentActivity::Waiting) => ProjectAttention::Waiting,
-        (Group::Working, _) => ProjectAttention::Working,
-        (Group::Seen, _) => return None,
+    let needed = matches!(group, Group::NeedsYou | Group::Later);
+    Some(Dot::As(match info.activity {
+        AgentActivity::Error if needed => return Some(Dot::Failed),
+        AgentActivity::Blocked if needed => ProjectAttention::Blocked,
+        _ if needed => ProjectAttention::UnseenDone,
+        _ if matches!(group, Group::Seen) => return None,
+        AgentActivity::Waiting => ProjectAttention::Waiting,
+        _ => ProjectAttention::Working,
     }))
 }
 
@@ -120,6 +127,7 @@ impl Rows<'_> {
         self.list.push(Row {
             pane: info.id.clone(),
             group,
+            news: info.later.news(),
             dot: dot(info, group),
             agent: crate::pane::tabs::strip_exit_suffix(&info.shown_label()),
             place: if self.projects.len() > 1 {
@@ -132,6 +140,11 @@ impl Rows<'_> {
             gone: false,
         });
     }
+}
+
+fn with_ctrl_or_alt(key: KeyEvent) -> bool {
+    key.modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
 }
 
 impl App {
@@ -254,7 +267,9 @@ impl App {
     }
 
     /// The board's keys: `j`/`k` (or arrows) step from agent to agent, over
-    /// the headings, and Enter goes to the one highlighted. Other keys fall
+    /// the headings, Enter goes to the one highlighted, `s` marks its finished
+    /// turn seen and `<` puts it off, the highlight going on to the next that
+    /// needs the user. Other keys fall
     /// through to the pager's; one that leaves the cursor on a heading stands
     /// for the agent under it, which the next settle highlights.
     pub(super) fn handle_pager_agent_board(
@@ -278,9 +293,73 @@ impl App {
                 }
             }
             KeyCode::Enter => self.go_to_board_agent(),
+            KeyCode::Char(c @ ('s' | '<')) if !with_ctrl_or_alt(key) => {
+                let done = self.settle_board_agent(c == '<');
+                let view = self.view.project_mut().pager.as_mut()?;
+                let cursor = view.picker_cursor.unwrap_or(0);
+                match done {
+                    Ok(true) => {
+                        if let Some(to) = view.agent_board.as_ref()?.after(cursor) {
+                            view.picker_move(to as isize - cursor as isize, viewport);
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(why) => view.flash = Some(why),
+                }
+            }
             _ => return None,
         }
         Some(Vec::new())
+    }
+
+    /// Mark the highlighted agent's finished turn seen, or for `later` put the
+    /// agent off, one already put off being brought back. It acts on what the
+    /// row shows: one with something newer to say is left as it is. Returns
+    /// whether the agent needs the user no longer, or why nothing was done.
+    fn settle_board_agent(&mut self, later: bool) -> Result<bool, String> {
+        let view = self.view.project().pager.as_ref();
+        let row = view.and_then(|view| {
+            let cursor = view.picker_cursor.unwrap_or(0);
+            view.agent_board.as_ref()?.row_at(cursor)
+        });
+        let Some(row) = row.cloned() else {
+            return Ok(false);
+        };
+        let mut tabs = self
+            .runtime
+            .every_tab_set_mut()
+            .flat_map(|(_, tabs)| tabs.tabs_mut());
+        let Some(entry) = tabs.find(|entry| entry.info.id == row.pane) else {
+            return Err(CLOSED.to_owned());
+        };
+        let info = &mut entry.info;
+        if row.gone {
+            return Err("that agent has ended".to_owned());
+        }
+        if info.later.news() != row.news {
+            return Err("it has changed: look again".to_owned());
+        }
+        let wants = attention::wants(info, false);
+        if later {
+            if wants.is_none() {
+                return Err("it doesn't need you now".to_owned());
+            }
+            let back = info.later.is_put_off();
+            if back {
+                info.later.bring_back();
+            } else {
+                info.later.put_off();
+            }
+            return Ok(!back);
+        }
+        match wants {
+            Some(ProjectAttention::UnseenDone) => {
+                info.mark_seen();
+                Ok(true)
+            }
+            Some(_) => Err(format!("not a finished turn: {}", attention::reason(info))),
+            None => Err("no finished turn to mark".to_owned()),
+        }
     }
 
     /// Go to the highlighted agent, wherever its tab is by now, and close the
@@ -300,7 +379,7 @@ impl App {
             .project_of_pane(&pane)
             .zip(self.runtime.tab_of_pane(&pane).map(|(number, _)| number));
         let Some((project, number)) = found else {
-            view.flash = Some("that tab has closed".to_owned());
+            view.flash = Some(CLOSED.to_owned());
             return;
         };
         self.clear_pager();

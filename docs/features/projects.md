@@ -87,21 +87,23 @@ alone shows it.
 **`Space !`**, or **`^a !`** from inside an agent's pane, goes to the agent
 that needs you, in whichever project it is: the one blocked on you longest,
 then a tab whose program reported an error, then one that finished while you
-weren't looking. A `^z`-suspended one is passed over. It switches project and tab
+weren't looking. A `^z`-suspended one, or one you put off, is passed over. It switches project and tab
 and puts the keyboard in that agent's pane, showing the pane if it was hidden
 or zoomed away. It flashes the tab and why the agent needs you, in
 the words the agent board below uses: "tab 2: permission: Bash", "tab 1:
 finished". The tab's menu (`^a .`) has the same after the tab's name, less a
 finished turn you have in view. Press it again for the next one;
-with nothing waiting, it says "nothing needs you". It keeps coming back to a
+with nothing waiting, it says "nothing needs you", and how many you have put
+off for later on the board. It keeps coming back to a
 tab that failed until you press Enter, Esc or `^c` in it, or until the tab's
 program ends or reports something else. It works with one project open too,
 across its tabs.
 
 **`Space b`**, or **`^a Space b`** from inside an agent's pane, opens the
-**agent board**: every agent in every open project, in three groups.
+**agent board**: every agent in every open project, in four groups.
 
 - **Needs you**: the agents `Space !` goes to, in the order it goes to them.
+- **Later**: those you put off with `<`.
 - **Working**: those at work (`●`), and those waiting on background work of
   their own (`○`).
 - **Nothing new**: the rest: idle, finished and seen, suspended or ended.
@@ -122,7 +124,24 @@ last finish, and keeps the place its first one gave it:
 | `waiting: 2 background tasks` | ended its turn with work running that will wake it |
 
 `j`/`k` step from agent to agent, `Enter` goes to the highlighted one as
-`Space !` would, `/` searches, and `q` closes the board. It follows the agents
+`Space !` would, `/` searches, and `q` closes the board. Two keys deal with an
+agent without going to it, and move the highlight on to the next that needs
+you:
+
+- **`s`** marks a finished turn **seen**. The agent goes to **Nothing new**
+  until it finishes another, and going to its tab later shows no recap of the
+  turn. An agent that waits for an answer can't be marked seen.
+- **`<`** puts an agent off for **later**: a finished one, or one blocked on you
+  or failed. `Space !`, the status bar's chips and the terminal title pass it
+  by, while its tab keeps its dot. It needs you again as soon as its state
+  changes, or it asks something else, even in the same words; no time limit
+  brings it back. `<` on it again does. It isn't saved with the session, and a
+  project moved to another spyc brings its agents back too.
+
+Both act on what the row shows: if the agent has asked or finished something
+newer since the board was drawn, nothing happens and the board says so.
+
+The board follows the agents
 while it is open: a row moves when its agent blocks or finishes, and the
 highlight moves with it. If the highlighted agent's tab closes, its row stays
 and says `tab closed` until you move off it, so `Enter` never goes to another

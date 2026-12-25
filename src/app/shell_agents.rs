@@ -91,6 +91,7 @@ fn forget_agent(info: &mut TabInfo) {
     info.activity = crate::pane::AgentActivity::Unknown;
     info.notified = crate::pane::AgentActivity::Unknown;
     info.unseen_done = None;
+    info.later.heard();
     info.live_session_id = None;
     info.statusline = None;
     info.claude_credential = None;
@@ -381,13 +382,16 @@ mod tests {
 
     /// An agent that leaves a shell tab leaves no unseen done on it: the tab
     /// is a shell again and has no dot to show one, and its `+` says the rest.
+    /// Nor is the next agent put off as this one was.
     #[test]
     fn a_departed_agent_leaves_no_unseen_done() {
         use crate::pane::tabs::TabInfo;
         let mut info = TabInfo::new("zsh", "/tmp");
         info.unseen_done = Some(std::time::Instant::now());
+        info.later.put_off();
         forget_agent(&mut info);
         assert_eq!(info.unseen_done, None);
+        assert!(!info.later.is_put_off());
     }
 
     /// An agent that leaves a shell tab takes its turn with it: a wait it held

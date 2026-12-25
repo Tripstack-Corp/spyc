@@ -82,7 +82,7 @@ impl App {
         };
         let seen = self.in_view_tab().is_some();
         let mut title = info.shown_label();
-        if super::attention::needs_user(info, seen).is_some() {
+        if super::attention::wants(info, seen).is_some() {
             title = format!("{title} · {}", super::attention::reason(info));
         }
         Some((Target::PaneTab(facts), title))

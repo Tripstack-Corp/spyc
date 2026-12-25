@@ -1,0 +1,104 @@
+//! An agent put off from the board (`<`, #2426): "later" is about the state it
+//! was given for, and ends with it.
+
+use super::{AgentActivity, ReportedStatus, TabInfo};
+use crate::agent::status_hook::StatusHookEvent;
+use crate::agent::waiting::says_something_new;
+use crate::pane::engine::ProgramEvent;
+
+/// Which of an agent's states the user has put off, by a count of what the
+/// agent has had to say: each new state, and each request or finish that
+/// follows another like it. A second request, worded as the first was, is so
+/// never taken for the one put off. No clock is in it. Never saved.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Later {
+    news: u64,
+    put_off: Option<u64>,
+}
+
+impl Later {
+    /// The agent has something new to say, which ends what was put off.
+    pub const fn heard(&mut self) {
+        self.news += 1;
+    }
+
+    /// What the agent last said, by its count.
+    pub const fn news(&self) -> u64 {
+        self.news
+    }
+
+    /// Put the agent off until it says something new.
+    pub const fn put_off(&mut self) {
+        self.put_off = Some(self.news);
+    }
+
+    pub const fn bring_back(&mut self) {
+        self.put_off = None;
+    }
+
+    pub fn is_put_off(&self) -> bool {
+        self.put_off == Some(self.news)
+    }
+}
+
+impl TabInfo {
+    /// The user has seen the tab's finished turn without going to it: what
+    /// going there clears, and nothing of it is recapped on the next visit.
+    pub const fn mark_seen(&mut self) {
+        self.unseen_done = None;
+        self.has_activity = false;
+        self.away = None;
+    }
+
+    /// Whether the agent shows as blocked for what its screen asks, with no
+    /// report of a wait: another question there is news.
+    pub fn blocked_by_its_screen(&self) -> bool {
+        let reported = self.reported.as_ref().map(|r| r.status);
+        self.activity == AgentActivity::Blocked && reported != Some(AgentActivity::Blocked)
+    }
+
+    /// Take `report`, from the hook's `event` if a hook sent it, as the live one.
+    pub fn land_report(&mut self, report: ReportedStatus, event: Option<&StatusHookEvent>) {
+        if says_something_new(self.reported.as_ref(), report.status, event) {
+            self.later.heard();
+        }
+        self.reported = Some(report);
+    }
+
+    /// Keep what the tab's program said about itself (OSC 7501).
+    pub fn program_said(&mut self, event: &ProgramEvent) {
+        if self.program.apply(event) {
+            self.later.heard();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pane::engine::{ProgramState, ProgramStatus};
+
+    /// A program that says its error again hasn't failed again; one that went
+    /// back to work between has, though no walk saw it work.
+    #[test]
+    fn a_program_ends_later_by_failing_again_not_by_repeating_itself() {
+        use ProgramState::{Error, Working};
+        let mut info = TabInfo::new("make", "/tmp");
+        let say = |info: &mut TabInfo, id: &str, state| {
+            info.program_said(&ProgramEvent::Status(ProgramStatus {
+                id: id.to_owned(),
+                state,
+                blocked_on: None,
+                app: String::new(),
+            }));
+        };
+        say(&mut info, "build", Error);
+        info.later.put_off();
+        say(&mut info, "build", Error);
+        say(&mut info, "docs", Working);
+        assert!(info.later.is_put_off());
+        say(&mut info, "build", Working);
+        say(&mut info, "build", Error);
+        assert!(!info.later.is_put_off());
+    }
+}

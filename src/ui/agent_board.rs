@@ -18,6 +18,8 @@ use crate::ui::{display_pad_right, display_width};
 pub enum Group {
     /// Blocked, failed, or finished and not seen: where `Space !` goes.
     NeedsYou,
+    /// Needs the user too, who has put it off until its state changes.
+    Later,
     /// At work, or waiting on work of its own.
     Working,
     /// Nothing new: idle, its last turn seen, suspended or ended.
@@ -28,6 +30,7 @@ impl Group {
     const fn heading(self) -> &'static str {
         match self {
             Self::NeedsYou => "Needs you",
+            Self::Later => "Later",
             Self::Working => "Working",
             Self::Seen => "Nothing new",
         }
@@ -63,6 +66,9 @@ pub struct Row {
     /// Its tab's pane id, which is what Enter goes to.
     pub pane: String,
     pub group: Group,
+    /// Which of its states the row shows (`Later::news`): a key pressed on it
+    /// acts on no newer one.
+    pub news: u64,
     /// None for one with nothing new.
     pub dot: Option<Dot>,
     /// Its tab's label.
@@ -143,6 +149,18 @@ impl Board {
         self.line_of(&self.rows[to.min(self.rows.len() - 1)].pane)
     }
 
+    /// The line of the agent to go on to from one that needed the user and has
+    /// been dealt with, on `line`: the next that needs them, else the one
+    /// before. `None` when it didn't, or no other does.
+    pub fn after(&self, line: usize) -> Option<usize> {
+        let here = &self.row_at(line)?.pane;
+        let needing = self.rows.partition_point(|r| r.group == Group::NeedsYou);
+        let rows = &self.rows[..needing];
+        let at = rows.iter().position(|r| r.pane == *here)?;
+        let to = rows.get(at + 1).or_else(|| rows.get(at.checked_sub(1)?))?;
+        self.line_of(&to.pane)
+    }
+
     /// This board with `old`'s row for `pane`, marked as gone, where it was in
     /// its group, if the agent is on this one no longer. `open`: its tab is
     /// still there, what ran in it having ended.
@@ -193,7 +211,7 @@ impl Board {
                     Line::from(Span::styled(format!("{} ({n})", group.heading()), heading))
                 }
                 Entry::Agent(row) => {
-                    let quiet = row.gone || row.group == Group::Seen;
+                    let quiet = row.gone || matches!(row.group, Group::Later | Group::Seen);
                     let style = if quiet {
                         Style::default().add_modifier(Modifier::DIM)
                     } else {
@@ -256,6 +274,7 @@ mod tests {
         Row {
             pane: pane.to_owned(),
             group,
+            news: 0,
             dot: None,
             agent: "claude".to_owned(),
             place: "web:1".to_owned(),
@@ -348,6 +367,18 @@ mod tests {
             without(&["n2"]).keeping(&old, "nobody", false),
             without(&["n2"])
         );
+    }
+
+    /// From an agent dealt with the highlight goes to the next that needs the
+    /// user, from the last to the one before, and from any other nowhere.
+    #[test]
+    fn the_next_agent_that_needs_you_follows_one_dealt_with() {
+        let board = board();
+        for (line, to) in [(0, 2), (1, 2), (2, 1)] {
+            assert_eq!(board.after(line), Some(to), "from {line}");
+        }
+        assert_eq!(board.after(4), None, "one at work");
+        assert_eq!(Board::new(vec![row("n", Group::NeedsYou)]).after(1), None);
     }
 
     /// In a narrow terminal a long name and place are cut, not why it needs

@@ -275,6 +275,7 @@ fn later_is_for_an_agent_that_needs_you() {
         assert_eq!(pager_flash(t).as_deref(), Some("it doesn't need you now"));
         assert!(only(t, "Working (1)", "bproj:1", 3));
         press(t, KeyCode::Char('k'));
+        press(t, KeyCode::Char('k'));
         highlight(t, "bproj:2");
         t.close(1, 1);
         for key in [LATER, SEEN] {

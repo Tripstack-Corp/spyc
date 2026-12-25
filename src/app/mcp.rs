@@ -812,7 +812,7 @@ impl App {
         entry.info.last_reported = Some(received.clone());
         entry.info.last_report_ignored = decision.err();
         if decision.is_ok() {
-            entry.info.reported = Some(received);
+            entry.info.land_report(received, hook_event.as_ref());
         }
         if let Some(event) = hook_event {
             record_hook_event(&mut entry.info, event, activity, now);

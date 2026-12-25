@@ -501,6 +501,31 @@ fn space_bang_names_a_wait_read_off_the_screen() {
     });
 }
 
+/// An agent put off for what its screen asks (#2426) is so while the screen
+/// asks that, read again or not, and until it asks something else.
+#[test]
+fn another_wait_on_the_screen_ends_later() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let fixture = include_str!("../../../tests/fixtures/codex-approval-exec.txt");
+        let mut app = showing(tmp.path(), "codex", fixture);
+        let mut read_after = |was: Option<&'static str>| {
+            ping_after_reading_the_screen(&mut app);
+            let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+            tabs.active_info_mut().later.put_off();
+            if was.is_some() {
+                tabs.active_info_mut().scrape_waits_on = was;
+            }
+            ping_after_reading_the_screen(&mut app);
+            let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
+            assert_eq!(tabs.active_info().blocked_on(), Some("command"), "premise");
+            tabs.active_info().later.is_put_off()
+        };
+        assert!(read_after(None), "the same wait");
+        assert!(!read_after(Some("file edit")), "another");
+    });
+}
+
 /// The label goes with the form that showed it: answered in the pane, a later
 /// block the agent reports itself names nothing.
 #[test]

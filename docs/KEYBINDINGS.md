@@ -342,7 +342,7 @@ appear on the top bar and persist across `spyc -r`.
 | `Space 1`..`Space 9` | Go to open project N |
 | `Space ]` / `Space [` | Go to the next / previous project, wrapping |
 | `Space !` / `^a !` | Go to the agent that needs you, in any project: the longest-blocked first, then one that failed, then a done you haven't seen; again for the next one |
-| `Space b` | The agent board: every agent in every open project, under what it needs from you and why (`j`/`k` + Enter to go to one, `/` to search, `q` to close) |
+| `Space b` | The agent board: every agent in every open project, under what it needs from you and why (`j`/`k` + Enter to go to one, `s` to mark its finished turn seen, `<` to put it off until its state changes, `/` to search, `q` to close) |
 | `gS` | Set start dir (target of `` ` ``) to current directory |
 | `:project [.\|<path>\|clear\|config\|name [NEW]]` | Manage `PROJECT_HOME`; `config` opens the project's own config file, `name` shows or changes the project's name |
 | `:startdir [.\|<path>]` | Manage start dir |

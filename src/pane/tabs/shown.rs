@@ -52,7 +52,8 @@ impl TabInfo {
 
     /// Time `new`, the state the walk at `now` settled on, from when it began.
     /// A done report that decays to idle ends nothing: the agent has been at
-    /// rest since its turn finished.
+    /// rest since its turn finished. A new state ends a "later"
+    /// ([`super::Later`]).
     pub fn settle_state(&mut self, new: AgentActivity, now: Instant) {
         let since = match self.state_since {
             Some((was, since))
@@ -60,7 +61,10 @@ impl TabInfo {
             {
                 since
             }
-            _ => now,
+            _ => {
+                self.later.heard();
+                now
+            }
         };
         self.state_since = Some((new, since));
     }

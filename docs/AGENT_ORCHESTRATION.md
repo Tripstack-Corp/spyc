@@ -461,6 +461,15 @@ what it needs (`src/app/agent_board.rs`). The agents that need the user are
 which stays on the screen here. Nothing is read for it that the dot didn't
 need: no screen, no transcript.
 
+**Seen and later (#2426).** `s` on the board clears a finished turn as a look at
+its tab would, with no recap. `<` puts an agent off: `attention::needs_user`
+then says no for it, so `Space !`, the chips and the title all pass it by.
+`pane::tabs::Later` counts what an agent has had to say, each new state and
+each request or finish that follows another like it, and "later" is given to
+one count. So a second permission for the same tool ends it, though the agent
+was blocked throughout, and Claude's `Notification` about the first doesn't. No
+clock ends it. It is kept in memory only.
+
 ---
 
 ## 3. Session persistence & resume

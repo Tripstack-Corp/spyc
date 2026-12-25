@@ -11,6 +11,7 @@ use super::{Closes, Pane};
 mod agent;
 mod given;
 mod label;
+mod later;
 mod program_status;
 mod report;
 mod resume;
@@ -18,6 +19,7 @@ mod running;
 mod shown;
 pub use given::AsGiven;
 pub use label::TabLabel;
+pub use later::Later;
 pub use program_status::ProgramRecords;
 pub use report::{Away, ReportedStatus, RetiredReason};
 pub use resume::{PendingResumeSend, resume_still_unsubmitted};
@@ -158,6 +160,8 @@ pub struct TabInfo {
     /// ([`Self::settle_state`]): how long the agent board says an agent has
     /// been so. Never saved.
     pub state_since: Option<(AgentActivity, std::time::Instant)>,
+    /// Whether the user has put its agent off (`<` on the agent board).
+    pub later: Later,
     /// True while this pane is `^z`-suspended: spyc sent `SIGSTOP` to its
     /// process group (the child is stopped, not exited) and the divider shows
     /// 💤 instead of the activity dot. Set/cleared by the `^z` toggle
@@ -398,6 +402,7 @@ impl TabInfo {
             away: None,
             blocked_since: None,
             state_since: None,
+            later: Later::default(),
             suspended: false,
             reported: None,
             last_reported: None,

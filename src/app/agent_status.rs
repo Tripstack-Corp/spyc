@@ -654,8 +654,11 @@ impl App {
                     let scanned = crate::agent::detect_rules::scan(&lines, rules);
                     let waits_on =
                         scanned.and_then(|_| crate::agent::detect_rules::waits_on(&lines, rules));
-                    changed |= entry.info.scrape_status != scanned
-                        || entry.info.scrape_waits_on != waits_on;
+                    let other_wait = entry.info.scrape_waits_on != waits_on;
+                    changed |= entry.info.scrape_status != scanned || other_wait;
+                    if other_wait && waits_on.is_some() && entry.info.blocked_by_its_screen() {
+                        entry.info.later.heard();
+                    }
                     entry.info.scrape_status = scanned;
                     entry.info.scrape_waits_on = waits_on;
                 }

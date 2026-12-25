@@ -72,10 +72,15 @@ pub(super) fn pick(waiting: &[Waiting], after: Option<WaitKey>) -> Option<Waitin
 
 /// Whether a tab needs the user, and for what: it is blocked, or its program
 /// reported an error, or it is done and not yet `seen`. A `^z`-suspended tab
-/// doesn't, as its dot shows 💤 in place of its state. The one answer for the
-/// roll-up, `Space !` and the title's count, so none says "nothing needs you"
-/// beside another's red `■`.
-pub(super) fn needs_user(info: &TabInfo, seen: bool) -> Option<ProjectAttention> {
+/// doesn't, as its dot shows 💤 in place of its state, nor does one put off.
+/// The one answer for the roll-up, `Space !` and the title's count, so none
+/// says "nothing needs you" beside another's red `■`.
+fn needs_user(info: &TabInfo, seen: bool) -> Option<ProjectAttention> {
+    wants(info, seen).filter(|_| !info.later.is_put_off())
+}
+
+/// [`needs_user`]'s answer for a tab whether or not the user has put it off.
+pub(super) fn wants(info: &TabInfo, seen: bool) -> Option<ProjectAttention> {
     if info.suspended {
         return None;
     }
@@ -90,6 +95,11 @@ pub(super) fn needs_user(info: &TabInfo, seen: bool) -> Option<ProjectAttention>
         | AgentActivity::Idle
         | AgentActivity::Unknown => None,
     }
+}
+
+/// Whether the user has put off an agent that needs them.
+pub(super) fn put_off(info: &TabInfo) -> bool {
+    info.later.is_put_off() && wants(info, false).is_some()
 }
 
 /// Why a tab that needs the user does, as the board, its menu and the flash
@@ -191,7 +201,12 @@ impl App {
         let here = ids.iter().position(|id| *id == self.state.active);
         let waiting = self.waiting_agents(&ids);
         let Some(to) = pick(&waiting, self.attention_from(here, &waiting)) else {
-            self.state.flash_info("nothing needs you");
+            let tabs = self.runtime.every_tab_set().flat_map(|(_, t)| t.tabs());
+            let later = tabs.filter(|e| put_off(&e.info)).count();
+            self.state.flash_info(match later {
+                0 => "nothing needs you".to_owned(),
+                n => format!("nothing else needs you ({n} for later, Space b)"),
+            });
             return;
         };
         self.go_to_agent(ids[to.project], to.tab);
@@ -218,7 +233,7 @@ impl App {
             self.view.attention_last = pane.map(|tabs| (tabs.active_info().id.clone(), key));
         }
         let info = pane.map(PaneTabs::active_info);
-        if let Some(info) = info.filter(|info| needs_user(info, false).is_some()) {
+        if let Some(info) = info.filter(|info| wants(info, false).is_some()) {
             let why = reason(info);
             self.state.flash_info(format!("tab {}: {why}", tab + 1));
         }

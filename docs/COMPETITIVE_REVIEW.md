@@ -264,9 +264,9 @@ inboxes that answer, and Rex users build their own ([§1f](competitive/session-l
 agents for `Space !`, rolls them up per project, and in 3.1 lists them on a
 board, grouped by what each needs and why (`Space b`, #2424, #2425), which
 `Space !` and the tab's menu say too.
+On the board a turn can be marked seen, or an agent put off until its state
+changes, without a visit (#2426).
 Filed for 3.1:
-- seen and later keys, so a turn can be dismissed or put off without visiting
-  it (#2426);
 - an agent's background work while it waits, from `background_tasks` (#2427);
 - a timeline of agent turns from the events log (#2428);
 - the progress of a run of worktrees, such as 2 of 3 merged, which needs a
