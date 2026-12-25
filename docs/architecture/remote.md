@@ -11,6 +11,8 @@ beside the jars', named for the host and spyc's pid, so two spycs never share
 one. ssh expands `%` tokens in a `ControlPath` and in `-S`, so every control
 socket path spyc gives it has each `%` doubled: a runtime directory holding one
 (`XDG_RUNTIME_DIR` or `TMPDIR`) would otherwise move the socket somewhere else.
+It expands `${VAR}` there too and has no way to escape one, so a runtime
+directory holding `${` is refused before any `ssh` runs (#2305).
 
 spyc never reads ssh's configuration: the alias goes to `ssh` as written. What
 the user's configuration may not decide, spyc's own options do:

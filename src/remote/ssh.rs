@@ -344,6 +344,14 @@ pub struct Master {
 impl Master {
     /// Start the master for `alias` at `control`, not yet waited for.
     fn spawn(ssh: &Ssh, alias: &str, control: PathBuf) -> Result<Self, Failure> {
+        // ssh has no way to be given a `${` it won't read as a variable's.
+        if control.to_string_lossy().contains("${") {
+            return Err(Failure::Other(format!(
+                "the runtime directory {} holds ${{, which ssh reads as a variable, so spyc \
+                 can't keep a connection there",
+                ssh.control_dir.display()
+            )));
+        }
         crate::state::private::make_dir(&ssh.control_dir)
             .map_err(|e| Failure::Other(format!("create {}: {e}", ssh.control_dir.display())))?;
         crate::state::private::private_dir(&ssh.control_dir)
