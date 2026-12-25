@@ -140,6 +140,7 @@ impl Apart {
         if self.0.as_ref().is_none_or(|(of, _)| of != folder) {
             let made = tempfile::Builder::new()
                 .prefix(".spyc-copy-")
+                .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
                 .tempdir_in(folder)
                 .map_err(|e| {
                     let why = format!("no file can be made in {}: {e}", folder.display());
@@ -851,6 +852,26 @@ mod tests {
         copy_selection_to(&[&from], &dest).unwrap();
         assert_eq!(fs::read_to_string(dest.join("a.txt")).unwrap(), NEW);
         assert_eq!(names(&dest), ["a.txt"], "beside it");
+    }
+
+    /// In a folder others can write to, none of them reaches what isn't whole yet.
+    #[test]
+    fn a_file_is_made_where_nobody_else_reaches_it() {
+        let tmp = tempdir().unwrap();
+        let (from, dest) = over_another(tmp.path());
+        halfway({
+            let dest = dest.clone();
+            move || {
+                let beside = names(&dest);
+                let [apart, _old] = &beside[..] else {
+                    panic!("{beside:?}");
+                };
+                assert_eq!(mode(&dest.join(apart)), 0o700, "{apart}");
+                Ok(())
+            }
+        });
+        copy_selection_to(&[&from], &dest).unwrap();
+        assert_eq!(names(&dest), ["a.txt"]);
     }
 
     #[test]

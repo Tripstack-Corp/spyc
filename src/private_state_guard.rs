@@ -162,6 +162,12 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "the file commander's copy and move of the user's files, at the user's umask",
     ),
     (
+        "src/fs/ops.rs",
+        "tempfile::Builder::new()",
+        "a 0700 folder beside the file a copy replaces, where the new one is made whole; it has to be on that file's disk",
+    ),
+    ("src/fs/ops.rs", ".tempdir_in(folder)", "the same folder"),
+    (
         "src/archive/write.rs",
         "",
         "an archive the user writes, beside its source, at the user's umask",
