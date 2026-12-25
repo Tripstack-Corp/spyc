@@ -96,7 +96,7 @@ impl App {
     /// settle seeing divergence, so the next pass tries again.
     pub(super) fn move_process_cwd(&mut self, dir: PathBuf) {
         let to = dir.clone();
-        self.move_process_cwd_by(dir, move || {
+        self.move_process_cwd_by(dir, WAIT, move || {
             crate::pause::at_once_made("process.cwd");
             std::env::set_current_dir(&to)
                 .inspect_err(|e| crate::spyc_debug!("process cwd → {}: {e}", to.display()))
@@ -105,8 +105,13 @@ impl App {
     }
 
     /// [`Self::move_process_cwd`], `chdir` making the move and saying whether
-    /// it got there.
-    fn move_process_cwd_by(&mut self, dir: PathBuf, chdir: impl FnOnce() -> bool + Send + 'static) {
+    /// it got there, and the loop waiting `wait` for it.
+    fn move_process_cwd_by(
+        &mut self,
+        dir: PathBuf,
+        wait: Duration,
+        chdir: impl FnOnce() -> bool + Send + 'static,
+    ) {
         let late = Arc::new(AtomicBool::new(false));
         let wake = self.loop_waker(Wake::ProcessCwd);
         let (tx, ended) = channel();
@@ -120,7 +125,7 @@ impl App {
         });
         // Detached: a quit doesn't wait for a move the disk holds.
         spawn_worker(sender, chdir, |_| false);
-        if ended.recv_timeout(WAIT).is_ok() {
+        if ended.recv_timeout(wait).is_ok() {
             return;
         }
         // It may end just now: `late` is set first, so either it wakes the loop
@@ -139,6 +144,7 @@ mod tests {
     use crate::app::{App, Effect};
     use std::path::Path;
     use std::sync::mpsc::{TryRecvError, channel};
+    use std::time::Duration;
 
     /// The one `chdir` `app`'s settle owes, if any.
     fn owed(app: &mut App) -> Option<std::path::PathBuf> {
@@ -162,7 +168,7 @@ mod tests {
             app.runtime.pane_wake_tx = Some(wakes);
             let far = owed(&mut app).expect("the column is elsewhere");
             let (gate, held) = channel::<bool>();
-            app.move_process_cwd_by(far.clone(), move || held.recv().unwrap());
+            app.move_process_cwd_by(far.clone(), Duration::ZERO, move || held.recv().unwrap());
             assert_eq!(owed(&mut app), None, "a second thread for one folder");
 
             let near = tmp.path().join("near");
@@ -188,7 +194,7 @@ mod tests {
             app.runtime.pane_wake_tx = Some(wakes);
             let far = owed(&mut app).expect("the column is elsewhere");
             let (gate, held) = channel::<bool>();
-            app.move_process_cwd_by(far.clone(), move || held.recv().unwrap());
+            app.move_process_cwd_by(far.clone(), Duration::ZERO, move || held.recv().unwrap());
             gate.send(false).unwrap();
             woken.recv().unwrap();
             assert_eq!(owed(&mut app), None);
@@ -212,8 +218,10 @@ mod tests {
             let mut app = App::test_app(gone.clone());
             let (wakes, woken) = channel();
             app.runtime.pane_wake_tx = Some(wakes);
-            app.move_process_cwd(gone.clone());
-            assert!(matches!(woken.try_recv(), Err(TryRecvError::Empty)));
+            app.move_process_cwd_by(gone.clone(), Duration::from_secs(600), || false);
+            // Over once the move's thread lets its end of the channel go.
+            app.runtime.pane_wake_tx = None;
+            assert!(woken.recv().is_err(), "the loop was woken");
             assert_eq!(owed(&mut app), Some(gone), "the next pass tries again");
         });
     }
