@@ -52,6 +52,7 @@ fn press(app: &mut App, keys: &str) {
 }
 
 fn run_chdirs(app: &mut App, effects: Vec<Effect>) {
+    let effects = app.open_folders(effects);
     for effect in effects {
         if let Effect::ChangeDir {
             path,

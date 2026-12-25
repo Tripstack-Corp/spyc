@@ -938,6 +938,7 @@ fn a_w_n_worktree_is_entered_only_by_the_project_that_asked() {
         );
         app.runtime.worktree_results.land(outcome);
         assert!(app.apply_worktree_outcomes());
+        app.land_open_folders();
         assert_eq!(
             app.state.cur().listing.dir,
             home,

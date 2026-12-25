@@ -43,7 +43,6 @@ impl AppState {
                 },
             },
             walk: !self.git_worker_available,
-            may_be_a_file: false,
         }
     }
 
@@ -62,6 +61,7 @@ impl AppState {
                 Ok(None)
             }
             FolderRead::OnDisk(folder) => Ok(Some(self.install_on_disk(side, *folder))),
+            FolderRead::Same => Ok(None),
             FolderRead::NotAFolder => bail!("not a folder"),
         }
     }

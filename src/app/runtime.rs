@@ -447,6 +447,8 @@ pub(super) struct Runtime {
     /// `dirty` records a refresh requested while one was running so the result
     /// handler can re-spawn for the latest state. See `App::spawn_listing_refresh`.
     pub(super) listing_refresh: ListingRefresh,
+    /// The agents that wait for a folder to open.
+    pub(super) folder_answers: Vec<super::navigate::FolderAnswer>,
     /// Where off-thread inventory operations land, tagged with the project
     /// that started them.
     pub(super) inventory_results:
@@ -616,6 +618,7 @@ impl Runtime {
             worktree_rows_results: Landing::default(),
             worktree_rows_seq: 0,
             clipboard_copy_results: Landing::default(),
+            folder_answers: Vec::new(),
             listing_refresh: ListingRefresh::default(),
             inventory_results: Landing::default(),
             worktree_results: Landing::default(),

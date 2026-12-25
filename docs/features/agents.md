@@ -130,7 +130,8 @@ characters escaped. `get_file_content` gives the bytes.
   concurrent agents serialize instead of colliding. In-memory, session-persisted
   (survives `-r`), auto-released when your tab closes. Advisory — spyc never
   blocks a merge itself. Inspect in-TUI with `:agent list` / `:agent registry`.
-- **`navigate_to`** -- change directory or focus cursor on a file
+- **`navigate_to`** -- change directory or focus cursor on a file. Answered once
+  the folder has opened, or with why it did not
 - **`set_filter`** -- set or clear the file listing filter (glob). Refused
   while a folder opens, as `pick_files` is
 - **`pick_files`** -- pick files matching glob patterns (additive)

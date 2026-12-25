@@ -399,7 +399,12 @@ impl App {
             LuaRequest::Action { name, count } => self.run_lua_action(&name, count),
             LuaRequest::Command(line) => self.dispatch_command(&line),
             LuaRequest::Navigate(path) => {
-                self.run_lua_mcp(McpCommand::NavigateTo { path });
+                let cmd = McpCommand::NavigateTo { path };
+                if let Some(McpResponse::Error { message }) = self.mcp_refused_mid_handover(&cmd) {
+                    self.state.flash_error(format!("lua: {message}"));
+                } else if let McpCommand::NavigateTo { path } = cmd {
+                    self.navigate(&path, "lua: navigate failed");
+                }
                 Vec::new()
             }
             LuaRequest::Pick(patterns) => {
@@ -785,9 +790,9 @@ mod tests {
     fn a_failed_calls_flash_shows_the_scripts_path_cleaned() {
         let tmp = tempfile::tempdir().unwrap();
         let mut app = App::test_app(tmp.path().to_path_buf());
-        app.run_lua_mcp(McpCommand::NavigateTo {
-            path: format!("/no\u{202e}such/\u{200b}{}", "x".repeat(900)),
-        });
+        let path = format!("/no\u{202e}such/\u{200b}{}", "x".repeat(900));
+        app.apply_lua_requests(vec![LuaRequest::Navigate(path)]);
+        app.land_open_folders();
         let flash = app.flash_text().unwrap_or_default();
         assert!(flash.starts_with("lua: "), "premise: {flash:?}");
         assert!(flash.contains(r"/no\u{202e}such/\u{200b}"), "{flash:?}");
@@ -800,7 +805,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mut app = App::test_app(tmp.path().to_path_buf());
         let path = "/none/\u{1F469}\u{200D}\u{1F4BB}/\u{645}\u{6CC}\u{200C}\u{62E}\u{648}";
-        app.run_lua_mcp(McpCommand::NavigateTo { path: path.into() });
+        app.apply_lua_requests(vec![LuaRequest::Navigate(path.into())]);
+        app.land_open_folders();
         let flash = app.flash_text().unwrap_or_default();
         assert!(flash.contains(path), "{flash:?}");
     }

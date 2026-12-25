@@ -92,6 +92,8 @@ impl Projects {
                 }
                 app.apply_worktree_outcomes();
                 app.settle_scope_waiters(Instant::now(), &mut ctx);
+                app.apply_file_outcomes();
+                app.settle_folder_answers();
             }
             // A command nobody answers (`spyc/statusline`) is sent before its
             // reply, so it can still be queued once the client has finished,
@@ -637,7 +639,9 @@ fn serve(app: &mut App, command: McpCommand, project: Option<state::ProjectId>) 
         pane_id: None,
         conn: None,
     });
-    rx.try_recv().expect("answered inline")
+    app.land_open_folders();
+    app.settle_folder_answers();
+    rx.try_recv().expect("an answer")
 }
 
 /// A call from a project that has since closed is refused, and moves nothing,

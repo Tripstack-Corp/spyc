@@ -6,7 +6,7 @@
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
-use super::state::folder::{FolderOpen, FolderRead};
+use super::state::folder::{FolderOpen, Found};
 use super::state::{PagerRequest, ProjectId, Side};
 use super::{App, Effect, PaneInput, PaneTarget, Wake, pager_handler};
 use crate::fs::listing::Listing;
@@ -174,7 +174,7 @@ pub enum FileOutcome {
     /// The read of the opening `number`, landed by `App::land_folder`.
     FolderOpened {
         number: u64,
-        read: Result<FolderRead, String>,
+        read: Result<Found, String>,
     },
     /// The operation's worker stopped before it finished (it panicked), with
     /// the panic's message: what it had done is on disk, the rest isn't.

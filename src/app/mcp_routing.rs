@@ -240,6 +240,8 @@ impl App {
         } = command
         {
             self.handle_scope_wait(pane_id, pane, paths, timeout_ms, reply);
+        } else if let McpCommand::NavigateTo { path } = command {
+            self.navigate_for(&path, reply);
         } else if let Some(planned) = self.plan_worktree_job(&command) {
             match planned {
                 Ok(job) => {

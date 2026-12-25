@@ -31,6 +31,7 @@ use std::sync::mpsc::Sender;
 
 use crate::mcp_cmd::{McpCommand, McpResponse};
 
+use super::state::folder::{Seek, Want};
 use super::{App, Wake};
 
 /// A fully-resolved worktree mutation, ready for the worker (absolute paths,
@@ -392,16 +393,16 @@ impl App {
                 }
                 WorktreeCompletion::InteractiveCreate => {
                     // Mirror the former synchronous `W n` completion, now that the
-                    // checkout ran off-thread: chdir the focused column into the
-                    // new tree (`chdir` refreshes its listing), or surface the
+                    // checkout ran off-thread: open the new tree in the focused
+                    // column, or surface the
                     // add error. Harpoon reconciles either way (as the inline
                     // handler did).
                     match created_path {
                         Some(path) => {
                             self.state
                                 .flash_info(format!("created worktree: {}", path.display()));
-                            if still_active && let Err(e) = self.state.chdir(&path) {
-                                self.state.flash_error(format!("chdir: {e:#}"));
+                            if still_active {
+                                self.open_folder(Want::new(path, Seek::Folder, "chdir"));
                             }
                         }
                         None => {

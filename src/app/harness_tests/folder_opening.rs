@@ -75,6 +75,7 @@ impl Loop {
         }
         self.app
             .settle_typed_ahead(&mut self.ctx, &mut self.terminal, &self.fg);
+        self.app.settle_folder_answers();
     }
 
     /// Drain what landed, as each pass begins.

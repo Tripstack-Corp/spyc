@@ -5,12 +5,12 @@
 use super::*;
 use crate::app::Mode;
 use crate::app::file_ops::{FileOp, FileOutcome, run_file_op};
-use crate::app::state::folder::{After, DROPPED, FolderRead, Want};
+use crate::app::state::folder::{DROPPED, Found, Seek, Want};
 use crate::app::state::{Side, ZoomTarget};
 use crate::mcp_cmd::{McpCommand, McpResponse};
 
 /// Do what a worker does with `op`, here, up to the landing.
-pub(super) fn read_now(op: FileOp) -> (u64, Result<FolderRead, String>) {
+pub(super) fn read_now(op: FileOp) -> (u64, Result<Found, String>) {
     match run_file_op(op) {
         FileOutcome::FolderOpened { number, read } => (number, read),
         _ => panic!("a folder read"),
@@ -23,13 +23,7 @@ pub(super) fn lists(on: &Loop, name: &str) -> bool {
 }
 
 pub(super) fn opens(path: PathBuf) -> Want {
-    Want {
-        path,
-        focus: None,
-        on_ok: None,
-        err_prefix: "chdir",
-        after: After::Stay,
-    }
+    Want::new(path, Seek::Folder, "chdir")
 }
 
 /// What a run of keys leaves behind it.

@@ -110,9 +110,14 @@ on the folder you are in, and after a moment the prompt line says `opening`.
 - **Esc** gives up and stays where you are. It drops the keys typed since and any
   `spyc -c` command still waiting.
 
-This covers `Enter`, `e`, `u`, `:cd` and the keys that go to a known place
-(`gh`, `gs`, `gp`, `gw`, marks). A harpoon slot, `J`, `gf` and the pickers still
-wait for the folder.
+This holds however you got there: `Enter`, `e`, `u`, `:cd`, the keys that go to
+a known place (`gh`, `gs`, `gp`, `gw`, marks), `J` and its history, a harpoon
+slot, `gf`, the `F` and worktree pickers and an agent's
+`navigate_to`.
+
+- **`gf`, `gF` and a path opened from `^a u`** take the keyboard to the list. If
+  no path is found, it goes back to the pane.
+- **Asking for another folder** before the first has opened drops the first.
 
 ## Two columns
 

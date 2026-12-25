@@ -72,6 +72,7 @@ fn codex_gf_and_gf_line_navigate_to_printed_files() {
                     .any(|fx| matches!(fx, Effect::ReadPaneText { .. }))
             );
             execute_text_effects(&mut app, effects);
+            app.land_open_folders();
             let col = app.state.cur();
             assert_eq!(
                 col.rows[col.cursor.index].path,

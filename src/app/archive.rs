@@ -16,6 +16,7 @@ use crate::archive::{Journal, journal::StagedStats};
 
 use super::archive_ops::{ArchiveOp, ArchiveOutcome, MaterializeThen, mount_notes};
 use super::state::ProjectId;
+use super::state::folder::{Seek, Want};
 use super::{App, Effect, Mode, Prompt, PromptKind};
 
 mod command;
@@ -767,9 +768,7 @@ impl App {
     /// Move the focused column to a mount's root.
     fn enter_mount(&mut self, archive: &Path) {
         self.state.mounts.touch(archive);
-        if let Err(e) = self.state.chdir(archive) {
-            self.state.flash_error(format!("archive: {e:#}"));
-        }
+        self.open_folder(Want::new(archive.to_path_buf(), Seek::Folder, "archive"));
     }
 
     /// Archives that must not be evicted: one a column is standing in, or one

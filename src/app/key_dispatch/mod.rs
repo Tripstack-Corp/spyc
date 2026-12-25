@@ -684,9 +684,7 @@ impl App {
                         self.state.cur().list_generation.wrapping_add(1);
                 }
             }
-            BoundAction::Jump(path) => {
-                let _ = self.state.jump_to(path);
-            }
+            BoundAction::Jump(path) => return Ok(self.jump_to(path)),
             BoundAction::Command(cmd) => {
                 // Dispatch exactly like typed `:` input (table commands +
                 // `:!`/`:;` shell). Gated to $HOME config via `is_executing`.

@@ -1,0 +1,171 @@
+//! What a path asked for leads to, found where the folder is read: on a
+//! worker, since each look at the disk can take as long as the folder.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context as _, Result, bail};
+
+use crate::spyc_debug;
+
+/// How the path asked for leads to the folder to open.
+#[derive(Debug, Default)]
+pub(in crate::app) enum Seek {
+    /// It is the folder.
+    #[default]
+    Folder,
+    /// It may lead to a file, which is then the answer.
+    OrFile,
+    /// It is the folder, or a file in it once every link is followed: `J`, and
+    /// `navigate_to`.
+    LeadsTo,
+    /// It is the folder, or a file in it as it is listed there: a harpoon slot.
+    Lists,
+    /// The pane printed it: a quick select.
+    Named(Bases),
+    /// It is the newest one in these lines that exists: `gf`.
+    Printed(Vec<String>, Bases),
+}
+
+/// What a path printed in the pane is resolved against.
+#[derive(Debug)]
+pub(in crate::app) struct Bases {
+    pub pane_cwd: PathBuf,
+    pub column_dir: PathBuf,
+    pub column_root: Option<PathBuf>,
+    pub home: Option<PathBuf>,
+}
+
+/// Where a [`Seek`] led.
+pub(super) enum Place {
+    /// `row` is what to put the cursor on, at `line`.
+    Folder {
+        path: PathBuf,
+        row: Option<PathBuf>,
+        line: Option<usize>,
+    },
+    /// The column stands in it already, and it isn't to be read again.
+    Same {
+        row: PathBuf,
+        line: Option<usize>,
+    },
+    NotAFolder,
+}
+
+impl Place {
+    const fn folder(path: PathBuf) -> Self {
+        Self::Folder {
+            path,
+            row: None,
+            line: None,
+        }
+    }
+
+    /// `path`, or the folder that lists it, by the name the listing gives it.
+    fn listing(path: &Path) -> Result<Self> {
+        if path.is_dir() {
+            return Ok(Self::folder(path.to_path_buf()));
+        }
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            bail!("{} is in no folder", path.display());
+        };
+        let folder = std::fs::canonicalize(parent)
+            .with_context(|| format!("resolving {}", parent.display()))?;
+        Ok(Self::Folder {
+            row: Some(folder.join(name)),
+            path: folder,
+            line: None,
+        })
+    }
+}
+
+impl Bases {
+    /// Blocks: finding the pane's root `stat`s up the tree.
+    fn list(&self) -> Vec<PathBuf> {
+        crate::app::navigate::path_ref_bases(
+            &self.pane_cwd,
+            &self.column_dir,
+            self.column_root.as_deref(),
+            self.home.as_deref(),
+        )
+    }
+
+    /// `path` as the pane printed it, under the first base that holds it; with
+    /// none, under the listing dir, so that the miss names a path.
+    fn resolve(&self, path: &Path) -> PathBuf {
+        if path.is_absolute() {
+            return path.to_path_buf();
+        }
+        self.list()
+            .into_iter()
+            .map(|base| base.join(path))
+            .find(|p| p.exists())
+            .unwrap_or_else(|| self.column_dir.join(path))
+    }
+}
+
+impl Seek {
+    /// Follow it from `path`: absolute, but as the user gave it. Blocks for as
+    /// long as the disk takes.
+    pub(super) fn follow(self, path: &Path) -> Result<Place> {
+        match self {
+            Self::Folder => Ok(Place::folder(path.to_path_buf())),
+            Self::OrFile if crate::fs::target_is_dir(path) => Ok(Place::folder(path.to_path_buf())),
+            Self::OrFile => Ok(Place::NotAFolder),
+            // The path is named: "No such file or directory" alone would say
+            // nothing about which.
+            Self::LeadsTo => {
+                let real = std::fs::canonicalize(path)
+                    .with_context(|| format!("resolving {}", path.display()))?;
+                Place::listing(&real)
+            }
+            Self::Lists => {
+                if !path.exists() {
+                    let name = path.file_name().unwrap_or(path.as_os_str());
+                    bail!("gone — {}", name.to_string_lossy());
+                }
+                Place::listing(path)
+            }
+            Self::Named(bases) => {
+                let path = bases.resolve(path);
+                if !path.exists() {
+                    bail!("path not found: {}", path.display());
+                }
+                Place::listing(&path)
+            }
+            Self::Printed(lines, bases) => bases.newest_in(&lines),
+        }
+    }
+}
+
+impl Bases {
+    fn newest_in(&self, lines: &[String]) -> Result<Place> {
+        let bases = self.list();
+        spyc_debug!("gf: {} lines from pane, bases={bases:?}", lines.len());
+        for (i, line) in lines.iter().enumerate() {
+            if !line.trim().is_empty() {
+                spyc_debug!("gf line[{i}]: {:?}", line);
+            }
+        }
+        let Some(found) = crate::app::navigate::find_path_ref(lines, &bases) else {
+            bail!("no path reference found in pane output");
+        };
+        spyc_debug!("gf: found path={:?}, line={:?}", found.path, found.line);
+        Ok(match Place::listing(&found.path)? {
+            Place::Folder {
+                path,
+                row: Some(row),
+                ..
+            } => {
+                let line = found.line;
+                // Its picks and filter stay.
+                if path == self.column_dir {
+                    Place::Same { row, line }
+                } else {
+                    let row = Some(row);
+                    Place::Folder { path, row, line }
+                }
+            }
+            place => place,
+        })
+    }
+}

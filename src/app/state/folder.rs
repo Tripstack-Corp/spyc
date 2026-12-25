@@ -14,7 +14,11 @@ use crate::fs::Listing;
 
 mod install;
 mod opening;
-pub(in crate::app) use opening::{After, DROPPED, FolderOpen, Folders, Opening, TypedAhead, Want};
+mod seek;
+pub(in crate::app) use opening::{
+    After, DROPPED, FolderOpen, Folders, Found, Opening, TypedAhead, Want,
+};
+pub(in crate::app) use seek::{Bases, Seek};
 
 /// A folder a column is to open, with what the Model knows that the read needs.
 #[derive(Debug)]
@@ -26,8 +30,6 @@ pub struct FolderRequest {
     known: KnownRepo,
     /// Walk the repository's status too: no git worker will.
     walk: bool,
-    /// The path may lead to a file, which is then the answer.
-    may_be_a_file: bool,
 }
 
 /// What the column holds of the repository it is in. A read that lands in the
@@ -59,6 +61,9 @@ pub enum FolderRead {
     OnDisk(Box<FolderOnDisk>),
     /// The path leads to no folder, which the request allowed for.
     NotAFolder,
+    /// The folder the column stands in, which has what is asked for and isn't
+    /// read again.
+    Same,
 }
 
 /// A folder on disk, listed. `listing.dir` is its canonical path.
@@ -86,9 +91,6 @@ impl FolderRequest {
     /// Resolve the path, list the folder and look its repository up. Blocks
     /// for as long as the disk takes.
     pub fn read(self) -> Result<FolderRead> {
-        if self.may_be_a_file && !crate::fs::target_is_dir(&self.path) {
-            return Ok(FolderRead::NotAFolder);
-        }
         // A path inside a mounted archive is virtual: there is no directory to
         // canonicalize, since the "directory" is a file. It is found by the
         // form the mount is keyed by.
@@ -172,7 +174,7 @@ mod tests {
             let read = s.folder_request(Side::Left, &repo.join("sub")).read();
             match read.unwrap() {
                 FolderRead::OnDisk(folder) => folder.repo.place.gitdir,
-                FolderRead::InMount(_) | FolderRead::NotAFolder => panic!("a folder on disk"),
+                _ => panic!("a folder on disk"),
             }
         };
         assert_eq!(gitdir(&here), Some(known));

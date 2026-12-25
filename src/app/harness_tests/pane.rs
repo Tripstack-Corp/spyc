@@ -914,6 +914,7 @@ fn jump_to_pane_path_missing_flashes_not_found() {
         let mut app = App::test_app(start);
         let before = app.state.active_project().left.listing.dir.clone();
         app.jump_to_pane_path("/no/such/path/xyz123");
+        app.land_open_folders();
         assert_eq!(
             app.state.active_project().left.listing.dir,
             before,
@@ -977,6 +978,7 @@ fn quick_select_uppercase_path_label_dispatches_open() {
         app.view.quick_select = Some(qs_path_overlay("/no/such/qs/path/zzz"));
         app.handle_key(KeyEvent::new(KeyCode::Char('A'), KeyModifiers::empty()))
             .unwrap();
+        app.land_open_folders();
         assert!(
             app.view.quick_select.is_none(),
             "label commit closes the overlay"
