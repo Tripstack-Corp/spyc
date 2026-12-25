@@ -42,6 +42,13 @@ pub fn listed(dirs: &Dirs) -> String {
     })
 }
 
+/// Whether an archive is being read again: the list of the files spyc puts in
+/// its tree is there from before that of its unwritten changes goes.
+fn is_read_again(dirs: &Dirs) -> bool {
+    let mut names = std::fs::read_dir(archives(dirs)).unwrap().flatten();
+    names.any(|e| e.file_name().to_string_lossy().ends_with(".reading"))
+}
+
 /// How many files under `dir` hold `text` as `b.txt`.
 pub fn copies_of_b(dir: &Path, text: &str) -> usize {
     let copies = files_named(dir, "b.txt").into_iter();
@@ -383,10 +390,7 @@ fn a_save_made_while_a_read_that_fails_runs_outlives_a_kill() {
     std::fs::write(emptied_tree(&dirs, a).join("b.txt"), LATEST).unwrap();
     std::fs::write(dirs.project.join(ZIP), "no archive\n").unwrap();
     drop(held);
-    eventually("the read has failed", || {
-        let mut names = std::fs::read_dir(archives(&dirs)).unwrap().flatten();
-        !names.any(|e| e.file_name().to_string_lossy().ends_with(".reading"))
-    });
+    eventually("the read has failed", || !is_read_again(&dirs));
     send_signal(
         spyc.child.process_id().expect("its pid"),
         rustix::process::Signal::KILL,
@@ -482,6 +486,10 @@ fn another_file_is_put_in_under_a_renamed_members_old_name(point: Option<&str>) 
         in_zip(&zip, "b.txt").as_deref() == Some("a new b\n")
     });
     assert_eq!(in_zip(&zip, "old.txt").as_deref(), Some("as archived\n"));
+    // Until then a quit asks about later changes, and afterwards there are none.
+    eventually("the archive is open again", || {
+        listed(&dirs).is_empty() && !is_read_again(&dirs)
+    });
     spyc.type_keys(b":q\r");
     assert!(spyc.exit().success(), "{:?}", spyc.text());
 }
