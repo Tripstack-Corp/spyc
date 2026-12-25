@@ -1152,6 +1152,51 @@ fn a_window_resized_back_as_the_client_attaches_again_reaches_the_jar() {
     a_resize_as_the_client_attaches_again_reaches_the_jar((30, 90), (24, 80));
 }
 
+/// A window that goes to another size and back between two of the client's
+/// looks has lost cells (#1885): the program is told to draw again, though it
+/// has the size it had, and never hears the size in between. One that comes
+/// back later is told each size once.
+#[test]
+fn a_window_back_at_its_size_between_two_looks_is_told_to_the_program() {
+    let pauses = Pauses::new(&[]);
+    let sizes = pauses.dir.path().join("sizes");
+    let jar = Jar::start_running(&[], &test_programs::notes_each_size_in(&sizes));
+    // Printed before the client attaches, so it is never shown: the program
+    // hears of a change from here on.
+    let mut patience = patience::Patience::new("the program to be ready");
+    while jar
+        .described("log")
+        .is_none_or(|log| log.contains(" 0 printed"))
+    {
+        patience.tick(|| format!("the jar's log: {:?}", jar.described("log")));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let term = Attached::owning(&jar, &pauses.env("attach-size-look"));
+    let told = || std::fs::read_to_string(&sizes).unwrap_or_default();
+    let mut want = told();
+    let wait_told = |want: &str| {
+        patience::until_seen(
+            "the program to hear of the window",
+            Duration::from_millis(20),
+            || told().len() >= want.len(),
+            || format!("it heard {:?}, not {want:?}", told()),
+        );
+        assert_eq!(told(), want);
+    };
+    pauses.make("attach-size-look");
+    let look = pauses.reached("attach-size-look");
+    term.resize(24, 40);
+    term.resize(24, 80);
+    drop(look);
+    want.push_str("24 80\n");
+    wait_told(&want);
+    for (rows, cols) in [(30, 100), (24, 80)] {
+        term.resize(rows, cols);
+        want = format!("{want}{rows} {cols}\n");
+        wait_told(&want);
+    }
+}
+
 /// A terminal that has never been given a size (a serial console, a
 /// container's before its first resize) reads as 0 there: the jar hears 24
 /// rows or 80 columns for that side, and the real size once the terminal has
