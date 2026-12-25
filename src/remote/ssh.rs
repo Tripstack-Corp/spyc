@@ -530,14 +530,15 @@ impl Master {
         }
     }
 
-    /// The last line the master's `ssh` said, or that it said nothing.
+    /// Why the master's `ssh` ended, in its words ([`why_ended`]); empty when
+    /// it said nothing.
     fn last_said(&self) -> String {
         let text = crate::child_io::written(
             &mut self.said.lock().unwrap_or_else(PoisonError::into_inner),
             OUTPUT_MAX,
         )
         .unwrap_or_default();
-        last_line(&String::from_utf8_lossy(&text))
+        why_ended(&String::from_utf8_lossy(&text))
     }
 
     /// End the master and what it started, by its own pid ([`Leader::end`]),
@@ -619,6 +620,24 @@ fn answer(out: &str) -> &str {
         rest = after;
     }
     out
+}
+
+/// The line of `said`, all an `ssh` said, that tells why it ended.
+///
+/// Its last, but for a host reached through a jump host's `ssh` or a
+/// `ProxyCommand`: that one says the reason, then spyc's `ssh` only that the
+/// pipe to it closed, naming its end `UNKNOWN port`. The last line before
+/// those is taken there.
+fn why_ended(said: &str) -> String {
+    let closed = |l: &str| l.contains("UNKNOWN port") || l.starts_with("kex_exchange_");
+    let last = last_line(said);
+    if !closed(&last) {
+        return last;
+    }
+    said.lines()
+        .map(str::trim)
+        .rfind(|l| !l.is_empty() && !closed(l))
+        .map_or(last, str::to_string)
 }
 
 /// The last line of `text` that says something.
@@ -1035,6 +1054,24 @@ mod tests {
             "a script that says nothing"
         );
         assert_eq!(answer("no such shell\n"), "no such shell\n");
+    }
+
+    /// A jump host's reason is shown, not that spyc's own `ssh` then found
+    /// its pipe closed; with no reason given, that is.
+    #[test]
+    fn a_jump_hosts_reason_is_shown() {
+        let closed = "kex_exchange_identification: Connection closed by remote host\n\
+                      Connection closed by UNKNOWN port 65535\n";
+        assert_eq!(
+            why_ended(&format!("Host key verification failed.\r\n{closed}")),
+            "Host key verification failed."
+        );
+        assert_eq!(why_ended(closed), "Connection closed by UNKNOWN port 65535");
+        assert_eq!(
+            why_ended("a warning\nme@h: Permission denied (publickey).\n"),
+            "me@h: Permission denied (publickey)."
+        );
+        assert_eq!(why_ended(""), "");
     }
 
     /// The last line that says something is what a failure shows.
