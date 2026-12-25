@@ -112,6 +112,9 @@ intraline = "char"             # intra-line highlight granularity: "char" | "wor
 [delete]
 confirm = true                 # y/N prompt before R / dd; false = yolo (still recoverable in the graveyard)
 
+[remote.hosts]
+buildbox = "buildbox"          # a host for `:remote connect`: its name, then its ssh alias (your own files only)
+
 [ui]
 menu_hints = "fade"            # a clicked menu row names its key: "fade" (until learned), "always", or "off"
 menu_hints_fade_after = 3      # key presses of an action before its hint stops (min 1)

@@ -508,6 +508,10 @@ const SECTIONS: &[Section] = &[
                 ":make [target]",
                 "run a Makefile target in the pager; bare, the make menu",
             ),
+            (
+                ":remote connect <host>",
+                "connect to a [remote.hosts] host, put this build there",
+            ),
             (":pause / :pause N", "pause a backgrounded task (SIGSTOP)"),
             (":resume / :resume N", "resume a paused task (SIGCONT)"),
             (

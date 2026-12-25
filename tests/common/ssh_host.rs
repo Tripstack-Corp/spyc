@@ -16,6 +16,15 @@
 //! [`SshHost::drop_reverse`] cancels a reverse forward, and
 //! [`SshHost::reconnect`] makes a new connection with the same forwards.
 //!
+//! The far side's `PATH` starts with a directory of the test's own
+//! ([`SshHost::far_bin`]), so a test puts a program there in place of a
+//! system one: [`SshHost::put_far`] one that says a fixed line, and
+//! [`SshHost::hold_far`] one held where the test chooses, until it lets it
+//! go ([`Held`]), the point at which a test kills or stalls the link. A
+//! client of the test's own, a master spyc makes say, reaches the far side
+//! through [`SshHost::client`]: the harness's configuration, keys and
+//! `known_hosts`, and none of the account's.
+//!
 //! Where it runs: on Linux wherever `sshd`, `ssh` and `ssh-keygen` are
 //! found, and on macOS only when `SPYC_TEST_SSHD` names an `sshd`, so a
 //! test run on a Mac makes no key unasked. Elsewhere [`SshHost::start`]
@@ -32,7 +41,7 @@
 
 #![allow(dead_code)]
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -195,6 +204,56 @@ pub struct SshHost {
     said: Said,
 }
 
+/// How a client reaches the far side ([`SshHost::client`]): its program,
+/// the arguments it takes before any of its own, and its environment, a
+/// variable with no value taken out.
+#[derive(Clone, Debug)]
+pub struct Client {
+    pub program: PathBuf,
+    pub args: Vec<OsString>,
+    pub env: Vec<(OsString, Option<OsString>)>,
+    pub host: &'static str,
+}
+
+/// A program on the far side held until the test lets it go
+/// ([`SshHost::hold_far`]). Dropped, it lets the program go and takes it
+/// off the far side's `PATH`.
+pub struct Held {
+    program: PathBuf,
+    began: PathBuf,
+    go: PathBuf,
+}
+
+impl Held {
+    /// Wait until the far side has run the program as far as its hold.
+    pub fn wait_began(&self, said: impl Fn() -> String) {
+        let mut patience = Patience::new("the held program on the far side to start");
+        while !self.began.exists() {
+            patience.tick(&said);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Let the program go: it fails, as the step it stood in for.
+    pub fn go(&self) {
+        crate::fork_lock::write_file(&self.go, b"")
+            .unwrap_or_else(|e| panic!("let the held program go: {e}"));
+    }
+
+    /// Take the program off the far side's `PATH`, so the system's runs
+    /// again; one already held stays held.
+    pub fn remove(&self) {
+        let _ = std::fs::remove_file(&self.program);
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.remove();
+        let _ = crate::fork_lock::write_file(&self.go, b"");
+    }
+}
+
 /// A stalled link: the far side's `sshd` processes stopped until this is
 /// dropped.
 pub struct Stall {
@@ -220,8 +279,15 @@ impl SshHost {
     /// are missing, said on standard error. Fails on CI's Linux jobs instead
     /// of skipping.
     pub fn start() -> Option<Self> {
+        Self::start_far_env(&[])
+    }
+
+    /// [`Self::start`], the far side's environment also holding `vars`
+    /// (sshd's `SetEnv`), each value without a double quote. A `HOME`
+    /// among them is the far side's in place of [`Self::remote_dir`].
+    pub fn start_far_env(vars: &[(&str, &str)]) -> Option<Self> {
         match find_tools() {
-            Ok(tools) => Some(Self::start_with(tools)),
+            Ok(tools) => Some(Self::start_with_far_env(tools, vars)),
             Err(missing) => match when_missing(missing, must_run_here()) {
                 Missing::Skip(why) => {
                     eprintln!("skipped, no remote host: {why}");
@@ -234,13 +300,18 @@ impl SshHost {
 
     /// A remote host run with `tools`, its connection made.
     pub fn start_with(tools: Tools) -> Self {
+        Self::start_with_far_env(tools, &[])
+    }
+
+    /// [`Self::start_with`], the far side's environment also holding `vars`.
+    pub fn start_with_far_env(tools: Tools, vars: &[(&str, &str)]) -> Self {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::Builder::new()
             .prefix("rj")
             .permissions(std::fs::Permissions::from_mode(0o700))
             .tempdir_in(std::env::temp_dir())
             .expect("the remote host's scratch directory");
-        for sub in ["local", "remote", "local-home"] {
+        for sub in ["local", "remote", "local-home", "far-bin"] {
             std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
                 .create(dir.path().join(sub))
                 .expect("a side's directory");
@@ -259,7 +330,22 @@ impl SshHost {
             format!("{HOST} {}", read("host_key.pub")),
         )
         .expect("write known_hosts");
-        let sshd = start_sshd(&tools, root, &said);
+        let home = match vars.iter().find(|(key, _)| *key == "HOME") {
+            Some((_, value)) => (*value).to_string(),
+            None => root.join("remote").display().to_string(),
+        };
+        let far_env = vars.iter().fold(String::new(), |mut words, (key, value)| {
+            use std::fmt::Write as _;
+            assert!(
+                !key.contains('"') && !value.contains('"'),
+                "a far variable without a double quote: {key}={value}"
+            );
+            if *key != "HOME" {
+                let _ = write!(words, " \"{key}={value}\"");
+            }
+            words
+        });
+        let sshd = start_sshd(&tools, root, &said, &home, &far_env);
         let mut host = Self {
             tools,
             dir,
@@ -277,14 +363,91 @@ impl SshHost {
         self.dir.path().join("local")
     }
 
-    /// The far side's `HOME`, where its sockets go too.
+    /// The far side's `HOME`, where its sockets go too, unless the host
+    /// was started with a `HOME` of the test's.
     pub fn remote_dir(&self) -> PathBuf {
         self.dir.path().join("remote")
+    }
+
+    /// The port the far side's `sshd` listens on, as the client's
+    /// configuration names it.
+    pub fn port(&self) -> u16 {
+        let config = std::fs::read_to_string(self.dir.path().join("ssh_config"))
+            .expect("read the client's configuration");
+        config
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("Port "))
+            .and_then(|port| port.trim().parse().ok())
+            .expect("the client's configuration names the port")
     }
 
     /// What `sshd` and `ssh` have said, for a failure's message.
     pub fn said(&self) -> String {
         self.said.text()
+    }
+
+    /// The directory first on the far side's `PATH`.
+    pub fn far_bin(&self) -> PathBuf {
+        self.dir.path().join("far-bin")
+    }
+
+    /// How a client of the test's own reaches the far side: `ssh` with this
+    /// host's configuration, the near side's `HOME`, no agent. A client
+    /// that names its own `ControlPath` on the command line makes a
+    /// connection of its own.
+    pub fn client(&self) -> Client {
+        Client {
+            program: self.tools.ssh.clone(),
+            args: vec![
+                OsString::from("-F"),
+                self.dir.path().join("ssh_config").into_os_string(),
+            ],
+            env: vec![
+                (
+                    OsString::from("HOME"),
+                    Some(self.dir.path().join("local-home").into_os_string()),
+                ),
+                (OsString::from("SSH_AUTH_SOCK"), None),
+            ],
+            host: HOST,
+        }
+    }
+
+    /// Put `name` on the far side's `PATH`, a program that prints `line`
+    /// and ends, in place of the system's.
+    pub fn put_far(&self, name: &str, line: &str) {
+        assert!(!line.contains('\''), "a line with no single quote: {line}");
+        crate::fork_lock::write_program(
+            self.far_bin().join(name),
+            format!("#!/bin/sh\necho '{line}'\n"),
+        )
+        .unwrap_or_else(|e| panic!("put {name} on the far side: {e}"));
+    }
+
+    /// Fault point: put `name` on the far side's `PATH`, a program that
+    /// runs `before` (a shell line, given its input and output), then holds
+    /// until the [`Held`] lets it go, and then fails. A test waits for
+    /// [`Held::wait_began`], then kills or stalls the link.
+    pub fn hold_far(&self, name: &str, before: &str) -> Held {
+        let held = Held {
+            program: self.far_bin().join(name),
+            began: self.dir.path().join(format!("{name}.began")),
+            go: self.dir.path().join(format!("{name}.go")),
+        };
+        crate::fork_lock::write_program(
+            &held.program,
+            crate::test_programs::far_side_held(&held.began, &held.go, before),
+        )
+        .unwrap_or_else(|e| panic!("put a held {name} on the far side: {e}"));
+        held
+    }
+
+    /// How many connections the far side's `sshd` serves: its children.
+    pub fn connections(&self) -> usize {
+        children(self.sshd.id())
+            .iter()
+            .filter(|(_, name)| is_sshd(name))
+            .count()
     }
 
     /// `ssh` with this host's configuration, its `HOME` the near side's
@@ -406,19 +569,14 @@ impl SshHost {
     /// The far side of the connection: the `sshd` processes under the
     /// listener, one connection's.
     pub fn far_end_pids(&self) -> Vec<u32> {
-        let table = processes();
         let mut found = Vec::new();
         let mut parents = vec![self.sshd.id()];
         while let Some(parent) = parents.pop() {
-            for (pid, ppid, name) in &table {
-                if *ppid == parent && !found.contains(pid) {
-                    parents.push(*pid);
-                    if name
-                        .rsplit('/')
-                        .next()
-                        .is_some_and(|n| n.starts_with("sshd"))
-                    {
-                        found.push(*pid);
+            for (pid, name) in children(parent) {
+                if !found.contains(&pid) {
+                    parents.push(pid);
+                    if is_sshd(&name) {
+                        found.push(pid);
                     }
                 }
             }
@@ -505,29 +663,56 @@ fn signal(pid: u32, sig: rustix::process::Signal) {
     }
 }
 
-/// Every process: its pid, its parent's and its name, as `ps` says.
-fn processes() -> Vec<(u32, u32, String)> {
-    use std::io::{Read, Seek};
-    let mut out = tempfile::tempfile().expect("a file for ps");
-    let to = out.try_clone().expect("ps's output");
-    let ran = Command::new(crate::fork_lock::tool("ps"))
-        .args(["-A", "-o", "pid=,ppid=,comm="])
-        .stdin(Stdio::null())
-        .stdout(to)
-        .stderr(Stdio::null())
-        .fork_status();
-    assert!(ran.is_ok_and(|s| s.success()), "ps ran");
-    let mut said = String::new();
-    out.rewind().expect("rewind ps's output");
-    out.read_to_string(&mut said).expect("read ps's output");
-    said.lines()
+/// Whether a process's name, a path on macOS, is one of `sshd`'s.
+fn is_sshd(name: &str) -> bool {
+    name.rsplit('/')
+        .next()
+        .is_some_and(|n| n.starts_with("sshd"))
+}
+
+/// The processes `parent` started that still run: each one's pid and name.
+/// Only its own are asked about, so a test on a user's machine reads nothing
+/// of any other program there.
+fn children(parent: u32) -> Vec<(u32, String)> {
+    let pids = listed("pgrep", &["-P", &parent.to_string()], &[0, 1])
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(",");
+    if pids.is_empty() {
+        return Vec::new();
+    }
+    listed("ps", &["-o", "pid=,comm=", "-p", &pids], &[0, 1])
+        .lines()
         .filter_map(|line| {
             let mut fields = line.split_whitespace();
             let pid = fields.next()?.parse().ok()?;
-            let ppid = fields.next()?.parse().ok()?;
-            Some((pid, ppid, fields.collect::<Vec<_>>().join(" ")))
+            Some((pid, fields.collect::<Vec<_>>().join(" ")))
         })
         .collect()
+}
+
+/// What the program `name` prints, which must end with one of `codes`: 1 is
+/// `pgrep`'s and `ps`'s for a process that isn't there. Read from a file, as
+/// a pipe's end waits for every process that holds it.
+pub fn listed(name: &str, args: &[&str], codes: &[i32]) -> String {
+    use std::io::{Read, Seek};
+    let mut out = tempfile::tempfile().expect("a file for its output");
+    let to = out.try_clone().expect("its output");
+    let ran = Command::new(crate::fork_lock::tool(name))
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(to)
+        .stderr(Stdio::null())
+        .fork_status()
+        .unwrap_or_else(|e| panic!("run {name}: {e}"));
+    assert!(
+        ran.code().is_some_and(|c| codes.contains(&c)),
+        "{name} {args:?}: {ran}"
+    );
+    let mut said = String::new();
+    out.rewind().expect("rewind its output");
+    out.read_to_string(&mut said).expect("read its output");
+    said
 }
 
 /// `s` in single quotes, for a shell.
@@ -560,12 +745,13 @@ fn free_port() -> u16 {
 }
 
 /// The `sshd` of the far side, listening, and the client's configuration
-/// that reaches it, both under `root`. A port taken between its choice and
-/// `sshd`'s bind is chosen again.
-fn start_sshd(tools: &Tools, root: &Path, said: &Said) -> Child {
+/// that reaches it, both under `root`, the far side's `HOME` `home` and
+/// its environment holding `far_env`'s `SetEnv` words too. A port taken
+/// between its choice and `sshd`'s bind is chosen again.
+fn start_sshd(tools: &Tools, root: &Path, said: &Said, home: &str, far_env: &str) -> Child {
     loop {
         let port = free_port();
-        write_configs(root, port);
+        write_configs(root, port, &helper_paths(&tools.sshd), home, far_env);
         let mut sshd = Command::new(&tools.sshd)
             .args(["-D", "-e", "-f"])
             .arg(root.join("sshd_config"))
@@ -601,8 +787,40 @@ fn start_sshd(tools: &Tools, root: &Path, said: &Said) -> Child {
     }
 }
 
-/// `sshd_config` and `ssh_config` under `root`, for `port`.
-fn write_configs(root: &Path, port: u16) {
+/// The `sshd_config` lines naming `sshd`'s helpers when they sit beside it
+/// in a tree of their own (`<prefix>/sbin/sshd`, `<prefix>/lib/ssh/`), as
+/// in OpenSSH unpacked outside the system for a test: an `sshd` from 9.8 on
+/// runs its `sshd-session` (and from 10.0 its `sshd-auth`) by a path it was
+/// built with, which there names nothing. None for a system's `sshd` whose
+/// helpers are where it was built to look, or that has none.
+fn helper_paths(sshd: &Path) -> String {
+    let Some(lib) = sshd
+        .parent()
+        .and_then(Path::parent)
+        .map(|prefix| prefix.join("lib/ssh"))
+    else {
+        return String::new();
+    };
+    use std::fmt::Write as _;
+    let mut lines = String::new();
+    for (key, name) in [
+        ("SshdSessionPath", "sshd-session"),
+        ("SshdAuthPath", "sshd-auth"),
+    ] {
+        let helper = lib.join(name);
+        let built_in = Path::new("/usr/lib/ssh").join(name);
+        if helper.is_file() && helper != built_in {
+            let _ = writeln!(lines, "{key} {}", helper.display());
+        }
+    }
+    lines
+}
+
+/// `sshd_config` and `ssh_config` under `root`, for `port`, with
+/// `helpers` (`helper_paths`), the far side's `HOME` `home` and
+/// `far_env` (`SetEnv` words). The far side takes `XDG_STATE_HOME` and
+/// `XDG_RUNTIME_DIR` from a client that sends them (`SendEnv`).
+fn write_configs(root: &Path, port: u16, helpers: &str, home: &str, far_env: &str) {
     let at = |name: &str| root.join(name).display().to_string();
     let sshd = format!(
         "ListenAddress 127.0.0.1\n\
@@ -618,11 +836,13 @@ fn write_configs(root: &Path, port: u16) {
          AllowStreamLocalForwarding yes\n\
          StreamLocalBindUnlink yes\n\
          PermitUserRC no\n\
-         SetEnv \"HOME={home}\"\n\
-         LogLevel VERBOSE\n",
+         AcceptEnv XDG_STATE_HOME XDG_RUNTIME_DIR\n\
+         SetEnv \"HOME={home}\" \"PATH={far_bin}:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin\"{far_env}\n\
+         LogLevel VERBOSE\n\
+         {helpers}",
         host_key = at("host_key"),
         authorized = at("authorized_keys"),
-        home = at("remote"),
+        far_bin = at("far-bin"),
     );
     let ssh = format!(
         "Host {HOST}\n\

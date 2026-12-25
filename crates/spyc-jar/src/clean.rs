@@ -129,15 +129,17 @@ fn cut_front(pieces: &[String], at_most: usize) -> String {
     format!("{}{kept}", front_mark(total - kept.chars().count()))
 }
 
-/// `text` with each control and [`unseen`] character escaped, nothing else.
+/// `text` with each control and [`unseen`] character escaped, and each line
+/// or paragraph separator (U+2028, U+2029), nothing else.
 ///
 /// It escapes as [`shown`] does, with no cut and its spacing kept: for text
 /// whose place bounds and lays it out itself, a HUD cell or the terminal's
-/// title.
+/// title. [`shown`] makes a separator a space; here it would stay, and some
+/// programs that read what spyc prints break a line at one.
 pub fn seen(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        if c.is_control() || unseen(c) {
+        if c.is_control() || unseen(c) || separator(c) {
             out.extend(c.escape_default());
         } else {
             out.push(c);
@@ -146,8 +148,13 @@ pub fn seen(text: &str) -> String {
     out
 }
 
+/// A line or paragraph separator, Unicode's Zl and Zp.
+pub const fn separator(c: char) -> bool {
+    matches!(c, '\u{2028}' | '\u{2029}')
+}
+
 /// [`seen`], a joiner inside a word or an emoji kept as [`shown_joined`]
-/// keeps it.
+/// keeps it, and a line or paragraph separator kept as it is.
 ///
 /// For text that may be handed back as the name it is.
 pub fn seen_joined(text: &str) -> String {
@@ -262,7 +269,8 @@ fn front_mark(hidden: usize) -> String {
 ///
 /// Out: other combining marks and the variation selectors (category Mn), which
 /// change how the character before them looks but reorder and hide nothing; and
-/// the line and paragraph separators (Zl, Zp), which [`shown`] makes a space.
+/// the line and paragraph separators ([`separator`]), which [`shown`] makes a
+/// space and [`seen`] escapes.
 pub const fn unseen(c: char) -> bool {
     matches!(
         c,
@@ -365,6 +373,14 @@ mod tests {
         for c in ['\u{0301}', '\u{FE0F}', 'é', '中', '🦀'] {
             assert_eq!(shown(&format!("a{c}"), 60), format!("a{c}"), "{c:?}");
         }
+    }
+
+    /// A line or paragraph separator breaks a line for some programs that
+    /// read what spyc prints: text whose spacing is kept shows it escaped
+    /// (#2295).
+    #[test]
+    fn a_line_separator_is_escaped_where_the_spacing_is_kept() {
+        assert_eq!(seen("a\u{2028}b\u{2029}c d"), "a\\u{2028}b\\u{2029}c d");
     }
 
     #[test]

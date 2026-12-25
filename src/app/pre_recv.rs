@@ -145,8 +145,9 @@ impl App {
         if self.apply_makefile_reads(terminal, foreground_exec) {
             ctx.draw.mark(3);
         }
-        // A `:pane-info` read landed (woke via `Wake::PaneInfo`).
-        if self.apply_pane_info_reads() {
+        // A `:pane-info` read (`Wake::PaneInfo`) or a remote host's connect
+        // (`Wake::Remote`) landed.
+        if self.apply_pane_info_reads() | self.apply_remote_outcomes() {
             ctx.draw.mark(3);
         }
 

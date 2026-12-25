@@ -28,6 +28,11 @@ pub(super) struct ProjectRuntime {
     pub(super) pane_tabs: Option<PaneTabs>,
     /// `:pane-info`'s reads in this project.
     pub(super) pane_info: super::activity_diagnostics::pane_info::Flight,
+    /// Where this project's `:remote connect` lands (`Effect::RemoteConnect`).
+    pub(super) remote_results: Landing<super::remote_host::RemoteLanded>,
+    /// The hosts this project is connecting now, by name: one connect a
+    /// host at a time.
+    pub(super) remote_connecting: std::collections::HashSet<String>,
     /// Top-area overlay subprocess (`V`/`D`/`;`) — a `PtyHost`. The LEFT
     /// column's (or single / no-split / full-frame `;cmd`) editor / `$PAGER`.
     pub(super) top_overlay: Option<Pane>,
@@ -683,6 +688,13 @@ impl Runtime {
         self.projects
             .iter_mut()
             .filter_map(|(id, project)| Some((*id, project.pane_tabs.as_mut()?)))
+    }
+
+    /// Every open project's runtime, by project.
+    pub(super) fn every_project_mut(
+        &mut self,
+    ) -> impl Iterator<Item = (super::state::ProjectId, &mut ProjectRuntime)> {
+        self.projects.iter_mut().map(|(id, p)| (*id, p))
     }
 
     /// The project holding the live tab `pane_id`, whichever one that is.
