@@ -245,10 +245,9 @@ fn app_with_agent_tab(base: &Path, jars: &TestDir, name: &str) -> App {
     let home = base.join("codex-home");
     let home = (name == "codex").then_some(home.as_path());
     assert!(
-        app.open_pane_tab_in_home(&cmd, &dir, home),
+        app.open_landed_tab_in_home(&cmd, &dir, home),
         "premise: it runs"
     );
-    app.land_started_pane();
     let info = active_info(&mut app);
     info.label = "agent".into();
     assert_eq!(

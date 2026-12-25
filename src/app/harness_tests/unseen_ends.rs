@@ -5,7 +5,7 @@
 //! was drawn answers it. One whose end was seen closes with no question.
 
 use super::projects_close::leader_from_pane;
-use super::projects_open::with_three;
+use super::projects_open::with_three_outside_jars as with_three;
 use super::*;
 use crate::pane::tabs::AsGiven;
 

@@ -65,20 +65,31 @@ impl App {
         self.runtime.jar_place = Some(crate::pane::jar::stand_in_tests::place(jars));
     }
 
-    /// [`Self::open_pane_tab`], its pane landed.
+    /// [`Self::open_landed_tab_in`] where `^a c` would open it.
     pub(crate) fn open_landed_tab(&mut self, cmd: &str) -> bool {
-        let opened = self.open_pane_tab(cmd);
-        if opened {
-            self.land_started_pane();
-        }
-        opened
+        self.open_landed_tab_in(cmd, &self.state.default_pane_cwd())
+    }
+
+    /// [`Self::open_landed_tab_in`], a codex tab's with its launch home.
+    pub(crate) fn open_landed_tab_in_home(
+        &mut self,
+        cmd: &str,
+        cwd: &std::path::Path,
+        home: Option<&std::path::Path>,
+    ) -> bool {
+        let opened = self.open_pane_tab_in_home(cmd, cwd, home);
+        self.land_opened(opened)
     }
 
     /// [`Self::open_pane_tab_in`], its pane landed: one in a jar starts off the
-    /// loop.
+    /// loop, and one outside a jar is there at once.
     pub(crate) fn open_landed_tab_in(&mut self, cmd: &str, cwd: &std::path::Path) -> bool {
         let opened = self.open_pane_tab_in(cmd, cwd);
-        if opened {
+        self.land_opened(opened)
+    }
+
+    fn land_opened(&mut self, opened: bool) -> bool {
+        if opened && self.state.active_project().config.pane.jars {
             self.land_started_pane();
         }
         opened
@@ -305,10 +316,7 @@ impl App {
         cwd: &std::path::Path,
     ) -> String {
         self.as_project(id, |app| {
-            assert!(app.open_pane_tab_in("cat", cwd), "the tab opens");
-            if app.state.active_project().config.pane.jars {
-                app.land_started_pane();
-            }
+            assert!(app.open_landed_tab_in("cat", cwd), "the tab opens");
             let tabs = app.runtime.project().pane_tabs.as_ref().expect("a tab");
             tabs.tabs().last().expect("a tab").info.id.clone()
         })
