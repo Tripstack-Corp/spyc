@@ -564,6 +564,18 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     ),
     (
         "src/pane/closes.rs",
+        "end_far_off_loop",
+        true,
+        "ends the program of a closed tab on another host, through its jar there; a handover closes no tab, so its tabs' far jars are never asked. The writes are the closed tab's own token and mark, and its forward's start mark",
+    ),
+    (
+        "src/pane/closes.rs",
+        "end_far",
+        true,
+        "ends what a closed or quit tab may still run on another host, by that host's word; a handover closes no tab. The writes are the closed tab's own token and mark, and its forward's start mark",
+    ),
+    (
+        "src/pane/closes.rs",
         "end_in_its_jar",
         true,
         "ends the program a closed tab's start was to take back, in its old jar; a tab open at a handover keeps its start, and its jar isn't asked. The write is that jar's start mark, saying it is asked (`start_mark::asking`)",
@@ -1374,6 +1386,22 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "src/pane/jar/place.rs",
         "forget_record",
         "removes a gone jar's record once shown, and a trim's leftover: no session, token or socket",
+    ),
+    (
+        "src/pane/jar/remote/forwards.rs",
+        "ready",
+        "makes the directory the forwards to other hosts' jars listen in: no session, token or socket",
+    ),
+    (
+        "src/pane/jar/remote/mark.rs",
+        "keep",
+        "names a remote tab's jar on its host before its start is sent, on that start's worker: \
+         no session or token, and the next spyc reads it as well as the save",
+    ),
+    (
+        "src/pane/jar/remote/mark.rs",
+        "forget",
+        "removes the name of a jar its host says has gone: no session, token or socket",
     ),
     (
         "src/pane/jar/start_mark.rs",

@@ -255,6 +255,19 @@ pub(super) fn holder_at_most(socket: &Path, wait: Duration) -> Option<Holder> {
     }
 }
 
+/// [`holder`] of a jar on another host, by its owner's own word alone: the pid
+/// its jar gives is that host's ssh server's.
+pub(super) fn holder_far(forward: &Path) -> Option<Holder> {
+    let said = Described::by(forward).ok()?;
+    if !(said.field("owner")).is_some_and(|o| o.starts_with("connected")) {
+        return Some(Holder::Nobody);
+    }
+    Some(holder_by(
+        said.field(OWNER_SPYC).filter(|s| !s.is_empty()),
+        None,
+    ))
+}
+
 /// Who owns a jar that says `said` of itself.
 fn holder_in(said: &Described) -> Holder {
     let field = |key: &str| said.field(key);
@@ -540,7 +553,7 @@ fn try_once(spec: &Spec, socket: &Path, size: (u16, u16), known: &mut Option<Jar
             Err(e) => return silent_or_met(&e),
         }
     }
-    match take(client, welcome, place, socket, size, spec.replay_from) {
+    match take(client, welcome, place, socket, size, spec.replay_from, None) {
         Ok(jarred) => {
             marked.runs(jarred.program);
             marked.keep();
@@ -869,14 +882,16 @@ pub fn owned_elsewhere_now(socket: &Path, wait: Duration) -> Option<OtherSpyc> {
 
 /// A jar that welcomed this spyc as its owner, taken: its snapshot chosen
 /// and its replay asked for, or, for a lapsed capture or task, its replay
-/// asked for from `replay_from`, where its host had read to.
-fn take(
+/// asked for from `replay_from`, where its host had read to. `far` names the
+/// host of a jar on another one, whose program's pid isn't read here.
+pub(super) fn take(
     mut client: Client,
     welcome: Msg,
     place: &Place,
     socket: &Path,
     (rows, cols): (u16, u16),
     replay_from: Option<u64>,
+    far: Option<&str>,
 ) -> anyhow::Result<Jarred> {
     let Msg::Welcome {
         child_pid,
@@ -919,10 +934,11 @@ fn take(
     };
     let replay = from.max(base);
     let resume = Resume {
-        pid: child_pid,
+        pid: if far.is_some() { 0 } else { child_pid },
         replay,
         offsets,
         gate: ReplayGate::until(head),
+        far: far.map(str::to_owned),
     };
     let jarred = connect(client, resume, socket, (rows, cols), place.repaint_hold)?;
     if (had_rows, had_cols) != (rows, cols) {

@@ -188,6 +188,24 @@ impl Pane {
         Ok(pane)
     }
 
+    /// A pane around `jar`, a jar on another host this spyc has just become
+    /// the owner of, or a stand-in for one.
+    pub fn on_its_host(
+        jar: jar::Jarred,
+        (rows, cols): (u16, u16),
+        wake: PaneWake,
+    ) -> anyhow::Result<Self> {
+        let mut host = PtyHost::around_jar(jar, (rows, cols))?;
+        let (snapshot, kitty_owner) = host.take_adoption().map_or((None, None), |a| {
+            let _ = a.kitty_wake.set(std::sync::Arc::clone(&wake));
+            (a.snapshot, Some(a.kitty_owner))
+        });
+        let parser = starting_engine(snapshot.as_ref(), None, (rows, cols));
+        let mut pane = Self::adopt(host, parser, wake);
+        pane.kitty_owner_asked = kitty_owner;
+        Ok(pane)
+    }
+
     /// A stand-in, watched by the worker `start` starting its tab.
     #[must_use]
     pub fn started_by(mut self, start: jar::Watch) -> Self {

@@ -208,6 +208,11 @@ pub struct TabInfo {
     pub carried_live: Option<crate::state::sessions::SavedLive>,
     /// A tab a copy left unstarted (#1848): where its program may still run.
     pub copy_of: Option<String>,
+    /// The host the tab's program runs on, when it is another one (#2182):
+    /// kept whatever its pane shows, so no save, restart or fork can take it
+    /// for a local tab (SPYC-TRAP `remote-never-local`). `cwd` is then a
+    /// directory there.
+    pub far: Option<crate::pane::jar::remote::FarTab>,
     /// A restore left this tab unstarted, so its command's prompt isn't sent
     /// again (#2478). Never saved: its record says as much.
     pub held_for_its_prompt: bool,
@@ -454,6 +459,7 @@ impl TabInfo {
             pending_resume_send: None,
             carried_live: None,
             copy_of: None,
+            far: None,
             held_for_its_prompt: false,
             came_back_ended: false,
             built_by_spyc: false,

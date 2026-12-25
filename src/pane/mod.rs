@@ -493,12 +493,29 @@ impl Pane {
     /// The thread dies with the process, so a quit and a handover wait for
     /// what `closes` still ends. `what` names the tab for them.
     pub fn shutdown_detached(mut self, grace: std::time::Duration, what: String, closes: &Closes) {
+        self.leave_its_start();
+        closes.end_off_loop(grace, what, closes::Closed::Pane(Box::new(self)));
+    }
+
+    /// [`Self::shutdown_detached`] for a tab on another host, `far` what it
+    /// may run there.
+    pub fn shutdown_far_detached(
+        mut self,
+        grace: std::time::Duration,
+        what: String,
+        closes: &Closes,
+        far: jar::remote::FarTab,
+    ) {
+        self.leave_its_start();
+        closes.end_far_off_loop(grace, what, self, far);
+    }
+
+    fn leave_its_start(&mut self) {
         if self.starting {
             // The worker starting it sees the tab go now, not once the
             // thread below has dropped it (`jar::Watch::wanted`).
             self.try_kill();
         }
-        closes.end_off_loop(grace, what, closes::Closed::Pane(Box::new(self)));
     }
 
     /// The visible-grid text of a selection, for a clipboard copy; see

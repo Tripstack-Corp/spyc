@@ -43,6 +43,8 @@ pub(super) struct Link {
     /// The jar's process, learned as the connection was made; `None` when
     /// the socket or the process table couldn't say.
     pub jar: Option<super::JarProcess>,
+    /// The host of a jar on another one (#2182).
+    pub far: Option<String>,
     /// The foreground process group the jar last reported; 0 unknown.
     pub fg: AtomicU32,
     pub exit: Mutex<Option<ExitStatus>>,
@@ -527,14 +529,20 @@ fn connection_lost(
     bytes: &mpsc::SyncSender<Vec<u8>>,
     socket: &std::path::Path,
 ) {
-    let lost = match state_after_end(socket) {
-        SocketState::Live | SocketState::Unknown => Lost::Held,
-        SocketState::Missing
-            if (link.jar).is_some_and(|jar| runs_on(|| super::runs(jar), GOING_WAIT)) =>
-        {
-            Lost::Held
+    // SPYC-TRAP(remote-gone-on-evidence): the end of a connection to another
+    // host's jar says nothing of that jar, nor does the forward it came over.
+    let lost = if link.far.is_some() {
+        Lost::Held
+    } else {
+        match state_after_end(socket) {
+            SocketState::Live | SocketState::Unknown => Lost::Held,
+            SocketState::Missing
+                if (link.jar).is_some_and(|jar| runs_on(|| super::runs(jar), GOING_WAIT)) =>
+            {
+                Lost::Held
+            }
+            SocketState::Stale | SocketState::Missing => Lost::Gone,
         }
-        SocketState::Stale | SocketState::Missing => Lost::Gone,
     };
     crate::spyc_debug!("jar {}: {} after {e:#}", socket.display(), lost.label());
     if let Some(met) = spyc_jar::client::met_in(e) {
@@ -542,6 +550,11 @@ fn connection_lost(
         let note = format!("\n{}\n", met_screen(met));
         let _ = bytes.send(vec![RESYNC]);
         let _ = bytes.send(super::as_screen(&note).into_bytes());
+    } else if let Some(host) = &link.far
+        && !link.severed.load(std::sync::atomic::Ordering::Acquire)
+    {
+        let _ = bytes.send(vec![RESYNC]);
+        let _ = bytes.send(super::as_screen(&super::remote::dropped(host)).into_bytes());
     }
     if lost == Lost::Gone {
         show_record(socket, bytes);
@@ -839,7 +852,8 @@ impl Child for JarChild {
         status.ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "the jar reported no exit"))
     }
     fn process_id(&self) -> Option<u32> {
-        Some(self.0.pid)
+        // A program on another host has no pid here.
+        (self.0.pid != 0).then_some(self.0.pid)
     }
 }
 

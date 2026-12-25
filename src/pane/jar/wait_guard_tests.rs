@@ -45,7 +45,22 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 51] = [
+    const SHORTER: [(&str, &str, &str); 54] = [
+        (
+            "src/pane/jar/remote.rs",
+            "FIRST",
+            "the first pause between tries at another host, not a wait on its jar: the tries go on",
+        ),
+        (
+            "src/pane/jar/remote.rs",
+            "MOST",
+            "the longest pause between tries at another host, not a wait on its jar",
+        ),
+        (
+            "src/pane/jar/remote.rs",
+            "END_GRACE",
+            "a program's time to end before it is killed, as a local tab's restart gives",
+        ),
         (
             "src/pane/jar/attach.rs",
             "TERM_GRACE",

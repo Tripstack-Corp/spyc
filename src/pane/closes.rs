@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use super::Pane;
 use super::jar::LeftJar;
+use super::jar::remote::{FarTab, end_there};
 use super::pty_host::PtyHost;
 
 /// How long a closed tab's program has to end once asked.
@@ -59,6 +60,17 @@ impl Shared {
 struct Going {
     closes: Closes,
     id: u64,
+}
+
+impl Going {
+    fn end_far(&self, what: String, far: &FarTab) {
+        if let Err(why) = end_there(far) {
+            self.closes.0.lock().unseen.push(Unseen {
+                what: format!("{what} (on {}: {why})", far.host),
+                unsent: String::new(),
+            });
+        }
+    }
 }
 
 impl Drop for Going {
@@ -120,6 +132,34 @@ impl Closes {
         });
     }
 
+    /// [`Self::end_off_loop`] for a tab on another host, `far` what it may run
+    /// there: what the tab's own connection didn't see end is ended through
+    /// its host, and named when that can't say it has.
+    pub fn end_far_off_loop(&self, grace: Duration, what: String, pane: Pane, far: FarTab) {
+        let going = self.begin(what.clone());
+        std::thread::spawn(move || {
+            let mut host = pane.take_host();
+            let _ = end_program(what.clone(), &mut host, grace);
+            let ended = host.saw_program_end();
+            drop(host);
+            if ended {
+                far.saw_far_end();
+            } else {
+                going.end_far(what, &far);
+            }
+            drop(going);
+        });
+    }
+
+    /// End what `far`, the tab `what`, may still run on its host.
+    pub fn end_far(&self, what: String, far: FarTab) {
+        let going = self.begin(what.clone());
+        std::thread::spawn(move || {
+            going.end_far(what, &far);
+            drop(going);
+        });
+    }
+
     /// End the program in the jar `left` names, which a start for the tab
     /// `what` was to take back or end first, on a thread of its own. One
     /// whose end isn't seen is named with its jar, and why. What is returned
@@ -176,6 +216,12 @@ impl super::tabs::TabEntry {
     /// End the closed tab's program off the loop, named by its label.
     pub(super) fn end_off_loop(self, closes: &Closes) {
         let what = format!("tab {}", self.info.shown_label());
+        // Told before the thread runs, so its start sends nothing more.
+        if let Some(far) = self.info.far.as_ref().and_then(FarTab::close) {
+            self.pane
+                .shutdown_far_detached(CLOSE_GRACE, what, closes, far);
+            return;
+        }
         self.pane.shutdown_detached(CLOSE_GRACE, what, closes);
     }
 }

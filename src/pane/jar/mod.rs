@@ -63,12 +63,14 @@ pub mod place;
 mod ps_name;
 mod quit_ended;
 mod refused;
+pub mod remote;
 mod repaint;
 mod said;
 pub mod session;
 pub mod shutdown;
 pub mod snapshots;
 mod spec;
+mod stand_ins;
 pub mod start_mark;
 mod start_token;
 pub mod store;
@@ -165,6 +167,7 @@ use session::LINK_WAIT;
 use snapshots::choose;
 pub use snapshots::{SnapshotSink, Snapshotter};
 pub use spec::{Spec, caught_starting, jar_of, spec_for};
+pub use stand_ins::{detached, ended, ended_at, ended_unknown, no_token_screen, starting_watched};
 pub use take::{
     ASK_AGAIN_EVERY, ASK_AGAIN_FOR, HANDED_INSTANCE, NoJarToTake, NoToken, OtherSpyc, Owned,
     OwnedElsewhere, a_giver_runs, held_says, instance_to_hand, may_answer_later, owned,
@@ -367,44 +370,6 @@ pub struct Adoption {
     pub kitty_owner: KittyOwnerAnswer,
     /// Wakes the loop once that answer has come: set when the pane is built.
     pub kitty_wake: KittyWake,
-}
-
-/// A tab's stand-ins while its jar starts or is taken back: `note` on its
-/// screen, what's typed dropped, open until spyc replaces them. `socket` is a
-/// restored tab's jar, which a session saved meanwhile still records. The
-/// [`Watch`] is what its worker sees it through.
-pub fn starting_watched(note: &str, socket: Option<&Path>, size: (u16, u16)) -> (Jarred, Watch) {
-    link::stand_in(as_screen(note).as_bytes(), socket, None, size)
-}
-
-/// A tab with no program here: `why` on its screen, the tab ended as `lost`
-/// labels it.
-pub fn ended(why: &str, lost: Lost, size: (u16, u16)) -> Jarred {
-    ended_at(why, lost, None, size)
-}
-
-/// [`ended`], keeping the record of the jar at `socket`, which may still
-/// hold the program: a session saved meanwhile records it, and a restart
-/// asks it first.
-pub fn ended_at(why: &str, lost: Lost, socket: Option<&Path>, size: (u16, u16)) -> Jarred {
-    link::stand_in(as_screen(why).as_bytes(), socket, Some(lost.label()), size).0
-}
-
-/// A tab whose program ended, its exit not kept: `why` on its screen.
-pub fn ended_unknown(why: &str, size: (u16, u16)) -> Jarred {
-    link::stand_in(as_screen(why).as_bytes(), None, Some(EXIT_UNKNOWN), size).0
-}
-
-/// A tab whose jar at `socket` runs on without this spyc: `why` on its
-/// screen, the tab labelled `[detached]`, nothing started.
-pub fn detached(socket: &Path, why: &str, size: (u16, u16)) -> Jarred {
-    link::detached(socket, why, size)
-}
-
-/// The screen of a tab whose jar this spyc has no token for; `told` once a
-/// kill went to its program, its end unseen.
-pub fn no_token_screen(socket: &Path, told: bool) -> String {
-    take::no_token_told(socket, told)
 }
 
 /// `text`'s lines as a terminal shows them.
@@ -786,6 +751,7 @@ pub fn spawn(
         replay: base,
         offsets: offsets::Offsets::new(base),
         gate: ReplayGate::open(),
+        far: None,
     };
     let left = (process, process_of(child_pid));
     let connects = || connect(client, from, &socket, (rows, cols), place.repaint_hold);
@@ -870,6 +836,9 @@ struct Resume {
     replay: u64,
     offsets: offsets::Offsets,
     gate: ReplayGate,
+    /// The host of a jar on another one (#2182), whose pids are its own:
+    /// `pid` is then 0.
+    far: Option<String>,
 }
 
 /// Reach the jar just started as `jar` at `socket` and take its welcome.
@@ -952,11 +921,12 @@ fn connect(
     }
     // Read before the replay starts: a repaint's sizes go out as it arrives,
     // and a pane that lands late leaves the jar to read them together.
-    let program = process_of(from.pid);
+    let here = from.far.is_none();
+    let program = here.then(|| process_of(from.pid)).flatten();
     let jar = client
         .peer_pid()
         .ok()
-        .filter(|pid| *pid != 0)
+        .filter(|pid| here && *pid != 0)
         .and_then(process_of);
     let (rx, out) = client
         .split_queued(PING_EVERY, WRITE_STALL)
@@ -965,7 +935,7 @@ fn connect(
     // The jar names its owner's MCP socket to the pane's proxy and hooks, which
     // follow it to this spyc after a crash, a handover or an upgrade. The jar
     // forgets it when this connection goes.
-    if let Some(mcp) = crate::mcp::socket_path() {
+    if let Some(mcp) = crate::mcp::socket_path().filter(|_| here) {
         out.send(&Msg::SetInfo {
             key: OWNER_MCP.into(),
             value: mcp.display().to_string(),
@@ -979,6 +949,7 @@ fn connect(
     let link = Arc::new(Link {
         out,
         pid: from.pid,
+        far: from.far,
         jar,
         fg: std::sync::atomic::AtomicU32::new(0),
         exit: Mutex::new(None),
