@@ -161,6 +161,19 @@ mod tests {
         }
     }
 
+    /// A side longer than the limit is refused, however few pixels there are.
+    #[test]
+    fn a_side_over_the_limit_is_refused() {
+        for (w, h) in [(MAX_SIDE + 1, 1), (1, MAX_SIDE + 1), (MAX_SIDE, 1)] {
+            let mut png = Vec::new();
+            image::RgbImage::new(w, h)
+                .write_with_encoder(image::codecs::png::PngEncoder::new(&mut png))
+                .unwrap();
+            let shown = decode(&png).is_ok();
+            assert_eq!(shown, w.max(h) == MAX_SIDE, "{w} by {h}");
+        }
+    }
+
     /// A PNG whose header promises 16,384 by 16,384 RGBA, a 1 GiB raster, and
     /// holds nothing: refused by its size, before the raster is made.
     #[test]

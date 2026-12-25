@@ -412,15 +412,55 @@ mod tests {
         }
     }
 
-    /// The cap can fall inside a character. That character is left out, and
-    /// the file isn't called something it isn't.
+    /// The cap can fall inside a character, after any of its bytes. That
+    /// character is left out, and the file isn't called something it isn't.
     #[test]
     fn a_character_the_cap_cuts_in_two_is_no_bad_byte() {
-        let mut bytes = b"x".to_vec();
-        bytes.extend_from_slice("é".repeat(MAX_PAGER_BYTES as usize / 2 + 8).as_bytes());
-        let (_dir, _path, view) = paged("one-line.txt", &bytes);
-        assert!(!view.title.contains("not UTF-8"), "{}", view.title);
-        assert!(rows(&view)[0].ends_with('é'));
+        let cap = MAX_PAGER_BYTES as usize;
+        for character in ["é", "€", "😀"] {
+            for before in 0..character.len() {
+                let mut text = "x".repeat(before);
+                text.push_str(&character.repeat(cap / character.len() + 8));
+                let (_dir, _path, view) = paged("one-line.txt", text.as_bytes());
+                assert!(!view.title.contains("not UTF-8"), "{}", view.title);
+                let whole = cap - (cap - before) % character.len();
+                assert!(rows(&view)[0] == text[..whole], "{before} and {character}");
+            }
+        }
+    }
+
+    /// A whole file is shown to its last byte, though that one could be the
+    /// start of a character: `é` in Latin-1 starts one of three bytes.
+    #[test]
+    fn a_latin_1_file_that_ends_in_an_odd_byte_shows_a_mark_for_it() {
+        for last in [b"\xe9", b"\xc3", b"\xf0"] {
+            let (_dir, _path, view) = paged("latin1.txt", &[b"caf", &last[..]].concat());
+            assert_eq!(rows(&view), ["caf\u{fffd}"]);
+            assert!(view.title.contains("not UTF-8"), "{}", view.title);
+        }
+    }
+
+    /// JSON and Markdown, which have a view of their own beside the text, say
+    /// it too, and in both views.
+    #[test]
+    fn json_and_markdown_that_are_not_utf8_say_so_in_both_views() {
+        for (name, bytes) in [
+            ("menu.json", &b"{\"b\":\"caf\xe9\",\"a\":[1,2]}\n"[..]),
+            ("menu.md", b"# caf\xe9\n\ntext\n"),
+        ] {
+            let (_dir, path, _) = paged(name, bytes);
+            let theme = crate::ui::theme::Theme::default();
+            for rendered in [false, true] {
+                let mut view = super::build_pager_view(&path, &theme, rendered, Some(60)).unwrap();
+                for _ in 0..2 {
+                    assert!(view.title.contains("not UTF-8"), "{}", view.title);
+                    let text = view.visible_yank_text(false);
+                    assert!(text.contains("caf\u{fffd}"), "{name}: {text}");
+                    assert!(view.copied(&text, "yanked").contains("UTF-8"), "{name}");
+                    assert!(view.toggle_markdown(), "{name} has two views");
+                }
+            }
+        }
     }
 
     /// A file that is UTF-8 says nothing, not even when it holds the mark
