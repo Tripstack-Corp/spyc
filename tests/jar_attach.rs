@@ -356,6 +356,42 @@ impl Attached {
         self.client.try_wait().unwrap().is_none()
     }
 
+    /// Detach, by one `^\` typed once the client has read all that was typed
+    /// before: it leaves at one it reads alone. Never a second: a client on its
+    /// way out has put its terminal back, where `^\` is a `SIGQUIT` that also
+    /// throws away what the terminal hasn't read of its last line.
+    fn detach(&mut self) {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+        use std::os::unix::fs::OpenOptionsExt;
+        let input = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(rustix::fs::OFlags::NOCTTY.bits().cast_signed())
+            .open(self.master.tty_name().unwrap())
+            .unwrap();
+        let mut patience = patience::Patience::new("the client to read what was typed");
+        while poll(
+            &mut [PollFd::new(&input, PollFlags::IN)],
+            Some(&Timespec::default()),
+        )
+        .unwrap()
+            > 0
+        {
+            patience.tick(|| self.shown());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(input);
+        self.type_keys(&[0x1c]);
+        let mut patience = patience::Patience::new("the client to leave");
+        let status = loop {
+            if let Some(status) = self.client.try_wait().unwrap() {
+                break status;
+            }
+            patience.tick(|| self.shown());
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert!(status.success(), "{status:?}: {}", self.shown());
+    }
+
     fn pause(&self, paused: bool) {
         self.paused
             .store(paused, std::sync::atomic::Ordering::SeqCst);
@@ -876,14 +912,10 @@ fn a_detach_typed_behind_other_keys_as_the_client_connects_detaches() {
 /// client has asked it why, and got no answer (its pause
 /// `describe-unanswered`). With what lets the jar go on.
 fn asking_a_stopped_jar() -> (Jar, Attached, impl Fn()) {
-    asking_a_stopped_jar_held(&Pauses::new(&["describe-unanswered"]), "describe-unanswered")
-}
-
-/// [`asking_a_stopped_jar`], its client to stop at `points` of `pauses`.
-fn asking_a_stopped_jar_held(pauses: &Pauses, points: &str) -> (Jar, Attached, impl Fn() + use<>) {
     use rustix::process::{Pid, Signal, kill_process};
+    let pauses = Pauses::new(&["describe-unanswered"]);
     let jar = Jar::start_with(&["--deadline-ms", "3000"]);
-    let term = Attached::start_env(&jar, &pauses.env(points));
+    let term = Attached::start_env(&jar, &pauses.env("describe-unanswered"));
     let of = |pid: u32| Pid::from_raw(i32::try_from(pid).unwrap()).unwrap();
     let (client, stopped) = (of(term.pid()), of(jar.process.id()));
     kill_process(client, Signal::STOP).unwrap();
@@ -921,20 +953,11 @@ fn a_client_outwaits_a_jar_stopped_for_long() {
     term.type_until_shown("back");
 }
 
-/// #1925: `^\` leaves a client that waits for a jar that answers nothing. The
-/// client is held once it has put the terminal back, its last line not yet
-/// written, where a loaded machine can leave it for a while.
+/// #1925: `^\` leaves a client that waits for a jar that answers nothing.
 #[test]
 fn ctrl_backslash_leaves_the_wait_for_a_stopped_jar() {
-    let pauses = Pauses::new(&["describe-unanswered", "attach-given-back"]);
-    let (_jar, mut term, go_on) =
-        asking_a_stopped_jar_held(&pauses, "describe-unanswered,attach-given-back");
-    let mut patience = patience::Patience::new("the client to leave");
-    while term.running() {
-        term.type_keys(&[0x1c]);
-        patience.tick(|| term.shown());
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    let (_jar, mut term, go_on) = asking_a_stopped_jar();
+    term.detach();
     go_on();
     term.wait_shown("[detached]");
 }
@@ -1237,12 +1260,7 @@ fn a_detach_with_a_paste_waiting_says_it_may_not_have_been_read() {
     let dir = tempfile::tempdir().unwrap();
     let (jar, mut term, _) = typing_at_a_program_that_waits(&dir.path().join("go"), 0);
     paste_past_the_inbox(&jar, &mut term);
-    let mut patience = patience::Patience::new("the client to detach");
-    while term.running() {
-        patience.tick(|| "the client never detached".to_string());
-        term.type_keys(b"\x1c");
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    term.detach();
     term.wait_shown("[detached");
     term.wait_shown("]\r\n");
     assert!(
