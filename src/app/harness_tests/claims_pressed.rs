@@ -169,7 +169,8 @@ fn each_column_shows_its_own_worktrees_claims() {
             to(t, Side::Right);
         }
         claims(t, 0, 0, &["src/a.rs"]);
-        let both = Some("claimed:claude@1,codex@2");
+        // In the order each claimed this file: claude's first claim isn't on it.
+        let both = Some("claimed:codex@2,claude@1");
         assert_eq!(named(t).as_deref(), both, "one file of both");
         to(t, Side::Left);
         assert_eq!(named(t).as_deref(), Some("claimed:claude@1"));
