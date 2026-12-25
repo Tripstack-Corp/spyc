@@ -229,6 +229,15 @@ impl Pane {
             .is_some_and(jar::Watch::has_found_ended)
     }
 
+    /// Whether the exit of the program this stand-in's tab had was seen, by
+    /// the tab or over its connection as its start went (#2532).
+    pub fn start_saw_exit(&self) -> bool {
+        self.start
+            .as_ref()
+            .filter(|_| self.starting)
+            .is_some_and(jar::Watch::has_seen_exit)
+    }
+
     /// A tab's stand-in pane, around `jar`'s stand-ins (`jar::starting_watched`,
     /// `jar::unstarted`): `starting` while the tab's jar starts or is taken
     /// back.

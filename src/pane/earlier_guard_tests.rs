@@ -33,6 +33,8 @@ struct Writes {
     named_by: BTreeSet<(String, String, String)>,
     /// Each place that has a tab look on for a program.
     looked_for: BTreeSet<(String, String)>,
+    /// Each place that has a start's mark name one (`Marked::runs`).
+    marked_by: BTreeSet<(String, String)>,
 }
 
 impl Writes {
@@ -131,6 +133,11 @@ impl<'ast> Visit<'ast> for Writes {
             let func = self.func.last().cloned().unwrap_or_default();
             self.looked_for.insert((self.file.clone(), func));
         }
+        // A look at whether something runs takes nothing.
+        if m.method == "runs" && !m.args.is_empty() {
+            let func = self.func.last().cloned().unwrap_or_default();
+            self.marked_by.insert((self.file.clone(), func));
+        }
         syn::visit::visit_expr_method_call(self, m);
     }
 
@@ -183,6 +190,7 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
     let mut ran_nothing = Vec::new();
     let mut named_by = BTreeSet::new();
     let mut looked_for = BTreeSet::new();
+    let mut marked_by = BTreeSet::new();
     let mut files = 0;
     let mut dirs = vec![root.clone()];
     while let Some(dir) = dirs.pop() {
@@ -218,12 +226,14 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
                 ran_nothing: Vec::new(),
                 named_by: BTreeSet::new(),
                 looked_for: BTreeSet::new(),
+                marked_by: BTreeSet::new(),
             };
             writes.visit_file(&file);
             found.extend(writes.found);
             ran_nothing.extend(writes.ran_nothing);
             named_by.extend(writes.named_by);
             looked_for.extend(writes.looked_for);
+            marked_by.extend(writes.marked_by);
         }
     }
     assert!(files > 100, "premise: the sources were read ({files})");
@@ -254,6 +264,18 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
     assert_eq!(
         named_by, constructed,
         "what makes a tab's facts name a program: a welcome's stand-ins, or a spawn's pid"
+    );
+    let marks: BTreeSet<(String, String)> = [
+        ("pane/jar/start_mark.rs", "connects"),
+        ("pane/jar/take.rs", "try_once"),
+        ("pane/pty_host.rs", "spawn_native"),
+    ]
+    .into_iter()
+    .map(|(f, n)| (f.to_string(), n.to_string()))
+    .collect();
+    assert_eq!(
+        marked_by, marks,
+        "what has a start's mark name a program: a welcome, a take-back or a spawn's pid (#2563)"
     );
     // Beside a survivor the look has just found (#1910), in place of a start
     // that never looked (#2494) or that failed once its jar's welcome had named

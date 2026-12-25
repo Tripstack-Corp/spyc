@@ -17,6 +17,8 @@ pub(super) struct Starting {
     unended: std::sync::OnceLock<super::JarProcess>,
     /// The start found the tab's earlier program ended (#1851).
     looked: std::sync::atomic::AtomicBool,
+    /// The program's exit was seen ([`Watch::saw_exit`]).
+    exited: std::sync::atomic::AtomicBool,
     /// spyc is ending as a crash does ([`Watch::leave`]).
     left: std::sync::atomic::AtomicBool,
     /// Whether the program wants pastes marked, as the pane this start
@@ -132,6 +134,22 @@ impl Watch {
         if let Some(tab) = self.tab.upgrade() {
             tab.looked.store(true, std::sync::atomic::Ordering::Release);
         }
+    }
+
+    /// The exit of the program its tab had was seen, so that program's jar,
+    /// which may linger, holds none (#2532).
+    pub fn saw_exit(&self) {
+        self.found_ended();
+        if let Some(tab) = self.tab.upgrade() {
+            tab.exited.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// Whether it was.
+    pub fn has_seen_exit(&self) -> bool {
+        self.tab
+            .upgrade()
+            .is_some_and(|tab| tab.exited.load(std::sync::atomic::Ordering::Acquire))
     }
 
     /// Whether the start found that.
