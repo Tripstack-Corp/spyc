@@ -298,3 +298,24 @@ fn a_search_types_s_and_later() {
         assert!(only(t, "Needs you (1)", "bproj:1", 2));
     });
 }
+
+/// What a key answers is read whole at 80 columns, over the board's title.
+#[test]
+fn an_answer_is_read_whole_at_80_columns() {
+    with_projects(THREE, 0, |t| {
+        t.app.view.term_size = (80, 30);
+        t.agent(0);
+        t.all_say(&[(1, AgentActivity::Blocked, 1)]);
+        t.edit(1, 0, |info| {
+            info.reported.as_mut().expect("a report").blocked_on = Some("Bash".to_owned());
+        });
+        board(t);
+        let shows = |t: &mut Many, words: &str| {
+            let buf = super::projects_attention::draw(&mut t.app, 80);
+            super::projects_attention::row_with(&buf, &[words]).is_some()
+        };
+        assert!(shows(t, "agents — Enter to go, s seen, < later"));
+        press(t, SEEN);
+        assert!(shows(t, "not a finished turn: permission: Bash"));
+    });
+}
