@@ -15,7 +15,7 @@ use super::{Mount, PagerView, VisualKind};
 
 use super::layout::{
     COL_GAP, line_display_width, line_plain_text, pager_inner_area, partition_lines_static,
-    wrap_line_capped,
+    shown_title, wrap_line_capped,
 };
 
 pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
@@ -89,18 +89,19 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
             Some(chunks) => view.position_indicator_multi(chunks, content_h),
             None => view.position_indicator(content_h),
         };
+        let title = shown_title(view, inner_area.width.saturating_sub(2));
         let title_style = Style::default()
             .fg(theme.prompt_prefix)
             .add_modifier(Modifier::BOLD);
         let title_line: Line<'static> = if let Some(ref msg) = view.flash {
             Line::from(vec![
-                Span::styled(format!("  {}  ", view.title), title_style),
+                Span::styled(format!("  {title}  "), title_style),
                 Span::styled(format!(" {msg} "), flash_style),
                 Span::styled("  ", title_style),
             ])
         } else {
             Line::from(Span::styled(
-                format!("  {}   ({} lines)  ", view.title, view.lines.len()),
+                format!("  {title}   ({} lines)  ", view.lines.len()),
                 title_style,
             ))
         };

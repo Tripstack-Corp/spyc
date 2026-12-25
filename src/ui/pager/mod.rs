@@ -410,6 +410,10 @@ pub struct PagerView {
     pub md_kept: Vec<usize>,
 }
 
+/// The end of the title of a file that isn't all UTF-8
+/// ([`PagerView::not_utf8`]).
+pub const NOT_UTF8: &str = " · not UTF-8";
+
 /// Sentinel title used to identify the pager-help overlay so the
 /// `Esc` handler can dismiss just the help and pop back to the
 /// underlying pager that was active when `?` was pressed.

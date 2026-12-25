@@ -240,11 +240,12 @@ impl PagerView {
         self.with_title_header(text, include_title)
     }
 
-    /// What a copy of `text` out of this view flashes: `said`, and a warning
-    /// when `text` has marks where the file has bytes that aren't UTF-8.
+    /// What a copy of `text` out of this view flashes: `said`, after a warning
+    /// when `text` has marks where the file has bytes that aren't UTF-8. The
+    /// warning comes first, as a title row cuts off the end.
     pub fn copied(&self, text: &str, said: &str) -> String {
         if self.not_utf8 && text.contains(char::REPLACEMENT_CHARACTER) {
-            format!("{said} (\u{fffd} stands for bytes that aren't UTF-8)")
+            format!("\u{fffd} stands for non-UTF-8 bytes · {said}")
         } else {
             said.to_string()
         }

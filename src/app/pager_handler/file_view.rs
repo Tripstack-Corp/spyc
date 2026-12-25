@@ -258,7 +258,7 @@ fn build_view_of(
         };
         view.source_path = Some(path.to_path_buf());
         if not_utf8 {
-            view.title.push_str(" · not UTF-8");
+            view.title.push_str(crate::ui::pager::NOT_UTF8);
             view.not_utf8 = true;
         }
         Ok(view)

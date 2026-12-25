@@ -15,6 +15,7 @@ use std::fs;
 use std::io;
 use std::io::BufRead as _;
 use std::io::Read as _;
+use std::io::Seek as _;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -46,7 +47,8 @@ pub struct FileText {
 /// Read `path`, a file of `size` bytes that `shell::looks_like_text`, as text:
 /// all of it up to `MAX_PAGER_BYTES`, else what [`read_truncated`] takes.
 /// `None` when it is binary after all: not UTF-8, and with a NUL past the part
-/// `looks_like_text` read.
+/// `looks_like_text` read, or UTF-16 by its byte-order mark, which has no NUL
+/// when none of its text is ASCII.
 ///
 /// U+FFFD goes where `:grep` and the git views put it, and never takes a
 /// newline, so a line has one number in all of them.
@@ -58,11 +60,11 @@ pub fn read_text(path: &Path, size: u64) -> io::Result<Option<FileText>> {
         (fs::read(path)?, false)
     };
     if truncated {
-        drop_cut_character(&mut bytes);
+        drop_cut_character(path, &mut bytes)?;
     }
     let (text, not_utf8) = match String::from_utf8(bytes) {
         Ok(text) => (text, false),
-        Err(e) if e.as_bytes().contains(&0) => return Ok(None),
+        Err(e) if e.as_bytes().contains(&0) || is_utf16(e.as_bytes()) => return Ok(None),
         Err(e) => (String::from_utf8_lossy_owned(e.into_bytes()), true),
     };
     Ok(Some(FileText {
@@ -72,17 +74,30 @@ pub fn read_text(path: &Path, size: u64) -> io::Result<Option<FileText>> {
     }))
 }
 
-/// Drop a UTF-8 character `bytes` ends partway through, as a read cut at a
-/// byte count can.
-fn drop_cut_character(bytes: &mut Vec<u8>) {
+/// Whether `bytes` start with UTF-16's byte-order mark, in either order.
+fn is_utf16(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\xff\xfe") || bytes.starts_with(b"\xfe\xff")
+}
+
+/// Drop the UTF-8 character that `bytes`, the start of the file `path`, end
+/// partway through, as a read cut at a byte count can. An odd byte that only
+/// looks like the start of one stays: what follows it in the file tells.
+fn drop_cut_character(path: &Path, bytes: &mut Vec<u8>) -> io::Result<()> {
     // The longest character is four bytes, so a cut one is at most three.
     let cut = (1..=bytes.len().min(3)).find(|n| {
         std::str::from_utf8(&bytes[bytes.len() - n..])
             .is_err_and(|e| e.valid_up_to() == 0 && e.error_len().is_none())
     });
-    if let Some(n) = cut {
-        bytes.truncate(bytes.len() - n);
+    let Some(n) = cut else { return Ok(()) };
+    let start = bytes.len() - n;
+    let mut character = bytes[start..].to_vec();
+    let mut file = fs::File::open(path)?;
+    file.seek(io::SeekFrom::Start(bytes.len() as u64))?;
+    file.take(3).read_to_end(&mut character)?;
+    if std::str::from_utf8(&character).map_or_else(|e| e.valid_up_to() > 0, |_| true) {
+        bytes.truncate(start);
     }
+    Ok(())
 }
 
 /// Read at most the first `max_lines` lines **or** `MAX_PAGER_BYTES` bytes of
