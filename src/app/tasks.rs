@@ -681,7 +681,7 @@ impl App {
                     ),
                     Vec::new(),
                 );
-                view.lines = buffer_to_lines(&task.buffer);
+                view.lines = buffer_to_lines(&task.buffer).into();
                 view.streaming = true;
                 view.scroll_to_bottom_auto();
                 self.set_pager(view);
@@ -719,7 +719,7 @@ impl App {
                     spyc_jar::clean::shown_name(&task.title)
                 );
                 let mut view = PagerView::new_plain(title, Vec::new());
-                view.lines = buffer_to_lines(&task.buffer);
+                view.lines = buffer_to_lines(&task.buffer).into();
                 view.saveable = true;
                 view.scroll_to_bottom_auto();
                 self.set_pager(view);
@@ -760,7 +760,7 @@ impl App {
             spyc_jar::clean::shown_name(&task.cmd_display)
         );
         let mut view = PagerView::new_plain(title, Vec::new());
-        view.lines = buffer_to_lines(&task.buffer);
+        view.lines = buffer_to_lines(&task.buffer).into();
         view.task_id = Some(id);
         // Task viewer is a peek -- don't push it to buffer history on
         // close UNLESS the task has exited (handled separately on
@@ -777,7 +777,7 @@ impl App {
         // viewport. The render-time [EOF] only appears in unused
         // viewport rows below content.
         if !running {
-            view.lines.push(eof_marker_line(&status_text));
+            view.lines.push_back(eof_marker_line(&status_text));
             view.eof_in_content = true;
         }
         view.scroll_to_bottom_auto();

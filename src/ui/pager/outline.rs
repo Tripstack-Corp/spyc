@@ -175,7 +175,7 @@ impl PagerView {
             let line = self.md_fold.as_ref()?.headings.get(h)?.line;
             folded.kept.iter().position(|&k| k == line)
         });
-        self.lines = folded.lines;
+        self.lines = folded.lines.into();
         self.md_kept = folded.kept;
         self.mermaid_blocks = mermaid;
         self.scroll = anchor_row

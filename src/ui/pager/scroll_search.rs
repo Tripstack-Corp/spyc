@@ -51,8 +51,8 @@ impl PagerView {
         let old_scroll = self.scroll;
         let old_total = self.lines.len();
         let new_total = alt.len();
-        let current = std::mem::replace(&mut self.lines, alt);
-        self.alt_lines = Some(current);
+        let current = std::mem::replace(&mut self.lines, alt.into());
+        self.alt_lines = Some(current.into());
         self.markdown_rendered = !self.markdown_rendered;
 
         let restored = self.saved_alt_scroll.take().unwrap_or_else(|| {
@@ -75,7 +75,7 @@ impl PagerView {
         true
     }
 
-    pub const fn line_count(&self) -> usize {
+    pub fn line_count(&self) -> usize {
         self.lines.len()
     }
 

@@ -474,7 +474,7 @@ mod tests {
         fn drain(&mut self, view: &mut PagerView, _ctx: &RenderCtx) -> DrainOutcome {
             let outcome = self.outcome.take().unwrap_or(DrainOutcome::Idle);
             if matches!(outcome, DrainOutcome::Changed | DrainOutcome::Finished) {
-                view.lines.push(ratatui::text::Line::from("fake"));
+                view.lines.push_back(ratatui::text::Line::from("fake"));
             }
             outcome
         }
@@ -651,7 +651,7 @@ mod tests {
             let mut prior = pager_with_stream_id(1);
             prior
                 .lines
-                .push(ratatui::text::Line::from("PRIOR DIFF CONTENT"));
+                .push_back(ratatui::text::Line::from("PRIOR DIFF CONTENT"));
             app.view.project_mut().pager_history.push(prior);
             // The freshly-mounted (second) git-view stream, about to report
             // "no changes".

@@ -811,7 +811,7 @@ impl PagerStream for TranscriptStream {
     fn drain(&mut self, view: &mut PagerView, _ctx: &RenderCtx) -> DrainOutcome {
         match self.rx.try_recv() {
             Ok(doc) if !doc.is_empty() => {
-                view.lines = doc.lines;
+                view.lines = doc.lines.into();
                 // The lines are the rendered view (there's no source to toggle
                 // to), so `i` and `o` read the diagram ranges against them.
                 view.mermaid_blocks = doc.mermaid_blocks;

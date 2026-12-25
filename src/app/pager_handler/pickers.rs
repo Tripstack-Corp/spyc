@@ -133,7 +133,7 @@ impl App {
                                 ratatui::text::Line::from(format!("  {:>3}  {}", i + 1, p))
                             })
                             .collect();
-                        view.lines = lines;
+                        view.lines = lines.into();
                         if cursor >= view.lines.len() {
                             view.picker_cursor = Some(view.lines.len() - 1);
                         }
@@ -190,7 +190,7 @@ impl App {
             if let Some((_, lines)) = self.move_switcher_row(row, c == 'K')
                 && let Some(view) = active_pager_mut!(self)
             {
-                view.lines = lines;
+                view.lines = lines.into();
                 view.picker_move(if c == 'K' { -1 } else { 1 }, viewport);
             }
             return Some(Vec::new());

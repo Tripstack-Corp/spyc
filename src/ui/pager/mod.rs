@@ -5,6 +5,8 @@
 //! info. Arbitrary terminal-output viewing lives here too, with ANSI
 //! colours preserved via `ansi-to-tui`.
 
+use std::collections::VecDeque;
+
 use ratatui::text::Line;
 
 mod construct;
@@ -195,7 +197,8 @@ pub struct PagerView {
     pub title: String,
     /// Pre-styled lines. ANSI escapes in source are already converted to
     /// styled spans; plain text becomes a single unstyled span per line.
-    pub lines: Vec<Line<'static>>,
+    /// Double-ended, so that lines can go above these at their own cost.
+    pub lines: VecDeque<Line<'static>>,
     /// Top line currently shown in the viewport (0-indexed). `usize`, not
     /// `u16`: a `u16` silently capped every pager at 65 535 lines, so content
     /// in a longer file (a big log, a generated source file) was unreachable

@@ -19,7 +19,7 @@ impl PagerView {
     pub fn new_styled(title: impl Into<String>, lines: Vec<Line<'static>>) -> Self {
         Self {
             title: title.into(),
-            lines,
+            lines: lines.into(),
             scroll: 0,
             search: Search::Off,
             show_line_numbers: true,

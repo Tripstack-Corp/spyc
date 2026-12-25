@@ -351,8 +351,8 @@ fn render_multi_column(
         };
 
         let mut display_lines: Vec<Line<'static>> = if col_start < chunk_end {
-            view.lines[col_start..col_end]
-                .iter()
+            view.lines
+                .range(col_start..col_end)
                 .enumerate()
                 .map(|(i, line)| {
                     let abs_idx = col_start + i;
