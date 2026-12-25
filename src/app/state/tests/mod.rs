@@ -13,6 +13,7 @@ use crate::state::Mark;
 
 mod apply;
 mod dispatch;
+mod folder;
 mod navigation;
 
 /// Build a minimal `AppState` for testing. Uses an empty listing

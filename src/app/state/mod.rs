@@ -35,6 +35,7 @@ mod dispatch;
 pub mod events;
 pub use events::{Event, EventKind, EventLog, Origin};
 mod flash;
+pub mod folder;
 mod git;
 mod git_cache;
 mod homes;

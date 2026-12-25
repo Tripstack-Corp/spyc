@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 
 use crate::fs::{Entry, Listing};
 use crate::state::Cursor;
@@ -330,7 +330,7 @@ impl AppState {
     /// returns name-sorted entries, so an assignment that skips this silently
     /// reverts the user's `sort:mtime` to name while `sort_order` — and the
     /// status bar reading off it — still says mtime.
-    fn install_listing(&mut self, side: Side, new: Listing) {
+    pub(super) fn install_listing(&mut self, side: Side, new: Listing) {
         self.col_mut(side).listing = new;
         let (order, reversed) = (self.col(side).sort_order, self.col(side).sort_reversed);
         self.col_mut(side).listing.sort(order, reversed);
@@ -474,72 +474,15 @@ impl AppState {
     ///
     /// A relative `path` starts from the column's own directory. The process cwd
     /// is the loop's: `App::settle_process_cwd` brings it to the focused column.
+    ///
+    /// The read blocks ([`super::folder::FolderRequest::read`]); the install
+    /// ([`Self::install_folder`]) touches no disk.
     pub fn chdir_side(&mut self, side: Side, path: &Path) -> Result<()> {
-        let path = &self.col(side).listing.dir.join(path);
-        // A path inside a mounted archive is virtual — there is no directory to
-        // canonicalize and nothing to `chdir` into, since the "directory" is a
-        // file. `chdir_into_mount` builds the listing from the index instead,
-        // found by the form the mount is keyed by.
-        let at = crate::paths::canonical_mount_path(path);
-        if self.chdir_into_mount(side, &at) {
-            return Ok(());
-        }
-        let canonical =
-            std::fs::canonicalize(&at).with_context(|| format!("resolving {}", path.display()))?;
-        let new_listing = Listing::read(&canonical)?;
-        // A change is heard beneath the folder the column stands in, and there
-        // only as far down as it is watched. One anywhere else in the
-        // repository, or before the column came to it, went unheard.
-        let missed =
-            self.misses_beneath(side) || !canonical.starts_with(&self.col(side).listing.dir);
-        let focused = self.focused_side() == side;
-        let users = focused && !self.in_background;
-        if focused && self.col(side).listing.dir != canonical {
-            self.active_project_mut().prev_dir = Some(self.col(side).listing.dir.clone());
-        }
-        // If the directory had more than `MAX_ENTRIES`, the read
-        // stopped early. Surface that to the user with a flash so a
-        // partial listing isn't mistaken for the whole picture — the
-        // alternative was the pre-fix behaviour of hanging the event
-        // loop for many seconds on a 1M-entry tmp dir.
-        if new_listing.truncated {
-            self.flash_info(format!(
-                "listing capped at {} entries — directory has more",
-                crate::fs::listing::MAX_ENTRIES
-            ));
-        }
-        self.install_listing(side, new_listing);
-        // Resolve + cache the repo root for the new dir *before* the git
-        // calls below so they see the right root on the first run after chdir.
-        self.update_repo_root(side, &canonical);
-        // Refill the raw-status cache (if needed) before computing
-        // branch/dirty — `compute_git_info_fast` reads `dirty` off
-        // the cached raw output, so it must be current. It isn't where a
-        // change was missed; the worker walks again, one walk at a time.
-        let cache = &mut self.col_mut(side).git_cache;
-        cache.walked_here = false;
-        cache.pending_worktree_rewalk |= missed;
-        let force = self.take_rewalk(side);
-        let files = self.git_file_statuses_cached(side, &canonical, force);
-        let info = self.compute_git_info_fast(side);
-        self.col_mut(side).git.set(info, files);
-        // Cache key from the cached repo root — no subprocess. The
-        // chdir implicitly switched repos if the new tree has a
-        // different `.git/`, so seed the cache here rather than wait
-        // for the next 1 Hz poll to detect the mismatch.
-        let key = self.compute_git_mtime_key_fast(side);
-        self.col_mut(side).git_cache.git_poll_cache = key;
-        self.col_mut(side).picks.clear();
-        self.col_mut(side).temp_filter = None;
-        // Optimistic-delete ghosts are keyed by bare basename within the OLD
-        // dir; carrying them across a chdir would ghost a same-named file in the
-        // new dir. The new dir's own git status governs ghosts here.
-        self.col_mut(side).pending_ghosts.clear();
-        self.col_mut(side).cursor = Cursor::new();
-        self.col_mut(side).view = View::Dir;
-        self.rebuild_rows_for(side);
-        if users {
-            self.frecency.record(&canonical);
+        let read = self.folder_request(side, path).read()?;
+        let on_disk = self.install_folder(side, read)?;
+        let users = self.focused_side() == side && !self.in_background;
+        if users && let Some(dir) = on_disk {
+            self.frecency.record(&dir);
         }
         Ok(())
     }
@@ -554,7 +497,7 @@ impl AppState {
     /// entering a directory. Git state is cleared rather than computed: a member
     /// has no history, and discovery from a virtual path would climb out of the
     /// archive and report whatever repository happens to hold it.
-    fn chdir_into_mount(&mut self, side: Side, path: &Path) -> bool {
+    pub(super) fn chdir_into_mount(&mut self, side: Side, path: &Path) -> bool {
         let Some((mount, inner)) = self.mounts.resolve(path) else {
             return false;
         };
