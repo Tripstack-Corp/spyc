@@ -252,9 +252,12 @@ fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<Cow<'static, str>> {
     Ok("ended".into())
 }
 
-/// What the client says of the frames it never sent.
+/// What the client says of the frames it never sent: those whose loss loses
+/// something, as a quit says ([`Unsent::lost`]). A session that detaches
+/// closes with the last output shown but not yet acknowledged.
 fn said_unsent(unsent: Unsent) -> Option<String> {
-    (!unsent.is_empty()).then(|| unsent.to_string())
+    let lost = unsent.lost();
+    (!lost.is_empty()).then(|| lost.to_string())
 }
 
 /// Begin connection `n`: name the terminal, replay what it hasn't shown, give
