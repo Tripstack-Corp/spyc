@@ -23,24 +23,34 @@ pub(super) fn follow(manifest: &mut Manifest, starts: &[Start]) {
 }
 
 /// The start in `tab`'s place that its save doesn't name: its last restart,
-/// the start that save caught going, once it had started something, one told
-/// to end whose program it doesn't name, or one made since that save's own
-/// program ended ([`since_its_end`]).
+/// the start that save caught going, once it had started something or is known
+/// to have started nothing, one told to end whose program it doesn't name, or
+/// one made since that save's own program ended ([`since_its_end`]).
+///
+/// A restart ends the program before it, so a tab whose saved program runs was
+/// saved after any restart of its id: the mark is one an older spyc passed over
+/// (#2563).
 fn since<'a>(tab: &SavedTab, starts: &'a [Start]) -> Option<&'a Start> {
     if tab.pane_id.is_empty() {
         return None;
     }
-    let restarts = || (starts.iter()).filter(|s| s.replaces.contains(&tab.pane_id));
+    let runs = tab.jar_program.is_some_and(crate::pane::jar::runs);
+    let restarts = || {
+        (starts.iter())
+            .filter(|s| !runs && s.began())
+            .filter(|s| s.replaces.contains(&tab.pane_id))
+    };
     // One a later restart replaced, its mark not yet gone, isn't the last.
     let last = restarts().find(|s| !restarts().any(|later| later.replaces.contains(&s.tab)));
     last.or_else(|| {
-        (starts.iter())
-            .find(|s| s.tab == tab.pane_id)
-            .filter(|s| s.jar.is_some() || s.program.is_some() || s.asked())
-            .filter(|s| {
-                let unnamed = mid_start(tab) || (s.told && tab.jar_program.is_none());
-                unnamed || since_its_end(tab, s)
-            })
+        (starts.iter()).find(|s| s.tab == tab.pane_id).filter(|s| {
+            if s.jar.is_none() && s.program.is_none() && !s.asked() {
+                // A save that names a program has that to go by.
+                return s.got_no_further() && mid_start(tab) && tab.jar_program.is_none();
+            }
+            let unnamed = mid_start(tab) || (s.told && tab.jar_program.is_none());
+            unnamed || since_its_end(tab, s)
+        })
     })
 }
 
@@ -56,6 +66,11 @@ fn since_its_end(tab: &SavedTab, start: &Start) -> bool {
 
 /// `tab` as a save made once `start` had got so far would have it.
 fn name(tab: &mut SavedTab, start: &Start) {
+    if start.got_no_further() {
+        // It began once the program before it was found ended.
+        tab.program_state = SavedProgramState::Ended;
+        return;
+    }
     let was = tab.jar_socket.take();
     tab.jar_socket = (start.socket.clone()).or_else(|| {
         // The mark couldn't write the path: beside the jar the tab had.
@@ -247,6 +262,80 @@ mod tests {
         tab["jar_program"] =
             serde_json::to_value(crate::pane::jar::process_of(runs.id()).unwrap()).unwrap();
         (Runs(runs), tab)
+    }
+
+    /// #2563: a tab whose saved program runs was saved after any restart its id
+    /// had, which ended the program before it: a mark of one that an older spyc
+    /// passed over says nothing of the tab. Once that program has ended, the
+    /// mark is followed.
+    #[test]
+    fn a_restarts_mark_older_than_the_save_isnt_followed() {
+        let older = [start("b", &["a"], Some(20))];
+        let (runs, running) = running();
+        let (tab, _, program, _) = read(running.clone(), &older);
+        assert_eq!((tab.as_str(), program), ("a", Some(runs.0.id())));
+        drop(runs);
+        let (tab, _, program, _) = read(running, &older);
+        assert_eq!((tab.as_str(), program), ("b", Some(20)));
+    }
+
+    /// #2563: a start its spyc marked and got no further with, that spyc gone,
+    /// shows a tab saved meanwhile to run nothing. While that spyc runs, or
+    /// where nothing says which machine's it was, it shows nothing.
+    #[test]
+    fn a_start_that_got_no_further_than_its_mark_reads_as_ended() {
+        let here = serde_json::to_value(crate::proc_group::table::here()).unwrap();
+        assert!(here["process_boot"].is_string(), "premise: {here}");
+        let gone = serde_json::json!({
+            "pid": crate::pane::jar::test_dir::gone_jar().pid, "started": 5,
+        });
+        let mut own = serde_json::to_value(crate::proc_group::own_exact()).unwrap();
+        own["pid"] = std::process::id().into();
+        own["started"] = serde_json::json!(crate::proc_group::own_start_secs());
+        let read = |tab: &serde_json::Value, spyc: &serde_json::Value, table: bool| {
+            let tmp = tempfile::tempdir().unwrap();
+            let write = |path: &str, said: &serde_json::Value| {
+                let path = tmp.path().join(path);
+                crate::state::private::make_dir(path.parent().unwrap()).unwrap();
+                crate::state::private::write(&path, said.to_string().as_bytes()).unwrap();
+            };
+            let saved = serde_json::to_value(session(tab.clone())).unwrap();
+            write("sessions/7.json", &saved);
+            let mut mark = spyc.clone();
+            let said = mark.as_object_mut().unwrap();
+            if table {
+                said.extend(here.as_object().unwrap().clone());
+            }
+            let start = Start {
+                tab: "b".into(),
+                socket: Some("/j/b.sock".into()),
+                unasked: true,
+                ..Start::default()
+            };
+            said.insert("start".into(), serde_json::to_value(start).unwrap());
+            write("jar-tokens/.0123456789abcdef.starting", &mark);
+            let read = crate::state::sessions::load_manifests_in(&tmp.path().join("sessions"));
+            let tab = &read[0].projects[0].tabs[0];
+            (tab.program_state, tab.jar_program.map(|p| p.pid))
+        };
+        let caught = serde_json::json!({"pane_id": "b", "program_state": "starting"});
+        let mut named = ran("b");
+        named["program_state"] = "starting".into();
+        assert_eq!(
+            [
+                read(&caught, &gone, true),
+                read(&caught, &own, true),
+                read(&caught, &gone, false),
+                read(&named, &gone, true),
+            ],
+            [
+                (SavedProgramState::Ended, None),
+                (SavedProgramState::Starting, None),
+                (SavedProgramState::Starting, None),
+                (SavedProgramState::Starting, Some(10)),
+            ],
+            "(its spyc gone, running, on a machine not named; the save names a program)"
+        );
     }
 
     /// A restored tab keeps its id, so its start's mark replaces none. It is

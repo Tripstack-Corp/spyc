@@ -127,6 +127,19 @@ column for free. Zoom takes precedence: the carve is skipped while
 20-col minimum, `None` when too narrow) is the single source of truth for both
 the carve geometry and the markdown wrap width, so they can't drift.
 
+<!-- SPYC-TRAP: pane-size-once -->
+**A pane's size is worked out once, and its program told it once.** `fit_tabs`
+(`app/pane_resize.rs`) is the only place a tab's program is told a new size, from
+the layout the frame is drawn by (`split_layout`): zoom, then the split, then the
+agent's strip. It covers every tab, in view or not, so one that comes into view
+is told nothing, and a new, restarted or restored tab starts at the same size
+(`tab_start_size`), its split restored before it. Window resizes used to give a
+pane the window's full width and the next frame the split's. A curses program
+wrapped lines drawn for the first size onto the second. Given its old size again
+after a wider one it saw no change, drew nothing, and stayed wrong until `^L`.
+`Pane::resize` holds the screen from before the program is told until the screen
+has the size, so nothing drawn for a size is read onto another.
+
 **Focus is two axes, no `Focus` explosion.** `Focus::FileList` still means "the
 commander region owns input"; the left/right axis rides `VSplit.focus: Side`.
 `route_input` gains one bit — `right_column_focused` — that sends non-meta keys

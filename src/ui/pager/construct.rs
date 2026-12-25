@@ -37,6 +37,7 @@ impl PagerView {
             stream_id: None,
             columns: 1,
             source_path: None,
+            not_utf8: false,
             picker_cursor: None,
             picker: None,
             picker_edit_cursor: None,
@@ -237,6 +238,17 @@ impl PagerView {
     pub fn visible_yank_text(&self, include_title: bool) -> String {
         let text = self.copy_text(0..self.lines.len()).join("\n");
         self.with_title_header(text, include_title)
+    }
+
+    /// What a copy of `text` out of this view flashes: `said`, after a warning
+    /// when `text` has marks where the file has bytes that aren't UTF-8. The
+    /// warning comes first, as a title row cuts off the end.
+    pub fn copied(&self, text: &str, said: &str) -> String {
+        if self.not_utf8 && text.contains(char::REPLACEMENT_CHARACTER) {
+            format!("\u{fffd} stands for non-UTF-8 bytes · {said}")
+        } else {
+            said.to_string()
+        }
     }
 }
 

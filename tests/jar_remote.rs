@@ -7,8 +7,9 @@
 //! the harness's fault points on that connection (`common/ssh_host.rs`).
 //! The spike's runs, as tests: an attach over the forward, the link killed
 //! mid-output, the link stalled past the jar's deadline, and a reverse
-//! forward dropped. Each skips, saying why, where OpenSSH can't run; on CI's
-//! Linux jobs it fails instead.
+//! forward dropped. Then the harness's harder hosts: a slow link, a link that
+//! goes down and comes back, and a host that refuses forwarding. Each skips,
+//! saying why, where OpenSSH can't run; on CI's Linux jobs it fails instead.
 
 use std::ffi::OsStr;
 use std::fmt::Write as _;
@@ -16,7 +17,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use portable_pty::{PtySize, native_pty_system};
 use spyc_jar::client::Client;
@@ -37,7 +38,7 @@ use fork_lock::{Fork, pty_command, spawn_on};
 
 #[path = "common/ssh_host.rs"]
 mod ssh_host;
-use ssh_host::{Missing, SshHost, must_run, when_missing};
+use ssh_host::{Missing, Setup, SshHost, must_run, when_missing};
 
 use patience::Patience;
 
@@ -668,6 +669,160 @@ fn a_dropped_reverse_forward_takes_no_connection() {
     assert!(
         host.run("true").status.success(),
         "the link went with the forward"
+    );
+}
+
+/// The relay's delay: over a link with a round trip of 100 ms, no key's
+/// echo comes back sooner than that. How much later says nothing.
+#[test]
+fn a_keys_echo_over_a_slow_link_takes_the_round_trip_at_least() {
+    const ROUND_TRIP: Duration = Duration::from_millis(100);
+    let Some(mut host) = SshHost::start_set_up(&Setup {
+        relay: true,
+        ..Setup::default()
+    }) else {
+        return;
+    };
+    let jar = Jar::start(&host, &[], "exec cat");
+    let near = host.local_dir().join("j.sock");
+    host.forward(&near, &jar.socket);
+    let (mut owner, _) = connect(&near, Role::Owner);
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    host.relay().set_round_trip(ROUND_TRIP);
+    let mut read = Seen::default();
+    for key in ["a", "b", "c", "d", "e"] {
+        let typed = Instant::now();
+        owner
+            .send(&Msg::Input {
+                bytes: key.as_bytes().to_vec(),
+            })
+            .expect("type a key");
+        read_until(&mut owner, &mut read, |r| r.shows(key));
+        let took = typed.elapsed();
+        assert!(took >= ROUND_TRIP, "{key} was echoed after {took:?}");
+    }
+}
+
+/// `ssh` with `host`'s configuration on a connection of its own, not
+/// through the harness's.
+fn own_connection(host: &SshHost) -> Command {
+    let client = host.client();
+    let mut ssh = Command::new(&client.program);
+    ssh.args(&client.args).args(["-o", "ControlPath=none"]);
+    for (key, value) in &client.env {
+        match value {
+            Some(value) => ssh.env(key, value),
+            None => ssh.env_remove(key),
+        };
+    }
+    ssh
+}
+
+/// The relay's fault point: the link down, a new connection fails and a
+/// client that asks after its link ends, hearing nothing. The harness's own
+/// connection, which doesn't ask, carries on once the link is back, and the
+/// far side then hears that the other client went.
+#[test]
+fn a_link_that_goes_down_ends_who_asks_after_it_and_comes_back_for_the_rest() {
+    use std::io::BufRead;
+    let Some(host) = SshHost::start_set_up(&Setup {
+        relay: true,
+        ..Setup::default()
+    }) else {
+        return;
+    };
+    let before = host.far_end_pids();
+    let mut asks = own_connection(&host)
+        .args(["-o", "ServerAliveInterval=1"])
+        .args(["-o", "ServerAliveCountMax=2"])
+        .args([host.client().host, "echo up; exec cat"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .fork_spawn()
+        .unwrap();
+    let mut line = String::new();
+    std::io::BufReader::new(asks.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert_eq!(line, "up\n", "premise: it is connected: {}", host.said());
+
+    host.relay().drop_link();
+    let answers = || {
+        own_connection(&host)
+            .args([host.client().host, "true"])
+            .stdin(Stdio::null())
+            .fork_output()
+            .unwrap()
+            .status
+            .success()
+    };
+    assert!(!answers(), "a new connection crossed a link that is down");
+    let mut patience = Patience::new("the client that asks after its link to end");
+    while asks.try_wait().unwrap().is_none() {
+        patience.tick(|| host.said());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    host.relay().restore_link();
+    assert!(
+        host.run("true").status.success(),
+        "the harness's connection didn't outlive the outage: {}",
+        host.said()
+    );
+    assert!(answers(), "no new connection once the link is back");
+    let mut patience = Patience::new("the far side to hear the other clients went");
+    while host.far_end_pids() != before {
+        patience.tick(|| format!("{before:?} before, {:?} now", host.far_end_pids()));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A host that refuses forwarding: `ssh` still listens here for a forward
+/// to it, and a connection there ends with nothing said, the refusal only
+/// in the far side's log. `ssh` hears a reverse forward refused. Commands
+/// run.
+#[test]
+fn a_host_that_refuses_forwarding_runs_commands_and_carries_no_socket() {
+    use std::os::unix::net::{UnixListener, UnixStream};
+    let Some(mut host) = SshHost::start_set_up(&Setup {
+        refuses_forwarding: true,
+        ..Setup::default()
+    }) else {
+        return;
+    };
+    let there = host.remote_dir().join("there.sock");
+    let listener = UnixListener::bind(&there).unwrap();
+    std::thread::spawn(move || {
+        for mut conn in listener.incoming().map_while(Result::ok) {
+            let _ = conn.write_all(b"reached\n");
+        }
+    });
+    let near = host.local_dir().join("near.sock");
+    host.forward(&near, &there);
+    let mut conn = UnixStream::connect(&near).unwrap();
+    conn.set_read_timeout(Some(patience::HANG_GUARD)).unwrap();
+    let mut heard = Vec::new();
+    let ended = conn.read_to_end(&mut heard);
+    assert_eq!(
+        String::from_utf8_lossy(&heard),
+        "",
+        "the host forwarded a connection: {ended:?}"
+    );
+    let mut patience = Patience::new("the far side to say it refused the forward");
+    while !host.said().contains("refused streamlocal port forward") {
+        patience.tick(|| host.said());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let back = host.remote_dir().join("back.sock");
+    let asked = host.try_reverse(&back, &host.local_dir().join("here.sock"));
+    assert!(asked.is_err(), "the host took a reverse forward");
+    assert!(!back.exists(), "a refused forward left a socket there");
+    assert!(
+        host.run("true").status.success(),
+        "a command after the refusals: {}",
+        host.said()
     );
 }
 

@@ -392,7 +392,10 @@ extern "C" fn signal_noop(_: libc::c_int) {}
 /// defaults on — with `?1000h` still armed, so every pointer move and click
 /// emits escape garbage into the shell for the rest of the session.
 ///
-/// Async-signal-safe by construction: two atomic reads, a `write` each of at most two strings built at startup
+/// The remote hosts' ssh masters end with it, first: each is in a session of
+/// its own, which no hangup of the terminal reaches.
+///
+/// Async-signal-safe by construction: a signal to each master, two atomic reads, a `write` each of at most two strings built at startup
 /// to a descriptor that never waits (`RESTORE_OUT`), one `tcsetattr`, then `_exit`. No allocation, no locks, no stdio (`exit`
 /// would run atexit handlers and flush buffers — neither is safe here).
 extern "C" fn signal_terminate(sig: libc::c_int) {
@@ -401,6 +404,7 @@ extern "C" fn signal_terminate(sig: libc::c_int) {
     if sig == libc::SIGTERM && TERMINATE_STOPS_A_WAIT.load(Ordering::SeqCst) {
         return;
     }
+    crate::remote::own_session::end_from_a_signal_handler();
     // SAFETY: the only calls here are `write`, `tcsetattr` and `_exit`, all
     // async-signal-safe per POSIX. The statics are read-only by now; an
     // uninitialized one (signal before `setup_terminal`) just skips its step.

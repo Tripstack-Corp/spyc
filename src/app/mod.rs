@@ -7,7 +7,7 @@ use anyhow::Result;
 use crossterm::event::{Event, KeyEventKind};
 
 use crate::Tui;
-use crate::config::{Config, StatusPosition};
+use crate::config::Config;
 use crate::fs::{Entry, EntryKind};
 use crate::keymap::UserKeymap;
 use crate::pane::{Pane, PaneTabs, TabEntry, TabInfo};
@@ -192,6 +192,7 @@ mod prompt;
 mod prompt_templates;
 mod quick_select;
 mod recently_closed;
+mod remote_host;
 mod render;
 mod route;
 mod run;

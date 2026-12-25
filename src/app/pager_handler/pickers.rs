@@ -290,7 +290,8 @@ impl App {
     ) -> Option<Vec<Effect>> {
         active_pager_mut!(self)?;
         self.picker_in_view(PickerKind::History).then_some(())?;
-        let normal = self.view.pending_history_pick.as_ref()?.mode == LineMode::Normal;
+        let editor = self.view.pending_history_pick.as_ref()?;
+        let normal = editor.mode == LineMode::Normal && !editor.awaits_character();
         let g_armed = self.view.history_pending_g;
         let action = history_key(key, normal, g_armed);
         self.view.history_pending_g = match action {

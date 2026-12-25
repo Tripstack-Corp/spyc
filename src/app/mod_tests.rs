@@ -1763,8 +1763,9 @@ mod post_chord_bounce_tests {
 
 #[cfg(test)]
 mod layout_tests {
+    use super::super::App;
     use super::super::state::{Side, VSplit, VsplitMode};
-    use super::super::{App, StatusPosition};
+    use crate::config::StatusPosition;
     use ratatui::layout::Rect;
 
     fn area(w: u16, h: u16) -> Rect {

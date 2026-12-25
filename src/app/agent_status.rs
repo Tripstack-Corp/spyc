@@ -747,7 +747,8 @@ impl App {
             self.state.events.note(kind, &text, &origin);
         }
 
-        // What it changed far down a large tree went unheard (`app::watch`).
+        // What it changed beside a listing, or far down a large one, went
+        // unheard (`app::watch`).
         changed |= stopped && self.state.walk_unheard();
 
         // Fire `agent_status` for tabs whose SEMANTIC status transitioned (the

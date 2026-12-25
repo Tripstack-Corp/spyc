@@ -1073,6 +1073,46 @@ fn a_multi_column_pager_past_the_buffer_edge_draws_only_what_fits() {
     }
 }
 
+/// The top row of a `w` columns wide pager on a file called `name` that isn't
+/// all UTF-8, with `flash` beside its title.
+fn title_row_of_odd_file(name: &str, w: u16, flash: Option<String>) -> String {
+    let mut view = PagerView::new_plain(format!("{name} · not UTF-8"), vec!["caf\u{fffd}".into()]);
+    view.not_utf8 = true;
+    view.flash = flash;
+    let shown = render_pager_to_string(&view, w, 12);
+    shown.lines().find(|l| l.contains('┌')).unwrap().to_owned()
+}
+
+/// The warning that a copy has marks in it, #2486, is there to its last letter
+/// at 80 columns, whatever the file is called.
+#[test]
+fn the_warning_on_a_copy_with_marks_is_whole_at_80_columns() {
+    let mut view = PagerView::new_plain("menu.txt", Vec::new());
+    view.not_utf8 = true;
+    let long = "a-much-longer-name-than-a-title-row-has-room-for-at-80-columns.txt";
+    for name in ["menu.txt", "menu-of-spring-2003.txt", long] {
+        for said in [
+            "yanked source to clipboard",
+            "yanked 120 lines to clipboard",
+        ] {
+            let flash = view.copied("caf\u{fffd}", said);
+            let row = title_row_of_odd_file(name, 80, Some(flash));
+            assert!(row.contains("\u{fffd} stands for non-UTF-8 bytes"), "{row}");
+        }
+    }
+}
+
+/// A long name gives way to "not UTF-8" in a narrow window, and keeps its
+/// start and its ending. One that fits is left alone.
+#[test]
+fn a_long_name_leaves_room_for_not_utf8_at_40_columns() {
+    let row = title_row_of_odd_file("a-fairly-long-file-name-from-2003.txt", 40, None);
+    assert!(row.contains("2003.txt · not UTF-8"), "{row}");
+    assert!(row.contains("┌  a-fa"), "{row}");
+    let row = title_row_of_odd_file("latin1.txt", 40, None);
+    assert!(row.contains("┌  latin1.txt · not UTF-8"), "{row}");
+}
+
 /// The position a bordered pager shows after `c` hides its time gutter is
 /// measured at the width the text now has, on the same frame (#2292): a view
 /// whose text fits once the gutter is gone reads `All`, not `Top`.

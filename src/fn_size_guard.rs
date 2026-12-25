@@ -62,7 +62,6 @@ const FUNCTION: Rule = Rule {
             "src/pane/engine_ghostty/mod.rs::GhosttyScreen::fill_from_render_state",
             111,
         ),
-        ("src/ui/line_edit.rs::LineEditor::feed_normal", 122),
         ("src/ui/markdown/renderer.rs::Renderer::start_tag", 135),
     ],
 };

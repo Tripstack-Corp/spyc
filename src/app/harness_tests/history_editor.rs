@@ -489,3 +489,40 @@ fn moving_through_the_command_popup_loads_its_commands() {
         );
     });
 }
+
+/// `r` takes the next key as the character to put in, so a key the popup
+/// gives a use of its own in Normal mode (`/`, `:`, `G`, `j`, `n`) is text to
+/// it, and `r` over, that use is back (#2054).
+#[test]
+fn r_in_the_popup_takes_the_popups_own_keys_as_text() {
+    for c in ['/', ':', 'G', 'g', 'j', 'k', 'n', 'N'] {
+        editing_history(&THREE, |app| {
+            type_str(app, "0r");
+            press(app, KeyCode::Char(c));
+            let want = format!("{c}cho three");
+            assert_eq!((selected(app), editing(app)), (0, want), "r{c}");
+            type_str(app, "j");
+            assert_eq!(selected(app), 1, "`j` moves the selection again");
+        });
+    }
+}
+
+/// So in a prompt, where `?` and `Space` in Normal mode open the history.
+#[test]
+fn r_in_a_prompt_takes_space_and_question_mark_as_text() {
+    for c in [' ', '?'] {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            app.state.history.push("echo one");
+            type_str(&mut app, "!ab");
+            press(&mut app, KeyCode::Esc);
+            type_str(&mut app, "r");
+            press(&mut app, KeyCode::Char(c));
+            let Mode::Prompting(prompt) = &app.state.mode else {
+                panic!("`r{c}` closed the prompt");
+            };
+            assert_eq!(prompt.buffer, format!("a{c}"), "r{c}");
+        });
+    }
+}

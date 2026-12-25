@@ -272,10 +272,24 @@ made while its tab was still starting, which says nothing of what that start
 began. So a start that fails once its jar was asked for its program leaves its
 mark too, for the next save to take. A mark whose start
 began nothing (no process named, its jar never asked, and no jar at its socket)
-is passed over: the program the save names decides. One whose jar was asked, the
+is passed over where the save names a program, which decides. A save made as
+that start stood names none, and there the mark says what the save can't: a
+start is marked once the program its tab had is found ended, so with no jar
+begun, nothing of the tab runs, and `spyc -r` starts it (#2563,
+`Start::got_no_further`). That holds only once the spyc that made the mark has
+gone, which is judged only in the process table the mark names or an earlier
+boot of that machine; a mark of 3.0 names none, and its tab stays refused. A
+start in a jar or with jars off that comes after replaces such a mark or doesn't
+go ahead, and one with jars off that is refused, as its look comes after its
+mark, puts back the mark it replaced, which may be the last word of a program
+that runs. A restart's mark is
+passed over while the program the save names runs too: a restart ends that one
+first, so the save is the later of the two. One whose jar was asked, the
 mark's later writes having failed, names no program, and the tab stays refused. A mark is no saved-session field: a spyc that
 knows only the pid and start in it reads those. A restart with
-`[pane] jars = false` is marked the same way, by its tab's id. The sweep of gone jars spares
+`[pane] jars = false` is marked the same way, by its tab's id; closed before a
+save lists it, its mark goes with the first save made once its program has
+ended. The sweep of gone jars spares
 the jars both the save and the marks name.
 
 <!-- SPYC-TRAP: jar-asked-on-disk-first -->

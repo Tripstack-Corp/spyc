@@ -15,6 +15,7 @@ For a per-module file index, see `AGENTS.md`. For forward plans, see
 - [Agent integration](docs/architecture/agent-integration.md): the hosted agents: status, homes, telemetry and wiring.
 - [Frame](docs/architecture/frame.md): the file view, the pager and git.
 - [State](docs/architecture/state.md): what spyc keeps on disk.
+- [Remote hosts](docs/architecture/remote.md): spyc's ssh connection to a host, and its store there.
 - [Archives](docs/architecture/archive.md): archive mounts.
 - [Build](docs/architecture/build.md): the build and its vendored archive.
 

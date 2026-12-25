@@ -315,18 +315,15 @@ impl App {
         // pane is collapsed to its tab bar), reveal the split so the pane
         // isn't created behind a fullscreen list and silently lost. The
         // pane-zoom case already shows the pane, so leave it. (Cleared before
-        // `pane_spawn_size` so the pty spawns at the real split size, not 0.)
+        // `tab_start_size` so the pty spawns at the real split size, not 0.)
         if self.state.active_project().pane.zoom == state::ZoomTarget::TopList {
             self.state.active_project_mut().pane.zoom = state::ZoomTarget::None;
         }
-        let (rows, cols) = Self::pane_spawn_size(
-            self.effective_pane_pct(),
-            self.state.active_project().config.layout.status_position,
-        );
         let wake = self.make_pane_wake();
         // The tab's agent: the hint's for a wrapper, else the command's. It
         // decides the env and the wiring; the command still runs as written.
         let kind = hint.unwrap_or_else(|| crate::agent::detect(cmd).kind());
+        let (rows, cols) = self.tab_start_size(kind);
         let shell = crate::shell::command_is_shell(cmd);
         // Build the tab metadata up front so its stable id is available to
         // inject as `SPYC_PANE_ID` (below). Option B: a `codex resume <uuid>`

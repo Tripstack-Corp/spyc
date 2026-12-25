@@ -54,7 +54,7 @@ mod unseen;
 
 pub(super) use codex::note_codex_launch;
 use held::held_by_its_saves_jar;
-use taking::{Taking, carry_over};
+use taking::{SeesItsExit, Taking, carry_over};
 use unseen::{
     LastJar, failed_start, left_behind, refused_at, refused_beside, restored_beside_survivors,
     said, unended_refusal, unseen_refusal,
@@ -700,7 +700,8 @@ impl App {
         spawn_worker(
             results,
             move || {
-                before_launch(&tab);
+                let _exit = SeesItsExit(&taking, &watch);
+                before_launch(&tab, socket.as_deref());
                 let pane = launch.run(&tab, place, &taking, program, &watch, wake);
                 // A test holds a start here, its jar owned and its program
                 // running, the pane not yet landed on the loop.
@@ -833,7 +834,7 @@ impl App {
         let adopted = pane.adopted();
         if adopted {
             self.state.note_event(&format!(
-                "{}: taken back from its jar, still running",
+                "{}: taken back from its jar",
                 crate::pane::tabs::shown_label(&crate::pane::tabs::strip_exit_suffix(
                     entry.info.label.as_given(AsGiven::TakenBackNote)
                 ))
@@ -864,22 +865,23 @@ impl App {
     }
 }
 
-/// What a test holds the start of the tab it names on, once: the start's
-/// worker runs it before anything else, so a landing from an earlier start
-/// meets this one in flight (#1792).
+/// What a test holds the start of the tab it names on, once, or the start
+/// that asks the jar at the socket it names first: the start's worker runs it
+/// before anything else, so a landing from an earlier start meets this one in
+/// flight (#1792).
 #[cfg(test)]
 pub(super) static BEFORE_LAUNCH: std::sync::Mutex<Vec<(String, super::pane_tabs::Between)>> =
     std::sync::Mutex::new(Vec::new());
 
-/// Run what a test listed for the tab `tab`, once.
+/// Run what a test listed for the tab `tab`, or for the jar at `socket`, once.
 #[cfg(test)]
-fn before_launch(tab: &str) {
+fn before_launch(tab: &str, socket: Option<&Path>) {
     let listed = {
         let mut at = BEFORE_LAUNCH
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         at.iter()
-            .position(|(t, _)| t == tab)
+            .position(|(t, _)| t == tab || socket.is_some_and(|s| s == Path::new(t)))
             .map(|i| at.remove(i).1)
     };
     if let Some(run) = listed {
@@ -888,7 +890,7 @@ fn before_launch(tab: &str) {
 }
 
 #[cfg(not(test))]
-const fn before_launch(_: &str) {}
+const fn before_launch(_: &str, _: Option<&Path>) {}
 
 /// How long `^a R` waits for a jar to say who owns it, or for one on its way
 /// out to go, before it asks: a bound only, since the restart's worker asks
@@ -1333,6 +1335,8 @@ mod tests {
             // which spyc waits on, never a tab's; and the `pre_exec` in which
             // that program takes the terminal (#2136).
             ("app/proc.rs", "CommandExt", 3),
+            // An `ssh` of spyc's own to a remote host, in a session of its own.
+            ("remote/own_session.rs", "CommandExt", 1),
         ]
         .into_iter()
         .map(|(f, p, n)| ((f.to_string(), p), n))

@@ -120,6 +120,27 @@ pub fn tail_lines_from_scrollback<S: TerminalScreen>(
     out
 }
 
+/// The newest `n` lines with none blank after them: a screen's empty rows below
+/// its last text aren't lines of output.
+pub fn last_lines_with_text<S: TerminalScreen>(screen: &mut S, n: usize) -> Vec<Line<'static>> {
+    let rows = usize::from(screen.size().0);
+    let mut lines = tail_lines_from_scrollback(screen, n.saturating_add(rows));
+    let blank = |line: &Line| line.spans.iter().all(|s| s.content.trim().is_empty());
+    while lines.last().is_some_and(blank) {
+        lines.pop();
+    }
+    lines.drain(..lines.len().saturating_sub(n));
+    lines
+}
+
+/// The text of `lines`, without their styles.
+pub fn plain_text(lines: Vec<Line<'static>>) -> Vec<String> {
+    lines
+        .into_iter()
+        .map(|l| l.spans.iter().map(|sp| sp.content.as_ref()).collect())
+        .collect()
+}
+
 /// Number of rows in the engine's scrollback buffer (history above the
 /// live screen), independent of the current view offset. Zero means
 /// the pane has no captured history — either a fresh process that
@@ -397,6 +418,29 @@ mod tests {
             assert_eq!(tail, full[full.len().saturating_sub(max)..], "max = {max}");
             assert_eq!(p.screen().scrollback(), 4, "offset restored, max = {max}");
         }
+    }
+
+    /// Blank rows below the last text aren't lines, one between two lines is,
+    /// and the reader's place in the scrollback is kept.
+    #[test]
+    fn the_last_lines_end_at_the_last_text() {
+        let mut p = parser_with(6, 20, 100, b"a\r\nb\r\n\r\nc\r\n   \r\n");
+        for (n, want) in [
+            (0, vec![]),
+            (1, vec!["c"]),
+            (3, vec!["b", "", "c"]),
+            (usize::MAX, vec!["a", "b", "", "c"]),
+        ] {
+            let got = plain_text(last_lines_with_text(p.screen_mut(), n));
+            assert_eq!(got, want, "n = {n}");
+        }
+        let mut p = parser_with(2, 20, 100, b"a\r\nb\r\nc\r\nd\r\n");
+        p.screen_mut().set_scrollback(2);
+        let got = plain_text(last_lines_with_text(p.screen_mut(), 3));
+        assert_eq!(got, ["b", "c", "d"], "from where the pane is scrolled to");
+        assert_eq!(p.screen().scrollback(), 2, "offset restored");
+        let mut p = parser_with(3, 9, 9, b"");
+        assert_eq!(plain_text(last_lines_with_text(p.screen_mut(), 5)), [""; 0]);
     }
 
     #[test]

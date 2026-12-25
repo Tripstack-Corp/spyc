@@ -135,6 +135,10 @@ const SECTIONS: &[Section] = &[
             ("y p", "yank visible pane output to clipboard"),
             ("y P", "yank last typed prompt to clipboard"),
             ("y a", "yank full pane scrollback to clipboard"),
+            (
+                ":yank-lines N",
+                "yank the pane's newest N lines to clipboard",
+            ),
             ("Y", "remove cursor file from inventory"),
             ("p", "put inventory files to current dir"),
             ("i", "toggle inventory view"),
@@ -507,6 +511,10 @@ const SECTIONS: &[Section] = &[
             (
                 ":make [target]",
                 "run a Makefile target in the pager; bare, the make menu",
+            ),
+            (
+                ":remote connect <host>",
+                "connect to a [remote.hosts] host, put this build there",
             ),
             (":pause / :pause N", "pause a backgrounded task (SIGSTOP)"),
             (":resume / :resume N", "resume a paused task (SIGCONT)"),
