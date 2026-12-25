@@ -529,6 +529,11 @@ mod tests {
                 assert!(covered(whole, &tree, &there), "{whole}");
                 assert!(!covered(whole, &tree, &here), "{whole}");
             }
+            let main_itself = main.to_str().unwrap();
+            for around in [".", "**", main_itself, "trees", "trees/**", "tre*"] {
+                assert!(!covered(around, main, &there), "{around}");
+                assert!(covered(around, main, &main.join("trees/b")), "{around}");
+            }
         });
     }
 
@@ -562,6 +567,41 @@ mod tests {
             assert!(covered(path, &dir, &dir.join(file)), "{path} {file}");
         }
         assert!(!covered("a", &dir.join("real"), &dir.join("a")));
+    }
+
+    /// A folder whose own name holds a glob's characters is that folder alone.
+    #[test]
+    fn a_glob_takes_its_folders_name_as_it_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        for name in ["[id]", "x*", "xy"] {
+            std::fs::create_dir(dir.join(name)).unwrap();
+        }
+        let page = |name: &str| dir.join(name).join("page.tsx");
+        assert!(covered("*.tsx", &dir.join("[id]"), &page("[id]")));
+        assert!(covered("*.tsx", &dir.join("x*"), &page("x*")));
+        assert!(!covered("*.tsx", &dir.join("x*"), &page("xy")));
+    }
+
+    /// A file that is still to be made is where its folder is: under the
+    /// checkout's root, the agent's directory, or either.
+    #[test]
+    fn a_new_files_claim_is_where_its_folder_is() {
+        repo(|main| {
+            let app = main.join("src/app");
+            for (path, file, is) in [
+                ("new.rs", "src/app/new.rs", true),
+                ("new.rs", "new.rs", true),
+                ("new.rs", "src/new.rs", false),
+                ("src/new.rs", "src/new.rs", true),
+                ("[id]/new.rs", "src/app/[id]/new.rs", true),
+                ("[id]/new.rs", "[id]/new.rs", false),
+                ("none/new.rs", "none/new.rs", true),
+                ("none/new.rs", "src/app/none/new.rs", false),
+            ] {
+                assert_eq!(covered(path, &app, &main.join(file)), is, "{path} {file}");
+            }
+        });
     }
 
     /// Each agent is named with its tab, and the short form counts those it

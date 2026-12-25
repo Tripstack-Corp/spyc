@@ -159,7 +159,7 @@ impl App {
         changed
     }
 
-    fn apply_shell_agent_change(&mut self, idx: usize, change: Change) -> bool {
+    pub(super) fn apply_shell_agent_change(&mut self, idx: usize, change: Change) -> bool {
         let Some(info) = self
             .runtime
             .project_mut()

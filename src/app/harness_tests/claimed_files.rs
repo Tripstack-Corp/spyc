@@ -13,7 +13,7 @@ use crate::patience::until_seen;
 
 /// Two projects, the first a repository that holds `src/a.rs`, `src/b.rs` and
 /// `top.md`, in view with the cursor on `src/a.rs`.
-fn files(test: impl FnOnce(&mut Many)) {
+pub(super) fn files(test: impl FnOnce(&mut Many)) {
     with_projects(&["aproj", "bproj"], 0, |t| {
         let home = t.home(0);
         std::fs::create_dir(home.join("src")).unwrap();
@@ -30,14 +30,14 @@ fn files(test: impl FnOnce(&mut Many)) {
 }
 
 /// Put the cursor on `name`.
-fn on(t: &mut Many, name: &str) {
+pub(super) fn on(t: &mut Many, name: &str) {
     let c = t.app.state.cur_mut();
     let row = c.rows.iter().position(|row| row.path.ends_with(name));
     c.cursor.index = row.unwrap_or_else(|| panic!("no row {name}"));
 }
 
 /// The agent in tab `tab` of project `i` claims `paths`. Returns the claim.
-fn claims(t: &mut Many, i: usize, tab: usize, paths: &[&str]) -> u64 {
+pub(super) fn claims(t: &mut Many, i: usize, tab: usize, paths: &[&str]) -> u64 {
     let pane = t.edit(i, tab, |info| info.id.clone());
     let id = t.ids[i];
     let answer = t.app.as_project(id, |app| {
@@ -56,7 +56,7 @@ fn claims(t: &mut Many, i: usize, tab: usize, paths: &[&str]) -> u64 {
 }
 
 /// The loop's steps before a wait, until nothing is out.
-fn settle(t: &mut Many) {
+pub(super) fn settle(t: &mut Many) {
     until_seen(
         "the claims' looks to land",
         Duration::from_millis(5),
@@ -70,7 +70,7 @@ fn settle(t: &mut Many) {
 }
 
 /// The status bar, drawn `w` wide.
-fn bar(t: &mut Many, w: u16) -> String {
+pub(super) fn bar(t: &mut Many, w: u16) -> String {
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, 30)).unwrap();
     terminal.draw(|f| t.app.render(f)).unwrap();
     let buf = terminal.backend().buffer();
@@ -82,7 +82,7 @@ fn bar(t: &mut Many, w: u16) -> String {
 }
 
 /// What the bar says of the claims on the cursor's file once all is read.
-fn said(t: &mut Many) -> Option<String> {
+pub(super) fn said(t: &mut Many) -> Option<String> {
     settle(t);
     let bar = bar(t, 200);
     let from = bar.find("claimed:")?;
