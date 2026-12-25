@@ -92,6 +92,15 @@ of this build's SHA-256, hashed on the far side. A file that fails is replaced
 rather than run; a directory that is a link or another user's is refused, since
 spyc can't replace it safely.
 
+A push that stops takes its temporary file away itself: a cut link ends its input,
+and it goes as soon as the far `sshd` sees the link gone. Only bash runs an
+`EXIT` trap when a signal ends the shell, so the script also traps the hangup, the
+request to end and the `SIGPIPE` that an answer written to a cut link brings, and
+exits on each; dash, busybox's ash and zsh would leave the file otherwise. A far
+shell killed outright, or a far host that loses power, does leave it. A later push
+into the same entry takes it away once it is an hour old, as a newer one may be
+another push still running.
+
 The scripts that do this are one line with no quote, backslash, `!` or newline,
 so the far side's login shell, whichever it is, hands them to `/bin/sh` whole.
 That shell's start-up files may print a greeting first (a `.zshenv` or `.bashrc`
