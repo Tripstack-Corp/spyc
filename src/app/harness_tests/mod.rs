@@ -517,6 +517,7 @@ mod away_recap;
 mod blocked_label;
 mod board_later;
 mod board_news;
+mod board_places;
 mod branch_diff;
 mod claude_home;
 mod clicks;

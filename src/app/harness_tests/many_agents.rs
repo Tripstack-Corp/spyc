@@ -54,6 +54,11 @@ impl Many {
         report_at(&mut self.app, self.ids[i], tab, status, opened);
     }
 
+    /// Where project `i` is.
+    pub(super) fn home(&self, i: usize) -> PathBuf {
+        self.homes[i].clone()
+    }
+
     /// `secs` seconds after the first agent's tab opened.
     pub(super) fn at(&self, secs: u64) -> Instant {
         self.start.expect("premise: an agent's tab is open") + Duration::from_secs(secs)
