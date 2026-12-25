@@ -43,6 +43,12 @@ impl Places {
         self.found.get(pane).cloned().unwrap_or_default()
     }
 
+    /// Whether no worker is out.
+    #[cfg(test)]
+    pub(in crate::app) fn all_landed(&self) -> bool {
+        self.out.is_empty()
+    }
+
     /// Take what has landed. With no board in view (`shown`) nothing is kept,
     /// so the next one opened shows nothing older than itself.
     fn take_landed(&mut self, shown: bool) {
