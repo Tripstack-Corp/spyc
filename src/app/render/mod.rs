@@ -191,6 +191,17 @@ impl App {
         }
     }
 
+    /// Settle what a frame settles without writing one, for a key taken before
+    /// the next is drawn. Nothing reaches the terminal, and the buffer is left
+    /// as [`ratatui::Terminal::draw`] expects to find it.
+    pub(super) fn settle_unseen_frame(&mut self, terminal: &mut crate::Tui) {
+        if !self.has_terminal() {
+            return;
+        }
+        self.render(&mut terminal.get_frame());
+        terminal.current_buffer_mut().reset();
+    }
+
     /// Settle every pager of the project in view still owed its tail
     /// (`pending_scroll_to_bottom`) once a frame has measured it. Whether any
     /// moved.

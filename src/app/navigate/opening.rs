@@ -278,8 +278,10 @@ impl App {
         self.state.flash_info(said);
     }
 
-    /// Give the list what was typed while its folder opened, as if typed now.
-    /// A chord under way ends first, since a held key would end it instead.
+    /// Give the list what was typed while its folder opened, as if typed now,
+    /// each key after a frame that nobody sees: `PageDown` moves by the pages,
+    /// and a pager by the height, that a frame settles. A chord under way ends
+    /// first, since a held key would end it instead.
     pub(in crate::app) fn settle_typed_ahead(
         &mut self,
         ctx: &mut RunCtx,
@@ -322,6 +324,7 @@ impl App {
                 break;
             }
             let Some(event) = events.next() else { break };
+            self.settle_unseen_frame(terminal);
             let effects = match self.handle_input(event) {
                 Ok(effects) => effects,
                 Err(e) => {
@@ -331,6 +334,10 @@ impl App {
             };
             let ends_here = effects.iter().any(runs_a_program);
             self.run_effects(effects, terminal, fg);
+            // As `dispatch_effective` does after a key.
+            if std::mem::take(&mut self.view.input_went_to_pager) {
+                self.relocate_flash_into_pager();
+            }
             // What was typed before a program took the terminal, or after a quit
             // or a detach was asked for, is dropped, as in `dispatch_effective`.
             if ends_here || self.is_leaving() {
