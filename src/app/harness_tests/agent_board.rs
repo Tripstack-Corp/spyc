@@ -8,9 +8,11 @@
 use crossterm::event::KeyCode;
 
 use super::many_agents::{Many, whereabouts, with_projects};
+use super::project_tabs::program_says;
 use super::projects_close::leader_from_pane;
 use super::projects_open::leader;
 use super::*;
+use crate::pane::engine::ProgramState;
 use crate::pane::{AgentActivity, TabInfo};
 
 const THREE: &[&str] = &["aproj", "bproj", "cproj"];
@@ -129,6 +131,39 @@ fn space_b_lists_every_agent_by_what_it_needs() {
         );
         says("Seen (1)", &[&["aproj:1", "idle"]]);
         assert!(highlighted(t).contains("cproj:1"), "{}", highlighted(t));
+    });
+}
+
+/// A turn that stopped on an error and a program that reported one need the
+/// user too: each says it is an error, the program's with its dot's cross, and
+/// both come before a turn that finished. Enter goes to the program's tab.
+#[test]
+fn an_error_is_listed_as_needing_you() {
+    use AgentActivity::{Blocked, Done};
+    with_projects(THREE, 0, |t| {
+        t.agent(0);
+        let tabs = t.all_say(&[(1, Done, 1), (2, Blocked, 2)]);
+        t.edit(2, tabs[1], |info| {
+            info.reported.as_mut().expect("a report").blocked_on =
+                Some("stopped: rate limit".to_owned());
+        });
+        let build = t.agent(1);
+        let (id, at) = (t.ids[1], t.at(3));
+        program_says(&mut t.app, id, build, ProgramState::Error, at);
+        let lines = board(t);
+        let rows = under(&lines, "Needs you (3)");
+        for (row, words) in rows.iter().zip([
+            ["\u{25a0}", "cproj:1", "error: rate limit"],
+            ["\u{2715}", "bproj:2", "error"],
+            ["\u{25a0}", "bproj:1", "finished"],
+        ]) {
+            for word in words {
+                assert!(row.contains(word), "no {word:?} in {row:?}");
+            }
+        }
+        highlight(t, "bproj:2");
+        press(t, KeyCode::Enter);
+        assert_eq!(whereabouts(t), (1, build));
     });
 }
 
@@ -397,6 +432,25 @@ fn help_over_the_board_takes_none_of_its_keys() {
         assert!(highlighted(t).contains("cproj:1"), "{}", highlighted(t));
         press(t, KeyCode::Enter);
         assert_eq!(whereabouts(t), (2, 0));
+    });
+}
+
+/// Enter in another list is that list's, with agents waiting and the board
+/// closed: the `:` history runs its line.
+#[test]
+fn enter_in_another_list_is_its_own() {
+    with_projects(THREE, 0, |t| {
+        t.agent(0);
+        t.all_say(&[(1, AgentActivity::Blocked, 1)]);
+        board(t);
+        press(t, KeyCode::Char('q'));
+        t.app.state.command_history.push("sort size");
+        let commands = super::super::session::EditedHistory::Command;
+        t.app.show_history_editor(commands);
+        assert!(lines(&t.app).is_some(), "premise: the history is open");
+        press(t, KeyCode::Enter);
+        assert_eq!(lines(&t.app), None, "Enter didn't run the line");
+        assert_eq!(whereabouts(t).0, 0, "Enter went to an agent");
     });
 }
 
