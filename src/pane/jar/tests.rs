@@ -1482,7 +1482,8 @@ fn log_printed_and_base(socket: &Path) -> (u64, u64) {
 
 /// R12c, finding 9: a tab taken back across a gap, whose jar dropped bytes
 /// while no spyc owned it, has its program draw its screen again: the
-/// program is given its size a row off, then its own size back.
+/// program is given its size a row off, then its own size back. It follows
+/// a resize after that too, though it reads its size as ncurses does (#1849).
 #[test]
 fn a_tab_taken_back_across_a_gap_has_its_program_repaint() {
     let dir = short_dir();
@@ -1534,6 +1535,8 @@ fn a_tab_taken_back_across_a_gap_has_its_program_repaint() {
         text.find("23 80") < text.find("24 80"),
         "a row off first, then its own size: {text:?}"
     );
+    second.resize(30, 100).unwrap();
+    shows(&second, "30 100");
     second.shutdown_reporting(END, || {});
 }
 

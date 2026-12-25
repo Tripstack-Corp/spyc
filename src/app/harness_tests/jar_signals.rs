@@ -498,6 +498,11 @@ fn no_number_is_signalled_outside_the_listed_sites() {
             "a debug build's handover fault: spyc ends itself, as a crash would",
         ),
         (
+            "src/terminal/looks.rs",
+            "let _ = kill_process(getpid(), Signal::WINCH);",
+            "spyc has its own input reader look: a window's change, which ends nothing",
+        ),
+        (
             "src/test_jars.rs",
             "kill_process_group(own, Signal::KILL),",
             "a test ending its own jar's group, its program's before the program's `setsid`",

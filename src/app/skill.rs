@@ -1,9 +1,16 @@
 //! App-layer glue for the installable agent skill (`crate::skill`): the startup
 //! update offer and the `:skill` command.
 
+use std::time::Duration;
+
 use crate::app::landing::spawn_worker;
 use crate::app::{App, Effect, Mode, Prompt, PromptKind, Wake};
 use crate::skill;
+
+/// How long spyc, leaving, waits for the skill's files before it says so, and
+/// in all: a few small files, each synced.
+const SAY_AFTER: Duration = Duration::from_secs(1);
+const LEAVE_AFTER: Duration = Duration::from_secs(10);
 
 /// What the skill's worker is asked to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -217,12 +224,27 @@ impl App {
         }
     }
 
-    /// Wait for the skill's worker, if one runs: half its files written would
-    /// read as the user's edits at the next start.
-    pub(super) fn finish_skill_work(&mut self) {
+    /// Wait for the skill's worker, if one runs, as spyc leaves (`leaving`, as
+    /// the event log names it): half its files written would read as the
+    /// user's edits at the next start. A disk that doesn't answer in
+    /// [`LEAVE_AFTER`] is left to it, and the user told.
+    pub(super) fn finish_skill_work(&mut self, leaving: &str) {
+        let mut left = LEAVE_AFTER;
         while self.runtime.skill_work.awaited() > 0 {
-            self.runtime.skill_work.wait_for_one();
-            self.apply_skill_outcomes();
+            let first = left == LEAVE_AFTER;
+            let wait = if first { SAY_AFTER } else { left };
+            if self.runtime.skill_work.wait(wait) {
+                self.apply_skill_outcomes();
+            } else if first {
+                left -= wait;
+                self.say_it_waits(leaving, "the spyc skill's files");
+            } else {
+                let said =
+                    "the spyc skill's files weren't done in time: `:skill` says how they are";
+                crate::stderr_capture::say(format_args!("spyc: {said}"));
+                self.state.note_event(&format!("{leaving}: {said}"));
+                return;
+            }
         }
     }
 }
@@ -258,7 +280,7 @@ mod tests {
                 });
                 assert!(steps.is_empty(), ":skill update: {steps:?}");
                 written("the skill's files");
-                app.finish_skill_work();
+                app.finish_skill_work("quit");
 
                 let edited = tmp.path().join("skills/claude/SKILL.md");
                 std::fs::write(edited, "an older copy").unwrap();
@@ -274,13 +296,55 @@ mod tests {
                     let _ = app.handle_key(y).unwrap();
                 });
                 assert!(steps.is_empty(), "y: {steps:?}");
-                app.finish_skill_work();
+                app.finish_skill_work("quit");
                 written("the edited file, written again");
                 assert_eq!(
                     app.flash_text(),
                     Some("spyc skill updated for claude + agy (`:skill` to manage)")
                 );
             });
+        });
+    }
+
+    /// A quit waits for the skill's files, but not for ever: a disk that
+    /// doesn't answer, as a lost mount's, would hold it. Here the worker is
+    /// done after a minute.
+    #[test]
+    fn a_quit_leaves_a_skills_worker_that_never_answers() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            let landed = (app.runtime.skill_work).sender_awaited(std::sync::Arc::new(|| {}));
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_mins(1));
+                let _ = landed.send((super::SkillOp::Install, Ok(Vec::new())));
+            });
+            app.see_closes_out("quit");
+            assert_eq!(
+                app.runtime.skill_work.awaited(),
+                1,
+                "it waited the worker out"
+            );
+        });
+    }
+
+    /// One that is only slow is waited for past the word that spyc waits.
+    #[test]
+    fn a_quit_waits_for_a_slow_skills_worker() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = App::test_app(tmp.path().to_path_buf());
+            let landed = (app.runtime.skill_work).sender_awaited(std::sync::Arc::new(|| {}));
+            std::thread::spawn(move || {
+                std::thread::sleep(super::SAY_AFTER * 2);
+                let _ = landed.send((super::SkillOp::Install, Ok(Vec::new())));
+            });
+            app.see_closes_out("quit");
+            assert_eq!(
+                app.runtime.skill_work.awaited(),
+                0,
+                "left before it was done"
+            );
         });
     }
 

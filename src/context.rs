@@ -69,6 +69,10 @@ pub struct ArchiveMountRef {
     /// archive is addressed at its member path but read from a staged copy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<PathBuf>,
+    /// Each member extracted somewhere other than at its own name, as another
+    /// member's copy may be there, and its path under `staging`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apart: Vec<(String, PathBuf)>,
 }
 
 /// Environment variable that tells `spyc --mcp` where to find the

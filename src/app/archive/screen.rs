@@ -5,11 +5,11 @@
 
 use std::path::{Path, PathBuf};
 
+use super::edits::let_changes_go;
 use super::{archive_ancestor_of, display_name};
 use crate::app::archive_ops::{ArchiveOp, MaterializeThen};
 use crate::app::archive_route::PendingChange;
 use crate::app::{App, Effect};
-use crate::archive::mount::Given;
 use crate::archive::read::print::Origin;
 
 impl App {
@@ -168,16 +168,15 @@ impl App {
     /// The directories the additions and replacements among `changes` are
     /// staged in, to create before the op that writes them runs: the copy and
     /// inventory workers write into a directory, they don't make one, and a
-    /// member never read has no directory in staging yet. Either's bytes live
-    /// at its journal path under the staging root, so its directory is that
-    /// path's parent.
+    /// member never read has no directory in staging yet.
     fn staged_dirs(&self, changes: &[PendingChange]) -> Vec<PathBuf> {
         let mut dirs: Vec<PathBuf> = changes
             .iter()
             .filter_map(|change| match change {
                 PendingChange::Add { archive, inner }
                 | PendingChange::Replace { archive, inner } => {
-                    let bytes = self.state.mounts.get(archive)?.staging_root.join(inner);
+                    let mount = self.state.mounts.get(archive)?;
+                    let bytes = mount.staging_root.join(mount.place_of(inner));
                     bytes.parent().map(Path::to_path_buf)
                 }
                 PendingChange::Delete { .. } | PendingChange::Rename { .. } => None,
@@ -207,14 +206,11 @@ impl App {
                         .filter(|mount| mount.journal.is_addition(&inner))
                         .map(|mount| mount.staging_root.join(&inner));
                     if let Some(mount) = self.state.mounts.get_mut(&archive) {
-                        match &staged {
-                            Some(_) => {
-                                mount.journal.forget_addition(&inner);
-                                // Its path may be known to who is saving it.
-                                let given = Given::of(inner.clone());
-                                mount.given.insert(PathBuf::from(&inner), given);
-                            }
-                            None => mount.journal.delete(inner),
+                        if staged.is_some() {
+                            mount.forget_addition(&inner);
+                        } else {
+                            let_changes_go(mount, &inner);
+                            mount.journal.delete(inner);
                         }
                         deleted += 1;
                     }

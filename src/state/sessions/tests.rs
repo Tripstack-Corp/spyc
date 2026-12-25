@@ -889,6 +889,273 @@ fn a_session_dated_well_ahead_of_the_clock_is_pruned_first() {
     assert_eq!(left_by_a_save_beside(&[(1, 2 * YEAR), (2, YEAR)]), [1]);
 }
 
+/// A session as spyc saves one with nothing in it: in the directory it
+/// started in, that its home, by a name spyc drew.
+fn empty_session(id: u64) -> Manifest {
+    let mut empty = Manifest::one_project(id, 0, "SAFFRON_PAPRIKA", "/w", Vec::new());
+    empty.projects[0].home = Some("/w".into());
+    empty
+}
+
+/// [`empty_session`] with a tab in it.
+fn session_with_a_tab(id: u64) -> Manifest {
+    let mut session = empty_session(id);
+    let tab = elsewhere::plain_tab("cat", std::path::Path::new("/w"));
+    session.projects[0].tabs.push(tab);
+    session
+}
+
+/// [`empty_session`] with a task running in it.
+fn session_with_a_task(id: u64) -> Manifest {
+    let mut session = empty_session(id);
+    session.tasks.push(SavedTask {
+        title: "x".into(),
+        cmd_display: "x".into(),
+        jar_socket: "/nowhere/x.sock".into(),
+    });
+    session
+}
+
+/// Save `session`, its file dated `ago` seconds back.
+fn save_dated(session: &Manifest, ago: u64) {
+    save_session(session).unwrap();
+    let path = sessions_dir().unwrap().join(format!("{}.json", session.id));
+    date(&path, ago);
+}
+
+fn date(path: &std::path::Path, ago: u64) {
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    let back = std::time::Duration::from_secs(ago);
+    file.set_modified(std::time::SystemTime::now() - back)
+        .unwrap();
+}
+
+/// The ids of the session files there, read or not.
+fn ids_there() -> Vec<u64> {
+    let there = std::fs::read_dir(sessions_dir().unwrap()).unwrap();
+    let mut ids: Vec<u64> = there
+        .filter_map(|e| e.unwrap().path().file_stem()?.to_str()?.parse().ok())
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// #2619: a spyc whose only background task ended by itself leaves a session
+/// with nothing in it. However many do, none costs a session that holds
+/// something; they make way for each other, and for one that does.
+#[test]
+fn empty_sessions_push_out_none_that_holds_something() {
+    let tmp = tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let full = MAX_SESSIONS as u64;
+        for id in 1..=full {
+            save_dated(&session_with_a_tab(id), 1_000 - id);
+        }
+        for (id, ago) in (101..=105).zip((10..=50).rev().step_by(10)) {
+            let mut empty = empty_session(id);
+            if id % 2 == 0 {
+                // Gone to, which spyc makes no session's file for either.
+                empty.projects[0].left_cwd = Some("/w/below".into());
+            }
+            save_dated(&empty, ago);
+        }
+        let mut wanted: Vec<u64> = (1..=full).collect();
+        wanted.push(105);
+        assert_eq!(ids_there(), wanted, "after five empty sessions");
+        save_session(&session_with_a_tab(200)).unwrap();
+        let mut wanted: Vec<u64> = (2..=full).collect();
+        wanted.push(200);
+        assert_eq!(ids_there(), wanted, "after one with a tab");
+    });
+}
+
+/// Four spycs at once save sessions with nothing in them, each pruning as it
+/// does: every session that holds something keeps its place.
+#[test]
+fn many_empty_saves_at_once_push_out_none_that_holds_something() {
+    let tmp = tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let full = MAX_SESSIONS as u64;
+        for id in 1..=full {
+            save_dated(&session_with_a_tab(id), 1_000 - id);
+        }
+        let dir = sessions_dir().unwrap();
+        std::thread::scope(|threads| {
+            for spyc in 1..=4 {
+                let dir = &dir;
+                threads.spawn(move || {
+                    for n in 0..100 {
+                        save_session_in(dir, &empty_session(spyc * 1_000 + n)).unwrap();
+                    }
+                });
+            }
+        });
+        let mut left = ids_there();
+        left.retain(|id| *id <= full);
+        assert_eq!(left, (1..=full).collect::<Vec<_>>());
+    });
+}
+
+/// #2619: nor does a session whose spyc runs, with only a task in it, which
+/// may end and leave it empty. Once that spyc has gone without saying so, as
+/// in a crash, its task may be wanted: it is a session like any other.
+#[test]
+fn a_running_task_alone_pushes_out_no_session() {
+    let tmp = tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let full = MAX_SESSIONS as u64;
+        for id in 1..=full {
+            save_dated(&session_with_a_tab(id), 1_000 - id);
+        }
+        let mut spyc = std::process::Command::new("sleep")
+            .arg("600")
+            .fork_spawn()
+            .unwrap();
+        let mut tasks = session_with_a_task(100);
+        tasks.pid = Some(spyc.id());
+        tasks.process_started = crate::proc_group::started_epoch_secs(spyc.id());
+        save_dated(&tasks, 60);
+        let own_save = ids_there();
+        save_dated(&session_with_a_tab(full), 50);
+        let anothers_save = ids_there();
+        let _ = spyc.kill();
+        let _ = spyc.wait();
+        save_session(&session_with_a_tab(full)).unwrap();
+        let once_gone = ids_there();
+
+        let mut all: Vec<u64> = (1..=full).collect();
+        all.push(100);
+        assert_eq!(own_save, all, "after its own save");
+        assert_eq!(anothers_save, all, "after another spyc's");
+        assert_eq!(once_gone, all[1..], "after its spyc has gone");
+    });
+}
+
+type Holding = (&'static str, fn(&mut Manifest));
+
+/// Each thing that makes a session worth its place, alone.
+const HOLDS: &[Holding] = &[
+    ("a tab", |m| *m = session_with_a_tab(m.id)),
+    ("a task", |m| *m = session_with_a_task(m.id)),
+    ("a name the user gave", |m| m.name = "WORKSHOP".into()),
+    ("a second project", |m| {
+        let second = m.projects[0].clone();
+        m.projects.push(second);
+    }),
+    ("a closed project", |m| {
+        let project = m.projects[0].clone();
+        m.closed_projects.push(ClosedProject {
+            closed_secs: 1,
+            project,
+        });
+    }),
+    ("a scope claim", |m| {
+        m.scope_claims
+            .push(crate::state::scope_registry::ScopeClaim {
+                id: 1,
+                owner: "someone".into(),
+                owner_label: "claude".into(),
+                paths: vec!["src/*.rs".into()],
+                intent: crate::state::scope_registry::ScopeIntent::Editing,
+                pr: None,
+                note: None,
+                claimed_at_secs: 0,
+            });
+    }),
+    ("a split", |m| {
+        m.projects[0].vsplit = Some(SavedVsplit {
+            width_pct: 50,
+            full_height: false,
+            focus_right: false,
+            preview_path: None,
+            right_cwd: Some("/w".into()),
+            right_column: None,
+        });
+    }),
+    ("a pick", |m| {
+        m.projects[0].left_column = Some(SavedColumn {
+            picks: vec!["file.txt".into()],
+            ..SavedColumn::default()
+        });
+    }),
+    ("a filter", |m| {
+        m.projects[0].left_column = Some(SavedColumn {
+            filter: Some("*.txt".into()),
+            ..SavedColumn::default()
+        });
+    }),
+    ("a saved variable", |m| {
+        m.projects[0].env.insert("COLOUR".into(), "blue".into());
+    }),
+    ("the agent strip chosen", |m| {
+        m.projects[0].agent_hud = Some(crate::config::AgentHudMode::Full);
+    }),
+    ("a home set", |m| m.projects[0].home = Some("/h/w".into())),
+    ("a home cleared", |m| m.projects[0].home = None),
+    ("a project the user named", |m| {
+        m.projects[0].label = "the workshop".into();
+    }),
+];
+
+/// Whether the session file `put` makes, the oldest but one of a full list,
+/// stays when a session with a tab is saved, the oldest going instead.
+fn outlives_an_older_one(put: impl FnOnce()) -> bool {
+    let tmp = tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        save_dated(&session_with_a_tab(1), 2_000);
+        put();
+        date(&sessions_dir().unwrap().join("2.json"), 1_000);
+        for id in 3..=MAX_SESSIONS as u64 {
+            save_dated(&session_with_a_tab(id), 100);
+        }
+        save_session(&session_with_a_tab(999)).unwrap();
+        let left = ids_there();
+        assert_eq!(left.len(), MAX_SESSIONS, "{left:?}");
+        assert!(left.contains(&1) || left.contains(&2), "one went: {left:?}");
+        left.contains(&2)
+    })
+}
+
+/// #2619, the other way round: a session with anything of the user's in it is
+/// never taken for an empty one, nor is a file this spyc can't read whole.
+#[test]
+fn only_an_empty_session_goes_before_an_older_one() {
+    let mut taken = Vec::new();
+    for (what, hold) in HOLDS {
+        let mut session = empty_session(2);
+        hold(&mut session);
+        if !outlives_an_older_one(|| save_session(&session).unwrap()) {
+            taken.push(*what);
+        }
+    }
+    let edited = |edit: fn(&mut serde_json::Value)| {
+        move || {
+            let mut json = serde_json::to_value(empty_session(2)).unwrap();
+            edit(&mut json);
+            save_session(&empty_session(2)).unwrap();
+            let path = sessions_dir().unwrap().join("2.json");
+            std::fs::write(path, json.to_string()).unwrap();
+        }
+    };
+    if !outlives_an_older_one(edited(|m| m["projects"][0]["notes"] = "mine".into())) {
+        taken.push("something a later spyc saved");
+    }
+    if !outlives_an_older_one(edited(|m| m["projects"][0]["agent_hud"] = "wide".into())) {
+        taken.push("a strip a later spyc has");
+    }
+    if !outlives_an_older_one(edited(|m| m["version"] = 99.into())) {
+        taken.push("a later version's file");
+    }
+    if !outlives_an_older_one(edited(|m| *m = "cut".into())) {
+        taken.push("a file that is no session");
+    }
+    assert!(taken.is_empty(), "taken for empty: {taken:?}");
+    assert!(
+        !outlives_an_older_one(edited(|_| {})),
+        "an empty session stayed, and an older one with a tab went"
+    );
+}
+
 /// Full save→disk→load round-trip: multiple tabs survive in order
 /// with distinct session ids/kinds, and cwd / labels / commands /
 /// project_home / session name / active tab / pane geometry all

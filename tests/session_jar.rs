@@ -2979,5 +2979,7 @@ mod tied;
 mod typed_early;
 #[path = "session_jar/unattached.rs"]
 mod unattached;
+#[path = "session_jar/unseen_question.rs"]
+mod unseen_question;
 #[path = "session_jar/way_on.rs"]
 mod way_on;

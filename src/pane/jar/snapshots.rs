@@ -326,3 +326,46 @@ pub(super) fn unstamp(stamped: &[u8]) -> Option<&[u8]> {
     let (build, blob) = rest.split_at_checked(usize::from(u16::from_be_bytes(*len)))?;
     (build == self::build().as_bytes()).then_some(blob)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pane::jar::fake::{Heard, host_in_fake_jar};
+
+    /// Tick `snapshotter` as if `past` was when its last snapshot was taken
+    /// and its last bytes came.
+    fn tick_since(past: Instant, snapshotter: &mut Snapshotter, parser: &Mutex<PaneEngine>) {
+        (snapshotter.last_taken, snapshotter.last_bytes) = (past, past);
+        snapshotter.tick(parser, true);
+    }
+
+    /// A tab made of a task starts from what the task kept, which may be none
+    /// of the program's screen: it stores no snapshot of that over the one the
+    /// jar has, but one once the program has printed more.
+    #[test]
+    fn a_tab_made_of_a_task_is_snapshotted_only_once_more_was_printed() {
+        let (jar, host) = host_in_fake_jar(std::process::id());
+        let sink = host.snapshot_sink().expect("a host around a jar has one");
+        sink.count_read(5);
+        let parser = Mutex::new(<PaneEngine as Engine>::new(24, 80, 100));
+        let mut snapshotter = Snapshotter::new(sink);
+        let past = (snapshotter.last_taken.checked_sub(WHILE_FLOWING))
+            .expect("the machine has been up that long");
+        tick_since(past, &mut snapshotter, &parser);
+        snapshotter.parsed(3);
+        // Two at a time across every pane: another test's may be under way.
+        crate::patience::until("a snapshot past what the task read", QUIET / 100, || {
+            tick_since(past, &mut snapshotter, &parser);
+            snapshotter.taken == 8
+        });
+        let first = loop {
+            match jar.heard_for("the snapshot") {
+                Heard::Frame(Msg::StoreSnapshot(s)) => break s.offset,
+                Heard::Frame(_) => {}
+                Heard::Closed => panic!("the connection closed"),
+            }
+        };
+        assert_eq!(first, 8, "a snapshot of what the task kept");
+        jar.vanish();
+    }
+}

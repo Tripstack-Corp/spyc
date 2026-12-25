@@ -1,6 +1,8 @@
 //! [`crate::running`]'s pure half: what a `stat` line says.
 
-use crate::running::{Signalable, runs, signalable, stat_first_thread_ended, stat_has_ended};
+use crate::running::{
+    Signalable, runs, signalable, signalable_by, stat_first_thread_ended, stat_has_ended,
+};
 
 /// The state is read after the name's closing parenthesis, whatever the name
 /// holds. Only a zombie's or a dead process's says it has ended, and only
@@ -30,6 +32,33 @@ fn a_stat_line_says_a_process_ended_by_its_state_and_its_threads() {
     }
     for unread in ["", "41", "41 (sh)", "41 (sh", "41 (sh) Z 1 41"] {
         assert!(!stat_has_ended(unread), "{unread:?} says nothing");
+    }
+}
+
+/// A zombie reaped after `kill` found it, and before its state was read, has
+/// no state left to read. It has gone, and isn't running by what `kill` said.
+#[test]
+fn a_zombie_reaped_before_its_state_is_read_has_gone() {
+    for found in [Signalable::Yes, Signalable::NotPermitted] {
+        let reaped = std::cell::Cell::new(false);
+        let kill_says = || {
+            if reaped.get() {
+                Signalable::NoSuchProcess
+            } else {
+                found
+            }
+        };
+        let state_unread = || {
+            reaped.set(true);
+            false
+        };
+        assert_eq!(
+            signalable_by(kill_says, state_unread),
+            Signalable::NoSuchProcess
+        );
+        // One still there whose state can't be read is as `kill` says.
+        assert_eq!(signalable_by(|| found, || false), found);
+        assert_eq!(signalable_by(|| found, || true), Signalable::NoSuchProcess);
     }
 }
 

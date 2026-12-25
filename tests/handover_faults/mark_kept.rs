@@ -27,29 +27,56 @@ fn failed(world: &mut World, program: &str) -> Failed {
     let (home, dir) = (home_running(world, program, true), world.project("alpha"));
     let a = Spyc::start(world, spyc, (&home, &dir), &[], None);
     let stands = hold(&acts, "the new jar stands as it acts on its owner");
-    started(world, 1, &a);
-    let program = world.starts()[0].0;
+    let f = failed_as(world, a, stands, 1);
+    assert_eq!(saved_jar(world), f.jar, "the jar its save names");
+    f
+}
+
+/// [`Failed`] in `world`, the tab one `spyc -r` starts afresh: the program and
+/// the jar its session names have ended.
+fn failed_restored(world: &mut World, program: &str) -> Failed {
+    let mut a = one_tab_in(world, &home_running(world, program, true));
+    saved_as(world, "running", &a);
+    let first = world.starts()[0].0;
+    let jar = jar_of_program(world, first);
+    crash(&mut a);
+    kill_now(jar);
+    kill_now(first);
+    (world.knobs).push(("SPYC_PANIC_AT", "tui.jar-parts.err:1".into()));
+    let acts = world.pause_fifo();
+    let r = restored(world);
+    let stands = hold(&acts, "the new jar stands as it acts on its owner");
+    failed_as(world, r, stands, 2)
+}
+
+/// The pid of the jar the saved tab names.
+fn saved_jar(world: &World) -> i32 {
+    let tab = saved_tabs(world).remove(0);
+    i32::try_from(tab["jar_process"]["pid"].as_i64().unwrap_or(0)).unwrap()
+}
+
+/// [`Failed`] once `a`, whose tab's start is the `nth` program's, has saved it.
+fn failed_as(world: &World, a: Spyc, stands: Gate, nth: usize) -> Failed {
+    started(world, nth, &a);
+    let program = world.starts()[nth - 1].0;
     eventually(
         "a save made once the start had failed",
         || {
             let tabs = saved_tabs(world);
-            tabs.len() == 1 && tabs[0]["program_state"] != "starting"
+            tabs.len() == 1 && tabs[0]["jar_program"]["pid"] == program
         },
         || format!("saved {:?}\n{}", saved_tabs(world), a.tail()),
     );
     let tab = saved_tabs(world).remove(0);
-    let named = |what: &str| i32::try_from(tab[what]["pid"].as_i64().unwrap_or(0)).unwrap();
-    assert_eq!(
-        (named("jar_program"), tab["program_state"].as_str()),
-        (program, Some("told_to_end")),
-        "{tab}"
-    );
-    let jar = named("jar_process");
-    assert!(jar != 0 && alive(jar) && alive(program), "{tab}");
+    assert_eq!(tab["program_state"], "told_to_end", "{tab}");
     let socket = PathBuf::from(tab["jar_socket"].as_str().expect("its jar"));
     let stem = socket.file_stem().unwrap().display().to_string();
     let tokens = world.state().join("spyc/jar-tokens");
     let (mark, token) = (tokens.join(format!(".{stem}.starting")), tokens.join(stem));
+    let said: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&mark).unwrap()).unwrap();
+    let jar = i32::try_from(said["start"]["jar"]["pid"].as_i64().unwrap()).unwrap();
+    assert!(alive(jar) && alive(program), "{said}");
     Failed {
         a,
         program,
@@ -196,7 +223,7 @@ fn a_crash_between_the_token_and_the_mark_starts_one_copy() {
     let mut f = failed(&mut world, PLAIN);
     f.kill_jar();
     // The save that said its start failed may take the token yet, spyc then
-    // dead before these keys (seen under load): the next one does otherwise.
+    // dead before these keys: the next one does otherwise.
     f.a.type_keys(other_focus(&world));
     f.a.killed_at(&world, point);
     assert!(f.mark.exists() && !f.token.exists(), "{}", f.a.tail());
@@ -206,9 +233,9 @@ fn a_crash_between_the_token_and_the_mark_starts_one_copy() {
     assert_eq!(running_programs(&world).len(), 1, "{}", r.tail());
 }
 
-/// The program outlives its jar, which ended before it read the Kill. The mark
-/// goes with the next save, and that save names the program: `spyc -r` starts
-/// nothing beside it, and says so.
+/// The program outlives its jar, which ended before it read the Kill. The next
+/// save names it, and the mark and the token stay: `spyc -r` starts nothing
+/// beside it, says so, and lets both go once it has ended.
 #[test]
 fn a_program_that_outlives_a_failed_starts_jar_stays_named() {
     let _turn = Turn::take();
@@ -216,8 +243,9 @@ fn a_program_that_outlives_a_failed_starts_jar_stays_named() {
     let mut f = failed(&mut world, STUBBORN);
     f.kill_jar();
     f.saves_a_focus(&world);
-    f.both_go();
+    std::thread::sleep(Duration::from_millis(300));
     assert!(alive(f.program), "premise: it ignores the hangup");
+    assert!(f.kept(), "a save that names what runs took the mark");
     let tab = saved_tabs(&world).remove(0);
     assert_eq!(tab["jar_program"]["pid"], f.program, "{tab}");
     crash(&mut f.a);
@@ -229,9 +257,29 @@ fn a_program_that_outlives_a_failed_starts_jar_stays_named() {
         || r.tail(),
     );
     assert_eq!(world.starts().len(), 1, "{}", r.tail());
+    kill_now(f.program);
+    saves_a_focus(&world, &r);
+    f.both_go();
     crash(&mut r);
-    let program = rustix::process::Pid::from_raw(f.program).unwrap();
-    rustix::process::kill_process(program, rustix::process::Signal::KILL).unwrap();
+}
+
+/// That program's tab is closed after a save had named it: the mark and the token
+/// are the last word of it, and stay until a save made once it has ended.
+#[test]
+fn a_tab_closed_after_a_save_named_what_runs_leaves_it_named() {
+    let _turn = Turn::take();
+    let mut world = World::new().jars_pausing_at("owner-acts");
+    let mut f = failed(&mut world, STUBBORN);
+    f.kill_jar();
+    f.saves_a_focus(&world);
+    saves(&world, &f.a, b"\x01x", |w| saved_tabs(w).len().into());
+    assert_eq!(saved_tabs(&world).len(), 0, "{}", f.a.tail());
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(alive(f.program), "premise: it ignores the hangup");
+    assert!(f.kept(), "nothing names a program that runs");
+    kill_now(f.program);
+    saves(&world, &f.a, b"u", |w| the_session(w)["projects"].clone());
+    f.both_go();
 }
 
 /// The tab is closed, so no save lists it: the mark stays while its jar runs,
@@ -330,6 +378,66 @@ fn a_restart_beside_what_a_failed_start_left_keeps_it_named() {
     let r = restored(&world);
     started(&world, 2, &r);
     assert_eq!(running_programs(&world).len(), 1, "{}", r.tail());
+}
+
+/// `^a R` on the tab of `f`, which ran `n` programs: until another has started or
+/// it says that none was. What it said.
+fn restarts(world: &World, f: &Failed, n: usize) -> String {
+    let from = f.a.seen.lock().unwrap().len();
+    restart_tab(&f.a, || {
+        world.starts().len() > n || shown_since(&f.a, from).contains("nothingwasstarted")
+    });
+    shown_since(&f.a, from)
+}
+
+/// A restored tab's own start fails, and its program ends: `^a R` starts the tab,
+/// one copy, its jar gone or still standing as it is asked.
+#[test]
+fn a_restart_of_a_restored_tab_whose_start_failed_starts_it() {
+    for goes in [false, true] {
+        let _turn = Turn::take();
+        let mut world = World::new().jars_pausing_at("owner-acts");
+        let mut f = failed_restored(&mut world, PLAIN);
+        let named = saved_jar(&world);
+        // The next jar stands nowhere.
+        std::fs::remove_file(world.root.join("p/owner-acts")).unwrap();
+        if goes {
+            drop(f.stands.take());
+            eventually("its program ends", || !alive(f.program), || f.a.tail());
+            // It may keep the exit for a minute, for an owner to take.
+            kill_now(f.jar);
+        }
+        let stands = f.stands.take();
+        let let_go = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(1));
+            drop(stands);
+        });
+        let said = restarts(&world, &f, 2);
+        let_go.join().unwrap();
+        assert_eq!(world.starts().len(), 3, "its jar gone {goes}: {said}");
+        assert!(!alive(f.program), "started beside it: {said}");
+        assert_eq!(running_programs(&world).len(), 1, "{}", f.a.tail());
+        assert_eq!(named, f.jar, "the jar its save named");
+    }
+}
+
+/// That program outlives its jar: `^a R` starts nothing and gives the `kill` that
+/// ends it, and once it has ended starts the tab, one copy.
+#[test]
+fn a_restart_of_a_restored_tab_beside_what_its_failed_start_left_gives_the_kill() {
+    let _turn = Turn::take();
+    let mut world = World::new().jars_pausing_at("owner-acts");
+    let mut f = failed_restored(&mut world, STUBBORN);
+    f.kill_jar();
+    std::fs::remove_file(world.root.join("p/owner-acts")).unwrap();
+    assert!(alive(f.program), "premise: it ignores the hangup");
+    let said = restarts(&world, &f, 2);
+    assert_eq!(world.starts().len(), 2, "started beside it: {said}");
+    assert!(said.contains(&format!("kill{}", f.program)), "{said}");
+    kill_now(f.program);
+    let said = restarts(&world, &f, 2);
+    assert_eq!(world.starts().len(), 3, "{said}");
+    assert_eq!(running_programs(&world).len(), 1, "{}", f.a.tail());
 }
 
 /// Another spyc, its configuration in `home`, sweeps the dead jars' sockets, all

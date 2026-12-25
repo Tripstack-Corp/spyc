@@ -1741,11 +1741,11 @@ fn an_upgrades_holder_waits_on_an_event_never_a_clock() {
 /// Issues #1959 and #2065, every site: no test makes a dead socket by closing
 /// a listener at once. A child another test's thread forks meanwhile holds
 /// that listener until it execs, and a connection to the "dead" socket is
-/// taken; `spyc_jar::dead_socket` never listens. The sites listed are in a
-/// handover test and an upgrade's, whose changes are the owner's to clear.
+/// taken; `spyc_jar::dead_socket` never listens. The site listed is in a
+/// handover test, whose changes are the owner's to clear.
 #[test]
 fn no_test_makes_a_dead_socket_by_closing_a_listener() {
-    const LISTED: [&str; 2] = ["src/pane/jar/attach.rs", "tests/handover_faults.rs"];
+    const LISTED: [&str; 1] = ["tests/handover_faults.rs"];
     let (mut binds, mut closed) = (0, Vec::new());
     for (file, text) in crate::size_guard::rust_sources(Path::new(env!("CARGO_MANIFEST_DIR"))) {
         let code = crate::guard_support::code_only(&text);

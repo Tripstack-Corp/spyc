@@ -20,6 +20,9 @@ use spyc_jar::client::{Client, Sender};
 use spyc_jar::pause::Gate;
 use spyc_jar::proto::{Msg, Role};
 
+#[path = "common/screen.rs"]
+mod screen;
+
 #[path = "../src/patience.rs"]
 mod patience;
 #[path = "../src/running.rs"]
@@ -58,9 +61,13 @@ mod upgrade;
 mod terminal_close;
 #[path = "handover_faults/terminal_gone_as_spyc_ends.rs"]
 mod terminal_gone_as_spyc_ends;
-#[cfg(target_os = "linux")]
 #[path = "handover_faults/typed_with_a_resize.rs"]
 mod typed_with_a_resize;
+
+#[path = "handover_faults/typed_as_continued.rs"]
+mod typed_as_continued;
+#[path = "handover_faults/window_changed.rs"]
+mod window_changed;
 
 #[path = "handover_faults/close_while_starting.rs"]
 mod close_while_starting;
@@ -81,6 +88,9 @@ mod foreground;
 
 #[path = "handover_faults/kept_for_later.rs"]
 mod kept_for_later;
+
+#[path = "handover_faults/key_writer.rs"]
+mod key_writer;
 
 #[path = "handover_faults/starting_tab.rs"]
 mod starting_tab;
@@ -697,6 +707,29 @@ struct Spyc {
 /// A read of what spyc wrote to its terminal.
 type TerminalRead = Box<dyn FnMut(&mut [u8]) -> std::io::Result<usize> + Send>;
 
+/// A copy of `master`'s descriptor, the caller's own, closed on exec so that
+/// no process the test starts holds the master open.
+fn own_copy(master: &dyn portable_pty::MasterPty) -> std::os::fd::OwnedFd {
+    let fd = master.as_raw_fd().expect("the PTY master's descriptor");
+    // SAFETY: `fd` is the master's, open for as long as `master` is borrowed
+    // here.
+    rustix::io::fcntl_dupfd_cloexec(unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) }, 0)
+        .expect("a copy of the PTY master's descriptor")
+}
+
+/// What types keys into spyc's terminal. For a `closable` one, not
+/// `take_writer`: its writer types a newline and an end of file as it drops,
+/// which a closed window never does, and which spyc would read as keys, the
+/// second as `^d` (#2242, #2361). A copy of the master's descriptor types
+/// nothing as it closes.
+fn terminal_keys(master: &dyn portable_pty::MasterPty, closable: bool) -> Box<dyn Write + Send> {
+    if closable {
+        Box::new(std::fs::File::from(own_copy(master)))
+    } else {
+        master.take_writer().unwrap()
+    }
+}
+
 /// How spyc's terminal reads what spyc wrote: blocking on the master, or,
 /// given `stop`, a look each [`READ_POLL`] at most, so that the reader ends
 /// once `stop` is set and lets the master close.
@@ -708,13 +741,7 @@ fn terminal_reader(
         let mut reader = master.try_clone_reader().unwrap();
         return Box::new(move |buf| reader.read(buf));
     };
-    let fd = master.as_raw_fd().expect("the PTY master's descriptor");
-    // SAFETY: `fd` is the master's, open for as long as `master` is borrowed
-    // here; the copy is this reader's own, closed on exec so that no process
-    // the test starts holds the master open.
-    let own =
-        rustix::io::fcntl_dupfd_cloexec(unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) }, 0)
-            .unwrap();
+    let own = own_copy(master);
     let timeout = rustix::event::Timespec::try_from(READ_POLL).unwrap();
     Box::new(move |buf| {
         loop {
@@ -801,26 +828,7 @@ impl Spyc {
         }
         let child = spawn_on(&*pair.slave, cmd).unwrap();
         drop(pair.slave);
-        let keys: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(if closable {
-            // Not `take_writer`: its writer types a newline and an end of
-            // file as it drops, which a closed window never does, and which
-            // spyc would read as a key and draw for (#2242). A copy of the
-            // master's descriptor types nothing as it closes, and is closed
-            // on exec, so no process the test starts holds the master open.
-            let fd = pair
-                .master
-                .as_raw_fd()
-                .expect("the PTY master's descriptor");
-            // SAFETY: `fd` is the master's, open while `pair.master` is.
-            let own = rustix::io::fcntl_dupfd_cloexec(
-                unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) },
-                0,
-            )
-            .unwrap();
-            Box::new(std::fs::File::from(own))
-        } else {
-            pair.master.take_writer().unwrap()
-        }));
+        let keys = Arc::new(Mutex::new(terminal_keys(&*pair.master, closable)));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let (reading, read_out) = mpsc::channel::<()>();
         let tty = pair.master.tty_name();
@@ -903,7 +911,6 @@ impl Spyc {
     /// Resize its terminal, as a window resized.
     // `_master` is named for keeping the PTY open; this uses it too.
     #[allow(clippy::used_underscore_binding)]
-    #[cfg(target_os = "linux")]
     fn resize(&self, rows: u16, cols: u16) {
         let size = PtySize {
             rows,

@@ -99,8 +99,9 @@ pub enum FileOp {
         dir: PathBuf,
         generation: u64,
     },
-    /// Read every column's directory off the input thread for a switch to
-    /// another project (`AppState::relist_columns`).
+    /// Read every column's directory off the input thread, for a switch to
+    /// another project or where a change went unheard
+    /// (`AppState::relist_columns`).
     RelistColumns {
         reads: Vec<(Side, PathBuf)>,
     },
@@ -484,7 +485,11 @@ impl App {
                     Err(e) => self.state.flash_error(format!("error: {e:#}")),
                 }
                 self.state.cur_mut().picks.clear();
+                // Files copied into an archive come this way too, when one goes
+                // over a member whose copy isn't at its name.
+                self.record_staged_additions();
                 self.state.refresh_listing();
+                self.state.show_mounts();
             }
             FileOutcome::Restored { rela_path, result } => {
                 match result {
@@ -614,9 +619,9 @@ impl App {
             } else if self.state.focused_side() == side
                 && self.state.col(side).listing.dir == listing.dir
             {
-                // Its rows were rebuilt meanwhile, by a git result as much as
-                // by a newer read. Which is not known, and the change this
-                // read was for must be shown: read it again.
+                // Its rows were rebuilt meanwhile, by a git result or by a
+                // newer read, and nothing tells which. The change this read
+                // was for must be shown, so read the directory again.
                 self.runtime.listing_refresh.dirty = true;
             }
         }

@@ -348,6 +348,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     ),
     (
         "src/app/watch.rs",
+        "gather",
+        false,
+        "passes the watcher's events to the loop: it reads, and writes nothing",
+    ),
+    (
+        "src/app/watch.rs",
         "spawn_watch_worker",
         false,
         "watches the listed directories: it reads, and writes nothing",
@@ -656,6 +662,13 @@ pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
         "build",
         "runs on the caller's thread, not the worker: builds the pager's stream \
          over the worker's channel",
+    ),
+    (
+        "src/app/watch.rs",
+        "gather",
+        "rest",
+        "sleeps 20 ms, so the watcher's events reach the loop together; a test's \
+         waits for its word",
     ),
     (
         "src/clipboard.rs",
@@ -1580,7 +1593,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the body of a session save: save_session_in and save_waited_for tell once it returns",
     ),
     (
-        "src/state/sessions/mod.rs",
+        "src/state/sessions/prune.rs",
         "prune_old",
         "part of a save, which tells the check once it has written",
     ),

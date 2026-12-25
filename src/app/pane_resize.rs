@@ -118,6 +118,19 @@ impl App {
         }
     }
 
+    /// Lay everything out for the window as it is now, unless it is already.
+    /// A size `told` is one the window had: a change read before `$` or the
+    /// editor ran is handled after it, and one made meanwhile went to that
+    /// program alone (#2610). It counts only when the terminal can't be asked.
+    pub(super) fn follow_window(&mut self, told: Option<(u16, u16)>) {
+        // The terminal dropped cells even if it is back at its size (#1885).
+        self.view.needs_full_repaint |= told.is_some();
+        let now = crossterm::terminal::size().ok();
+        if let Some((cols, rows)) = changed_to(now, told, self.view.term_size) {
+            self.handle_resize(cols, rows);
+        }
+    }
+
     /// Compute the (rows, cols) the bottom pane will occupy.
     pub fn pane_spawn_size(height_pct: u16, status_position: StatusPosition) -> (u16, u16) {
         let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
@@ -143,5 +156,30 @@ impl App {
         let bottom = (u32::from(usable) * u32::from(pane_height_pct) / 100) as u16;
         let top = usable.saturating_sub(bottom);
         (top.max(1), cols.max(1))
+    }
+}
+
+/// The size to lay everything out for: the terminal's own `now`, or the one
+/// `told` where it can't be asked. `None` once that is what's `laid_out`.
+fn changed_to(
+    now: Option<(u16, u16)>,
+    told: Option<(u16, u16)>,
+    laid_out: (u16, u16),
+) -> Option<(u16, u16)> {
+    now.or(told).filter(|size| *size != laid_out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::changed_to;
+
+    /// #2610: a change told of late never undoes a newer one.
+    #[test]
+    fn the_terminals_own_size_counts_before_one_told_of() {
+        let (old, new) = ((120, 30), (90, 30));
+        assert_eq!(changed_to(Some(new), Some(old), new), None);
+        assert_eq!(changed_to(Some(new), Some(old), old), Some(new));
+        assert_eq!(changed_to(None, Some(new), old), Some(new));
+        assert_eq!(changed_to(None, None, old), None);
     }
 }

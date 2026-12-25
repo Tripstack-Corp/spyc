@@ -168,10 +168,12 @@ pub(super) fn archive_mounts(ctx_path: &Path) -> Vec<ArchiveMountView> {
             let source = m["source"]
                 .as_str()
                 .map_or_else(|| root.clone(), PathBuf::from);
+            let apart = serde_json::from_value(m["apart"].clone()).unwrap_or_default();
             Some(ArchiveMountView {
                 root,
                 staging,
                 source,
+                apart,
             })
         })
         .collect()
@@ -183,14 +185,20 @@ pub(super) struct ArchiveMountView {
     pub root: PathBuf,
     pub staging: PathBuf,
     pub source: PathBuf,
+    /// Where under `staging` a member is that isn't at its own name.
+    pub apart: Vec<(String, PathBuf)>,
 }
 
 /// Split `path` into the mount holding it and the member within, longest mount
-/// first so a nested mount wins.
+/// first so a nested mount wins: the archive's file, its staging tree, where the
+/// member's copy is there, and the member.
 ///
 /// `None` for the mount root itself: the archive file is an ordinary file, and
 /// reading it means reading the container's bytes.
-fn member_in_mount(path: &Path, mounts: &[ArchiveMountView]) -> Option<(PathBuf, PathBuf, String)> {
+fn member_in_mount(
+    path: &Path,
+    mounts: &[ArchiveMountView],
+) -> Option<(PathBuf, PathBuf, PathBuf, String)> {
     mounts
         .iter()
         .filter_map(|m| {
@@ -204,7 +212,16 @@ fn member_in_mount(path: &Path, mounts: &[ArchiveMountView]) -> Option<(PathBuf,
         // Longest root wins, so a nested archive answers for its own members
         // rather than for the one it sits inside.
         .max_by_key(|(m, _)| m.root.as_os_str().len())
-        .map(|(m, inner)| (m.source.clone(), m.staging.clone(), inner))
+        .map(|(m, inner)| {
+            let apart = m.apart.iter().find(|(member, _)| *member == inner);
+            let place = apart.map_or(Path::new(&inner), |(_, rel)| rel);
+            (
+                m.source.clone(),
+                m.staging.clone(),
+                m.staging.join(place),
+                inner,
+            )
+        })
 }
 
 /// Whether `path` is at or inside a mounted archive — the guard for a tool that
@@ -233,14 +250,13 @@ pub(super) fn read_member_content(
     root: &Path,
 ) -> Option<Result<String, String>> {
     let mounts = archive_mounts(ctx_path);
-    let (archive, staging, inner) = member_in_mount(path, &mounts)?;
+    let (archive, staging, staged, inner) = member_in_mount(path, &mounts)?;
     if crate::paths::canonical_contains(root, &archive) != Some(true) {
         return Some(Err(format!(
             "{}: archive is outside the project root",
             archive.display()
         )));
     }
-    let staged = staging.join(&inner);
     // `is_file` follows links, so confirm the staged copy is where it claims to
     // be before reading it. Extraction refuses to traverse a symlink, which makes
     // this belt-and-braces rather than the primary defence.

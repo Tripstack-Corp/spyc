@@ -55,7 +55,7 @@ mod tests {
         assert_eq!(paste_bytes_for_pane("ls -la", false), b"ls -la");
     }
 
-    /// The regression: multi-line paste into a shell that never enabled the
+    /// A multi-line paste into a shell that never enabled the
     /// mode must not carry any `\e[200~`/`\e[201~` bytes (they'd land as the
     /// stray input seen when pasting into a remote `/bin/sh` over ssh).
     #[test]

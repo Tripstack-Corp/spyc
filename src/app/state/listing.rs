@@ -451,7 +451,7 @@ impl AppState {
             match result {
                 Ok(listing) => {
                     self.install_listing(side, listing);
-                    self.rebuild_rows_for(side);
+                    self.rebuild_rows_keeping_cursor_for(side);
                     installed = true;
                 }
                 Err(e) => crate::spyc_debug!("relist: reading {side:?}'s directory failed: {e}"),
@@ -488,7 +488,11 @@ impl AppState {
         let canonical =
             std::fs::canonicalize(&at).with_context(|| format!("resolving {}", path.display()))?;
         let new_listing = Listing::read(&canonical)?;
-        let missed = self.misses_beneath(side);
+        // A change is heard beneath the folder the column stands in, and there
+        // only as far down as it is watched. One anywhere else in the
+        // repository, or before the column came to it, went unheard.
+        let missed =
+            self.misses_beneath(side) || !canonical.starts_with(&self.col(side).listing.dir);
         let focused = self.focused_side() == side;
         let users = focused && !self.in_background;
         if focused && self.col(side).listing.dir != canonical {
@@ -511,8 +515,8 @@ impl AppState {
         self.update_repo_root(side, &canonical);
         // Refill the raw-status cache (if needed) before computing
         // branch/dirty — `compute_git_info_fast` reads `dirty` off
-        // the cached raw output, so it must be current. It isn't where the
-        // folder left was heard at its top alone.
+        // the cached raw output, so it must be current. It isn't where a
+        // change was missed; the worker walks again, one walk at a time.
         let cache = &mut self.col_mut(side).git_cache;
         cache.walked_here = false;
         cache.pending_worktree_rewalk |= missed;

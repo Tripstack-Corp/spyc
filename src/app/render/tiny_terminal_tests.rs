@@ -450,6 +450,21 @@ fn a_burst_of_resizes_back_to_the_first_size_draws_the_whole_frame_again() {
     });
 }
 
+/// #1885 as the loop hears it: told of a change that has come back to the size
+/// laid out, it still draws the whole frame again.
+#[test]
+fn a_change_told_of_draws_the_whole_frame_again_at_the_same_size() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let size = crossterm::terminal::size().unwrap_or((80, 24));
+        app.view.term_size = size;
+        app.view.needs_full_repaint = false;
+        app.follow_window(Some(size));
+        assert!(app.view.needs_full_repaint);
+    });
+}
+
 /// Below a usable size the frame is one line saying so and nothing else, and
 /// it lays out again from the smallest size it fits.
 #[test]

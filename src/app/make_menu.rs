@@ -29,6 +29,7 @@ use std::path::{Path, PathBuf};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 
+use super::landing::Landing;
 use super::matcher::Matcher;
 use super::mouse::chord_hit::chord_hint_layout;
 use super::state::ProjectId;
@@ -54,6 +55,16 @@ pub struct MakefileLanded {
     origin: ProjectId,
     request: u64,
     found: Result<Taskfile, String>,
+}
+
+/// The Makefile reads that have landed, and which one is wanted.
+#[derive(Default)]
+pub struct MakefileReads {
+    /// Where a read lands (`Effect::ReadMakefile`), drained by
+    /// `apply_makefile_reads`, which keeps only `newest`'s.
+    pub results: Landing<MakefileLanded>,
+    /// The newest read asked for; any other is stale.
+    pub newest: u64,
 }
 
 /// What a make menu row or a typed `:make` runs: make's `args`, a menu row's
@@ -161,12 +172,12 @@ impl App {
             .current_repo_root
             .clone()
             .unwrap_or_else(|| dir.clone());
-        self.runtime.make_request += 1;
+        self.runtime.makefile_reads.newest += 1;
         vec![Effect::ReadMakefile(MakefileRead {
             path: on_makefile.unwrap_or(dir),
             root,
             origin: self.state.active,
-            request: self.runtime.make_request,
+            request: self.runtime.makefile_reads.newest,
         })]
     }
 
@@ -180,7 +191,8 @@ impl App {
         } = read;
         let sender = self
             .runtime
-            .make_results
+            .makefile_reads
+            .results
             .sender(self.runtime.pane_wake_tx.clone(), Wake::Makefile);
         let cooking = self.start_cooking();
         super::landing::spawn_worker(
@@ -211,8 +223,8 @@ impl App {
     ) -> bool {
         let mut changed = false;
         let mut fx = Vec::new();
-        for landed in self.runtime.make_results.drain() {
-            let moved_on = landed.request != self.runtime.make_request
+        for landed in self.runtime.makefile_reads.results.drain() {
+            let moved_on = landed.request != self.runtime.makefile_reads.newest
                 || landed.origin != self.state.active
                 || self.view.chord_hint.is_some()
                 || matches!(self.state.mode, Mode::Prompting(_));

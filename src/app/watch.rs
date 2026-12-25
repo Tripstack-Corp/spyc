@@ -13,16 +13,18 @@
 //! is watched at its top alone and the user is told once: what is in view
 //! still refreshes, and changes further down aren't followed. The worker says
 //! how far down it hears ([`WatchReach`]), so the git markers are walked again
-//! where a change may have gone unheard: on entering a folder, at `^L`, and as
-//! an agent stops working. Events arrive on the unified channel as
-//! [`Message::FsEvent`].
+//! where a change may have gone unheard: on entering a folder, and as an agent
+//! stops working. In any tree what changes beside the listing goes unheard, so
+//! they are walked again on a step out of it too, and at `^L`. Events arrive on
+//! the unified channel as [`Message::FsEvent`].
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 use notify::event::{AccessKind, AccessMode};
-use notify::{EventKind, RecursiveMode, Watcher};
+use notify::{EventKind, EventKindMask, RecursiveMode, Watcher};
 
 use super::state::WatchReach;
 use super::{App, Message, RunCtx, Wake};
@@ -40,8 +42,9 @@ use budget::Growth;
 /// content or the directory structure, so a file manager has nothing to react
 /// to. Dropped at the callback so it never reaches the loop.
 ///
-/// This is load-bearing on Linux: `notify`'s inotify mask includes `IN_OPEN`
-/// (→ `Access(Open)`) and `IN_CLOSE_NOWRITE` (→ `Access(Close(Read))`). spyc's
+/// This is load-bearing on Linux, and so is asking for none of them
+/// ([`listening_for`]): `notify`'s own inotify mask includes `IN_OPEN`
+/// (→ `Access(Open)`) and may `IN_CLOSE_NOWRITE` (→ `Access(Close(Read))`). spyc's
 /// own git-status / gitignore-excludes machinery opens every `.gitignore` in
 /// the tree to build the ignore stack; under the recursive watch each open
 /// fires an `Access(Open)` event, which drives a refresh that opens them
@@ -58,6 +61,15 @@ pub(super) const fn is_readonly_access(kind: EventKind) -> bool {
             AccessKind::Open(_) | AccessKind::Read | AccessKind::Close(AccessMode::Read)
         )
     )
+}
+
+/// What the watcher asks to hear: everything but opens and reads. Dropped here
+/// alone they still take room in inotify's queue, where counting a large tree,
+/// or walking it for git, can crowd out what matters, and an overflow asks for
+/// both again.
+fn listening_for() -> notify::Config {
+    let kinds = EventKindMask::CORE | EventKindMask::ACCESS_CLOSE;
+    notify::Config::default().with_event_kinds(kinds)
 }
 
 /// Watch-topology change requested by the event loop. The worker owns the
@@ -187,7 +199,7 @@ impl App {
     /// watcher may have missed.
     pub(super) fn redraw(&mut self) {
         self.view.needs_full_repaint = true;
-        self.state.walk_unheard();
+        self.state.walk_all();
     }
 }
 
@@ -199,6 +211,27 @@ pub enum WatchNote {
     Reach(WatchReach),
     /// The first listing watched at its top alone; said once a run.
     TooLarge(PathBuf),
+}
+
+/// How long events gather before the loop is given more of them.
+const GATHER_FOR: Duration = Duration::from_millis(20);
+
+/// Hand `out` what the sender returned takes: the first at once, then what
+/// came during each `rest` together. A build's events come one at a time,
+/// thousands a second, and each would be a pass of the loop.
+fn gather(out: Sender<Message>, rest: impl Fn() + Send + 'static) -> Sender<Message> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        while let Ok(first) = rx.recv() {
+            for message in std::iter::once(first).chain(rx.try_iter()) {
+                if out.send(message).is_err() {
+                    return;
+                }
+            }
+            rest();
+        }
+    });
+    tx
 }
 
 /// Spawn the watch-control worker. Returns the command sender, or `None` if
@@ -223,10 +256,11 @@ pub fn spawn_watch_worker(
     // `Message::FsEvent`, dropping `Err` at the boundary (preserving the
     // prior Ok-only drain contract). Its own sender to the worker is weak: the
     // worker ends when the loop's drops, and the watcher with it.
-    let watcher_tx = msg_tx.clone();
+    let watcher_tx = gather(msg_tx.clone(), || std::thread::sleep(GATHER_FOR));
     let recount: Weak<Sender<WatchCommand>> = Arc::downgrade(&cmd_tx);
     let heard = Arc::clone(&growth);
-    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+    let to_loop = watcher_tx.clone();
+    let hear = move |res: notify::Result<notify::Event>| {
         if heard.saw_growth(&res)
             && let Some(tx) = recount.upgrade()
         {
@@ -237,8 +271,8 @@ pub fn spawn_watch_worker(
         {
             let _ = watcher_tx.send(Message::FsEvent(ev));
         }
-    })
-    .ok()?;
+    };
+    let mut watcher = notify::RecommendedWatcher::new(hear, listening_for()).ok()?;
 
     // Config files are watched via their *parent* directories, not the files,
     // because editors that replace-on-save (vim, VS Code, nvim) remove the old
@@ -275,7 +309,12 @@ pub fn spawn_watch_worker(
                 WatchCommand::SyncConfigParents(parents) => {
                     slots.sync_config(&mut watcher, parents);
                 }
-                WatchCommand::Recount => slots.recount(&mut watcher),
+                WatchCommand::Recount => {
+                    let unheard = slots.recount(&mut watcher);
+                    if !unheard.is_empty() {
+                        let _ = to_loop.send(Message::FsEvent(read_again(unheard)));
+                    }
+                }
             }
             let reach = slots.reach();
             if reach != last && (reach.any_flat() || last.any_flat()) {
@@ -292,6 +331,13 @@ pub fn spawn_watch_worker(
         // stops notify's internal thread.
     });
     Some(cmd_tx)
+}
+
+/// That something in `dirs` may have changed unheard, as `notify` says it of
+/// events it dropped.
+fn read_again(dirs: Vec<PathBuf>) -> notify::Event {
+    let event = notify::Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
+    dirs.into_iter().fold(event, notify::Event::add_path)
 }
 
 /// The two calls the worker makes on its watcher, so the bookkeeping in
@@ -554,8 +600,9 @@ impl Slots {
     /// Count the listings watched whole again, and watch at its top alone each
     /// that has grown past the bound, or each one once a watch was refused:
     /// the budget is spent, and what they hold is what the user's other
-    /// programs go without.
-    fn recount(&mut self, w: &mut impl Watches) {
+    /// programs go without. Returns those let go of: until the one watch had
+    /// taken the other's place, nothing in them was heard.
+    fn recount(&mut self, w: &mut impl Watches) -> Vec<PathBuf> {
         let ran_out = self.growth.take_ran_out();
         // Every one too large is let go of before any is watched again, as the
         // two columns may show one dir, or one inside the other.
@@ -573,12 +620,15 @@ impl Slots {
         for (_, dir) in &too_large {
             self.drop_watch(w, dir, RecursiveMode::Recursive);
         }
+        let mut let_go = Vec::new();
         for (slot, dir) in too_large {
             *slot(self) = self.start_watch(w, &dir, RecursiveMode::NonRecursive);
-            self.went_flat = Some(dir);
+            self.went_flat = Some(dir.clone());
+            let_go.push(dir);
         }
         self.sync_preview(w);
         self.ask_for_a_count();
+        let_go
     }
 
     /// Have the watcher ask for a [`WatchCommand::Recount`] once a listing
@@ -706,11 +756,49 @@ fn preview_parent_to_watch(preview: Option<&Path>, new_dir: &Path) -> Option<Pat
 
 #[cfg(test)]
 mod tests {
-    use super::{Slots, Watches, is_readonly_access, preview_parent_to_watch};
+    use super::{Message, Slots, Watches, gather, is_readonly_access, preview_parent_to_watch};
     use notify::event::{AccessKind, AccessMode, CreateKind, DataChange, MetadataKind, ModifyKind};
     use notify::{EventKind, RecursiveMode};
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
+
+    /// The first event reaches the loop at once, and those that come while it
+    /// is left alone reach it together, in order.
+    #[test]
+    fn events_gather_between_one_burst_and_the_next() {
+        let (out, loop_rx) = std::sync::mpsc::channel();
+        let (resting, rests) = std::sync::mpsc::channel();
+        let (wake, woken) = std::sync::mpsc::channel::<()>();
+        let events = gather(out, move || {
+            let _ = resting.send(());
+            let _ = woken.recv();
+        });
+        let send = |name: &str| {
+            let event = notify::Event::new(EventKind::Any).add_path(name.into());
+            events.send(Message::FsEvent(event)).unwrap();
+        };
+        let came = || -> Vec<PathBuf> {
+            (loop_rx.try_iter())
+                .map(|message| match message {
+                    Message::FsEvent(event) => event.paths[0].clone(),
+                    _ => panic!("no event"),
+                })
+                .collect()
+        };
+        let rested = || {
+            let every = std::time::Duration::from_millis(1);
+            crate::patience::until("the burst to end", every, || rests.try_recv().is_ok());
+        };
+        send("a");
+        rested();
+        assert_eq!(came(), [Path::new("a")], "held back");
+        send("b");
+        send("c");
+        assert_eq!(came(), [] as [PathBuf; 0], "one at a time");
+        wake.send(()).unwrap();
+        rested();
+        assert_eq!(came(), [Path::new("b"), Path::new("c")]);
+    }
 
     /// A watcher that keeps one watch per path, as `notify` does.
     #[derive(Default)]
@@ -966,6 +1054,32 @@ mod tests {
         std::fs::create_dir(&later).unwrap();
         slots.sync_config(&mut w, vec![later.clone()]);
         assert_eq!(w.0.get(&later), Some(&RecursiveMode::NonRecursive));
+    }
+
+    /// A watcher that takes no watch: the user's budget is spent.
+    struct Refuses;
+
+    impl Watches for Refuses {
+        fn watch(&mut self, _: &Path, _: RecursiveMode) -> bool {
+            false
+        }
+
+        fn unwatch(&mut self, _: &Path) {}
+    }
+
+    /// A listing that took no watch at all is said to be unheard, so a step
+    /// into a folder beneath it looks for what changed there.
+    #[test]
+    fn a_listing_that_took_no_watch_is_said_to_be_unheard() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (left, right) = (tmp.path().join("left"), tmp.path().join("right"));
+        for d in [&left, &right] {
+            std::fs::create_dir(d).unwrap();
+        }
+        let mut slots = Slots::default();
+        slots.sync_listing(&mut Refuses, &left, None, Some(&right), None, None);
+        let unheard = [&left, &right].map(|d| (d.clone(), false)).to_vec();
+        assert_eq!(slots.reach(), super::WatchReach(unheard));
     }
 
     /// A config dir no longer named is unwatched, unless a column stands in it.

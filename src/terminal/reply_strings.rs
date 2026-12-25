@@ -203,6 +203,11 @@ impl Wait {
             self.until = None;
         }
     }
+
+    /// How long the wait has still to go at `now`; `None` with none on.
+    pub fn remaining(&self, now: Duration) -> Option<Duration> {
+        self.until.map(|t| t.saturating_sub(now))
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]

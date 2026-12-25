@@ -303,9 +303,9 @@ quit that waits for the start.
 - **A jar holds its program's pid until it has kept the exit** (issue
   #2083). Once a process is reaped its pid, and the group of that number,
   can be anyone's, and a jar takes "no exit kept" as proof that the pid is
-  its program's. It reaped the program, wrote the exit's line to its record,
-  and only then kept the exit, so a signal sent in between, up to a
-  `SIGKILL`, could reach another of the user's processes. Now the waiter
+  its program's. Were the program reaped and the exit kept only after its line
+  is in the record, a signal sent in between, up to a `SIGKILL`, could reach
+  another of the user's processes. So the waiter
   (`jar/life.rs`, `wait_child`) reads how the program ended with
   `child_end::wait`, which leaves a zombie that holds the pid and takes no
   stop for an end, writes the record, and then keeps
@@ -458,7 +458,25 @@ quit that waits for the start.
   holds included (`Shared::drop_input`), but for the end of a bracketed
   paste the program is left in, which the jar writes itself (#1843). Both happen under the state's
   lock, in the step the lease goes in, so the next owner finds the queue
-  empty (#2458); and each message only an owner may send looks at the lease
+  empty (#2458). No frame says how much waits, so a spyc that lets its jars
+  go on purpose counts what it gave each jar. No more than a terminal holds
+  never waits in a jar. Past that, the jar holds none once 20 looks in a
+  row, 5 ms apart, find the program's terminal empty and the jar's
+  `jar-input` thread asleep, not having run since the look before: that
+  thread fills the terminal as soon as its program has emptied it, and
+  nothing else has it run. The terminal alone doesn't say so, since the looks
+  may all fall between a read and the write after it, and on macOS, where a
+  terminal holds 1022 bytes, a program that reads a little at a time has it
+  full at every look. spyc reads the thread by its name, from `/proc` or
+  `libproc`, so a jar must keep that name. Until then spyc asks or refuses
+  first, and it gives a program that is reading time to finish: at most 40 s,
+  and 2 s in which neither its terminal's count changes nor that thread runs
+  (`app::detach::unread`, `pane::unread`, #2613). A slow reader can go those
+  2 s with neither, since on Linux the count stays full and the thread runs
+  only once in about 13 KB read: it is then left, and named on the terminal,
+  though it reads on. A jar that is
+  stopped or waits for a processor, and a jar or a terminal that can't be
+  read, count as holding some. And each message only an owner may send looks at the lease
   again under the lock it acts under, so one the jar read before the lease
   went changes nothing after it (`conn::held_by`, #2085). A connection
   whose writer has stopped queues nothing more (`Conn::queue`). The writer

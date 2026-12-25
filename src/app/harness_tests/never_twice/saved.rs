@@ -408,8 +408,7 @@ fn a_landing_from_before_a_crash_never_lands_on_the_restored_tab() {
 
 /// A save taken mid-start names no program once that start has gone ahead: a
 /// restore of it, the program before and its jar gone, starts nothing
-/// unchecked, since what the start began may run on (#1869; the last refuter's
-/// MD, which only a unit test caught).
+/// unchecked, since what the start began may run on (#1869).
 #[test]
 fn a_mid_start_save_naming_no_program_restores_checked() {
     let dir = short_dir();

@@ -318,7 +318,7 @@ pub enum Effect {
     Inventory(inventory_ops::InventoryOp),
 
     /// Read a Makefile for the make menu on a detached worker; it lands on
-    /// `runtime.make_results` and wakes with `Message::Wake(Wake::Makefile)`.
+    /// `runtime.makefile_reads` and wakes with `Message::Wake(Wake::Makefile)`.
     ReadMakefile(super::make_menu::MakefileRead),
 
     /// Read what `:pane-info` asks of a tab on a detached worker: its jar's

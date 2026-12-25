@@ -10,7 +10,7 @@ use super::*;
 
 /// Land the capture's host as the loop's drain does, through
 /// [`crate::patience`].
-fn land(app: &mut App) {
+pub(super) fn land(app: &mut App) {
     let mut patience = crate::patience::Patience::new("the capture's host to land");
     while !app
         .runtime

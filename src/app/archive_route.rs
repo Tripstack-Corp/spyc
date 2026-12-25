@@ -328,8 +328,8 @@ const OVER_A_DIRECTORY: &str = "archive: a directory has that name";
 /// link points.
 const OVER_A_LINK: &str = "archive: a link has that name";
 
-/// The refusal for a copy over a member staged apart from its name, as one of
-/// two whose names differ only in case is: the copy would write the other's.
+/// The refusal for a copy over a member staged apart from its name because
+/// another's differs only in case: on some disks they are one file.
 const BUT_FOR_CASE: &str = "archive: two members share that name but for case — rename one first";
 
 /// The refusal for a put to a name already listed, as a put on disk refuses.
@@ -417,28 +417,41 @@ fn bring_in(
 
 /// Each file into the directory the mount shows at `shown`, under its own name.
 fn into_dir(paths: &[PathBuf], mount: &ArchiveMount, shown: &str) -> Verdict {
-    let landings: Vec<String> = paths
+    let landings: Vec<(&PathBuf, String)> = paths
         .iter()
-        .filter_map(|p| {
-            p.file_name()
-                .map(|n| join_inner(shown, &n.to_string_lossy()))
-        })
+        .filter_map(|p| Some((p, join_inner(shown, &p.file_name()?.to_string_lossy()))))
         .collect();
     if landings.is_empty() {
         return Verdict::Refuse("archive: nothing to copy in");
     }
     let mut changes = Vec::new();
-    for landing in landings {
+    // A member's bytes may be at another name than its own (`Places`).
+    let mut pairs = Vec::new();
+    let mut apart = false;
+    for (path, landing) in landings {
+        let place = mount.place_of(&landing);
+        apart |= place != Path::new(&landing);
+        let folder = place.parent().unwrap_or(Path::new(""));
+        pairs.push((path.clone(), mount.staging_root.join(folder)));
         match land(mount, landing) {
             Ok(change) => changes.push(change),
             Err(why) => return Verdict::Refuse(why),
         }
     }
+    let (paths, dest) = (paths.to_vec(), mount.staging_root.join(shown));
+    let op = match pairs.as_slice() {
+        [(_, dest)] if apart => FileOp::Copy {
+            paths,
+            dest: dest.clone(),
+        },
+        _ if apart => FileOp::RenameEach {
+            pairs,
+            is_move: false,
+        },
+        _ => FileOp::Copy { paths, dest },
+    };
     Verdict::RewriteAndRecord {
-        effect: Box::new(Effect::FileOp(FileOp::Copy {
-            paths: paths.to_vec(),
-            dest: mount.staging_root.join(shown),
-        })),
+        effect: Box::new(Effect::FileOp(op)),
         changes,
     }
 }
@@ -446,8 +459,7 @@ fn into_dir(paths: &[PathBuf], mount: &ArchiveMount, shown: &str) -> Verdict {
 /// What a file copied to `landing`, a path the mount shows in a directory,
 /// does there, as a copy on disk does: a free name takes an addition, and a
 /// file's name a replacement of its bytes, a file copied in before staying the
-/// one addition it is. The copy writes the bytes at `landing` under the
-/// staging root, so a name whose bytes live anywhere else is refused.
+/// one addition it is.
 fn land(mount: &ArchiveMount, landing: String) -> Result<PendingChange, &'static str> {
     let archive = mount.archive().to_path_buf();
     match shown_kind(mount, &landing) {
@@ -462,7 +474,12 @@ fn land(mount: &ArchiveMount, landing: String) -> Result<PendingChange, &'static
             match mount.member_at(&mount.index.mount_path(&landing)) {
                 // Shown under a name a pending rename gave it.
                 Some(member) if member.inner() != landing => Err(HELD),
-                Some(member) if member.staging_rel() != Path::new(&landing) => Err(BUT_FOR_CASE),
+                Some(member)
+                    if member.staging_rel() != Path::new(&landing)
+                        && named_but_for_case(mount, &landing) =>
+                {
+                    Err(BUT_FOR_CASE)
+                }
                 Some(MemberRef::Archived(_)) => Ok(PendingChange::Replace {
                     archive,
                     inner: landing,
@@ -475,6 +492,12 @@ fn land(mount: &ArchiveMount, landing: String) -> Result<PendingChange, &'static
             }
         }
     }
+}
+
+/// Whether another member's name differs from `landing` only in case.
+fn named_but_for_case(mount: &ArchiveMount, landing: &str) -> bool {
+    let folded = landing.to_lowercase();
+    (mount.index.entries.iter()).any(|e| e.inner != landing && e.inner.to_lowercase() == folded)
 }
 
 /// A put of the inventory items `ids` into `dest_dir`: inside a mount, an

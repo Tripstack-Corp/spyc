@@ -30,8 +30,9 @@ content, so re-opening the same diagram reuses its file rather than littering.
 <!-- SPYC-TRAP: fs-watch-readonly-access -->
 The watch worker's notify callback drops read-only access events —
 `Access(Open(_))`, `Access(Read)`, `Access(Close(Read))` — before they
-reach the loop (`app/watch.rs`, `is_readonly_access`). Load-bearing on
-Linux: notify's inotify mask includes `IN_OPEN` / `IN_CLOSE_NOWRITE`, so
+reach the loop (`app/watch.rs`, `is_readonly_access`), and asks notify for
+none of them (`listening_for`). Load-bearing on
+Linux: notify's own inotify mask includes `IN_OPEN`, so
 every file *open* fires an event. spyc's own git-status + gitignore-excludes
 machinery opens every `.gitignore` in the tree to build the ignore stack;
 under the recursive listing watch those opens fire `Access(Open)` events,
@@ -41,6 +42,11 @@ FSEvents never reports opens, so it's invisible in local dev — the reason
 this went unnoticed until a WSL user hit it. `Access(Close(Write))` (a real
 write completion) and every Create / Modify / Remove event still pass
 through. Removing the filter silently reintroduces the storm on Linux/WSL.
+
+inotify's queue holds 16,384 events and drops what comes past them, saying only
+that it did. spyc then reads both columns again and counts the trees it watches
+whole again. Opens can fill that queue as the trees are counted or walked for
+git, and each answer could then ask for the next, so they are never asked for.
 
 ## Repaint strategy: event-driven, dirty-frame
 
@@ -212,6 +218,25 @@ their times (`git::excludes::Stamp`), and a poll whose key stands still asks
 the git worker to look at them again. The worker walks if one changed and
 otherwise answers nothing, so an idle spyc is not woken. A column has one
 look out at a time, so one that never comes back is followed by no other.
+
+The filter that drops the watcher's events under gitignored subtrees reads the
+same files, so it runs on a worker too (`sources/ignored.rs`, #2614): on the
+first thread, a file made in the listing was enough to freeze spyc while the
+mount was gone. The loop takes at once every path kept whatever the files say,
+at a listing's level or outside its tree, and the worker judges the rest, one
+batch at a time. A build writes thousands of files while one is judged, so what
+waits is a set of paths, and past a bound the folders they are in, which are
+judged as the paths would be. Nothing is taken unjudged: that let a build's
+events through, and each few thousand of them cost a walk. A kept folder counts
+as changed, a refresh too many at worst.
+
+A first thread that isn't held up by the judging takes each event as it comes,
+a pass of the loop for each, and has the next batch judged the moment the last
+is done: more CPU under a build than judging on the first thread cost. So the
+watcher's events gather for 20 ms between one burst and the next (`watch.rs`,
+`gather`), and batches start 100 ms apart. The first event after a quiet moment
+waits for neither. A save is several events, and those after its first can wait
+for both, about 0.12 s.
 
 ## Mouse routing
 

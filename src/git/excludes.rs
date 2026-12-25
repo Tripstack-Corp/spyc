@@ -106,6 +106,9 @@ pub fn reset_checker_builds() {
 /// Returns `None` (without calling `f`) when the repo / worktree / exclude
 /// stack can't be built — callers treat that as "don't filter" (fail open:
 /// better to over-refresh than to silently drop a real change).
+///
+/// Reads the exclude files, so never on spyc's first thread, as [`Stamp`]
+/// (#2614).
 pub fn with_checker<R>(
     repo_root: &Path,
     f: impl FnOnce(&mut dyn FnMut(&Path) -> bool) -> R,

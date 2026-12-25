@@ -51,6 +51,12 @@ pub(super) fn gated_jar(dir: &Path) -> PathBuf {
 
 pub(super) fn jar_app(dir: &Path, binary: PathBuf, hold: Duration) -> App {
     let mut app = App::test_app(dir.to_path_buf());
+    jars_in(&mut app, dir, binary, hold);
+    app
+}
+
+/// Have `app` run its tabs in jars under `dir`.
+pub(super) fn jars_in(app: &mut App, dir: &Path, binary: PathBuf, hold: Duration) {
     app.state.active_project_mut().config.pane.jars = true;
     app.runtime.jar_place = Some(Place {
         binary,
@@ -59,7 +65,6 @@ pub(super) fn jar_app(dir: &Path, binary: PathBuf, hold: Duration) -> App {
         hold,
         repaint_hold: Duration::from_secs(2),
     });
-    app
 }
 
 /// End the tab, its program with it, and assert that `noted` holds its pid,

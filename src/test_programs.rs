@@ -211,6 +211,22 @@ pub fn waits_then_prints_and_copies_to(go: &Path, n: u64, out: &Path) -> String 
     ))
 }
 
+/// Prints `READY` and reads 500 bytes at most every 20 ms, as a program
+/// that works on what it reads does, adding them to `out`, the terminal raw
+/// and silent.
+pub fn reads_slowly_to(out: &Path) -> String {
+    reads_in_steps_to(out, 500, "0.02")
+}
+
+/// Prints `READY` and reads `step` bytes at most, then sleeps `rest` seconds,
+/// and again, adding what it reads to `out`, the terminal raw and silent.
+pub fn reads_in_steps_to(out: &Path, step: u32, rest: &str) -> String {
+    capped(&format!(
+        "stty raw -echo; echo READY || exit 1; while [ $(dd bs={step} count=1 2>/dev/null | tee -a {} | wc -c) -gt 0 ]; do sleep {rest}; done",
+        out.display()
+    ))
+}
+
 /// Names the terminals it inherited (each descriptor from 3 to 255 that
 /// `test -t` finds one) on a `held` line, then ends: #1844's stray, its
 /// standard streams no terminal.
@@ -481,10 +497,13 @@ pub fn dots_until_interrupted(agent: &Path) -> String {
 
 /// A script run as `sh FILE`: prints its size on each `SIGWINCH`, prints
 /// `ready`, waits for `go`, prints 6 MB of `x` and `flooded`, then waits on.
+/// As an ncurses program does, it takes its size from `LINES` and `COLUMNS`
+/// when it was started with them, before its terminal's.
 pub fn repaints_on_resize_after(go: &Path) -> String {
     format!(
-        "{CAP_JOB}\n\
-         trap 'stty size' WINCH\n\
+        "given=${{LINES:+$LINES ${{COLUMNS-}}}}\n\
+         {CAP_JOB}\n\
+         trap 'if [ \"$given\" ]; then echo \"$given\" || exit 1; else stty size; fi' WINCH\n\
          printf 'ready\\n' || exit 1\n\
          while [ ! -e {go} ]; do [ -t 0 ] || exit 1; sleep 0.05; done\n\
          head -c 6000000 /dev/zero | tr '\\0' x\n\
@@ -671,6 +690,12 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
         p(
             "says_ready_and_lines_then_copies_to",
             says_ready_and_lines_then_copies_to(200, &file),
+            Term,
+        ),
+        p("reads_slowly_to", reads_slowly_to(&file), Term),
+        p(
+            "reads_in_steps_to",
+            reads_in_steps_to(&file, 4096, "0.2"),
             Term,
         ),
         p(

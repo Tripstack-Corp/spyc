@@ -214,9 +214,9 @@ fn displaced(name: &str) -> String {
 
 /// What a terminal is left saying of the session `name` it showed: that it
 /// ended, when its spyc `died` and couldn't say so (#2008), and what its tabs
-/// still run (`ended_hint`).
+/// still run (`way_on::left_hint`).
 fn session_over(name: &str, died: bool) -> Option<String> {
-    let hint = ended_hint(name);
+    let hint = way_on::left_hint(name);
     if !died {
         return hint;
     }
@@ -260,7 +260,7 @@ fn jar_spyc(socket: &Path, wait: Duration) -> anyhow::Result<Option<u32>> {
 }
 
 /// [`take_over`], saying, when the session ended meanwhile, what its tabs
-/// still run and that `spyc -r` brings them back (`ended_hint`): its
+/// still run and that `spyc -r` brings them back (`way_on::left_hint`): its
 /// spyc's `exec` of a new image may have failed.
 fn take_over_or_say(session: &Running) -> anyhow::Result<()> {
     take_over(session).map_err(|e| {
@@ -268,7 +268,7 @@ fn take_over_or_say(session: &Running) -> anyhow::Result<()> {
             socket_state(&session.socket),
             SocketState::Stale | SocketState::Missing
         ) || ended(&session.socket);
-        match ended_hint(&session.name).filter(|_| over) {
+        match way_on::left_hint(&session.name).filter(|_| over) {
             Some(hint) => anyhow::anyhow!("{e:#}; {hint}"),
             None => e,
         }
@@ -762,9 +762,8 @@ fn restorable(manifests: &[Manifest]) -> Vec<String> {
     names
 }
 
-/// What `spyc attach` says as the session `name` it was attached to ends
-/// with no quit of its own, a crash or a panic, and `spyc shutdown` once it has
-/// ended: that `spyc -r` brings back what its tabs still run.
+/// What `spyc shutdown` says once the session `name` has ended: that
+/// `spyc -r` brings back what its tabs still run.
 pub(super) fn ended_hint(name: &str) -> Option<String> {
     ended_hint_in(&crate::state::sessions::load_manifests(), name)
 }
@@ -1572,11 +1571,8 @@ mod tests {
                 made_private(dir.path());
                 let pid = 999_006;
                 if stale {
-                    drop(
-                        std::os::unix::net::UnixListener::bind(
-                            dir.path().join(format!("mcp-{pid}.sock")),
-                        )
-                        .unwrap(),
+                    super::super::test_dir::dead_socket(
+                        &dir.path().join(format!("mcp-{pid}.sock")),
                     );
                 }
                 let jar = jar_running(pid);

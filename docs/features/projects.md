@@ -84,12 +84,15 @@ alone shows it.
 
 **`Space !`**, or **`^a !`** from inside an agent's pane, goes to the agent
 that needs you, in whichever project it is: the one blocked on you longest,
-then one that finished while you weren't looking. It switches project and tab
+then a tab whose program reported an error, then one that finished while you
+weren't looking. A `^z`-suspended one is passed over. It switches project and tab
 and puts the keyboard in that agent's pane, showing the pane if it was hidden
 or zoomed away. Landing on a blocked agent whose hook or screen named what it
 waits on, it flashes the tab and that: "tab 2: Bash". Press it again for the next one;
-with nothing waiting, it says "nothing needs you". It works with one project
-open too, across its tabs.
+with nothing waiting, it says "nothing needs you". It keeps coming back to a
+tab that failed until you press Enter, Esc or `^c` in it, or until the tab's
+program ends or reports something else. It works with one project open too,
+across its tabs.
 
 **The status bar shows every open project** while there are several: a chip
 for each, in the order they were opened, the one you're in drawn as a tab in
@@ -109,7 +112,7 @@ are among them and the others' most urgent glyph (`spyc 2/4 ■`, project 2 of
 4); then the project you're in stands alone, with a red `■` while another is
 blocked, which is never dropped: the label is cut first. Each `Space j` row
 shows its project's glyph too, as it was when the list was drawn. The terminal
-title counts the tabs blocked in the other projects, for when you're in
+title counts the tabs blocked or failed in the other projects, for when you're in
 another window: `🌶️: spyc (■2) · SAFFRON_CUMIN`. A `^z`-suspended agent counts
 for nothing in any of these, as its tab shows 💤. With one project open, the
 bar and the title read as they always have, and `Space j` lists that project
@@ -398,9 +401,15 @@ spyc auto-saves your workspace on quit and can restore it on startup.
 - Capped at the 20 most recently saved sessions. A session you restore
   keeps its place by when it was last saved, not when it was created, and
   one restored only in part keeps what was left in it. A session whose file
-  is dated more than an hour ahead of the clock is the first to go.
-- A quit leaves no session in the list when the background tasks it ends are
-  all that session ever had to bring back. One you named or restored, or with
+  is dated more than an hour ahead of the clock goes before the others that
+  hold something.
+- A session with nothing in it to bring back, as one whose only background
+  task ended by itself, never pushes out one that has something: it goes
+  first, once there are more than 20. One with a name you gave it, a tab, a
+  split, picks, a filter or anything else of yours is never taken for empty,
+  but for a directory you went to: that alone counts as nothing.
+- A quit leaves no session in the list when background tasks, which it ends or
+  which ended before it, are all that session ever had to bring back. One you named or restored, or with
   a second project, a closed one, a tab, a split, picks, a filter or anything
   else of yours, stays in the list, and the last line says it is saved. A session
   you detached with `^d` stays too, whatever it had.
@@ -469,6 +478,13 @@ filter come back, but what `spyc -r` doesn't keep (open pagers, a `/` search) st
 Changes to an archive you haven't written don't come along either, so with some it asks before
 it detaches (`[y/N]`): answer no, and `:archive write` keeps them. In its own jar spyc keeps them
 through every `^d`, and asks nothing.
+It asks the same way, naming the tab, when a program hasn't read all of a long paste: its
+jar holds what the program's terminal has no room for, and drops it as this spyc goes. Answer
+yes, and spyc gives the program up to 40 seconds to read the rest. A program that reads nothing
+is left after 2 seconds, and so may one be that reads slowly, such as a shell running the
+commands you pasted one by one. spyc names on the terminal each program that hadn't finished, and
+what it hadn't read may be lost. A few lines typed ahead of a busy program are kept, and it
+doesn't ask about them. From its own jar `^d` loses none of it, and asks nothing.
 When spyc can't save the session or start its jar, `^d` says why and spyc stays as it was, its
 tabs with it; `:upgrade` does the same when it can't save the session.
 After that, detaching and attaching don't change anything in spyc. Every tab must run in a jar
@@ -493,7 +509,7 @@ or a package update), and says so when there's none. In a session that runs in i
 spyc restarts in place: your terminal stays attached, with a line saying so until the new spyc
 draws, your tabs come back with their programs untouched, and what `spyc -r` doesn't keep starts
 afresh. In a plain spyc, `:upgrade` is a `^d` whose jar runs the new spyc. Either way it asks
-first when an archive has unwritten changes, which it would drop.
+first when an archive has unwritten changes, or a program input it hasn't read, which it would drop.
 
 If the spyc installed is older than the one running, as after you put an earlier release back,
 `:upgrade` says so and asks before it moves the session to it. Only `y` moves it; any other key
@@ -509,8 +525,8 @@ A plain `^d` doesn't ask about an older one: the session goes to it. From
 the one installed where it runs from, and asks whether to upgrade it before you attach. When the
 one installed is the older of the two, it says so, and no is the default; otherwise yes,
 the default, is an `:upgrade`. When that spyc can't upgrade (no newer spyc where it runs from,
-a tab outside a jar, a tab just moved there and still being taken back from its jar, or an
-archive with unwritten changes), `spyc attach` says why and attaches to it as it is; `:upgrade`
+a tab outside a jar, a tab just moved there and still being taken back from its jar, an
+archive with unwritten changes, or a program that hasn't read all its input), `spyc attach` says why and attaches to it as it is; `:upgrade`
 there refuses for such a tab too, and works once it is back. When that spyc doesn't answer in time, it may be upgrading
 all the same: `spyc attach` says so and leaves without attaching, and `spyc attach NAME` a moment
 later reaches it. When it can't reach the session's spyc while the session runs it, or that spyc
@@ -535,14 +551,14 @@ session. While the new session's spyc starts, keys are dropped, as they are for 
 it can't start, spyc says why and the project stays, its tabs with it, and its agents' spyc
 calls are answered here again. The only project open
 stays (`^d` detaches all of spyc), and so does one with a tab outside a jar, a tab still
-starting, or an editor open.
+starting, an editor open, or a program that hasn't read all its input.
 
 `:attach` lists the other sessions running, each with its projects and whether a terminal is
 attached to it. `:attach project NAME` brings that session's projects into this spyc, beside
 yours, their tabs running on and their claims and waiting agents with them, and that session
 ends: a terminal attached to it is let go, told where the session went. It's refused while one of its projects is open here
-too, or while it has a tab outside a jar, a tab still starting, an editor open or an archive
-with unwritten changes (`:archive write` or `:archive discard` there first). When that
+too, or while it has a tab outside a jar, a tab still starting, an editor open, a program that hasn't
+read all its input, or an archive with unwritten changes (`:archive write` or `:archive discard` there first). When that
 session's spyc can't confirm that its answer reached yours, it keeps its session, every tab
 still running in it, and says the handover wasn't confirmed; yours takes nothing and says why,
 and `:attach project NAME` can ask again. Until yours has taken the session, `spyc -r` marks it
@@ -554,8 +570,8 @@ agent's tools, its scope claims and whether it was waiting on you, and its proje
 Its agent's first spyc call after the move is answered there, with no error.
 The session holds a copy of the project with that tab alone, so `spyc attach NAME` shows it
 where it was. `:attach tab NAME` brings that session's tabs into the project you're in, after
-your own, and the session ends. A tab outside a jar, still starting or already ended can't be
-detached, and `:attach tab` takes only a session with one project: `:attach project` brings
+your own, and the session ends. A tab outside a jar, still starting or already ended, or whose program hasn't read all its
+input, can't be detached, and `:attach tab` takes only a session with one project: `:attach project` brings
 the rest.
 
 `Q`, `ZZ` and `:q` quit as before, ending the session's tabs, its background tasks and a running

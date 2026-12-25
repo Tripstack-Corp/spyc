@@ -63,7 +63,9 @@
 //! test has made the point's FIFO (#2574), `input.parks`, that reader asked to
 //! leave the terminal be and not yet waited for, and `foreground.parks`, a
 //! foreground child about to take the terminal, the reader not yet asked, once
-//! it has made theirs (#2617);
+//! it has made theirs (#2617); `continued.modes`, spyc continued after a stop
+//! from outside and setting its terminal's modes again, once the test has made
+//! its FIFO (#2620);
 //! `autosave.writing`, the first autosave's worker about to write once the
 //! test has made the point's FIFO ([`at_once_made`]), and `session.writing`,
 //! any other save of a session about to write, on the thread that syncs it,

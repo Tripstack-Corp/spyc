@@ -68,8 +68,8 @@ mod tests {
     use super::*;
 
     /// #2610: a quiet tab's connection already pings each `PING_EVERY`, and
-    /// the reader's own ping came beside each. Ten of them answered in good
-    /// time are no silence to ask about.
+    /// the reader adds no ping of its own: ten of them answered in good time
+    /// are no silence to ask about.
     #[test]
     fn a_jar_that_answers_the_connections_pings_is_asked_nothing_more() {
         let mut now = Duration::ZERO;

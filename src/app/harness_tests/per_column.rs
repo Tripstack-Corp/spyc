@@ -797,3 +797,56 @@ fn a_taken_file_is_marked_in_both_columns_listing_it() {
         assert_eq!(taken(&mut app), [false, false], "dropped");
     });
 }
+
+/// The status bar's count of hidden entries, 0 without one.
+pub(super) fn hidden_shown(app: &mut App) -> usize {
+    let buf = super::clicks::drawn(app);
+    let bar: String = (0..buf.area.width).map(|x| buf[(x, 0)].symbol()).collect();
+    let Some((_, count)) = bar.split_once("hidden:") else {
+        return 0;
+    };
+    let digits: String = count.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().unwrap()
+}
+
+/// The row of a deleted tracked file is no entry of the directory, so it takes
+/// none off the count of those hidden, whichever column is asked (#2651).
+#[test]
+fn deleted_files_take_nothing_off_the_hidden_count() {
+    use crate::ui::list_view::{GitChange, GitFileStatus};
+    use state::Side;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    crate::state::with_state_root(&root.join("state"), || {
+        let dir = root.join("work");
+        std::fs::create_dir(&dir).unwrap();
+        for name in [".one", ".two", ".three", "kept.txt"] {
+            std::fs::write(dir.join(name), "").unwrap();
+        }
+        let mut app = App::test_app(dir.clone());
+        app.view.term_size = (160, 24);
+        app.state.refresh_listing();
+        app.open_second_commander_at(&dir);
+        for side in [Side::Left, Side::Right] {
+            let project = app.state.active_project_mut();
+            project.vsplit.as_mut().expect("two columns").focus = side;
+            assert_eq!(app.focused_side(), side, "premise");
+            for deleted in 0..=4 {
+                app.state.col_mut(side).git.files = (0..deleted)
+                    .map(|i| {
+                        let status = GitFileStatus::unstaged(GitChange::Deleted);
+                        (format!("gone{i}.txt"), status)
+                    })
+                    .collect();
+                app.state.rebuild_rows_for(side);
+                assert_eq!(listed(&app, side).len(), 1 + deleted, "premise");
+                assert_eq!(hidden_shown(&mut app), 3, "{side:?}, {deleted} deleted");
+            }
+            // A filter hides the file that is there, and the rows left are of
+            // files that aren't.
+            app.state.col_mut(side).temp_filter = Some("gone*".into());
+            app.state.rebuild_rows_for(side);
+            assert_eq!(hidden_shown(&mut app), 4, "{side:?}, filtered");
+        }
+    });
+}

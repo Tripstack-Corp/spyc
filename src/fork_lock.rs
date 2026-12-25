@@ -18,8 +18,8 @@
 //! On macOS a start in a test takes the lock for writing too, so no two
 //! overlap: std makes a start's pipes and marks them close-on-exec a moment
 //! later, and a program started in between holds them for its life. A test's
-//! jar held the pipe on which std waits for another start's `exec`, and that
-//! start, and every test behind it, waited until the jar ended. spyc itself
+//! jar could hold the pipe on which std waits for another start's `exec`, and that
+//! start, and every test behind it, would wait until the jar ended. spyc itself
 //! holds nothing there: a jar, a tab's program, the editor and `$` keep no
 //! descriptor they weren't handed (`spyc_jar::spawn`, `pty_host::native`,
 //! `pty_host::own_fds`). A clipboard command that stays running can.
@@ -330,8 +330,8 @@ mod overlap_tests {
 
     /// No two starts overlap on macOS. std makes a start's pipes and marks
     /// them close-on-exec a moment later, so a program started in between
-    /// holds them for its life: a jar held the pipe std reads for another
-    /// start's `exec`, and that start waited until the jar ended.
+    /// holds them for its life: a jar could hold the pipe std reads for
+    /// another start's `exec`, and that start would wait until the jar ended.
     #[test]
     fn no_start_begins_inside_another() {
         const THREADS: usize = 8;

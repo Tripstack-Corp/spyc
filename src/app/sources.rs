@@ -8,6 +8,8 @@
 //!
 //! - [`coalesce_pending`] — drains a burst of `FsEvent`/`GitResult` into
 //!   the pending buffers in one wakeup, surfacing only an `Input`.
+//! - `sources/ignored.rs` — the events under gitignored subtrees, dropped on
+//!   a worker before they drive a refresh.
 //! - [`App::ingest_fs_event`] / [`App::ingest_git_result`] — the unchanged
 //!   pre-recv drain bodies, extracted so the recv-arm buffering and the
 //!   drain can never diverge. They read App's private state directly via
@@ -26,6 +28,10 @@ use crossterm::event::Event;
 use crate::spyc_debug;
 
 use super::{App, Deadline, Message, RunCtx, TaskStatus, state};
+
+mod ignored;
+
+pub(super) use ignored::IgnoredEvents;
 
 /// MVU Phase 3a: drain every immediately-available message into the
 /// pending buffers, returning the FIRST `Input` encountered (if any).
@@ -151,77 +157,7 @@ const fn is_arrival(kind: notify::EventKind) -> bool {
     )
 }
 
-/// True when `path` is at the listing level — the dir itself (macOS FSEvents
-/// coalesces intra-dir changes onto it) or a direct child. Such paths bypass
-/// the gitignore-excludes drop so the cwd the user is viewing stays an
-/// always-current class even for gitignored entries (e.g. spyc's own
-/// `.spyc-context-*` files); only gitignored *subtree* churn the user isn't
-/// looking at is dropped.
-fn is_cwd_level(path: &std::path::Path, listing_dir: &std::path::Path) -> bool {
-    path == listing_dir || path.parent() == Some(listing_dir)
-}
-
 impl App {
-    /// Drop FSEvents under gitignored build/cache subtrees (`target/`,
-    /// `node_modules/`, `.claude/`, …) before they drive a refresh: the
-    /// recursive watch can't skip those subtrees (one FSEvents stream for the
-    /// whole tree), and their churn — a cargo build, a fuzz run — would flood
-    /// the loop and starve the git poll, leaving dirty markers stale. Fails open
-    /// (no repo / no matcher → keep everything).
-    ///
-    /// Survivors, judged per active column that's in a repo: paths at the
-    /// listing level (the cwd the user is viewing — a changed visible row, e.g.
-    /// spyc's own `.spyc-context-*`) stay, and the vertical-split preview file
-    /// stays even from a gitignored subtree (else its save never reaches the
-    /// live reload). Each column's checker judges only paths under ITS OWN tree,
-    /// so a path outside both trees (the other column, config files, gitdirs) is
-    /// left untouched for another pass.
-    ///
-    /// Extracted from `ingest_fs_and_maybe_refresh` so the *composed* drop (the
-    /// `retain_mut` + the cwd-level / preview exemptions, across two columns) is
-    /// unit-testable without a `RunCtx`.
-    pub(crate) fn drop_gitignored_fs_events(&self, fs_pending: &mut Vec<notify::Event>) {
-        let preview_path = self
-            .view
-            .project()
-            .right_pager
-            .as_ref()
-            .and_then(|v| v.source_path.clone());
-        let cols: Vec<(std::path::PathBuf, std::path::PathBuf)> = self
-            .state
-            .active_sides()
-            .filter_map(|s| {
-                let c = self.state.col(s);
-                c.git_cache
-                    .current_repo_root
-                    .clone()
-                    .map(|root| (root, c.listing.dir.clone()))
-            })
-            .collect();
-        for (root, listing_dir) in cols {
-            // Runs every loop iteration, and building a checker reopens the repo
-            // and SHA-1s the whole index: skip it when nothing is left to judge.
-            if fs_pending.is_empty() {
-                return;
-            }
-            crate::git::excludes::with_checker(&root, |is_excluded| {
-                fs_pending.retain_mut(|ev| {
-                    ev.paths.retain(|p| {
-                        // Not under this column's tree → leave it for another
-                        // column's pass (or keep it). Under this tree: keep
-                        // cwd-level paths and the previewed file unconditionally;
-                        // drop deeper gitignored-subtree churn.
-                        !p.starts_with(&listing_dir)
-                            || is_cwd_level(p, &listing_dir)
-                            || preview_path.as_deref() == Some(p.as_path())
-                            || !is_excluded(p)
-                    });
-                    !ev.paths.is_empty()
-                });
-            });
-        }
-    }
-
     /// MVU Phase 3a: fold one buffered watcher event into the
     /// listing-refresh debounce state. Extracted verbatim from the old
     /// pre-recv `rx.try_recv()` drain so the recv-arm buffering and this
@@ -276,6 +212,13 @@ impl App {
     ) -> bool {
         let mut needs_draw = false;
         let mut needs_reload = false;
+        // The watcher dropped events, or let go of a listing for a moment
+        // (`app::watch`): what changed then is only to be found on disk.
+        if ctx.fs_pending.iter().any(notify::Event::need_rescan) {
+            ctx.unheard = true;
+            ctx.last_event_at = Some(now_pre);
+            ctx.first_event_after_refresh.get_or_insert(now_pre);
+        }
         // Drop FSEvents under gitignored build/cache subtrees before ingesting
         // (cwd-level paths + the open preview file survive) — see
         // `drop_gitignored_fs_events`.
@@ -364,7 +307,11 @@ impl App {
             // event loop on every debounced burst. The refreshed listing lands
             // a tick later via `FileOpDone` → `apply_file_outcomes` (which sets
             // `needs_draw` + `context_dirty` then), so neither is set here.
-            self.spawn_listing_refresh();
+            if std::mem::take(&mut ctx.unheard) {
+                self.relist_columns();
+            } else {
+                self.spawn_listing_refresh();
+            }
             ctx.last_refresh = now_pre;
             ctx.scheduler.disarm(Deadline::RefreshQuiet);
         }
@@ -436,28 +383,6 @@ mod tests {
 
     fn fs_event(path: &Path) -> notify::Event {
         notify::Event::new(notify::EventKind::Any).add_path(path.to_path_buf())
-    }
-
-    /// The gitignore-excludes pre-filter keeps cwd-level paths (the dir itself
-    /// or a direct child) so a gitignored file created/removed there still
-    /// refreshes the listing; only deeper subtree paths fall to the exclude
-    /// check.
-    #[test]
-    fn cwd_level_paths_bypass_the_excludes_drop() {
-        let dir = Path::new("/repo");
-        assert!(is_cwd_level(dir, dir), "the dir itself (macOS coalesce)");
-        assert!(
-            is_cwd_level(Path::new("/repo/.spyc-context-1.json"), dir),
-            "direct child — kept even if gitignored"
-        );
-        assert!(
-            !is_cwd_level(Path::new("/repo/target/debug/foo.o"), dir),
-            "deep subtree path — subject to the exclude check"
-        );
-        assert!(
-            !is_cwd_level(Path::new("/other/foo"), dir),
-            "outside the listing dir"
-        );
     }
 
     fn git_result(generation: u64, project: state::ProjectId) -> state::GitWorkerResult {

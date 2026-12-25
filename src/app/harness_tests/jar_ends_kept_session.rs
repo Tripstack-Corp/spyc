@@ -138,10 +138,9 @@ const KEEPS: &[(&str, Did)] = &[
     }),
 ];
 
-/// #2501's fix removed the file whenever no tab, split, claim, variable or
-/// closed project was left in it: a named session of several projects went,
-/// and one `spyc -r` had brought back, its last line saying that what it had
-/// to restore had ended.
+/// #2501: a file with no tab, split, claim, variable or closed project left in
+/// it may still hold something of the user's, as a named session of several
+/// projects does, or one `spyc -r` brought back: it stays.
 #[test]
 fn a_quit_keeps_a_session_with_anything_of_the_users_in_it() {
     let mut lost = Vec::new();
@@ -195,4 +194,117 @@ fn a_quit_removes_a_session_that_only_ever_had_the_task_it_ended() {
     let (left, said) = quit_after(|_, _| {});
     assert!(left.is_none(), "an empty session stays in the list: {said}");
     assert_eq!(said, "no session saved — what it had to restore has ended");
+}
+
+/// #2619: a background task that ended by itself leaves the session empty, as
+/// spyc itself then saves it. Neither the save made while the task ran nor the
+/// one after it costs the oldest of a full list.
+#[test]
+fn a_task_that_ended_by_itself_leaves_every_older_session_in_the_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let start = std::fs::canonicalize(tmp.path()).unwrap();
+        let older: Vec<u64> = (1..).take(crate::state::sessions::MAX_SESSIONS).collect();
+        for id in &older {
+            let tab = crate::state::sessions::elsewhere::plain_tab("cat", &start);
+            let saved = Manifest::one_project(*id, 1, "SAVED", &start, vec![tab]);
+            save_session(&saved).unwrap();
+        }
+        let mut app = App::test_app(start.clone());
+        app.state.session_id = Some(ID);
+        app.state.session_name = Some(crate::state::session_names::generate());
+        // As `App::new` starts one: at home where it was started.
+        app.state.active_project_mut().home = Some(start.clone());
+        let mut running = app.build_manifest();
+        running.tasks.push(crate::state::sessions::SavedTask {
+            title: "x".into(),
+            cmd_display: "x".into(),
+            jar_socket: start.join("x.sock"),
+        });
+        save_session(&running).unwrap();
+        let gone = |older: &[u64]| -> Vec<u64> {
+            let there = |id: &u64| session_exists(*id);
+            older.iter().copied().filter(|id| !there(id)).collect()
+        };
+        assert_eq!(gone(&older), [] as [u64; 0], "gone while the task ran");
+
+        // The task over, the autosave leaves the session empty.
+        assert!(app.autosave_now());
+        let own = load_manifests().into_iter().find(|m| m.id == ID);
+        assert_eq!(own.map(|m| m.tasks), Some(vec![]), "premise: saved empty");
+        assert_eq!(gone(&older), [] as [u64; 0], "gone once it had ended");
+        // Another spyc's save, of a session already in the list.
+        let tab = crate::state::sessions::elsewhere::plain_tab("cat", &start);
+        save_session(&Manifest::one_project(1, 1, "SAVED", &start, vec![tab])).unwrap();
+        assert_eq!(gone(&older), [] as [u64; 0], "gone at another save");
+        assert!(!session_exists(ID), "the empty one makes way");
+    });
+}
+
+/// `did`, then a task that ends by itself before the quit: the session left in
+/// the file, and the quit's last line.
+fn quit_after_a_task_ended_by_itself(did: Did) -> (Option<Manifest>, String) {
+    let dir = short_dir();
+    for sub in ["alpha/below", "beta"] {
+        std::fs::create_dir_all(dir.path().join(sub)).unwrap();
+    }
+    std::fs::write(dir.path().join("alpha/file.txt"), "").unwrap();
+    crate::state::with_state_root(&dir.path().join("state"), || {
+        let alpha = dir.path().join("alpha");
+        let mut app = App::test_app(alpha.clone());
+        app.state.session_id = Some(ID);
+        app.state.session_name = Some(crate::state::session_names::generate());
+        // As `App::new` starts one: at home where it was started.
+        app.state.active_project_mut().home = Some(alpha);
+        did(&mut app, dir.path());
+        let mut running = app.build_manifest();
+        running.tasks.push(crate::state::sessions::SavedTask {
+            title: "x".into(),
+            cmd_display: "x".into(),
+            jar_socket: dir.path().join("x.sock"),
+        });
+        save_session(&running).unwrap();
+        app.save_session();
+        let left = load_manifests().into_iter().find(|m| m.id == ID);
+        assert_eq!(left.is_some(), session_exists(ID), "a file that isn't read");
+        (left, app.exit_summary.clone().unwrap_or_default())
+    })
+}
+
+/// #2619: a task that ended by itself before the quit was all its session had:
+/// the quit leaves none, as when it ends the task itself. One with anything of
+/// the user's in it stays.
+#[test]
+fn a_quit_after_its_only_task_ended_by_itself_leaves_no_session() {
+    let (left, said) = quit_after_a_task_ended_by_itself(|_, _| {});
+    assert!(left.is_none(), "an empty session stays in the list: {said}");
+    assert_eq!(said, "no session saved — what it had to restore has ended");
+    for (what, did) in KEEPS {
+        let (left, said) = quit_after_a_task_ended_by_itself(*did);
+        assert!(left.is_some(), "{what}: the file is gone: {said:?}");
+        assert!(said.starts_with("session saved"), "{what}: {said:?}");
+    }
+}
+
+/// A quit saves before it ends its tasks, so its save still lists one that
+/// runs: a program that isn't seen to end is then found by a restore.
+#[test]
+fn a_quits_save_keeps_a_task_that_still_runs() {
+    let dir = short_dir();
+    let _program = EndIfOutlived(dir.path());
+    crate::state::with_state_root(&dir.path().join("state"), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        app.state.session_id = Some(ID);
+        app.state.session_name = Some(crate::state::session_names::generate());
+        // As `App::new` starts one, so the task is all the session has.
+        app.state.active_project_mut().home = Some(app.state.active_project().start_dir.clone());
+        start(&mut app, dir.path(), End::Lost);
+        assert!(app.autosave_now(), "premise: saved while the task ran");
+        assert!(!app.state.keeps_session, "premise: nothing else in it");
+        app.save_session();
+        let left = load_manifests().into_iter().find(|m| m.id == ID);
+        assert_eq!(left.map(|m| m.tasks.len()), Some(1), "the task isn't saved");
+        app.end_tasks_at_quit();
+        assert!(!session_exists(ID), "the ended task was all it had");
+    });
 }

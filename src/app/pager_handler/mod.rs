@@ -294,6 +294,16 @@ impl App {
         self.view.project_mut().pager = Some(view);
     }
 
+    /// Lay the open page out again for a new width: `open` builds and shows it,
+    /// and the reader is put back where they were.
+    pub(crate) fn reopen_in_place(&mut self, open: fn(&mut Self)) {
+        let old = self.view.project_mut().pager.take();
+        open(self);
+        if let (Some(old), Some(view)) = (old, self.view.project_mut().pager.as_mut()) {
+            view.keep_place_of(&old);
+        }
+    }
+
     /// Build a [`PagerView`] from a [`state::PagerRequest`] and install it.
     /// The single place that turns the pure-side "open a pager with these
     /// lines" request into the view — shared by the `Update::OpenPager`

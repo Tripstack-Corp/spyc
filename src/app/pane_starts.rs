@@ -605,7 +605,8 @@ impl App {
             let told = lapsed.host.jar_facts().told_to_end;
             entry.pane.host.set_told_to_end(told);
             entry.pane.hold_input(lapsed.take_undelivered_input());
-            // Said by now, the input that waited on the connection tried.
+            // The input that waited on the connection has been tried by now, so
+            // what the jar refused of it is among these notes.
             self.say_last(lapsed.take_jar_notes());
             lapsed.shutdown_detached(END_WAIT, A_LAPSED_TAB.into(), self.closes());
         }

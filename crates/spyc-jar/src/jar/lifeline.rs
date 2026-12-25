@@ -86,7 +86,7 @@ fn open(path: &Path) -> Option<OwnedFd> {
 /// did. On Linux the read waits for that. On macOS it doesn't, and is made
 /// again every [`LOOK`]: of the reads that wait on one FIFO, and a test run's
 /// jars all share one, macOS wakes about one at its end, and the other jars
-/// outlived their test. No poll waits on it: macOS's `poll` and `kqueue`
+/// would outlive their test. No poll waits on it: macOS's `poll` and `kqueue`
 /// report nothing when a FIFO's last writer goes, and Linux reports no hangup
 /// for a writer that was never there.
 fn its_test_went(fifo: &OwnedFd) {

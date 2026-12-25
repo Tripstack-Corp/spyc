@@ -7,8 +7,9 @@ use super::resaved::{SAVED, badge, noticed, save, text, write_back};
 use super::*;
 use crate::app::file_ops::FileOp;
 use crate::app::graveyard_ops::GraveyardOp;
+use crate::archive::index::ArchiveEntryKind;
 
-const NEW: &str = "a new file\n";
+pub(super) const NEW: &str = "a new file\n";
 
 /// Run `check` on each format, watched or not, and with `b.txt` read or not
 /// before `first` is done to the mount and written.
@@ -38,7 +39,7 @@ fn b_to_old(app: &mut App, archive: &Path) {
     rename(app, archive, "b.txt", "old.txt");
 }
 
-fn rename(app: &mut App, archive: &Path, from: &str, to: &str) {
+pub(super) fn rename(app: &mut App, archive: &Path, from: &str, to: &str) {
     let op = FileOp::Move {
         paths: vec![archive.join(from)],
         dest: archive.join(to),
@@ -46,19 +47,19 @@ fn rename(app: &mut App, archive: &Path, from: &str, to: &str) {
     settle(app, vec![Effect::FileOp(op)]);
 }
 
-fn remove(app: &mut App, archive: &Path, member: &str) {
+pub(super) fn remove(app: &mut App, archive: &Path, member: &str) {
     let paths = vec![archive.join(member)];
     settle(app, vec![Effect::Graveyard(GraveyardOp::Archive { paths })]);
 }
 
 /// A new file `name` beside the archive.
-fn outside(archive: &Path, name: &str) -> PathBuf {
+pub(super) fn outside(archive: &Path, name: &str) -> PathBuf {
     let at = archive.with_file_name(name);
     std::fs::write(&at, NEW).unwrap();
     at
 }
 
-fn copy_in(app: &mut App, from: PathBuf, dest: PathBuf) {
+pub(super) fn copy_in(app: &mut App, from: PathBuf, dest: PathBuf) {
     let paths = vec![from];
     settle(app, vec![Effect::FileOp(FileOp::Copy { paths, dest })]);
 }
@@ -78,11 +79,12 @@ fn pending_with_a(app: &mut App, archive: &Path, how: &str) -> String {
     badge(app, archive)
 }
 
-/// Each member and its text.
-fn members(app: &mut App, archive: &Path) -> Vec<(String, String)> {
+/// Each file in the archive and its text.
+pub(super) fn members(app: &mut App, archive: &Path) -> Vec<(String, String)> {
     let mount = app.state.mounts.get(archive).expect("mounted");
     let index = mount.index.clone();
     let mut all: Vec<(String, String)> = (index.entries.iter())
+        .filter(|entry| entry.kind != ArchiveEntryKind::Dir)
         .map(|entry| {
             let _ = opened(app, archive, &entry.inner);
             (entry.inner.clone(), text(app, archive, &entry.inner))
@@ -307,6 +309,36 @@ fn a_member_whose_name_changed_only_in_case_is_no_edit_when_it_is_read() {
         found_at_both(&copy, &copy.with_file_name("b.txt"));
         no_save_of_b(app, archive, "", how);
     });
+}
+
+/// A program that knows it by the old name saves it there, before spyc has a copy
+/// of it again or after: the disk has one file for both names.
+#[test]
+fn a_member_whose_name_changed_only_in_case_is_changed_by_a_save_at_the_old_one() {
+    let upper: fn(&mut App, &Path) = |app, archive| {
+        let _ = opened(app, archive, "b.txt");
+        rename(app, archive, "b.txt", "B.TXT");
+    };
+    for read_again in [false, true] {
+        after_a_write(upper, |app, archive, how| {
+            let how = format!("{how}, read again {read_again}");
+            let mount = app.state.mounts.get(archive).expect("mounted");
+            let copy = mount.staging_root.join("B.TXT");
+            let old = copy.with_file_name("b.txt");
+            // One in a compressed tar is there from the read on.
+            if read_again || copy.exists() {
+                let _ = opened(app, archive, "B.TXT");
+                found_at_both(&copy, &old);
+                save(&old, SAVED, false);
+            } else {
+                save(&old, SAVED, false);
+                found_at_both(&old, &copy);
+            }
+            noticed(app, archive, &how);
+            assert_eq!(badge(app, archive), "~1", "{how}");
+            assert_eq!(text(app, archive, "B.TXT"), SAVED, "{how}");
+        });
+    }
 }
 
 #[test]

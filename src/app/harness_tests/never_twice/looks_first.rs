@@ -222,14 +222,14 @@ fn a_key_at_an_exited_tab_promises_no_restart_beside_what_may_run() {
             "premise: nothing ran in it"
         );
         assert!(
-            said.contains("`^a-R` to restart,"),
+            said.contains("`^a R` to restart,"),
             "it never had a program: {said:?}"
         );
         app.state.active_project_mut().config.pane.jars = false;
         assert!(app.open_pane_tab_in("true", dir.path()));
         let said = said_at_a_key(&mut app);
         assert!(
-            said.contains("`^a-R` to restart,"),
+            said.contains("`^a R` to restart,"),
             "its end was seen: {said:?}"
         );
     });

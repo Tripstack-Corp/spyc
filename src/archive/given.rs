@@ -1,0 +1,144 @@
+//! Paths in a mount's staging tree that another program may know a member by.
+//!
+//! A copy belongs to the member it was given out for, never to that member's
+//! name or place, which another can have since: a save at its path is a change
+//! to the member while there is one, and a file to add once it has gone.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use super::journal::StagedStat;
+
+/// Paths under a staging root that another program may know a member by, though
+/// no record in `ArchiveMount::staged` is of the file there: a save at one is
+/// the member's (`app::archive`'s `given`).
+pub type GivenOut = BTreeMap<PathBuf, Given>;
+
+/// One of [`GivenOut`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Given {
+    pub owner: Owner,
+    /// The file there when it was last taken as the member's.
+    pub taken: Option<StagedStat>,
+}
+
+impl Given {
+    pub const fn of(inner: String) -> Self {
+        Self {
+            owner: Owner::Here(inner),
+            taken: None,
+        }
+    }
+}
+
+/// The member a path was given out for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Owner {
+    /// The one at this path in the archive, or brought in under it.
+    Here(String),
+    /// One that was removed. Another may have its last `name` by now, and so may
+    /// another that went: the `id` is its own.
+    Gone { name: String, id: u64 },
+}
+
+impl Owner {
+    /// The member last called `name` has just gone.
+    pub fn gone(name: String) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        Self::Gone { name, id }
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Here(name) | Self::Gone { name, .. } => name,
+        }
+    }
+
+    pub const fn is_gone(&self) -> bool {
+        matches!(self, Self::Gone { .. })
+    }
+}
+
+/// The places in a staging tree that paths given out hold, by their case-folded
+/// path: some disks have one file for both spellings.
+#[derive(Debug, Default)]
+pub struct Places {
+    /// Each such path, and the one member that may be there; `None` for no one.
+    files: HashMap<String, Option<String>>,
+    /// The folders they are in.
+    folders: HashSet<String>,
+}
+
+impl Places {
+    pub fn of(given: &GivenOut) -> Self {
+        let mut places = Self::default();
+        for (rel, Given { owner, .. }) in given {
+            let owner = (!owner.is_gone()).then(|| owner.name().to_string());
+            places
+                .files
+                .entry(folded(rel))
+                .and_modify(|had| *had = had.take().filter(|had| Some(had) == owner.as_ref()))
+                .or_insert(owner);
+            places.folders.extend(
+                rel.ancestors()
+                    .skip(1)
+                    .map(folded)
+                    .filter(|at| !at.is_empty()),
+            );
+        }
+        places
+    }
+
+    /// Whether the file `inner` can be extracted to `rel`: no program knows
+    /// another member by that path, by one above it or by one below.
+    pub fn have_room(&self, rel: &Path, inner: &str) -> bool {
+        let at = folded(rel);
+        let its = |owner: &Option<String>| owner.as_deref() == Some(inner);
+        self.files.is_empty()
+            || self.files.get(&at).is_none_or(its)
+                && !self.folders.contains(&at)
+                && !(rel.ancestors().skip(1)).any(|above| self.files.contains_key(&folded(above)))
+    }
+}
+
+/// `path` with its case folded.
+pub fn folded(path: &Path) -> String {
+    path.to_string_lossy().to_lowercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_place_given_out_is_its_own_members_only() {
+        let mut given = GivenOut::new();
+        given.insert("a.txt".into(), Given::of("a.txt".into()));
+        given.insert("b.txt".into(), Given::of("old.txt".into()));
+        let owner = Owner::gone("c.txt".into());
+        given.insert("d/c.txt".into(), Given { owner, taken: None });
+        // One file on a disk that ignores case.
+        given.insert("E.txt".into(), Given::of("E.txt".into()));
+        given.insert("e.txt".into(), Given::of("e.txt".into()));
+        let places = Places::of(&given);
+        let room = |rel: &str, inner: &str| places.have_room(Path::new(rel), inner);
+        for (rel, inner, has) in [
+            ("a.txt", "a.txt", true),
+            ("A.txt", "A.txt", false),
+            ("b.txt", "b.txt", false),
+            ("b.txt", "old.txt", true),
+            ("d/c.txt", "d/c.txt", false),
+            ("d/other.txt", "d/other.txt", true),
+            ("e.txt", "e.txt", false),
+            // A file where another's folder is, and one in a folder where
+            // another's file is.
+            ("d", "d", false),
+            ("a.txt/in.txt", "a.txt/in.txt", false),
+        ] {
+            assert_eq!(room(rel, inner), has, "{inner} at {rel}");
+        }
+        assert!(Places::default().have_room(Path::new("a.txt"), "a.txt"));
+    }
+}

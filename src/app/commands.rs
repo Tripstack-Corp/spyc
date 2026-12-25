@@ -90,12 +90,12 @@ impl App {
             return effects;
         }
 
-        // Try the pure-domain handler first, normalized to the unified
-        // `Update` (MVU Stage 3C). `Handled`/`Post` collapse into
-        // `Handled(effects)` (the run loop executes whatever's there).
         if let ("limit", token) = command_table::split_name_args(input.trim()) {
             self.refresh_harpoon_for_limit(token);
         }
+        // Try the pure-domain handler first, normalized to the unified
+        // `Update` (MVU Stage 3C). `Handled`/`Post` collapse into
+        // `Handled(effects)` (the run loop executes whatever's there).
         match Update::from(self.state.dispatch_command(input)) {
             Update::Handled(effects) => return effects,
             Update::OpenPager(req) => {

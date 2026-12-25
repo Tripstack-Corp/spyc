@@ -35,6 +35,7 @@ impl App {
         terminal: &mut Tui,
         foreground_exec: &ForegroundExec,
     ) {
+        ctx.question_up = self.question_up();
         // MVU Phase 3c: drain the streaming pull sources (extracted to
         // streaming.rs). Each returns whether it needs a redraw. These
         // wake the channel themselves now (`SinkOutput`), so the poll
@@ -457,6 +458,9 @@ impl App {
 
         // A `:setenv` reaches spyc's own reads (`$EDITOR`, `$SHELL`, …).
         self.settle_env();
+
+        // After every step that can ask.
+        self.hold_raised_question(ctx.question_up.take().as_ref());
 
         // Last of all: what every step above flashed or noted, stamped and
         // written to the session's event log (`app::events`).

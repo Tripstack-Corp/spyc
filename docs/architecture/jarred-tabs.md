@@ -324,7 +324,10 @@ setting alike: nothing decides what a build does by its version
   and then failed leaves nothing (`Forget::saw_its_end`), as a live tab's
   `^a R` whose new jar can't start does (#2532); one that failed once its kill
   had gone, before it saw that end, leaves the tab told to end. A start whose
-  jar ran as the start asked it leaves no name, for the reason above. A restore
+  jar ran as the start asked it leaves no name, for the reason above, unless it
+  failed once that jar's welcome had named its program: its stand-in looks on
+  for that one, told to end (`Forget::left_to_end`), and names that jar where it
+  has the socket of the jar asked first, as a restored tab's does. A restore
   whose jar has gone by the time its start looks goes by the program its save
   names only where that jar was the process the save names
   (`held::held_by_its_saves_jar`, #2553): a jar runs one program in its life. A
@@ -581,7 +584,11 @@ that.
   40, idle, busy or printing. The hold isn't cut short when output arrives:
   bytes written before the program handled the signal reach the jar after
   the resize, and ending the hold on them sent the second size before a
-  shell read the first.
+  shell read the first. An ncurses program (`htop`) started with `LINES` and
+  `COLUMNS` takes its size from them before its terminal's, so it sees no
+  resize and repaints for none. No tab's program is given them
+  (`spyc_jar::program_env`, #1849), but one an rc started before that keeps
+  them, whichever spyc takes its jar back, until `^a R` starts it again.
 - **A wake made before the loop runs reaches it once it does.** `[pane] tabs`
   open before `run()` installs the loop's channel, so a wake made then reads
   `Runtime::loop_wake`, which `run()` fills, rather than doing nothing for

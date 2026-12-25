@@ -202,7 +202,7 @@ mod back {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use rustix::fs::{Mode, OFlags};
     use rustix::pty::OpenptFlags;
@@ -212,7 +212,7 @@ mod tests {
 
     /// A pty: its master, which plays the terminal's window, and its slave,
     /// the terminal spyc reads.
-    fn pty() -> (OwnedFd, OwnedFd) {
+    pub fn pty() -> (OwnedFd, OwnedFd) {
         let master = rustix::pty::openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
         rustix::pty::grantpt(&master).unwrap();
         rustix::pty::unlockpt(&master).unwrap();

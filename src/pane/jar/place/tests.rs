@@ -1015,11 +1015,11 @@ fn a_restore_point_a_restore_reads_whole_is_never_pruned_before_older_ones() {
     });
 }
 
-/// The prune ranks every session file by its write time alone, never by
-/// what it holds, as a save prunes on the loop thread: a file no spyc reads
-/// as a session, newer than the oldest save, outlives it (#1934).
+/// The prune ranks a file no spyc reads as a session by its write time, as
+/// any session that holds something: newer than the oldest save, it outlives
+/// it (#1934).
 #[test]
-fn the_prune_ranks_every_session_file_by_its_write_time_alone() {
+fn the_prune_ranks_a_file_no_spyc_reads_by_its_write_time_alone() {
     let dir = super::super::test_dir::TestDir::new("ph");
     crate::state::with_state_root(dir.path(), || {
         for id in (1..).take(crate::state::sessions::MAX_SESSIONS - 1) {
@@ -1035,7 +1035,7 @@ fn the_prune_ranks_every_session_file_by_its_write_time_alone() {
         );
         assert!(
             bad && !oldest,
-            "the prune ranked a session file by what it holds, not by its write time: the bad file, newer than the oldest save, left {bad}; the oldest save left {oldest}"
+            "the prune ranked a file it can't read by that, not by its write time: the bad file, newer than the oldest save, left {bad}; the oldest save left {oldest}"
         );
     });
 }

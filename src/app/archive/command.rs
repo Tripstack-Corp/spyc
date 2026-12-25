@@ -7,7 +7,7 @@ use super::kept::all_named;
 use super::{clean_effects, differs, display_name};
 use crate::app::archive_ops::ArchiveOp;
 use crate::app::{App, Effect, Mode, Prompt, PromptKind};
-use crate::archive::mount::Given;
+use crate::archive::given::Given;
 use crate::mcp_cmd::UnwrittenArchive;
 
 impl App {
@@ -91,13 +91,14 @@ impl App {
     fn discard_pending(&mut self, archive: &Path) {
         // Each member, and its path under the staging root.
         let mut drop_files: Vec<(String, PathBuf)> = Vec::new();
+        let mut brought: Vec<String> = Vec::new();
         if let Some(mount) = self.state.mounts.get(archive) {
             for change in mount.journal.changes() {
                 match change {
                     // A member the user brought in has no index entry; its bytes sit
                     // under its own inner path.
                     crate::archive::Change::Added { inner } => {
-                        drop_files.push((inner.clone(), PathBuf::from(inner)));
+                        brought.push(inner.clone());
                     }
                     // A replaced one is at its entry's staging path, which differs
                     // from the inner path for a case-colliding member.
@@ -113,6 +114,10 @@ impl App {
             }
         }
         if let Some(mount) = self.state.mounts.get_mut(archive) {
+            for inner in brought {
+                let _ = std::fs::remove_file(mount.staging_root.join(&inner));
+                mount.forget_addition(&inner);
+            }
             for (inner, rel) in drop_files {
                 let _ = std::fs::remove_file(mount.staging_root.join(&rel));
                 mount.staged.remove(&inner);

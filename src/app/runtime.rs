@@ -421,6 +421,9 @@ pub(super) struct Runtime {
     pub(super) jarless: super::jarless::Jarless,
     /// The newest `J` default request; an answer to any other is stale.
     pub(super) jump_default_seq: u64,
+    /// The watcher's events a worker judges by the exclude files, and those
+    /// it kept. Drained by `drop_gitignored_fs_events`.
+    pub(super) ignored_events: super::sources::IgnoredEvents,
     /// Where the switcher's closed rows land (`spawn_closed_rows`).
     /// Drained by `apply_closed_rows`, which keeps only the rows for
     /// `closed_rows_seq`, the switcher opened last.
@@ -432,11 +435,8 @@ pub(super) struct Runtime {
     pub(super) worktree_rows_results: Landing<super::worktree_picker::WorktreeRows>,
     /// The `W l` pressed last; rows read for any other are stale.
     pub(super) worktree_rows_seq: u64,
-    /// Where a make menu's Makefile read lands (`Effect::ReadMakefile`),
-    /// drained by `apply_makefile_reads`, which keeps only `make_request`'s.
-    pub(super) make_results: Landing<super::make_menu::MakefileLanded>,
-    /// The newest Makefile read asked for; a read for any other is stale.
-    pub(super) make_request: u64,
+    /// The make menu's Makefile reads.
+    pub(super) makefile_reads: super::make_menu::MakefileReads,
     /// Where off-thread clipboard *writes* land. One value per dispatched
     /// write: `None` succeeded, `Some(msg)` is what to flash.
     ///
@@ -611,9 +611,9 @@ impl Runtime {
             jar_place: None,
             jarless: super::jarless::Jarless::default(),
             jump_default_seq: 0,
+            ignored_events: super::sources::IgnoredEvents::default(),
             closed_rows_results: Landing::default(),
-            make_results: Landing::default(),
-            make_request: 0,
+            makefile_reads: super::make_menu::MakefileReads::default(),
             closed_rows_seq: 0,
             worktree_rows_results: Landing::default(),
             worktree_rows_seq: 0,

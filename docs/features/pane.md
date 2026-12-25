@@ -110,8 +110,8 @@ clipboard writes. How it answers:
   (`INSTALL.md`).
 
   **`:why-status`** opens the active tab's diagnosis in the pager: its state,
-  where that came from (self-reported, program-reported, scrape-fallback or
-  output-timing), the seconds since its last output, and its hook setup. **`:activity dump`** has
+  where that came from (self-reported, program-reported, scrape-fallback,
+  output-timing or, once its program has ended, process-exit), the seconds since its last output, and its hook setup. **`:activity dump`** has
   the same for every pane, with the last report each one received and its
   recent hook events. It keeps an event's name, tool and ids, never its
   arguments, prompts or responses, and treats them as what the agent claimed,
@@ -567,10 +567,10 @@ its jar can be reached. So does a second `^a R` made while the first waits on su
 
 A start names only the program it started: once its jar welcomes spyc, or spyc's own PTY has run
 it. A start that failed after that point told that program to end: `^a R` starts the tab again
-once it has ended, and while it still runs starts nothing and gives the `kill` that ends it. One
-left `[detached]` at the jar it asked for, and one spyc ended with before the jar welcomed it,
-leave a tab that names no program. `^a R` and `:hooks on!` refuse on such a tab, naming the jar
-it asked for; `^a x` closes it.
+once it has ended. While it still runs, `^a R` ends it in its jar if that still stands; else it
+starts nothing and gives the `kill` that ends it. One left `[detached]` at the jar it asked for,
+and one spyc ended with before the jar welcomed it, leave a tab that names no program. `^a R` and
+`:hooks on!` refuse on such a tab, naming the jar it asked for; `^a x` closes it.
 
 A live tab whose jar answers nothing for a few seconds (stopped, or starved) reads
 `[not answering]` until the jar speaks again; nothing is ended, and once the jar answers the tab

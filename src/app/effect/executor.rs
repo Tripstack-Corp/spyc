@@ -297,17 +297,25 @@ impl App {
         // already restored the TUI on the spawn-error path, so here we just
         // flash it (below) and carry on.
         let env = self.state.active_project().env.pairs();
+        let mut typed_before = 0;
         let fg_result = fg.run(
             terminal,
-            program,
-            args,
+            (program, args),
             pause_after,
             subshell,
             crate::app::proc::ChildPlace {
                 cwd: Some(self.desired_process_cwd()),
                 env: &env,
             },
+            || {
+                typed_before = self
+                    .runtime
+                    .inputs_read
+                    .load(std::sync::atomic::Ordering::Acquire);
+            },
         );
+        self.view.typed_before_program = typed_before;
+        self.follow_window(None);
         // `suspend_tui` handed mouse reporting to the child; record that so the
         // loop-bottom `settle_mouse_mode` re-enables it if the user wants it.
         // `resume_tui` deliberately doesn't do this itself — it has no config

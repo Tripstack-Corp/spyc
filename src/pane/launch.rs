@@ -34,6 +34,24 @@ pub struct Launch<'a> {
     pub forget: super::earlier::Forget,
 }
 
+/// The engine a pane starts with: its jar's `snapshot` when it was taken
+/// back, then whether its last pane knew pastes to be `marked`, which is newer
+/// than the snapshot; what the replay says comes after it.
+fn starting_engine(
+    snapshot: Option<&spyc_jar::proto::Snapshot>,
+    marked: Option<bool>,
+    (rows, cols): (u16, u16),
+) -> PaneEngine {
+    let mut engine = match snapshot {
+        Some(snapshot) => jar::snapshots::engine_from(snapshot, (rows, cols)),
+        None => <PaneEngine as engine::Engine>::new(rows, cols, 10_000),
+    };
+    if let Some(on) = marked {
+        engine::Engine::process(&mut engine, super::paste::mode(on));
+    }
+    engine
+}
+
 impl Pane {
     /// Spawn `command` in a fresh pty of `rows × cols`, with `cwd` as
     /// the working directory. `context_path` points at *App's* live
@@ -163,14 +181,7 @@ impl Pane {
             let _ = a.kitty_wake.set(std::sync::Arc::clone(&wake));
             (a.snapshot, Some(a.kitty_owner))
         });
-        let mut parser = match snapshot {
-            Some(snapshot) => jar::snapshots::engine_from(&snapshot, (rows, cols)),
-            None => <PaneEngine as engine::Engine>::new(rows, cols, 10_000),
-        };
-        // Newer than the snapshot; what the replay says comes after it.
-        if let Some(on) = marked {
-            engine::Engine::process(&mut parser, super::paste::mode(on));
-        }
+        let parser = starting_engine(snapshot.as_ref(), marked, (rows, cols));
         let mut pane = Self::adopt(host, parser, wake);
         pane.kitty_owner_asked = kitty_owner;
         pane.host.finish_start(unfinished);
@@ -232,5 +243,46 @@ impl Pane {
         let mut pane = Self::adopt(host, parser, wake);
         pane.starting = starting;
         Ok(pane)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine::{Engine as _, TerminalScreen as _};
+    use spyc_jar::proto::{SNAPSHOT_VT, Snapshot};
+
+    /// Whether a pane taken back marks pastes: as its last pane knew, on or
+    /// off, over what its jar's snapshot says, which is older.
+    #[test]
+    fn a_pane_taken_back_marks_pastes_as_its_last_one_knew() {
+        let size = (24, 80);
+        let snapshot = |on: bool| {
+            let mut engine = PaneEngine::new(size.0, size.1, 100);
+            engine.process(super::super::paste::mode(on));
+            let binary = engine.encode_snapshot().expect("a snapshot");
+            Snapshot {
+                format: SNAPSHOT_VT,
+                offset: 0,
+                rows: size.0,
+                cols: size.1,
+                blob: PaneEngine::portable_from_binary(&binary, 100).expect("its portable form"),
+            }
+        };
+        for (said, knew, marks) in [
+            (Some(true), None, true),
+            (Some(true), Some(false), false),
+            (Some(false), Some(true), true),
+            (None, Some(true), true),
+            (None, None, false),
+        ] {
+            let snapshot = said.map(snapshot);
+            let engine = starting_engine(snapshot.as_ref(), knew, size);
+            assert_eq!(
+                engine.screen().bracketed_paste(),
+                marks,
+                "the snapshot said {said:?}, the last pane knew {knew:?}"
+            );
+        }
     }
 }

@@ -341,7 +341,7 @@ appear on the top bar and persist across `spyc -r`.
 | `Space Space` | Go to the project you were in last |
 | `Space 1`..`Space 9` | Go to open project N |
 | `Space ]` / `Space [` | Go to the next / previous project, wrapping |
-| `Space !` / `^a !` | Go to the agent that needs you, in any project: the longest-blocked first, then a done you haven't seen; again for the next one |
+| `Space !` / `^a !` | Go to the agent that needs you, in any project: the longest-blocked first, then one that failed, then a done you haven't seen; again for the next one |
 | `gS` | Set start dir (target of `` ` ``) to current directory |
 | `:project [.\|<path>\|clear\|config\|name [NEW]]` | Manage `PROJECT_HOME`; `config` opens the project's own config file, `name` shows or changes the project's name |
 | `:startdir [.\|<path>]` | Manage start dir |
@@ -353,13 +353,13 @@ appear on the top bar and persist across `spyc -r`.
 | `Space a` / `:about` | The about page |
 | `Space w l` / `Space w n` / `Space w d` | Worktree list / new / delete (`W l` / `W n` / `W d` in the file list) |
 | `Q` / `ZZ` / `:q` | Quit, saving the session and ending its tabs, background tasks and running `!` command. `Q` and `ZZ` want a second press within two seconds; `:q` quits at once, or asks `[y/N]` while a tab or task is still running, an `[exited ?]` tab's program may be, or an archive has unwritten changes. Where `^d` would keep them running, the warning says so |
-| `^d` / `Space d` / `:detach` | Detach: spyc runs on with its tabs, and `spyc attach` brings it back. From the agent pane, where `^d` is the program's, it's `^a Space d`. The first `^d` after `spyc` or `spyc -r` asks before it drops unwritten archive changes |
+| `^d` / `Space d` / `:detach` | Detach: spyc runs on with its tabs, and `spyc attach` brings it back. From the agent pane, where `^d` is the program's, it's `^a Space d`. The first `^d` after `spyc` or `spyc -r` asks before it drops unwritten archive changes or input a program hasn't read |
 | `:attach` | List the other sessions running, with their projects |
 | `:attach project NAME` | Bring session NAME's projects into this spyc, their tabs running on; that session ends |
 | `:detach project [NAME]` | Move the project in view, or the open one named, into a session of its own, its tabs running on; `spyc attach` reaches it by the name spyc shows |
 | `:attach tab NAME` | Bring session NAME's tabs into the project in view, their programs running on; that session ends |
 | `:detach tab [N]` | Move the active tab, or tab N, into a session of its own, its program running on; its project stays here |
-| `:upgrade` | Move the session to the spyc installed since this one started, its tabs running on. It asks first when that one is older, and only `y` moves it; and it asks before it drops unwritten archive changes |
+| `:upgrade` | Move the session to the spyc installed since this one started, its tabs running on. It asks first when that one is older, and only `y` moves it; and it asks before it drops unwritten archive changes or input a program hasn't read |
 | `q` | Doesn't quit: flashes a hint instead, keeping the key for macro recording |
 | `gV` / `:version` | Show the spyc version |
 
@@ -382,7 +382,7 @@ at the focused column's worktree/repo root (`gw`'s target) instead, or
 | Key | Action |
 |-----|--------|
 | `C` | Toggle colors / mono |
-| `^L` | Redraw; in a [very large tree](features/browsing.md), look for git changes again too |
+| `^L` | Redraw, and look for git changes again |
 | `^R` | Reload config (also auto-reloads on save) |
 | `Esc` (×2) | Cancel a prompt (`Esc`→Normal→`Esc`→cancel) |
 | `:activity` | Toggle the activity monitor; `:activity transparent\|solid` → overlay style (transparent by default); `:activity dump` → per-pane why-status report, plus each MCP connection and the tab it's bound to |

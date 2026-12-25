@@ -116,10 +116,10 @@ impl App {
         let tabs = self.runtime.project().pane_tabs.as_ref();
         match tabs.map(|t| t.active().earlier()) {
             None | Some(Earlier::None | Earlier::Ended) => {
-                "pane exited — `^a-R` to restart, `^a-x` to close"
+                "pane exited — `^a R` to restart, `^a x` to close"
             }
             Some(_) => {
-                "pane exited — `^a-R` restarts it once its program has ended, `^a-x` closes it"
+                "pane exited — `^a R` restarts it once its program has ended, `^a x` closes it"
             }
         }
     }

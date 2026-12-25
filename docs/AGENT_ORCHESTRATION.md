@@ -190,7 +190,8 @@ user was not typing at.
 
 **Debug:** **`:why-status`** opens a pager with the active tab's state + source,
 then its full derivation (the source is `self-reported`, `program-reported` for
-OSC 7501, `scrape-fallback` or `output-timing`); **`:activity dump`** opens one with every pane's, in
+OSC 7501, `scrape-fallback`, `output-timing` or, once its program has ended,
+`process-exit`); **`:activity dump`** opens one with every pane's, in
 every open project. While several are open, each project's tabs are under its
 heading (`project web`, the one in view marked `(in view)`), and each MCP
 connection names the project it acts on, `(closed)` once that has closed. A

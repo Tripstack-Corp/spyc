@@ -120,8 +120,13 @@ pub struct RunCtx {
     pub(super) last_event_at: Option<std::time::Instant>,
     /// First listing event since the last refresh (fixed, not bumped) — caps refresh deferral.
     pub(super) first_event_after_refresh: Option<std::time::Instant>,
+    /// Something may have changed unheard since the last refresh, so the next
+    /// one reads both columns.
+    pub(super) unheard: bool,
     /// Last keypress instant — suppresses the MCP context-write for 300ms after a keystroke.
     pub(super) last_input_at: Option<std::time::Instant>,
+    /// The question up as the loop's pass began (`unseen_ends`).
+    pub(super) question_up: Option<String>,
     pub(super) draw: Draw,
 }
 
@@ -147,7 +152,9 @@ impl RunCtx {
             last_git_poll: std::time::Instant::now(),
             last_event_at: None,
             first_event_after_refresh: None,
+            unheard: false,
             last_input_at: None,
+            question_up: None,
             draw: Draw::default(),
         }
     }
@@ -255,11 +262,13 @@ impl App {
             // per event) so the debounce can still fire after `max_refresh_defer`
             // of continuous activity instead of starving. Cleared on refresh.
             first_event_after_refresh: None,
+            unheard: false,
             // Last keypress instant. MVU Phase 3b PR2 retired its poll-cadence
             // use; it survives for the context-write debounce suppressor,
             // which holds off the MCP context mtime bump for 300 ms after a
             // keystroke so claude's input echo isn't yanked mid-type.
             last_input_at: None,
+            question_up: None,
             // Draw at least once on startup (dirty: true, reason: 3 = other).
             draw: Draw {
                 dirty: true,
@@ -296,6 +305,10 @@ impl App {
                 Event::Key(_) | Event::Paste(_) | Event::Mouse(_)
             ))
         );
+        // A window's change is no typing, and is followed as ever.
+        if held && self.runtime.inputs_handled <= self.view.typed_before_program {
+            return Ok(DispatchFlow::Proceed);
+        }
         let key = match &effective {
             Ok(Message::Input(Event::Key(key))) => Some(*key),
             _ => None,
@@ -330,8 +343,7 @@ impl App {
                         // a chord prefix) won't actually touch disk.
                         self.view.project_mut().context_dirty = true;
                         if self.arrow_is_throttled(&key, std::time::Instant::now()) {
-                            // Early-out: skip the rest of this iteration
-                            // (the old inline `continue;`).
+                            // Early-out: skip the rest of this iteration.
                             return Ok(DispatchFlow::Continue);
                         }
                         // MVU Phase 4: the handler returns a list of
@@ -351,7 +363,7 @@ impl App {
                         let effects = self.handle_input(Event::Paste(text))?;
                         self.run_effects(effects, terminal, foreground_exec);
                     }
-                    Event::Resize(cols, rows) => self.handle_resize(cols, rows),
+                    Event::Resize(cols, rows) => self.follow_window(Some((cols, rows))),
                     // Only arrives while `[mouse] capture` is on — with it off the
                     // terminal sends DEC 1007 arrow keys instead. The decision is
                     // pure and lives in `mouse.rs`; this arm is the wire.

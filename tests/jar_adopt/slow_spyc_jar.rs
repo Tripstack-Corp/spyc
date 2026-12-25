@@ -33,63 +33,10 @@ fn beside_a_silent_spyc_jar(dirs: &Dirs, left: &mut Leftovers) -> (Spyc, PathBuf
     (spyc, asks)
 }
 
-/// What `spyc`'s terminal shows. A frame draws only the cells that changed,
-/// so a line drawn over another is whole only here.
+/// What `spyc`'s terminal shows.
 fn screen(spyc: &Spyc) -> String {
-    const SIZE: (usize, usize) = (30, 100);
     let text = String::from_utf8_lossy(&spyc.seen.lock().unwrap()).into_owned();
-    let blank = || vec![vec![' '; SIZE.1]; SIZE.0];
-    let mut cells = blank();
-    let (mut row, mut col) = (0, 0);
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '\x1b' => match chars.next() {
-                Some('[') => {
-                    let mut args = String::new();
-                    let Some(end) = chars.by_ref().find(|c| {
-                        args.push(*c);
-                        ('@'..='~').contains(c)
-                    }) else {
-                        break;
-                    };
-                    args.pop();
-                    let mut given = args.split(';').map(|n| n.parse().unwrap_or(0));
-                    let first: usize = given.next().unwrap_or(0);
-                    let second: usize = given.next().unwrap_or(0);
-                    match end {
-                        'H' => (row, col) = (first.max(1) - 1, second.max(1) - 1),
-                        'G' => col = first.max(1) - 1,
-                        'd' => row = first.max(1) - 1,
-                        'C' => col += first.max(1),
-                        'K' if row < SIZE.0 => cells[row][col.min(SIZE.1)..].fill(' '),
-                        'J' => cells = blank(),
-                        'h' if args == "?1049" => cells = blank(),
-                        _ => {}
-                    }
-                }
-                // A string, to its bell or its `ESC \`.
-                Some(']' | '_' | 'P') => {
-                    let end = chars.by_ref().find(|c| matches!(c, '\x07' | '\x1b'));
-                    if end == Some('\x1b') {
-                        chars.next();
-                    }
-                }
-                _ => {}
-            },
-            '\r' => col = 0,
-            '\n' => row += 1,
-            c if c >= ' ' => {
-                if row < SIZE.0 && col < SIZE.1 {
-                    cells[row][col] = c;
-                }
-                col += 1;
-            }
-            _ => {}
-        }
-    }
-    let lines: Vec<String> = cells.iter().map(|line| line.iter().collect()).collect();
-    lines.join("\n")
+    crate::screen::shown(&text, (30, 100))
 }
 
 #[test]

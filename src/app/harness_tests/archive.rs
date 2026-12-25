@@ -45,6 +45,7 @@ pub(super) fn mount_inline(app: &mut App, archive: &Path, staging: &Path) -> Vec
         depth: 0,
         reset_staging: false,
         hold: None,
+        given: crate::archive::mount::GivenOut::new(),
         watch: None,
     });
     assert!(
@@ -226,6 +227,7 @@ fn build_tar_gz_with(path: &Path, count: usize) {
 mod canonical;
 mod columns;
 mod copying;
+mod gone;
 mod kept;
 mod leaving;
 mod menu;
@@ -243,5 +245,6 @@ mod reread;
 mod resaved;
 mod shell;
 mod unread;
+mod unsaid;
 mod writing;
 mod written;

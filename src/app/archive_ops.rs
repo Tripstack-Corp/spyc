@@ -12,7 +12,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use crate::archive::budget::{BudgetLimits, MountDecision, MountFacts, decide_mount};
-use crate::archive::index::{ArchiveEntryKind, ArchiveIndex, IndexEntry};
+use crate::archive::given::GivenOut;
+use crate::archive::index::{ArchiveEntryKind, ArchiveIndex, IndexBuilder, IndexEntry};
 use crate::archive::journal::{RepackStep, StagedStat, StagedStats};
 use crate::archive::read::print::{Changed, Origin};
 use crate::archive::scan::{Capability, assess, warnings};
@@ -84,6 +85,9 @@ pub enum ArchiveOp {
         /// back once the archive is read. Its members are extracted beside the
         /// tree, and put there once what was saved in it meanwhile is held too.
         hold: Option<Arc<super::archive::ReadBack>>,
+        /// The paths in the staging tree that programs know its members by, from
+        /// before the archive was written: no other member goes there.
+        given: GivenOut,
         /// Watch the staging folder once it is read, waking the loop through
         /// this sender on each change; `None` before the loop runs. The watch
         /// starts before the read records the folder, so an edit after the
@@ -217,6 +221,7 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
             depth,
             reset_staging,
             hold,
+            given,
             watch,
         } => {
             // Before the read, on this thread — see `reset_staging` and `hold`.
@@ -237,7 +242,8 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
                 staging_root.clone()
             };
             let written = address.clone().filter(|_| hold.is_some());
-            let read = mount(&path, &into, &limits, max_entries, confirmed, &cancel);
+            let builder = IndexBuilder::new(max_entries).apart_from(&given);
+            let read = mount(&path, &into, &limits, builder, confirmed, &cancel);
             let read = match hold.as_deref() {
                 Some(hold) => filled(read, hold, &path, &into),
                 None => read,
@@ -503,7 +509,7 @@ fn mount(
     path: &Path,
     staging_root: &Path,
     limits: &BudgetLimits,
-    max_entries: usize,
+    builder: IndexBuilder,
     confirmed: bool,
     cancel: &AtomicBool,
 ) -> Result<Read, Box<ArchiveOutcome>> {
@@ -517,7 +523,7 @@ fn mount(
     if format.is_seekable() {
         // Nothing has been extracted, so the decision runs on exact sizes read
         // from the container's own directory.
-        match read::index_seekable(path, format, max_entries) {
+        match read::index_with(path, format, builder) {
             Ok(indexed) => gate(path, &indexed, limits, confirmed, true)
                 .map_or(Ok((indexed, Extracted::new())), |stop| Err(Box::new(stop))),
             Err(e) => Err(Box::new(failed(path, &e))),
@@ -537,7 +543,7 @@ fn mount(
                 format,
                 staging_root,
                 limits.extract_budget,
-                max_entries,
+                builder,
                 cancel,
                 &mut put,
             ) {
@@ -731,6 +737,7 @@ mod tests {
             depth: 0,
             reset_staging: false,
             hold: None,
+            given: GivenOut::new(),
             watch: None,
         })
     }
@@ -782,6 +789,7 @@ mod tests {
             depth: 0,
             reset_staging: true,
             hold: None,
+            given: GivenOut::new(),
             watch: None,
         });
         assert!(matches!(out, ArchiveOutcome::Mounted { .. }), "got {out:?}");

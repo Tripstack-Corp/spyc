@@ -6,6 +6,7 @@ use crate::app::App;
 use notify::RecursiveMode;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// `dir` and every directory beneath it.
 fn dirs(dir: &Path) -> Vec<PathBuf> {
@@ -183,6 +184,35 @@ fn either_column_growing_asks_for_a_count_but_not_at_each_folder() {
     }
 }
 
+/// What inotify's watcher says once its queue has overflowed: that events were
+/// dropped, and not where.
+fn dropped() -> notify::Event {
+    notify::Event::new(notify::EventKind::Other).set_flag(notify::event::Flag::Rescan)
+}
+
+/// Events the watcher dropped may have told of folders, so the trees are
+/// counted again, once for all that was dropped until they have been.
+#[test]
+fn dropped_events_ask_for_a_count() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut slots = Slots {
+        bound: Some(24),
+        ..Slots::default()
+    };
+    let mut w = Tight {
+        room: usize::MAX,
+        ..Tight::default()
+    };
+    let dropped = Ok(dropped());
+    assert!(!slots.growth.saw_growth(&dropped), "nothing to count");
+    slots.sync_listing(&mut w, tmp.path(), None, None, None, None);
+    for _ in 0..2 {
+        assert!(slots.growth.saw_growth(&dropped));
+        assert!(!slots.growth.saw_growth(&dropped), "asked for once");
+        slots.recount(&mut w);
+    }
+}
+
 /// Both columns on one tree, or one inside the other, are let go of together
 /// once a watch was refused.
 #[test]
@@ -226,12 +256,90 @@ fn a_listing_too_large_to_watch_is_flashed() {
     });
 }
 
+/// What the watcher dropped is found on disk: both columns are read again, and
+/// once.
+#[test]
+fn both_columns_are_read_again_once_events_were_dropped() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        let (a, b) = (root.join("a"), root.join("b"));
+        for dir in [&a, &b] {
+            std::fs::create_dir(dir).unwrap();
+        }
+        let mut app = App::test_app(a.clone());
+        app.open_second_commander_at(&b);
+        let mut ctx = crate::app::RunCtx::for_test();
+        for dir in [&a, &b] {
+            std::fs::create_dir(dir.join("new")).unwrap();
+        }
+        ctx.fs_pending.push(dropped());
+        let now = ctx.last_refresh;
+        app.ingest_fs_and_maybe_refresh(now, &mut ctx);
+        app.ingest_fs_and_maybe_refresh(now + Duration::from_secs(2), &mut ctx);
+        let every = Duration::from_millis(5);
+        crate::patience::until("both columns to list it", every, || {
+            app.apply_file_outcomes();
+            app.state.active_sides().all(|side| {
+                let rows = &app.state.col(side).rows;
+                rows.iter().any(|row| row.path.ends_with("new"))
+            })
+        });
+        assert!(ctx.last_event_at.is_none(), "nothing more to read");
+    });
+}
+
+/// The cursor stays on its file in each column, whatever came above it.
+#[test]
+fn the_cursors_stay_on_their_files_once_events_were_dropped() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        let (a, b) = (root.join("a"), root.join("b"));
+        for dir in [&a, &b] {
+            std::fs::create_dir(dir).unwrap();
+            for name in ["old", "under"] {
+                std::fs::write(dir.join(name), "").unwrap();
+            }
+        }
+        let mut app = App::test_app(a.clone());
+        app.state.chdir(&a).unwrap();
+        app.open_second_commander_at(&b);
+        for side in app.state.active_sides() {
+            let col = app.state.col_mut(side);
+            let at = col.rows.iter().position(|row| row.path.ends_with("under"));
+            col.cursor.index = at.expect("the file is listed");
+        }
+        for dir in [&a, &b] {
+            std::fs::write(dir.join("above"), "").unwrap();
+        }
+        let mut ctx = crate::app::RunCtx::for_test();
+        ctx.fs_pending.push(dropped());
+        let now = ctx.last_refresh;
+        app.ingest_fs_and_maybe_refresh(now, &mut ctx);
+        app.ingest_fs_and_maybe_refresh(now + Duration::from_secs(2), &mut ctx);
+        let every = Duration::from_millis(5);
+        crate::patience::until("both columns to list it", every, || {
+            app.apply_file_outcomes();
+            app.state.active_sides().all(|side| {
+                let rows = &app.state.col(side).rows;
+                rows.iter().any(|row| row.path.ends_with("above"))
+            })
+        });
+        for (side, dir) in app.state.active_sides().zip([&a, &b]) {
+            let col = app.state.col(side);
+            assert_eq!(col.rows[col.cursor.index].path, dir.join("under"));
+        }
+    });
+}
+
 #[cfg(target_os = "linux")]
 mod real {
-    use super::super::{WatchCommand, WatchNote, spawn_watch_worker};
+    use super::super::{WatchCommand, WatchNote, listening_for, spawn_watch_worker};
     use crate::app::Message;
     use crate::fs::WakingSender;
     use crate::patience;
+    use notify::{RecommendedWatcher, RecursiveMode, Watcher};
     use std::collections::HashSet;
     use std::os::unix::fs::MetadataExt;
     use std::path::{Path, PathBuf};
@@ -321,12 +429,19 @@ mod real {
 
         /// Wait until the watcher reports `path`.
         fn hears(&self, path: &Path) {
-            patience::until("the watcher's event", Duration::from_millis(5), || {
-                self.heard.try_iter().any(
-                    |m| matches!(m, Message::FsEvent(ev) if ev.paths.iter().any(|p| p == path)),
-                )
+            self.hears_one("the watcher's event", |ev| names(ev, path));
+        }
+
+        /// Wait for an event that `wanted` takes.
+        fn hears_one(&self, what: &str, wanted: impl Fn(&notify::Event) -> bool) {
+            patience::until(what, Duration::from_millis(5), || {
+                (self.heard.try_iter()).any(|m| matches!(m, Message::FsEvent(ev) if wanted(&ev)))
             });
         }
+    }
+
+    fn names(ev: &notify::Event, path: &Path) -> bool {
+        ev.paths.iter().any(|p| p == path)
     }
 
     fn canonical(tmp: &tempfile::TempDir) -> PathBuf {
@@ -366,6 +481,22 @@ mod real {
         assert_eq!(told, [WatchNote::TooLarge(root)], "told once");
     }
 
+    /// What spyc reads itself takes no room in inotify's queue.
+    #[test]
+    fn a_read_is_never_reported() {
+        let tree = tempfile::tempdir().unwrap();
+        let root = canonical(&tree);
+        std::fs::write(root.join("old"), "").unwrap();
+        let (tx, heard) = std::sync::mpsc::channel();
+        let mut watcher = RecommendedWatcher::new(tx, listening_for()).unwrap();
+        watcher.watch(&root, RecursiveMode::Recursive).unwrap();
+        assert_eq!(std::fs::read(root.join("old")).unwrap(), b"");
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+        std::fs::write(root.join("new"), "").unwrap();
+        let first = heard.recv().unwrap().unwrap();
+        assert_eq!(first.paths, [root.join("new")], "{first:?}");
+    }
+
     /// A small tree is watched whole: a change far down is heard.
     #[test]
     fn a_small_tree_is_watched_whole() {
@@ -381,15 +512,23 @@ mod real {
         assert_eq!(worker.notes.try_iter().count(), 0, "nothing to tell");
     }
 
-    /// A tree that grows past the bound under its watch is let go of too.
+    /// A tree that grows past the bound under its watch is let go of too. The
+    /// folders come faster than inotify's queue holds them, so the last one is
+    /// heard, or what was dropped is: the listing is read again for it.
     #[test]
     fn a_tree_that_grows_past_the_bound_is_let_go_of() {
         let tree = tempfile::tempdir().unwrap();
         let root = canonical(&tree);
         let mut worker = Worker::start();
         worker.show(&root);
-        let last = fill(&root, MOST + 2 * SLACK);
-        worker.hears(&last);
+        fill(&root, MOST + 2 * SLACK - 1);
+        // An event dropped before the last folder says nothing of it.
+        let _ = worker.heard.try_iter().count();
+        let last = root.join("last");
+        std::fs::create_dir(&last).unwrap();
+        worker.hears_one("the last folder, or that events were dropped", |ev| {
+            names(ev, &last) || ev.need_rescan()
+        });
         worker.settle();
         let held = held(&inodes(&root));
         assert!(held <= MOST + SLACK, "holds {held}");
@@ -398,6 +537,8 @@ mod real {
     }
 
     /// A whole tree moved in under the watch is one event, and counts whole.
+    /// Nothing is heard between the one watch and the next, so the listing is
+    /// to be read again after it.
     #[test]
     fn a_large_tree_moved_in_is_let_go_of() {
         let (tree, from) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -409,8 +550,12 @@ mod real {
         worker.show(&root);
         std::fs::rename(&big, root.join("big")).unwrap();
         worker.hears(&root.join("big"));
-        worker.settle();
+        worker.hears_one("the listing to be read again", |ev| {
+            ev.need_rescan() && names(ev, &root)
+        });
         let held = held(&inodes(&root));
         assert!(held <= MOST, "holds {held}");
+        std::fs::write(root.join("new"), "").unwrap();
+        worker.hears(&root.join("new"));
     }
 }

@@ -349,6 +349,10 @@ pub struct ViewState {
     /// running its effects belongs in the pager instead (#166). Consumed at
     /// loop bottom by `relocate_flash_into_pager`.
     pub(super) input_went_to_pager: bool,
+    /// How many inputs the reader had sent as the last program took the
+    /// terminal: what of them the loop has yet to take was typed before it,
+    /// and is dropped (`proc::typed`).
+    pub(super) typed_before_program: u64,
     /// Per-file scroll memory for the pager (loaded once at startup;
     /// see [`super::state::pager_positions`]).
     pub(super) pager_positions: crate::state::pager_positions::PagerPositions,
@@ -624,6 +628,7 @@ impl ViewState {
             pager_pending_z: false,
             pager_was_open: false,
             input_went_to_pager: false,
+            typed_before_program: 0,
             scroll_source_override: None,
             pager_positions: crate::state::pager_positions::PagerPositions::load(),
             theme,

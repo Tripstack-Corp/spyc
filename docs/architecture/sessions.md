@@ -124,11 +124,10 @@ session a spyc saved before #1821 names a socket whose path isn't UTF-8 by
 its text alone, U+FFFD for each byte that isn't, so a gone jar whose socket
 path reads as a named text is kept too.
 
-That is bounded by the prune (`prune_old`), which ranks every session file
-by its write time alone, never by what it holds
-(`session-prune-by-last-save`): a save prunes on the loop thread, which
-reads no file to rank it. A file the parse refuses goes after
-`MAX_SESSIONS` later saves, as any file does, and one dated well ahead of the
+That is bounded by the prune (`prune_old`), which ranks a file the parse
+refuses by its write time alone, as any session that holds something
+(`session-prune-by-last-save`): it goes after `MAX_SESSIONS` later saves of
+such sessions, and one dated well ahead of the
 clock before them (#2116); every sweep meanwhile keeps every gone jar: that
 fails safe, only gone jars' files pile up. With no save at all, nothing prunes a bad
 file, and every sweep keeps every gone jar until a spyc saves again. A save
@@ -176,8 +175,8 @@ session's name (`attach::named_elsewhere` counts it). A quit from an attached
 terminal has that owner; `spyc shutdown` of a detached session collects the
 exit itself, so the jar ends and the name is free (#2195). So does a restore
 of the session saved under that name (`shutdown::free_ended`): straight after a
-crash it came back under another name, told that its own was another
-session's (#2542).
+crash it would otherwise come back under another name, told that its own was
+another session's (#2542).
 
 ## A jar's start is marked before the jar runs
 
@@ -231,13 +230,14 @@ if that jar lets its silent owner go first. So the mark says that the start
 failed and the jar was told (`told`), on disk before the kill is queued, and
 stays with the jar's token. Both go with the first save made once the jar is
 known gone, reaped by the spyc that started it or its lock free, and once
-nothing of the program the mark names runs that the save doesn't name; at once
-where that holds as the start fails; or with another spyc's sweep of the jar's
-socket, once that program has ended. The token goes first, as the mark is what
-names the program. A closed tab's go the same way, and a capture's. Another
-spyc's jar is judged by its lock alone, so where that spyc died, a jar that
-ended cleanly, taking its lock file with it, leaves the mark and the token of a
-tab closed since.
+nothing of the program the mark names runs; at once where that holds as the
+start fails; or with another spyc's sweep of the jar's socket, once that
+program has ended. A save that names the program doesn't take them while it
+runs: its tab may be closed next, and the mark is then the last word of it. The
+token goes first, as the mark is what names the program. A closed tab's go the
+same way, and a capture's. Another spyc's jar is judged by its lock alone, so
+where that spyc died, a jar that ended cleanly, taking its lock file with it,
+leaves the mark and the token of a tab closed since.
 No look offers such a jar, though the spyc that wrote its mark has died, and
 `spyc --jars` lists it. `spyc -r` of a session with its tab takes the jar by
 its token, tells it again, and starts the tab once it has seen that end
@@ -301,7 +301,7 @@ the program too.
 A quit saves the session, then ends what it saved. A start still under way then
 is waited for, and what it had begun by its end is saved after it
 (`App::save_what_a_quit_ended`): the program its jar ran, or that it ran
-nothing, so the tab starts again. A quit that reached such a tab once left it
+nothing, so the tab starts again. Without that, such a tab would be
 refused for good (#2594).
 
 A start that lands, or fails, is saved without the autosave's debounce, once no start is
@@ -322,9 +322,8 @@ before the jar runs, since a spyc that crashes from then on leaves a jar only
 that token reaches. One start of a socket's jar goes at a time, under a lock
 beside the socket (`jar::start_token::Starting`), from that look to its jar's
 welcome or its failure: of two spycs that start one tab at once, the second
-then finds the first's jar and writes nothing, where it used to replace the
-winner's token. A start that meets that lock looks at the tab's earlier
-program before it waits: a tab restored from a save written in the middle of
+then finds the first's jar and writes nothing, so the winner's token stays. A
+start that meets that lock looks at the tab's earlier program before it waits: a tab restored from a save written in the middle of
 that other start is refused as one whose program may still run, since a start
 that only gave up waiting would leave `^a R` to start a second copy
 (`a_restart_of_a_tab_restored_from_a_save_before_its_welcome_refuses`).
@@ -796,7 +795,24 @@ Nothing reported it, and the quit summary still said "session saved".
 current save just wrote, whatever its timestamp says. A file dated more than an
 hour ahead of the clock, from a machine whose clock ran ahead or a copy, goes
 before the others: ranked by its date it would hold a place for good, ahead of
-real saves (#2116). A restore that brings back part of a session marks its file
+real saves (#2116).
+
+Only a session that holds something counts towards `MAX_SESSIONS` (#2619,
+`state/sessions/prune.rs`). A background task gives a session its file, and
+once it has ended by itself the quit saves that file with nothing in it: twenty
+of those pushed out twenty the user wanted. So the empty ones go first, however
+new, and cost no other its place. Empty means no more than a launch leaves: no
+tab, task, split, claim, pick, filter, variable or second project, a home and a
+project name as they started, and a session name spyc drew. Which directory a
+column was in doesn't count, as spyc makes no file for it either. A session with
+nothing but tasks doesn't count while its spyc runs, since they may end and
+leave it empty; left by a crash, it ranks with the others. A file this build
+doesn't read whole, down to a field a later spyc added, is never taken for
+empty: what it holds can't be seen. One gone since the prune listed it, as
+another spyc's prune removed it, counts for nothing: taken for a session, it cost
+the oldest kept one its place.
+
+A restore that brings back part of a session marks its file
 as just written before it saves the copy, so that save can't take the rest
 (#2540).
 
@@ -813,4 +829,7 @@ The quit save skips a session with nothing to restore — no tabs, split or scop
 claims — unless a file already exists under its id. Each file holds one of the
 `MAX_SESSIONS` slots, so an empty quit would push out a real session. An
 existing file is still overwritten, so tabs closed before quitting don't come
-back on `-r`.
+back on `-r`. One this spyc made for a task and never had more in
+(`AppState::keeps_session`, and the file itself says so) is removed once its
+tasks are over, whether the quit ended them (#2501) or they had ended before it
+(#2619).

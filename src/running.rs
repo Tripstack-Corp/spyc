@@ -5,8 +5,8 @@
 //! it, and in a container with no init, nothing reaps an orphan. So a process
 //! `kill` finds has its state read as well: `Z` (zombie) or `X` (dead) in
 //! Linux's `/proc/<pid>/stat`, `SZOMB` in macOS's `proc_bsdinfo`. One whose
-//! state can't be read is as `kill` says: the read only ever turns running
-//! into ended, and only for a process it sees as a zombie.
+//! state can't be read is as `kill` says, asked again: a zombie reaped before
+//! the read has none, and has gone.
 //!
 //! Linux's state is the first thread's. A program whose first thread has
 //! called `pthread_exit` shows `Z` for as long as its other threads run, and
@@ -48,15 +48,27 @@ pub fn signalable(pid: impl TryInto<i32>) -> Signalable {
     else {
         return Signalable::NoSuchProcess;
     };
-    let said = match rustix::process::test_kill_process(pid) {
-        Ok(()) => Signalable::Yes,
-        Err(rustix::io::Errno::PERM) => Signalable::NotPermitted,
-        Err(_) => Signalable::NoSuchProcess,
-    };
-    if said != Signalable::NoSuchProcess && is_zombie(pid) {
+    signalable_by(
+        || match rustix::process::test_kill_process(pid) {
+            Ok(()) => Signalable::Yes,
+            Err(rustix::io::Errno::PERM) => Signalable::NotPermitted,
+            Err(_) => Signalable::NoSuchProcess,
+        },
+        || is_zombie(pid),
+    )
+}
+
+/// [`signalable`], by what `kill` says of the process and whether its state
+/// is seen to be a zombie's.
+pub fn signalable_by(
+    kill_says: impl Fn() -> Signalable,
+    is_zombie: impl FnOnce() -> bool,
+) -> Signalable {
+    if kill_says() == Signalable::NoSuchProcess || is_zombie() {
         return Signalable::NoSuchProcess;
     }
-    said
+    // Asked again: a zombie reaped since has no state left to read.
+    kill_says()
 }
 
 /// Whether `pid` is a process of this user's that runs.

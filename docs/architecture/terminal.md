@@ -89,9 +89,12 @@ own and gives up on a timer, leaving that thread blocked on stdin. In the jar
 spike's stage 2b, a spyc started with no terminal attached lost the first keys
 of the terminal that attached later to that thread. What was typed before the
 last reply comes back from the probe (`terminal::typed_early`), and an attach
-passes it to the loop (#2617); at a start it is dropped, typed blind. A probe that reads past
-its last reply, or on a thread that outlives it, takes keys from spyc's input
-reader without any error.
+passes it to the loop (#2617). There it answers no question that was up before
+that terminal attached, or that comes up by itself, until the terminal has shown
+it; a question those keys raise themselves takes the rest of them
+(`app::unseen_ends`). At a start it is dropped, typed blind. A probe that reads
+past its last reply, or on a thread that outlives it, takes keys from spyc's
+input reader without any error.
 
 <!-- SPYC-TRAP: probe-owes-its-strings -->
 **A late reply is due only while the probe is owed one (#2208).** A DCS or
@@ -238,8 +241,9 @@ shell content bleeds through below the list until the buffer is wiped.
   `SIGCONT` (`App::watch_continues`), and the loop's top
   (`settle_continued`) takes the terminal back once spyc's process group
   holds its foreground: raw mode set again (crossterm's `enable_raw_mode`
-  does nothing while it believes raw mode is on, so it is turned off first),
-  the mode set as `resume_tui` sends it, and a full repaint
+  does nothing while it believes raw mode is on, so spyc sets it itself, and
+  not by turning it off first: in line mode the terminal drops what is typed
+  past the 4095 bytes a line holds, #2620), the mode set as `resume_tui` sends it, and a full repaint
   (`terminal::continued`). Continued in the background, spyc waits for the
   `fg`, which continues it again.
 - Pane subprocesses run under their own slave PTY (allocated via

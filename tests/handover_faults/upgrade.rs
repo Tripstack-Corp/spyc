@@ -308,6 +308,14 @@ fn an_install_as_the_sessions_spyc_starts_is_found_once() {
         || terminal.text().contains("alpha-files.txt"),
         || terminal.text(),
     );
+    // As `spyc attach` does: a jar lets go of a terminal it hears nothing from
+    // for 10 s, and a loaded Mac can take longer over a new binary's first run.
+    let pings = terminal.tx.clone();
+    std::thread::spawn(move || {
+        while pings.send(&Msg::Ping { n: 0 }).is_ok() {
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    });
     let none = "no newer spyc is installed";
     terminal.type_keys(b":upgrade\r");
     eventually(

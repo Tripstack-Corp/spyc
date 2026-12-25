@@ -12,9 +12,9 @@ impl AppState {
     /// makes those tools *follow the focused worktree*: column `b` sitting in a
     /// separate worktree scopes its tools to that worktree rather than the
     /// overall project anchor. In the common case (launched at the repo root,
-    /// `PROJECT_HOME == repo root == worktree root`) all three agree, so
-    /// single-column behaviour is unchanged. Always returns *some* dir (search
-    /// of the current dir is always sensible); harpoon, which needs a stable
+    /// `PROJECT_HOME == repo root == worktree root`) all three agree.
+    /// Always returns *some* dir (search of the current dir is always sensible);
+    /// harpoon, which needs a stable
     /// anchor, uses the fallible [`Self::harpoon_root`] instead.
     pub fn tool_root(&self, side: Side) -> std::path::PathBuf {
         self.col(side)

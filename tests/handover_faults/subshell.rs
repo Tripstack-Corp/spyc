@@ -8,7 +8,7 @@
 use super::*;
 
 /// The subshell's prompt (`PS1`, which spyc passes on).
-const PROMPT: &str = "SUBSHELL-READY> ";
+pub const PROMPT: &str = "SUBSHELL-READY> ";
 
 /// A stopped (`T`) child of `parent`: its pid and what it is.
 fn stopped_child(parent: i32) -> Option<(i32, String)> {
@@ -37,13 +37,13 @@ fn stopped_child(parent: i32) -> Option<(i32, String)> {
 }
 
 /// What spyc showed from byte `from` on.
-fn shown_since(at: &Spyc, from: usize) -> String {
+pub fn shown_since(at: &Spyc, from: usize) -> String {
     String::from_utf8_lossy(&at.seen.lock().unwrap()[from..]).into_owned()
 }
 
 /// Wait for spyc to draw its listing again after `answer`, once the subshell
 /// ends: its loop has its terminal back.
-fn drawn_after(at: &Spyc, from: usize, answer: &str) {
+pub fn drawn_after(at: &Spyc, from: usize, answer: &str) {
     eventually(
         "spyc draws its listing again once the subshell ends",
         || {

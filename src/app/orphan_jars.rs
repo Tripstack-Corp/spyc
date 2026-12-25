@@ -113,7 +113,7 @@ pub(super) struct OrphanJars {
     held: Vec<Orphan>,
     /// How many inputs the reader had sent when the pop-up up now was first
     /// drawn; `None` until it has been.
-    shown_after: Option<u64>,
+    pub(super) shown_after: Option<u64>,
     /// The jars a restore here left alone, as they didn't answer, kept saved
     /// for a later restore of their session (#2239).
     kept: Vec<PathBuf>,

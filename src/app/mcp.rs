@@ -89,6 +89,7 @@ impl App {
                     root: m.archive().to_path_buf(),
                     staging: m.staging_root.clone(),
                     source: (m.source() != m.archive()).then(|| m.source().to_path_buf()),
+                    apart: m.index.apart.clone(),
                 })
                 .collect(),
         }
