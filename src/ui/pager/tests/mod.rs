@@ -12,6 +12,7 @@ use ratatui::text::Span;
 mod scroll_cost;
 mod selection;
 mod selection_render;
+mod shown_part;
 
 fn plain_text(line: &Line<'_>) -> String {
     line.spans.iter().map(|s| s.content.as_ref()).collect()
