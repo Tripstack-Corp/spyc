@@ -405,8 +405,10 @@ mod tests {
         crate::state::with_state_root(root.path(), || {
             let work = tempdir().unwrap();
             let mut inv = Inventory::load();
-            inv.yank(&write_file(work.path(), "a.txt", "all of it"))
-                .unwrap();
+            let a = write_file(work.path(), "a.txt", "all of it");
+            let mode = std::os::unix::fs::PermissionsExt::from_mode(SET_USER);
+            std::fs::set_permissions(&a, mode).unwrap();
+            inv.yank(&a).unwrap();
             let dest_dir = work.path().join("dest");
             std::fs::create_dir(&dest_dir).unwrap();
             let put = InventoryOp::Put {

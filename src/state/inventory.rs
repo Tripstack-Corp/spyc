@@ -155,17 +155,20 @@ impl Inventory {
         let Some(dir) = inventory_dir() else {
             return Err("no state directory".into());
         };
-        use std::os::unix::fs::MetadataExt as _;
+        use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
         let src = dir.join(format!("{id}.dat"));
         let dst = dest_dir.join(&item.filename);
         // This user's own plain file, checked on the handle read from.
         let (mut from, was) = crate::state::private::open_stored(&src)
             .map_err(|e| format!("put failed: {}: {e}", item.filename))?;
         // An item 2.4.0 yanked records no mode: its copy kept the file's.
-        let mode = item.mode.unwrap_or(was);
+        let mode = item.mode.unwrap_or(was) & 0o7777;
+        // No wider than the item from the first byte, and for good on a disk that
+        // refuses the mode below.
         let mut to = match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
+            .mode(mode & 0o777)
             .open(&dst)
         {
             Ok(to) => to,
@@ -185,9 +188,9 @@ impl Inventory {
             }
             return Err(format!("put failed: {}: {e}", item.filename));
         }
-        let mode = mode & 0o7777;
-        let allowed = give_mode(&to, mode);
-        let refused = allowed.err().map(|e| {
+        // A file made with its mode has it, though the disk lets nobody give one.
+        let has_it = || to.metadata().is_ok_and(|m| m.mode() & 0o7777 == mode);
+        let refused = give_mode(&to, mode).err().filter(|_| !has_it()).map(|e| {
             let name = &item.filename;
             format!("{name} is put, but its mode {mode:o} was refused: {e}")
         });
