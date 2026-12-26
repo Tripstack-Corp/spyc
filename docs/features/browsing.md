@@ -120,7 +120,8 @@ on the folder you are in, and after a moment the prompt line says `opening`.
 - **A folder you gave up on can be tried again.** The first few tries each ask
   the disk afresh. After four, a try waits for what those find, so it opens as
   soon as one is answered. Once 32 are waiting in all, no other folder is
-  opened until one is answered, and spyc says so.
+  opened until one is answered, and spyc says so. Agents may have 16 of those
+  waiting, so what they ask for leaves you the rest.
 
 This holds however you got there: `Enter`, `e`, `u`, `:cd`, the keys that go to
 a known place (`gh`, `gs`, `gp`, `gw`, marks), `J` and its history, a harpoon
