@@ -86,7 +86,7 @@ fn no_copy_or_move_over_a_link_loses_its_source() {
                     eprintln!(
                         "LINKS {place}, move {moves}, {case}: {at} at the source {here}, at the end {there}, said {did:?}"
                     );
-                    if !here && !there || !here && !moves {
+                    if !(here || there && moves) {
                         lost.push(format!("{place}, move {moves}, {case}: {at} {did:?}"));
                     }
                 }
@@ -327,5 +327,5 @@ fn a_move_to_another_disk_moves_all_of_a_folder() {
     ] {
         assert_eq!(fs::read_to_string(two.to(at)).unwrap(), held, "{at}");
     }
-    assert!(names(&two.from("")).is_empty());
+    assert_eq!(fs::read_dir(two.from("")).unwrap().count(), 0);
 }
