@@ -93,6 +93,14 @@ feature = a `produce` closure (the worker body) + a small `PagerStream`
 impl (the apply step); the channel, wake, id-gating, and mounting are
 shared.
 
+A git view goes further: the loop lays out none of its rows. Its worker
+sends them plain, then their colours a piece at a time. That can only be
+done over rows already shown because where a row starts and ends depends
+on the text and the width alone (`ui/diff_render/split.rs`'s `row_ends`),
+never on a colour's edges: a piece takes the same rows with its colours
+as without, so one that lands moves no scroll, selection or search.
+`app/git_view_session/colouring.rs` has the worker.
+
 Future work (background directory loading, etc.) will follow the
 same pattern: spawn a worker, push a typed message into a channel,
 drop stale messages by generation. See `ROADMAP.md`'s "Background

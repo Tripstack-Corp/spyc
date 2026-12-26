@@ -548,6 +548,7 @@ mod file_work;
 mod focused_column;
 mod folder_opening;
 mod git_looks;
+mod git_view_parts;
 mod handover;
 mod harpoon_columns;
 mod history_editor;

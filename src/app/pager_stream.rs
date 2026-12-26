@@ -62,7 +62,7 @@ pub struct RenderCtx {
     /// Columns a `\t` occupies once the pager expands it (`[pager] tab_width`).
     /// The side-by-side diff builds fixed-width cells, so it has to measure tabs
     /// the way the pager will finally *render* them — see
-    /// [`crate::ui::diff_render::render_diff_highlighted`].
+    /// [`crate::ui::diff_render::pieces`].
     pub tab_width: usize,
     /// Granularity of the diff's intra-line highlight (`[diff] intraline`).
     pub intraline: crate::config::Intraline,
@@ -282,8 +282,6 @@ impl App {
             return false;
         };
 
-        // Owned RenderCtx (clone the theme) so the `&mut` pager borrow below
-        // doesn't alias `&self.view.theme` — both live under `self.view`.
         let full_width = if in_scroll {
             self.view
                 .project()
@@ -297,12 +295,7 @@ impl App {
                 .as_ref()
                 .is_some_and(|p| p.full_width)
         };
-        let ctx = RenderCtx {
-            theme: self.view.theme.clone(),
-            full_width,
-            tab_width: self.state.active_project().config.pager.tab_width,
-            intraline: self.state.active_project().config.diff.intraline,
-        };
+        let ctx = self.render_ctx(full_width);
         // Field-level `&mut` on one view slot + the disjoint `runtime` borrow
         // both end when `drain` returns the owned DrainOutcome.
         let view = if in_scroll {
@@ -349,6 +342,19 @@ impl App {
         }
     }
 
+    /// What a stream renders by, in a pager that is `full_width` or not.
+    /// Owned (the theme cloned), so a `&mut` borrow of the pager doesn't alias
+    /// the view's own.
+    pub(super) fn render_ctx(&self, full_width: bool) -> RenderCtx {
+        let config = &self.state.active_project().config;
+        RenderCtx {
+            theme: self.view.theme.clone(),
+            full_width,
+            tab_width: config.pager.tab_width,
+            intraline: config.diff.intraline,
+        }
+    }
+
     /// Which region slot holds the pager backing stream `id`: `Some(true)` =
     /// the bottom `view.scroll_pager`, `Some(false)` = the top/overlay
     /// `view.pager`, `None` = neither (stale / closed). Pure read (returns a
@@ -378,8 +384,7 @@ impl App {
     /// Route an in-pager command (e.g. git-view's `|` layout toggle) to the
     /// active stream if it backs a live pager (either region slot). Returns
     /// whether it was handled (false → the key falls through as a no-op, e.g.
-    /// `|` on a non-git-view / blame / transcript pager). Re-renders from the
-    /// retained model — no worker round-trip.
+    /// `|` on a non-git-view / blame / transcript pager).
     pub(crate) fn dispatch_pager_command(&mut self, cmd: PagerStreamCmd) -> bool {
         let Some(stream) = self.runtime.project().pager_stream.as_ref() else {
             return false;
@@ -401,12 +406,7 @@ impl App {
                 .as_ref()
                 .is_some_and(|p| p.full_width)
         };
-        let ctx = RenderCtx {
-            theme: self.view.theme.clone(),
-            full_width,
-            tab_width: self.state.active_project().config.pager.tab_width,
-            intraline: self.state.active_project().config.diff.intraline,
-        };
+        let ctx = self.render_ctx(full_width);
         let view = if in_scroll {
             self.view.project_mut().scroll_pager.as_mut()
         } else {

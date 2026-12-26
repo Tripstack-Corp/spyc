@@ -5,11 +5,9 @@
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
-use super::{
-    DiffOpts, FileHighlight, apply_bg, compute_intra, hunk_header_line, pick, prepare_file,
-    styled_content, word_hl,
-};
-use crate::git::model::{FileDiff, Hunk, LineOrigin};
+use super::pieces::{FileColours, Look, Side, Unit};
+use super::{apply_bg, count_row, hunk_header_line, side_content};
+use crate::git::model::{Hunk, LineOrigin};
 use crate::ui::hidden;
 use crate::ui::theme::Theme;
 
@@ -68,113 +66,73 @@ fn row_tabbed_width(row: &[Span<'static>], tab_width: usize) -> usize {
     hidden::row_width(row) + tabs.sum::<usize>()
 }
 
-pub(super) fn render_file_split(
-    file: &FileDiff,
-    hl: Option<&FileHighlight>,
-    theme: &Theme,
-    width: usize,
-    opts: DiffOpts,
+/// The side-by-side rows of some of a file's `units`, plain where `colours` is
+/// `None`. `lnum_w` is the whole file's [`lnum_width`], so its columns align.
+///
+/// The two lines of a pair wrap each to its own rows and are zipped together,
+/// the shorter side padded.
+pub(super) fn rows(
+    hunks: &[Hunk],
+    units: &[Unit],
+    lnum_w: usize,
+    colours: Option<&FileColours>,
+    look: &Look,
     out: &mut Vec<Line<'static>>,
 ) {
-    let tab_width = opts.tab_width;
-    let Some(prep) = prepare_file(file, hl, theme, out) else {
-        return;
-    };
-    let (new_ref, old_ref) = (prep.new_hl, prep.old_hl);
-    let col_w = width.saturating_sub(SEP_W) / 2;
-    // Size the line-number field to the file's largest number so 5-digit+
-    // files don't overflow the gutter and break column alignment.
-    let lnum_w = lnum_width(prep.hunks);
+    let (theme, tab_width) = (&look.theme, look.opts.tab_width);
+    let col_w = look.width.saturating_sub(SEP_W) / 2;
     // Every cell in the file wraps to the same geometry.
-    let cell = |lnum: u32, origin: LineOrigin, content: Vec<Span<'static>>| {
-        split_cell_rows(theme, Some(lnum), origin, content, col_w, lnum_w, tab_width)
+    let cell = |side: Side, is_old: bool, change: Option<bool>, keep_cr: bool| {
+        let content = side_content(hunks, side, is_old, change, colours, theme);
+        let content = if keep_cr {
+            content
+        } else {
+            without_cr(content)
+        };
+        let origin = match change {
+            None => LineOrigin::Context,
+            Some(true) => LineOrigin::Add,
+            Some(false) => LineOrigin::Remove,
+        };
+        split_cell_rows(
+            theme,
+            Some(side.no),
+            origin,
+            content,
+            col_w,
+            lnum_w,
+            tab_width,
+        )
     };
-
-    let (mut oi, mut ni) = (0usize, 0usize);
-    for h in prep.hunks {
-        out.push(hunk_header_line(h, theme));
-        let intra = compute_intra(&h.lines, opts.intraline);
-        let mut old_no = h.old_start;
-        let mut new_no = h.new_start;
-        let lines = &h.lines;
-        let mut i = 0;
-        while i < lines.len() {
-            if lines[i].origin == LineOrigin::Context {
-                let text = &lines[i].text;
-                let left = styled_content(pick(old_ref, oi, text, theme, None), None, None);
-                let left_rows = cell(old_no, LineOrigin::Context, without_cr(left));
-                let right = styled_content(pick(new_ref, ni, text, theme, None), None, None);
-                let right_rows = cell(new_no, LineOrigin::Context, without_cr(right));
-                push_split_rows(out, left_rows, right_rows, None, None, col_w, theme);
-                old_no += 1;
-                new_no += 1;
-                oi += 1;
-                ni += 1;
-                i += 1;
-                continue;
+    for unit in units {
+        match *unit {
+            Unit::Header(h) => out.push(hunk_header_line(&hunks[h as usize], theme)),
+            Unit::Context { old, new } => {
+                let (left, right) = (cell(old, true, None, false), cell(new, false, None, false));
+                push_split_rows(out, left, right, None, None, col_w, theme);
             }
-            // A change region: the run of consecutive removes, then the run of
-            // consecutive adds (git always emits removes before adds within a
-            // region). Pair them row-for-row, padding the shorter side blank;
-            // paired lines get the word-level highlight from `intra`. Each
-            // logical diff line may wrap to multiple visual rows; the two sides
-            // are zipped together, padding the shorter side with blank rows.
-            let r_lo = i;
-            while i < lines.len() && lines[i].origin == LineOrigin::Remove {
-                i += 1;
-            }
-            let r_hi = i;
-            let a_lo = i;
-            while i < lines.len() && lines[i].origin == LineOrigin::Add {
-                i += 1;
-            }
-            let a_hi = i;
-            let pairs = (r_hi - r_lo).max(a_hi - a_lo);
-            for k in 0..pairs {
-                let has_left = r_lo + k < r_hi;
-                let has_right = a_lo + k < a_hi;
+            Unit::Change { old, new } => {
                 // A pair that differs in its line break shows which side has
                 // the carriage return.
-                let ends_cr = |at: usize| lines[at].text.ends_with('\r');
-                let cr_differs = has_left && has_right && ends_cr(r_lo + k) != ends_cr(a_lo + k);
-                let settle = |content| {
-                    if cr_differs {
-                        content
-                    } else {
-                        without_cr(content)
-                    }
+                let ends_cr = |side: Side| side.text(hunks).ends_with('\r');
+                let keep_cr = old.zip(new).is_some_and(|(o, n)| ends_cr(o) != ends_cr(n));
+                let side_rows = |side: Option<Side>, is_add: bool| {
+                    side.map_or_else(
+                        || vec![blank_cell_row(col_w)],
+                        |side| cell(side, !is_add, Some(is_add), keep_cr),
+                    )
                 };
-                let left_rows = if has_left {
-                    let word = word_hl(&intra[r_lo + k], theme.diff_word_bg(false));
-                    let content = styled_content(
-                        pick(old_ref, oi, &lines[r_lo + k].text, theme, Some(false)),
-                        theme.diff_row_bg(false),
-                        word,
-                    );
-                    let rows = cell(old_no, LineOrigin::Remove, settle(content));
-                    old_no += 1;
-                    oi += 1;
-                    rows
-                } else {
-                    vec![blank_cell_row(col_w)]
-                };
-                let right_rows = if has_right {
-                    let word = word_hl(&intra[a_lo + k], theme.diff_word_bg(true));
-                    let content = styled_content(
-                        pick(new_ref, ni, &lines[a_lo + k].text, theme, Some(true)),
-                        theme.diff_row_bg(true),
-                        word,
-                    );
-                    let rows = cell(new_no, LineOrigin::Add, settle(content));
-                    new_no += 1;
-                    ni += 1;
-                    rows
-                } else {
-                    vec![blank_cell_row(col_w)]
-                };
-                let left_bg = has_left.then(|| theme.diff_row_bg(false)).flatten();
-                let right_bg = has_right.then(|| theme.diff_row_bg(true)).flatten();
-                push_split_rows(out, left_rows, right_rows, left_bg, right_bg, col_w, theme);
+                let wash =
+                    |side: Option<Side>, is_add| side.and_then(|_| theme.diff_row_bg(is_add));
+                push_split_rows(
+                    out,
+                    side_rows(old, false),
+                    side_rows(new, true),
+                    wash(old, false),
+                    wash(new, true),
+                    col_w,
+                    theme,
+                );
             }
         }
     }
@@ -184,7 +142,8 @@ pub(super) fn render_file_split(
 /// break: in a cell it would be inside the row, and marked on every line of
 /// such a file.
 fn without_cr(mut content: Vec<Span<'static>>) -> Vec<Span<'static>> {
-    if let Some(last) = content.last_mut()
+    // Colouring can leave an empty span after it, for the line break.
+    if let Some(last) = content.iter_mut().rfind(|s| !s.content.is_empty())
         && let Some(text) = last.content.strip_suffix('\r')
     {
         last.content = text.to_owned().into();
@@ -300,6 +259,7 @@ fn washed_blank_row(col_w: usize, bg: Option<Color>) -> Vec<Span<'static>> {
 
 /// Join a left + right cell with the column separator into one row.
 fn split_row(left: Vec<Span<'static>>, right: Vec<Span<'static>>, theme: &Theme) -> Line<'static> {
+    count_row();
     let mut spans = left;
     spans.push(Span::styled(SEP.to_string(), theme.diff_meta_style()));
     spans.extend(right);
@@ -344,6 +304,9 @@ pub(super) fn lnum_width(hunks: &[Hunk]) -> usize {
 /// Split `spans` into visual rows of at most `width` display columns each,
 /// preserving span styles across row boundaries. Returns at least one row
 /// (an empty row when `spans` is empty or `width` is zero).
+///
+/// Where a row ends depends on the text alone, never on where a span does: a
+/// line takes the same rows plain as in its colours, which land later.
 pub(super) fn wrap_spans(
     spans: &[Span<'static>],
     width: usize,
@@ -352,64 +315,59 @@ pub(super) fn wrap_spans(
     if width == 0 {
         return vec![spans.to_vec()];
     }
-    let mut pieces: Vec<Vec<Span<'static>>> = vec![Vec::new()];
-    let mut current_w = 0usize;
-    'outer: for span in spans {
-        let mut rest: &str = span.content.as_ref();
-        while !rest.is_empty() {
-            let remaining = width.saturating_sub(current_w);
-            if remaining == 0 {
-                pieces.push(Vec::new());
-                current_w = 0;
+    let ends = if let [only] = spans {
+        row_ends(&only.content, width, tab_width)
+    } else {
+        let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
+        row_ends(&text, width, tab_width)
+    };
+    let mut rows = Vec::with_capacity(ends.len());
+    let mut spans = spans.iter();
+    // What is left of the span a row ended in, and where it starts in the text.
+    let (mut rest, mut style, mut at) = ("", Style::default(), 0usize);
+    for end in ends {
+        let mut row = Vec::new();
+        while at < end {
+            if rest.is_empty() {
+                let Some(span) = spans.next() else { break };
+                rest = &span.content;
+                style = span.style;
                 continue;
             }
-            let mut consumed_bytes = 0usize;
-            let mut visual = 0usize;
-            // Advance by grapheme cluster, measured with `tabbed_width` — the
-            // same fn the cell padding uses. A per-`char` walk under-counts an
-            // emoji-presentation sequence (base + U+FE0F: 1 + 0 per char, 2 as
-            // a cluster), so it would admit a column the padding then believes
-            // is already occupied, and the cell would overrun its budget.
-            for (idx, cluster) in hidden::pieces(rest) {
-                let w = tabbed_width(cluster, tab_width);
-                if visual + w > remaining {
-                    break;
-                }
-                consumed_bytes = idx + cluster.len();
-                visual += w;
-            }
-            // Force one cluster onto an empty row even if it's wider than the
-            // row, so a 2-col glyph in a 1-col viewport doesn't infinite-loop.
-            if consumed_bytes == 0
-                && current_w == 0
-                && let Some((_, first)) = hidden::pieces(rest).next()
-            {
-                consumed_bytes = first.len();
-                visual = tabbed_width(first, tab_width).max(1);
-            }
-            let chunk = rest[..consumed_bytes].to_string();
-            rest = &rest[consumed_bytes..];
-            if !chunk.is_empty() {
-                pieces
-                    .last_mut()
-                    .expect("pieces seeded with one element, never emptied")
-                    .push(Span::styled(chunk, span.style));
-                current_w += visual;
-            }
-            if !rest.is_empty() {
-                if pieces.len() >= MAX_WRAP_ROWS_PER_CELL {
-                    break 'outer;
-                }
-                pieces.push(Vec::new());
-                current_w = 0;
-            }
+            let (chunk, after) = rest.split_at(rest.len().min(end - at));
+            row.push(Span::styled(chunk.to_string(), style));
+            at += chunk.len();
+            rest = after;
         }
+        rows.push(row);
     }
-    // Drop a trailing empty piece created when a span exactly fills a row.
-    if pieces.last().is_some_and(Vec::is_empty) && pieces.len() > 1 {
-        pieces.pop();
+    rows
+}
+
+/// Where each visual row of `text` ends, at most `width` columns after it
+/// starts: one end at least, [`MAX_WRAP_ROWS_PER_CELL`] at most.
+fn row_ends(text: &str, width: usize, tab_width: usize) -> Vec<usize> {
+    let mut ends = Vec::new();
+    let (mut start, mut used) = (0usize, 0usize);
+    // Advance by grapheme cluster, measured with `tabbed_width` — the same fn
+    // the cell padding uses. A per-`char` walk under-counts an
+    // emoji-presentation sequence (base + U+FE0F: 1 + 0 per char, 2 as a
+    // cluster), so it would admit a column the padding then believes is
+    // already occupied, and the cell would overrun its budget.
+    for (at, cluster) in hidden::pieces(text) {
+        let w = tabbed_width(cluster, tab_width);
+        // A cluster wider than the row has one to itself.
+        if used + w > width && at > start {
+            ends.push(at);
+            if ends.len() == MAX_WRAP_ROWS_PER_CELL {
+                return ends;
+            }
+            (start, used) = (at, 0);
+        }
+        used += w;
     }
-    pieces
+    ends.push(text.len());
+    ends
 }
 
 #[cfg(test)]
@@ -438,6 +396,17 @@ mod tests {
                 spans.iter().map(|s| s.content.as_ref()).collect()
             };
             assert_eq!(text(&rows.concat()), text(spans));
+        }
+    }
+
+    /// A grammar can match the line feed on its own, which leaves an empty span
+    /// after the carriage return: the line is cut as its plain text is.
+    #[test]
+    fn a_carriage_return_goes_whatever_span_ends_the_line() {
+        for ends in [vec!["a", "b\r"], vec!["a", "b\r", ""]] {
+            let spans = without_cr(ends.into_iter().map(Span::raw).collect());
+            let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
+            assert_eq!(text, "ab");
         }
     }
 
