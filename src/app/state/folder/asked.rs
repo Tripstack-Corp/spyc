@@ -38,7 +38,7 @@ impl AskedOn {
     }
 
     /// The same files, for a script: what it opens goes to the column with the
-    /// keyboard, as its `b_pane` and the like move that too.
+    /// keyboard, which it may have moved itself.
     pub fn in_any_column(self) -> Self {
         Self { side: None, ..self }
     }
