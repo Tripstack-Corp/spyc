@@ -63,7 +63,8 @@ fn the_notice_that_did_not_show_is_in_the_event_log() {
     });
 }
 
-/// An error still up as the loop starts is noted once.
+/// An error still up as the loop starts is noted once, and one from before
+/// there was a session to note it in is too.
 #[test]
 fn an_error_from_the_start_is_in_the_event_log_once() {
     with_app(|app, _| {
@@ -71,6 +72,9 @@ fn an_error_from_the_start_is_in_the_event_log_once() {
         app.state.flash_info("a notice");
         app.start_event_log();
         assert_eq!(noted(app), [FAILED, "a notice"]);
+
+        app.state.events = state::EventLog::starting("spyc started", Some(FAILED));
+        assert_eq!(noted(app), ["spyc started", FAILED]);
     });
 }
 
