@@ -543,6 +543,7 @@ mod column_state;
 mod ctrl_w;
 mod cwd_file;
 mod disk_tree;
+mod error_drawn_first;
 mod esc_guard;
 mod focused_column;
 mod folder_opening;
