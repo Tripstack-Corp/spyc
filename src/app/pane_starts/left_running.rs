@@ -15,17 +15,19 @@ impl App {
         entry.pane.last_program(&entry.info.id)
     }
 
-    /// The tab has started again, as `note` says: look for what its `last`
-    /// program left running, to say it after that.
-    pub(in crate::app) fn look_for_what_it_left(&self, last: LastProgram, note: &str) {
-        let note = note.to_owned();
+    /// The tab `tab` has started again, as `note` says: look for what its
+    /// `last` program left running, to say it after that.
+    pub(in crate::app) fn look_for_what_it_left(&self, last: LastProgram, tab: &str, note: &str) {
+        let (tab, note) = (tab.to_owned(), note.to_owned());
         let wake = self.loop_waker(Wake::PaneStart);
         spawn_worker(
             self.runtime.left_running.sender_awaited(wake),
             move || {
                 let left = last.left_running();
-                (!left.is_empty())
-                    .then(|| format!("{note}; left running: {}", say_survivors(left).named))
+                (!left.is_empty()).then(|| {
+                    let left = say_survivors(left).named;
+                    (tab, format!("{note}; left running: {left}"))
+                })
             },
             |_| None,
         );
@@ -34,8 +36,9 @@ impl App {
     /// Say what the looks that landed found. Whether any found something.
     pub(super) fn say_what_was_left(&mut self) -> bool {
         let mut said = false;
-        for text in self.runtime.left_running.drain().into_iter().flatten() {
-            self.state.flash_info(text);
+        for (tab, text) in self.runtime.left_running.drain().into_iter().flatten() {
+            let origin = Some(self.tab_origin(&tab));
+            self.noting_from(origin, |app| app.state.flash_info(text));
             said = true;
         }
         said

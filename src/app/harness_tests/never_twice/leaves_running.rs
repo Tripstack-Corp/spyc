@@ -49,7 +49,9 @@ fn restarts(app: &mut App, dir: &Path, done: impl Fn(&str) -> bool) -> String {
         "the program to start again, and what the flash says",
         || {
             app.apply_pane_starts();
-            starts(dir).len() == 2 && done(app.flash_text().unwrap_or_default())
+            starts(dir).len() == 2
+                && jobs(dir).len() == 2
+                && done(app.flash_text().unwrap_or_default())
         },
     );
     app.flash_text().unwrap_or_default().to_owned()

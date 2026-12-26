@@ -856,7 +856,7 @@ impl App {
         for (note, flash) in notes.into_iter().filter(|_| ran) {
             if flash {
                 if let Some(last) = last.clone() {
-                    self.look_for_what_it_left(last, &note);
+                    self.look_for_what_it_left(last, &tab, &note);
                 }
                 self.state.flash_info(note);
             } else {

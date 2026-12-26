@@ -747,14 +747,9 @@ impl App {
         }
         // Reclaim the replaced tab's parked scrollback stream, if it had one.
         self.prune_orphaned_pager_streams();
-        let origin = self
-            .runtime
-            .project()
-            .pane_tabs
-            .as_ref()
-            .and_then(|tabs| tabs.tabs().get(idx))
-            .map(|entry| entry.info.id.clone())
-            .map(|id| self.tab_origin(&id));
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let tab = (tabs.and_then(|tabs| tabs.tabs().get(idx))).map(|e| e.info.id.clone());
+        let origin = tab.as_deref().map(|id| self.tab_origin(id));
         let shown = spyc_jar::clean::shown_name(&crate::shell::assignments::without_values(&cmd));
         let note = restart.note(&shown);
         let entry = self.runtime.project_mut().pane_tabs.as_mut();
@@ -766,8 +761,8 @@ impl App {
             }
             Some(e) if e.pane.process_id().is_none() => {}
             _ => {
-                if let Some(last) = last {
-                    self.look_for_what_it_left(last, &note);
+                if let Some((last, tab)) = last.zip(tab) {
+                    self.look_for_what_it_left(last, &tab, &note);
                 }
                 self.noting_from(origin, |app| app.state.flash_info(note));
             }
