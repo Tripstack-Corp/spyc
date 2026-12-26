@@ -190,7 +190,7 @@ pub enum Wake {
     ClipboardCopy,
     /// An agent-wiring worker (`App::start_wiring`) installed or removed an
     /// agent's user-scope wiring and landed its outcome on
-    /// `runtime.wiring_results`. Payloadless; `apply_wiring_outcomes` drains
+    /// `runtime.wiring`. Payloadless; `apply_wiring_outcomes` drains
     /// it in the pre-recv scan and flashes what happened.
     Wiring,
     /// The agent skill's worker (`App::start_skill_work`) wrote or removed its

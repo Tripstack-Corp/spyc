@@ -306,10 +306,8 @@ pub(super) struct Runtime {
     /// The handover lock of the session a `:detach` moves out, by its saved
     /// id, held until its jars are let go (`state::handover_lock`).
     pub(super) handover_lock: Option<(u64, std::fs::File)>,
-    /// Where an agent-wiring worker (`App::start_wiring`) lands its outcome
-    /// before waking the loop with `Wake::Wiring`; `apply_wiring_outcomes`
-    /// drains it every pre-recv scan.
-    pub(super) wiring_results: Landing<super::wiring::WiringOutcome>,
+    /// What agent-wiring workers did, and the offers to wire that wait.
+    pub(super) wiring: super::wiring::WiringWork,
     /// Where the agent skill's worker (`App::start_skill_work`) lands what it
     /// did, before waking the loop with `Wake::Skill`; `apply_skill_outcomes`
     /// drains it every pre-recv scan.
@@ -575,7 +573,7 @@ impl Runtime {
             codex_pin_pending: Landing::default(),
             codex_scan_in_flight: false,
             graveyard_results: Landing::default(),
-            wiring_results: Landing::default(),
+            wiring: super::wiring::WiringWork::default(),
             skill_work: Landing::default(),
             sessions_judged: super::session_picker::Judging::default(),
             handover_lock: None,
