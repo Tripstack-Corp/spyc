@@ -121,9 +121,11 @@ fn a_script_restores_the_file_it_was_started_on() {
 
 #[test]
 fn a_script_puts_the_inventory_in_the_folder_it_was_started_in() {
-    with_mine("spyc.action('drop')", |on| {
+    let init = "spyc.command('mine', function() spyc.action('drop') end)";
+    with_script(init, |on| {
         let z = on.here.join("z.txt");
         on.app.state.inventory.yank(&z).unwrap();
+        on.keys(":mine\n");
         let other = on.other();
         agent_goes(on, &other);
         let effects = ended(on);
@@ -285,5 +287,116 @@ fn a_chord_half_typed_ends_as_an_agent_clears_the_picks() {
         serve(on, McpCommand::ClearPicks, None);
         let effects = key(on, KeyCode::Char('y'));
         assert!(effects.is_empty(), "{effects:?}");
+    });
+}
+
+/// An agent's picks are refused while a folder opens. A script's aren't: they
+/// are of the folder it ran in, and what comes after them counts on them.
+#[test]
+fn a_script_picks_though_a_folder_is_opening() {
+    let sweep = "spyc.pick('*.tmp') spyc.action('remove_prompt')";
+    with_mine(sweep, |on| {
+        let other = on.other();
+        serve(on, navigate(&other), None);
+        assert!(on.app.state.a_folder_is_opening(), "premise");
+        let effects = ended(on);
+        assert_eq!(acts_on(&effects).0, [on.here.join("x.tmp")]);
+        assert!(on.app.state.a_folder_is_opening(), "it goes on opening");
+        land_all(on);
+        assert_eq!(on.dir(), other);
+    });
+}
+
+/// It goes to `b` and removes there, though the user has gone to the pane, from
+/// where that key does nothing. With `b` closed there is nothing it can mean.
+#[test]
+fn a_script_goes_to_the_other_column_whatever_has_the_keys() {
+    let init = "spyc.command('mine', function() spyc.action('vsplit_focus_right') \
+                spyc.action('remove_prompt') end)";
+    for closed in [false, true] {
+        with_script(init, |on| {
+            let other = on.other();
+            open_b(on, &other);
+            land_all(on);
+            on.ctrl('a');
+            on.keys("a:mine\n");
+            assert_eq!(on.app.state.focused_side(), Side::Left, "premise");
+            if closed {
+                on.app.close_second_commander();
+            } else {
+                on.app.state.active_project_mut().focus = crate::app::state::Focus::Pane;
+            }
+            let effects = ended(on);
+            if closed {
+                assert!(effects.is_empty(), "{effects:?}");
+                assert!(on.said().contains("dropped"), "{:?}", on.said());
+            } else {
+                assert_eq!(acts_on(&effects).0, [other.join("o.txt")]);
+                assert!(on.app.state.pane_focused(), "the user stays in the pane");
+            }
+        });
+    }
+}
+
+/// The row `enter_or_display` opens in the column the user went to is one the
+/// script never saw, so what follows it is for nothing there.
+#[test]
+fn a_script_removes_nothing_in_a_folder_the_users_row_chose() {
+    let init = "spyc.command('mine', function() spyc.action('enter_or_display') \
+                spyc.action('remove_prompt') end)";
+    with_script(init, |on| {
+        let root = on.here.parent().unwrap().to_path_buf();
+        open_b(on, &root);
+        land_all(on);
+        on.ctrl('a');
+        on.keys("a:mine\n");
+        on.ctrl('a');
+        on.keys("b");
+        assert_eq!(on.dir(), root, "premise");
+        let effects = ended(on);
+        let removes = |effects: &[Effect]| {
+            let removal = |effect: &Effect| matches!(effect, Effect::Graveyard(_));
+            effects.iter().any(removal)
+        };
+        assert!(!removes(&effects), "{effects:?}");
+        assert!(on.said().contains("dropped"), "{:?}", on.said());
+        on.run(effects);
+        while on.app.state.a_folder_is_opening() {
+            let results = &mut on.app.runtime.file_results;
+            crate::patience::until("a read to land", Duration::from_millis(1), || {
+                results.any(|(_, outcome)| !outcome.changes_nothing())
+            });
+            let (_, effects) = on.app.apply_file_outcomes();
+            assert!(!removes(&effects), "{effects:?}");
+        }
+        assert_ne!(on.dir(), root, "it opened one");
+    });
+}
+
+/// A put is of the inventory there was, whatever the user tags meanwhile.
+#[test]
+fn a_script_puts_what_was_in_the_inventory_as_it_started() {
+    let init = "spyc.command('mine', function() spyc.action('drop') end)";
+    with_script(init, |on| {
+        let ids = |on: &Loop| -> Vec<String> {
+            let items = on.app.state.inventory.items();
+            items.map(|item| item.id.clone()).collect()
+        };
+        for name in ["y.txt", "z.txt"] {
+            let file = on.here.join(name);
+            on.app.state.inventory.yank(&file).unwrap();
+        }
+        let both = ids(on);
+        on.keys(":mine\n");
+        let x = on.here.join("x.tmp");
+        on.app.state.inventory.yank(&x).unwrap();
+        on.app.state.inventory.picks.insert(both[0].clone());
+        let effects = ended(on);
+        let [Effect::Inventory(InventoryOp::Put { ids: put, .. })] = &effects[..] else {
+            panic!("{effects:?}, {:?}", on.said());
+        };
+        assert_eq!(*put, both);
+        assert_eq!(ids(on).len(), 3, "the user's inventory is as it was");
+        assert_eq!(on.app.state.inventory.picks.len(), 1);
     });
 }

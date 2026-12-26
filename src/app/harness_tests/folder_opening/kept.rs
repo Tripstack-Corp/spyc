@@ -173,7 +173,8 @@ fn an_operation_that_fails_picks_nothing_new() {
             let paths: Vec<_> = (on.app.state.selection_paths().into_iter())
                 .map(Path::to_path_buf)
                 .collect();
-            on.app.state.will_work_on(paths.clone());
+            let picked: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
+            on.app.state.will_work_on(&picked);
             on.app.spawn_file_op(crate::app::file_ops::FileOp::Copy {
                 paths,
                 dest: locked.clone(),
@@ -203,5 +204,71 @@ fn a_bound_control_key_leaves_no_chord_open() {
         assert!(on.app.state.resolver.pending_display().is_none());
         let asks = matches!(on.app.state.mode, crate::app::Mode::Prompting(_));
         assert!(asks, "it acted at once: {:?}", on.said());
+    });
+}
+
+/// A copy begun before the user picked and used others, or left the folder and
+/// came back, gives nothing back: a `dd` would take it.
+#[test]
+fn an_operation_that_fails_late_picks_nothing() {
+    for back in [false, true] {
+        with_loop(|on| {
+            ten(on);
+            let paths = on.app.state.selection_paths().into_iter();
+            let paths: Vec<_> = paths.map(Path::to_path_buf).collect();
+            let reads: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
+            on.app.state.will_work_on(&reads);
+            let work = on.app.state.folders.work.take(&reads).unwrap();
+            let work = on.app.state.unpick_worked_on(work).unwrap();
+            assert_eq!(picks(on), 0, "premise");
+            if back {
+                let (here, other) = (on.here.clone(), on.other());
+                on.app.state.chdir(&other).unwrap();
+                on.app.state.chdir(&here).unwrap();
+            } else {
+                let z = on.here.join("z.txt");
+                on.app.state.cur_mut().picks.toggle(&z);
+                on.app.state.cur_mut().picks.toggle(&z);
+            }
+            on.app.pick_again(&work);
+            assert_eq!(picks(on), 0, "left the folder: {back}");
+        });
+    }
+}
+
+/// Two copies that wait for their files to be extracted, landing together:
+/// each has its own picks.
+#[test]
+fn copies_that_land_together_keep_their_own_picks() {
+    with_loop(|on| {
+        let [y, z] = ["y.txt", "z.txt"].map(|name| on.here.join(name));
+        for file in [&y, &z] {
+            on.app.state.will_work_on(&[file.as_path()]);
+        }
+        let work = &mut on.app.state.folders.work;
+        let of = |work: Option<_>| format!("{work:?}");
+        let (first, second) = (of(work.take(&[&y])), of(work.take(&[&z])));
+        assert!(
+            first.contains("y.txt") && !first.contains("z.txt"),
+            "{first}"
+        );
+        assert!(second.contains("z.txt"), "{second}");
+        assert!(work.take(&[&z]).is_none());
+    });
+}
+
+/// `Esc` in a search puts the cursor back on the file it was on, though a file
+/// has come above it since.
+#[test]
+fn a_search_given_up_goes_back_to_its_file() {
+    with_loop(|on| {
+        let z = on_z_below_a_dotfile(on);
+        on.keys("/zz");
+        std::fs::write(on.here.join("b.txt"), "").unwrap();
+        on.app.state.refresh_listing();
+        super::check10::key(on, KeyCode::Esc);
+        let col = on.app.state.cur();
+        assert!(matches!(on.app.state.mode, crate::app::Mode::Normal));
+        assert_eq!(col.rows[col.cursor.index].path, z);
     });
 }
