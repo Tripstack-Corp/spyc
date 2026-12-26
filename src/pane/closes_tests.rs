@@ -59,7 +59,7 @@ fn a_wait_returns_once_every_closed_program_has_ended() {
 #[test]
 fn a_close_whose_thread_panics_holds_no_wait() {
     let closes = Closes::default();
-    let going = closes.begin("tab x".into());
+    let going = closes.begin("tab x".into(), None);
     let thread = std::thread::spawn(move || {
         let _going = going;
         panic!("as the test asks");

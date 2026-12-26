@@ -125,6 +125,11 @@ pub(super) struct HandoverState {
     pub(super) handover: Option<super::detach::Handover>,
     /// `:upgrade`'s look at the installed spyc.
     pub(super) upgrade_ask: super::detach::UpgradeAsk,
+    /// How many `^c` had come as this quit began (`App::quit_begins`).
+    pub(super) quit_at: Option<u32>,
+    /// A test's `^c`, beside the process's.
+    #[cfg(test)]
+    pub(super) interrupts: std::sync::Arc<std::sync::atomic::AtomicU32>,
     /// The closed tabs' and captures' programs still ending, which a handover
     /// and a quit wait for (`App::see_closes_out`).
     pub(super) closes: crate::pane::Closes,

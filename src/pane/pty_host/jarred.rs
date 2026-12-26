@@ -244,6 +244,13 @@ impl PtyHost {
         }
     }
 
+    /// How much spyc has queued for the jar and not written to it.
+    pub(crate) fn jar_queued(&self) -> usize {
+        self.jar
+            .as_ref()
+            .map_or(0, crate::pane::jar::Signals::queued)
+    }
+
     /// Leave the start this host stands in for where it stands, as a crash
     /// of spyc does (`jar::Watch::leave`). Whether it stands in for one.
     pub(crate) fn leave_start(&self) -> bool {

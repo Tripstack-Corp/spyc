@@ -373,15 +373,25 @@ pub fn leave_terminate_to_a_wait(on: bool) {
     TERMINATE_STOPS_A_WAIT.store(on, Ordering::SeqCst);
 }
 
-/// No-op handler for SIGINT / SIGQUIT. Replaces the default
-/// "terminate-the-process" disposition so spyc can survive a stray
+/// How many `SIGINT`s have come: a `^c` typed while raw mode is off.
+static INTERRUPTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// How many `^c` spyc has been sent as a signal, for a wait it ends (`App::far_left`).
+pub fn interrupts() -> u32 {
+    INTERRUPTS.load(Ordering::SeqCst)
+}
+
+/// Handler for SIGINT / SIGQUIT, which only counts the first. Replaces the
+/// default "terminate-the-process" disposition so spyc can survive a stray
 /// `^C` (or `^\`) that arrives while raw mode is off and the kernel
 /// is generating signals from tty input.
-// Intentionally empty -- we want SIGINT/SIGQUIT to be a no-op
-// for spyc, NOT inherited as SIG_IGN by children. Can't be const
-// since extern "C" fn pointers don't work with const-fn.
-#[allow(clippy::missing_const_for_fn)]
-extern "C" fn signal_noop(_: libc::c_int) {}
+// A handler, and not SIG_IGN, which children would inherit.
+extern "C" fn signal_noop(sig: libc::c_int) {
+    if sig == libc::SIGINT {
+        // An atomic add, which a signal handler may do.
+        INTERRUPTS.fetch_add(1, Ordering::SeqCst);
+    }
+}
 
 /// Restore the terminal, then die, for signals that mean "terminate": SIGTERM
 /// (`pkill spyc`, a service manager, an OOM-adjacent kill) and SIGHUP (the

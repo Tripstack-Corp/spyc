@@ -7,6 +7,9 @@
 use super::App;
 use crate::pane::closes::{Closes, Unseen};
 
+/// How often a quit looks whether another host's jars have their queues.
+const FAR_QUEUE_POLL: std::time::Duration = std::time::Duration::from_millis(20);
+
 impl App {
     /// The closed programs still ending.
     pub(super) const fn closes(&self) -> &Closes {
@@ -20,13 +23,73 @@ impl App {
         let going = self.closes().going();
         if !going.is_empty() {
             let going = going.join(", ");
-            self.say_it_waits(leaving, &format!("what was closed to end: {going}"));
+            let leave = if self.closes().any_far() && self.runtime.handover_state.quit_at.is_some()
+            {
+                " (^c leaves what runs on another host running)"
+            } else {
+                ""
+            };
+            self.say_it_waits(leaving, &format!("what was closed to end: {going}{leave}"));
         }
-        for unseen in self.closes().wait() {
-            let said = not_seen_to_end(&unseen);
+        let unseen = self.closes().wait_unless(|| self.far_left());
+        for said in not_seen_to_end(&unseen) {
             crate::stderr_capture::say(format_args!("spyc: {said}"));
             self.state.note_event(&format!("{leaving}: {said}"));
         }
+    }
+
+    /// A quit begins: a `^c` from here on leaves the programs on other hosts
+    /// that it waits for, each named and kept in the save.
+    pub(super) fn quit_begins(&mut self) {
+        self.runtime.handover_state.quit_at = Some(self.interrupts()());
+    }
+
+    /// Whether the user pressed `^c` since the quit began.
+    pub(super) fn far_left(&self) -> bool {
+        self.far_leaver()()
+    }
+
+    /// [`Self::far_left`], to ask while the tabs are borrowed.
+    pub(super) fn far_leaver(&self) -> impl Fn() -> bool + use<> {
+        let began = self.runtime.handover_state.quit_at;
+        let interrupts = self.interrupts();
+        move || began.is_some_and(|at| interrupts() != at)
+    }
+
+    /// How many `^c` have come, as it counts them.
+    fn interrupts(&self) -> impl Fn() -> u32 + use<> {
+        #[cfg(test)]
+        let a_tests = std::sync::Arc::clone(&self.runtime.handover_state.interrupts);
+        move || {
+            #[cfg(test)]
+            let more = a_tests.load(std::sync::atomic::Ordering::SeqCst);
+            #[cfg(not(test))]
+            let more = 0;
+            crate::terminal::interrupts() + more
+        }
+    }
+
+    /// At a quit, wait until spyc's connections have what it queued for the jars
+    /// on other hosts, or `until`, or the user leaves them.
+    pub(super) fn wait_for_far_queues(&self, until: std::time::Instant) {
+        let queued =
+            || (self.jar_hosts()).any(|(_, host)| host.runs_far() && host.jar_queued() > 0);
+        while queued() && std::time::Instant::now() < until && !self.far_left() {
+            std::thread::sleep(FAR_QUEUE_POLL);
+        }
+    }
+
+    /// How long a quit or a handover waits for `host`'s jar to have its queue:
+    /// `until`, unless the user left it.
+    pub(super) fn queue_deadline(
+        &self,
+        host: &crate::pane::pty_host::PtyHost,
+        until: std::time::Instant,
+    ) -> std::time::Instant {
+        if host.runs_far() && self.far_left() {
+            return std::time::Instant::now();
+        }
+        until
     }
 
     /// At a quit, end every start in flight, once it lands, and each task's
@@ -73,13 +136,54 @@ pub(super) fn says_it_waits(
     }
 }
 
-/// The line that says `unseen` may run on.
-fn not_seen_to_end(unseen: &Unseen) -> String {
-    let Unseen { what, unsent } = unseen;
-    let unsent = if unsent.is_empty() {
-        String::new()
-    } else {
-        format!(" (its jar never took {unsent})")
-    };
-    format!("{what}, closed, wasn't seen to end: its program may run on{unsent}")
+/// The lines that say what of `unseen` may run on: one for each program here,
+/// and one for each host that couldn't be asked.
+fn not_seen_to_end(unseen: &[Unseen]) -> Vec<String> {
+    let mut said = Vec::new();
+    let mut hosts = std::collections::BTreeMap::<&str, Vec<&str>>::new();
+    for unseen in unseen {
+        let Unseen { what, unsent, .. } = unseen;
+        if let Some(host) = &unseen.unavailable {
+            hosts.entry(host).or_default().push(what);
+            continue;
+        }
+        let unsent = if unsent.is_empty() {
+            String::new()
+        } else {
+            format!(" (its jar never took {unsent})")
+        };
+        said.push(format!(
+            "{what}, closed, wasn't seen to end: its program may run on{unsent}"
+        ));
+    }
+    said.extend(hosts.into_iter().map(|(host, tabs)| {
+        let tabs = tabs.join(", ");
+        format!("remote host {host} was unavailable and likely still has running jars: {tabs}")
+    }));
+    said
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_host_that_was_unavailable_is_named_once_with_its_tabs() {
+        let of = |what: &str, host: Option<&str>| Unseen {
+            what: what.into(),
+            unsent: String::new(),
+            unavailable: host.map(String::from),
+        };
+        assert_eq!(
+            not_seen_to_end(&[
+                of("tab a", Some("basil")),
+                of("tab b", None),
+                of("tab c", Some("basil")),
+            ]),
+            [
+                "tab b, closed, wasn't seen to end: its program may run on",
+                "remote host basil was unavailable and likely still has running jars: tab a, tab c",
+            ]
+        );
+    }
 }

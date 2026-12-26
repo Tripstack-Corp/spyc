@@ -482,7 +482,10 @@ fn a_quit_names_what_it_leaves_on_a_host_it_cant_reach() {
         let events: Vec<String> = app.state.events.iter().map(|e| e.text.clone()).collect();
         let events = events.join("\n");
         assert!(
-            events.contains("echo@rt-left") && events.contains("on rt-left"),
+            events.contains(
+                "remote host rt-left was unavailable and likely still has running jars: tab \
+                 echo@rt-left"
+            ),
             "the quit didn't name what it left: {events}"
         );
         assert!(

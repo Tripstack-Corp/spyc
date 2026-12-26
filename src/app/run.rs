@@ -556,6 +556,7 @@ impl App {
         // drop, but do it explicitly so the temp files don't linger if the
         // process exits without unwinding). Capture buffers are session-scoped.
         self.runtime.capture_spill_dir.take();
+        self.quit_begins();
         // A session let go to another spyc keeps its programs: theirs now.
         let ends_jars = !self.runtime.released;
         let far = if ends_jars {
@@ -565,6 +566,7 @@ impl App {
         };
         let far_ended: Vec<_> =
             (far.iter().map(|(id, _, far)| (id.clone(), far.clone()))).collect();
+        let far_left = self.far_leaver();
         let ending = if self.runtime.released {
             Vec::new()
         } else {
@@ -572,6 +574,9 @@ impl App {
         };
         for (_, tabs) in ending {
             for entry in tabs.tabs_mut() {
+                if entry.info.far.is_some() && far_left() {
+                    continue;
+                }
                 end_at_quit(&entry.info.shown_label(), &mut entry.pane.host);
             }
         }
@@ -621,8 +626,9 @@ impl App {
     /// outside a test, by kind.
     pub(super) fn send_each_jar_its_queue(&self, say: &mut dyn std::io::Write) {
         let until = std::time::Instant::now() + crate::pane::jar::WRITE_STALL;
+        self.wait_for_far_queues(until);
         for (what, host) in self.jar_hosts() {
-            send_its_queue(&what, host, until, say);
+            send_its_queue(&what, host, self.queue_deadline(host, until), say);
         }
     }
 

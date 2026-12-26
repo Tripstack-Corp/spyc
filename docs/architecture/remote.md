@@ -239,4 +239,7 @@ anything ends, and a start in flight asks that lock before it names a jar and
 before it takes one, so it can't start a program its closed tab would leave. The
 end is asked of the jar as its owner, and is believed once the host says the jar
 has gone. A quit waits for that as it waits for a local close, and names the tab
-and the host when it can't be had. The masters end after those, not before.
+and the host when it can't be had. That wait can be as long as ssh's keepalive on a link
+that stands still, so a `SIGINT` ends it for other hosts' programs, which the save keeps,
+and never for this machine's, which nothing would end later (#2468). The masters end after
+those, not before.

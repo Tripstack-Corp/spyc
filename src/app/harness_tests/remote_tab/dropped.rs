@@ -301,3 +301,51 @@ fn closing_a_dropped_tab_asks_as_its_program_may_run() {
         scene.all_ended();
     });
 }
+
+/// A quit while the link stands still says that it waits for the host, and
+/// `^c` leaves what runs there: named, and the next spyc's to take back.
+#[test]
+fn a_quit_in_a_stall_is_left_by_ctrl_c() {
+    let Some(mut scene) = Scene::new("rt-quit-stall") else {
+        return;
+    };
+    scene.keepalive = 60;
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let pid = scene.tab(&mut app);
+        let (manifest, _) = saved(&mut app);
+        let link = scene.ssh.stall_link();
+        let closes = app.closes().clone();
+        let interrupts = Arc::clone(&app.runtime.handover_state.interrupts);
+        let ctrl_c = std::thread::spawn(move || {
+            eventually("the quit to wait for the host", || closes.any_far());
+            interrupts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        app.run_teardown();
+        ctrl_c.join().expect("the ^c");
+        let events: Vec<String> = app.state.events.iter().map(|e| e.text.clone()).collect();
+        let events = events.join("\n");
+        for words in [
+            "^c leaves",
+            "remote host rt-quit-stall was unavailable and likely still has running jars",
+            "not waited for after ^c",
+        ] {
+            assert!(events.contains(words), "no {words:?}: {events}");
+        }
+        // The quit's process would be gone by now: its last ask goes nowhere.
+        scene.note_way(None, &["-o", "Port=1"]);
+        scene.ssh.drop_link();
+        std::mem::forget(link);
+        eventually("the ask to come to nothing", || {
+            !app.closes().wait().is_empty()
+        });
+        assert!(alive(pid), "a quit left with ^c ended its program");
+        drop(app);
+
+        let mut next = scene.app();
+        next.restore_session(&manifest);
+        lands_jarred(&mut next);
+        assert_eq!(scene.start(1), pid, "another copy was started");
+        scene.close(&mut next);
+    });
+}

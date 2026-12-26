@@ -33,11 +33,21 @@ struct Shared {
 #[derive(Default)]
 struct State {
     next: u64,
-    going: Vec<(u64, String)>,
+    going: Vec<Ending>,
     unseen: Vec<Unseen>,
     /// Since when spyc has been leaving.
     leaving: Option<Instant>,
 }
+
+struct Ending {
+    id: u64,
+    what: String,
+    /// The host it runs on, when that is another one.
+    host: Option<String>,
+}
+
+/// How often a wait that may be left looks whether it is.
+const LEFT_POLL: Duration = Duration::from_millis(50);
 
 /// A program whose end wasn't seen: it may run on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +57,8 @@ pub struct Unseen {
     /// What its jar never took of what spyc sent it, by kind; empty when it
     /// took everything, the kill too.
     pub unsent: String,
+    /// The host it ran on, when that one couldn't be asked.
+    pub unavailable: Option<String>,
 }
 
 impl Shared {
@@ -64,10 +76,20 @@ struct Going {
 
 impl Going {
     fn end_far(&self, what: String, far: &FarTab) {
-        if let Err(why) = end_there(far) {
-            self.closes.0.lock().unseen.push(Unseen {
-                what: format!("{what} (on {}: {why})", far.host),
-                unsent: String::new(),
+        if let Err(e) = end_there(far) {
+            let why = e.why;
+            self.closes.0.lock().unseen.push(if e.unavailable {
+                Unseen {
+                    what: format!("{what} ({why})"),
+                    unsent: String::new(),
+                    unavailable: Some(far.host.clone()),
+                }
+            } else {
+                Unseen {
+                    what: format!("{what} (on {}: {why})", far.host),
+                    unsent: String::new(),
+                    unavailable: None,
+                }
             });
         }
     }
@@ -75,7 +97,7 @@ impl Going {
 
 impl Drop for Going {
     fn drop(&mut self) {
-        self.closes.0.lock().going.retain(|(id, _)| *id != self.id);
+        self.closes.0.lock().going.retain(|e| e.id != self.id);
         self.closes.0.ended.notify_all();
     }
 }
@@ -104,12 +126,14 @@ impl Closed {
 }
 
 impl Closes {
-    /// Count the close of `what` until what this returns drops.
-    fn begin(&self, what: String) -> Going {
+    /// Count the close of `what`, on another `host` when given, until what this
+    /// returns drops.
+    fn begin(&self, what: String, host: Option<&str>) -> Going {
         let mut state = self.0.lock();
         state.next += 1;
         let id = state.next;
-        state.going.push((id, what));
+        let host = host.map(str::to_string);
+        state.going.push(Ending { id, what, host });
         drop(state);
         Going {
             closes: self.clone(),
@@ -120,7 +144,7 @@ impl Closes {
     /// End the program of `closed`, which `what` names, on a thread of its
     /// own, given `grace` to end once asked.
     pub fn end_off_loop(&self, grace: Duration, what: String, closed: Closed) {
-        let going = self.begin(what.clone());
+        let going = self.begin(what.clone(), None);
         std::thread::spawn(move || {
             let mut host = closed.into_host();
             if let Some(unseen) = end_program(what, &mut host, grace) {
@@ -136,7 +160,7 @@ impl Closes {
     /// there: what the tab's own connection didn't see end is ended through
     /// its host, and named when that can't say it has.
     pub fn end_far_off_loop(&self, grace: Duration, what: String, pane: Pane, far: FarTab) {
-        let going = self.begin(what.clone());
+        let going = self.begin(what.clone(), Some(&far.host));
         std::thread::spawn(move || {
             let mut host = pane.take_host();
             let _ = end_program(what.clone(), &mut host, grace);
@@ -153,7 +177,7 @@ impl Closes {
 
     /// End what `far`, the tab `what`, may still run on its host.
     pub fn end_far(&self, what: String, far: FarTab) {
-        let going = self.begin(what.clone());
+        let going = self.begin(what.clone(), Some(&far.host));
         std::thread::spawn(move || {
             going.end_far(what, &far);
             drop(going);
@@ -165,7 +189,7 @@ impl Closes {
     /// whose end isn't seen is named with its jar, and why. What is returned
     /// receives once it has ended, and never otherwise.
     pub fn end_in_its_jar(&self, what: String, left: LeftJar) -> mpsc::Receiver<()> {
-        let going = self.begin(what.clone());
+        let going = self.begin(what.clone(), None);
         let (ended, seen) = mpsc::channel();
         std::thread::spawn(move || {
             match left.end_its_program(CLOSE_GRACE, || going.closes.0.lock().leaving) {
@@ -179,6 +203,7 @@ impl Closes {
                     going.closes.0.lock().unseen.push(Unseen {
                         what: format!("{what} (in its jar at {jar}: {e:#})"),
                         unsent: String::new(),
+                        unavailable: None,
                     });
                 }
             }
@@ -196,18 +221,49 @@ impl Closes {
     /// What is still ending, by name.
     pub fn going(&self) -> Vec<String> {
         let state = self.0.lock();
-        state.going.iter().map(|(_, what)| what.clone()).collect()
+        state.going.iter().map(|e| e.what.clone()).collect()
+    }
+
+    /// Whether any still ending runs on another host.
+    pub fn any_far(&self) -> bool {
+        self.0.lock().going.iter().any(|e| e.host.is_some())
+    }
+
+    /// `what` on `host` isn't waited for: it is named with those whose end
+    /// wasn't seen.
+    pub fn leave_far(&self, what: &str, host: &str) {
+        self.0.lock().unseen.push(Unseen {
+            what: format!("{what} (not waited for after ^c)"),
+            unsent: String::new(),
+            unavailable: Some(host.to_string()),
+        });
     }
 
     /// Wait for every close to be done: each program whose end was never
     /// seen, once.
+    #[cfg(test)]
     pub fn wait(&self) -> Vec<Unseen> {
+        self.wait_unless(|| false)
+    }
+
+    /// [`Self::wait`]; once `left`, no longer for one on another host, which is
+    /// named too. A program of this machine is never left: nothing would end it.
+    pub fn wait_unless(&self, left: impl Fn() -> bool) -> Vec<Unseen> {
         self.leaving();
-        let mut state = self
-            .0
-            .ended
-            .wait_while(self.0.lock(), |state| !state.going.is_empty())
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut state = self.0.lock();
+        while !state.going.is_empty() {
+            if left() && state.going.iter().all(|e| e.host.is_some()) {
+                let going = std::mem::take(&mut state.going);
+                drop(state);
+                for Ending { what, host, .. } in going {
+                    self.leave_far(&what, host.as_deref().unwrap_or_default());
+                }
+                state = self.0.lock();
+                break;
+            }
+            let waited = self.0.ended.wait_timeout(state, LEFT_POLL);
+            state = waited.unwrap_or_else(PoisonError::into_inner).0;
+        }
         std::mem::take(&mut state.unseen)
     }
 }
@@ -282,6 +338,7 @@ fn end_program(what: String, host: &mut PtyHost, grace: Duration) -> Option<Unse
         unsent: unsent
             .filter(|unsent| !unsent.is_empty())
             .map_or_else(String::new, |unsent| unsent.to_string()),
+        unavailable: None,
     })
 }
 

@@ -465,7 +465,11 @@ impl App {
                 far.saw_far_end();
             } else {
                 let tab = format!("tab {}", spyc_jar::clean::shown_name(&label));
-                self.closes().end_far(tab, far);
+                if self.far_left() {
+                    self.closes().leave_far(&tab, &far.host);
+                } else {
+                    self.closes().end_far(tab, far);
+                }
             }
         }
     }

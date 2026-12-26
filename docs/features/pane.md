@@ -734,8 +734,10 @@ the terminal's type.
   it again. spyc can't see there whether a program has read what the `spyc-jar` was given, so it
   says nothing of that.
 - **`:q`** ends it, and `spyc -r` starts the tab on its host again. Where a host can't be
-  reached, the quit says which tab it leaves there and on which host, and `spyc -r` takes
-  that program back rather than start another.
+  reached, the quit says that the host was unavailable and likely still has running jars, and
+  for which tabs; `spyc -r` takes such a program back rather than start another. While a link
+  stands still the quit waits, and says for what. `^c` then leaves the other hosts be, and says
+  the same of them; what runs here is ended all the same.
 - **A link that stands still** for ten seconds or more, ssh itself holding on, has the
   `spyc-jar` there let spyc go. spyc takes the tab back by itself once the link moves again,
   its program the same one. What you typed meanwhile is sent then, once; what was on its way as

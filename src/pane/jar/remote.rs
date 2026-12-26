@@ -474,7 +474,7 @@ impl FarStart<'_> {
                 }
                 Ok(next) => next,
                 Err(Unsettled::Fails(e)) => return Err(e),
-                Err(Unsettled::Unknown(why)) => {
+                Err(Unsettled::Unknown(why) | Unsettled::Unheard(why)) => {
                     self.say(
                         &mut said,
                         format!(
@@ -568,6 +568,8 @@ enum Unsettled {
     Fails(anyhow::Error),
     /// Its program may run there: why it can't be told.
     Unknown(String),
+    /// So may it, the host itself not answering.
+    Unheard(String),
 }
 
 impl From<anyhow::Error> for Unsettled {
@@ -616,7 +618,7 @@ impl Reached<'_> {
             }
             // SPYC-TRAP(remote-start-once): the start was sent, so its host
             // is asked for it; it isn't said not to have started.
-            Began::Unheard(why) => Err(Unsettled::Unknown(shown(&why))),
+            Began::Unheard(why) => Err(Unsettled::Unheard(shown(&why))),
         }
     }
 
@@ -666,7 +668,7 @@ impl Reached<'_> {
     fn ask_host(&self, own: bool) -> Result<Next, Unsettled> {
         let jar = self.start.tab.jar();
         let word = far_jar::ask(&self.link, &self.at, jar.name(), &jar.socket)
-            .map_err(|e| Unsettled::Unknown(e.to_string()))?;
+            .map_err(|e| Unsettled::Unheard(e.to_string()))?;
         match word {
             Word::Unknown(why) => Err(Unsettled::Unknown(shown(&why))),
             Word::Left(pid) => Ok(self.in_doubt(Doubt::Left(pid), jar.asked_about)),
@@ -832,7 +834,7 @@ impl Reached<'_> {
     fn not_taken(&self, e: &anyhow::Error, forward: &Path) -> Result<Next, Unsettled> {
         let host = &self.start.tab.host;
         if stall::hello_cut_short(e) {
-            return Err(Unsettled::Unknown(
+            return Err(Unsettled::Unheard(
                 "the link stood still as its jar there was asked".into(),
             ));
         }
@@ -881,7 +883,7 @@ impl Reached<'_> {
     fn unanswered(&self, e: &anyhow::Error) -> Unsettled {
         let trouble = format!("its jar there stopped answering ({e:#})");
         self.start.tab.lock().trouble.clone_from(&trouble);
-        Unsettled::Unknown(trouble)
+        Unsettled::Unheard(trouble)
     }
 
     /// End the program in the tab's jar there, as its owner, and ask after it.
