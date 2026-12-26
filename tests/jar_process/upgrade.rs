@@ -698,8 +698,10 @@ fn trickling_reader() {
     }));
     (&sock).write_all(&frames).expect("pings, then the upgrade");
     let stop = Arc::new(AtomicBool::new(false));
+    let parked = Arc::new(AtomicBool::new(false));
     let trickle = {
         let stop = Arc::clone(&stop);
+        let parked = Arc::clone(&parked);
         std::thread::spawn(move || -> Trickled {
             // Once the jar has parked, let go of the hold and take 4 KiB
             // every 0.9 s, through the flush of its outbox.
@@ -707,6 +709,7 @@ fn trickling_reader() {
             let mut taken = Vec::new();
             let mut some = [0u8; 4096];
             if parked_then_let_go(&pause, &hold, &sock).is_ok() {
+                parked.store(true, Ordering::SeqCst);
                 while !stop.load(Ordering::SeqCst) {
                     std::thread::sleep(Duration::from_millis(900));
                     if let Ok(n) = (&sock).read(&mut some) {
@@ -742,10 +745,15 @@ fn trickling_reader() {
             }
         })
     };
-    let until = Instant::now() + UPGRADE_AT_MOST;
+    let asked = Instant::now();
+    let (mut ended, mut parked_by) = (None, None);
     let answer = loop {
-        if Instant::now() >= until {
+        let waited = asked.elapsed();
+        if waited >= UPGRADE_AT_MOST {
             break None;
+        }
+        if parked_by.is_none() && parked.load(Ordering::SeqCst) {
+            parked_by = Some(waited);
         }
         match owner.recv(Duration::from_millis(200)) {
             Ok(Some(m @ (Msg::Upgraded { .. } | Msg::Refused { .. }))) => break Some(m),
@@ -756,11 +764,23 @@ fn trickling_reader() {
                 }
             }
             Ok(None) => {}
-            Err(e) => panic!("the owner's connection ended: {e:#}"),
+            Err(e) => {
+                ended = Some(format!("{e:#}, {waited:?} after the ask"));
+                break None;
+            }
         }
     };
     stop.store(true, Ordering::SeqCst);
     let trickled = trickle.join().expect("the trickle");
+    // The jar tells only the reader that asked why it refused, and lets a
+    // silent owner go at its deadline: what became of the reader, and whether
+    // the jar had parked, say which (#2547).
+    if let Some(ended) = ended {
+        panic!(
+            "the owner's connection ended: {ended}; the jar was seen parked after {parked_by:?}; \
+             the reader: {trickled:?}"
+        );
+    }
     if let Trickled::Refused(why) = &trickled {
         panic!("the trickling reader heard the upgrade refused: {why}; the upgrade: {answer:?}");
     }
