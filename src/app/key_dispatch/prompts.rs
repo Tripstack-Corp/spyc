@@ -128,16 +128,23 @@ impl App {
             }
         }
 
-        // For an active search, re-run the match incrementally against the
-        // original cursor position so typing narrows towards a result but
-        // backspace widens again.
+        self.follow_search();
+        Vec::new()
+    }
+
+    /// For an active search, re-run the match incrementally against the original
+    /// cursor position, so typing narrows towards a result but backspace widens
+    /// again.
+    fn follow_search(&mut self) {
         let search_info = if let Mode::Prompting(Prompt {
             kind: PromptKind::Search { saved_cursor },
             buffer,
+            asked_on,
             ..
         }) = &self.state.mode
         {
-            Some((*saved_cursor, buffer.clone()))
+            let from = self.state.row_of(asked_on.as_deref(), *saved_cursor);
+            Some((from, buffer.clone()))
         } else {
             None
         };
@@ -152,9 +159,8 @@ impl App {
             let len = self.state.cur().rows.len();
             self.state.cur_mut().cursor.clamp(len);
         }
-
-        Vec::new()
     }
+
     /// Return the appropriate history for the current prompt kind.
     /// Four buckets so they don't pollute each other:
     ///   - `pane_history` for new-pane-tab cmd / cwd prompts

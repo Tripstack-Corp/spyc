@@ -112,6 +112,20 @@ impl AppState {
         }
     }
 
+    /// The row the cursor was on as a prompt was opened: `then`, unless its file
+    /// is on another now.
+    pub(in crate::app) fn row_of(&self, on: Option<&AskedOn>, then: usize) -> usize {
+        let rows = &self.cur().rows;
+        let Some(asked) = on.and_then(|on| on.row.as_ref()) else {
+            return then;
+        };
+        if rows.get(then).is_some_and(|row| row.path == asked.path) {
+            return then;
+        }
+        let now = rows.iter().position(|row| row.path == asked.path);
+        now.unwrap_or(then)
+    }
+
     /// The selection of the prompt being answered.
     pub(in crate::app::state) fn asked_selection(&self) -> Option<&[PanePath]> {
         let on = self.folders.answering.as_ref();

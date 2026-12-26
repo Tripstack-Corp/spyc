@@ -315,7 +315,8 @@ impl App {
         };
         if let PromptKind::Search { saved_cursor } = p.kind {
             // Restore the FOCUSED column's cursor (search ran on `cur()`).
-            self.state.cur_mut().cursor.index = saved_cursor;
+            let at = self.state.row_of(p.asked_on.as_deref(), saved_cursor);
+            self.state.cur_mut().cursor.index = at;
             let len = self.state.cur().rows.len();
             self.state.cur_mut().cursor.clamp(len);
         }
