@@ -10,6 +10,7 @@ use super::ninth::{two_worktrees, worktree};
 use super::*;
 use crate::app::file_ops::FileOp;
 use crate::app::graveyard_ops::GraveyardOp;
+use crate::app::state::Side;
 use crate::app::worktree_ops::WorktreeAnswer;
 use crate::app::{Mode, View};
 use crate::mcp_cmd::McpCommand;
@@ -231,6 +232,116 @@ fn a_relative_path_starts_from_the_folder_it_was_typed_for() {
             land_all(on);
             assert_eq!(on.dir(), on.sub, "{key}{line:?}: {:?}", on.said());
         });
+    }
+}
+
+/// The column that moves is the one on screen as the prompt opened, though an
+/// agent's `b` has the keyboard by the time the line is typed.
+#[test]
+fn a_jump_moves_the_column_its_prompt_was_opened_on() {
+    for (key, line) in [(":", "cd sub\n"), ("J", "sub\n"), ("J", "sub/later.txt\n")] {
+        with_loop(|on| {
+            on_z_then_other(on, worktree, key);
+            on.keys(line);
+            land_all(on);
+            let dirs = [Side::Left, Side::Right].map(|side| {
+                let col = on.app.state.col(side);
+                col.listing.dir.clone()
+            });
+            let wanted = [on.sub.clone(), on.other()];
+            assert_eq!(dirs, wanted, "{key}{line:?}: {:?}", on.said());
+        });
+    }
+}
+
+/// The names picked in `side`'s column, in order.
+fn picked(on: &Loop, side: Side) -> Vec<String> {
+    let picks = on.app.state.col(side).picks.iter();
+    let names = picks.filter_map(|path| path.file_name());
+    let mut names: Vec<_> = names.map(|n| n.to_string_lossy().into_owned()).collect();
+    names.sort();
+    names
+}
+
+fn agent_picks(on: &mut Loop, pattern: &str) {
+    let patterns = vec![pattern.to_owned()];
+    serve(on, McpCommand::PickFiles { patterns }, None);
+}
+
+/// A copy, a move and a removal of what is picked in `a` end once an agent's
+/// `b` has the keyboard, with a pick of its own. Only `a`'s go.
+#[test]
+fn an_operation_ends_the_picks_it_worked_on_and_no_others() {
+    for (keys, answer) in [("c", "../to\n"), ("M", "../to\n"), ("dd", "y")] {
+        with_loop(|on| {
+            let to = on.here.parent().unwrap().join("to");
+            std::fs::create_dir(&to).unwrap();
+            agent_picks(on, "z.txt");
+            assert_eq!(picked(on, Side::Left), ["z.txt"], "premise");
+            on_z_then_other(on, worktree, keys);
+            agent_picks(on, "o.txt");
+            on.keys(answer);
+            crate::patience::until("the operation", Duration::from_millis(5), || {
+                on.pass();
+                to.join("z.txt").exists() || !on.here.join("z.txt").exists()
+            });
+            crate::patience::until("its word", Duration::from_millis(5), || {
+                on.pass();
+                ["copied", "moved", "removed"].map(|word| on.said().contains(word)) != [false; 3]
+            });
+            let picks = [Side::Left, Side::Right].map(|side| picked(on, side));
+            assert_eq!(picks, [vec![], vec!["o.txt".to_owned()]], "{keys}");
+        });
+    }
+}
+
+/// Type `d` with `[delete] confirm = false`, and return what it asks for.
+fn d(on: &mut Loop) -> Vec<Effect> {
+    on.app.state.active_project_mut().config.delete.confirm = false;
+    let d = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::empty());
+    on.app.handle_input(Event::Key(d)).unwrap()
+}
+
+/// What `count`, `d`, a refresh once `gone` has gone and `d` again remove, typed
+/// on `y.txt` with `z.txt` below it, and what is said.
+fn removed_after(count: &str, gone: Option<&str>) -> (Vec<String>, String) {
+    let mut left = None;
+    with_loop(|on| {
+        std::fs::write(on.here.join("y.txt"), "").unwrap();
+        on.app.state.refresh_listing();
+        let y = on.here.join("y.txt");
+        on.on(&y);
+        on.keys(count);
+        assert!(d(on).is_empty(), "premise: half a chord");
+        if let Some(gone) = gone {
+            std::fs::remove_file(on.here.join(gone)).unwrap();
+            on.app.state.refresh_listing();
+        }
+        let names = match &d(on)[..] {
+            [Effect::Graveyard(GraveyardOp::Archive { paths })] => {
+                let names = paths.iter().filter_map(|path| path.file_name());
+                let names = names.map(|name| name.to_string_lossy().into_owned());
+                names.collect()
+            }
+            [] => Vec::new(),
+            other => panic!("{other:?}"),
+        };
+        left = Some((names, on.said().to_owned()));
+    });
+    left.unwrap()
+}
+
+/// With no question asked, a `dd` whose file goes by itself between the two
+/// keys doesn't take the neighbour the cursor is left on.
+#[test]
+fn a_dd_removes_what_its_first_d_was_typed_at_or_nothing() {
+    assert_eq!(removed_after("", None).0, ["y.txt"]);
+    assert_eq!(removed_after("", Some("z.txt")).0, ["y.txt"]);
+    assert_eq!(removed_after("2", None).0, ["y.txt", "z.txt"]);
+    for (count, gone) in [("", "y.txt"), ("2", "y.txt"), ("2", "z.txt")] {
+        let (names, said) = removed_after(count, Some(gone));
+        assert!(names.is_empty(), "{count}dd, {gone} gone: {names:?}");
+        assert!(said.contains("nothing removed"), "{said:?}");
     }
 }
 
