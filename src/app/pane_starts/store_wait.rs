@@ -56,8 +56,11 @@ impl App {
         }
     }
 
-    /// Whether it said it now.
+    /// It waits while an error shows. Whether it said it now.
     fn say_slow_store(&mut self) -> bool {
+        if self.state.error_shows() {
+            return false;
+        }
         self.runtime.jar_upgrades.store_wait_said = true;
         self.state.flash_info(format!(
             "spyc-jar hasn't started after {} s: tabs and ! commands wait for it, and start once it does",

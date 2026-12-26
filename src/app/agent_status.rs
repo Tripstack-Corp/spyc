@@ -797,12 +797,7 @@ impl App {
             changed = true;
             // The pulse says "look"; from another project, the flash says where,
             // unless an error is showing, which matters more.
-            let error_showing = self
-                .state
-                .flash
-                .as_ref()
-                .is_some_and(|flash| matches!(flash.kind, super::FlashKind::Error));
-            if let Some(note) = bell_note.filter(|_| !error_showing) {
+            if let Some(note) = bell_note.filter(|_| !self.state.error_shows()) {
                 // The walk noted it already: a flash that noted it again
                 // would log the turn twice.
                 self.state.flash_hint(note.origin.flashed(note.text));

@@ -203,12 +203,14 @@ impl App {
 
     /// Say, once a session, that jars start from the `spyc-jar` beside spyc
     /// because the store's copy couldn't be used, and why: the user hears it,
-    /// not only `:stderr`. Whether it said it now.
+    /// not only `:stderr`. It waits while an error shows. Whether it said it now.
     fn say_store_fallback(&mut self, binary: Option<&Binary>) -> bool {
         let Some(Binary::Beside(at, why)) = binary else {
             return false;
         };
-        if std::mem::replace(&mut self.runtime.jar_upgrades.store_said, true) {
+        if self.state.error_shows()
+            || std::mem::replace(&mut self.runtime.jar_upgrades.store_said, true)
+        {
             return false;
         }
         self.state.flash_info(format!(
