@@ -394,7 +394,7 @@ impl App {
         let path = if path.is_absolute() {
             path
         } else {
-            self.state.cur().listing.dir.join(path)
+            self.state.asked_dir().join(path)
         };
         self.ask_for_project(path, None, "project".into());
     }

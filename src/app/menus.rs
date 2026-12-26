@@ -22,6 +22,8 @@
 //! row's own key does what the row says. The make menu's filter takes the
 //! characters first (`make_menu.rs`).
 
+use std::path::{Path, PathBuf};
+
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
@@ -38,6 +40,21 @@ use crate::keymap::menu::{
 };
 use crate::keymap::{Action, ChordEntry};
 use crate::ui::status_segments::StatusSegment;
+
+/// What the rows of an open menu act on in the focused column: the folder in
+/// it, and for an entry's menu the entry, with the files that stand for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct About {
+    dir: PathBuf,
+    entry: Option<AboutEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AboutEntry {
+    name: String,
+    path: PathBuf,
+    selection: Vec<PathBuf>,
+}
 
 impl App {
     /// The focused column's cursor entry as a menu target, with its name for
@@ -101,7 +118,60 @@ impl App {
             self.note_staging_edits();
             rows.extend(self.archive_rows());
         }
-        self.show_menu(format!("{title}{}", self.all_keys_hint()), rows)
+        let about = match target {
+            Target::Entry(_) => Some(self.menu_about(Some(title.clone()))),
+            Target::Project(_) => Some(self.menu_about(None)),
+            _ => None,
+        };
+        let learned = self.show_menu(format!("{title}{}", self.all_keys_hint()), rows);
+        self.note_menu_about(about);
+        learned
+    }
+
+    /// What a menu opened now is about; `name` is its entry's.
+    fn menu_about(&self, name: Option<String>) -> About {
+        let c = self.state.cur();
+        let row = c.rows.get(c.cursor.index);
+        let entry = name.zip(row).map(|(name, row)| AboutEntry {
+            name,
+            path: row.path.clone(),
+            selection: self
+                .state
+                .selection_paths()
+                .into_iter()
+                .map(Path::to_path_buf)
+                .collect(),
+        });
+        About {
+            dir: c.listing.dir.clone(),
+            entry,
+        }
+    }
+
+    fn note_menu_about(&mut self, about: Option<About>) {
+        if let Some(menu) = self.view.chord_hint.as_mut().and_then(|h| h.menu.as_mut()) {
+            menu.about = about;
+        }
+    }
+
+    /// Close the open menu if its rows would act on another folder or entry
+    /// than the one it was opened for, as after a folder an agent opens (#60),
+    /// and say so.
+    pub(super) fn closed_a_menu_of_elsewhere(&mut self) -> bool {
+        let menu = self.view.chord_hint.as_ref().and_then(|h| h.menu.as_ref());
+        let Some(was) = menu.and_then(|menu| menu.about.clone()) else {
+            return false;
+        };
+        let name = was.entry.as_ref().map(|entry| entry.name.clone());
+        if self.menu_about(name) == was {
+            return false;
+        }
+        self.clear_chord_hint();
+        self.state.flash_info(was.entry.map_or_else(
+            || "nothing done: the menu was for the folder shown before".to_string(),
+            |entry| format!("nothing done: the menu was for {}", entry.name),
+        ));
+        true
     }
 
     /// `target`'s rows, each `(keys, label, entry)`, with the key that fires it
@@ -150,7 +220,9 @@ impl App {
     /// The git segment's menu: the repo's rows, `gM` among them.
     fn open_git_menu(&mut self) -> Option<Effect> {
         let rows = self.menu_rows(self.git_target());
-        self.show_menu(format!("git{}", self.all_keys_hint()), rows)
+        let learned = self.show_menu(format!("git{}", self.all_keys_hint()), rows);
+        self.note_menu_about(Some(self.menu_about(None)));
+        learned
     }
 
     /// Inside a mounted archive, a row for each `:archive` verb that would
@@ -402,6 +474,9 @@ impl App {
     /// A key while a menu is open: the menu's own, or any other, which closes
     /// the menu and is dispatched as though none had been open.
     pub(super) fn handle_menu_key(&mut self, key: KeyEvent) -> Result<Vec<Effect>> {
+        if key.code != KeyCode::Esc && self.closed_a_menu_of_elsewhere() {
+            return Ok(Vec::new());
+        }
         let plain = !key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);

@@ -166,7 +166,7 @@ impl App {
         // Run in the FOCUSED column's dir (like `;`/`$` shell spawns + every
         // other prompt op since per-column), so `!touch foo` lands where the
         // user is looking — column `b`'s worktree, not `a`/PROJECT_HOME.
-        let dir = self.state.cur().listing.dir.clone();
+        let dir = self.state.asked_dir().to_path_buf();
         self.start_capture_in(expanded, title_cmd, cmd_display, &dir);
     }
 
@@ -508,8 +508,7 @@ impl App {
     /// `:exec`: run the executable under the cursor as a `!` capture, as
     /// `!./name` would, so its output streams into the live pager.
     pub(super) fn execute_entry(&mut self) {
-        let cur = self.state.cur();
-        let Some(row) = cur.rows.get(cur.cursor.index) else {
+        let Some(row) = self.state.asked_row() else {
             self.state.flash_error("exec: nothing under the cursor");
             return;
         };

@@ -90,10 +90,10 @@ impl App {
         Some(FileOp::OpenFolder(Box::new(open)))
     }
 
-    /// End a chord half typed at the rows of `side`, which are giving way. A
-    /// `^a` chord isn't the list's, and one typed in another project isn't
-    /// this one's.
-    fn end_chord_of(&mut self, side: Side) {
+    /// End a chord half typed at the rows of `side`, which are giving way or
+    /// which an agent picks or filters. A `^a` chord isn't the list's, and one
+    /// typed in another project isn't this one's.
+    pub(in crate::app) fn end_chord_of(&mut self, side: Side) {
         let chord = self.state.resolver.pending_display();
         if self.is_at(side) && chord.is_some_and(|chord| !chord.contains('^')) {
             self.state.resolver.cancel();
@@ -276,18 +276,26 @@ impl App {
     }
 
     /// `side` is in a folder. If it is a `b` that opens, what it covers is its
-    /// to give back, and an `agents` one is where its next calls go.
+    /// to give back, and an `agents` one is where its next calls go. A user who
+    /// opens a folder in `a` stays there, with the keys typed for it, and the
+    /// agent's next calls go there too.
     fn settle_in(&mut self, side: Side, agents: bool) {
         if side == Side::Right {
             let opened = self.b_is_theirs();
+            let moves = opened && agents && !self.user_waits_in_a();
             let split = self.state.active_project_mut().vsplit.as_mut();
-            if let Some(split) = split.filter(|_| opened && agents) {
+            if let Some(split) = split.filter(|_| moves) {
                 split.focus = Side::Right;
             }
         }
         if agents {
             self.end_chord_of(side);
         }
+    }
+
+    /// Whether the user opens a folder in `a`, or the keys typed for one wait.
+    fn user_waits_in_a(&self) -> bool {
+        self.folder_is_opening(Side::Left) || self.state.folders.typed_ahead.is_some()
     }
 
     /// `opening` has landed in `side`, unless it led to a file (not a
@@ -365,7 +373,8 @@ impl App {
             return then;
         }
         then.extend(opening.effects);
-        then.extend(self.apply_lua_requests(opening.requests));
+        // What the script asked for after the folder is for the folder.
+        then.extend(self.answering(None, |app| app.apply_lua_requests(opening.requests)));
         if !typed.is_empty() {
             self.state.folders.typed_ahead = Some(TypedAhead {
                 project: self.state.active,

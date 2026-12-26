@@ -187,6 +187,12 @@ impl App {
                 .flash_error("lua is disabled (--no-lua / :lua off)");
             return Some(Vec::new());
         }
+        // The script reads the column as it is now.
+        if self.state.list_has_changed() {
+            self.state
+                .flash_info(format!(":{name} not run: the list has changed since"));
+            return Some(Vec::new());
+        }
         if self.lua_busy_flash() {
             return Some(Vec::new());
         }
@@ -217,13 +223,15 @@ impl App {
     /// successful submit, record `lua_inflight` (the `name` is the runaway
     /// modal's display label) so the watchdog can raise the "keep waiting?"
     /// prompt if the job runs past `LUA_RUNAWAY_SOFT`. With nothing in flight,
-    /// also record the project it was started in (`lua_origin`).
+    /// also record the project it was started in (`lua_origin`) and the list
+    /// (`lua_events.asked_on`).
     pub(super) fn submit_lua_job(&mut self, name: String, job: LuaJob) {
         if let Some(worker) = self.runtime.lua.as_ref() {
             match worker.submit(job) {
                 Ok(()) => {
                     if self.runtime.lua_inflight.is_none() {
                         self.runtime.lua_origin = self.state.active;
+                        self.runtime.lua_events.asked_on = Some(Box::new(self.state.list_now()));
                     }
                     self.runtime.lua_inflight = Some(LuaInflight {
                         name,
@@ -248,6 +256,9 @@ impl App {
     /// a run that lands while `^d`'s session jar starts, as keys are then
     /// (`App::input_held_for_handover`): the spyc there restores the session
     /// as saved.
+    ///
+    /// If the list has changed since the run was started, by an agent's folder
+    /// or picks, its requests act on the files and folder there were then.
     pub(super) fn handle_lua_done(&mut self) -> (bool, Vec<Effect>) {
         let Some(worker) = self.runtime.lua.as_ref() else {
             return (false, Vec::new());
@@ -299,7 +310,10 @@ impl App {
                 dropped |= !outcome.requests.is_empty();
                 continue;
             }
-            effects.extend(self.apply_lua_requests(outcome.requests));
+            let on = self.runtime.lua_events.asked_on.take();
+            let on = on.filter(|on| self.state.is_not_the_list(on));
+            effects.extend(self.answering(on, |app| app.apply_lua_requests(outcome.requests)));
+            self.runtime.lua_events.asked_on = Some(Box::new(self.state.list_now()));
         }
         if dropped && held {
             self.state.flash_info(format!(

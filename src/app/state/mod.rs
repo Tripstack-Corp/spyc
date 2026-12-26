@@ -664,12 +664,9 @@ impl AppState {
         let p = self.active_project();
         let browse_dir = || self.cur_real_dir().to_path_buf();
         match mode {
-            crate::config::NewTabCwd::WorktreeRoot => self
-                .cur()
-                .git_cache
-                .current_repo_root
-                .clone()
-                .unwrap_or_else(browse_dir),
+            crate::config::NewTabCwd::WorktreeRoot => {
+                self.asked_repo_root().unwrap_or_else(browse_dir)
+            }
             crate::config::NewTabCwd::ProjectHome => {
                 p.home.clone().unwrap_or_else(|| p.start_dir.clone())
             }

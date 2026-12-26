@@ -232,7 +232,7 @@ impl App {
                 bytes: payload,
                 tab_id,
             },
-            on_ok: Some(on_ok),
+            on_ok: Some(on_ok.into()),
             err_prefix: Some("pipe failed"),
         }]
     }

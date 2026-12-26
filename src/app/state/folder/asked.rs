@@ -1,0 +1,146 @@
+//! What a prompt was opened on (#60). A folder an agent opens, a refresh or an
+//! agent's picks may change the list while the user types, and the answer is
+//! for what they saw as the prompt opened. So each prompt keeps that, and while
+//! it is answered [`AppState::selection_paths`], [`AppState::asked_dir`] and
+//! the like give it in place of the list as it is now. With no prompt being
+//! answered they give the list.
+
+use std::path::{Path, PathBuf};
+
+use crate::app::state::AppState;
+use crate::app::{Mode, RowData};
+use crate::fs::EntryKind;
+use crate::shell::PanePath;
+
+/// The focused column as a prompt was opened on it.
+#[derive(Debug, Clone)]
+pub struct AskedOn {
+    dir: PathBuf,
+    selection: Vec<PanePath>,
+    row: Option<AskedRow>,
+    repo_root: Option<PathBuf>,
+}
+
+/// The entry under the cursor.
+#[derive(Debug, Clone)]
+pub struct AskedRow {
+    pub path: PathBuf,
+    pub display: String,
+    pub kind: EntryKind,
+    pub deleted: bool,
+}
+
+impl AskedOn {
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+}
+
+impl From<&RowData> for AskedRow {
+    fn from(row: &RowData) -> Self {
+        Self {
+            path: row.path.clone(),
+            display: row.display.clone(),
+            kind: row.kind,
+            deleted: row.deleted,
+        }
+    }
+}
+
+impl AppState {
+    fn row_now(&self) -> Option<AskedRow> {
+        let col = self.cur();
+        col.rows.get(col.cursor.index).map(AskedRow::from)
+    }
+
+    /// What the user works on now, or in the prompt being answered.
+    pub(in crate::app) fn list_now(&self) -> AskedOn {
+        AskedOn {
+            dir: self.asked_dir().to_path_buf(),
+            selection: self.selection_pane_paths(),
+            row: self.asked_row(),
+            repo_root: self.asked_repo_root(),
+        }
+    }
+
+    /// Whether the list shows another folder than `on`, or has other files
+    /// under the cursor or picked.
+    pub(in crate::app) fn is_not_the_list(&self, on: &AskedOn) -> bool {
+        let now = self.row_now();
+        on.dir != self.cur().listing.dir
+            || on.row.as_ref().map(|row| &row.path) != now.as_ref().map(|row| &row.path)
+            || !(on.selection.iter().map(|p| p.path.as_path())).eq(self.selection_now())
+    }
+
+    /// [`Self::is_not_the_list`], of what the prompt being answered was opened
+    /// on.
+    pub(in crate::app) fn list_has_changed(&self) -> bool {
+        let on = self.folders.answering.as_ref();
+        on.is_some_and(|on| self.is_not_the_list(on))
+    }
+
+    /// Have the prompt on screen keep what it was opened on, if it is new. One
+    /// that another's answer opened is on what the first was.
+    pub(in crate::app) fn note_asked_on(&mut self) {
+        if !matches!(&self.mode, Mode::Prompting(prompt) if prompt.asked_on.is_none()) {
+            return;
+        }
+        let answering = self.folders.answering.clone();
+        let on = answering.unwrap_or_else(|| Box::new(self.list_now()));
+        if let Mode::Prompting(prompt) = &mut self.mode {
+            prompt.asked_on = Some(on);
+        }
+    }
+
+    /// The selection of the prompt being answered.
+    pub(in crate::app::state) fn asked_selection(&self) -> Option<&[PanePath]> {
+        let on = self.folders.answering.as_ref();
+        on.map(|on| on.selection.as_slice())
+    }
+
+    /// The folder the user works in: the focused column's, or the one the
+    /// prompt being answered was opened on.
+    pub(in crate::app) fn asked_dir(&self) -> &Path {
+        let on = self.folders.answering.as_ref();
+        on.map_or(self.cur().listing.dir.as_path(), |on| on.dir.as_path())
+    }
+
+    /// The root of the repository [`Self::asked_dir`] is in.
+    pub(in crate::app) fn asked_repo_root(&self) -> Option<PathBuf> {
+        match &self.folders.answering {
+            Some(on) => on.repo_root.clone(),
+            None => self.cur().git_cache.current_repo_root.clone(),
+        }
+    }
+
+    /// The root a search walks, as [`Self::tool_root`] gives a column's.
+    pub(in crate::app) fn asked_tool_root(&self) -> PathBuf {
+        self.asked_repo_root()
+            .or_else(|| self.active_project().home.clone())
+            .unwrap_or_else(|| self.asked_dir().to_path_buf())
+    }
+
+    /// The entry the user works on.
+    pub(in crate::app) fn asked_row(&self) -> Option<AskedRow> {
+        match &self.folders.answering {
+            Some(on) => on.row.clone(),
+            None => self.row_now(),
+        }
+    }
+
+    /// Whether the list has gone to another folder since the prompt being
+    /// answered was opened.
+    pub(in crate::app) fn list_has_moved(&self) -> bool {
+        self.asked_dir() != self.cur().listing.dir
+    }
+
+    /// `path` as typed at the prompt being answered: once the list has left the
+    /// folder it was typed in, a relative one says which that was.
+    pub(in crate::app) fn as_typed(&self, path: PathBuf) -> PathBuf {
+        if self.list_has_moved() {
+            self.asked_dir().join(path)
+        } else {
+            path
+        }
+    }
+}

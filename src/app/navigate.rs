@@ -89,7 +89,7 @@ impl App {
         if target.is_empty() {
             return Vec::new();
         }
-        let path = crate::paths::expand(target);
+        let path = self.state.as_typed(crate::paths::expand(target));
         self.ask_for_folder(Want::new(path, Seek::LeadsTo, "jump"))
             .map(Effect::FileOp)
             .into_iter()

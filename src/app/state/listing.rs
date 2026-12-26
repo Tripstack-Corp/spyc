@@ -620,14 +620,14 @@ impl AppState {
     /// and non-existent paths with a descriptive error.
     pub fn resolve_dir_arg(&self, arg: &str) -> std::result::Result<PathBuf, String> {
         let target = if arg == "." {
-            self.cur().listing.dir.clone()
+            self.asked_dir().to_path_buf()
         } else {
             crate::paths::expand(arg)
         };
         let abs = if target.is_absolute() {
             target
         } else {
-            self.cur().listing.dir.join(&target)
+            self.asked_dir().join(&target)
         };
         let canon = std::fs::canonicalize(&abs).map_err(|e| e.to_string())?;
         if !canon.is_dir() {

@@ -222,8 +222,8 @@ fn a_chord_disarms_a_half_typed_graveyard_dd() {
         app.set_pane_focus(false);
 
         press(&mut app, &[key('d')]);
-        assert!(app.view.graveyard_pending_d, "d arms dd");
+        assert!(app.view.graveyard_pending_d.is_some(), "d arms dd");
         press(&mut app, &[ctrl('a')]);
-        assert!(!app.view.graveyard_pending_d, "^a disarms it");
+        assert!(app.view.graveyard_pending_d.is_none(), "^a disarms it");
     });
 }

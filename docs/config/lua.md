@@ -67,8 +67,10 @@ reports how many maps and commands it registered.
   e.g. `git_blame`), with an optional count (`spyc.action("down", 3)`), and
   `spyc.cmd("<:command>")`. What a script asks for after `spyc.navigate`, or
   after an action that opens a folder (`enter_or_display`, `enter_or_edit`),
-  waits until the folder is open. `set_mark` and `jump_mark` need a mark letter,
-  so reach them through `spyc.cmd`.
+  waits until the folder is open. If the list changes while the script runs, as when
+  an agent opens a folder, what it asks for is for the files that were selected
+  as it started. `set_mark` and `jump_mark` need a mark letter, so reach them
+  through `spyc.cmd`.
 - **Talk to the user:** `spyc.notify(msg)`, `spyc.warn(msg)`.
 
 ## Safety

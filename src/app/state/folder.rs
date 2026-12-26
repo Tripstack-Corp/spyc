@@ -12,10 +12,12 @@ use super::find_repo_root;
 use super::git::{HeadBranch, RepoPlace, Walk, read_head_branch, walk_status};
 use crate::fs::Listing;
 
+mod asked;
 mod install;
 mod opening;
 mod project;
 mod seek;
+pub(in crate::app) use asked::AskedOn;
 pub(in crate::app) use opening::{
     After, DROPPED, FolderAsked, FolderOpen, Folders, Found, Opening, TypedAhead, Want,
 };

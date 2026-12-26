@@ -125,7 +125,8 @@ on the folder you are in, and after a moment the prompt line says `opening`.
 - **A folder you gave up on can be tried again.** The first few tries each ask
   the disk afresh. After four, a try waits for what those find, so it opens as
   soon as one is answered. Once 32 are waiting in all, no other folder is
-  opened until one is answered, and spyc says so.
+  opened until one is answered, and spyc says so. Agents may have 16 of those
+  waiting, so what they ask for leaves you the rest.
 
 This holds however you got there: `Enter`, `e`, `u`, `:cd`, the keys that go to
 a known place (`gh`, `gs`, `gp`, `gw`, marks), `J` and its history, a harpoon
@@ -143,6 +144,15 @@ it opens.
 - **A folder an agent opens** takes no key from you. What you type at the list
   is for the rows you see until it opens, and `Esc` there gives it up. If you
   open a folder first, the agent is told to try again once it has opened.
+  A column `b` it opens doesn't take the keyboard from a folder you are opening
+  in `a`.
+- **A prompt is about what you saw as you opened it.** If the list goes to
+  another folder while you type, `c`, `M`, `!`, `;`, `:`, `+` and the others
+  still act on the files you had selected and in the folder you were in. A
+  pattern to pick by, or a `:` command of your own in Lua, then does nothing
+  and says so.
+- **A menu is for the entry it names.** If the list has changed under it, its
+  next key does nothing but close it, and spyc says so.
 - **Some things still wait for a disk that doesn't answer**, and all of spyc
   with them: a start in a folder there, before spyc has drawn anything, and
   restoring a session with a folder or a tab there. A project on a healthy disk

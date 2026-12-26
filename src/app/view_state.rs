@@ -175,6 +175,8 @@ pub struct MenuState {
     /// A make menu's targets and the filter typed over them, which its rows
     /// are rebuilt from; `None` in any other menu.
     pub(super) make: Option<super::make_menu::MakeMenu>,
+    /// What its rows act on in the list; `None` in a menu of anything else.
+    pub(super) about: Option<super::menus::About>,
 }
 
 /// A brief spice-heat border-pulse flash, the visual bell. `start` times the
@@ -401,8 +403,9 @@ pub struct ViewState {
     pub(super) chord_hint_due: Option<std::time::Instant>,
     /// Active Quick Select picker (`^a u`).
     pub(super) quick_select: Option<crate::pane::quick_select::QuickSelect>,
-    /// `dd` arming for the graveyard view (first `d` arms, second deletes).
-    pub(super) graveyard_pending_d: bool,
+    /// `dd` arming for the graveyard view: what the first `d` was typed on, which
+    /// the second deletes.
+    pub(super) graveyard_pending_d: Option<super::graveyard::HalfPurge>,
     /// `gg` arming for the graveyard view (jump to top).
     pub(super) graveyard_pending_g: bool,
     /// TTL cache for the active pane's status-line session short-id.
@@ -412,6 +415,8 @@ pub struct ViewState {
     pub(super) pending_history_pick: Option<LineEditor>,
     /// Which history `pending_history_pick` edits, set with it.
     pub(super) history_pick_kind: super::session::EditedHistory,
+    /// What the prompt a history popup was opened from was opened on.
+    pub(super) history_asked_on: Option<Box<super::state::folder::AskedOn>>,
     /// Snapshot of jump-history entries for the `J`-prompt popup.
     pub(super) pending_jump_history: Option<Vec<String>>,
     pub(super) history_pending_g: bool,
@@ -695,11 +700,12 @@ impl ViewState {
             chord_hint: None,
             chord_hint_due: None,
             quick_select: None,
-            graveyard_pending_d: false,
+            graveyard_pending_d: None,
             graveyard_pending_g: false,
             agent_status_cache: None,
             pending_history_pick: None,
             history_pick_kind: super::session::EditedHistory::Shell,
+            history_asked_on: None,
             pending_jump_history: None,
             history_pending_g: false,
             scroll_pending_g: false,
