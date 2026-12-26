@@ -180,8 +180,10 @@ impl App {
             self.state.flash_info(said);
             return Some(true);
         }
+        let doubt = far.jar().doubt;
+        far.asks_about(doubt);
         let label = spyc_jar::clean::shown_name(&self.active_tab_label());
-        let question = far.jar().doubt.map_or_else(
+        let question = doubt.map_or_else(
             || {
                 format!(
                     "restart '{label}'? Its program may still run on {host}: y ends it there, \
@@ -192,6 +194,38 @@ impl App {
         );
         self.state.mode = Mode::Prompting(Prompt::simple(PromptKind::RestartPane, question));
         Some(true)
+    }
+
+    /// The question `^a R` asked of the active tab was turned down.
+    pub(super) fn far_restart_turned_down(&self) {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        if let Some(far) = tabs.and_then(|t| t.active_info().far.as_ref()) {
+            far.asks_about(None);
+        }
+    }
+
+    /// The starts of the tabs `landed` have come to an end. A question that
+    /// stands about the active one, on another host, was asked while its
+    /// program was on its way: with none come it goes, never swapped for another
+    /// that a key already on its way would answer.
+    pub(super) fn far_question_outdated(&mut self, landed: &[String]) {
+        let key = match &self.state.mode {
+            Mode::Prompting(p) if matches!(p.kind, PromptKind::RestartPane) => "^a R",
+            Mode::Prompting(p) if matches!(p.kind, PromptKind::ClosePane) => "^a x",
+            _ => return,
+        };
+        let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
+            return;
+        };
+        let (info, pane) = (tabs.active_info(), tabs.active());
+        let asked_of = info.far.is_some() && landed.contains(&info.id);
+        if !asked_of || pane.jarred() || pane.starting() {
+            return;
+        }
+        self.state.mode = Mode::Normal;
+        self.view.needs_full_repaint = true;
+        let said = format!("this tab changed before you answered; press {key} again");
+        self.state.flash_info(said);
     }
 
     /// The host the active tab's program runs on, when it is another one.

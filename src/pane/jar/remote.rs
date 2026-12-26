@@ -94,6 +94,9 @@ pub struct FarJar {
     heard: bool,
     /// Why its host couldn't say that it has gone.
     pub doubt: Option<Doubt>,
+    /// The doubt `^a R` last asked the user about, for a yes to answer that one
+    /// alone.
+    asked_about: Option<Doubt>,
     /// Why spyc last failed to reach it while its host said it ran.
     trouble: String,
     /// Nothing more is started for this pane of the tab: it closed, or
@@ -318,6 +321,12 @@ impl FarTab {
                 };
             }
         }
+    }
+
+    /// `^a R` asks about `doubt`, or its question was turned down: a yes starts
+    /// another program for that doubt alone, not for one found since.
+    pub fn asks_about(&self, doubt: Option<Doubt>) {
+        self.lock().asked_about = doubt;
     }
 
     /// Its jar, as last known.
@@ -659,12 +668,12 @@ impl Reached<'_> {
             .map_err(|e| Unsettled::Unknown(e.to_string()))?;
         match word {
             Word::Unknown(why) => Err(Unsettled::Unknown(shown(&why))),
-            Word::Left(pid) => Ok(self.in_doubt(Doubt::Left(pid), jar.doubt)),
-            Word::Elsewhere => Ok(self.in_doubt(Doubt::Elsewhere, jar.doubt)),
+            Word::Left(pid) => Ok(self.in_doubt(Doubt::Left(pid), jar.asked_about)),
+            Word::Elsewhere => Ok(self.in_doubt(Doubt::Elsewhere, jar.asked_about)),
             // SPYC-TRAP(remote-gone-on-evidence): no record of a program that
             // ran, or of a start sent to another machine or boot, isn't its end.
             Word::Never if jar.heard || !jar.was_sent_to(&self.at) => {
-                Ok(self.in_doubt(Doubt::NoRecord, jar.doubt))
+                Ok(self.in_doubt(Doubt::NoRecord, jar.asked_about))
             }
             Word::Runs(instance) => {
                 if let (Some(instance), false) = (&instance, jar.instance.is_empty())
@@ -681,11 +690,11 @@ impl Reached<'_> {
                     now.instance = instance;
                 }
                 now.heard = true;
-                now.doubt = None;
+                (now.doubt, now.asked_about) = (None, None);
                 drop(now);
                 // One in doubt that runs after all is taken back: the user
                 // was asked about another, not about ending this one.
-                if self.start.reason == Why::Again && !own && jar.doubt.is_none() {
+                if self.start.reason == Why::Again && !own && jar.asked_about.is_none() {
                     return if jar.asked {
                         self.end_far_program()
                     } else {
@@ -734,7 +743,9 @@ impl Reached<'_> {
             tab.forget_far_jar(&self.start.place);
             return Next::Start;
         }
-        tab.lock().doubt = Some(doubt);
+        let mut jar = tab.lock();
+        (jar.doubt, jar.asked_about) = (Some(doubt), None);
+        drop(jar);
         let why = doubt.screen(&tab.host);
         Next::Done(Box::new(super::ended(
             &why,

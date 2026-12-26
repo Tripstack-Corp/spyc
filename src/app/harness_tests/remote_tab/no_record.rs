@@ -447,6 +447,67 @@ fn a_killed_jars_program_that_lives_isnt_doubled() {
     });
 }
 
+/// The question the user has before them.
+fn standing(app: &App) -> Option<String> {
+    match &app.state.mode {
+        Mode::Prompting(p) => Some(p.prefix.clone()),
+        Mode::Normal => None,
+    }
+}
+
+/// A question asked while the tab's start was on its way says nothing of what
+/// that start then found: `^a R`'s and `^a x`'s go, and a yes that came before
+/// that starts nothing.
+#[test]
+fn a_question_older_than_what_the_start_found_starts_nothing() {
+    let Some(scene) = Scene::new("rt-old-ask") else {
+        return;
+    };
+    scene.run(|scene| {
+        let _ends = EndsAll(scene);
+        let mut app = scene.app();
+        app.dispatch_command(&format!("tab @rt-old-ask {}", stubborn(scene)));
+        lands_jarred(&mut app);
+        let first = scene.start(1);
+        let (manifest, _) = saved(&mut app);
+        kill(jar_of(scene));
+        crashes(scene, app);
+        let pid = format!("pid {first}");
+        let restored = || {
+            let mut app = scene.app();
+            app.restore_session(&manifest);
+            app
+        };
+
+        for (key, press) in [
+            ("^a R", App::restart_active_tab as fn(&mut App)),
+            ("^a x", App::close_active_tab),
+        ] {
+            let mut app = restored();
+            press(&mut app);
+            assert!(standing(&app).is_some(), "premise: {key} asks");
+            settles(&mut app);
+            assert_eq!(standing(&app), None, "{key} asks of a tab that has changed");
+            let said = app.flash_text().unwrap_or_default();
+            assert!(said.contains(key), "no word of the question: {said}");
+            left_alone(scene, &mut app, &pid);
+            assert!(asked(&mut app).contains("another copy"));
+            std::mem::forget(app);
+        }
+
+        let mut app = restored();
+        app.restart_active_tab();
+        eventually("the start to find it", || {
+            let far = tabs(&mut app).active_info().far.as_ref();
+            far.expect("a remote tab").jar().doubt.is_some()
+        });
+        app.handle_key(key('y')).expect("answer y");
+        left_alone(scene, &mut app, &pid);
+        assert!(alive(first));
+        std::mem::forget(app);
+    });
+}
+
 /// What a killed jar's program left running in its session counts as it does
 /// for a local tab, its own process gone.
 #[test]

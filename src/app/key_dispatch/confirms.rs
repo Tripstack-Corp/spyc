@@ -345,6 +345,7 @@ impl App {
         if confirmed {
             self.restart_active_tab_now();
         } else {
+            self.far_restart_turned_down();
             self.view.needs_full_repaint = true;
         }
         Vec::new()

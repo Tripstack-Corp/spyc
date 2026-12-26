@@ -751,7 +751,8 @@ the terminal's type.
   one's home directory; or the `spyc-jar` there was killed and the program runs on without
   it. `^a R` then asks before it starts another copy, which may run beside the first. While
   you don't, `spyc -r` looks again each time, and takes the program back if the host has it
-  after all. A host that has only restarted starts the tab again as `spyc -r` does any other.
+  after all. A question from `^a R` or `^a x` that still stands as the tab comes to this goes,
+  as it was asked of a program on its way back: press the key again. A host that has only restarted starts the tab again as `spyc -r` does any other.
 - **An agent given a prompt** on its command line gets it once, as it does here
   ([details](projects.md)): a tab whose program has gone comes back unstarted, and `^a R`
   starts it, sending any prompt again. This holds for codex too.

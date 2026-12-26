@@ -19,7 +19,9 @@ pub fn end_there(tab: &FarTab) -> Result<(), String> {
         watch: None,
     };
     // A yes to it was to another program's start, not to forgetting this one.
-    tab.lock().doubt = None;
+    let mut jar = tab.lock();
+    (jar.doubt, jar.asked_about) = (None, None);
+    drop(jar);
     let mut pace = Pace::new();
     let mut why = String::new();
     for _ in 0..END_TRIES {

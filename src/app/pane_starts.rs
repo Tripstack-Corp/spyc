@@ -755,6 +755,7 @@ impl App {
                 self.end_unwanted_start(start.pane, start.left);
             }
         }
+        self.far_question_outdated(&tabs);
         self.remake_links(&tabs);
         for note in crate::pane::jar::take_token_notes() {
             self.state.flash_info(note);
