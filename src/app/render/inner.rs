@@ -213,6 +213,7 @@ impl App {
                     },
                     rect,
                 );
+                self.view.part_ground(frame.buffer_mut(), rect);
                 // Keep the host terminal cursor hidden on this reading surface.
                 // PaneWidget still paints a main-screen block from the held grid;
                 // live cursor placement resumes on release.
@@ -232,6 +233,7 @@ impl App {
                     crate::app::util::place_pty_cursor_from_screen(frame, screen, rect);
                 }
             });
+            self.view.part_ground(frame.buffer_mut(), rect);
             // Quick Select labels paint *over* the live pane widget so the user
             // keeps the output as context, whatever is drawn above the pane.
             self.render_quick_select_overlay(frame, rect);
@@ -616,6 +618,7 @@ impl App {
                         crate::app::util::place_pty_cursor_from_screen(frame, screen, rect);
                     }
                 });
+                self.view.part_ground(frame.buffer_mut(), rect);
             } else if let Some(view) = self.view.project().pager_right.as_ref() {
                 // `b`'s own `D` TopPane pager.
                 crate::ui::pager::render(frame, rect, view, &self.view.theme);
@@ -805,6 +808,7 @@ impl App {
                 crate::app::util::place_pty_cursor_from_screen(frame, screen, overlay_area);
             }
         });
+        self.view.part_ground(frame.buffer_mut(), overlay_area);
         // Show a dismiss prompt when the subprocess has exited.
         if self.view.project().overlay_awaiting_dismiss && overlay_area.height > 0 {
             use ratatui::{

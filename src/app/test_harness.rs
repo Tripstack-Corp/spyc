@@ -28,7 +28,10 @@ impl App {
                 context_path,
                 false,
                 false,
-                crate::ui::color_depth::ColorDepth::TrueColor,
+                crate::ui::color_depth::Colours {
+                    depth: crate::ui::color_depth::ColorDepth::TrueColor,
+                    none: false,
+                },
                 active,
             ),
             exit_summary: None,

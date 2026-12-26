@@ -192,10 +192,7 @@ impl App {
     /// pane widget so labels paint over the live terminal grid; small
     /// inverted-colour cells next to each match's start position.
     pub fn render_quick_select_overlay(&self, frame: &mut Frame, pane_rect: ratatui::layout::Rect) {
-        use ratatui::{
-            style::{Color, Modifier, Style},
-            widgets::Paragraph,
-        };
+        use ratatui::style::{Color, Modifier, Style};
         let Some(qs) = self.view.quick_select.as_ref() else {
             return;
         };
@@ -251,10 +248,15 @@ impl App {
             {
                 continue;
             }
-            frame.render_widget(
-                Paragraph::new(ratatui::text::Span::styled(text, style)),
-                label_rect,
-            );
+            // Over the program's own backgrounds, which mono may draw as it
+            // draws the label's.
+            for (position, letter) in label_rect.positions().zip(text.chars()) {
+                if let Some(cell) = frame.buffer_mut().cell_mut(position) {
+                    let bg = style.bg.unwrap_or_default();
+                    let over = self.view.theme.mark(cell.style(), bg);
+                    cell.set_char(letter).set_style(over.patch(style));
+                }
+            }
         }
     }
 }

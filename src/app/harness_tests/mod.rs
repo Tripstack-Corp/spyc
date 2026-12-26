@@ -581,6 +581,7 @@ mod mcp;
 mod mcp_answers;
 mod mcp_bind;
 mod never_twice;
+mod no_colour;
 mod pager_click_away;
 mod pager_resize;
 mod pager_tail;

@@ -569,6 +569,11 @@ impl PagerView {
         }
     }
 
+    /// Whether a search has marked the lines it hit.
+    pub(super) const fn is_searched(&self) -> bool {
+        matches!(self.search, Search::Active { .. })
+    }
+
     /// Current search status for the footer line (e.g. `/foo 3/17`).
     pub(super) fn status_text(&self) -> Option<String> {
         if let Some(sel) = self.visual {
