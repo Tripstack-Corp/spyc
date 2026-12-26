@@ -145,8 +145,9 @@ impl App {
         if self.apply_makefile_reads(terminal, foreground_exec) {
             ctx.draw.mark(3);
         }
-        // A `:pane-info` read landed (woke via `Wake::PaneInfo`).
-        if self.apply_pane_info_reads() {
+        // A `:pane-info` read (`Wake::PaneInfo`) or a remote host's connect
+        // (`Wake::Remote`) landed.
+        if self.apply_pane_info_reads() | self.apply_remote_outcomes() {
             ctx.draw.mark(3);
         }
 
@@ -170,8 +171,10 @@ impl App {
 
         // Vsplit preview reloads (woke us via `Message::Wake(Wake::PreviewReload)`) —
         // install the rebuilt right-column view, preserving scroll. Always
-        // drained here; the apply re-kicks if a save landed mid-render.
-        if self.apply_preview_reloads() {
+        // drained here; the apply re-kicks if a save landed mid-render. And a
+        // look at a repository's files that found something new
+        // (`Wake::GitLook`), before the flush that sends the walk it asks for.
+        if self.apply_preview_reloads() | self.apply_git_looks() {
             ctx.draw.mark(3);
         }
 
@@ -226,9 +229,52 @@ impl App {
         // drain + `mark_exited` finalized `is_closed` and BEFORE `recv` (see
         // `snapshot_pane_routing`).
         self.snapshot_pane_routing();
-        if self.apply_agent_hud_updates() {
+        if self.apply_agent_hud_updates() | self.apply_claim_looks() {
             ctx.draw.mark(3);
         }
+    }
+
+    /// What each agent is doing, and the views that show it, each step after
+    /// the ones it reads.
+    fn settle_agents(
+        &mut self,
+        now_pre: std::time::Instant,
+        ctx: &mut RunCtx,
+        terminal: &mut Tui,
+        foreground_exec: &ForegroundExec,
+    ) {
+        // #544: a shell tab's agent, from its foreground, before the scrape and
+        // activity settles below ask which agent each tab runs.
+        if self.settle_shell_agents(now_pre, ctx) {
+            ctx.draw.mark(3);
+        }
+
+        // Viewport scan: bounded Codex delay; other agents wait for quiet. Runs
+        // BEFORE settle_agent_activity so scrape_status is fresh. Armed only
+        // while a dirty tab exists ⇒ idle stays 0 dps.
+        if self.settle_scrape_quiet(now_pre, ctx) {
+            ctx.draw.mark(3);
+        }
+
+        // Derive each agent tab's Working/Idle from the `last_output_at`
+        // stamped in `drain_pane_output`, advance the spicy pulse frame, and
+        // arm AgentIdle (flip Working→Idle) + AgentAnim (pulse while working).
+        // Idle when all tabs quiet ⇒ both disarmed ⇒ 0 dps preserved (see
+        // `settle_agent_activity`).
+        let (agent_draw, agent_fx) = self.settle_agent_activity(now_pre, ctx);
+        if agent_draw {
+            ctx.draw.mark(3);
+        }
+        if !agent_fx.is_empty() {
+            self.run_effects(agent_fx, terminal, foreground_exec);
+        }
+        // The agent board in view shows what that walk settled.
+        if self.settle_agent_board(now_pre, ctx) {
+            ctx.draw.mark(3);
+        }
+
+        let hud_fx = self.settle_agent_hud(now_pre, ctx);
+        self.run_effects(hud_fx, terminal, foreground_exec);
     }
 
     /// The pre-`recv` timers, debounces and reconciles, against one clock read.
@@ -273,34 +319,7 @@ impl App {
             ctx.draw.mark(3);
         }
 
-        // #544: a shell tab's agent, from its foreground, before the scrape and
-        // activity settles below ask which agent each tab runs.
-        if self.settle_shell_agents(now_pre, ctx) {
-            ctx.draw.mark(3);
-        }
-
-        // Viewport scan: bounded Codex delay; other agents wait for quiet. Runs
-        // BEFORE settle_agent_activity so scrape_status is fresh. Armed only
-        // while a dirty tab exists ⇒ idle stays 0 dps.
-        if self.settle_scrape_quiet(now_pre, ctx) {
-            ctx.draw.mark(3);
-        }
-
-        // Derive each agent tab's Working/Idle from the `last_output_at`
-        // stamped in `drain_pane_output`, advance the spicy pulse frame, and
-        // arm AgentIdle (flip Working→Idle) + AgentAnim (pulse while working).
-        // Idle when all tabs quiet ⇒ both disarmed ⇒ 0 dps preserved (see
-        // `settle_agent_activity`).
-        let (agent_draw, agent_fx) = self.settle_agent_activity(now_pre, ctx);
-        if agent_draw {
-            ctx.draw.mark(3);
-        }
-        if !agent_fx.is_empty() {
-            self.run_effects(agent_fx, terminal, foreground_exec);
-        }
-
-        let hud_fx = self.settle_agent_hud(now_pre, ctx);
-        self.run_effects(hud_fx, terminal, foreground_exec);
+        self.settle_agents(now_pre, ctx, terminal, foreground_exec);
 
         // One jar at a time to this build, once its tab is between turns (after
         // the activity settle above).
@@ -397,6 +416,11 @@ impl App {
             self.run_effects(startup_fx, terminal, foreground_exec);
         }
 
+        // The keys typed for a folder that has opened, after the `spyc -c`
+        // commands, which came first.
+        self.settle_typed_ahead(ctx, terminal, foreground_exec);
+        self.settle_folder_notice(now_pre, ctx);
+
         // A project re-homed (`Space P`, `:project`, `gS`, a `spyc -c` one
         // just above, `-r`) reads the files that name its new place, before
         // the mouse mode reads `[mouse]` below.
@@ -421,8 +445,9 @@ impl App {
 
         // Execute writable MCP commands buffered into `ctx.mcp_pending` (see
         // `drain_mcp_pending` — kept at this early loop position for the
-        // 5s read-after-write timeout contract).
-        if self.drain_mcp_pending(ctx) {
+        // 5s read-after-write timeout contract), then who claimed which file,
+        // which such a call may have changed.
+        if self.drain_mcp_pending(ctx) | self.settle_claimed_files() {
             ctx.draw.mark(3);
         }
 
@@ -430,6 +455,7 @@ impl App {
         // `release_scope` may have landed in the drain just above) + honour
         // their deadlines. Armed only while a waiter is parked ⇒ 0 dps idle.
         self.settle_scope_waiters(now_pre, ctx);
+        self.settle_folders();
 
         // Drain the git-worker results buffered into `ctx.git_pending` — the
         // SOLE apply/count/take site (see `drain_git_pending`).

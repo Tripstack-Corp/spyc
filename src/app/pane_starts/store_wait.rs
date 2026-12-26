@@ -52,15 +52,21 @@ impl App {
                 ctx.scheduler.arm(Deadline::StoreNotice, now + left);
                 false
             }
-            Notice::Say => {
-                self.runtime.jar_upgrades.store_wait_said = true;
-                self.state.flash_info(format!(
-                    "spyc-jar hasn't started after {} s: tabs and ! commands wait for it, and start once it does",
-                    STORE_NOTICE_AFTER.as_secs()
-                ));
-                true
-            }
+            Notice::Say => self.say_slow_store(),
         }
+    }
+
+    /// It waits while an error shows. Whether it said it now.
+    fn say_slow_store(&mut self) -> bool {
+        if self.state.error_shows() {
+            return false;
+        }
+        self.runtime.jar_upgrades.store_wait_said = true;
+        self.state.flash_info(format!(
+            "spyc-jar hasn't started after {} s: tabs and ! commands wait for it, and start once it does",
+            STORE_NOTICE_AFTER.as_secs()
+        ));
+        true
     }
 }
 
@@ -80,5 +86,18 @@ mod tests {
         assert_eq!(notice(due, true, true), Notice::Nothing);
         assert_eq!(notice(due, false, false), Notice::Nothing);
         assert_eq!(notice(None, true, false), Notice::Nothing);
+    }
+
+    /// It comes once the error has gone, not in its place.
+    #[test]
+    fn a_slow_store_takes_no_errors_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::test_app(dir.path().to_path_buf());
+        app.state.flash_error("not put: File too large");
+        assert!(!app.say_slow_store());
+        assert_eq!(app.flash_text(), Some("not put: File too large"));
+        app.state.flash = None;
+        assert!(app.say_slow_store());
+        assert!(app.runtime.jar_upgrades.store_wait_said);
     }
 }

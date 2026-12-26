@@ -112,8 +112,11 @@ intraline = "char"             # intra-line highlight granularity: "char" | "wor
 [delete]
 confirm = true                 # y/N prompt before R / dd; false = yolo (still recoverable in the graveyard)
 
+[remote.hosts]
+buildbox = "buildbox"          # a host for `:remote connect`: its name, then its ssh alias (your own files only)
+
 [ui]
-menu_hints = "fade"            # a clicked menu row names its key: "fade" (until learned), "always", or "off"
+menu_hints = "fade"            # a clicked menu row names its key: "fade" (until learned), "always", or "off", which also clears the prompt row's keys
 menu_hints_fade_after = 3      # key presses of an action before its hint stops (min 1)
 ```
 
@@ -144,7 +147,8 @@ spyc draws in 24-bit truecolor, and remaps every colour to the nearest of 256
 where that can't be drawn. `auto` (the default) picks 256 inside GNU screen, and
 otherwise truecolor when `$COLORTERM` says so or, with no `$COLORTERM` (as in an
 SSH login), when the terminal answers that it draws 24-bit colour; `truecolor`
-and `256` force it, and `--color` overrides it for one run. Which terminals
+and `256` force it, and `--color` overrides it for one run. `NO_COLOR` set means
+no colour, unless `--color` or `color_depth` names a depth. Which terminals
 answer, screen, and forcing it over SSH: [`docs/config/colour-depth.md`](docs/config/colour-depth.md).
 
 ### Vertical-split height — `[layout] vsplit_mode`
@@ -174,6 +178,7 @@ differs from rest:
 | `m1:off` / `m2:on` | the same | a mask differs from its configured default |
 | `limit:*.rs` | `l:*.rs` | a `=` / `:limit` filter is active (`limit:picks` for `=!`) |
 | `hidden:14` | `h:14` | the masks or the filter hide entries |
+| `claimed:claude@2` | `c:claude@2` | an agent, here tab 2's, [claimed](docs/AGENT_ORCHESTRATION.md#inspecting-it) the file under the cursor |
 | `sort:mtime↑` | `s:t↑` | the sort isn't by name, ascending (`n` name, `s` size, `t` time, `e` ext) |
 
 An archive mount's badge, background tasks (when there's no pane divider to
@@ -193,8 +198,10 @@ reload doesn't undo it.
 A menu row fired by a click or `Enter` names the key that does the same.
 `menu_hints = "fade"` (the default) stops once you have fired the action by
 that key `menu_hints_fade_after` times, `"always"` never stops, and `"off"`
-names no key, counts nothing and hides the status bar's `. menu`. `:hints`
-lists what has faded and `:hints reset` brings it back. The menus:
+names no key, counts nothing and hides the status bar's `. menu` and the keys
+an idle prompt row shows. `:hints` lists what has faded and `:hints reset`
+brings it back; `:hints off` and `:hints on` turn them all off and on for the
+rest of the run. The menus:
 [`docs/features/mouse.md`](docs/features/mouse.md).
 
 ### Startup tabs — `[pane] tabs`

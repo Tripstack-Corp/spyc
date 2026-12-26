@@ -6,6 +6,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::app::session::EditedHistory;
+use crate::app::state::folder::{After, Seek, Want};
 use crate::app::{App, Effect};
 use crate::ui::line_edit::{EditResult, Mode as LineMode};
 use crate::ui::pager::PickerKind;
@@ -83,19 +84,15 @@ impl App {
                         .expect("guarded by is_some check above");
                     self.clear_pager();
                     self.view.needs_full_repaint = true;
-                    if let Some(path_str) = snapshot.get(cursor) {
-                        let path = crate::paths::expand(path_str);
-                        match self.state.chdir(&path) {
-                            Ok(()) => {
-                                // Push to top of history so MRU stays
-                                // accurate even if user reaches via
-                                // popup instead of typing.
-                                self.state.jump_history.push(path_str);
-                            }
-                            Err(e) => self.state.flash_error(format!("cd: {e:#}")),
-                        }
-                    }
-                    return Some(Vec::new());
+                    // Back to the top of the history once it opens, so that it
+                    // stays ordered by use.
+                    let op = snapshot.get(cursor).and_then(|typed| {
+                        self.ask_for_folder(Want {
+                            after: After::Remember(typed.clone()),
+                            ..Want::new(crate::paths::expand(typed), Seek::Folder, "cd")
+                        })
+                    });
+                    return Some(op.map(Effect::FileOp).into_iter().collect());
                 }
                 KeyCode::Char('x') if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                     // `x` deletes the entry at the cursor. Matches
@@ -266,19 +263,15 @@ impl App {
         self.clear_pager();
         self.state.pending_worktrees = None;
         self.view.needs_full_repaint = true;
-        // Switch the FOCUSED column (`chdir` targets `cur()`). To put a worktree
-        // in `b`, focus it (or open it with `^s n`) first. The per-column tools
-        // follow this column's `current_repo_root`, so PROJECT_HOME is NOT
-        // re-anchored — it stays the overall anchor (`g h`). (`g w` jumps to
-        // this column's worktree root.)
-        if let Err(e) = self.state.chdir(&path) {
-            self.state.flash_error(format!("chdir: {e:#}"));
-            return;
-        }
-        // Re-key the focused column's harpoon to the new worktree root.
-        self.reconcile_harpoon();
-        self.state
-            .flash_info(format!("worktree: {}", crate::paths::display_tilde(&path)));
+        // The FOCUSED column goes there. To put a worktree in `b`, focus it (or
+        // open it with `^s n`) first. The per-column tools follow this column's
+        // `current_repo_root`, so PROJECT_HOME is NOT re-anchored — it stays the
+        // overall anchor (`g h`). (`g w` jumps to this column's worktree root.)
+        let said = format!("worktree: {}", crate::paths::display_tilde(&path));
+        self.open_folder(Want {
+            on_ok: Some(said),
+            ..Want::new(path, Seek::Folder, "chdir")
+        });
     }
 
     /// History editor: vi-edit the highlighted line, Enter runs, Ctrl+D deletes.
@@ -290,7 +283,8 @@ impl App {
     ) -> Option<Vec<Effect>> {
         active_pager_mut!(self)?;
         self.picker_in_view(PickerKind::History).then_some(())?;
-        let normal = self.view.pending_history_pick.as_ref()?.mode == LineMode::Normal;
+        let editor = self.view.pending_history_pick.as_ref()?;
+        let normal = editor.mode == LineMode::Normal && !editor.awaits_character();
         let g_armed = self.view.history_pending_g;
         let action = history_key(key, normal, g_armed);
         self.view.history_pending_g = match action {

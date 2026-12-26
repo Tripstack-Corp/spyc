@@ -89,9 +89,9 @@ impl App {
                         }
                     } else if matches!(
                         view.picker,
-                        Some(PickerKind::Worktrees | PickerKind::Projects)
+                        Some(PickerKind::Worktrees | PickerKind::Projects | PickerKind::Agents)
                     ) {
-                        // Worktree or project picker: land the highlighted
+                        // Worktree, project or agent list: land the highlighted
                         // cursor on the search match so Enter then goes there.
                         if let Some(line) = view.current_match_line() {
                             view.picker_cursor = Some(line);
@@ -454,6 +454,7 @@ impl App {
                             "yanked {n} {unit}{} to clipboard",
                             if n == 1 { "" } else { "s" }
                         );
+                        let ok_msg = view.copied(&text, &ok_msg);
                         return Some(vec![Effect::CopyToPagerClipboard { text, ok_msg }]);
                     }
                     return Some(Vec::new());

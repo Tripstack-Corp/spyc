@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use super::{App, Wake};
-use crate::state::inventory::Inventory;
+use crate::state::inventory::{Inventory, Refused};
 
 /// Inventory operations that involve filesystem IO.
 ///
@@ -58,9 +58,48 @@ pub enum InventoryOutcome {
     Cleared,
     Put {
         count: usize,
+        /// Where each file that was put is.
+        put: Vec<PathBuf>,
+        /// How many items weren't put, and the first of them and why.
+        failed: usize,
         err: Option<String>,
+        /// How many were, but without their mode, and the first of them.
+        lost: usize,
+        refused: Option<Refused>,
+        /// The archive they were put into.
+        archive: Option<String>,
         dest_dir: PathBuf,
     },
+}
+
+/// What a `p` of `put` and `failed` items has to say when one wasn't put, or `lost`
+/// its mode: how many, then the first one's cause, which is what a narrow screen
+/// cuts.
+fn put_trouble(
+    put: usize,
+    (failed, err): (usize, Option<&str>),
+    (lost, refused): (usize, Option<&Refused>),
+    archive: Option<&str>,
+) -> Option<String> {
+    let of = put + failed;
+    let into = archive.map_or_else(String::new, |archive| {
+        format!(" into {}", crate::ui::status::truncate_middle(archive, 30))
+    });
+    let whose = if lost == 1 { "its" } else { "their" };
+    match (err, refused) {
+        (Some(e), _) if of == 1 => Some(format!("not put{into}: {e}")),
+        (Some(e), None) => Some(format!("{failed} of {of} not put{into}: {e}")),
+        (Some(e), Some(_)) => Some(format!(
+            "{failed} of {of} not put{into}, {lost} lost {whose} mode: {e}"
+        )),
+        (None, Some(Refused { name, mode, why })) if of == 1 => Some(format!(
+            "{name} is put, but its mode {mode:o} was refused: {why}"
+        )),
+        (None, Some(Refused { name, mode, why })) => Some(format!(
+            "{lost} of {of} lost {whose} mode: {name} ({mode:o}): {why}"
+        )),
+        (None, None) => None,
+    }
 }
 
 pub fn run_inventory_op(op: InventoryOp) -> InventoryOutcome {
@@ -98,13 +137,17 @@ pub fn run_inventory_op(op: InventoryOp) -> InventoryOutcome {
             InventoryOutcome::Cleared
         }
         InventoryOp::Put { dest_dir, ids } => {
-            let mut count = 0;
+            let mut put = Vec::new();
             let mut removed = Vec::new();
             let mut first_err = None;
+            let mut lost = 0;
+            let mut refused = None;
             for id in &ids {
                 match inv.put_item(id, &dest_dir) {
-                    Ok(_) => {
-                        count += 1;
+                    Ok(file) => {
+                        lost += usize::from(file.refused.is_some());
+                        refused = refused.or(file.refused);
+                        put.push(file.at);
                         removed.push(id.clone());
                     }
                     Err(e) => {
@@ -118,8 +161,13 @@ pub fn run_inventory_op(op: InventoryOp) -> InventoryOutcome {
                 inv.remove_by_id(id);
             }
             InventoryOutcome::Put {
-                count,
+                count: put.len(),
+                failed: ids.len() - put.len(),
+                put,
                 err: first_err,
+                lost,
+                refused,
+                archive: None,
                 dest_dir,
             }
         }
@@ -136,10 +184,38 @@ impl App {
             .inventory_results
             .sender(self.runtime.pane_wake_tx.clone(), Wake::Inventory);
         let cooking = self.start_cooking();
+        let work = self.inventory_work(op);
         std::thread::spawn(move || {
             let _cooking = cooking;
-            let _ = results.send((origin, run_inventory_op(op)));
+            let _ = results.send((origin, work()));
         });
+    }
+
+    /// What the worker does for `op`. A put into an archive counts as a copy into it
+    /// from now on.
+    pub(in crate::app) fn inventory_work(
+        &self,
+        op: InventoryOp,
+    ) -> impl FnOnce() -> InventoryOutcome + Send + use<> {
+        let copy_in = match &op {
+            InventoryOp::Put { dest_dir, ids } => self.copy_in(dest_dir, || {
+                let items = self.state.inventory.items();
+                let put = items.filter(|item| ids.contains(&item.id));
+                put.map(|item| dest_dir.join(&item.filename)).collect()
+            }),
+            _ => None,
+        };
+        move || {
+            let mut outcome = run_inventory_op(op);
+            if let (InventoryOutcome::Put { put, archive, .. }, Some(copy_in)) =
+                (&mut outcome, &copy_in)
+            {
+                copy_in.brought(put);
+                *archive = Some(copy_in.archive.clone());
+            }
+            drop(copy_in);
+            outcome
+        }
     }
 
     pub(crate) fn apply_inventory_outcomes(&mut self) -> bool {
@@ -147,6 +223,7 @@ impl App {
         if landed.is_empty() {
             return false;
         }
+        self.settle_copies_in();
         for (origin, outcome) in landed {
             // In the project that started it, as a graveyard op lands.
             if !self.state.has_project(origin) {
@@ -195,16 +272,23 @@ impl App {
             InventoryOutcome::Cleared => {}
             InventoryOutcome::Put {
                 count,
+                failed,
                 err,
+                lost,
+                refused,
+                archive,
                 dest_dir,
+                ..
             } => {
                 if count > 0 {
                     let dest = self.shown_dest(&dest_dir);
                     self.state
                         .flash_info(format!("put {count} file(s) to {}", dest.display()));
                 }
-                if let Some(e) = err {
-                    self.state.flash_error(e);
+                let failed = (failed, err.as_deref());
+                let lost = (lost, refused.as_ref());
+                if let Some(said) = put_trouble(count, failed, lost, archive.as_deref()) {
+                    self.state.flash_error(said);
                 }
             }
         }
@@ -355,6 +439,109 @@ mod tests {
                 "put removes the item from inventory"
             );
         });
+    }
+
+    #[test]
+    fn a_put_whose_mode_is_refused_leaves_the_file_whole_and_says_so() {
+        let root = tempdir().unwrap();
+        crate::state::with_state_root(root.path(), || {
+            let work = tempdir().unwrap();
+            let mut inv = Inventory::load();
+            let a = write_file(work.path(), "a.txt", "all of it");
+            let mode = std::os::unix::fs::PermissionsExt::from_mode(SET_USER);
+            std::fs::set_permissions(&a, mode).unwrap();
+            inv.yank(&a).unwrap();
+            let dest_dir = work.path().join("dest");
+            std::fs::create_dir(&dest_dir).unwrap();
+            let put = InventoryOp::Put {
+                dest_dir: dest_dir.clone(),
+                ids: inv.selected_ids(),
+            };
+            let mut app = App::test_app(root.path().to_path_buf());
+            let work = app.inventory_work(put);
+            app.file_inventory_outcome(crate::state::inventory::refusing_modes(work));
+            app.apply_inventory_outcomes();
+            let there = std::fs::read_to_string(dest_dir.join("a.txt"));
+            assert_eq!(there.ok().as_deref(), Some("all of it"));
+            let said = app.flash_text().unwrap();
+            assert!(said.contains("a.txt is put, but its mode"), "{said}");
+            assert!(said.contains("not permitted"), "{said}");
+            assert_eq!(Inventory::load().len(), 0, "it is put, so not kept");
+        });
+    }
+
+    /// What spyc says of one `p` of `files`, each a name and its mode, where the
+    /// names `taken` are there already and, if `refused`, the disk refuses a mode.
+    fn said_of(files: &[(&str, u32)], taken: &[&str], refused: bool) -> String {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = tempdir().unwrap();
+        crate::state::with_state_root(root.path(), || {
+            let work = tempdir().unwrap();
+            let mut inv = Inventory::load();
+            for (name, mode) in files {
+                let file = write_file(work.path(), name, "text");
+                let mode = std::fs::Permissions::from_mode(*mode);
+                std::fs::set_permissions(&file, mode).unwrap();
+                inv.yank(&file).unwrap();
+            }
+            let dest_dir = work.path().join("dest");
+            std::fs::create_dir(&dest_dir).unwrap();
+            for name in taken {
+                write_file(&dest_dir, name, "there");
+            }
+            let ids = inv.selected_ids();
+            let mut app = App::test_app(root.path().to_path_buf());
+            let work = app.inventory_work(InventoryOp::Put { dest_dir, ids });
+            app.file_inventory_outcome(if refused {
+                crate::state::inventory::refusing_modes(work)
+            } else {
+                work()
+            });
+            app.apply_inventory_outcomes();
+            assert_eq!(Inventory::load().len(), taken.len(), "those not put stay");
+            app.flash_text().unwrap().to_string()
+        })
+    }
+
+    /// The set-user bit is never given as a file is made, so a refusal costs it.
+    const SET_USER: u32 = 0o4755;
+
+    #[test]
+    fn a_put_of_several_items_says_how_many_failed_and_how_many_lost_their_mode() {
+        let three = [("a.txt", 0o644), ("b.txt", SET_USER), ("c.txt", SET_USER)];
+        let both = said_of(&three, &["a.txt"], true);
+        assert_eq!(
+            both,
+            "1 of 3 not put, 2 lost their mode: a.txt already exists"
+        );
+        let failed = said_of(&three, &["a.txt", "c.txt"], false);
+        assert_eq!(failed, "2 of 3 not put: a.txt already exists");
+        let lost = said_of(&three, &[], true);
+        assert!(
+            lost.starts_with("2 of 3 lost their mode: b.txt (4755): "),
+            "{lost}"
+        );
+        assert!(lost.contains("not permitted"), "{lost}");
+        for said in [both, failed, lost] {
+            assert!(said.len() <= 80, "{} columns: {said}", said.len());
+        }
+    }
+
+    /// The counts and the cause fit a line whatever the first name's length.
+    #[test]
+    fn a_put_of_several_items_shortens_a_long_name() {
+        let long = format!("{}.txt", "n".repeat(120));
+        let said = said_of(&[(&long, 0o644), ("b.txt", 0o644)], &[&long], false);
+        assert!(said.starts_with("1 of 2 not put: nnn"), "{said}");
+        assert!(said.ends_with("n.txt already exists"), "{said}");
+        assert!(crate::ui::display_width(&said) <= 80, "{said}");
+    }
+
+    /// One made with the mode it is to have lost nothing.
+    #[test]
+    fn a_put_whose_file_has_its_mode_anyway_says_no_mode_was_refused() {
+        let said = said_of(&[("key.txt", 0o600)], &[], true);
+        assert!(said.starts_with("put 1 file(s) to "), "{said}");
     }
 
     #[test]

@@ -84,10 +84,7 @@ impl Follow for Sidechain {
     }
 
     fn line(&mut self, line: &[u8]) {
-        let Ok(value) = serde_json::from_slice(line) else {
-            return;
-        };
-        match records::decode_sidechain(&value) {
+        match records::decode_sidechain(line) {
             Some(records::Event::Assistant { calls, .. }) => {
                 for call in calls {
                     self.pending.retain(|(id, _)| *id != call.id);

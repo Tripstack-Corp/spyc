@@ -55,9 +55,12 @@ These are the names. Use them in code and when writing.
   left by powerline's solid arrow, reversed in mono; the others dim, on a
   deeper brown than one project's segment) and the tab dots' glyph for
   its most urgent agent, parted by powerline's thin chevron
-  (`U+E0B1`; `|` in mono: `spyc ■ | web ● | api`). It gets a third of
-  the bar and narrows in steps (the longer labels cut to one length
-  in the middle, `spyc ■ | tri…atform | fika ●`; then `spyc 2/4 ■`; then
+  (`U+E0B1`; `|` in mono: `spyc ■ | web ● | api`). It uses all
+  the room the bar has, and gives way last, after the suffix's long form, the
+  path's middle and the session name (mono keeps the name), never to under a
+  third of the bar. It narrows in steps (the other projects' longer labels cut to one
+  length in the middle, then the label in view's,
+  `w…ud ■ | inventory_platform | docs ●`; then `spyc 2/4 ■`; then
   `spyc ■`), none of which drops a block in another project: the last
   cuts the label before it loses that `■`. Each step holds its width as
   the agents change: a glyph's place stays, blank, while there is nothing
@@ -161,6 +164,12 @@ rather than create a new modal type.
   fired it by its key three times (`[ui] menu_hints`); a click never counts,
   and the menus themselves never fade. Until the first menu opens, the
   status bar ends with `. menu`.
+- **View keys** — an idle prompt row names a few keys of the view that has
+  the keyboard, `?` always last (`^a Space ?` from the pane, `H` in a
+  pager). Anything the row has to say takes their place. `?` opens on the
+  same list, and each key is the one the user has bound. A new view adds its
+  list to `keymap/view_keys.rs`; the row is for the few keys that get someone
+  going, not for every key.
 
 ### Native agent strip
 
@@ -304,7 +313,7 @@ tagged on `Action::tier()` and the namespace placement is guarded by
 build-checked contract, not just a convention.
 
 - **GLOBAL** (`Tier::Global`) — workspace ops that make sense from *any*
-  focus: worktree, project (open, close, move between, home), session. Home: the **leader** — `Space`
+  focus: worktree, project (open, close, move between, home), the agent board, session. Home: the **leader** — `Space`
   in the file list. From the agent pane it's **`^a Space`**: a bare `Space`
   is literal text to the child, so it can't be intercepted there; the
   existing `^a` interception (`is_spyc_meta_when_pane_focused`) wakes spyc
@@ -351,13 +360,13 @@ document exceptions).
 If a feature feels like it needs a *new* surface, the answer is
 usually that an existing surface should be extended.
 
-### No spinners on the hot path (yet)
+### No spinners on the hot path
 
 Idle dps target is 0. Anything that polls — file watcher, capture
 streams, MCP socket — runs in a thread and pushes events; the
-loop only redraws when something changed. When background loading
-lands (tracked in Issues), the spinner is a single-row prompt-area
-indicator with a >50ms threshold so the common case never sees it.
+loop only redraws when something changed. A folder that takes over 50 ms to
+open is named in the prompt row, once and without animation, so the common
+case never sees it and a slow one costs a single frame.
 
 ## Status segments: grammar
 

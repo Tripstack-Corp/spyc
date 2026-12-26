@@ -8,4 +8,21 @@ expression: "render_to_string(&mut app, 80, 24)"
   src                                                                           
   tests                                                                         
   docs                                                                          
-  BUGS.md
+  BUGS.md                                                                       
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+ Enter open  t pick  . menu  / search  F find  ! run  ^a c new tab  ? help

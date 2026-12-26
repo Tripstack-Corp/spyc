@@ -17,11 +17,11 @@ use crate::app::{
 };
 
 /// What the prompt row shows: the open prompt, else a flash, else the
-/// chord-arming hint.
+/// chord-arming hint or a folder slow to open.
 enum PromptRow<'a> {
     Prompt(&'a crate::app::Prompt),
     Flash(&'a FlashMessage),
-    Arming(String),
+    Waiting(String),
 }
 
 impl App {
@@ -213,6 +213,7 @@ impl App {
                     },
                     rect,
                 );
+                self.view.part_ground(frame.buffer_mut(), rect);
                 // Keep the host terminal cursor hidden on this reading surface.
                 // PaneWidget still paints a main-screen block from the held grid;
                 // live cursor placement resumes on release.
@@ -232,6 +233,7 @@ impl App {
                     crate::app::util::place_pty_cursor_from_screen(frame, screen, rect);
                 }
             });
+            self.view.part_ground(frame.buffer_mut(), rect);
             // Quick Select labels paint *over* the live pane widget so the user
             // keeps the output as context, whatever is drawn above the pane.
             self.render_quick_select_overlay(frame, rect);
@@ -267,7 +269,10 @@ impl App {
         if let Some(flash) = &self.state.flash {
             return Some(PromptRow::Flash(flash));
         }
-        self.state.resolver.pending_display().map(PromptRow::Arming)
+        let arming = self.state.resolver.pending_display();
+        arming
+            .or_else(|| self.folder_notice())
+            .map(PromptRow::Waiting)
     }
 
     /// Where the prompt row goes while a full-screen `V` editor or `D` pager
@@ -293,8 +298,9 @@ impl App {
     }
 
     /// Paint the prompt/flash/arming line into `rect` (the spyc command line),
-    /// or nothing when [`Self::prompt_row`] is idle. Called by the default draw
-    /// and by the overlay / `D`-pager branches, which return early.
+    /// or the keys of the view in use when [`Self::prompt_row`] is idle. Called
+    /// by the default draw and by the overlay / `D`-pager branches, which return
+    /// early.
     fn render_prompt_line(&self, frame: &mut Frame, rect: ratatui::layout::Rect) {
         use ratatui::{
             style::{Modifier, Style},
@@ -326,7 +332,7 @@ impl App {
                 // exactly what someone pastes into a bug report.
                 self.draw_chrome_line(frame, rect, line);
             }
-            Some(PromptRow::Arming(pending)) => {
+            Some(PromptRow::Waiting(pending)) => {
                 let line = Line::from(Span::styled(
                     pending,
                     Style::default()
@@ -335,7 +341,12 @@ impl App {
                 ));
                 self.draw_chrome_line(frame, rect, line);
             }
-            None => {}
+            None => {
+                // Not chrome to select: a hint, with nothing worth a copy.
+                if let Some(line) = self.view_keys_line(rect.width) {
+                    frame.render_widget(ratatui::widgets::Paragraph::new(line), rect);
+                }
+            }
         }
     }
 
@@ -405,7 +416,8 @@ impl App {
     fn render_status_bar(&self, frame: &mut Frame, rect: ratatui::layout::Rect) {
         let prompt_row_occupied = matches!(self.state.mode, Mode::Prompting(_))
             || self.state.flash.is_some()
-            || self.state.resolver.pending_display().is_some();
+            || self.state.resolver.pending_display().is_some()
+            || self.folder_notice().is_some();
         if self.state.active_project().pane.zoom == state::ZoomTarget::BottomPane
             && prompt_row_occupied
         {
@@ -444,12 +456,18 @@ impl App {
             .build(rect)
         };
         let mut line = bar(&suffix);
+        // Claims with no room for even their short form give way, so they
+        // never take the column's other flags off the bar with them.
+        let claimed = line.suffix_at.is_some() || self.claimed_field().is_none();
+        if !claimed {
+            line = bar(&self.header_parts_with(true, claimed).1);
+        }
         // The `A` overlay drawn over this row shows the tasks' tag whole or
         // hides it; where it would cut it, the bar leaves it out (#1934).
         if self.overlay_cuts_tasks_tag(frame.area(), rect, &line.line) {
-            line = bar(&self.header_parts_with(false).1);
+            line = bar(&self.header_parts_with(false, claimed).1);
         } else {
-            self.record_status_bar_tasks(rect, line.suffix_at);
+            self.record_status_bar_tasks(rect, line.suffix_at, claimed);
         }
         *self.view.status_row.borrow_mut() = Some(crate::app::mouse::StatusRow {
             y: rect.y,
@@ -606,6 +624,7 @@ impl App {
                         crate::app::util::place_pty_cursor_from_screen(frame, screen, rect);
                     }
                 });
+                self.view.part_ground(frame.buffer_mut(), rect);
             } else if let Some(view) = self.view.project().pager_right.as_ref() {
                 // `b`'s own `D` TopPane pager.
                 crate::ui::pager::render(frame, rect, view, &self.view.theme);
@@ -795,6 +814,7 @@ impl App {
                 crate::app::util::place_pty_cursor_from_screen(frame, screen, overlay_area);
             }
         });
+        self.view.part_ground(frame.buffer_mut(), overlay_area);
         // Show a dismiss prompt when the subprocess has exited.
         if self.view.project().overlay_awaiting_dismiss && overlay_area.height > 0 {
             use ratatui::{

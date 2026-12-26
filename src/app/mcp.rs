@@ -10,6 +10,8 @@
 use super::App;
 use crate::pane::tabs::AsGiven;
 
+mod picks;
+
 /// A report's backstop expiry: what it asked for, within its status's cap,
 /// which is also the default. Non-blocked reports fall back to output timing
 /// once it passes if the agent stops reporting; blocked is latched until
@@ -159,47 +161,10 @@ impl App {
             raw
         };
         // A column sitting inside the target is NOT refused: the removal
-        // proceeds, and `reset_orphaned_columns_to_home` (run in
+        // proceeds, and `App::settle_gone_columns` (which
         // `after_worktree_mutation`) snaps that column back to PROJECT_HOME with
         // a flash — preferred over stranding the user with a refusal.
         Ok(target)
-    }
-
-    /// `open_worktree`: open (or re-target) column `b` at `path`, answering
-    /// with where it opened or why it didn't.
-    fn mcp_open_worktree(&mut self, path: &str) -> crate::mcp_cmd::McpResponse {
-        use crate::mcp_cmd::McpResponse;
-        let path = path.trim();
-        if path.is_empty() {
-            return McpResponse::Error {
-                message: "missing required parameter: path".into(),
-            };
-        }
-        let raw = std::path::PathBuf::from(path);
-        let target = if raw.is_relative() {
-            self.state.active_project().anchor().join(&raw)
-        } else {
-            raw
-        };
-        if !target.is_dir() {
-            return McpResponse::Error {
-                message: format!("not a directory: {}", target.display()),
-            };
-        }
-        // Open (or re-target) column `b` at the worktree. `cur()` now
-        // resolves to `b`, so a follow-up navigate_to/search/pick lands
-        // there while `a` stays put. Background open: the user keeps
-        // typing to the pane below — we don't steal keyboard focus.
-        if let Err(e) = self.open_second_commander_at_background(&target) {
-            let message = format!("open {}: {e:#}", target.display());
-            self.state.flash_error(format!("[mcp] {message}"));
-            return McpResponse::Error { message };
-        }
-        let opened = self.state.cur().listing.dir.clone();
-        self.write_context();
-        McpResponse::Ok {
-            message: format!("opened column b at {}", opened.display()),
-        }
     }
 
     /// Execute a writable MCP command from Claude. Runs on the main
@@ -228,90 +193,8 @@ impl App {
             };
         }
         match cmd {
-            McpCommand::NavigateTo { path } => {
-                match self.state.jump_to(&path) {
-                    Ok(()) => {
-                        self.state.flash_info(format!(
-                            "[mcp] navigated to {}",
-                            self.state.cur().listing.dir.display()
-                        ));
-                        // Write synchronously: an MCP client commonly
-                        // calls get_spyc_context right after a mutation,
-                        // and that reads the on-disk context file. The
-                        // debounced gate can lag seconds behind under a
-                        // typing burst, so the follow-up read would see
-                        // stale state. (Non-MCP edits stay debounced.)
-                        self.write_context();
-                        let ctx = self.snapshot_context();
-                        let json = serde_json::to_string_pretty(&ctx).unwrap_or_default();
-                        McpResponse::Ok { message: json }
-                    }
-                    Err(e) => McpResponse::Error {
-                        message: format!("navigate failed: {e}"),
-                    },
-                }
-            }
-            McpCommand::SetFilter { pattern } => {
-                match pattern {
-                    Some(ref p) if p.is_empty() => self.state.cur_mut().temp_filter = None,
-                    Some(p) => self.state.cur_mut().temp_filter = Some(p),
-                    None => self.state.cur_mut().temp_filter = None,
-                }
-                self.state.rebuild_rows();
-                let count = self.state.cur().rows.len();
-                // An agent's pattern, so cleaned before it is flashed (#1868).
-                let label = self
-                    .state
-                    .cur()
-                    .temp_filter
-                    .as_deref()
-                    .map_or_else(|| "(cleared)".to_owned(), spyc_jar::clean::shown_name);
-                self.state.flash_info(format!("[mcp] filter: {label}"));
-                self.write_context();
-                McpResponse::Ok {
-                    message: format!("filter applied, {count} items visible"),
-                }
-            }
-            McpCommand::PickFiles { patterns } => {
-                // Collect matches first (immutable borrow of the focused
-                // commander's entries), then insert — `cur()`/`cur_mut()` borrow
-                // all of `state`, so iterating entries while inserting picks in
-                // the same loop would alias. Targets the FOCUSED column.
-                let mut errors = Vec::new();
-                let mut to_pick: Vec<std::path::PathBuf> = Vec::new();
-                for pat_str in &patterns {
-                    match glob::Pattern::new(pat_str) {
-                        Ok(pat) => {
-                            for e in &self.state.cur().listing.entries {
-                                if pat.matches(&e.name) {
-                                    to_pick.push(e.path.clone());
-                                }
-                            }
-                        }
-                        Err(e) => errors.push(format!("{pat_str}: {e}")),
-                    }
-                }
-                if !errors.is_empty() {
-                    return McpResponse::Error {
-                        message: format!("invalid patterns: {}", errors.join(", ")),
-                    };
-                }
-                let total = to_pick.len();
-                for path in &to_pick {
-                    self.state.cur_mut().picks.insert(path);
-                }
-                let next_gen = self.state.cur().list_generation.wrapping_add(1);
-                self.state.cur_mut().list_generation = next_gen;
-                self.state
-                    .flash_info(format!("[mcp] picked {total} file(s)"));
-                self.write_context();
-                McpResponse::Ok {
-                    message: format!(
-                        "picked {total} file(s), {} total",
-                        self.state.cur().picks.len()
-                    ),
-                }
-            }
+            McpCommand::SetFilter { pattern } => self.mcp_set_filter(pattern),
+            McpCommand::PickFiles { patterns } => self.mcp_pick_files(&patterns),
             McpCommand::ClearPicks => self.mcp_clear_picks(),
             c @ (McpCommand::HoldsJars { .. }
             | McpCommand::Authorize { .. }
@@ -320,12 +203,14 @@ impl App {
             McpCommand::Release { answer } => self.release_session(answer),
             McpCommand::CreateWorktree { .. }
             | McpCommand::RemoveWorktree { .. }
-            | McpCommand::CleanWorktree { .. } => {
-                // Routed above via `plan_worktree_job` (sync) or by the drain
-                // (off-thread) — never reached through this match.
-                unreachable!("worktree create/remove/clean go through plan_worktree_job")
+            | McpCommand::CleanWorktree { .. }
+            | McpCommand::OpenWorktree { .. }
+            | McpCommand::NavigateTo { .. } => {
+                // The first three went above via `plan_worktree_job` (sync) or by
+                // the drain (off-thread). `navigate_for` and `open_b_for` answer
+                // the others once a folder has opened.
+                unreachable!("answered elsewhere, once done")
             }
-            McpCommand::OpenWorktree { path } => self.mcp_open_worktree(&path),
             McpCommand::ReportStatus {
                 pane_id,
                 pane,
@@ -450,19 +335,6 @@ impl App {
                 message: "ok".into(),
             },
             McpCommand::MalformedSocketMessage { detail } => self.note_malformed(&detail),
-        }
-    }
-
-    /// `clear_picks`: in the focused column.
-    fn mcp_clear_picks(&mut self) -> crate::mcp_cmd::McpResponse {
-        let count = self.state.cur().picks.len();
-        self.state.cur_mut().picks.clear();
-        let next_gen = self.state.cur().list_generation.wrapping_add(1);
-        self.state.cur_mut().list_generation = next_gen;
-        self.state.flash_info("[mcp] picks cleared");
-        self.write_context();
-        crate::mcp_cmd::McpResponse::Ok {
-            message: format!("cleared {count} pick(s)"),
         }
     }
 
@@ -805,14 +677,14 @@ impl App {
         }
         let live = entry.info.reported.as_ref();
         let mut received = ReportedStatus::new(activity, now, now + report_ttl(activity, ttl_ms));
-        received.note = waiting::note_for(live, activity, note, hook_event.as_ref(), now);
+        waiting::take_note(&mut received, live, note, hook_event.as_ref(), now);
         received.blocked_on = waiting::blocked_on(live, activity, hook_event.as_ref());
         received.blocked_detail =
             waiting::blocked_detail(live, activity, hook_event.as_ref(), detail);
         entry.info.last_reported = Some(received.clone());
         entry.info.last_report_ignored = decision.err();
         if decision.is_ok() {
-            entry.info.reported = Some(received);
+            entry.info.land_report(received, hook_event.as_ref());
         }
         if let Some(event) = hook_event {
             record_hook_event(&mut entry.info, event, activity, now);

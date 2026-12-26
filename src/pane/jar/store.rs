@@ -229,12 +229,18 @@ fn put(root: &Path, source: &Path) -> anyhow::Result<PathBuf> {
 
 /// The entry of a binary whose SHA-256 is `sha256`, in hex: the jar's
 /// version and the hash's first 12 digits.
-fn entry_name(sha256: &str) -> String {
+pub fn entry_name(sha256: &str) -> String {
     format!(
         "{}-{}",
         spyc_jar::PACKAGE_VERSION,
         sha256.get(..12).unwrap_or(sha256)
     )
+}
+
+/// The SHA-256 of what `from` holds from where it is, in hex: of a whole
+/// file, the hash an entry's name takes its digits from.
+pub fn sha256(from: &mut impl Read) -> anyhow::Result<String> {
+    copy_hashing(from, &mut std::io::sink())
 }
 
 /// Copy `from` to `to`, returning the SHA-256 of what went, in hex.

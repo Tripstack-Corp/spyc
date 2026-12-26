@@ -20,6 +20,8 @@
 //! stop. Appending also costs no allocation per cell: the render reuses one
 //! buffer, and the span merge appends straight into the span it is building.
 
+use super::modes::SharedModes;
+
 /// A colour in the model spyc's renderer consumes.
 ///
 /// Exactly the three cases `pane::widget` maps onto ratatui. An engine with a
@@ -253,6 +255,13 @@ pub trait Engine: Send {
     /// Take what the program said about itself while `process` ran, oldest
     /// first.
     fn take_program_events(&mut self) -> Vec<ProgramEvent>;
+    /// The modes as published at the end of the last change to them, each
+    /// change publishing its own before the engine's lock is let go: for a
+    /// reader that mustn't wait for it ([`super::modes`]).
+    fn modes(&self) -> &SharedModes;
+    /// Publish in `modes` from now on, starting with the modes as they are:
+    /// an engine put in another's place answers its readers.
+    fn publish_in(&mut self, modes: SharedModes);
     fn screen(&self) -> &Self::Screen;
     fn screen_mut(&mut self) -> &mut Self::Screen;
 }

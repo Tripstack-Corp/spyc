@@ -5,28 +5,35 @@ use crate::app::View;
 use crate::state::sessions::{SavedColumn, SavedTab};
 use std::hash::{Hash, Hasher};
 
-use super::commander::RestoredCursor;
+use super::commander::{Commander, RestoredCursor};
 use super::{AppState, Side};
 
-impl AppState {
-    /// What column `side` shows in its directory, as a save keeps it: the file
-    /// under its cursor, its picks, sorted, and its filter. `None` when there
-    /// is no such column, or nothing to keep.
-    pub fn saved_column(&self, side: Side) -> Option<SavedColumn> {
-        let col = self.get_col(side)?;
-        let cursor = (col.view == View::Dir)
-            .then(|| col.rows.get(col.cursor.index))
+impl Commander {
+    /// What the column shows in its directory, as a save keeps it: the file
+    /// under its cursor, its picks, sorted, and its filter. `None` when there is
+    /// nothing to keep.
+    pub fn saved(&self) -> Option<SavedColumn> {
+        let cursor = (self.view == View::Dir)
+            .then(|| self.rows.get(self.cursor.index))
             .flatten()
             .and_then(|row| row.path.file_name())
             .map(std::path::PathBuf::from);
-        let mut picks: Vec<_> = col.picks.iter().cloned().collect();
+        let mut picks: Vec<_> = self.picks.iter().cloned().collect();
         picks.sort();
         let saved = SavedColumn {
             cursor,
             picks,
-            filter: col.temp_filter.clone(),
+            filter: self.temp_filter.clone(),
         };
         (saved != SavedColumn::default()).then_some(saved)
+    }
+}
+
+impl AppState {
+    /// [`Commander::saved`] for column `side`. `None` when there is no such
+    /// column.
+    pub fn saved_column(&self, side: Side) -> Option<SavedColumn> {
+        self.get_col(side)?.saved()
     }
 
     /// Put back what column `side` showed in its directory, once it is there

@@ -104,7 +104,7 @@ pub(super) fn tab_conversation(
         .and_then(|id| profile.validate_live_session_id(&tab.info.cwd, id, claude_home))
     {
         Some((id, name)) => (Some(id), name),
-        None if tab.info.held_for_its_prompt => (None, None),
+        None if tab.info.held_for_its_prompt || tab.info.came_back_ended => (None, None),
         None => profile.resolve_resume_target(
             &tab.pane,
             &tab.info.cwd,
@@ -398,27 +398,16 @@ impl App {
             })
     }
 
-    /// Persist the open vertical split's shape + its content key: a second
-    /// *commander*'s cwd (`right_cwd`, reopened on restore) or a *preview* file
-    /// (`preview_path`). The two are mutually exclusive (a commander clears
-    /// `right_pager`).
-    fn saved_vsplit(&self) -> Option<SavedVsplit> {
-        self.state.active_project().vsplit.map(|v| SavedVsplit {
-            width_pct: v.width_pct,
-            full_height: matches!(v.mode, VsplitMode::FullHeight),
-            focus_right: matches!(v.focus, Side::Right),
-            preview_path: self
-                .view
-                .project()
-                .right_pager
-                .as_ref()
-                .and_then(|p| p.source_path.clone()),
-            right_cwd: self
-                .state
-                .get_col(Side::Right)
-                .map(|c| c.listing.dir.clone()),
-            right_column: self.state.saved_column(Side::Right),
-        })
+    /// The open split, as a save keeps it. While `b` opens, that is what it was
+    /// opened over.
+    pub(super) fn saved_vsplit(&self) -> Option<SavedVsplit> {
+        let view = self.view.project();
+        if let Some(before) = &view.before_b {
+            return before.saved();
+        }
+        let (preview, b) = (view.right_pager.as_ref(), self.state.get_col(Side::Right));
+        let shape = self.state.active_project().vsplit;
+        shape.map(|shape| super::navigate::saved_split(shape, preview, b))
     }
 
     /// Post-TUI exit summary line (`self.exit_summary`) from a just-saved
@@ -561,6 +550,8 @@ impl App {
             c.listing.dir.hash(h);
         }
         self.state.hash_column(Side::Right, h);
+        // What a save keeps of the split until `b` has opened isn't `b`.
+        self.view.project().before_b.is_some().hash(h);
         project.pane.agent_hud.choice.hash(h);
     }
 

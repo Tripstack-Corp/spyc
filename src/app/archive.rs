@@ -16,6 +16,7 @@ use crate::archive::{Journal, journal::StagedStats};
 
 use super::archive_ops::{ArchiveOp, ArchiveOutcome, MaterializeThen, mount_notes};
 use super::state::ProjectId;
+use super::state::folder::{Seek, Want};
 use super::{App, Effect, Mode, Prompt, PromptKind};
 
 mod command;
@@ -40,6 +41,7 @@ pub(super) use edits::{Seen, staged_stats_taken};
 pub(super) use kept::Unwritten;
 
 pub(super) use reads::Joined;
+pub(super) use writes::CopyIn;
 
 impl App {
     /// Kick a mount for `path`. `confirmed` is set on the second pass, after the
@@ -767,16 +769,22 @@ impl App {
     /// Move the focused column to a mount's root.
     fn enter_mount(&mut self, archive: &Path) {
         self.state.mounts.touch(archive);
-        if let Err(e) = self.state.chdir(archive) {
-            self.state.flash_error(format!("archive: {e:#}"));
-        }
+        self.open_folder(Want::new(archive.to_path_buf(), Seek::Folder, "archive"));
+    }
+
+    /// Where each column of every project is, a `b` that another is opening
+    /// over included, since it comes back if that one doesn't open.
+    fn column_dirs(&self) -> Vec<(ProjectId, PathBuf)> {
+        let mut dirs = self.state.every_column_dir();
+        dirs.extend(self.view.covered_folders());
+        dirs
     }
 
     /// Archives that must not be evicted: one a column is standing in, or one
     /// carrying changes the user hasn't written back.
     fn protected_archives(&self) -> Vec<PathBuf> {
         let mut out: Vec<PathBuf> = Vec::new();
-        for (_, dir) in self.state.every_column_dir() {
+        for (_, dir) in self.column_dirs() {
             if let Some((mount, _)) = self.state.mounts.resolve(&dir) {
                 out.push(mount.archive().to_path_buf());
             }

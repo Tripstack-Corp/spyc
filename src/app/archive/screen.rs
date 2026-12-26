@@ -35,15 +35,14 @@ impl App {
         let Effect::ChangeDir { path, .. } = &effect else {
             return self.screen_mount_paths(effect);
         };
-        // An already-mounted path is served from the index by `chdir_into_mount`,
-        // and a real directory is a real directory.
-        if !self.state.active_project().config.archive.enable
-            || self.state.mounts.contains(path)
-            || path.is_dir()
-        {
+        // An already-mounted path is served from the index by `chdir_into_mount`.
+        if !self.state.active_project().config.archive.enable || self.state.mounts.contains(path) {
             return self.screen_mount_paths(effect);
         }
-        let Some((archive, _inner)) = archive_ancestor_of(path) else {
+        // The names in the path are looked at before the disk is, which a slow
+        // folder may be on. A real directory is a real directory.
+        let archive = archive_ancestor_of(path).filter(|_| !path.is_dir());
+        let Some((archive, _inner)) = archive else {
             return self.screen_mount_paths(effect);
         };
         self.request_mount_then(&archive, false, Some(Box::new(effect)))
@@ -206,6 +205,8 @@ impl App {
                         .filter(|mount| mount.journal.is_addition(&inner))
                         .map(|mount| mount.staging_root.join(&inner));
                     if let Some(mount) = self.state.mounts.get_mut(&archive) {
+                        let at = mount.staging_root.join(mount.place_of(&inner));
+                        self.runtime.archive_shared.copies.let_go(&at);
                         if staged.is_some() {
                             mount.forget_addition(&inner);
                         } else {

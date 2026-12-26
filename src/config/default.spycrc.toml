@@ -26,7 +26,8 @@
 # $COLORTERM (an SSH login), when the terminal answers that it keeps 24-bit
 # colour; else 256.
 # "truecolor" / "256" force it — e.g. set "truecolor" if you've enabled
-# `truecolor on` in a modern screen. `--color` overrides this for one run.
+# `truecolor on` in a modern screen, or to have colour with $NO_COLOR set, which
+# otherwise means none. `--color` overrides this for one run.
 #
 # vsplit_mode (default "full_height"): the shape `^s |` / `^a |` opens a
 # vertical split in. "full_height" runs the divider the whole frame height, so
@@ -480,6 +481,14 @@
 #   "map <F8> harpoon_jump =2",    # one with a parameter
 #   "unmap q",                     # silence the reserved macro key
 # ]
+
+# ── remote hosts ──────────────────────────────────────────────────────
+# A host `:remote connect <name>` connects to: its name, then its ssh
+# alias, handed to ssh as written. spyc never asks for a password, so the
+# host takes a key or an agent. Only your own files may name one.
+#
+# [remote.hosts]
+# buildbox = "buildbox"
 
 # ── prompts ───────────────────────────────────────────────────────────
 # Prompt templates: a message typed into the active pane tab by

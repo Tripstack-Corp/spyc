@@ -11,16 +11,22 @@ use super::{Closes, Pane};
 mod agent;
 mod given;
 mod label;
+mod later;
 mod program_status;
 mod report;
 mod resume;
 mod running;
+mod shown;
 pub use given::AsGiven;
 pub use label::TabLabel;
+pub use later::Later;
 pub use program_status::ProgramRecords;
 pub use report::{Away, ReportedStatus, RetiredReason};
 pub use resume::{PendingResumeSend, resume_still_unsubmitted};
 pub use running::RunningAgent;
+use shown::exit_suffix;
+pub(super) use shown::signal_number;
+pub use shown::{shown_label, strip_exit_suffix};
 
 /// Activity state of a tab's process, shown as a coloured dot per **agent** tab
 /// in the divider (`App::settle_agent_activity`).
@@ -150,6 +156,14 @@ pub struct TabInfo {
     /// blocked: the oldest blocked agent is the one waiting longest. Never
     /// saved.
     pub blocked_since: Option<std::time::Instant>,
+    /// The state the last walk settled on, and when it began
+    /// ([`Self::settle_state`]): how long the agent board says an agent has
+    /// been so. Never saved.
+    pub state_since: Option<(AgentActivity, std::time::Instant)>,
+    /// What the agent had said ([`Later::news`]) when that state began.
+    pub state_news: u64,
+    /// Whether the user has put its agent off (`<` on the agent board).
+    pub later: Later,
     /// True while this pane is `^z`-suspended: spyc sent `SIGSTOP` to its
     /// process group (the child is stopped, not exited) and the divider shows
     /// 💤 instead of the activity dot. Set/cleared by the `^z` toggle
@@ -211,6 +225,9 @@ pub struct TabInfo {
     /// A restore left this tab unstarted, so its command's prompt isn't sent
     /// again (#2478). Never saved: its record says as much.
     pub held_for_its_prompt: bool,
+    /// Its program had ended when another spyc handed the tab over, and hasn't
+    /// been started here. Never saved: its record says as much.
+    pub came_back_ended: bool,
     /// spyc built this tab's command itself (#1848): `Action::ResumePane`'s,
     /// or what a restart, fork or restore carries from such a tab.
     pub built_by_spyc: bool,
@@ -349,60 +366,10 @@ impl TabInfo {
         scrape_overrides
     }
 
-    /// The activity its dot shows: a done the user hasn't seen keeps its teal
-    /// `■` after the report decays to idle, until the tab is `seen` (in view,
-    /// `App::in_view_tab`).
-    pub fn shown_activity(&self, seen: bool) -> AgentActivity {
-        if self.unseen_done.is_some() && !seen && self.activity == AgentActivity::Idle {
-            AgentActivity::Done
-        } else {
-            self.activity
-        }
-    }
-
-    /// What the tab's live `blocked` report waits on
-    /// ([`ReportedStatus::blocked_on`]), else what a blocked screen shows it
-    /// waiting on ([`Self::scrape_waits_on`]): a wait the agent draws with no
-    /// hook of its own.
-    pub fn blocked_on(&self) -> Option<&str> {
-        self.reported
-            .as_ref()
-            .and_then(|r| r.blocked_on.as_deref())
-            .or_else(|| {
-                self.scrape_waits_on
-                    .filter(|_| matches!(self.scrape_status, Some((AgentActivity::Blocked, _))))
-            })
-            .or_else(|| {
-                self.program
-                    .blocked_on()
-                    .map(crate::pane::engine::BlockedOn::label)
-            })
-    }
-
-    /// What a blocked tab waits for, as the ping, the HUD and `Space !` show
-    /// it: [`Self::blocked_on`], then what the tool acts on when the report
-    /// holds that (`Bash · Run the test suite`).
-    pub fn waiting_for(&self) -> Option<std::borrow::Cow<'_, str>> {
-        let label = self.blocked_on()?;
-        let detail = self
-            .reported
-            .as_ref()
-            .and_then(|r| r.blocked_detail.as_ref());
-        Some(detail.map_or(std::borrow::Cow::Borrowed(label), |detail| {
-            std::borrow::Cow::Owned(format!("{label} · {}", detail.as_str()))
-        }))
-    }
-
     /// Label the tab `label`, as given: the label is data other code
     /// compares, so it is cleaned only where it is shown ([`Self::shown_label`]).
     pub fn relabel(&mut self, label: &str) {
         self.label = TabLabel::new(label);
-    }
-
-    /// The tab's label as the tab bar, a question or a flash shows it
-    /// ([`shown_label`]).
-    pub fn shown_label(&self) -> String {
-        self.label.shown()
     }
 
     /// When the tab's agent started, in epoch seconds: a shell tab's detected
@@ -439,6 +406,9 @@ impl TabInfo {
             program: ProgramRecords::default(),
             away: None,
             blocked_since: None,
+            state_since: None,
+            state_news: 0,
+            later: Later::default(),
             suspended: false,
             reported: None,
             last_reported: None,
@@ -452,6 +422,7 @@ impl TabInfo {
             carried_live: None,
             copy_of: None,
             held_for_its_prompt: false,
+            came_back_ended: false,
             built_by_spyc: false,
             start_env: StartEnv::Project,
             anim_phase_offset,
@@ -537,6 +508,8 @@ pub struct TabEntry {
     live_cwd_lookup: Option<Receiver<Option<Found>>>,
     /// When we last kicked a refresh — the `LIVE_CWD_TTL` gate.
     live_cwd_kicked_at: Option<std::time::Instant>,
+    /// The looks at the repository the tab is in, for its own agent.
+    pub repo_looks: super::in_turn::InTurn,
     /// Stashed `^a-v` scrollback pager. Holds the whole `PagerView`
     /// (scroll position, search state, visual selection, line buffer
     /// snapshot — everything) while the user is on another tab so a
@@ -552,99 +525,15 @@ pub struct TabEntry {
 /// bounds how often a refresh thread is spawned, not any render cost.
 const LIVE_CWD_TTL: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// A tab's label as the tab bar, a question or a flash shows it (#1868):
-/// cleaned and cut there, never where it is set, since the label is data
-/// other code compares. One naming a path is cut at its front, so the
-/// program's name at its end still shows.
-pub fn shown_label(label: &str) -> String {
-    if label.contains('/') {
-        spyc_jar::clean::shown_path(label, spyc_jar::clean::NAME_AT_MOST)
-    } else {
-        spyc_jar::clean::shown_name(label)
-    }
-}
-
-/// Strip the ` [exited <N>]` suffix that [`PaneTabs::mark_exited`]
-/// appends to dead-tab labels for display purposes. Returns the
-/// label unchanged if no suffix is present.
-///
-/// Why this exists: the exit-status display is *runtime UI state*,
-/// not persistent identity. Session save serializes
-/// `TabEntry::info.label`, so without stripping, a tab that exited
-/// at any point during the session ends up with a `[exited N]`
-/// suffix glued onto its name in the JSON. On `spyc -r` the tab
-/// respawns alive but the saved label is reapplied verbatim — the
-/// user sees their freshly-running `htop` tagged "exited 0" until
-/// they manually rename it (reported: "htop is actually still
-/// running - the status is stale from resuming the session").
-///
-/// Callers apply this at both save and restore boundaries: save
-/// strips so new sessions land clean; restore strips defensively
-/// so older session files heal automatically the next time they
-/// load.
-pub fn strip_exit_suffix(label: &str) -> String {
-    // mark_exited writes ` [exited N]`, where N is a decimal code,
-    // `signal` and its number, a signal's name, or `?` (`exit_suffix`). The
-    // marker substring " [exited " is reserved (any user-set label
-    // containing it is recovering display behaviour they likely
-    // didn't intend anyway), and the suffix is always at the *end*
-    // of the label.
-    if let Some((base, _)) = label.rsplit_once(" [exited ")
-        && label.ends_with(']')
-    {
-        return base.to_string();
-    }
-    let words = super::jar::Lost::ALL.map(super::jar::Lost::label);
-    for word in words.into_iter().chain([super::jar::EXIT_UNKNOWN]) {
-        if let Some(base) = label.strip_suffix(&format!(" [{word}]")) {
-            return base.to_string();
-        }
-    }
-    label.to_string()
-}
-
-/// The number in an exit status's signal text: a jar's `signal N`, or
-/// macOS's `strsignal` text, `Terminated: 15`. Linux's has none.
-pub(super) fn signal_number(text: &str) -> Option<i32> {
-    text.strip_prefix("signal ")
-        .or_else(|| text.rsplit_once(": ").map(|(_, n)| n))?
-        .trim()
-        .parse()
-        .ok()
-}
-
-/// What a closed tab's label adds: `exited N`; for a program a signal ended,
-/// `exited signal N`, or its name where the number isn't known, `exited
-/// Killed`; or for a jarred program
-/// whose jar went or ended its lease, or couldn't learn how it ended, why
-/// there's no exit to show.
-fn exit_suffix(status: Option<&portable_pty::ExitStatus>) -> String {
-    let signal = status.and_then(portable_pty::ExitStatus::signal);
-    let lost = super::jar::Lost::ALL
-        .into_iter()
-        .find(|l| signal == Some(l.label()));
-    match (lost, status) {
-        (Some(l), _) => l.label().to_string(),
-        (None, _) if signal == Some(super::jar::EXIT_UNKNOWN) => {
-            super::jar::EXIT_UNKNOWN.to_string()
-        }
-        (None, Some(s)) => match (signal, signal.and_then(signal_number)) {
-            (_, Some(n)) => format!("exited signal {n}"),
-            (Some(name), None) => format!("exited {name}"),
-            (None, None) => format!("exited {}", s.exit_code()),
-        },
-        (None, None) => "exited ?".to_string(),
-    }
-}
-
 impl TabEntry {
-    pub const fn new(pane: Pane, info: TabInfo) -> Self {
+    pub fn new(pane: Pane, info: TabInfo) -> Self {
         Self {
             pane,
             info,
             live_cwd_cache: None,
             live_cwd_lookup: None,
             live_cwd_kicked_at: None,
+            repo_looks: super::in_turn::InTurn::default(),
             stashed_scrollback_pager: None,
         }
     }

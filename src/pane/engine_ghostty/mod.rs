@@ -48,6 +48,7 @@ use spyc_vt_sys::ffi::{
 use spyc_vt_sys::{ffi, scrollback};
 
 use super::engine::{CellStyle, Color, Engine, MouseEncoding, MouseMode, TerminalScreen, Wide};
+use super::modes::{Modes, SharedModes};
 
 #[cfg(test)]
 mod jar_fidelity;
@@ -139,6 +140,7 @@ pub struct GhosttyScreen {
 
 pub struct GhosttyEngine {
     inner: GhosttyScreen,
+    modes: SharedModes,
 }
 
 // SPYC-TRAP(ghostty-terminal-send): the C terminal is not thread-safe, only
@@ -874,6 +876,7 @@ impl Engine for GhosttyEngine {
                 synchronized: false,
                 replies,
             },
+            modes: SharedModes::default(),
         }
     }
 
@@ -883,6 +886,7 @@ impl Engine for GhosttyEngine {
         unsafe { ffi::ghostty_terminal_vt_write(self.inner.t, bytes.as_ptr(), bytes.len()) };
         self.inner.synchronized = self.inner.mode(MODE_SYNCHRONIZED_OUTPUT);
         self.inner.invalidate();
+        self.publish_modes();
     }
 
     fn synchronized_update(&self) -> bool {
@@ -928,7 +932,18 @@ impl Engine for GhosttyEngine {
 
     fn take_program_events(&mut self) -> Vec<crate::pane::engine::ProgramEvent> {
         // SAFETY: as in `take_replies`.
-        unsafe { (*self.inner.replies).take_events() }
+        let events = unsafe { (*self.inner.replies).take_events() };
+        self.publish_modes();
+        events
+    }
+
+    fn modes(&self) -> &SharedModes {
+        &self.modes
+    }
+
+    fn publish_in(&mut self, modes: SharedModes) {
+        self.modes = modes;
+        self.publish_modes();
     }
 
     fn screen(&self) -> &Self::Screen {
@@ -937,6 +952,23 @@ impl Engine for GhosttyEngine {
 
     fn screen_mut(&mut self) -> &mut Self::Screen {
         &mut self.inner
+    }
+}
+
+impl GhosttyEngine {
+    /// Publish the modes: the last step of whatever may have changed one.
+    fn publish_modes(&self) {
+        let s = &self.inner;
+        // SAFETY: as in `take_replies`.
+        let program_events = unsafe { (*s.replies).has_events() };
+        self.modes.publish(Modes {
+            kitty_flags: keys::flags(s.t),
+            application_cursor: s.application_cursor(),
+            bracketed_paste: s.bracketed_paste(),
+            alternate_screen: s.alternate_screen(),
+            mouse: s.mouse_protocol(),
+            program_events,
+        });
     }
 }
 

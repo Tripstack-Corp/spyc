@@ -15,6 +15,7 @@ For a per-module file index, see `AGENTS.md`. For forward plans, see
 - [Agent integration](docs/architecture/agent-integration.md): the hosted agents: status, homes, telemetry and wiring.
 - [Frame](docs/architecture/frame.md): the file view, the pager and git.
 - [State](docs/architecture/state.md): what spyc keeps on disk.
+- [Remote hosts](docs/architecture/remote.md): spyc's ssh connection to a host, and its store there.
 - [Archives](docs/architecture/archive.md): archive mounts.
 - [Build](docs/architecture/build.md): the build and its vendored archive.
 
@@ -49,7 +50,7 @@ Where threads exist today:
   the cached git status can be out of date with nothing to say so, so entering
   a folder and an agent that stops working walk it again
   (`AppState::walk_unheard`). In a tree of any size nothing is heard beside the
-  listing, so a step out of it (`AppState::chdir_side`) and `^L` walk too. One
+  listing, so a step out of it (`AppState::install_folder`) and `^L` walk too. One
   walk at a time for each column.
 - Per-pane PTY reader threads — push bytes from the master into a
   per-pane channel.
@@ -147,6 +148,10 @@ Goal: 0 draws-per-second at idle. Implementation:
 - A `needs_draw` flag with reason codes (`pane=1`, `event=2`,
   `other=3`) — set by handlers that change visible state, cleared
   after the frame.
+- A frame that only shows a program's output waits until 8 ms after the
+  last, on a deadline of the loop's scheduler (`src/app/run/pace.rs`). A key,
+  a click and a paste draw at once, and so does output within 250 ms of an
+  input a program took, as it may be its echo.
 - `needs_full_repaint` for teardown transitions (pager close, overlay
   close) where partial damage can leave artifacts.
 - Per-frame: DEC 2026 synchronized output (`\x1b[?2026h…l`) wraps

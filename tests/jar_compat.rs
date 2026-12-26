@@ -274,6 +274,50 @@ fn a_later_spyc_drives_a_released_jar() {
     jar.ends();
 }
 
+/// `spyc attach` tells a jar of a window that changed size and came back by a
+/// width of 1 pixel and then 0, its rows and columns the same (#1885): a
+/// released jar has its program told, as of any new size.
+#[test]
+fn a_released_jar_tells_its_program_of_a_window_that_came_back() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let sizes = dir.path().join("sizes");
+    let mut jar = OldJar::start_with(&[], &test_programs::notes_each_size_in(&sizes));
+    let mut owner = jar.owner();
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    owner.until("the program to be ready", |m, s| {
+        matches!(m, Msg::Output { .. }) && s.text().contains("ready")
+    });
+    let told = || std::fs::read_to_string(&sizes).unwrap_or_default();
+    for (widths, times) in [(&[0][..], 1), (&[1, 0], 2)] {
+        for &px_w in widths {
+            owner
+                .send(&Msg::Resize {
+                    rows: 30,
+                    cols: 100,
+                    px_w,
+                    px_h: 0,
+                })
+                .expect("resize");
+        }
+        // The two may reach it as one signal.
+        patience::until_seen(
+            "the program to be told",
+            READ_POLL,
+            || told().lines().count() >= times,
+            || format!("told {:?}, the widths {widths:?} last", told()),
+        );
+        assert!(told().lines().all(|size| size == "30 100"), "{:?}", told());
+    }
+    owner
+        .send(&Msg::Signal {
+            signal: JarSignal::Kill as i32,
+        })
+        .expect("signal");
+    owner.until("the program's exit", |m, _| matches!(m, Msg::Exited { .. }));
+    owner.send(&Msg::AckExit).expect("ack the exit");
+    jar.ends();
+}
+
 /// The keys a released jar's description has only in some states (#2092):
 /// `kitty_owner` once its program has turned the kitty keyboard flags on,
 /// `owner_left` once its owner has gone, and `exit` once the program has

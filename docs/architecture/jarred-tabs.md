@@ -322,7 +322,13 @@ setting alike: nothing decides what a build does by its version
   nothing does, so the next start refuses as this one would have. A start that
   saw the program end, or found nothing of it left, its own kill sent or not,
   and then failed leaves nothing (`Forget::saw_its_end`), as a live tab's
-  `^a R` whose new jar can't start does (#2532); one that failed once its kill
+  `^a R` whose new jar can't start does (#2532). So does one whose program's
+  exit came over the tab's own connection as the start stood, no kill sent,
+  though it failed before it looked (`taking::SeesItsExit`): that connection goes with the start,
+  and nothing says it again. The loss of that connection says nothing of the
+  program. A jar still there after its program's exit was seen holds none, so
+  the stand-in doesn't name it (`Watch::saw_exit`): named, it would read as one
+  lost with its program once it had gone. One that failed once its kill
   had gone, before it saw that end, leaves the tab told to end. A start whose
   jar ran as the start asked it leaves no name, for the reason above, unless it
   failed once that jar's welcome had named its program: its stand-in looks on

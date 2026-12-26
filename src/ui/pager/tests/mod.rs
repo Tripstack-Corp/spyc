@@ -10,6 +10,7 @@ use ratatui::style::Style;
 use ratatui::text::Span;
 
 mod above;
+mod hidden;
 mod scroll_cost;
 mod selection;
 mod selection_render;
@@ -1076,6 +1077,62 @@ fn a_multi_column_pager_past_the_buffer_edge_draws_only_what_fits() {
     }
 }
 
+/// The top row of a `w` columns wide pager on a file called `name` that isn't
+/// all UTF-8, with `flash` beside its title.
+fn title_row_of_odd_file(name: &str, w: u16, flash: Option<String>) -> String {
+    let mut view = PagerView::new_plain(format!("{name} · not UTF-8"), vec!["caf\u{fffd}".into()]);
+    view.not_utf8 = true;
+    view.flash = flash;
+    let shown = render_pager_to_string(&view, w, 12);
+    shown.lines().find(|l| l.contains('┌')).unwrap().to_owned()
+}
+
+/// The warning that a copy has marks in it, #2486, is there to its last letter
+/// at 80 columns, whatever the file is called.
+#[test]
+fn the_warning_on_a_copy_with_marks_is_whole_at_80_columns() {
+    let mut view = PagerView::new_plain("menu.txt", Vec::new());
+    view.not_utf8 = true;
+    let long = "a-much-longer-name-than-a-title-row-has-room-for-at-80-columns.txt";
+    for name in ["menu.txt", "menu-of-spring-2003.txt", long] {
+        for said in [
+            "yanked source to clipboard",
+            "yanked 120 lines to clipboard",
+        ] {
+            let flash = view.copied("caf\u{fffd}", said);
+            let row = title_row_of_odd_file(name, 80, Some(flash));
+            assert!(row.contains("\u{fffd} stands for non-UTF-8 bytes"), "{row}");
+        }
+    }
+}
+
+/// A long name gives way to "not UTF-8" in a narrow window, and keeps its
+/// start and its ending. One that fits is left alone.
+#[test]
+fn a_long_name_leaves_room_for_not_utf8_at_40_columns() {
+    let row = title_row_of_odd_file("a-fairly-long-file-name-from-2003.txt", 40, None);
+    assert!(row.contains("2003.txt · not UTF-8"), "{row}");
+    assert!(row.contains("┌  a-fa"), "{row}");
+    let row = title_row_of_odd_file("latin1.txt", 40, None);
+    assert!(row.contains("┌  latin1.txt · not UTF-8"), "{row}");
+}
+
+/// A flash with no room beside the title takes its place, but for a file that
+/// isn't all UTF-8: that one's name is cut, and both are read.
+#[test]
+fn a_flash_takes_a_long_titles_place_but_not_the_word_not_utf8() {
+    let long = "a-much-longer-name-than-a-title-row-has-room-for-at-80-columns.txt";
+    let said = "yanked 120 lines to clipboard";
+    let mut view = PagerView::new_plain(long, vec!["text".into()]);
+    view.flash = Some(said.into());
+    let shown = render_pager_to_string(&view, 80, 12);
+    let row = shown.lines().find(|l| l.contains('┌')).unwrap();
+    assert!(row.contains(said) && !row.contains("a-much"), "{row}");
+
+    let row = title_row_of_odd_file(long, 80, Some(said.into()));
+    assert!(row.contains(said) && row.contains("· not UTF-8"), "{row}");
+}
+
 /// The position a bordered pager shows after `c` hides its time gutter is
 /// measured at the width the text now has, on the same frame (#2292): a view
 /// whose text fits once the gutter is gone reads `All`, not `Top`.
@@ -1112,4 +1169,47 @@ fn the_position_after_c_is_measured_at_the_new_width() {
 
     let shown = footer(&view);
     assert!(shown.contains(" All "), "{shown}");
+}
+
+/// After a list's rows are replaced under a search, `n` goes from the cursor
+/// to the nearest match in the search's direction, by the rows as they are
+/// now, whether or not the cursor's own row matches. With no match left the
+/// search ends.
+#[test]
+fn a_search_goes_on_over_replaced_lines() {
+    let lines = |rows: &[&str]| -> Vec<Line<'static>> {
+        rows.iter().map(|r| Line::from((*r).to_owned())).collect()
+    };
+    let old = ["hit", "miss", "hit", "miss"];
+    let new = ["miss", "hit", "miss", "HIT", "hit"];
+    for (backward, on, lands) in [
+        (false, 1, 3),
+        (false, 2, 3),
+        (false, 0, 1),
+        (true, 3, 1),
+        (true, 2, 1),
+        (true, 0, 4),
+    ] {
+        let mut view = PagerView::new_plain("list", old.map(str::to_owned).to_vec());
+        view.picker_cursor = Some(0);
+        if backward {
+            view.begin_search_backward();
+        } else {
+            view.begin_search();
+        }
+        "hit".chars().for_each(|c| view.search_push_char(c));
+        assert!(view.commit_search(10), "premise");
+        view.lines = lines(&new).into();
+        view.picker_cursor = Some(on);
+        view.find_matches_again();
+        view.search_repeat(10);
+        assert_eq!(
+            view.picker_cursor,
+            Some(lands),
+            "from {on}, back: {backward}"
+        );
+        view.lines = lines(&["miss"]).into();
+        view.find_matches_again();
+        assert!(matches!(view.search, Search::Off));
+    }
 }

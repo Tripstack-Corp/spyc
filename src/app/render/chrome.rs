@@ -520,17 +520,22 @@ impl App {
     /// Status-bar header: the left (path / view name) and right
     /// (status tags) halves of the top line, per current view.
     pub(super) fn header_parts(&self) -> (String, status_flags::Suffix) {
-        self.header_parts_with(true)
+        self.header_parts_with(true, true)
     }
 
     /// [`Self::header_parts`], the background tasks' tag left out of the
-    /// suffix unless `tasks`.
-    pub(super) fn header_parts_with(&self, tasks: bool) -> (String, status_flags::Suffix) {
+    /// suffix unless `tasks`, and who claimed the cursor's file unless
+    /// `claimed`.
+    pub(super) fn header_parts_with(
+        &self,
+        tasks: bool,
+        claimed: bool,
+    ) -> (String, status_flags::Suffix) {
         match self.state.cur().view {
             View::Dir => (
                 crate::paths::display_tilde(&self.state.cur().listing.dir),
                 {
-                    let mut suffix = self.flags_suffix(tasks);
+                    let mut suffix = self.flags_suffix(tasks, claimed);
                     // `TopList` zoom collapses the pane (no divider), so its
                     // zoom cue can't ride the pane divider like `BottomPane`'s
                     // does — surface it here, the same fallback the bg-task tag
@@ -573,8 +578,9 @@ impl App {
     }
 
     /// The focused column's state as the status bar's suffix words it in a
-    /// directory, before the zoom cue; the tasks' tag only with `tasks`.
-    fn flags_suffix(&self, tasks: bool) -> status_flags::Suffix {
+    /// directory, before the zoom cue; the tasks' tag only with `tasks`,
+    /// and who claimed the cursor's file only with `claimed`.
+    fn flags_suffix(&self, tasks: bool, claimed: bool) -> status_flags::Suffix {
         let col = self.state.cur();
         // A deleted file's row is no entry of the directory.
         let shown = col.rows.iter().filter(|row| !row.deleted).count();
@@ -600,6 +606,7 @@ impl App {
                 };
                 format!("{}{ro}{pending}", mount.format().label())
             });
+        let claimed = self.claimed_field().filter(|_| claimed);
         let ignore = &self.state.active_project().config.ignore_masks;
         let mask = |on, group| status_flags::MaskFlag {
             on,
@@ -618,6 +625,7 @@ impl App {
                 sort: col.sort_order,
                 sort_reversed: col.sort_reversed,
                 archive: archive_tag.as_deref(),
+                claimed: claimed.as_ref(),
                 bg: bg_tag.as_deref(),
             },
             self.state.status_flags(),
@@ -666,13 +674,14 @@ impl App {
     }
 
     /// Record where the status bar drew the tasks' tag, given where the bar
-    /// drew its suffix. The tag is the suffix's last field, right before the
+    /// drew its suffix, and whether that says who `claimed` the cursor's file. The tag is the suffix's last field, right before the
     /// bracket that closes its flags (`[… bg:1●]`), in either form; anything
     /// after that bracket was added later.
     pub(super) fn record_status_bar_tasks(
         &self,
         rect: ratatui::layout::Rect,
         drawn: Option<crate::ui::status::SuffixAt>,
+        claimed: bool,
     ) {
         let (Some(drawn), Some(tag)) = (drawn, self.status_bar_tasks_tag()) else {
             return;
@@ -680,7 +689,7 @@ impl App {
         if self.state.cur().view != View::Dir {
             return;
         }
-        let suffix = self.flags_suffix(true);
+        let suffix = self.flags_suffix(true, claimed);
         let form = if drawn.short {
             suffix.short.as_deref()
         } else {

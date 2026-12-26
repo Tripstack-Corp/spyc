@@ -377,7 +377,9 @@ Multiple tabs, each running an independent pty:
   shows the answer, and `:startup-tabs forget` clears it. Reference:
   [Startup tabs](../../CONFIGURATION.md#startup-tabs--pane-tabs)
 - When the tabs overflow the divider, labels crop so every tab stays visible
-  and clickable
+  and clickable. Labels that start alike crop to what tells them apart:
+  `watercooler-cloud` beside `watercooler-dashboard` shows as `…cloud`, or as
+  `water…cloud` when there is room
 - **Default command** for `^a c` resolves in this order:
   `$SPYC_PANE_CMD` env var → `[pane] default_command` in
   `.spycrc.toml` → built-in `"claude"` fallback. Switch your daily
@@ -418,7 +420,8 @@ does then depends on the program the tab had before:
   ended.
 - **Nothing names it:** `^a R` never starts the tab, even if the program has
   ended, and the tab's screen says it can't be restarted. That is a tab
-  restored from a save that names no program, or one whose jar, not the one its
+  restored from a save that names no program (unless spyc noted that the start
+  the save caught got no further, when `spyc -r` starts it), or one whose jar, not the one its
   session recorded, still ran as `spyc -r` began and had gone before spyc could
   take it back. The way out is `^a x`, which closes the tab, then `^a c` with
   the same command.
@@ -471,7 +474,7 @@ while the program runs it refuses, giving its pid and the `kill` that ends
 it, and it starts the tab once nothing of the program runs, in a later
 session too. A tab restored from a save that names no
 program spyc can look for, as one taken while the tab was starting, can't be
-restarted: `^a x` closes it. A
+restarted: `^a x` closes it, and `^a c` opens a new one. A
 command is shown as the process gives it, so wherever spyc names a
 process, a tab or a program it didn't name itself, a control or invisible
 character in it (a bidi override, a zero-width space) is shown escaped,
@@ -540,7 +543,8 @@ in the moment after its quit, its jars still ending, starts again each tab whose
 quit's signal ended, once its jar has gone, an agent in its conversation. So it does each tab whose
 program was killed or terminated after spyc itself stopped, as in a crash. A program that handles
 that signal and exits by itself comes back as a tab showing its end (`[exited 143]`, say), where
-`^a R` starts it again. A tab left
+`^a R` starts it again. When one spyc hands its tabs to another (`^d`, `:upgrade`, `:detach`,
+`:attach`), a tab whose program has ended, however it did, is started only by `^a R`. A tab left
 `[detached]` says why on its screen: another spyc owns its jar (naming its pid), this spyc has no
 token for it, nothing can tell whether its jar still runs, its jar runs but can't be reached, or
 this spyc runs tabs without jars. A jar can't be reached when its socket went with the runtime
@@ -658,6 +662,63 @@ left. It says nothing of what was sent and not yet read. A terminal with the kit
 protocol (Ghostty, kitty) sends spyc its own `^\`, which toggles the pane as it does anywhere.
 On a terminal without it (Terminal.app, for one) `^\` in an attached session detaches; `F10`
 toggles the pane there.
+
+### Remote hosts
+
+A remote host is a machine whose programs a tab will run, reached over ssh. Name it in
+`~/.spycrc.toml`, its name first and its ssh alias second:
+
+```toml
+[remote.hosts]
+buildbox = "buildbox"
+```
+
+`:remote connect buildbox` connects and readies it. spyc keeps one ssh connection to the
+host while it runs, and ends it when it quits, when its window closes or when a plain `kill`
+ends it. After a `kill -9` the connection stays until you end its `ssh` or the link drops. It asks the host what system it runs, and puts
+its own `spyc-jar` and `spyc` for that system in spyc's state directory there
+(`~/.local/state/spyc/jar-bin`), unless this build is there already. The status line, and
+`:events` after it, says how it went:
+
+- `remote buildbox: ready, linux-x86_64, this build put in <directory>`, or `already in`;
+- `can't connect` and ssh's own words: the host, or a jump host on the way to it, is
+  unreachable, or wants a password, a passphrase or its host key accepted. spyc never asks
+  for one: use a key without one, or an agent, and run `ssh buildbox` once yourself to
+  accept each host key. When ssh gives no reason, a jump host's banner may stand in its
+  place;
+- `can't connect: no answer within 60 s`, then what ssh last said, if anything: a login that
+  waits for a check in a browser names its address there. Run `ssh buildbox` once yourself to
+  pass the check, then connect again;
+- `the connection was lost while …`: try again;
+- `it runs <system>, and spyc has no build for it`, or `this spyc carries no build for …`:
+  spyc ships for Linux on x86_64 and ARM64 and for macOS on Apple silicon, and a build that
+  doesn't carry the host's system starts nothing there;
+- `restart spyc, then connect again`: spyc was upgraded, or its file moved, while it ran.
+  Nothing is sent until you do;
+- `can't write spyc's store` or `can't run there`: spyc's state directory on the host is
+  read-only or on a full disk, or mounted `noexec`;
+- `the far side's "…" holds …, which spyc won't put in a command`, or `… holds a line
+  break`: the host's `HOME`, `XDG_STATE_HOME` or `XDG_RUNTIME_DIR` holds a space, a quote or
+  another character a shell reads, a control character or one that isn't seen. Letters of any
+  language are fine;
+- `spyc won't use its store there: … is a link` or `… is not yours`: spyc's state
+  directory on the host, its `jar-bin` or the entry in it is a link or belongs to another
+  user. spyc runs and writes nothing there until you remove it.
+
+spyc runs nothing from the host's store that isn't this build's own two files, and its user's
+alone: a file there that another build left, that is a link, or that someone else could
+have written is replaced with this build's, and a directory of spyc's that others could
+write is made yours alone first.
+
+spyc reads no ssh configuration or key itself: the alias goes to `ssh` as written, so
+`~/.ssh/config` decides the user, port and jump hosts. A `RequestTTY` or `RemoteCommand`
+there is for your own logins: spyc's commands take no terminal and run as spyc gives them.
+So are its port forwards (`LocalForward`, `RemoteForward`, `DynamicForward`): spyc's
+connection takes none of them, so it connects while your own session holds them, and leaves
+them free when it doesn't. It never forwards your SSH agent or X11, even when
+`~/.ssh/config` says `ForwardAgent yes` or `ForwardX11 yes` for the host. Only your own
+config files may name a host; a repository's `.spycrc.toml` that does is ignored with a
+warning.
 
 ## Quick Select — labelled overlay picker
 

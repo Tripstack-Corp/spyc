@@ -83,6 +83,8 @@ fn press(app: &mut App, code: KeyCode) {
         reader: std::thread::current(),
     };
     app.run_effects(effects, &mut terminal, &fg);
+    let follows = app.land_open_folders();
+    assert!(follows.is_empty(), "{follows:?}");
 }
 
 /// `u`: up to the parent folder.
@@ -119,6 +121,74 @@ fn a_change_beside_the_folder_is_marked_on_going_up() {
         assert_eq!(app.state.cur().git.info.as_deref(), Some("main*"));
         enter(&mut app, "docs");
         assert!(marked(&app, "x.txt"));
+    });
+}
+
+/// What changes beside the folder the user stays in goes unheard, so an agent
+/// that stops has the repository looked at once, and the header says it changed
+/// (#2633). At the repository's root nothing is beside the folder, and a tree
+/// heard whole is left alone.
+#[test]
+fn an_agents_stop_finds_a_change_beside_the_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let root = repository(tmp.path());
+        let mut app = browsing(&root.join("src"));
+        assert_eq!(app.state.cur().git.info.as_deref(), Some("main"));
+        std::fs::write(root.join("docs/x.txt"), "changed\n").unwrap();
+        app.look_at_git();
+        assert_eq!(walks(&app), 0, "the poll can't tell");
+        app.state.walk_unheard();
+        assert_eq!(walks(&app), 1);
+        land(&mut app);
+        assert_eq!(app.state.cur().git.info.as_deref(), Some("main*"));
+        app.look_at_git();
+        assert_eq!(walks(&app), 0, "looked at once");
+
+        let mut app = browsing(&root);
+        app.state.walk_unheard();
+        assert_eq!(walks(&app), 0, "all of the repository is heard");
+    });
+}
+
+/// An agent stops while a look at the repository is out: the walk waits for
+/// the disk to answer, and is made then.
+#[test]
+fn an_agents_stop_during_a_look_is_walked_for_after_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let root = repository(tmp.path());
+        let mut app = browsing(&root.join("src"));
+        app.state.poll_git_state();
+        std::fs::write(root.join("docs/x.txt"), "changed\n").unwrap();
+        app.state.walk_unheard();
+        assert_eq!(walks(&app), 0, "a look is out");
+        app.land_git_looks();
+        assert_eq!(walks(&app), 1);
+        land(&mut app);
+        assert_eq!(app.state.cur().git.info.as_deref(), Some("main*"));
+    });
+}
+
+/// A change one column's watch hears is a change in the repository of the
+/// other, which stands beside it: its header is due a look too. What changes in
+/// `.git` is not.
+#[test]
+fn a_change_one_column_hears_is_looked_at_for_the_other() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let root = repository(tmp.path());
+        let mut app = browsing(&root.join("src"));
+        app.open_second_commander_at(&root.join("docs"));
+        let flagged = |app: &App| {
+            [Side::Left, Side::Right].map(|s| app.state.col(s).git_cache.pending_worktree_rewalk)
+        };
+        app.state
+            .flag_worktree_rewalk_for_path(&root.join(".git/objects/ab"));
+        assert_eq!(flagged(&app), [false, false], "git's own files");
+        app.state
+            .flag_worktree_rewalk_for_path(&root.join("docs/x.txt"));
+        assert_eq!(flagged(&app), [true, true]);
     });
 }
 
@@ -159,17 +229,17 @@ fn walks_never_queue_behind_one_another() {
         hears(&mut app, &[(&root.join("src"), false)]);
         app.state.chdir(&root.join("src/a")).unwrap();
         app.apply(&Action::Redraw).unwrap();
-        app.state.refresh_git_state();
+        app.look_at_git();
         assert_eq!(walks(&app), 1, "one under way");
 
         land(&mut app);
         std::fs::write(root.join("src/a/b/deep.txt"), "changed\n").unwrap();
-        app.state.refresh_git_state();
+        app.look_at_git();
         assert_eq!(walks(&app), 1, "the one put off");
         land(&mut app);
         assert!(marked(&app, "b"));
         for _ in 0..3 {
-            app.state.refresh_git_state();
+            app.look_at_git();
         }
         assert_eq!(walks(&app), 0, "nothing asked");
     });
@@ -193,11 +263,11 @@ fn steps_during_a_walk_ask_for_one_more() {
         land(&mut app);
         assert!(!marked(&app, "docs"), "premise: nothing had changed yet");
         std::fs::write(root.join("docs/x.txt"), "changed\n").unwrap();
-        app.state.refresh_git_state();
+        app.look_at_git();
         assert_eq!(walks(&app), 1, "the one put off");
         land(&mut app);
         assert!(marked(&app, "docs"));
-        app.state.refresh_git_state();
+        app.look_at_git();
         assert_eq!(walks(&app), 0, "nothing asked");
     });
 }
@@ -254,11 +324,11 @@ fn what_asks_before_the_watchers_word_is_answered() {
                 app.state.walk_unheard();
             }
             hears(&mut app, &[(&root, false)]);
-            app.state.refresh_git_state();
+            app.look_at_git();
             assert_eq!(walks(&app), 1, "^L: {redraws}");
             land(&mut app);
             assert!(marked(&app, "src"), "^L: {redraws}");
-            app.state.refresh_git_state();
+            app.look_at_git();
             assert_eq!(walks(&app), 0, "nothing asked");
         }
     });
@@ -297,7 +367,7 @@ fn a_walk_asked_for_answers_the_one_put_off() {
         app.apply(&Action::Redraw).unwrap();
         app.state.chdir(&small).unwrap();
         land(&mut app);
-        app.state.refresh_git_state();
+        app.look_at_git();
         assert_eq!(walks(&app), 0);
     });
 }
@@ -314,7 +384,7 @@ fn a_tree_heard_whole_is_not_walked_again() {
             app.state.chdir(whole).unwrap();
             hears(&mut app, &[(whole, true)]);
         }
-        app.state.refresh_git_state();
+        app.look_at_git();
         assert_eq!(walks(&app), 0);
     });
 }
@@ -358,7 +428,7 @@ fn an_unheard_change_outlasts_a_visit_elsewhere() {
         std::fs::write(root.join("src/a/b/deep.txt"), "changed\n").unwrap();
         app.state.chdir(&away).unwrap();
         hears(&mut app, &[(&away, true)]);
-        app.state.refresh_git_state();
+        app.look_at_git();
         assert_eq!(walks(&app), 0, "no repository here");
         app.state.chdir(&root.join("src/a/b")).unwrap();
         land(&mut app);
@@ -371,11 +441,13 @@ fn an_unheard_change_outlasts_a_visit_elsewhere() {
 #[test]
 fn a_redraw_walks_both_columns_and_an_agents_stop_the_one_heard_in_part() {
     let tmp = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let root = repository(tmp.path());
-        let small = root.join("src/a");
+        let small = repository(other.path());
         let mut app = browsing(&small);
         app.open_second_commander_at(&root);
+        app.land_git_looks();
         let asked = |app: &mut App, side| {
             let cache = &mut app.state.col_mut(side).git_cache;
             let asked = cache.pending_git_requests.drain(..);

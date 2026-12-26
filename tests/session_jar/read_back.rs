@@ -139,7 +139,7 @@ pub fn says_or_ends(spyc: &mut Attached, keys: &[u8], what: &str) -> bool {
 /// Whether any frame of `text`, all a terminal was sent, that ends past
 /// `before` had `what` in a line. A frame sends only the cells that changed, so
 /// a line drawn over another is whole only on the screen.
-fn a_frame_shows(text: &str, before: usize, what: &str) -> bool {
+pub fn a_frame_shows(text: &str, before: usize, what: &str) -> bool {
     const SIZE: (usize, usize) = (30, 100);
     let blank = || vec![vec![' '; SIZE.1]; SIZE.0];
     let mut cells = blank();

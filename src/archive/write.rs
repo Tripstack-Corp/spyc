@@ -28,6 +28,7 @@ use super::index::{ArchiveEntryKind, ArchiveIndex, Locator};
 use super::journal::{RepackStep, StepSource};
 use super::read::print::Stat;
 use super::{ArchiveFormat, read};
+use crate::fs::ops::mode_for;
 use crate::state::private;
 
 /// Knobs for one write-back.
@@ -221,15 +222,6 @@ fn as_the_old_one(old: &File, new: &File) -> Result<()> {
         new.set_permissions(std::fs::Permissions::from_mode(mode))?;
     }
     Ok(())
-}
-
-/// The mode for a file that replaces one of mode `was`: that one, or, when it is
-/// of another group, no more for that group than for anyone.
-const fn mode_for(was: u32, same_group: bool) -> u32 {
-    if same_group {
-        return was;
-    }
-    was & (0o707 | (was & 0o007) << 3)
 }
 
 /// Where the archive at `archive` is: a link to it stays one, and what it leads to

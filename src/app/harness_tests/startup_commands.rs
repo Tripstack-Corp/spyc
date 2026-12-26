@@ -27,7 +27,7 @@ fn app_with(dir: &Path, commands: &[&str]) -> App {
     app
 }
 
-/// Run `effects` through the loop's executor.
+/// Run `effects` through the loop's executor, and land the folder one opens.
 fn run(app: &mut App, effects: Vec<Effect>) {
     use ratatui::{Terminal, TerminalOptions, Viewport, backend::CrosstermBackend, layout::Rect};
     let mut terminal = Terminal::with_options(
@@ -44,6 +44,8 @@ fn run(app: &mut App, effects: Vec<Effect>) {
         reader: std::thread::current(),
     };
     app.run_effects(effects, &mut terminal, &fg);
+    let follows = app.land_open_folders();
+    assert!(follows.is_empty(), "{follows:?}");
 }
 
 /// The loop's `spyc -c` step, as `settle_before_recv` drives it.
@@ -198,8 +200,12 @@ fn a_command_after_a_lua_command_waits_for_it_to_land() {
             let _ = tx.send(Message::Wake(Wake::Lua));
         }));
         let land_lua = |app: &mut App| {
-            rx.recv_timeout(Duration::from_secs(10))
-                .expect("a Lua run landed");
+            // Reads land on the same channel.
+            while !matches!(
+                rx.recv_timeout(Duration::from_secs(10))
+                    .expect("a Lua run landed"),
+                Message::Wake(Wake::Lua)
+            ) {}
             let (_, fx) = app.handle_lua_done();
             run(app, fx);
         };

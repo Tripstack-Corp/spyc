@@ -509,7 +509,8 @@ mod real {
         std::fs::write(deep.join("new"), "").unwrap();
         worker.hears(&deep.join("new"));
         assert_eq!(held(&inodes(&root)), 4);
-        assert_eq!(worker.notes.try_iter().count(), 0, "nothing to tell");
+        let told: Vec<_> = worker.notes.try_iter().collect();
+        assert_eq!(told, [WatchNote::Listening(vec![root])], "nothing else");
     }
 
     /// A tree that grows past the bound under its watch is let go of too. The

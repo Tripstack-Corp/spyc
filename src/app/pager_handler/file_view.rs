@@ -83,26 +83,20 @@ fn build_view_of(
     }
     if shell::looks_like_text(path) {
         let file_size = std::fs::metadata(path).map_or(0, |m| m.len());
-        // Big files used to OOM us: read_to_string + syntect every
+        // Big files used to OOM us: reading it all + syntect every
         // token = file size × ~50 in pager state. Cap at
         // MAX_PAGER_BYTES; past that, load just MAX_PAGER_LINES of
         // plain text and tell the user how to hand off to $PAGER
         // for the full thing.
-        let load_result = if file_size > crate::fs::ops::MAX_PAGER_BYTES {
-            crate::fs::ops::read_truncated(path, crate::fs::ops::MAX_PAGER_LINES)
-        } else {
-            std::fs::read_to_string(path).map(|c| {
-                let n = c.lines().count();
-                (c, n, false)
-            })
+        let Some(crate::fs::ops::FileText {
+            text,
+            truncated,
+            not_utf8,
+        }) = crate::fs::ops::read_text(path, file_size).map_err(|e| format!("read: {e}"))?
+        else {
+            return hex_view(path, &name, theme);
         };
-        let (content, _line_count, truncated) = match load_result {
-            Ok(t) => t,
-            Err(e) => {
-                return Err(format!("read: {e}"));
-            }
-        };
-        let content = expand_tabs(&content);
+        let content = expand_tabs(&text);
         let is_md = crate::ui::markdown::is_markdown_path(path);
         // JSON pretty-print: try parse + canonical re-emit. On a
         // successful parse with output differing from the raw
@@ -263,18 +257,21 @@ fn build_view_of(
             v
         };
         view.source_path = Some(path.to_path_buf());
+        if not_utf8 {
+            view.title.push_str(crate::ui::pager::NOT_UTF8);
+            view.not_utf8 = true;
+        }
         Ok(view)
     } else {
-        // Binary file: hex dump via pretty-hex (styled in the ui layer).
-        match crate::ui::hex::hex_dump_lines(path, theme) {
-            Ok(lines) => {
-                let mut view = PagerView::new_plain(format!("{name} [hex]"), Vec::new());
-                view.lines = lines.into();
-                Ok(view)
-            }
-            Err(e) => Err(format!("hex: {e}")),
-        }
+        hex_view(path, &name, theme)
     }
+}
+
+/// The view of a binary file called `name`: a hex dump via pretty-hex, styled
+/// in the ui layer.
+fn hex_view(path: &Path, name: &str, theme: &crate::ui::theme::Theme) -> Result<PagerView, String> {
+    let lines = crate::ui::hex::hex_dump_lines(path, theme).map_err(|e| format!("hex: {e}"))?;
+    Ok(PagerView::new_styled(format!("{name} [hex]"), lines))
 }
 
 /// Expand tab characters to spaces at 8-column tab stops (the pager renders
@@ -302,6 +299,21 @@ fn expand_tabs(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A source file with hidden characters in it opens with them in its
+    /// lines, highlighted or not, so a copy is the file's own text.
+    #[test]
+    fn a_files_hidden_characters_are_in_a_copy_of_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let text = "let a = 1; // \u{202E}x\u{2066}\nlet b\u{200B} = \"1\r2\";\n";
+        for name in ["a.rs", "a.unknown"] {
+            let path = tmp.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            let theme = crate::ui::theme::Theme::default();
+            let view = super::build_pager_view(&path, &theme, true, Some(80)).unwrap();
+            assert_eq!(view.save_content(), text, "{name}");
+        }
+    }
+
     /// The state root swapped for a link after spyc's start checked and held
     /// it, the folder it leads to holding another file at a member's staged
     /// place: the pager shows the checked root's copy.
@@ -348,5 +360,268 @@ mod tests {
             Some(root.join(member).as_path()),
             "the view keeps the name the user knows the file by"
         );
+    }
+
+    use crate::app::{App, Effect};
+    use crate::fs::ops::{MAX_PAGER_BYTES, MAX_PAGER_LINES};
+    use crate::ui::pager::PagerView;
+
+    /// `bytes` in a file called `name`, and the pager's view of it.
+    fn paged(name: &str, bytes: &[u8]) -> (tempfile::TempDir, std::path::PathBuf, PagerView) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let theme = crate::ui::theme::Theme::default();
+        let view = super::build_pager_view(&path, &theme, false, None)
+            .unwrap_or_else(|e| panic!("{name} opens: {e}"));
+        (dir, path, view)
+    }
+
+    /// Each line of `view` as text.
+    fn rows(view: &PagerView) -> Vec<String> {
+        let text = |l: &ratatui::text::Line<'_>| l.spans.iter().map(|s| &*s.content).collect();
+        view.lines.iter().map(text).collect()
+    }
+
+    /// #2486: a small Latin-1 file opens, with a mark for its odd byte, and
+    /// the title says why the mark is there.
+    #[test]
+    fn a_latin_1_file_opens_with_a_mark_for_each_odd_byte() {
+        let (_dir, path, view) = paged("latin1.txt", b"caf\xe9\nna\xefve\n");
+        assert_eq!(rows(&view), ["caf\u{fffd}", "na\u{fffd}ve"]);
+        assert!(view.title.contains("not UTF-8"), "{}", view.title);
+        assert_eq!(view.source_path, Some(path), "`v` and `p` get the file");
+    }
+
+    /// One bad byte costs a UTF-8 file that byte and nothing else, near its
+    /// start or past the 8 KiB the text check reads.
+    #[test]
+    fn one_bad_byte_leaves_the_rest_of_a_utf8_file_as_it_was() {
+        for before in [3, 400] {
+            let mut bytes = "déjà vu, encore une fois\n".repeat(before).into_bytes();
+            bytes.extend_from_slice(b"bad \xff byte\n");
+            bytes.extend_from_slice("après\n".as_bytes());
+            let (_dir, _path, view) = paged("log.txt", &bytes);
+            let rows = rows(&view);
+            assert_eq!(rows.len(), before + 2);
+            assert_eq!(rows[0], "déjà vu, encore une fois");
+            assert_eq!(rows[before], "bad \u{fffd} byte");
+            assert_eq!(rows[before + 1], "après");
+            assert!(view.title.contains("not UTF-8"), "{}", view.title);
+        }
+    }
+
+    /// The same for a file over the pager's cap, which is read line by line.
+    #[test]
+    fn a_file_over_the_cap_opens_with_a_bad_byte_in_it() {
+        let mut bytes = b"caf\xe9\n".to_vec();
+        bytes.resize(bytes.len() + MAX_PAGER_BYTES as usize, b'x');
+        for at in (100..bytes.len()).step_by(100) {
+            bytes[at] = b'\n';
+        }
+        let (_dir, _path, view) = paged("big.log", &bytes);
+        assert_eq!(rows(&view)[0], "caf\u{fffd}");
+        assert!(view.lines.len() > MAX_PAGER_LINES, "the lines and a banner");
+        for said in ["truncated", "not UTF-8"] {
+            assert!(view.title.contains(said), "{said}: {}", view.title);
+        }
+    }
+
+    /// The cap can fall inside a character, after any of its bytes. That
+    /// character is left out, and the file isn't called something it isn't.
+    #[test]
+    fn a_character_the_cap_cuts_in_two_is_no_bad_byte() {
+        let cap = MAX_PAGER_BYTES as usize;
+        for character in ["é", "€", "😀"] {
+            for before in 0..character.len() {
+                let mut text = "x".repeat(before);
+                text.push_str(&character.repeat(cap / character.len() + 8));
+                let (_dir, _path, view) = paged("one-line.txt", text.as_bytes());
+                assert!(!view.title.contains("not UTF-8"), "{}", view.title);
+                let whole = cap - (cap - before) % character.len();
+                assert!(rows(&view)[0] == text[..whole], "{before} and {character}");
+            }
+        }
+    }
+
+    /// A whole file is shown to its last byte, though that one could be the
+    /// start of a character: `é` in Latin-1 starts one of three bytes.
+    #[test]
+    fn a_latin_1_file_that_ends_in_an_odd_byte_shows_a_mark_for_it() {
+        for last in [b"\xe9", b"\xc3", b"\xf0"] {
+            let (_dir, _path, view) = paged("latin1.txt", &[b"caf", &last[..]].concat());
+            assert_eq!(rows(&view), ["caf\u{fffd}"]);
+            assert!(view.title.contains("not UTF-8"), "{}", view.title);
+        }
+    }
+
+    /// The byte the cap falls after can look like the start of a character
+    /// and be an odd byte: what follows it in the file tells.
+    #[test]
+    fn an_odd_byte_just_before_the_cap_is_shown_and_told() {
+        let cap = MAX_PAGER_BYTES as usize;
+        for odd in [0xe9, 0xc3, 0xf0] {
+            let mut bytes = vec![b'x'; cap + 64];
+            bytes[cap - 1] = odd;
+            let (_dir, _path, view) = paged("one-line.txt", &bytes);
+            assert!(view.title.contains("not UTF-8"), "{}", view.title);
+            assert!(rows(&view)[0].ends_with("x\u{fffd}"));
+        }
+    }
+
+    /// UTF-16 text without an ASCII character in it has no NUL to call it
+    /// binary by. Its byte-order mark does, and it opens as other UTF-16 does.
+    #[test]
+    fn utf16_with_a_byte_order_mark_and_no_nul_opens_as_hex() {
+        let text = "\u{feff}漢字仮名交じり文";
+        for order in [u16::to_le_bytes, u16::to_be_bytes] {
+            let bytes: Vec<u8> = text.encode_utf16().flat_map(order).collect();
+            assert!(!bytes.contains(&0));
+            let (_dir, _path, view) = paged("notes.txt", &bytes);
+            assert_eq!(view.title, "notes.txt [hex]");
+        }
+    }
+
+    /// JSON and Markdown, which have a view of their own beside the text, say
+    /// it too, and in both views.
+    #[test]
+    fn json_and_markdown_that_are_not_utf8_say_so_in_both_views() {
+        for (name, bytes) in [
+            ("menu.json", &b"{\"b\":\"caf\xe9\",\"a\":[1,2]}\n"[..]),
+            ("menu.md", b"# caf\xe9\n\ntext\n"),
+        ] {
+            let (_dir, path, _) = paged(name, bytes);
+            let theme = crate::ui::theme::Theme::default();
+            for rendered in [false, true] {
+                let mut view = super::build_pager_view(&path, &theme, rendered, Some(60)).unwrap();
+                for _ in 0..2 {
+                    assert!(view.title.contains("not UTF-8"), "{}", view.title);
+                    let text = view.visible_yank_text(false);
+                    assert!(text.contains("caf\u{fffd}"), "{name}: {text}");
+                    assert!(view.copied(&text, "yanked").contains("UTF-8"), "{name}");
+                    assert!(view.toggle_markdown(), "{name} has two views");
+                }
+            }
+        }
+    }
+
+    /// A file that is UTF-8 says nothing, not even when it holds the mark
+    /// itself.
+    #[test]
+    fn a_utf8_file_with_the_mark_in_it_is_still_utf8() {
+        let (_dir, _path, view) = paged("notes.txt", "a \u{fffd} of its own\n".as_bytes());
+        assert_eq!(view.title, "notes.txt");
+    }
+
+    /// What counts as binary: a NUL in the first 8 KiB, as `grep` and git
+    /// have it, or a NUL further on in a file that isn't UTF-8 either.
+    #[test]
+    fn a_file_with_a_nul_and_bad_bytes_is_binary_wherever_the_nul_is() {
+        let long = [b'a'; 9000];
+        for (bytes, hex) in [
+            (b"\xe9\0".to_vec(), true),
+            ([&long[..], b"\xe9\0\n"].concat(), true),
+            ([&long[..], b"\0\n"].concat(), false),
+            ([&long[..], b"\xe9\n"].concat(), false),
+        ] {
+            let (_dir, _path, view) = paged("blob", &bytes);
+            assert_eq!(view.title.contains("[hex]"), hex, "{}", view.title);
+        }
+    }
+
+    /// Bytes that some readers break a line at: Windows-1252's ellipsis is
+    /// NEL's byte, and form feed and a lone CR sit beside it. The pager, a
+    /// `:grep` hit, the diff and the blame all call a line by one number.
+    #[test]
+    fn a_grep_hit_the_diff_and_the_blame_number_the_lines_as_the_pager_does() {
+        use crate::git::model::{DiffKind, LineOrigin};
+        use crate::git::test_support::run_git;
+        let odd = b"one \x85 two\x0c three \xe9\r\nfour\rfive \xa0\n".repeat(10);
+        for name in ["odd.txt", "odd.rs"] {
+            let committed = [&odd[..], b"old \xe9\n", &odd[..]].concat();
+            let (dir, path, _) = paged(name, &committed);
+            let root = std::fs::canonicalize(dir.path()).unwrap();
+            run_git(&root, &["init", "-q", "--initial-branch=main"]);
+            run_git(&root, &["add", "."]);
+            run_git(&root, &["commit", "-qm", "odd"]);
+            let blame = crate::git::blame::blame(&root, name).expect("a blame");
+            let blamed = blame.lines.iter().find(|l| l.text.contains("old"));
+            std::fs::write(&path, [&odd[..], b"needle \xe9\n", &odd[..]].concat()).unwrap();
+
+            let theme = crate::ui::theme::Theme::default();
+            let view = super::build_pager_view(&path, &theme, false, None).expect("it opens");
+            let rows = rows(&view);
+            let paged = rows.iter().position(|r| r.contains("needle")).unwrap() + 1;
+            assert_eq!(rows.len(), 41, "{name}");
+
+            let lines = crate::fs::grep::Lines::AsFiled;
+            let hits = crate::fs::grep::search_to_vec(&root, "needle", lines, 10).unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].line, paged as u64, "{name}: grep");
+            assert_eq!(hits[0].text, rows[paged - 1], "{name}: grep");
+            assert_eq!(
+                blamed.expect("a line").lineno as usize,
+                paged,
+                "{name}: blame"
+            );
+
+            let diff = crate::git::diff_model::diff_head_to_worktree(&root, &[]).unwrap();
+            let DiffKind::Text(hunks) = &diff.files[0].kind else {
+                panic!("{name}: a text diff: {:?}", diff.files[0].kind);
+            };
+            let at = hunks[0]
+                .lines
+                .iter()
+                .filter(|l| l.origin != LineOrigin::Remove);
+            let above = at.take_while(|l| !l.text.contains("needle")).count();
+            assert_eq!(hunks[0].new_start as usize + above, paged, "{name}: diff");
+        }
+    }
+
+    /// What the last of `keys` asks for, pressed in a pager on the file `path`.
+    fn pressed(path: &std::path::Path, keys: &str) -> Vec<Effect> {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mut app = App::test_app(path.parent().unwrap().to_path_buf());
+        let view = app.build_pager_view_for_file(path, None).expect("it opens");
+        app.set_pager(view);
+        let press = |k| app.handle_pager_key(KeyEvent::new(KeyCode::Char(k), KeyModifiers::NONE));
+        keys.chars().map(press).last().expect("a key")
+    }
+
+    /// A copy can't hold the file's odd bytes, so the user hears when it holds
+    /// marks: from `y`, `Y` or a selection, and only when there is one in it.
+    #[test]
+    fn a_yank_says_when_it_holds_marks_and_not_the_files_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("menu.txt");
+        let latin1: &[u8] = b"caf\xe9\nplain\n";
+        let utf8 = "caf\u{fffd}\nplain\n".as_bytes();
+        for (bytes, keys, marks) in [
+            (latin1, "y", true),
+            (latin1, "Y", true),
+            (latin1, "VVy", true),
+            (latin1, "VjVy", false),
+            (utf8, "y", false),
+            (utf8, "VVy", false),
+        ] {
+            std::fs::write(&path, bytes).unwrap();
+            let effects = pressed(&path, keys);
+            let [Effect::CopyToPagerClipboard { ok_msg, .. }] = effects.as_slice() else {
+                panic!("`{keys}` copies: {effects:?}");
+            };
+            assert_eq!(ok_msg.contains("UTF-8"), marks, "`{keys}`: {ok_msg}");
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+    }
+
+    /// `v` hands the editor the file itself, never the marked text.
+    #[test]
+    fn the_editor_gets_the_file_and_not_the_marked_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("menu.txt");
+        std::fs::write(&path, b"caf\xe9\n").unwrap();
+        let asked = format!("{:?}", pressed(&path, "v"));
+        assert!(asked.contains("menu.txt"), "{asked}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"caf\xe9\n");
     }
 }

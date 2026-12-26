@@ -38,8 +38,8 @@ impl App {
             (view.visible_yank_text(include_title), "visible")
         };
         vec![Effect::CopyToPagerClipboard {
+            ok_msg: view.copied(&text, &format!("yanked {what} to clipboard")),
             text,
-            ok_msg: format!("yanked {what} to clipboard"),
         }]
     }
 

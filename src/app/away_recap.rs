@@ -200,10 +200,7 @@ fn count_calls(
         .split(|byte| *byte == b'\n')
         .skip(usize::from(partial_first));
     for line in lines {
-        let Ok(value) = serde_json::from_slice::<serde_json::Value>(line) else {
-            continue;
-        };
-        let Some(records::Event::Assistant { at, calls, .. }) = records::decode(&value, session)
+        let Some(records::Event::Assistant { at, calls, .. }) = records::decode(line, session)
         else {
             continue;
         };

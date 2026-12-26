@@ -1,6 +1,7 @@
 //! How a restore brings each tab of a saved project back: the plan its agent
 //! rebuilds, or a fresh start for one whose conversation another spyc runs.
 
+use super::unsent::BackFrom;
 use crate::agent::ResumeAction;
 use crate::state::sessions::{Held, SavedProject, SavedTab};
 
@@ -22,7 +23,7 @@ pub(super) struct TabPlans {
 /// process in a conversation. One of the latter whose jar runs is that jar's:
 /// it keeps its record, so its start takes the jar back, its agent still in
 /// its own conversation, and starts fresh only if the jar has gone by then
-/// (#2482).
+/// (#2482). A tab that comes back ended (`from`) resumes nothing until `^a R`.
 ///
 /// SPYC-TRAP(restore-skips-held-conversations): a resumed tab whose
 /// conversation another spyc runs splits it silently, so the check reads the
@@ -30,10 +31,11 @@ pub(super) struct TabPlans {
 /// `claude_home` is spyc's own, where a claude tab's conversation is looked for.
 pub(super) fn restore_plans(
     project: &SavedProject,
-    running: bool,
+    from: BackFrom<'_>,
     held: &Held,
     claude_home: Option<&std::path::Path>,
 ) -> TabPlans {
+    let running = from.copy().is_some();
     let mut out = TabPlans::default();
     for tab in &project.tabs {
         let cwd = if tab.cwd.is_dir() {
@@ -43,7 +45,11 @@ pub(super) fn restore_plans(
         };
         let plan = crate::agent::resume::reconstruct_saved_tab(tab, cwd, claude_home);
         let refused = matches!(plan.resume, ResumeAction::Refuse { .. });
-        let is_held = !running && !refused && resumes(&plan, tab) && held.holds(tab, cwd);
+        let is_held = !running
+            && !refused
+            && !from.brings_back_ended(tab)
+            && resumes(&plan, tab)
+            && held.holds(tab, cwd);
         let in_its_jar =
             is_held && crate::pane::jar::held(tab.jar_socket.as_deref(), tab.jar_process).is_some();
         if is_held && !in_its_jar {
@@ -131,7 +137,7 @@ mod tests {
             Some(home),
         );
         let manifest = Manifest::one_project(1, 0, "SAGE", "/tmp", tabs.clone());
-        let plans = restore_plans(&manifest.projects[0], false, &held, None);
+        let plans = restore_plans(&manifest.projects[0], BackFrom::Save, &held, None);
         let json = |tabs: &[SavedTab]| serde_json::to_value(tabs).expect("tabs are JSON");
         let running = json(&plans.tabs[..2]);
         assert_eq!(running, json(&tabs[..2]), "a running jar's record changed");
@@ -141,12 +147,42 @@ mod tests {
             assert_eq!(plan.command, "codex --model o3", "it may resume");
         }
         assert_eq!(plans.held, ["its-owner"], "only the last starts fresh");
-        let copy = restore_plans(&manifest.projects[0], true, &held, None);
+        let copy_of = super::super::shell_tab::CopyOf {
+            host: "here".into(),
+            elsewhere: false,
+        };
+        let copy = BackFrom::Copy(&copy_of);
+        let copy = restore_plans(&manifest.projects[0], copy, &held, None);
         assert_eq!(
             json(&copy.tabs),
             json(&fresh),
             "a copy took a running session's jar"
         );
+    }
+
+    /// A tab whose program had ended when it was handed over keeps its record,
+    /// though another spyc's agent is in its conversation: it isn't started, so
+    /// it isn't started fresh. After a quit it is.
+    #[test]
+    fn an_ended_tab_handed_over_is_not_started_fresh() {
+        let ended = SavedTab {
+            program_state: crate::state::sessions::SavedProgramState::Ended,
+            ..tab("codex --model o3", None)
+        };
+        let mut held = Held::default();
+        held.add_running(
+            crate::state::sessions::AgentKind::Codex,
+            [UUID],
+            std::path::Path::new("/tmp"),
+            Some(std::path::Path::new("/tmp/codex-home")),
+        );
+        let manifest = Manifest::one_project(1, 0, "SAGE", "/tmp", vec![ended.clone()]);
+        let json = |tab: &SavedTab| serde_json::to_value(tab).expect("a tab is JSON");
+        for (from, kept) in [(BackFrom::Handover, true), (BackFrom::Save, false)] {
+            let plans = restore_plans(&manifest.projects[0], from, &held, None);
+            assert_eq!(json(&plans.tabs[0]) == json(&ended), kept);
+            assert_eq!(plans.held.is_empty(), kept);
+        }
     }
 
     /// A plan resumes when it adds a resume to the fresh start, even one an

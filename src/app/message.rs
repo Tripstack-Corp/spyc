@@ -164,10 +164,26 @@ pub enum Wake {
     /// Payloadless, same shape as `Image`; `apply_away_recaps` drains it in the
     /// pre-recv scan.
     AwayRecap,
-    /// The watch worker landed a note on `runtime.watch_notes`: a listing is
-    /// too large to watch whole, or how far down it hears changed. Payloadless,
+    /// An agent's branch and worktree, for its row on the agent board, landed
+    /// on `runtime.board_places`. Payloadless, same shape as `AwayRecap`;
+    /// `settle_agent_board` drains it before every wait.
+    BoardPlaces,
+    /// What a scope claim covers, or where a column's directory is, landed on
+    /// `runtime.claim_looks`. Payloadless, same shape as `Image`;
+    /// `apply_claim_looks` drains it in the pre-recv scan.
+    ClaimLooks,
+    /// The watch worker landed a note on `runtime.watch_notes`: it watches the
+    /// listings asked for, one is too large to watch whole, or how far down it
+    /// hears changed. Payloadless,
     /// same shape as `Image`; `apply_watch_notes` drains it in the pre-recv scan.
     WatchedFlat,
+    /// A look at a repository's files found something new and landed it on
+    /// `runtime.git_looks` — same shape as `Image`; `apply_git_looks` drains it
+    /// in the pre-recv scan.
+    GitLook,
+    /// A move of the process cwd that the loop had stopped waiting for ended:
+    /// `settle_process_cwd` looks where the process is now.
+    ProcessCwd,
     /// An off-thread archive op (`Effect::Archive`) finished and landed its
     /// outcome on `runtime.archive_results` — a mount, a materialized member,
     /// or a staging cleanup. Payloadless wake of the same shape as
@@ -239,7 +255,7 @@ pub enum Wake {
     /// `settle_terminal` draws it at the loop's top.
     Terminal,
     /// `W l`'s worktrees were read and dated (`worktree_list`) and landed on
-    /// `runtime.worktree_rows_results`. Payloadless, same shape as
+    /// `runtime.worktree_rows.results`. Payloadless, same shape as
     /// `ClosedRows`; `apply_worktree_rows` drains it in the pre-recv scan.
     WorktreeRows,
     /// A make menu's Makefile was read (`Effect::ReadMakefile`) and landed on
@@ -250,6 +266,10 @@ pub enum Wake {
     /// `pane_info` flight. Payloadless, same shape as `Makefile`;
     /// `apply_pane_info_reads` drains it in the pre-recv scan.
     PaneInfo,
+    /// A remote host's connect (`Effect::RemoteConnect`) landed on
+    /// the asking project's `remote_results`. Payloadless, as `Makefile`;
+    /// `apply_remote_outcomes` drains every project's in the pre-recv scan.
+    Remote,
     /// An off-thread inventory op (`Effect::Inventory`) finished.
     Inventory,
     /// An off-thread MCP worktree op (create/remove/clean) finished and landed

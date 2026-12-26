@@ -396,6 +396,29 @@ impl App {
         false
     }
 
+    /// Drain the overlays of the project in view, each column's: whether one
+    /// printed, and whether one's program has ended with its frame yet to be
+    /// drawn. The frame is what takes such an overlay down or asks for a key,
+    /// and an end may come with no output. As for a tab, this is the sole
+    /// place that clears their wake edge, before the drain.
+    fn drain_overlays(&mut self) -> (bool, bool) {
+        let project = self.runtime.project_mut();
+        let (mut printed, mut ended) = (false, false);
+        if let Some(overlay) = project.top_overlay.as_mut() {
+            overlay.clear_wake();
+            let was_closed = overlay.is_closed();
+            printed |= overlay.drain_output();
+            ended |= overlay.is_closed() && !was_closed;
+        }
+        if let Some(overlay) = project.top_overlay_right.as_mut() {
+            overlay.clear_wake();
+            let was_closed = overlay.is_closed();
+            printed |= overlay.drain_output();
+            ended |= overlay.is_closed() && !was_closed;
+        }
+        (printed, ended)
+    }
+
     /// The pre-recv pane-output scan. Drains every project's tabs + the top
     /// overlays of the project in view (Acquire-load on each worker's
     /// `parser_gen`), flips the background-tab `has_activity` divider glyph,
@@ -449,7 +472,7 @@ impl App {
                     let events = entry.pane.take_program_events();
                     shown |= mark.is_some_and(|mark| mark.printed_in(&events));
                     for event in &events {
-                        entry.info.program.apply(event);
+                        entry.info.program_said(event);
                     }
                     if crate::shell::command_is_shell(&entry.info.command) {
                         if !events.is_empty() {
@@ -467,8 +490,9 @@ impl App {
                     if i == active_idx && project == in_view {
                         pane_had_output = true;
                     } else {
-                        entry.info.has_activity = true;
-                        if project == in_view {
+                        // Its `+` is all a frame shows of the output itself.
+                        let marked = std::mem::replace(&mut entry.info.has_activity, true);
+                        if project == in_view && (!marked || !events.is_empty()) {
                             needs_draw = true;
                             draw_reason = 1;
                         }
@@ -476,23 +500,9 @@ impl App {
                 }
             }
         }
-        if let Some(overlay) = self.runtime.project_mut().top_overlay.as_mut() {
-            overlay.clear_wake(); // clear-before-read (see the tab scan)
-            if overlay.drain_output() {
-                pane_had_output = true;
-            }
-        }
-        // The right-column overlay (`b`'s `V`/`D`) has its own slot and reader,
-        // so it needs the same clear-wake + drain here — this is the SOLE
-        // clear_wake site. Without it `b`'s editor wake edge never re-arms: after
-        // its first output the reader stops pushing wakes, so the loop only
-        // redraws on the next keystroke (laggy editor + stale frames).
-        if let Some(overlay) = self.runtime.project_mut().top_overlay_right.as_mut() {
-            overlay.clear_wake();
-            if overlay.drain_output() {
-                pane_had_output = true;
-            }
-        }
+        let (printed, ended) = self.drain_overlays();
+        pane_had_output |= printed;
+        needs_draw |= ended;
         if pane_had_output {
             needs_draw = true;
             draw_reason = 1;
@@ -684,7 +694,8 @@ mod drain_tests {
     }
 
     /// What a wait saw when its hang guard ended it: the live capture's child
-    /// and the bytes it delivered, and each background task's.
+    /// and the bytes it delivered, each background task's, and the pager's
+    /// last rows.
     fn seen(app: &mut App) -> String {
         let mut parts = Vec::new();
         match app.runtime.pending_capture.as_mut() {
@@ -708,6 +719,11 @@ mod drain_tests {
                 child_state(&mut task.host),
                 task.buffer.len()
             ));
+        }
+        if app.view.project().pager.is_some() {
+            let rows = pager_text(app);
+            let last = &rows[rows.len().saturating_sub(6)..];
+            parts.push(format!("the pager's last rows: {last:?}"));
         }
         parts.join("; ")
     }
@@ -824,10 +840,17 @@ mod drain_tests {
     #[test]
     fn a_failing_exit_closes_the_pager_with_a_cross_and_its_code() {
         with_app(|app| {
-            app.start_capture("printf 'x\\n'; sleep 0.2; exit 3", "fails", "fails");
+            // It exits when told, once its output has been seen, and the
+            // terminal doesn't print what tells it.
+            app.start_capture(
+                "stty -echo; printf 'x\\n'; read -r go; exit 3",
+                "fails",
+                "fails",
+            );
             drain_capture_until(app, "the output", |a| {
                 pager_rows(a).iter().any(|l| l == "x")
             });
+            write_to_capture(app, b"\n");
             let answers = drain_capture_to_exit(app);
             assert_eq!(answers.last(), Some(&true), "the exit frame must draw");
             let view = app.view.project().pager.as_ref().unwrap();
@@ -924,7 +947,12 @@ mod drain_tests {
     #[test]
     fn the_pager_follows_output_only_for_a_reader_at_the_bottom() {
         with_app(|app| {
-            app.start_capture("cat", "cat", "cat");
+            // Printed by the program, not typed: the terminal's echo of a
+            // typed line can land inside a line the program is printing.
+            let lines = numbered_lines("line ", 1..=30);
+            let dir = app.state.cur().listing.dir.clone();
+            std::fs::write(dir.join("lines"), &lines).unwrap();
+            app.start_capture("cat lines; read -r go; echo more; cat", "cat", "cat");
             app.view
                 .project()
                 .pager
@@ -932,10 +960,8 @@ mod drain_tests {
                 .unwrap()
                 .last_viewport_h
                 .set(10);
-            let lines = numbered_lines("line ", 1..=30);
-            write_to_capture(app, lines.as_bytes());
             drain_capture_until(app, "thirty lines", |a| {
-                pager_rows(a).iter().filter(|l| *l == "line 30").count() == 2
+                pager_rows(a).iter().eq(lines.lines())
             });
             let view = app.view.project().pager.as_ref().unwrap();
             assert!(
@@ -946,7 +972,7 @@ mod drain_tests {
             );
 
             app.view.project_mut().pager.as_mut().unwrap().scroll = 0;
-            write_to_capture(app, b"more\n");
+            write_to_capture(app, b"\n");
             drain_capture_until(app, "more output", |a| {
                 pager_rows(a).iter().any(|l| l == "more")
             });

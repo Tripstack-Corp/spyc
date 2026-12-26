@@ -24,6 +24,8 @@ which-key popup lists the options:
 - **`Space ]` / `Space [`** — go to the next / previous project, wrapping.
 - **`Space !`** — go to the agent that needs you, in any project (`^a !` from
   the pane, two keys).
+- **`Space b`** — the agent board: every agent in every project, and why each
+  needs you.
 - **`Space m`** — the make menu: a Makefile's targets, to run one.
 - **`Space s`** — session info.
 - **`Space d`** — detach (`^d` in the file list).
@@ -85,14 +87,80 @@ alone shows it.
 **`Space !`**, or **`^a !`** from inside an agent's pane, goes to the agent
 that needs you, in whichever project it is: the one blocked on you longest,
 then a tab whose program reported an error, then one that finished while you
-weren't looking. A `^z`-suspended one is passed over. It switches project and tab
+weren't looking. A `^z`-suspended one, or one you put off, is passed over. It switches project and tab
 and puts the keyboard in that agent's pane, showing the pane if it was hidden
-or zoomed away. Landing on a blocked agent whose hook or screen named what it
-waits on, it flashes the tab and that: "tab 2: Bash". Press it again for the next one;
-with nothing waiting, it says "nothing needs you". It keeps coming back to a
+or zoomed away. It flashes the tab and why the agent needs you, in
+the words the agent board below uses: "tab 2: permission: Bash", "tab 1:
+finished". The tab's menu (`^a .`) has the same after the tab's name, less a
+finished turn you have in view. Press it again for the next one;
+with nothing waiting, it says "nothing needs you", and how many you have put
+off for later on the board. It keeps coming back to a
 tab that failed until you press Enter, Esc or `^c` in it, or until the tab's
 program ends or reports something else. It works with one project open too,
 across its tabs.
+
+**`Space b`**, or **`^a Space b`** from inside an agent's pane, opens the
+**agent board**: every agent in every open project, in four groups.
+
+- **Needs you**: the agents `Space !` goes to, in the order it goes to them.
+- **Later**: those you put off with `<`.
+- **Working**: those at work (`●`), and those waiting on background work of
+  their own (`○`).
+- **Nothing new**: the rest: idle, finished and seen, suspended or ended.
+
+Each row has the agent's tab dot, its tab's name, where it is (`web:2` is tab 2
+of the project `web`; `tab 2` with one project open), how long it has been so,
+why, and the git branch it works on. One in a worktree that isn't its project's
+own names that too: `feat/login in web-login`. A narrow window cuts them, then
+leaves out the worktree, then the branch. They are read when the board opens,
+and again once the agent, or another in the same checkout, prints something; one
+whose folder is gone shows neither. An agent that finished again before
+you looked shows the age of its last finish, and keeps the place its first one
+gave it:
+
+| It says | The agent |
+|---|---|
+| `permission: Bash` | asks to use a tool, with what for when [`[notify] blocked_detail`](../config/notifications.md) is on |
+| `question`, `plan` | asks you a question, or has a plan for you to approve |
+| `error: rate limit` | stopped on an error |
+| `error` | runs a program that [reported one](pane.md) itself; its dot is a red `✕` |
+| `finished` | ended its turn; under **Needs you** until you have looked at its tab |
+| `needs you` | is blocked, and didn't say on what |
+| `waiting: 2 shells, 1 helper` | ended its turn with work running that will wake it |
+
+An agent that says how much work it has in the background shows how many shells
+and helpers (subagents) that is, after its own note if it gave one: `waiting:
+CI · 1 shell`. Anything else it runs is `1 other task`. These are counts only,
+never what any of it is. Claude Code says so as its turn ends, so its count
+goes when its next turn begins, and Antigravity says so throughout. Codex
+doesn't, and has none.
+
+`j`/`k` step from agent to agent, `Enter` goes to the highlighted one as
+`Space !` would, `/` searches, and `q` closes the board. Two keys deal with an
+agent without going to it, and move the highlight on to the next that needs
+you:
+
+- **`s`** marks a finished turn **seen**. The agent goes to **Nothing new**
+  until it finishes another, and going to its tab later shows no recap of the
+  turn. An agent that waits for an answer can't be marked seen.
+- **`<`** puts an agent off for **later**: a finished one, or one blocked on you
+  or failed. `Space !`, the status bar's chips and the terminal title pass it
+  by, while its tab keeps its dot. It needs you again as soon as its state
+  changes, or it asks something else, even in the same words; no time limit
+  brings it back. `<` on it again does. It isn't saved with the session, and a
+  project moved to another spyc brings its agents back too.
+
+Both act on what the row shows: if the agent has asked or finished something
+newer since the board was drawn, nothing happens and the board says so.
+
+The board follows the agents
+while it is open: a row moves when its agent blocks or finishes, and the
+highlight moves with it. If the highlighted agent's tab closes, its row stays
+and says `tab closed` until you move off it, so `Enter` never goes to another
+agent in its place. If only the agent ended, as one started in a shell's tab
+can, its row says `ended` and `Enter` goes to the tab. A turn that ends while the board covers its tab counts as
+unseen. An agent whose [status hooks](agents.md) aren't set up shows the state
+its dot has, read from its screen and output.
 
 **The status bar shows every open project** while there are several: a chip
 for each, in the order they were opened, the one you're in drawn as a tab in
@@ -103,11 +171,14 @@ and a blank while they're idle, parted by powerline's thin chevron (`U+E0B1`;
 a `|` in mono: `spyc ■ | web ● | api`). The session name comes first,
 before the chips, as the session holds them; in a narrow terminal it gives
 way to the path, and stays in the terminal title and `Space s`. The chips
-get a third of the bar. The segment keeps its width whatever the agents are doing, so the
-rest of the bar never shifts as they work and finish: each glyph has its
-place, blank while there's nothing to show. In a narrow terminal the longer
-labels are cut to one length, in the middle, so every project keeps its chip
-(`spyc ■ | tri…atform | fika ●`); narrower, the chips collapse to where you
+use all the room the bar has: no label is cut while the bar fits. As it
+narrows the counts take their short form, the path loses its middle, the session
+name goes once the path would have under 16 columns beside it, and only then are
+the labels cut. The segment keeps its width whatever the agents are doing, so
+the rest of the bar never shifts as they work and finish: each glyph has its
+place, blank while there's nothing to show. Once the bar is full, the other projects' longer labels are cut to one length, in the middle, so
+every project keeps its chip, and the label of the project you're in is cut last
+(`w…ud ■ | inventory_platform | docs ●`); narrower, the chips collapse to where you
 are among them and the others' most urgent glyph (`spyc 2/4 ■`, project 2 of
 4); then the project you're in stands alone, with a red `■` while another is
 blocked, which is never dropped: the label is cut first. Each `Space j` row
@@ -475,6 +546,9 @@ The first `^d` moves spyc into a jar of its own and frees your terminal like any
 printing the name `spyc attach` takes. Your tabs come with it, their programs
 untouched, an agent that was waiting on you still shows it, and each column's cursor, picks and
 filter come back, but what `spyc -r` doesn't keep (open pagers, a `/` search) starts afresh.
+A tab whose program has ended comes back ended, `[exit unknown]`: it isn't started again, and what it
+last showed and how it ended aren't kept. `^a R` starts it. So it is with `:upgrade`,
+`:detach project` and `:attach`; `spyc -r` after a quit starts every tab again.
 Changes to an archive you haven't written don't come along either, so with some it asks before
 it detaches (`[y/N]`): answer no, and `:archive write` keeps them. In its own jar spyc keeps them
 through every `^d`, and asks nothing.

@@ -395,6 +395,41 @@ impl PagerView {
         true
     }
 
+    /// Search the lines again after they were replaced, so `n` and `N` go to
+    /// lines that match now. The search goes on from the picker's cursor, or
+    /// the top of the view: from its line if that matches, else `n` goes to
+    /// the nearest match in the search's direction. With no match left the
+    /// search ends.
+    pub fn find_matches_again(&mut self) {
+        let Search::Active {
+            query, backward, ..
+        } = &self.search
+        else {
+            return;
+        };
+        let backward = *backward;
+        let found = matching_lines(&self.lines, query);
+        if found.is_empty() {
+            self.search = Search::Off;
+            return;
+        }
+        let from = self.picker_cursor.unwrap_or(self.scroll);
+        let at = found.binary_search(&from).unwrap_or_else(|next| {
+            if backward {
+                next % found.len()
+            } else {
+                next.checked_sub(1).unwrap_or(found.len() - 1)
+            }
+        });
+        if let Search::Active {
+            matches, cursor, ..
+        } = &mut self.search
+        {
+            *matches = found;
+            *cursor = at;
+        }
+    }
+
     /// Pick the match-list cursor for a freshly committed search, relative to
     /// the scroll `anchor` and direction. Forward → the first match at or
     /// after `anchor`; backward → the last match at or before it. Each wraps
@@ -532,6 +567,11 @@ impl PagerView {
             ),
             _ => (false, false),
         }
+    }
+
+    /// Whether a search has marked the lines it hit.
+    pub(super) const fn is_searched(&self) -> bool {
+        matches!(self.search, Search::Active { .. })
     }
 
     /// Current search status for the footer line (e.g. `/foo 3/17`).

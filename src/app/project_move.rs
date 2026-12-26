@@ -555,7 +555,7 @@ impl App {
         crate::mcp::panes_returned(&panes);
         let (mut opened, mut stayed) = (Vec::new(), Vec::new());
         for saved in &manifest.projects {
-            match self.restore_out_of_view(saved, false, &held) {
+            match self.restore_handed_over(saved, &held) {
                 Some(project) => opened.push((project.id, saved.label.clone())),
                 None => stayed.push(saved.label.clone()),
             }

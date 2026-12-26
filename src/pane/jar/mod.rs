@@ -387,7 +387,12 @@ pub fn ended(why: &str, lost: Lost, size: (u16, u16)) -> Jarred {
 /// hold the program: a session saved meanwhile records it, and a restart
 /// asks it first.
 pub fn ended_at(why: &str, lost: Lost, socket: Option<&Path>, size: (u16, u16)) -> Jarred {
-    link::stand_in(as_screen(why).as_bytes(), socket, Some(lost), size).0
+    link::stand_in(as_screen(why).as_bytes(), socket, Some(lost.label()), size).0
+}
+
+/// A tab whose program ended, its exit not kept: `why` on its screen.
+pub fn ended_unknown(why: &str, size: (u16, u16)) -> Jarred {
+    link::stand_in(as_screen(why).as_bytes(), None, Some(EXIT_UNKNOWN), size).0
 }
 
 /// A tab whose jar at `socket` runs on without this spyc: `why` on its

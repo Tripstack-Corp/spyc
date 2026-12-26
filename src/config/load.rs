@@ -7,7 +7,7 @@
 //! still fails the file: it isn't TOML, a known key's value has the wrong type,
 //! or an entry lacks a required key.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::{
     Config, FileClipboard, FileConfig, FileMouse, FileNotify, FilePager, FilePane, FilePaneTab,
@@ -41,6 +41,31 @@ fn same_file(a: &Path, b: &Path) -> bool {
         )
 }
 
+/// Where a project's config is looked for besides its own directory. The loop
+/// says, and a worker reads.
+#[derive(Debug)]
+pub struct ConfigPlaces {
+    home: Option<PathBuf>,
+    projects: Option<PathBuf>,
+}
+
+impl ConfigPlaces {
+    /// This spyc's, finding them without a look at the disk.
+    pub fn here() -> Self {
+        Self {
+            home: home_dir(),
+            projects: super::project_file::dir(),
+        }
+    }
+
+    /// [`Config::load_for_project`], with the project files listed first.
+    pub fn load_for_project(&self, start_dir: &Path, anchor: &Path) -> anyhow::Result<Config> {
+        let scan = super::project_file::scan_dir;
+        let files = self.projects.as_deref().map_or_default(scan);
+        Config::load_for_project_of(self.home.as_deref(), start_dir, anchor, &files)
+    }
+}
+
 impl Config {
     /// Load and merge the standard config file locations. A missing file is
     /// skipped silently, and a project file that can't load is skipped whole,
@@ -71,8 +96,19 @@ impl Config {
         anchor: &Path,
         files: &[super::project_file::Entry],
     ) -> anyhow::Result<Self> {
+        Self::load_for_project_of(home_dir().as_deref(), start_dir, anchor, files)
+    }
+
+    /// [`Self::load_for_project`], for the user whose `$HOME` is `home`.
+    fn load_for_project_of(
+        home: Option<&Path>,
+        start_dir: &Path,
+        anchor: &Path,
+        files: &[super::project_file::Entry],
+    ) -> anyhow::Result<Self> {
         let (file, warnings) = super::project_file::find(files, anchor);
-        let mut cfg = Self::load_default(start_dir)?;
+        let user = home.map(|h| h.join(".spycrc.toml"));
+        let mut cfg = Self::load_layered(user.as_deref(), &start_dir.join(".spycrc.toml"))?;
         cfg.warnings.extend(warnings);
         if let Some(file) = file {
             cfg.load_file(&file.path, Trust::Trusted, true)?;
@@ -489,6 +525,9 @@ impl Config {
                 source.display()
             ));
         }
+
+        self.remote
+            .merge(file.remote, source, trust, &mut self.warnings);
 
         // Keymap: parse each line, append.
         for (i, line) in file.keymap.iter().enumerate() {

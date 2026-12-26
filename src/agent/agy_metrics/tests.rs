@@ -2,11 +2,15 @@ use std::path::PathBuf;
 
 use serde_json::json;
 
-use super::records::{Event, decode};
+use super::records::{self, Event};
 use super::stream::Reader;
 use super::*;
 
 const SESSION: &str = "test-session-123";
+
+fn decode(record: &serde_json::Value) -> Option<Event> {
+    records::decode(record.to_string().as_bytes())
+}
 
 fn binding(home: PathBuf) -> Binding {
     Binding {
@@ -1001,6 +1005,35 @@ fn current_agy_tool_names_match_typed_results_and_parameters_mcp_calls() {
         ToolStatus::Started,
         "call_mcp_tool with parameters must unwrap spyc tool name"
     );
+}
+
+/// A field that isn't the shape spyc reads is absent, and the rest of its
+/// record counts.
+#[test]
+fn an_odd_shape_costs_a_record_only_that_field() {
+    let record = json!({
+        "type": "PLANNER_RESPONSE", "step_index": "4", "created_at": 1,
+        "timestamp": "2026-10-13T12:00:00Z", "model": ["m"], "thinking": {"text": "why"},
+        "content": [1, {}], "input_tokens": 1.5,
+        "tool_calls": ["view_file", {"name": "view_file", "args": "path"}]
+    });
+    let Some(Event::PlannerResponse {
+        step_index,
+        model,
+        usage,
+        reasoning,
+        calls,
+        ..
+    }) = decode(&record)
+    else {
+        panic!("{record}");
+    };
+    assert_eq!(
+        (step_index, model, usage, reasoning),
+        (None, None, None, None)
+    );
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].name.as_deref(), Some("view_file"));
 }
 
 /// The reasoning line the HUD would show.

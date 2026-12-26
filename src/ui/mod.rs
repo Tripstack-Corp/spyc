@@ -7,6 +7,7 @@
 use unicode_truncate::UnicodeTruncateStr;
 use unicode_width::UnicodeWidthStr;
 
+pub mod agent_board;
 pub mod agent_hud;
 pub mod blame_render;
 pub mod color_depth;
@@ -15,6 +16,7 @@ pub mod disk_tree;
 pub mod emoji_diff;
 pub mod help;
 pub mod hex;
+pub mod hidden;
 pub mod json;
 pub mod line_edit;
 pub mod line_select;

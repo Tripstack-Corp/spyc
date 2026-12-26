@@ -10,6 +10,14 @@ keys drive the file view (letters / `g` / `H` / `[`/`]`); **pane** keys use the
 `^a` prefix; **global** workspace ops are on the `Space` leader. The mouse is
 bound too, and on by default — see [Mouse](#mouse).
 
+## Keys of the view you are in
+
+While the prompt row is idle, it shows a few keys of the view you are in: the
+file list, the inventory, the graveyard, the pane, or a pager beside them. A key
+you have rebound shows as you bound it, and `?` opens on the same keys, above the
+full reference. `:hints off` clears the row for the rest of the run, and
+`[ui] menu_hints = "off"` for good.
+
 ## Navigation
 
 | Key | Action |
@@ -27,6 +35,7 @@ bound too, and on by default — see [Mouse](#mouse).
 | `D` | Open file in the in-app pager in top pane (bottom pane stays visible) |
 | `.` | Menu for the entry under the cursor: each row shows its key. `↑`/`↓` highlight a row, `←`/`→` move across its columns, `Enter` fires it, `Esc` closes; any other key closes the menu and does what it always does |
 | `u` / `-` | Climb to parent |
+| `Esc` | While a folder is opening, give up on it and stay |
 | `/` | Search current listing (incremental; glob-aware, `^`/`$` anchors) |
 | `n` / `N` | Next / previous match of the last search |
 | `~` / `Home` | Jump to home (`H` is the harpoon prefix) |
@@ -68,6 +77,7 @@ file cache that survives across sessions.
 | `yp` | Yank visible pane output to clipboard |
 | `yP` | Yank last typed prompt to clipboard |
 | `ya` | Yank full pane scrollback to clipboard |
+| `:yank-lines N` | Yank the pane's newest N lines to clipboard, scrolled off or not |
 | `Y` | Remove cursor file from inventory |
 | `p` | Put inventory files into cwd |
 | `i` | Toggle inventory view |
@@ -155,7 +165,7 @@ file view.
 | `^s n` | Open a second file-commander (column b, at PROJECT_HOME; top-only, `^s f` for full-height) |
 | `^s x` | Close the second file-commander (quitting keeps `b` open for `-r`) |
 | `^a u` | Quick Select — labeled picker for URL/path/SHA/IP |
-| `^a .` | Menu for the active pane tab: restart, suspend, fork, rename, close, info and the rest, each with its key (keys as in `.`'s menu) |
+| `^a .` | Menu for the active pane tab, titled with its name and why its agent needs you: restart, suspend, fork, rename, close, info and the rest, each with its key (keys as in `.`'s menu) |
 | `:pane-info` | What the active pane tab runs, in the pager: the command spyc started, its jar, and the process in front of its terminal now (pid, command line, working directory) |
 | `^a v` | Pane scrollback in the in-app pager (search, jump, visual yank) |
 | `^a t` | Open the active `agy` tab's thinking history in the in-app pager (`r` reloads) |
@@ -255,6 +265,7 @@ press `^v` again to select a rectangle, or `V` to select lines.
 | `:exec` | Run the executable under the cursor, its output in the pager |
 | `:setenv [-p] NAME=VALUE` / `:unsetenv NAME` | Set an environment variable for this project (`-p` saves it), or take one back |
 | `:make [target…]` | Run Makefile targets as a `!` capture from the column's directory, each word its own argument (`:make check V=1`); bare, open the make menu |
+| `:remote connect <host>` | Connect to a host named in `[remote.hosts]` and put this build there when it isn't; the status line says how it went |
 | `:` | Command line (`:cd`, `:sort`, `:limit`, `:grep`, `:fg`, `:task`, `:q`) |
 
 `%` in any command expands to the current selection, relative to the directory the command runs in (`./%` runs the selected script); anything outside it stays absolute. `%%` is a literal `%`: `!printf '%%s\n' %` prints each selected name.
@@ -342,6 +353,7 @@ appear on the top bar and persist across `spyc -r`.
 | `Space 1`..`Space 9` | Go to open project N |
 | `Space ]` / `Space [` | Go to the next / previous project, wrapping |
 | `Space !` / `^a !` | Go to the agent that needs you, in any project: the longest-blocked first, then one that failed, then a done you haven't seen; again for the next one |
+| `Space b` | The agent board: every agent in every open project, under what it needs from you and why (`j`/`k` + Enter to go to one, `s` to mark its finished turn seen, `<` to put it off until its state changes, `/` to search, `q` to close) |
 | `gS` | Set start dir (target of `` ` ``) to current directory |
 | `:project [.\|<path>\|clear\|config\|name [NEW]]` | Manage `PROJECT_HOME`; `config` opens the project's own config file, `name` shows or changes the project's name |
 | `:startdir [.\|<path>]` | Manage start dir |
@@ -367,7 +379,7 @@ The **leader** (`Space`, or `^a Space` from the agent pane) opens a
 global/workspace menu: `Space w l\|n\|d` (worktree list/new/delete),
 `Space m` (the make menu), `Space p` (project home), `Space P` (set it here), `Space n` / `Space x` / `Space j` /
 `Space Space` / `Space 1-9` / `Space ]` `Space [` (projects), `Space !` (the agent that needs you),
-`Space s` (session info), `Space d` (detach), `Space ?` (help),
+`Space b` (the agent board), `Space s` (session info), `Space d` (detach), `Space ?` (help),
 `Space a` (about). Hold it to see the which-key popup. `W l` / `W n` /
 `W d` is a list-focus alias for the same worktree list / new / delete.
 
@@ -382,7 +394,7 @@ at the focused column's worktree/repo root (`gw`'s target) instead, or
 | Key | Action |
 |-----|--------|
 | `C` | Toggle colors / mono |
-| `^L` | Redraw, and look for git changes again |
+| `^L` | Redraw, and look for new files and git changes again |
 | `^R` | Reload config (also auto-reloads on save) |
 | `Esc` (×2) | Cancel a prompt (`Esc`→Normal→`Esc`→cancel) |
 | `:activity` | Toggle the activity monitor; `:activity transparent\|solid` → overlay style (transparent by default); `:activity dump` → per-pane why-status report, plus each MCP connection and the tab it's bound to |
@@ -392,7 +404,7 @@ at the focused column's worktree/repo root (`gw`'s target) instead, or
 | `:dump-scrollback` | Write the active pane's scrollback to `spyc-scrollback.txt` in the state directory |
 | `:set KEY=VALUE` | Change a setting for this run: `sort` or `flags` |
 | `:hooks` | Each agent's wiring into spyc: `on` / `on!` / `off` / `ask` `[agent]`; bare lists the answers |
-| `:hints` | The menu hints that have faded, in the pager; `:hints reset` brings them all back |
+| `:hints` | The menu hints that have faded, in the pager; `:hints reset` brings them all back. `:hints off` / `:hints on`: hide or show every key hint for this run, the prompt row's keys included |
 | `:startup-tabs` | Where launch's pane tabs come from; `forget` re-asks about a project `.spycrc.toml`'s list |
 | `:skill` | Agent skill: `status` / `update` / `remove` / `ask` |
 | `:lua` | Lua engine: `status` / `on` / `off` / `reload` |

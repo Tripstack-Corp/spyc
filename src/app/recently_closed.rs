@@ -13,7 +13,7 @@ use crate::state::sessions::{ClosedProject, Manifest, SavedProject};
 
 /// What one read of the saved sessions found for a switcher.
 pub(super) struct ClosedRows {
-    /// Which switcher it is for (`Runtime::closed_rows_seq`).
+    /// Which switcher it is for (`Latest::closed_rows`).
     seq: u64,
     /// The project the switcher opened in.
     project: ProjectId,
@@ -88,8 +88,8 @@ impl App {
     /// still runs, and which projects have a directory left. A switcher
     /// opened since supersedes one still being read.
     pub(super) fn spawn_closed_rows(&mut self) {
-        self.runtime.closed_rows_seq += 1;
-        let seq = self.runtime.closed_rows_seq;
+        self.runtime.latest.closed_rows += 1;
+        let seq = self.runtime.latest.closed_rows;
         let project = self.state.active;
         let own = self.state.closed_projects.clone();
         let own_id = self.state.session_id;
@@ -128,7 +128,7 @@ impl App {
     /// changed.
     pub(crate) fn apply_closed_rows(&mut self) -> bool {
         let landed = self.runtime.closed_rows_results.drain();
-        let latest = self.runtime.closed_rows_seq;
+        let latest = self.runtime.latest.closed_rows;
         let Some(found) = landed.into_iter().find(|rows| rows.seq == latest) else {
             return false;
         };
@@ -280,7 +280,7 @@ mod tests {
     #[test]
     fn the_rows_read_for_this_switcher_are_listed() {
         let mut app = switcher_open();
-        let (seq, here) = (app.runtime.closed_rows_seq, app.state.active);
+        let (seq, here) = (app.runtime.latest.closed_rows, app.state.active);
         land(&app, seq, here);
         assert!(app.apply_closed_rows());
         assert_eq!(rows(&app), 2);
@@ -293,7 +293,7 @@ mod tests {
     #[test]
     fn rows_read_for_another_switcher_are_dropped() {
         let mut app = switcher_open();
-        let (seq, here) = (app.runtime.closed_rows_seq, app.state.active);
+        let (seq, here) = (app.runtime.latest.closed_rows, app.state.active);
         land(&app, seq - 1, here);
         land(&app, seq, ProjectId::new());
         assert!(!app.apply_closed_rows());
@@ -310,7 +310,7 @@ mod tests {
     fn rows_land_in_a_switcher_under_the_help() {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         let mut app = switcher_open();
-        let (seq, here) = (app.runtime.closed_rows_seq, app.state.active);
+        let (seq, here) = (app.runtime.latest.closed_rows, app.state.active);
         let press = |app: &mut App, c: char| {
             app.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE))
                 .unwrap();
@@ -329,7 +329,7 @@ mod tests {
     #[test]
     fn rows_never_land_in_a_pager_over_the_switcher() {
         let mut app = switcher_open();
-        let (seq, here) = (app.runtime.closed_rows_seq, app.state.active);
+        let (seq, here) = (app.runtime.latest.closed_rows, app.state.active);
         app.set_pager(crate::ui::pager::PagerView::new_plain(
             "other",
             vec!["x".to_owned()],

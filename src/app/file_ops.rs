@@ -5,7 +5,10 @@
 
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
+use super::archive::CopyIn;
+use super::state::folder::{FolderOpen, Found};
 use super::state::{PagerRequest, ProjectId, Side};
 use super::{App, Effect, PaneInput, PaneTarget, Wake, pager_handler};
 use crate::fs::listing::Listing;
@@ -99,12 +102,42 @@ pub enum FileOp {
         dir: PathBuf,
         generation: u64,
     },
-    /// Read every column's directory off the input thread, for a switch to
-    /// another project or where a change went unheard
-    /// (`AppState::relist_columns`).
-    RelistColumns {
-        reads: Vec<(Side, PathBuf)>,
+    /// Read a column's folder again, where a change in it may have gone unheard
+    /// ([`super::navigate::Reread`]).
+    Relist {
+        side: Side,
+        dir: PathBuf,
+        /// Not if this is still the folder's time.
+        unless: Option<SystemTime>,
     },
+    /// Finish the `:why-git` report with what the repositories' files say.
+    WhyGit(Box<super::commands::Dump>),
+    /// Read the folder a column is opening ([`super::state::folder`]).
+    OpenFolder(Box<FolderOpen>),
+    /// Find whether the folder a column shows has gone
+    /// (`App::settle_gone_columns`).
+    FindGone {
+        side: Side,
+        dir: PathBuf,
+        /// Read it if it is there: the column never was.
+        unread: bool,
+    },
+}
+
+/// What a look for a column's folder found.
+pub struct Look {
+    pub side: Side,
+    pub dir: PathBuf,
+    pub gone: bool,
+    /// The folder, for a column that had never shown it.
+    pub listing: Option<Listing>,
+}
+
+impl Look {
+    /// Whether it leaves the column as it is.
+    pub const fn found_nothing(&self) -> bool {
+        !self.gone && self.listing.is_none()
+    }
 }
 
 // No `derive(Debug)`: `SpecialFileOpened` carries a `PagerView`, which isn't
@@ -140,6 +173,8 @@ pub enum FileOutcome {
     },
     /// Computed `L` long-listing lines, ready to open in a fit-to-content pager.
     LongListReady { title: String, lines: Vec<String> },
+    /// The lines of the `:why-git` report.
+    WhyGitReady(Vec<String>),
     /// Computed file-type classification: `flash` is set for a single path
     /// (shown in the status line), otherwise `pager_lines` holds the
     /// `name: type` rows for a multi-file pager.
@@ -163,32 +198,115 @@ pub enum FileOutcome {
         generation: u64,
         result: Result<Listing, String>,
     },
-    /// The reads of a [`FileOp::RelistColumns`], applied by
-    /// `AppState::apply_relisted_columns`.
-    ColumnsRelisted {
-        reads: Vec<(Side, PathBuf, Result<Listing, String>)>,
+    /// The read of a [`FileOp::Relist`], for `App::land_relist`: `None` when
+    /// the folder hadn't changed.
+    Relisted {
+        side: Side,
+        dir: PathBuf,
+        read: Option<Result<Listing, String>>,
     },
+    /// The read of the opening `number`, landed by `App::land_folder`.
+    FolderOpened {
+        number: u64,
+        read: Result<Found, String>,
+    },
+    /// What a [`FileOp::FindGone`] found, for `App::land_look`.
+    FoundGone(Look),
     /// The operation's worker stopped before it finished (it panicked), with
     /// the panic's message: what it had done is on disk, the rest isn't.
     Stopped(String),
 }
 
-/// What a file operation whose worker stopped lands as: a listing read as a
-/// failed read, so the refresh in flight ends, and anything else as stopped.
+impl FileOutcome {
+    /// Whether it leaves everything as it is: a folder was where it was, and
+    /// as it was.
+    pub const fn changes_nothing(&self) -> bool {
+        match self {
+            Self::FoundGone(look) => look.found_nothing(),
+            Self::Relisted { read, .. } => read.is_none(),
+            _ => false,
+        }
+    }
+}
+
+/// What a file operation whose worker stopped lands as: a listing or folder
+/// read as a failed read, so what waits for it ends, and anything else as
+/// stopped.
 fn stopped_outcome(op: &FileOp) -> impl FnOnce(String) -> FileOutcome + Send + 'static {
-    let listing = match op {
+    enum Read {
+        Listing(Side, u64),
+        Folder(u64),
+        Gone(Side, PathBuf),
+        Again(Side, PathBuf),
+    }
+    let read = match op {
         FileOp::RefreshListing {
             side, generation, ..
-        } => Some((*side, *generation)),
+        } => Some(Read::Listing(*side, *generation)),
+        FileOp::OpenFolder(open) => Some(Read::Folder(open.number)),
+        FileOp::FindGone { side, dir, .. } => Some(Read::Gone(*side, dir.clone())),
+        FileOp::Relist { side, dir, .. } => Some(Read::Again(*side, dir.clone())),
         _ => None,
     };
-    move |message| match listing {
-        Some((side, generation)) => FileOutcome::ListingRefreshed {
+    move |message| match read {
+        Some(Read::Listing(side, generation)) => FileOutcome::ListingRefreshed {
             side,
             generation,
             result: Err(message),
         },
+        Some(Read::Folder(number)) => FileOutcome::FolderOpened {
+            number,
+            read: Err(message),
+        },
+        Some(Read::Gone(side, dir)) => FileOutcome::FoundGone(Look {
+            side,
+            dir,
+            gone: false,
+            listing: None,
+        }),
+        Some(Read::Again(side, dir)) => FileOutcome::Relisted {
+            side,
+            dir,
+            read: Some(Err(message)),
+        },
         None => FileOutcome::Stopped(message),
+    }
+}
+
+/// Where `op` copies files to: into an archive, one place for all of them.
+fn copies_to(op: &FileOp) -> Option<&Path> {
+    match op {
+        FileOp::Copy { dest, .. } => Some(dest),
+        FileOp::RenameEach {
+            pairs,
+            is_move: false,
+        } => pairs.first().map(|(_, dest)| dest.as_path()),
+        _ => None,
+    }
+}
+
+/// Each file `op` copies, and the path it copies it to.
+fn copied(op: &FileOp) -> Vec<(PathBuf, PathBuf)> {
+    let to = |from: &PathBuf, dest: &PathBuf| {
+        let name = from.file_name().filter(|_| dest.is_dir());
+        let at = name.map_or_else(|| dest.clone(), |name| dest.join(name));
+        (from.clone(), at)
+    };
+    match op {
+        FileOp::Copy { paths, dest } => paths.iter().map(|from| to(from, dest)).collect(),
+        FileOp::RenameEach { pairs, .. } => pairs.iter().map(|(from, at)| to(from, at)).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Run `op`, a copy into an archive.
+fn run_copy_in(op: &FileOp, copy_in: &CopyIn) -> FileOutcome {
+    let files = copied(op);
+    crate::pause::at_once_made("copy.begun");
+    FileOutcome::Copied {
+        count: files.len(),
+        dest: copies_to(op).map_or_default(Path::to_path_buf),
+        result: copy_in.copy(&files),
     }
 }
 
@@ -197,17 +315,40 @@ fn read_listing(dir: &Path) -> Result<Listing, String> {
     Listing::read(dir).map_err(|e| e.to_string())
 }
 
-/// Read each column's directory for a [`FileOp::RelistColumns`].
-fn relist(reads: Vec<(Side, PathBuf)>) -> FileOutcome {
-    FileOutcome::ColumnsRelisted {
-        reads: reads
-            .into_iter()
-            .map(|(side, dir)| {
-                let result = read_listing(&dir);
-                (side, dir, result)
-            })
-            .collect(),
+/// Read a listing for a [`FileOp::RefreshListing`].
+fn refreshed(side: Side, dir: &Path, generation: u64) -> FileOutcome {
+    FileOutcome::ListingRefreshed {
+        side,
+        generation,
+        result: read_listing(dir),
     }
+}
+
+/// Read a folder for a [`FileOp::OpenFolder`].
+fn opened(open: FolderOpen) -> FileOutcome {
+    FileOutcome::FolderOpened {
+        number: open.number,
+        read: open.read(),
+    }
+}
+
+/// Look for a column's folder, for a [`FileOp::FindGone`].
+fn find_gone(side: Side, dir: PathBuf, unread: bool) -> FileOutcome {
+    let gone = !crate::fs::folder_is_there(&dir);
+    let listing = (unread && !gone).then(|| read_listing(&dir).ok()).flatten();
+    FileOutcome::FoundGone(Look {
+        side,
+        dir,
+        gone,
+        listing,
+    })
+}
+
+/// Read a column's folder again for a [`FileOp::Relist`].
+fn relist(side: Side, dir: PathBuf, unless: Option<SystemTime>) -> FileOutcome {
+    let same = unless.is_some() && crate::fs::listing::time_to_go_by(&dir) == unless;
+    let read = (!same).then(|| read_listing(&dir));
+    FileOutcome::Relisted { side, dir, read }
 }
 
 pub fn run_file_op(op: FileOp) -> FileOutcome {
@@ -237,15 +378,16 @@ pub fn run_file_op(op: FileOp) -> FileOutcome {
         FileOp::RenameEach { pairs, is_move } => {
             let count = pairs.len();
             let mut result = Ok(());
+            let mut apart = crate::fs::ops::Apart::default();
             for (src, dest) in &pairs {
                 // `dispatch_selection` with a single source + non-existent dest
                 // renames; with an existing dir it moves into it — either is a
                 // sensible outcome for a per-file target.
                 let one = [src.as_path()];
                 let r = if is_move {
-                    crate::fs::ops::move_selection_to(&one, dest)
+                    crate::fs::ops::move_selection_by(&one, dest, &mut apart)
                 } else {
-                    crate::fs::ops::copy_selection_to(&one, dest)
+                    crate::fs::ops::copy_selection_by(&one, dest, &mut apart)
                 };
                 if let Err(e) = r {
                     result = Err(format!("{}: {e}", src.display()));
@@ -270,6 +412,7 @@ pub fn run_file_op(op: FileOp) -> FileOutcome {
             let lines = crate::fs::long_listing::format_long_listing(&refs);
             FileOutcome::LongListReady { title, lines }
         }
+        FileOp::WhyGit(dump) => FileOutcome::WhyGitReady(dump.lines()),
         FileOp::FileType { paths } => {
             // Single path → a status flash; multiple → a pager table. Mirrors
             // the synchronous behaviour the pure `apply` arm used to produce.
@@ -316,12 +459,10 @@ pub fn run_file_op(op: FileOp) -> FileOutcome {
             side,
             dir,
             generation,
-        } => FileOutcome::ListingRefreshed {
-            side,
-            generation,
-            result: read_listing(&dir),
-        },
-        FileOp::RelistColumns { reads } => relist(reads),
+        } => refreshed(side, &dir, generation),
+        FileOp::Relist { side, dir, unless } => relist(side, dir, unless),
+        FileOp::OpenFolder(open) => opened(*open),
+        FileOp::FindGone { side, dir, unread } => find_gone(side, dir, unread),
         FileOp::PipeContent {
             use_inventory,
             inventory_ids,
@@ -400,15 +541,31 @@ impl App {
         if landed.is_empty() {
             return (false, Vec::new());
         }
+        let changed = !(landed.iter()).all(|(_, outcome)| outcome.changes_nothing());
+        self.settle_copies_in();
         let mut effects = Vec::new();
         for (origin, outcome) in landed {
+            let outcome = self.for_its_opening(outcome);
             if origin == self.state.active {
                 self.apply_one_file_outcome(outcome, &mut effects);
             } else {
                 self.apply_file_outcome_elsewhere(origin, outcome);
             }
         }
-        (true, effects)
+        (changed, effects)
+    }
+
+    fn show_file_types(&mut self, flash: Option<String>, pager_lines: Vec<String>) {
+        if let Some(msg) = flash {
+            self.state.flash_info(msg);
+        } else {
+            self.open_pager_request(PagerRequest {
+                title: "file types".to_string(),
+                lines: pager_lines,
+                columns: 1,
+                fit_to_content: false,
+            });
+        }
     }
 
     /// A result for a project the user isn't in. What it changes lands in
@@ -432,7 +589,8 @@ impl App {
                 self.land_in(origin, |app| {
                     let mut effects = Vec::new();
                     app.apply_one_file_outcome(other, &mut effects);
-                    debug_assert!(effects.is_empty(), "only a pipe's outcome returns effects");
+                    // A folder's next steps are the user's, in the project in view.
+                    debug_assert!(effects.is_empty(), "an outcome's effects out of view");
                 });
             }
         }
@@ -513,17 +671,9 @@ impl App {
                     fit_to_content: true,
                 });
             }
+            FileOutcome::WhyGitReady(lines) => self.show_why_git(lines),
             FileOutcome::FileTypeReady { flash, pager_lines } => {
-                if let Some(msg) = flash {
-                    self.state.flash_info(msg);
-                } else {
-                    self.open_pager_request(PagerRequest {
-                        title: "file types".to_string(),
-                        lines: pager_lines,
-                        columns: 1,
-                        fit_to_content: false,
-                    });
-                }
+                self.show_file_types(flash, pager_lines);
             }
             FileOutcome::SpecialFileOpened { result, dest } => match result {
                 Ok(view) => self.install_pager_at_dest(*view, dest),
@@ -534,11 +684,11 @@ impl App {
                 generation,
                 result,
             } => self.apply_listing_refreshed(side, generation, result),
-            FileOutcome::ColumnsRelisted { reads } => {
-                if self.state.apply_relisted_columns(reads) {
-                    self.view.project_mut().context_dirty = true;
-                }
+            FileOutcome::FolderOpened { number, read } => {
+                effects.extend(self.land_folder(number, read));
             }
+            FileOutcome::Relisted { side, dir, read } => self.land_relist(side, &dir, read),
+            FileOutcome::FoundGone(look) => self.land_look(look),
             FileOutcome::Stopped(message) => self
                 .state
                 .flash_error(format!("a file operation stopped unexpectedly: {message}")),
@@ -632,14 +782,14 @@ impl App {
         }
     }
 
-    /// Kick the watcher-driven listing refresh off the input thread. Does the
-    /// cheap self-heal inline (≤2 `is_dir` stats), then spawns a worker for the
-    /// heavy `Listing::read`. Single-in-flight: a request arriving while a read
+    /// Kick the watcher-driven listing refresh off the input thread: ask
+    /// whether a column's folder has gone, then spawn a worker for the heavy
+    /// `Listing::read`. Single-in-flight: a request arriving while a read
     /// is running just marks `dirty`, and the result handler re-spawns — so a
     /// burst of fs events can't pile up overlapping reads. The result is
     /// staleness-tagged with the focused column's `list_generation`.
     pub(crate) fn spawn_listing_refresh(&mut self) {
-        self.state.reset_orphaned_columns_to_home();
+        self.state.check_columns();
         if self.runtime.listing_refresh.inflight {
             self.runtime.listing_refresh.dirty = true;
             return;
@@ -647,6 +797,10 @@ impl App {
         let side = self.state.focused_side();
         let dir = self.state.col(side).listing.dir.clone();
         let generation = self.state.col(side).list_generation;
+        // One never read is read by its opening, or by the look flagged above.
+        if self.state.col(side).unread {
+            return;
+        }
         self.runtime.listing_refresh.inflight = true;
         self.spawn_file_op(FileOp::RefreshListing {
             side,
@@ -663,19 +817,40 @@ impl App {
     /// The outcome is tagged with the active project, which is the one whose
     /// handler asked: `run_effects` runs in the user's project, and an MCP call
     /// in its caller's (`App::in_project`).
-    pub(crate) fn spawn_file_op(&self, op: FileOp) {
+    ///
+    /// A folder's read may be another's to make, or not be made
+    /// ([`Self::let_out`]).
+    pub(crate) fn spawn_file_op(&mut self, op: FileOp) {
+        let op = match op {
+            FileOp::OpenFolder(open) => match self.let_out(open) {
+                Some(op) => op,
+                None => return,
+            },
+            op => op,
+        };
         let origin = self.state.active;
         let results = self
             .runtime
             .file_results
             .sender(self.runtime.pane_wake_tx.clone(), Wake::FileOp);
         let stopped = stopped_outcome(&op);
-        let cooking = self.start_cooking();
+        // The user waits on none of these, and one of a dead disk may never end.
+        let cooks = !matches!(
+            op,
+            FileOp::OpenFolder(_) | FileOp::FindGone { .. } | FileOp::Relist { .. }
+        );
+        let cooking = cooks.then(|| self.start_cooking());
+        let places = || copied(&op).into_iter().map(|(_, at)| at).collect();
+        let copy_in = copies_to(&op).and_then(|dest| self.copy_in(dest, places));
         super::landing::spawn_worker(
             results,
             move || {
                 let _cooking = cooking;
-                (origin, run_file_op(op))
+                let outcome = match copy_in {
+                    Some(copy_in) => run_copy_in(&op, &copy_in),
+                    None => run_file_op(op),
+                };
+                (origin, outcome)
             },
             move |message| (origin, stopped(message)),
         );

@@ -1,8 +1,12 @@
 //! Pane/overlay sizing: `^W +`/`^W -` resize, `^a z` zoom (and its
-//! layout-driven pty resize + fullscreen-tab follow-up), and the two pure
-//! geometry functions `PaneTabs`/overlays spawn at.
+//! fullscreen-tab follow-up), and the size each program is told
+//! ([`App::fit_tabs`]) or starts at ([`App::tab_start_size`],
+//! [`App::overlay_start_size`]), all from the layout the frame is drawn by.
 
-use super::{App, StatusPosition, state};
+use super::{App, state};
+use crate::config::AgentHudMode;
+use crate::state::sessions::AgentKind;
+use ratatui::layout::Rect;
 
 impl App {
     /// ^W + / ^W - — change the bottom pane's share of the middle rect
@@ -75,31 +79,52 @@ impl App {
         // Resize every pane pty to the new layout so child shells re-render at
         // the right dimensions; otherwise Claude's UI is the wrong size until
         // the next terminal resize.
-        self.resize_panes_to_layout();
+        self.fit_tabs(self.window());
         self.view.needs_full_repaint = true;
     }
 
-    /// Resize every pane pty to the current layout's pane rect, so child
-    /// shells re-render at the right size after a zoom / fullscreen change.
-    /// No-op when the layout has no pane rect — `TopList` zoom collapses the
-    /// pane to a tab bar (`compute_layout` yields `pane: None` at pct 0), so
-    /// the pty keeps its prior size, ready the instant the pane is revealed.
-    pub(super) fn resize_panes_to_layout(&mut self) {
+    /// The window everything is laid out for.
+    const fn window(&self) -> Rect {
         let (cols, rows) = self.view.term_size;
-        let area = ratatui::layout::Rect::new(0, 0, cols, rows);
-        let pane_open = self.runtime.project().pane_tabs.is_some()
-            && !self.state.active_project().pane.pane_hidden;
-        let layout = Self::compute_layout(
-            area,
-            pane_open,
-            self.effective_pane_pct(),
-            self.state.active_project().config.layout.status_position,
-        );
-        if let (Some(pane_rect), Some(tabs)) =
-            (layout.pane, self.runtime.project_mut().pane_tabs.as_mut())
-        {
-            for entry in tabs.tabs_mut() {
-                let _ = entry.pane.resize(pane_rect.height, pane_rect.width);
+        Rect::new(0, 0, cols, rows)
+    }
+
+    /// Give each of the active project's tabs, in view or not, the size it is
+    /// drawn at in `area`, or will be once shown. One already told it hears
+    /// nothing. Only a program that runs before it is a tab (taken back from
+    /// its jar, still starting, a task) is told a size elsewhere, as it lands.
+    ///
+    /// SPYC-TRAP(pane-size-once): a size the pane doesn't have, put right a
+    /// moment later, leaves a program drawn wrong until it next looks at its
+    /// size. One that prints full rows, leans on the wrap and draws only at a
+    /// new size can stay wrong after that.
+    ///
+    /// The tabs keep their size while a drag holds the pane still, and under a
+    /// list or preview zoom, which leaves them no rows.
+    pub(super) fn fit_tabs(&mut self, area: Rect) {
+        if self.held_drag_layout(area).is_some() {
+            return;
+        }
+        let Some(pane) = self.split_layout(area, true, None).pane else {
+            return;
+        };
+        let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
+            return;
+        };
+        let in_view = tabs.active_index();
+        let sizes: Vec<_> = (tabs.tabs().iter().enumerate())
+            .map(|(index, entry)| {
+                let strip = if index == in_view {
+                    self.agent_hud_mode()
+                } else {
+                    self.tab_hud_mode(entry.info.agent().kind(), entry.pane.is_closed())
+                };
+                above_strip(pane, strip)
+            })
+            .collect();
+        if let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() {
+            for (entry, (rows, cols)) in tabs.tabs_mut().iter_mut().zip(sizes) {
+                let _ = entry.pane.resize(rows, cols);
             }
         }
     }
@@ -111,7 +136,7 @@ impl App {
     pub(super) fn fullscreen_tab_if_list_zoomed(&mut self) {
         if self.state.active_project().pane.zoom == state::ZoomTarget::TopList {
             self.state.active_project_mut().pane.zoom = state::ZoomTarget::BottomPane;
-            self.resize_panes_to_layout();
+            self.fit_tabs(self.window());
         }
     }
 
@@ -128,32 +153,52 @@ impl App {
         }
     }
 
-    /// Compute the (rows, cols) the bottom pane will occupy.
-    pub fn pane_spawn_size(height_pct: u16, status_position: StatusPosition) -> (u16, u16) {
-        let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
-        let area = ratatui::layout::Rect::new(0, 0, cols, rows);
-        let layout = Self::compute_layout(area, true, height_pct, status_position);
-        match layout.pane {
-            Some(r) => (r.height.max(1), r.width.max(1)),
+    /// The (rows, cols) a program of `kind` starts at in a tab of the active
+    /// project: those [`Self::fit_tabs`] gives it, so it is told none after.
+    pub(super) fn tab_start_size(&self, kind: AgentKind) -> (u16, u16) {
+        let (cols, rows) = self.view.term_size;
+        match self.split_layout(self.window(), true, None).pane {
+            Some(pane) => above_strip(pane, self.tab_hud_mode(kind, false)),
             None => (rows.saturating_sub(3).max(1), cols.max(1)),
         }
     }
 
-    /// Compute the (rows, cols) available for the top-overlay pty. This
-    /// is the top area: everything above the divider (or the whole
-    /// screen minus the prompt row if no bottom pane).
-    pub fn top_overlay_size(pane_height_pct: u16, has_bottom_pane: bool) -> (u16, u16) {
-        let (cols, total_rows) = crossterm::terminal::size().unwrap_or((80, 24));
-        if !has_bottom_pane {
-            // Full screen minus prompt row.
-            return (total_rows.saturating_sub(1).max(1), cols.max(1));
-        }
-        // With bottom pane: top region = total - divider(1) - bottom pane.
-        let usable = total_rows.saturating_sub(1); // minus divider
-        let bottom = (u32::from(usable) * u32::from(pane_height_pct) / 100) as u16;
-        let top = usable.saturating_sub(bottom);
-        (top.max(1), cols.max(1))
+    /// The (rows, cols) an overlay over the list starts at, and is drawn at,
+    /// in `side`'s column of a split.
+    pub(super) fn overlay_start_size(&self, side: Option<state::Side>) -> (u16, u16) {
+        let layout = self.overlay_layout(side);
+        let over = match side {
+            Some(state::Side::Right) => layout.right.unwrap_or(layout.top_unit),
+            _ => layout.top_unit,
+        };
+        (over.height.max(1), over.width.max(1))
     }
+
+    /// The regions a frame has with an overlay in `side`'s column.
+    fn overlay_layout(&self, side: Option<state::Side>) -> super::FrameLayout {
+        let pane_open = self.runtime.project().pane_tabs.is_some()
+            && !self.state.active_project().pane.pane_hidden;
+        self.split_layout(self.window(), pane_open, side)
+    }
+
+    /// Tell the active project's overlays the size they are drawn at. The
+    /// right column's keeps its size while a zoom hides that column.
+    pub(super) fn fit_overlays(&mut self) {
+        let layout = self.overlay_layout(self.view.project().overlay_column);
+        let project = self.runtime.project_mut();
+        if let Some(overlay) = project.top_overlay.as_mut() {
+            let _ = overlay.resize(layout.top_unit.height, layout.top_unit.width);
+        }
+        if let (Some(overlay), Some(rect)) = (project.top_overlay_right.as_mut(), layout.right) {
+            let _ = overlay.resize(rect.height, rect.width);
+        }
+    }
+}
+
+/// The (rows, cols) `strip` leaves a program in `pane`.
+fn above_strip(pane: Rect, strip: AgentHudMode) -> (u16, u16) {
+    let child = crate::ui::agent_hud::partition(pane, strip).child;
+    (child.height.max(1), child.width.max(1))
 }
 
 /// The size to lay everything out for: the terminal's own `now`, or the one

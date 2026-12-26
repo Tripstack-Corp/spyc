@@ -7,13 +7,14 @@ use std::collections::VecDeque;
 
 use ratatui::{
     layout::Rect,
-    style::Style,
+    style::{Color, Style},
     text::{Line, Span},
 };
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-use super::{Mount, PagerView};
+use super::{Mount, NOT_UTF8, PagerView};
+use crate::ui::{display_width, hidden, status::truncate_middle};
 
 /// How much text the pager has read, for the tests that hold a scroll step to
 /// one screen of it: a grapheme cluster measured counts one, a line copied
@@ -165,13 +166,16 @@ pub(super) fn prev_word_start(chars: &[char], col: usize) -> Option<usize> {
 /// so the real row count is higher. That undercount made `scroll_max`
 /// clamp short of the true bottom on wide-char content with wrap on.
 ///
+/// A hidden character counts as the columns of its mark (`ui::hidden`), which
+/// are cut across rows as text is.
+///
 /// Empty lines render as one visual row (a blank line); this matches the
 /// renderer. `width == 0` yields one row to match `wrap_line`'s
 /// short-circuit. A char wider than `width` is forced onto a row by
 /// itself (matching `wrap_line`'s "force at least one char" guard), so a
 /// row is never left empty.
 pub(super) fn visual_rows_capped(
-    line: &Line<'_>,
+    line: &Line<'static>,
     width: usize,
     tab_width: usize,
     cap: usize,
@@ -179,6 +183,27 @@ pub(super) fn visual_rows_capped(
     if width == 0 {
         return 1;
     }
+    let (rows, stopped) = drawn_rows(line, width, tab_width, cap, hidden::suspect);
+    if !stopped {
+        return rows;
+    }
+    // Few lines come here, and of one that does only what `cap` rows can show
+    // is copied: a mark makes a line longer, never shorter.
+    let part = shown_part(line, width, cap, tab_width, false);
+    let marks = hidden::in_line(&part);
+    let marked = hidden::mark_line(&part, &marks, Color::Reset);
+    drawn_rows(&marked, width, tab_width, cap, |_| false).0
+}
+
+/// The rows of a line whose clusters are drawn as they are, up to `cap`, and
+/// whether it stopped short of that at the first one that is a `suspect`.
+fn drawn_rows(
+    line: &Line<'_>,
+    width: usize,
+    tab_width: usize,
+    cap: usize,
+    suspect: fn(&str) -> bool,
+) -> (usize, bool) {
     let mut rows = 1usize;
     let mut col = 0usize;
     // Per grapheme cluster, matching `wrap_line_capped`'s advance exactly — a
@@ -192,6 +217,9 @@ pub(super) fn visual_rows_capped(
         }
         #[cfg(test)]
         text_read::add(1);
+        if suspect(g) {
+            return (rows, true);
+        }
         // A tab expands to `tab_width` width-1 cells (see `expand_tabs`), and
         // those cells can break across rows like any spaces — count it that way
         // so the scroll-clamp math matches the rendered (expanded) line.
@@ -220,13 +248,79 @@ pub(super) fn visual_rows_capped(
             col += w;
         }
     }
-    rows
+    (rows, false)
 }
 
 /// [`visual_rows_capped`] of the whole line.
 #[cfg(test)]
-pub(super) fn visual_rows(line: &Line<'_>, width: usize, tab_width: usize) -> usize {
+pub(super) fn visual_rows(line: &Line<'static>, width: usize, tab_width: usize) -> usize {
     visual_rows_capped(line, width, tab_width, usize::MAX)
+}
+
+/// The character of `line` drawn at column `col` of its visual row `row`, by
+/// index, with rows cut at `width` as [`wrap_line_capped`] cuts them, or never
+/// when it is `None`. A tab and a hidden character's mark are each the one
+/// character all their columns stand for. Past the end of the row it is the
+/// row's last. It reads the line up to there, and little more.
+pub(super) fn char_at(
+    line: &Line<'_>,
+    width: Option<usize>,
+    tab_width: usize,
+    (row, col): (usize, usize),
+) -> usize {
+    // Bytes to look at first: a character of one for each cell on the way, and
+    // a few after, which could belong to the last.
+    let cells = width.unwrap_or(0).saturating_mul(row).saturating_add(col);
+    let mut look = cells.saturating_add(8).max(64);
+    loop {
+        let (text, whole) = joined_start(line, look);
+        #[cfg(test)]
+        text_read::add(text.len());
+        if let Some(at) = char_in(&text, whole, width, tab_width, (row, col)) {
+            return at;
+        }
+        look = look.saturating_mul(4);
+    }
+}
+
+/// [`char_at`] in `text`, the start of its line or the `whole` of it: `None`
+/// where more of the line could change the answer.
+fn char_in(
+    text: &str,
+    whole: bool,
+    width: Option<usize>,
+    tab_width: usize,
+    (row, col): (usize, usize),
+) -> Option<usize> {
+    let (mut at_row, mut at_col) = (0usize, 0usize);
+    let (mut first, mut last) = (0usize, 0usize);
+    for (at, cluster) in text.grapheme_indices(true) {
+        // What follows may belong to the last cluster.
+        if !whole && at + cluster.len() == text.len() {
+            return None;
+        }
+        let cells = if cluster == "\t" {
+            vec![(0, 1); tab_width.max(1)]
+        } else {
+            hidden::cells(cluster)
+        };
+        for (i, w) in cells.into_iter().filter(|(_, w)| *w > 0) {
+            if at_col > 0 && width.is_some_and(|width| at_col + w > width) {
+                at_row += 1;
+                at_col = 0;
+            }
+            if at_row > row {
+                return Some(last);
+            }
+            last = first + i;
+            if at_row == row && col < at_col + w {
+                return Some(last);
+            }
+            at_col += w;
+        }
+        first += cluster.chars().count();
+    }
+    whole.then_some(first.saturating_sub(1))
 }
 
 /// Split a styled line into 1+ visual rows, each at most `width`
@@ -282,10 +376,12 @@ pub(super) fn wrap_line_capped(
                 consumed_bytes = idx + g.len();
                 visual += w;
             }
-            // Force at least one cluster even if it's wider than the
-            // remaining budget (tiny pager boxes shouldn't infinite
-            // loop on a 2-col emoji in a 1-col viewport).
+            // Force one cluster onto an empty row even if it's wider than
+            // the row (tiny pager boxes shouldn't infinite loop on a 2-col
+            // emoji in a 1-col viewport). On a row with something in it, it
+            // starts the next one, as `drawn_rows` counts it.
             if consumed_bytes == 0
+                && current_w == 0
                 && let Some(first) = rest.graphemes(true).next()
             {
                 consumed_bytes = first.len();
@@ -505,6 +601,29 @@ pub fn pager_inner_area(area: Rect, view: &PagerView) -> Rect {
         }
         Mount::TopPane | Mount::LowerPane | Mount::RightPane => area,
     }
+}
+
+/// The title of a pager `width` columns wide inside its borders, its hidden
+/// characters marked. A file that
+/// isn't all UTF-8 is said to be one however long its name is: the middle of
+/// the name gives way to that, and to a flash beside it, which gets half the
+/// row if it needs it.
+pub(super) fn shown_title(view: &PagerView, width: u16) -> String {
+    let title = hidden::title(&view.title);
+    let name = title.strip_suffix(NOT_UTF8);
+    let Some(name) = name.filter(|_| view.not_utf8) else {
+        return title;
+    };
+    // The title has two spaces before it. A flash has three before it, and
+    // needs no space after.
+    let width = usize::from(width).saturating_sub(2);
+    let room = view.flash.as_ref().map_or(width, |flash| {
+        width
+            .saturating_sub(3 + display_width(flash))
+            .max(width / 2)
+    });
+    let name = truncate_middle(name, room.saturating_sub(display_width(NOT_UTF8)));
+    format!("{name}{NOT_UTF8}")
 }
 
 const fn centered_rect(area: Rect, percent_w: u16, percent_h: u16) -> Rect {

@@ -96,6 +96,8 @@ characters escaped. `get_file_content` gives the bytes.
   index, label, live cwd, worktree root, branch), so an agent in worktree
   X learns X while the user browses Y, and `project`, the project that tab
   belongs to (id, label, home, and whether it is the one the user is in).
+  Both are left out when that worktree's disk doesn't answer within a few
+  seconds.
   Every tool answers for and acts on the caller's project
 - **`get_file_content`** -- reads a file's text content (up to 100KB)
 - **`get_pane_info([pane_id], [all])`** -- what a tab runs, as
@@ -124,14 +126,19 @@ characters escaped. `get_file_content` gives the bytes.
 - **`register_scope(paths, intent, [pr], [note])`** / **`list_scopes`** /
   **`release_scope(id)`** / **`wait_for_scope_clear(paths, [timeout_ms])`** --
   merge-coordination registry. Declare the files/globs you're touching and
-  whether you're `editing` or `merging`; other agents `list_scopes` to see
+  whether you're `editing` or `merging`. The status bar names the agent that
+  claimed the file under the cursor, and the file's menu goes to its tab ([how
+  a claim is matched](../AGENT_ORCHESTRATION.md#inspecting-it)). Other agents `list_scopes` to see
   overlaps, or **`wait_for_scope_clear`** to *block* until no other `merging`
   claim overlaps theirs (bounded by a timeout — default 5m, cap 10m), so
   concurrent agents serialize instead of colliding. In-memory, session-persisted
   (survives `-r`), auto-released when your tab closes. Advisory — spyc never
   blocks a merge itself. Inspect in-TUI with `:agent list` / `:agent registry`.
-- **`navigate_to`** -- change directory or focus cursor on a file
-- **`set_filter`** -- set or clear the file listing filter (glob)
+- **`navigate_to`** -- change directory or focus cursor on a file. Answered once
+  the folder has opened, or with why it did not. Refused while a folder the
+  user asked for is opening, as `open_worktree` is
+- **`set_filter`** -- set or clear the file listing filter (glob). Refused
+  while a folder opens, as `pick_files` is
 - **`pick_files`** -- pick files matching glob patterns (additive)
 - **`clear_picks`** -- clear all picks
 - **`create_worktree(branch, [base], [open])`** -- create a git worktree off the
@@ -168,7 +175,9 @@ characters escaped. `get_file_content` gives the bytes.
   tool name.
 - **`open_worktree(path)`** -- open the second spyc column (column `b`)
   at the worktree (re-targets `b` if already open), so the agent can
-  work in it while the main column stays put. After this,
+  work in it while the main column stays put. Answered once the folder has
+  opened, or with why it did not; until then the user stays in the column they
+  are in. After this,
   `navigate_to` / search / `pick_files` act on `b`. An agent-opened
   column `b` does **not** steal keyboard focus: the user keeps typing to
   the pane where the conversation is (only `^s n`, the user's own open,

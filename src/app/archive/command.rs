@@ -16,8 +16,7 @@ impl App {
     /// it.
     pub(in crate::app) fn unmount_archive(&mut self, archive: &Path) -> Vec<Effect> {
         let standing: Vec<_> = self
-            .state
-            .every_column_dir()
+            .column_dirs()
             .into_iter()
             .filter(|(_, d)| {
                 self.state
@@ -41,6 +40,7 @@ impl App {
             return Vec::new();
         }
         if let Some(staging) = self.state.mounts.remove(archive) {
+            self.runtime.archive_shared.copies.let_go(&staging);
             self.state.show_mounts();
             self.state
                 .flash_info(format!("unmounted {}", display_name(archive)));
@@ -114,6 +114,7 @@ impl App {
             }
         }
         if let Some(mount) = self.state.mounts.get_mut(archive) {
+            (self.runtime.archive_shared.copies).let_go(&mount.staging_root);
             for inner in brought {
                 let _ = std::fs::remove_file(mount.staging_root.join(&inner));
                 mount.forget_addition(&inner);
@@ -388,7 +389,10 @@ impl App {
     /// materialize time is what notices an edit made by an editor or an agent.
     fn write_effect(&mut self, archive: &Path) -> Option<Effect> {
         const MB: u64 = 1024 * 1024;
-        if self.refuse_while_written(archive) || self.refuse_mounted_inside(archive) {
+        if self.refuse_while_written(archive)
+            || self.refuse_while_copied_into(archive)
+            || self.refuse_mounted_inside(archive)
+        {
             return None;
         }
         let snapshot_limit = self

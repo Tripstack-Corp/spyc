@@ -7,6 +7,12 @@
 //! gone, the first stays saved, unopened, and the second opens on a stand-in
 //! that says why: `^a R` is the person's word to start it.
 //!
+//! A session handed over (`^d`, `:upgrade`, `:detach`, `:attach`:
+//! `Manifest::handed_over`) starts nothing in the place of a program that has
+//! ended, before its save or since: that tab comes back ended (SPYC-TRAP
+//! `handover-starts-no-ended-tab`). One restored after a quit or a crash
+//! starts again, as every tab does.
+//!
 //! A copy of a session (`CopyOf`) holds its own tabs, and takes no jar of the
 //! original's.
 
@@ -15,7 +21,55 @@ use super::super::{App, Pane, PaneTabs, TabEntry, TabInfo};
 use super::shell_tab::CopyOf;
 use crate::agent::{RestorePlan, ResumeAction};
 use crate::pane::earlier::Earlier;
-use crate::state::sessions::SavedTab;
+use crate::state::sessions::{Manifest, SavedTab};
+
+/// What saved tabs come back from.
+#[derive(Clone, Copy)]
+pub(super) enum BackFrom<'a> {
+    /// A session whose spyc quit or crashed, or a closed project.
+    Save,
+    /// A session one spyc handed to another.
+    Handover,
+    /// A session another spyc has, or one saved elsewhere.
+    Copy(&'a CopyOf),
+}
+
+impl<'a> BackFrom<'a> {
+    /// What `manifest`'s tabs come back from, `copy_of` when it is a copy.
+    pub(super) const fn of(manifest: &Manifest, copy_of: Option<&'a CopyOf>) -> Self {
+        match copy_of {
+            Some(copy) => Self::Copy(copy),
+            None if manifest.handed_over() => Self::Handover,
+            None => Self::Save,
+        }
+    }
+
+    pub(super) const fn copy(self) -> Option<&'a CopyOf> {
+        match self {
+            Self::Copy(copy) => Some(copy),
+            Self::Save | Self::Handover => None,
+        }
+    }
+
+    /// Whether `tab` comes back from it ended.
+    pub(super) fn brings_back_ended(self, tab: &SavedTab) -> bool {
+        matches!(self, Self::Handover) && has_ended(tab)
+    }
+}
+
+/// Whether the program of `tab`, handed over, has ended: its save saw it end,
+/// or it has ended since, and its jar has gone.
+fn has_ended(tab: &SavedTab) -> bool {
+    use crate::state::sessions::SavedProgramState as State;
+    match tab.program_state {
+        State::Ended => true,
+        State::Running => {
+            crate::pane::jar::held(tab.jar_socket.as_deref(), tab.jar_process).is_none()
+                && Earlier::of_saved(tab).shown_ended().is_ok()
+        }
+        _ => false,
+    }
+}
 
 /// How a restore brings a saved tab back.
 pub(super) enum ComesBack {
@@ -25,6 +79,8 @@ pub(super) enum ComesBack {
     FromItsJar,
     /// Left unstarted, so its prompt isn't sent again.
     Unstarted,
+    /// Its program ended before it was handed over: left ended.
+    Ended,
     /// Kept saved, unopened, for this reason.
     Unopened(String),
 }
@@ -56,15 +112,21 @@ const UNPARTED: &str = "spyc: this tab's agent wasn't started. spyc knows its co
                         out, or run it once.\n\n\
                         ^a R starts it as saved, which sends any prompt again.\n";
 
+/// What a tab says that came back from a handover ended.
+const ENDED: &str = "spyc: this tab's program wasn't running when this spyc took the tab\n\
+                     over, so it wasn't started again. What it last showed and how it\n\
+                     ended weren't kept.\n\n\
+                     ^a R starts it again.\n";
+
 impl App {
-    /// How `tab` comes back, `plan` its agent's, in a copy when `copy_of`.
+    /// How `tab` comes back, `plan` its agent's, from what `from` says.
     pub(super) fn comes_back(
         &self,
         tab: &SavedTab,
         plan: &RestorePlan,
-        copy_of: Option<&CopyOf>,
+        from: BackFrom<'_>,
     ) -> ComesBack {
-        let restores = copy_of.is_none() && tab.copy_of.is_none();
+        let restores = from.copy().is_none() && tab.copy_of.is_none();
         if let ResumeAction::Refuse { reason } = &plan.resume {
             return if restores && self.in_its_jar(tab) {
                 ComesBack::FromItsJar
@@ -72,8 +134,10 @@ impl App {
                 ComesBack::Unopened(reason.clone())
             };
         }
-        if !restores || !crate::agent::resume::sends_its_prompt_again(tab, plan) {
+        if !restores {
             ComesBack::ByItsPlan
+        } else if !crate::agent::resume::sends_its_prompt_again(tab, plan) {
+            self.comes_back_unprompted(tab, from)
         } else if self.in_its_jar(tab) || self.ran_on_without_its_jar(tab) {
             ComesBack::FromItsJar
         } else if Earlier::of_saved(tab).shown_ended().is_ok() {
@@ -85,16 +149,33 @@ impl App {
         }
     }
 
+    /// [`Self::comes_back`], for a `tab` whose start sends no prompt again.
+    fn comes_back_unprompted(&self, tab: &SavedTab, from: BackFrom<'_>) -> ComesBack {
+        use crate::state::sessions::SavedProgramState as State;
+        // SPYC-TRAP(handover-starts-no-ended-tab): a program that runs is only
+        // ever taken back, since it may end before its jar is asked.
+        if from.brings_back_ended(tab) {
+            ComesBack::Ended
+        } else if matches!(from, BackFrom::Handover)
+            && tab.program_state == State::Running
+            && (self.in_its_jar(tab) || self.ran_on_without_its_jar(tab))
+        {
+            ComesBack::FromItsJar
+        } else {
+            ComesBack::ByItsPlan
+        }
+    }
+
     /// Whether `plans` leave every one of `tabs` unopened, and why the first.
     pub(super) fn all_unopened(
         &self,
         tabs: &[SavedTab],
         plans: &[RestorePlan],
-        copy_of: Option<&CopyOf>,
+        from: BackFrom<'_>,
     ) -> Option<String> {
         let mut first = None;
         for (tab, plan) in tabs.iter().zip(plans) {
-            let ComesBack::Unopened(reason) = self.comes_back(tab, plan, copy_of) else {
+            let ComesBack::Unopened(reason) = self.comes_back(tab, plan, from) else {
                 return None;
             };
             first.get_or_insert(reason);
@@ -117,11 +198,25 @@ impl App {
         host: Option<&str>,
         why: &str,
     ) -> bool {
-        let size = Self::pane_spawn_size(
-            self.effective_pane_pct(),
-            self.state.active_project().config.layout.status_position,
-        );
+        let size = self.stand_in_size();
         let stand_in = crate::pane::jar::ended(why, crate::pane::jar::Lost::Unstarted, size);
+        self.open_on_stand_in(tab, (command, cwd), host, (stand_in, size))
+    }
+
+    /// A stand-in runs nothing, so no strip shows under it.
+    fn stand_in_size(&self) -> (u16, u16) {
+        self.tab_start_size(crate::state::sessions::AgentKind::Other)
+    }
+
+    /// `tab` opened on `stand_in`, of that size, a restart of it running
+    /// `command` in `cwd`.
+    fn open_on_stand_in(
+        &mut self,
+        tab: &SavedTab,
+        (command, cwd): (&str, &std::path::Path),
+        host: Option<&str>,
+        (stand_in, size): (crate::pane::jar::Jarred, (u16, u16)),
+    ) -> bool {
         let pane = match Pane::standing_in(stand_in, false, size, self.make_pane_wake()) {
             // Known to have run nothing from the start: a save taken before
             // the loop reads its end would say its program may still run.
@@ -165,20 +260,39 @@ impl App {
         } else {
             UNSTARTED
         };
+        let opened = self.open_unstarted_tab(tab, &tab.command, cwd, None, why);
+        if opened && let Some(info) = self.keeps_its_record(tab) {
+            info.held_for_its_prompt = true;
+        }
+        opened
+    }
+
+    /// `tab` on a stand-in that says its program had ended, as
+    /// [`Self::open_unstarted_for_its_prompt`] opens one: `^a R` starts it
+    /// again, an agent in the conversation its record names.
+    pub(super) fn open_ended(&mut self, tab: &SavedTab, cwd: &std::path::Path) -> bool {
+        let size = self.stand_in_size();
+        let stand_in = crate::pane::jar::ended_unknown(ENDED, size);
+        let opened = self.open_on_stand_in(tab, (&tab.command, cwd), None, (stand_in, size));
+        if opened && let Some(info) = self.keeps_its_record(tab) {
+            info.came_back_ended = true;
+        }
+        opened
+    }
+
+    /// The tab just opened for `tab`, given its id and conversation.
+    fn keeps_its_record(&mut self, tab: &SavedTab) -> Option<&mut TabInfo> {
         // Its own id, as any restored tab's: a part restore takes the tabs it
         // has out of the session's record by it (`Self::leave_the_rest_of`).
         let id = Some(tab.pane_id.as_str())
             .filter(|id| !id.is_empty() && self.runtime.project_of_pane(id).is_none());
-        let opened = self.open_unstarted_tab(tab, &tab.command, cwd, None, why);
         let tabs = self.runtime.project_mut().pane_tabs.as_mut();
-        if opened && let Some(entry) = tabs.and_then(|tabs| tabs.tabs_mut().last_mut()) {
-            entry.info.held_for_its_prompt = true;
-            if let Some(id) = id {
-                id.clone_into(&mut entry.info.id);
-            }
-            entry.info.live_session_id.clone_from(&tab.agent_session_id);
+        let info = &mut tabs?.tabs_mut().last_mut()?.info;
+        if let Some(id) = id {
+            id.clone_into(&mut info.id);
         }
-        opened
+        info.live_session_id.clone_from(&tab.agent_session_id);
+        Some(info)
     }
 
     /// Take `tab` back from its jar, starting nothing if that has gone.
@@ -213,7 +327,8 @@ impl App {
         let cwd = if tab.cwd.is_dir() { &tab.cwd } else { &anchor };
         let own_home = self.own_claude_home();
         let plan = crate::agent::resume::reconstruct_saved_tab(&tab, cwd, own_home.as_deref());
-        self.restore_tab(kept.saved_index, &tab, plan, &anchor, None, &mut Vec::new());
+        let from = BackFrom::Save;
+        self.restore_tab(kept.saved_index, &tab, plan, &anchor, from, &mut Vec::new());
     }
 
     /// How many open tabs a restore left unstarted for their prompts.

@@ -140,6 +140,9 @@ impl App {
         if let Some(r) = self.handle_pager_project_pick(key, viewport) {
             return r;
         }
+        if let Some(r) = self.handle_pager_agent_board(key, viewport) {
+            return r;
+        }
         if let Some(r) = self.handle_pager_history_editor(key, viewport) {
             return r;
         }
@@ -331,13 +334,15 @@ impl App {
     /// copy's: the editor is handed that copy by its absolute path, and a file
     /// it writes beside it in spyc's staging tree is no member.
     pub(super) fn spawn_top_overlay(&mut self, cmd: &str) {
-        let (rows, cols) = Self::top_overlay_size(
-            self.effective_pane_pct(),
-            self.runtime.project().pane_tabs.is_some(),
-        );
+        // The column `install_overlay_pty` puts it in.
+        let size = self.overlay_start_size(Some(if self.overlay_targets_right() {
+            state::Side::Right
+        } else {
+            state::Side::Left
+        }));
         let cwd = self.state.cur_real_dir().to_path_buf();
         let wake = self.make_pane_wake();
-        match self.overlay_pane(cmd, (rows, cols), &cwd, wake) {
+        match self.overlay_pane(cmd, size, &cwd, wake) {
             Ok(p) => self.install_overlay_pty(p),
             Err(e) => self.state.flash_error(format!("spawn: {e:#}")),
         }

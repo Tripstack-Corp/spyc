@@ -168,6 +168,18 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
         "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
     ),
     (
+        "src/pane/jar/watch.rs",
+        "saw_exit",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
+        "src/pane/jar/watch.rs",
+        "has_seen_exit",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
         "src/pane/pty_host/reader.rs",
         "ring",
         "upgrade",
@@ -194,6 +206,13 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
 /// here starts no thread a step must avoid; one that starts a thread and
 /// isn't, does, and so does each function that calls it.
 pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
+    (
+        "src/fs/ops/apart.rs",
+        "end_running",
+        false,
+        "removes the folder each running copy makes its files in, as spyc ends, and says so \
+         on a channel: beside the user's files",
+    ),
     (
         "src/app/activity_diagnostics/pane_info.rs",
         "read_within",
@@ -1035,6 +1054,16 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/app/archive/writes.rs",
+        "copy_one",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/writes.rs",
+        "drop",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/writes.rs",
         "restore_late_edits",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
@@ -1191,8 +1220,28 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/fs/ops.rs",
-        "move_tree",
+        "copy_file",
         "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops.rs",
+        "as_the_old_one",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops.rs",
+        "copy_bytes",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops.rs",
+        "move_tree_by",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops/apart.rs",
+        "remove",
+        "the folder a copy makes its files in, beside the user's",
     ),
     (
         "src/fs/ops.rs",
@@ -1651,5 +1700,15 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "src/pane/jar/ending.rs",
         "clear_for_start",
         "clears a tab's last jar's socket and token before that tab's jar starts, which no handover does: it starts only the session's own (session::start_in, which tells)",
+    ),
+    (
+        "src/remote/ssh.rs",
+        "spawn",
+        "makes the directory of spyc's own ssh masters' control sockets and clears a socket an earlier spyc of this pid left there, on a `:remote connect` worker, which no handover's step starts: no session, token, session jar or jar connection",
+    ),
+    (
+        "src/remote/ssh.rs",
+        "end_by_pid",
+        "removes the control socket of spyc's own ssh master, named for this spyc's pid, which no later spyc reads to find or take a session; `finish` ends the masters before a handover begins",
     ),
 ];

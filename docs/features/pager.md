@@ -21,6 +21,17 @@ spyc.
   on each tab. Tabs always expand to `[pager] tab_width` columns
   (default 4) so indentation lines up whether or not markers are on;
   `w` just reveals them.
+- **Hidden characters are marked**, in files, command output and diffs:
+  one that turns the text round it about (`<U+202E>`), a zero-width one
+  (`<U+200B>`), a stray control character (`^[`) and a carriage return
+  inside a line (`^M`) are drawn as their names, in reverse, so code can't
+  read as something it isn't. A yank, a save and a search see the
+  characters themselves. A family emoji, a flag and a Persian or Hindi word
+  keep the joiners they are drawn with. The carriage return of a Windows line
+  break shows only with `w`, in a file whose syntax is coloured, or in a
+  side-by-side diff where one side has it and the other doesn't. The file's
+  name in the title is marked the same way, and so is a message or a search
+  under the text
 - **W** toggle line wrap (default on for content; off for picker UIs)
 - **m** toggle rendered ↔ source for Markdown, and laid out ↔ as written
   for a `.json` file
@@ -50,7 +61,12 @@ spyc.
   toggles back off; `V` while in block drops down to line mode
   (vim parity). Footer reads
   `-- VISUAL BLOCK --  L{lo}-L{hi} C{lo}-C{hi}  ({rows}×{cols})`
-- A binary file opens as a hex dump
+- A binary file opens as a hex dump, and so does UTF-16 text
+- A text file that **isn't all UTF-8** (an old Latin-1 or Windows-1252 file, a
+  log with a bad byte) opens with `�` where those bytes are and `not UTF-8` in
+  its title. `v` and `p` open the file itself, so its bytes stay as they are; a
+  yank copies the `�` and says so. In a narrow window a long file name is
+  shortened to leave room for both notes.
 - **H** / **F1** the pager's own help
 - **Markdown viewer** — `.md`/`.markdown` files open in rendered
   mode by default: headings styled, lists with bullets, fenced

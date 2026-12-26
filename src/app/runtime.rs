@@ -28,6 +28,11 @@ pub(super) struct ProjectRuntime {
     pub(super) pane_tabs: Option<PaneTabs>,
     /// `:pane-info`'s reads in this project.
     pub(super) pane_info: super::activity_diagnostics::pane_info::Flight,
+    /// Where this project's `:remote connect` lands (`Effect::RemoteConnect`).
+    pub(super) remote_results: Landing<super::remote_host::RemoteLanded>,
+    /// The hosts this project is connecting now, by name: one connect a
+    /// host at a time.
+    pub(super) remote_connecting: std::collections::HashSet<String>,
     /// Top-area overlay subprocess (`V`/`D`/`;`) — a `PtyHost`. The LEFT
     /// column's (or single / no-split / full-frame `;cmd`) editor / `$PAGER`.
     pub(super) top_overlay: Option<Pane>,
@@ -62,6 +67,13 @@ pub(super) struct ProjectRuntime {
     /// `restore_active_tab_scrollback_pager`.
     pub(super) stashed_pager_streams:
         std::collections::HashMap<u32, Box<dyn pager_stream::PagerStream>>,
+    /// The columns a worker is looking for the folder of
+    /// (`App::settle_gone_columns`).
+    pub(super) gone_looks: Vec<(super::state::Side, std::path::PathBuf)>,
+    /// The columns whose folder a worker is reading again (`App::reread`).
+    pub(super) relists: Vec<super::navigate::Relist>,
+    /// The agents that wait for a folder to open.
+    pub(super) folder_answers: Vec<super::navigate::FolderAnswer>,
 }
 
 /// A parked `wait_for_scope_clear` MCP call: the caller's resolved owner key +
@@ -73,6 +85,15 @@ pub(super) struct PendingScopeWait {
     pub(super) paths: Vec<String>,
     pub(super) deadline: std::time::Instant,
     pub(super) reply: std::sync::mpsc::Sender<crate::mcp_cmd::McpResponse>,
+}
+
+/// The requests of which only the newest counts, each numbered as it is made.
+#[derive(Default)]
+pub(super) struct Latest {
+    /// The newest `J` default request; an answer to any other is stale.
+    pub(super) jump_default: u64,
+    /// The switcher opened last; rows read for any other are stale.
+    pub(super) closed_rows: u64,
 }
 
 /// One `^d`'s handover, from its ask to the handover once its session jar
@@ -133,27 +154,62 @@ impl HandoverState {
     }
 }
 
-/// The watcher-driven listing read: whether one runs, and whether another was
-/// asked for meanwhile ([`Runtime::listing_refresh`]).
+/// How many times spyc has been continued (`SIGCONT`), counted by its signal
+/// thread, and how many the loop has taken the terminal back for.
+#[derive(Default)]
+pub(super) struct Continues {
+    pub(super) count: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    pub(super) seen: u64,
+}
+
+/// The reads of the columns' folders: whether the watcher-driven one runs, and
+/// whether another was asked for meanwhile ([`Runtime::listing_refresh`]).
 #[derive(Default)]
 pub(super) struct ListingRefresh {
     pub(super) inflight: bool,
     pub(super) dirty: bool,
+    /// The listings the watch worker said it watches; none from the moment it is
+    /// asked for others until it says so of them.
+    pub(super) listening: Vec<std::path::PathBuf>,
+    /// The folder reads that haven't landed, over every project
+    /// (`App::let_out`), oldest first.
+    pub(super) out: Vec<super::navigate::ReadOut>,
+}
+
+/// The two channels to the background git worker; neither end in the test
+/// harness, which has none.
+#[derive(Default)]
+pub(super) struct GitWorker {
+    /// Git worker → main thread results, generation-gated, applied via
+    /// `apply_git_worker_result`. The forwarder thread takes this once in
+    /// `run()` and bridges it onto the unified `Message` channel.
+    pub(super) results: Option<std::sync::mpsc::Receiver<super::state::GitWorkerResult>>,
+    /// Main thread → git worker requests. The Model records desired
+    /// requests in `state.git_cache.pending_git_requests` (it owns no channel); the
+    /// run loop drains that outbox through this sender via
+    /// `flush_git_requests`, and a look at a repository's files sends the look
+    /// at its exclude files on.
+    pub(super) requests: Option<std::sync::mpsc::Sender<super::state::GitWorkerRequest>>,
+}
+
+impl GitWorker {
+    /// Around the loop's ends of a running worker's channels.
+    pub(super) const fn wired(
+        results: std::sync::mpsc::Receiver<super::state::GitWorkerResult>,
+        requests: std::sync::mpsc::Sender<super::state::GitWorkerRequest>,
+    ) -> Self {
+        Self {
+            results: Some(results),
+            requests: Some(requests),
+        }
+    }
 }
 
 /// The **Runtime** cluster — IO handles (channels, worker endpoints, pty hosts,
 /// threads) held disjointly from the domain Model (`App.state`) and the
 /// render/derived `ViewState`.
 pub(super) struct Runtime {
-    /// Git worker → main thread results, generation-gated, applied via
-    /// `apply_git_worker_result`. The forwarder thread takes this once in
-    /// `run()` and bridges it onto the unified `Message` channel.
-    pub(super) git_result_rx: Option<std::sync::mpsc::Receiver<super::state::GitWorkerResult>>,
-    /// Main thread → git worker requests. The Model records desired
-    /// requests in `state.git_cache.pending_git_requests` (it owns no channel); the
-    /// run loop drains that outbox through this sender via
-    /// `flush_git_requests`. `None` in the test harness.
-    pub(super) git_worker_tx: Option<std::sync::mpsc::Sender<super::state::GitWorkerRequest>>,
+    pub(super) git_worker: GitWorker,
     /// Commands from the MCP server; `run()` `.take()`s it into the forwarder
     /// thread which re-sends each as `Message::Mcp`.
     pub(super) mcp_cmd_rx: Option<std::sync::mpsc::Receiver<crate::mcp_cmd::McpRequest>>,
@@ -167,10 +223,8 @@ pub(super) struct Runtime {
     pub(super) sessions_dir: Option<std::path::PathBuf>,
     /// The own jar's attach the loop has set the terminal up for.
     pub(super) attach: super::own_screen::Attach,
-    /// How many times spyc has been continued (`SIGCONT`), counted by its
-    /// signal thread, and how many the loop has taken the terminal back for.
-    pub(super) continues: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    pub(super) continues_seen: u64,
+    /// The times spyc has been continued (`SIGCONT`).
+    pub(super) continues: Continues,
     /// The SSH agent this spyc's tabs reach, and where their links to it are.
     pub(super) ssh: TabAgent,
     /// The session's event log has a terminal attached that hasn't left.
@@ -322,13 +376,25 @@ pub(super) struct Runtime {
     /// Each outcome is tagged with the project that started it
     /// (`App::spawn_image_work`).
     pub(super) image_results: Landing<(super::state::ProjectId, image_ops::ImageOutcome)>,
-    /// Where the watch worker lands what it says of listings watched at their
-    /// top alone, waking the loop with `Wake::WatchedFlat`;
-    /// `apply_watch_notes` drains it.
+    /// Where the watch worker lands what it says of the listings it watches,
+    /// waking the loop with `Wake::WatchedFlat`; `apply_watch_notes` drains it.
     pub(super) watch_notes: Landing<super::watch::WatchNote>,
+    /// Where a look at a repository's files lands when it found something new
+    /// (`app::git_look`), waking the loop with `Wake::GitLook`;
+    /// `apply_git_looks` drains it.
+    pub(super) git_looks: Landing<super::state::GitLook>,
+    /// The moves of the process cwd that a disk holds.
+    pub(super) cwd_moves: super::process_cwd::Moves,
     /// Recaps of tabs seen again after finishing out of view (`Effect::AwayRecap`),
     /// woken by `Message::Wake(Wake::AwayRecap)` and drained by `apply_away_recaps`.
     pub(super) away_recaps: super::away_recap::AwayRecaps,
+    /// The branch and worktree of each agent on the board in view, landed with
+    /// `Wake::BoardPlaces`; `settle_agent_board` drains it.
+    pub(super) board_places: super::agent_board::places::Places,
+    /// What each scope claim covers and where each open column is
+    /// (`app::claimed_files`), woken by `Wake::ClaimLooks` and drained by
+    /// `apply_claim_looks`.
+    pub(super) claim_looks: Landing<super::claimed_files::Looked>,
     /// Where off-thread archive ops (`Effect::Archive`) land: mount,
     /// materialize, clean. Same shape as `graveyard_results` — the worker lands
     /// and wakes with `Message::Wake(Wake::Archive)`, `apply_archive_outcomes` drains.
@@ -376,7 +442,7 @@ pub(super) struct Runtime {
     pub(super) clipboard_paste_results: Landing<std::io::Result<String>>,
     /// Where `J`'s off-thread default lands (`spawn_jump_default`).
     /// Drained by `apply_jump_defaults`, which keeps only the answer to
-    /// `jump_default_seq`.
+    /// `latest.jump_default`.
     pub(super) jump_default_results: Landing<super::jump_default::JumpDefaultAnswer>,
     /// Where a jarred tab's pane lands once a worker launched it
     /// (`start_jarred_pane`); `apply_pane_starts` puts it in its tab.
@@ -417,22 +483,17 @@ pub(super) struct Runtime {
     /// Whether this session runs tabs without jars, there being no usable
     /// one, and the tabs waiting on the user's answer (`app::jarless`).
     pub(super) jarless: super::jarless::Jarless,
-    /// The newest `J` default request; an answer to any other is stale.
-    pub(super) jump_default_seq: u64,
+    /// The newest of each kind of request only the newest of which counts.
+    pub(super) latest: Latest,
     /// The watcher's events a worker judges by the exclude files, and those
     /// it kept. Drained by `drop_gitignored_fs_events`.
     pub(super) ignored_events: super::sources::IgnoredEvents,
     /// Where the switcher's closed rows land (`spawn_closed_rows`).
     /// Drained by `apply_closed_rows`, which keeps only the rows for
-    /// `closed_rows_seq`, the switcher opened last.
+    /// `latest.closed_rows`, the switcher opened last.
     pub(super) closed_rows_results: Landing<super::recently_closed::ClosedRows>,
-    /// The switcher opened last; rows read for any other are stale.
-    pub(super) closed_rows_seq: u64,
-    /// Where `W l`'s dated worktrees land (`worktree_list`). Drained by
-    /// `apply_worktree_rows`, which keeps only `worktree_rows_seq`'s.
-    pub(super) worktree_rows_results: Landing<super::worktree_picker::WorktreeRows>,
-    /// The `W l` pressed last; rows read for any other are stale.
-    pub(super) worktree_rows_seq: u64,
+    /// `W l`'s worktrees, read and dated off the loop (`worktree_list`).
+    pub(super) worktree_rows: super::worktree_picker::RowReads,
     /// The make menu's Makefile reads.
     pub(super) makefile_reads: super::make_menu::MakefileReads,
     /// Where off-thread clipboard *writes* land. One value per dispatched
@@ -519,26 +580,23 @@ impl TabAgent {
 
 impl Runtime {
     /// Build a fresh `Runtime` around `active`'s (empty) `ProjectRuntime`.
-    /// `git_result_rx` / `git_worker_tx` / `mcp_cmd_rx` are the one real
+    /// `git_worker` / `mcp_cmd_rx` are the one real
     /// difference between the production and test-harness callers (the
     /// harness drives neither the git worker nor the MCP socket), so they
     /// stay parameters rather than being hardcoded here.
     pub(super) fn new(
-        git_result_rx: Option<std::sync::mpsc::Receiver<super::state::GitWorkerResult>>,
-        git_worker_tx: Option<std::sync::mpsc::Sender<super::state::GitWorkerRequest>>,
+        git_worker: GitWorker,
         mcp_cmd_rx: Option<std::sync::mpsc::Receiver<crate::mcp_cmd::McpRequest>>,
         active: super::state::ProjectId,
     ) -> Self {
         Self {
-            git_result_rx,
-            git_worker_tx,
+            git_worker,
             mcp_cmd_rx,
             pane_wake_tx: None,
             own_jar: None,
             sessions_dir: None,
             attach: super::own_screen::Attach::default(),
-            continues: std::sync::Arc::default(),
-            continues_seen: 0,
+            continues: Continues::default(),
             ssh: TabAgent::here(),
             terminal_noted: false,
             detach_pending: false,
@@ -581,7 +639,11 @@ impl Runtime {
             handover_lock: None,
             image_results: Landing::default(),
             watch_notes: Landing::default(),
+            git_looks: Landing::default(),
+            cwd_moves: super::process_cwd::Moves::default(),
             away_recaps: super::away_recap::AwayRecaps::default(),
+            board_places: super::agent_board::places::Places::default(),
+            claim_looks: Landing::default(),
             archive_results: Landing::default(),
             archive_shared: super::archive::Shared::default(),
             archive_mount_then: None,
@@ -608,13 +670,11 @@ impl Runtime {
             release_on_quit: None,
             jar_place: None,
             jarless: super::jarless::Jarless::default(),
-            jump_default_seq: 0,
+            latest: Latest::default(),
             ignored_events: super::sources::IgnoredEvents::default(),
             closed_rows_results: Landing::default(),
             makefile_reads: super::make_menu::MakefileReads::default(),
-            closed_rows_seq: 0,
-            worktree_rows_results: Landing::default(),
-            worktree_rows_seq: 0,
+            worktree_rows: super::worktree_picker::RowReads::default(),
             clipboard_copy_results: Landing::default(),
             listing_refresh: ListingRefresh::default(),
             inventory_results: Landing::default(),
@@ -685,6 +745,22 @@ impl Runtime {
             .filter_map(|(id, project)| Some((*id, project.pane_tabs.as_mut()?)))
     }
 
+    /// Every open project's runtime, by project.
+    pub(super) fn every_project_mut(
+        &mut self,
+    ) -> impl Iterator<Item = (super::state::ProjectId, &mut ProjectRuntime)> {
+        self.projects.iter_mut().map(|(id, p)| (*id, p))
+    }
+
+    /// The projects with an agent that waits for a folder.
+    pub(super) fn answers_wait_in(&self) -> Vec<super::state::ProjectId> {
+        let waiting = self.projects.iter();
+        waiting
+            .filter(|(_, project)| !project.folder_answers.is_empty())
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
     /// The project holding the live tab `pane_id`, whichever one that is.
     pub(super) fn project_of_pane(&self, pane_id: &str) -> Option<super::state::ProjectId> {
         self.projects.iter().find_map(|(id, project)| {
@@ -694,6 +770,12 @@ impl Runtime {
                 .any(|t| t.info.id == pane_id)
                 .then_some(*id)
         })
+    }
+
+    /// Where the tab `pane_id` is: its project, and its index there.
+    pub(super) fn place_of_pane(&self, pane_id: &str) -> Option<(super::state::ProjectId, usize)> {
+        let (number, _) = self.tab_of_pane(pane_id)?;
+        Some((self.project_of_pane(pane_id)?, number - 1))
     }
 
     /// The tab `pane_id` in whichever project holds it, with its 1-based

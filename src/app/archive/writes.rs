@@ -21,21 +21,235 @@
 //! from before doesn't go over it.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::display_name;
+use super::edits::stat_file;
 use super::extracted::saved_since;
-use super::given::added_again;
+use super::given::{added_again, is_saved, named_in_another_case};
 use super::held::{HeldCopy, LateEdits, ReadBack, move_file, same_bytes};
 use crate::app::App;
 use crate::app::archive_ops::ArchiveOutcome;
 use crate::app::archive_route::PendingChange;
 use crate::archive::Change;
+use crate::archive::index::STAGING_RESERVED;
 use crate::archive::journal::StagedStats;
 use crate::archive::mount::ArchiveMount;
 use crate::archive::write::Sums;
+use crate::fs::ops::{Apart, copy_tree_by};
+use crate::state::private;
+
+/// Each file being copied into an archive, or whose copy ended and is still to
+/// be settled ([`App::settle_copies_in`]). A write reads what is there of a file,
+/// so it is refused until then.
+#[derive(Debug, Clone, Default)]
+pub struct CopiesIn(Arc<Mutex<Vec<Coming>>>);
+
+/// A file on its way to `at` in the tree `staging`, in the copy `copy`.
+#[derive(Debug)]
+struct Coming {
+    copy: u64,
+    staging: PathBuf,
+    at: PathBuf,
+    ended: bool,
+    /// The file is at `at`: this copy brought it, or it was there before. One
+    /// found there otherwise may be of a name that differs only by case.
+    there: bool,
+}
+
+/// One running copy, until it drops, a panic's unwind included.
+#[must_use = "the copy counts as running only while this is held"]
+pub struct CopyIn {
+    copies: CopiesIn,
+    copy: u64,
+    /// A folder in the staging tree where each file is made.
+    apart: PathBuf,
+    /// The archive's name.
+    pub(in crate::app) archive: String,
+}
+
+impl CopiesIn {
+    fn lock(&self) -> MutexGuard<'_, Vec<Coming>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn has(&self, staging: &Path) -> bool {
+        self.lock().iter().any(|file| file.staging == staging)
+    }
+
+    /// The user took back what is at `at` in a staging tree, a file or a folder:
+    /// nothing is copied there any more.
+    pub(super) fn let_go(&self, at: &Path) {
+        self.lock().retain(|file| !file.at.starts_with(at));
+    }
+
+    /// The files whose copy ended, but for those another still copies. A file one
+    /// copy brought is there for each other copy of it.
+    fn take_ended(&self) -> Vec<Coming> {
+        let mut files = self.lock();
+        let there: Vec<PathBuf> = (files.iter().filter(|f| f.there))
+            .map(|f| f.at.clone())
+            .collect();
+        for file in files.iter_mut() {
+            file.there |= there.contains(&file.at);
+        }
+        let (mut ended, running): (Vec<_>, Vec<_>) = files.drain(..).partition(|f| f.ended);
+        ended.retain(|file| !running.iter().any(|other| other.at == file.at));
+        *files = running;
+        ended
+    }
+}
+
+impl CopyIn {
+    /// Copy each file to its place in the staging tree. It is made apart and
+    /// moved there whole, so a copy that fails leaves what was there.
+    pub(in crate::app) fn copy(&self, files: &[(PathBuf, PathBuf)]) -> Result<(), String> {
+        let mut apart = Apart::unlocked();
+        for (i, (from, at)) in files.iter().enumerate() {
+            let name = at.file_name().unwrap_or_default();
+            self.copy_one(from, at, &self.apart.join(name), &mut apart)
+                .map_err(|e| {
+                    let more = match files.len() - i - 1 {
+                        0 => String::new(),
+                        n => format!(" and {n} more"),
+                    };
+                    let (name, archive) = (name.to_string_lossy(), &self.archive);
+                    format!("{name}{more} not copied into {archive}: {e}")
+                })?;
+        }
+        Ok(())
+    }
+
+    fn copy_one(
+        &self,
+        from: &Path,
+        at: &Path,
+        made: &Path,
+        apart: &mut Apart,
+    ) -> std::io::Result<()> {
+        // An archive closed since has no staging tree, and gets none back.
+        private::look(at.parent().unwrap_or(at))?;
+        private::make_dir(&self.apart)?;
+        copy_tree_by(from, made, apart)?;
+        let mut files = self.copies.lock();
+        let mut coming = files.iter_mut();
+        if let Some(file) = coming.find(|f| f.copy == self.copy && f.at == at) {
+            private::rename(made, at)?;
+            file.there = true;
+        }
+        drop(files);
+        Ok(())
+    }
+
+    /// The files at `places` were put there whole.
+    pub(in crate::app) fn brought(&self, places: &[PathBuf]) {
+        for file in self.copies.lock().iter_mut() {
+            file.there |= file.copy == self.copy && places.contains(&file.at);
+        }
+    }
+}
+
+impl Drop for CopyIn {
+    fn drop(&mut self) {
+        let _ = private::remove_tree(&self.apart);
+        for file in self.copies.lock().iter_mut() {
+            file.ended |= file.copy == self.copy;
+        }
+    }
+}
 
 impl App {
+    /// A copy to `dest` starts, of a file to each of `places`, and runs until what
+    /// this returns drops. `None` when that is in no archive.
+    pub(in crate::app) fn copy_in(
+        &self,
+        dest: &Path,
+        places: impl FnOnce() -> Vec<PathBuf>,
+    ) -> Option<CopyIn> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let mut mounts = self.state.mounts.iter();
+        let mount = mounts.find(|mount| dest.starts_with(&mount.staging_root))?;
+        let (staging, copy) = (&mount.staging_root, NEXT.fetch_add(1, Ordering::Relaxed));
+        let copies = self.runtime.archive_shared.copies.clone();
+        // A file brought in before has its record, and a new one gets its own only
+        // once its copy landed (`App::record_staged_additions`).
+        let recorded = |at: &Path| {
+            let rel = at.strip_prefix(staging).ok().and_then(Path::to_str);
+            rel.is_some_and(|rel| mount.staged.contains_key(rel))
+        };
+        copies.lock().extend(places().into_iter().map(|at| Coming {
+            copy,
+            staging: staging.clone(),
+            there: recorded(&at),
+            at,
+            ended: false,
+        }));
+        Some(CopyIn {
+            copies,
+            copy,
+            apart: staging.join(STAGING_RESERVED).join(format!("copy-{copy}")),
+            archive: display_name(mount.archive()),
+        })
+    }
+
+    /// Of each copy into an archive that ended, a file it didn't bring is no
+    /// longer one to add, nor a change to the member it was to go over.
+    pub(in crate::app) fn settle_copies_in(&mut self) {
+        let shared = &self.runtime.archive_shared;
+        let ended = shared.copies.take_ended();
+        if ended.is_empty() {
+            return;
+        }
+        for file in ended {
+            let Coming {
+                staging, at, there, ..
+            } = file;
+            let mounts = &mut self.state.mounts;
+            let archive = mounts.iter().find(|m| m.staging_root == staging);
+            let archive = archive.map(|m| m.archive().to_path_buf());
+            let Some(mount) = archive.and_then(|archive| mounts.get_mut(&archive)) else {
+                continue;
+            };
+            let rel = at.strip_prefix(&staging).unwrap_or(&at);
+            let added = rel.to_string_lossy();
+            let found = private::look(&at)
+                .ok()
+                .filter(|found| there || named_in_another_case(mount, rel, found.ino()).is_none());
+            if mount.journal.is_addition(&added) {
+                if found.is_none() {
+                    mount.journal.forget_addition(&added);
+                    mount.staged.remove(&*added);
+                }
+            } else if let Some(inner) = mount.placed_at(rel).map(|entry| entry.inner.clone())
+                && !found.is_some_and(|found| {
+                    let now = stat_file(&at);
+                    found.is_link()
+                        || now.is_some_and(|now| is_saved(mount, &inner, &now, &shared.placed))
+                })
+            {
+                mount.journal.forget_replacement(&inner);
+            }
+        }
+        self.state.show_mounts();
+    }
+
+    /// Whether a file is still being copied into `archive`, saying so when one
+    /// is.
+    pub(super) fn refuse_while_copied_into(&mut self, archive: &Path) -> bool {
+        self.settle_copies_in();
+        let copies = &self.runtime.archive_shared.copies;
+        let mount = self.state.mounts.get(archive);
+        if !mount.is_some_and(|mount| copies.has(&mount.staging_root)) {
+            return false;
+        }
+        self.state.flash_error(format!(
+            "archive: a file is still being copied into {} — try again once it finishes",
+            display_name(archive)
+        ));
+        true
+    }
+
     /// Record that a write of `archive`, planned from the staged copies as
     /// `planned` stats them, starts.
     pub(super) fn start_write(&mut self, archive: &Path, planned: StagedStats) {

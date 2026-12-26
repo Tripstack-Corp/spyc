@@ -43,12 +43,12 @@ prompt row names its key, until you have typed that key three times
 (`[ui] menu_hints`; `:hints` lists what you have learned). It's spyc's
 on-demand answer to "what can I do from here?", modelled on Neovim's which-key.
 
-- The delay is `[layout] chord_hint_delay_ms` (default **300** ms). Set
-  it to **0** to disable the popup entirely.
-- The popup always reflects the *real* bindings — it's generated from the
-  resolver, so it can't drift out of date (a test enforces that every
-  advertised key resolves to the action it shows).
-- `?` (or `F1`) still opens the full, scrollable, searchable key reference.
+- The delay is `[layout] chord_hint_delay_ms` (default **300** ms);
+  **0** turns the popup off.
+- The popup shows the keys as they are bound now, yours included.
+- **An idle prompt row shows a few keys of the view you are in**
+  ([which, and how to hide them](docs/KEYBINDINGS.md#keys-of-the-view-you-are-in)).
+- `?` (or `F1`) opens the full, searchable key reference, those keys first.
 - **`.` opens the same kind of menu for the entry under the cursor**, and
   **`^a .` for the active pane tab**: what you can do to that one thing, each
   row with its key. The arrows and `Enter` pick a row, `Esc` closes, and any
@@ -64,7 +64,7 @@ Full reference: [Browsing files](docs/features/browsing.md).
 
 ## The agent pane
 
-The bottom of the screen is a full terminal, running `claude` by default, with as many tabs as you open. Each agent tab carries an activity dot saying whether the agent is working, needs you, failed, or is done, and any program can set its tab's dot with OSC 7501. `^a z` zooms, `^a F` forks the conversation into a new tab, `^z` suspends a tab's program, `^a s` sends the selection to it, `^a v` scrolls back through its output or timestamped transcript, and `^a u` labels what it printed (URLs, paths, SHAs) to yank or open. Each tab's program runs in a jar that outlives spyc, and `spyc --jars` lists them.
+The bottom of the screen is a full terminal, running `claude` by default, with as many tabs as you open. Each agent tab carries an activity dot saying whether the agent is working, needs you, failed, or is done, and any program can set its tab's dot with OSC 7501. `^a z` zooms, `^a F` forks the conversation into a new tab, `^z` suspends a tab's program, `^a s` sends the selection to it, `^a v` scrolls back through its output or timestamped transcript, and `^a u` labels printed URLs, paths and SHAs to yank or open. Each tab's program runs in a jar outliving spyc (see `spyc --jars`). `:remote connect` readies an ssh host.
 
 Full reference: [The agent pane](docs/features/pane.md).
 
@@ -100,7 +100,7 @@ Full reference: [Archives](docs/features/archives.md).
 
 ## Projects and sessions
 
-Workspace commands sit behind the leader: `Space` in the file list, `^a Space` from the pane. One spyc holds several projects (`Space n` opens one, `Space x` closes it, `Space j` lists them and reopens one closed lately), each with its own columns, tabs and `PROJECT_HOME`. A session is saved as you go and on quit, and `spyc -r` restores every project's tabs and agent conversations. `^d` detaches; `spyc attach` returns.
+Workspace commands sit behind the leader: `Space` in the file list, `^a Space` from the pane. One spyc holds several projects (`Space n` opens, `Space x` closes, `Space j` lists and reopens), each with its own columns, tabs and `PROJECT_HOME`; `Space b` lists their agents. A session is saved as you go and on quit, and `spyc -r` restores every project's tabs and agent conversations. `^d` detaches; `spyc attach` returns.
 
 Full reference: [Projects and sessions](docs/features/projects.md).
 

@@ -9,6 +9,8 @@
 use super::detach_window::{crash, hold, judged_row, spyc_r_row_in};
 use super::*;
 
+#[path = "began_nothing.rs"]
+mod began_nothing;
 #[path = "mid_start.rs"]
 mod mid_start;
 
@@ -140,8 +142,13 @@ fn no_jar_left_over(world: &World, r: &Spyc) {
 
 /// `spyc -r`, its one session picked.
 pub fn restored(world: &World) -> Spyc {
-    let name = session_name(world);
-    let (r, _, number) = spyc_r_row_in(world, &name, "hr");
+    restored_as(world, &session_name(world))
+}
+
+/// [`restored`], the session `name`: for one a `-r` spyc was killed in, which
+/// may leave its log under the name it drew, beside the session's.
+fn restored_as(world: &World, name: &str) -> Spyc {
+    let (r, _, number) = spyc_r_row_in(world, name, "hr");
     r.type_keys(&[number]);
     r
 }
@@ -267,6 +274,7 @@ fn a_crash_of_the_restore_that_started_a_restarted_tab_starts_no_second_program(
         .iter()
         .find(|s| pid_of(s, "program_pid") == Some(second));
     let jar = answered_pid(jar.expect("the restarted tab's jar"), "pid");
+    marked_as_running(&world, second, &a);
     crash(&mut a);
     drop(held);
     for pid in [jar, second] {
@@ -499,13 +507,13 @@ fn a_restart_crashed_early_runs_once(point: &str) {
 /// `spyc -r` has the tab running, one copy of it, after a crash in its
 /// restart.
 fn comes_back_running(world: &World) {
-    comes_back_as_the_start(world, 2);
+    comes_back_as_the_start(world, &session_name(world), 2);
 }
 
-/// `spyc -r` has the tab running, one copy of it, its program the `nth`
-/// started.
-fn comes_back_as_the_start(world: &World, nth: usize) {
-    let r = restored(world);
+/// `spyc -r` of session `name` has the tab running, one copy of it, its
+/// program the `nth` started.
+fn comes_back_as_the_start(world: &World, name: &str, nth: usize) {
+    let r = restored_as(world, name);
     let refused = || squeezed(&r.text()).contains("can'tberestarted");
     let runs = || {
         world.jars().iter().any(|s| {
@@ -543,6 +551,23 @@ fn restart_mark(world: &World) -> serde_json::Value {
         .map(|said| said["start"].clone())
         .find(|start| start["replaces"].is_array())
         .expect("a restart's mark")
+}
+
+/// Wait for a start's mark to name `program`, as the spyc `s` has it do once
+/// the jar's welcome has come. Killed before that, with the jar gone too, `s`
+/// leaves a tab `spyc -r` rightly refuses to start.
+fn marked_as_running(world: &World, program: i32, s: &Spyc) {
+    let named = || {
+        std::fs::read_dir(world.state().join("spyc/jar-tokens"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "starting"))
+            .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+            .filter_map(|said| serde_json::from_str::<serde_json::Value>(&said).ok())
+            .any(|said| said["start"]["program"]["pid"] == program)
+    };
+    eventually("a start's mark names the program", named, || s.tail());
 }
 
 /// The jar the mark `start` names.
@@ -647,7 +672,7 @@ fn a_crash_of_the_spyc_that_took_a_restarts_jar_back_leaves_its_program_named() 
     drop(held);
     kill_now(marked_jar(&left));
     kill_now(world.starts()[1].0);
-    comes_back_as_the_start(&world, 3);
+    comes_back_as_the_start(&world, &name, 3);
 }
 
 /// `^a R`, the spyc ended at `start.asked` in it, the second start it makes:
@@ -801,30 +826,37 @@ fn jar_of_program(world: &World, program: i32) -> i32 {
 /// the new jar are killed as spyc stands at `point`, before a save names what
 /// it started; the program ignores the hangup. The session still names the
 /// program that ended, and the next `spyc -r` starts none beside the new one.
-/// Once that has ended too, the tab starts.
-fn a_restore_crashed_with_its_jar_starts_no_second_copy(point: &str) {
+/// Once that has ended too, the tab starts. With `log_stays`, that next spyc is
+/// killed with its event log still under the name it drew.
+fn a_restore_crashed_with_its_jar_starts_no_second_copy(point: &str, log_stays: bool) {
     let _turn = Turn::take();
     let world = world_pausing_at(point);
     let home = home_running(&world, STUBBORN, true);
     let mut a = one_tab_in(&world, &home);
     saved_as(&world, "running", &a);
+    // Now, while there is one log: a `-r` spyc killed before it moves its own
+    // to this name leaves two.
+    let name = session_name(&world);
     let first = world.starts()[0].0;
     let jar = jar_of_program(&world, first);
     crash(&mut a);
     kill_now(jar);
     kill_now(first);
     let go = fifo(&world, point);
-    let mut r = restored_pausing(&world, &session_name(&world), point);
+    let mut r = restored_pausing(&world, &name, point);
     let held = hold(&go, "the restoring spyc stands before its save");
     started(&world, 2, &r);
     let second = world.starts()[1].0;
     let jar = jar_of_program(&world, second);
+    marked_as_running(&world, second, &r);
     crash(&mut r);
     drop(held);
     kill_now(jar);
     std::fs::remove_file(&go).unwrap();
     assert!(alive(second), "premise: the program outlived its jar");
-    let mut r = restored(&world);
+    let (mut r, _, number) = spyc_r_row_in(&world, &name, "hr");
+    let held = log_stays.then(|| hold_drawn_log(&world, &r));
+    r.type_keys(&[number]);
     eventually(
         "the next restore names what runs, or starts a program",
         || squeezed(&r.text()).contains("can'tberestarted") || world.starts().len() > 2,
@@ -832,19 +864,55 @@ fn a_restore_crashed_with_its_jar_starts_no_second_copy(point: &str) {
     );
     assert_eq!(running_programs(&world), vec![second], "{}", r.tail());
     crash(&mut r);
+    if let Some((log, _lock)) = &held {
+        assert!(log.exists(), "premise: its log is still under that name");
+    }
     kill_now(second);
-    let (r, _, number) = spyc_r_row_in(&world, &session_name(&world), "hr2");
+    let (r, _, number) = spyc_r_row_in(&world, &name, "hr2");
+    assert!(!r.text().contains("[2]"), "listed twice: {}", r.tail());
     r.type_keys(&[number]);
     started(&world, 3, &r);
     assert_eq!(running_programs(&world).len(), 1, "{}", r.tail());
 }
 
+/// Lock the event log the `-r` spyc `r` has under the name it drew: its lines
+/// then never move to the log of the session it restores. That log, and its
+/// lock.
+fn hold_drawn_log(world: &World, r: &Spyc) -> (PathBuf, std::fs::File) {
+    let said = format!("started, pid {}", r.pid());
+    let mut held = None;
+    eventually(
+        "the -r spyc has a log under the name it drew",
+        || {
+            held = std::fs::read_dir(world.state().join("spyc/events"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .find(|p| std::fs::read_to_string(p).is_ok_and(|text| text.contains(&said)));
+            held.is_some()
+        },
+        || r.tail(),
+    );
+    let path = held.expect("found above");
+    let log = std::fs::File::open(&path).unwrap();
+    rustix::fs::flock(&log, rustix::fs::FlockOperation::LockExclusive).unwrap();
+    (path, log)
+}
+
 #[test]
 fn a_restore_crashed_with_its_jar_before_its_save_starts_no_second_copy() {
-    a_restore_crashed_with_its_jar_starts_no_second_copy("autosave");
+    a_restore_crashed_with_its_jar_starts_no_second_copy("autosave", false);
 }
 
 #[test]
 fn a_restore_crashed_with_its_jar_before_it_lands_starts_no_second_copy() {
-    a_restore_crashed_with_its_jar_starts_no_second_copy("tab.jar-started");
+    a_restore_crashed_with_its_jar_starts_no_second_copy("tab.jar-started", false);
+}
+
+/// The last spyc but one is killed before its log goes by the session's name:
+/// `spyc -r` lists the session by that name all the same.
+#[test]
+fn a_restore_crashed_before_its_log_moves_leaves_its_session_to_restore() {
+    a_restore_crashed_with_its_jar_starts_no_second_copy("autosave", true);
 }

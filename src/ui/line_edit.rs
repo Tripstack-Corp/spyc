@@ -1,7 +1,7 @@
 //! Single-line vi-mode editor for prompts.
 //!
 //! Starts in Insert mode (characters append at the cursor). Esc switches
-//! to Normal mode where h/l/w/b/0/$/x/dd/i/a/I/A etc. work. Enter
+//! to Normal mode where h/l/w/b/0/$/x/r/s/~/dd/i/a/I/A etc. work. Enter
 //! submits from either mode. Up/Down cycle command history.
 //!
 //! This is intentionally a *subset* of vi — the 20-ish commands that
@@ -41,11 +41,20 @@ enum PendingOp {
     Change, // c{motion} — delete then enter Insert
 }
 
+/// What Normal mode waits for the next key to finish.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pending {
+    /// `d` or `c`: a motion.
+    Operator(PendingOp),
+    /// `r`: the character to put under the cursor.
+    Replace,
+}
+
 pub struct LineEditor {
     pub buf: Vec<char>,
     pub cursor: usize,
     pub mode: Mode,
-    pending_op: Option<PendingOp>,
+    pending: Option<Pending>,
 }
 
 impl LineEditor {
@@ -54,7 +63,7 @@ impl LineEditor {
             buf: Vec::new(),
             cursor: 0,
             mode: Mode::Insert,
-            pending_op: None,
+            pending: None,
         }
     }
 
@@ -67,7 +76,7 @@ impl LineEditor {
         // A half-entered operator (`d`/`c`) must not survive a buffer swap —
         // otherwise the next motion key would silently apply it to the freshly
         // loaded content.
-        self.pending_op = None;
+        self.pending = None;
     }
 
     /// Replace buffer contents, preserving the current mode.
@@ -80,9 +89,9 @@ impl LineEditor {
         } else {
             self.cursor = self.buf.len();
         }
-        // See `set_content`: drop any pending operator on a buffer swap so a
-        // stale `d`/`c` can't eat text in the newly loaded entry.
-        self.pending_op = None;
+        // See `set_content`: drop a pending key on a buffer swap so a
+        // stale `d`, `c` or `r` can't change the newly loaded entry.
+        self.pending = None;
     }
 
     pub fn text(&self) -> String {
@@ -198,63 +207,21 @@ impl LineEditor {
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             return EditResult::Continue;
         }
-        // If an operator (d/c) is pending, the next key is a motion.
-        if let Some(op) = self.pending_op.take() {
-            match key.code {
-                KeyCode::Char('w') => {
-                    // cw stops at end of current word (vim convention).
-                    // dw deletes through trailing whitespace to next word.
-                    let end = if op == PendingOp::Change {
-                        self.word_end_exclusive()
-                    } else {
-                        self.next_word_start_delete()
-                    };
-                    self.delete_range(self.cursor, end);
-                    self.finish_operator(op);
-                }
-                KeyCode::Char('b') => {
-                    let start = self.prev_word_start();
-                    self.delete_range(start, self.cursor);
-                    self.cursor = start;
-                    if op == PendingOp::Change {
-                        self.mode = Mode::Insert;
-                    }
-                }
-                KeyCode::Char('e') => {
-                    let end = (self.word_end() + 1).min(self.buf.len());
-                    self.delete_range(self.cursor, end);
-                    self.finish_operator(op);
-                }
-                KeyCode::Char('$') => {
-                    self.buf.truncate(self.cursor);
-                    if op == PendingOp::Change {
-                        self.mode = Mode::Insert;
-                    } else if self.cursor > 0 {
-                        self.cursor -= 1;
-                    }
-                }
-                KeyCode::Char('0') => {
-                    self.delete_range(0, self.cursor);
-                    self.cursor = 0;
-                    if op == PendingOp::Change {
-                        self.mode = Mode::Insert;
-                    }
-                }
-                KeyCode::Char('d') if op == PendingOp::Delete => {
-                    // dd — delete entire line.
-                    self.buf.clear();
-                    self.cursor = 0;
-                }
-                KeyCode::Char('c') if op == PendingOp::Change => {
-                    // cc — change entire line.
-                    self.buf.clear();
-                    self.cursor = 0;
-                    self.mode = Mode::Insert;
-                }
-                // Esc cancels the pending op; any unknown motion is discarded.
-                _ => {}
+        match self.pending.take() {
+            Some(Pending::Operator(op)) => {
+                self.feed_operator(op, key);
+                return EditResult::Continue;
             }
-            return EditResult::Continue;
+            Some(Pending::Replace) => {
+                // Esc cancels the `r`, and so does a key that is no character.
+                if let KeyCode::Char(c) = key.code
+                    && let Some(under) = self.buf.get_mut(self.cursor)
+                {
+                    *under = c;
+                }
+                return EditResult::Continue;
+            }
+            None => {}
         }
 
         match key.code {
@@ -285,8 +252,8 @@ impl LineEditor {
             KeyCode::Char('j') => return EditResult::HistoryNext,
 
             // Operators — wait for a motion key.
-            KeyCode::Char('d') => self.pending_op = Some(PendingOp::Delete),
-            KeyCode::Char('c') => self.pending_op = Some(PendingOp::Change),
+            KeyCode::Char('d') => self.pending = Some(Pending::Operator(PendingOp::Delete)),
+            KeyCode::Char('c') => self.pending = Some(Pending::Operator(PendingOp::Change)),
 
             // Editing.
             KeyCode::Char('x') if self.cursor < self.buf.len() => {
@@ -305,6 +272,12 @@ impl LineEditor {
                 self.buf.truncate(self.cursor);
                 self.mode = Mode::Insert;
             }
+            KeyCode::Char('r') => self.pending = Some(Pending::Replace),
+            KeyCode::Char('s') => {
+                self.delete_range(self.cursor, self.cursor + 1);
+                self.mode = Mode::Insert;
+            }
+            KeyCode::Char('~') => self.toggle_case(),
             KeyCode::Char('S') => {
                 self.buf.clear();
                 self.cursor = 0;
@@ -336,7 +309,91 @@ impl LineEditor {
         EditResult::Continue
     }
 
+    /// Apply the pending `op` over the motion `key` names.
+    fn feed_operator(&mut self, op: PendingOp, key: KeyEvent) {
+        match key.code {
+            KeyCode::Char('w') => {
+                // cw stops at end of current word (vim convention).
+                // dw deletes through trailing whitespace to next word.
+                let end = if op == PendingOp::Change {
+                    self.word_end_exclusive()
+                } else {
+                    self.next_word_start_delete()
+                };
+                self.delete_range(self.cursor, end);
+                self.finish_operator(op);
+            }
+            KeyCode::Char('b') => {
+                let start = self.prev_word_start();
+                self.delete_range(start, self.cursor);
+                self.cursor = start;
+                if op == PendingOp::Change {
+                    self.mode = Mode::Insert;
+                }
+            }
+            KeyCode::Char('e') => {
+                let end = (self.word_end() + 1).min(self.buf.len());
+                self.delete_range(self.cursor, end);
+                self.finish_operator(op);
+            }
+            KeyCode::Char('$') => {
+                self.buf.truncate(self.cursor);
+                if op == PendingOp::Change {
+                    self.mode = Mode::Insert;
+                } else if self.cursor > 0 {
+                    self.cursor -= 1;
+                }
+            }
+            KeyCode::Char('0') => {
+                self.delete_range(0, self.cursor);
+                self.cursor = 0;
+                if op == PendingOp::Change {
+                    self.mode = Mode::Insert;
+                }
+            }
+            KeyCode::Char('d') if op == PendingOp::Delete => {
+                // dd — delete entire line.
+                self.buf.clear();
+                self.cursor = 0;
+            }
+            KeyCode::Char('c') if op == PendingOp::Change => {
+                // cc — change entire line.
+                self.buf.clear();
+                self.cursor = 0;
+                self.mode = Mode::Insert;
+            }
+            // Esc cancels the pending op; any unknown motion is discarded.
+            _ => {}
+        }
+    }
+
     // ---- Helpers ------------------------------------------------------------
+
+    /// Whether the next key is `r`'s character, so a key its owner gives a use
+    /// of its own in Normal mode is text to it ([`Pending::Replace`]).
+    pub const fn awaits_character(&self) -> bool {
+        matches!(self.pending, Some(Pending::Replace))
+    }
+
+    /// `~`: change the case of the character under the cursor and move right.
+    /// One with no other case is passed over, as is one whose other case is
+    /// more than one character (`ß`).
+    fn toggle_case(&mut self) {
+        let Some(under) = self.buf.get_mut(self.cursor) else {
+            return;
+        };
+        let c = *under;
+        let mut other: Vec<char> = if c.is_lowercase() {
+            c.to_uppercase().collect()
+        } else {
+            c.to_lowercase().collect()
+        };
+        if other.len() == 1 {
+            *under = other.remove(0);
+        }
+        self.cursor += 1;
+        self.clamp_cursor_normal();
+    }
 
     /// Delete characters in `[start..end)`. Deliberately does NOT touch the
     /// cursor: where it should come to rest depends on the mode the operator
@@ -933,5 +990,113 @@ mod tests {
         e.feed(ctrl('d'));
         e.feed(k(KeyCode::Char('w'))); // would complete `dw` if ^D had armed it
         assert_eq!(e.text(), "hello", "^D must not arm the delete operator");
+    }
+
+    /// An editor holding `text`, in Normal mode on its character `at`.
+    fn normal_on(text: &str, at: usize) -> LineEditor {
+        let mut e = LineEditor::new();
+        e.set_content(text);
+        e.mode = Mode::Normal;
+        e.cursor = at;
+        e
+    }
+
+    /// Feed each character of `keys`, and return the text, the cursor and the
+    /// mode it leaves.
+    fn after(e: &mut LineEditor, keys: &str) -> (String, usize, Mode) {
+        for c in keys.chars() {
+            assert_eq!(e.feed(k(KeyCode::Char(c))), EditResult::Continue);
+        }
+        (e.text(), e.cursor, e.mode)
+    }
+
+    /// `r{char}` (#2054): the character under the cursor, wide or not, becomes
+    /// `char`, whatever `char` does as a command, and the cursor stays.
+    #[test]
+    fn r_replaces_the_character_under_the_cursor() {
+        for (text, at, keys, want) in [
+            ("gti status", 1, "ri", "gii status"),
+            ("ab", 1, "rx", "ax"),
+            ("ab", 0, "rr", "rb"),
+            ("日本語", 1, "ra", "日a語"),
+            ("abc", 1, "r本", "a本c"),
+        ] {
+            let mut e = normal_on(text, at);
+            let left = after(&mut e, keys);
+            assert_eq!(left, (want.into(), at, Mode::Normal), "{text:?} {keys}");
+        }
+        let mut e = normal_on("abc", 0);
+        let left = after(&mut e, "rxx");
+        assert_eq!(left, ("bc".into(), 0, Mode::Normal), "`r` takes one key");
+    }
+
+    /// `Esc` after `r` cancels the `r`, not the prompt, and the next key is a
+    /// command again. So does a key that is no character.
+    #[test]
+    fn r_then_esc_changes_nothing() {
+        for cancel in [KeyCode::Esc, KeyCode::Left, KeyCode::Backspace] {
+            let mut e = normal_on("abc", 1);
+            after(&mut e, "r");
+            assert_eq!(e.feed(k(cancel)), EditResult::Continue, "{cancel:?}");
+            assert_eq!((e.text(), e.cursor), ("abc".into(), 1), "{cancel:?}");
+            assert_eq!(after(&mut e, "x").0, "ac", "{cancel:?}, then `x`");
+        }
+    }
+
+    /// With nothing to replace, `r` still takes its character: `ri` on an
+    /// empty line doesn't go on to `i`.
+    #[test]
+    fn r_on_an_empty_buffer_does_nothing() {
+        let mut e = normal_on("", 0);
+        assert_eq!(after(&mut e, "ri"), (String::new(), 0, Mode::Normal));
+    }
+
+    #[test]
+    fn a_pending_r_does_not_survive_a_buffer_swap() {
+        let mut e = normal_on("abc", 0);
+        after(&mut e, "r");
+        e.set_content_keep_mode("echo hello");
+        assert_eq!(after(&mut e, "0"), ("echo hello".into(), 0, Mode::Normal));
+
+        let mut e = normal_on("abc", 0);
+        after(&mut e, "r");
+        e.set_content("ls");
+        e.feed(k(KeyCode::Esc));
+        assert_eq!(after(&mut e, "0"), ("ls".into(), 0, Mode::Normal));
+    }
+
+    /// `s`: the character under the cursor goes, and what is typed takes its
+    /// place, at the end of the line too. On an empty line it is `i`.
+    #[test]
+    fn s_substitutes_the_character_under_the_cursor() {
+        for (text, at, keys, want, cursor) in [
+            ("abc", 1, "sxy", "axyc", 3),
+            ("abc", 2, "sxy", "abxy", 4),
+            ("日本", 1, "sx", "日x", 2),
+            ("", 0, "sx", "x", 1),
+        ] {
+            let mut e = normal_on(text, at);
+            let left = after(&mut e, keys);
+            assert_eq!(left, (want.into(), cursor, Mode::Insert), "{text:?}");
+        }
+    }
+
+    /// `~`: the case of the character under the cursor changes and the cursor
+    /// moves right, staying on the last character. One with no other case, or
+    /// whose other case isn't one character (`ß`), is passed over as it is.
+    #[test]
+    fn tilde_toggles_case_and_moves_right() {
+        for (text, at, keys, want, cursor) in [
+            ("aBc", 0, "~", "ABc", 1),
+            ("aBc", 0, "~~", "Abc", 2),
+            ("aBc", 2, "~", "aBC", 2),
+            ("aBc", 2, "~~", "aBc", 2),
+            ("-é日ß!", 0, "~~~~~", "-É日ß!", 4),
+            ("", 0, "~", "", 0),
+        ] {
+            let mut e = normal_on(text, at);
+            let left = after(&mut e, keys);
+            assert_eq!(left, (want.into(), cursor, Mode::Normal), "{text:?} {keys}");
+        }
     }
 }

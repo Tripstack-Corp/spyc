@@ -11,7 +11,7 @@ use super::{App, Mode, PromptKind, Wake};
 
 /// What one `J` default request found.
 pub(super) struct JumpDefaultAnswer {
-    /// Which request this answers (`Runtime::jump_default_seq`).
+    /// Which request this answers (`Latest::jump_default`).
     seq: u64,
     /// The path to offer, `~`-abbreviated; `None` when the pane named none
     /// that exists.
@@ -23,8 +23,8 @@ impl App {
     /// agent printed. Each request supersedes any still in flight, so a slow
     /// one can't land in a later prompt.
     pub(super) fn spawn_jump_default(&mut self, lines: Vec<String>, pane_cwd: PathBuf) {
-        self.runtime.jump_default_seq += 1;
-        let seq = self.runtime.jump_default_seq;
+        self.runtime.latest.jump_default += 1;
+        let seq = self.runtime.latest.jump_default;
         let col = self.state.cur();
         let column_dir = col.listing.dir.clone();
         let column_root = col.git_cache.current_repo_root.clone();
@@ -51,7 +51,7 @@ impl App {
     /// answer for a later prompt. Returns whether the frame changed.
     pub(crate) fn apply_jump_defaults(&mut self) -> bool {
         let landed = self.runtime.jump_default_results.drain();
-        let latest = self.runtime.jump_default_seq;
+        let latest = self.runtime.latest.jump_default;
         let Some(found) = landed
             .into_iter()
             .find_map(|a| (a.seq == latest).then_some(a.path).flatten())
@@ -96,7 +96,7 @@ mod tests {
     #[test]
     fn the_newest_answer_reaches_the_open_prompt() {
         let mut app = app_in_jump_prompt();
-        app.runtime.jump_default_seq = 2;
+        app.runtime.latest.jump_default = 2;
         land(&app, 2, Some("~/src/spyc/Cargo.toml"));
         land(&app, 1, Some("/tmp/old"));
         assert!(app.apply_jump_defaults());
@@ -108,7 +108,7 @@ mod tests {
     #[test]
     fn a_superseded_answer_is_dropped() {
         let mut app = app_in_jump_prompt();
-        app.runtime.jump_default_seq = 2;
+        app.runtime.latest.jump_default = 2;
         land(&app, 1, Some("/tmp/old"));
         assert!(!app.apply_jump_defaults());
         assert_eq!(suggestion(&app), None);
@@ -118,7 +118,7 @@ mod tests {
     #[test]
     fn an_answer_after_the_prompt_closed_is_dropped() {
         let mut app = App::test_app(std::env::temp_dir());
-        app.runtime.jump_default_seq = 1;
+        app.runtime.latest.jump_default = 1;
         land(&app, 1, Some("/tmp/x"));
         assert!(!app.apply_jump_defaults());
         assert!(matches!(app.state.mode, Mode::Normal));
@@ -127,7 +127,7 @@ mod tests {
     #[test]
     fn no_path_found_leaves_the_prompt_bare() {
         let mut app = app_in_jump_prompt();
-        app.runtime.jump_default_seq = 1;
+        app.runtime.latest.jump_default = 1;
         land(&app, 1, None);
         assert!(!app.apply_jump_defaults());
         assert_eq!(suggestion(&app), None);

@@ -12,6 +12,8 @@ use crate::app::state::restore::DeferredTab;
 use crate::state::sessions::{Manifest, SavedTab};
 use std::path::Path;
 
+mod handed_over;
+
 /// The active project's tab at `i`, as a session saves it.
 fn saved_at(app: &mut App, i: usize) -> SavedTab {
     let mut claims = std::collections::HashMap::default();
@@ -19,13 +21,15 @@ fn saved_at(app: &mut App, i: usize) -> SavedTab {
 }
 
 /// A session of `saved`, the crate's directory its own (see
-/// `session_restore::saved_session`).
+/// `session_restore::saved_session`), as a spyc that has quit saved it.
 fn session_of(saved: &[SavedTab]) -> Manifest {
-    parsed(serde_json::json!({
+    let mut manifest = parsed(serde_json::json!({
         "id": 2478, "name": "PROMPTS", "saved_at": "", "epoch_secs": 0,
         "cwd": env!("CARGO_MANIFEST_DIR"), "tabs": saved,
         "active_tab": 0, "pane_height_pct": 50, "pane_focused": true
-    }))
+    }));
+    left_by_a_gone_spyc(&mut manifest);
+    manifest
 }
 
 /// A tab in `dir` running `command`, an agent of `kind`, its conversation unknown.
@@ -420,7 +424,7 @@ fn a_jar_offered_for_another_projects_kept_tab_comes_back_in_that_project() {
         let other = dir.path().join("other");
         std::fs::create_dir_all(&other).unwrap();
         let config = app.state.active_project().config.clone();
-        app.open_project(&other);
+        app.open_project_now(&other);
         assert_ne!(app.state.active, keeps, "premise: another is in view");
         app.state.active_project_mut().config = config;
         look(&mut app);

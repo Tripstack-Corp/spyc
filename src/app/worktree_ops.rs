@@ -11,16 +11,15 @@
 //!   2. **The heavy IO runs on a detached worker** (`spawn_worktree_job` →
 //!      `run_worktree_job`): no `App` access, just the `git`/graveyard infra.
 //!   3. **The main loop re-couples** (`apply_worktree_outcomes`, pre-recv scan):
-//!      it runs `refresh_listing` + `write_context` and only THEN sends the MCP
-//!      reply — preserving the single-connection read-after-write the client
+//!      it runs `refresh_listing` + `write_context` and sends the MCP reply only
+//!      once the columns have settled: `b` open, or one left in a removed tree
+//!      home. That preserves the single-connection read-after-write the client
 //!      relies on (`get_spyc_context` right after a mutation sees fresh state).
 //!
-//! The interactive `W n` (worktree-create) key also runs its `gix` checkout on
-//! this worker — a `WorktreeCompletion::InteractiveCreate` outcome that chdirs
-//! the focused column into the new tree when it lands, instead of an MCP reply
-//! (the full-tree checkout would freeze the input thread if it ran inline).
-//! `W d` removal stays synchronous (a plain
-//! `git::worktree::remove`, no checkout). The synchronous
+//! The answers to `W n` and `W d` ([`WorktreeAnswer`]) run on this worker too,
+//! every look at the repository included, since its disk may never answer
+//! (#60). Their `WorktreeCompletion` moves the focused column as they land,
+//! instead of an MCP reply. The synchronous
 //! `App::execute_mcp_command` path (direct callers / tests) and this async path
 //! share `plan_worktree_job` + `run_worktree_job` + `after_worktree_mutation`,
 //! so the IO logic can't diverge — only the completion (`WorktreeCompletion`)
@@ -31,6 +30,8 @@ use std::sync::mpsc::Sender;
 
 use crate::mcp_cmd::{McpCommand, McpResponse};
 
+use super::navigate::Asked;
+use super::state::folder::{Seek, Want};
 use super::{App, Wake};
 
 /// A fully-resolved worktree mutation, ready for the worker (absolute paths,
@@ -45,6 +46,9 @@ pub enum WorktreeJob {
         /// branch of the repo it lands in, resolved on the worker (POLA: not the
         /// focused column's HEAD), else HEAD in `add`.
         base: Option<String>,
+        /// PROJECT_HOME, whose default branch comes before that of the repo the
+        /// worktree lands in when no `base` is given.
+        home: Option<std::path::PathBuf>,
         /// Also open the new worktree in column `b` (create→work in one call).
         open: bool,
     },
@@ -62,6 +66,24 @@ pub enum WorktreeJob {
         target: std::path::PathBuf,
         anchor: std::path::PathBuf,
     },
+    /// `W d`: remove the tree unless it has uncommitted or untracked files. Its
+    /// branch stays.
+    RemoveClean(std::path::PathBuf),
+}
+
+/// What the user answered a worktree prompt.
+#[derive(Debug)]
+pub enum WorktreeAnswer {
+    /// `W n`: a worktree for `branch`, in the repository around `dir`, from the
+    /// default branch of `home` (PROJECT_HOME) if it has one, never from the
+    /// HEAD of the column.
+    New {
+        dir: std::path::PathBuf,
+        branch: String,
+        home: Option<std::path::PathBuf>,
+    },
+    /// `W d`: the tree its question named.
+    Remove(std::path::PathBuf),
 }
 
 /// The outcome of running a [`WorktreeJob`] — the MCP reply, the (success-only)
@@ -77,6 +99,8 @@ pub struct WorktreeJobResult {
     /// `Some(path)` when `create_worktree` was asked to also open it — the
     /// main-thread reconcile opens column `b` there. Off-main here (no `App`).
     pub open_path: Option<std::path::PathBuf>,
+    /// The tree a removal took away, by the path a column in it was at.
+    pub removed: Option<std::path::PathBuf>,
     /// `Some(path)` on any `Create` success — the new worktree. The interactive
     /// `W n` completion chdirs the focused column here (the MCP completion
     /// ignores it and uses `open_path` / the response JSON).
@@ -91,6 +115,9 @@ pub enum WorktreeCompletion {
     /// Interactive `W n`: chdir the focused column into the created worktree
     /// (+ flash + reconcile harpoon), instead of an MCP reply.
     InteractiveCreate,
+    /// `W d`: take the focused column out of the removed tree, if it is still
+    /// there.
+    InteractiveRemove,
 }
 
 /// A landed worker result plus its completion (MCP reply or interactive chdir),
@@ -111,6 +138,7 @@ const fn err_result(message: String) -> WorktreeJobResult {
         flash: None,
         mutated: false,
         open_path: None,
+        removed: None,
         created_path: None,
     }
 }
@@ -124,14 +152,15 @@ pub fn run_worktree_job(job: WorktreeJob) -> WorktreeJobResult {
             anchors,
             branch,
             base,
+            home,
             open,
         } => {
             let anchor = create_anchor(&anchors);
-            let base = base.or_else(|| {
-                super::state::find_repo_root(anchor)
-                    .as_deref()
-                    .and_then(crate::git::branch::default_base)
-            });
+            let base = base
+                .or_else(|| crate::git::branch::default_base(home.as_deref()?))
+                .or_else(|| {
+                    crate::git::branch::default_base(&super::state::find_repo_root(anchor)?)
+                });
             match crate::git::worktree::add(anchor, &branch, base.as_deref()) {
                 Ok(path) => {
                     let json = serde_json::json!({
@@ -149,6 +178,7 @@ pub fn run_worktree_job(job: WorktreeJob) -> WorktreeJobResult {
                         mutated: true,
                         // The main-thread reconcile opens `b` here (off-main can't).
                         open_path: open.then(|| path.clone()),
+                        removed: None,
                         created_path: Some(path),
                     }
                 }
@@ -159,6 +189,7 @@ pub fn run_worktree_job(job: WorktreeJob) -> WorktreeJobResult {
         // content to the graveyard, force-remove the tree, and delete the branch
         // iff merged (safe-by-default).
         WorktreeJob::Remove { target, anchor } | WorktreeJob::Clean { target, anchor } => {
+            let tree = std::fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
             match crate::app::worktree_clean::safe_remove_worktree(&target, Some(&anchor)) {
                 Ok(report) => {
                     let message = safe_remove_message(&target, &report);
@@ -167,12 +198,39 @@ pub fn run_worktree_job(job: WorktreeJob) -> WorktreeJobResult {
                         response: McpResponse::Ok { message },
                         mutated: true,
                         open_path: None,
+                        removed: Some(tree),
                         created_path: None,
                     }
                 }
                 Err(e) => err_result(format!("worktree remove: {e}")),
             }
         }
+        WorktreeJob::RemoveClean(tree) => remove_clean(tree),
+    }
+}
+
+/// Remove `tree` for `W d`.
+fn remove_clean(tree: std::path::PathBuf) -> WorktreeJobResult {
+    let removal = match crate::git::worktree::remove(&tree) {
+        Ok(removal) => removal,
+        Err(e) => return err_result(format!("worktree remove: {e:#}")),
+    };
+    let left = if removal.leftovers.is_empty() {
+        String::new()
+    } else {
+        let left = crate::git::worktree::show_paths(&removal.leftovers);
+        format!(" (a process was still writing, so {left} is left to delete)")
+    };
+    let message = format!("removed worktree: {}{left}", tree.display());
+    WorktreeJobResult {
+        response: McpResponse::Ok {
+            message: message.clone(),
+        },
+        flash: Some(message),
+        mutated: true,
+        open_path: None,
+        removed: Some(tree),
+        created_path: None,
     }
 }
 
@@ -262,6 +320,7 @@ impl App {
                         anchors: self.create_anchors(pane_id.as_deref(), cwd.as_deref()),
                         branch: branch.to_string(),
                         base: base.clone(),
+                        home: None,
                         open: *open,
                     })
                 }
@@ -319,6 +378,7 @@ impl App {
             flash,
             mutated,
             open_path,
+            removed: _,
             created_path: _,
         } = run_worktree_job(job);
         if mutated {
@@ -354,6 +414,27 @@ impl App {
         });
     }
 
+    /// Carry out the answer to a worktree prompt.
+    pub(super) fn spawn_worktree_answer(&self, answer: WorktreeAnswer) {
+        let (job, completion) = match answer {
+            WorktreeAnswer::New { dir, branch, home } => (
+                WorktreeJob::Create {
+                    anchors: vec![dir],
+                    branch,
+                    base: None,
+                    home,
+                    open: false,
+                },
+                WorktreeCompletion::InteractiveCreate,
+            ),
+            WorktreeAnswer::Remove(tree) => (
+                WorktreeJob::RemoveClean(tree),
+                WorktreeCompletion::InteractiveRemove,
+            ),
+        };
+        self.spawn_worktree_job(job, completion);
+    }
+
     /// Pre-recv drain: for each landed worker outcome, re-apply the
     /// listing/context update on the loop (success only) and THEN reply to the
     /// MCP client — preserving read-after-write. Returns whether a redraw is
@@ -375,33 +456,36 @@ impl App {
                 flash,
                 mutated,
                 open_path,
+                removed,
                 created_path,
             } = result;
             let still_active = project == self.state.active;
             match completion {
                 WorktreeCompletion::Mcp(reply) => {
-                    if mutated {
-                        self.noting_from(origin, |app| {
-                            app.land_worktree_mutation(project, flash, open_path);
-                        });
-                    }
                     // The client may have timed out (5 s) and dropped its
                     // receiver — a failed send is fine; the refresh/context
                     // update already happened.
-                    let _ = reply.send(response);
+                    if mutated {
+                        self.noting_from(origin, |app| {
+                            let answer = (response, reply);
+                            app.land_worktree_mutation(project, flash, open_path, removed, answer);
+                        });
+                    } else {
+                        let _ = reply.send(response);
+                    }
                 }
                 WorktreeCompletion::InteractiveCreate => {
                     // Mirror the former synchronous `W n` completion, now that the
-                    // checkout ran off-thread: chdir the focused column into the
-                    // new tree (`chdir` refreshes its listing), or surface the
+                    // checkout ran off-thread: open the new tree in the focused
+                    // column, or surface the
                     // add error. Harpoon reconciles either way (as the inline
                     // handler did).
                     match created_path {
                         Some(path) => {
                             self.state
                                 .flash_info(format!("created worktree: {}", path.display()));
-                            if still_active && let Err(e) = self.state.chdir(&path) {
-                                self.state.flash_error(format!("chdir: {e:#}"));
+                            if still_active {
+                                self.open_folder(Want::new(path, Seek::Folder, "chdir"));
                             }
                         }
                         None => {
@@ -412,9 +496,36 @@ impl App {
                     }
                     self.reconcile_harpoon();
                 }
+                WorktreeCompletion::InteractiveRemove => {
+                    match (response, removed) {
+                        (McpResponse::Ok { message }, Some(tree)) => {
+                            self.state.flash_info(message);
+                            if still_active {
+                                self.leave_removed_tree(&tree);
+                            }
+                        }
+                        (McpResponse::Error { message }, _) => self.state.flash_error(message),
+                        (McpResponse::Ok { .. }, None) => {}
+                    }
+                    self.reconcile_harpoon();
+                }
             }
         }
         true
+    }
+
+    /// Take the focused column to the folder that held `tree`, unless the user
+    /// has gone, or is going, elsewhere since asking for its removal.
+    /// PROJECT_HOME stays: it anchors the project, not a worktree.
+    fn leave_removed_tree(&mut self, tree: &std::path::Path) {
+        let col = self.state.cur();
+        if col.opening.is_none()
+            && col.listing.dir.starts_with(tree)
+            && let Some(parent) = tree.parent()
+        {
+            let parent = parent.to_path_buf();
+            self.open_folder(Want::new(parent, Seek::Folder, "chdir"));
+        }
     }
 
     /// An agent's worktree job, landed (#99). What it asked for happens in its
@@ -423,18 +534,33 @@ impl App {
     /// project, if that's another, gets the same reset and rewrite, since a
     /// removed tree can sit under either. A job whose project has since closed
     /// opens nothing.
+    ///
+    /// The agent gets its `answer` once `b` has opened, if it is to, or the
+    /// columns left in the tree `removed` are home.
     fn land_worktree_mutation(
         &mut self,
         project: super::state::ProjectId,
         flash: Option<String>,
         open_path: Option<std::path::PathBuf>,
+        removed: Option<std::path::PathBuf>,
+        (response, reply): (McpResponse, Sender<McpResponse>),
     ) {
-        if project != self.state.active && self.state.has_project(project) {
-            self.in_project(project, |app| app.after_worktree_mutation(flash, open_path));
+        let theirs = self.state.has_project(project);
+        let open_path = open_path.filter(|_| theirs);
+        let land = |app: &mut Self| {
+            if app.after_worktree_mutation(flash, open_path) {
+                app.answer_once_open(Asked::Worktree(response), reply);
+            } else if let Some(tree) = removed {
+                app.answer_once_home(tree, response, reply);
+            } else {
+                let _ = reply.send(response);
+            }
+        };
+        if theirs && project != self.state.active {
+            self.in_project(project, land);
             self.after_worktree_mutation(None, None);
         } else {
-            let open_path = open_path.filter(|_| project == self.state.active);
-            self.after_worktree_mutation(flash, open_path);
+            land(self);
         }
     }
 
@@ -442,40 +568,22 @@ impl App {
     /// in column `b` (`create_worktree open=true`), surface the status flash,
     /// refresh the focused listing (the worktree lives in a sibling dir, so
     /// usually a no-op), and rewrite the context file synchronously (the client
-    /// commonly reads it right after).
+    /// commonly reads it right after). Whether `b` is opening.
     fn after_worktree_mutation(
         &mut self,
         mut flash: Option<String>,
         open_path: Option<std::path::PathBuf>,
-    ) {
-        // Open `b` FIRST so the refresh + context capture the now-active column.
-        // Background open: `b` becomes `cur()` (so the refresh/context see it and
-        // the agent's follow-ups target it) without stealing the pane the user is
-        // typing into.
-        if let Some(path) = open_path {
-            match self.open_second_commander_at_background(&path) {
-                Ok(()) => {
-                    if let Some(message) = flash.as_mut() {
-                        message.push_str(" (opened in b)");
-                    }
-                }
-                // The tree exists, but `b` didn't open: the line says both, so
-                // the success half can't hide the failure.
-                Err(e) => {
-                    let created = flash.take().unwrap_or_default();
-                    self.state
-                        .flash_error(format!("{created}; couldn't open it in b: {e:#}"));
-                }
-            }
-        }
+    ) -> bool {
+        let opens = open_path.is_some_and(|path| {
+            let created = flash.take().unwrap_or_default();
+            self.open_made_worktree(path, &created)
+        });
         if let Some(message) = flash {
             self.state.flash_info(message);
         }
-        // A removal can delete the dir a column (A/B) was sitting in — snap any
-        // such column back to PROJECT_HOME (with its own flash) before the
-        // listing refresh, so we never refresh against a deleted cwd.
-        self.state.reset_orphaned_columns_to_home();
+        // The refresh looks for a column left in a removed tree, too.
         self.state.refresh_listing();
         self.write_context();
+        opens
     }
 }

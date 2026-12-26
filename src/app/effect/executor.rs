@@ -7,7 +7,7 @@ use crate::Tui;
 use crate::ui::pager::PagerView;
 
 use super::Effect;
-use crate::app::{App, ForegroundExec, PagerReturn, image_ops, mermaid_ops, worktree_ops};
+use crate::app::{App, ForegroundExec, PagerReturn, image_ops, mermaid_ops};
 
 impl App {
     /// Execute a tick's worth of effects, in emission order. The **sole**
@@ -35,7 +35,8 @@ impl App {
             "ForegroundExec must be the sole or last effect emitted in a tick"
         );
 
-        for effect in effects {
+        let mut effects = effects.into_iter();
+        while let Some(effect) = effects.next() {
             // Screen for archive members before executing: an op naming one is
             // held back until its bytes exist, and one that would write into a
             // container is refused. `run_effects` is the only route to the OS, so
@@ -112,30 +113,17 @@ impl App {
                 // documents why. `apply_clipboard_pastes` hands the text to
                 // `handle_paste` when it lands.
                 Effect::PasteFromClipboard => self.spawn_clipboard_read(),
-                Effect::SetProcessCwd { dir } => set_process_cwd(&dir),
+                Effect::SetProcessCwd { dir } => self.move_process_cwd(dir),
                 Effect::SetMouseMode { capture } => self.set_mouse_mode(terminal, capture),
                 Effect::SetKeyEventTypes { on } => self.set_key_event_types(terminal, on),
                 Effect::Notify { system, osc9, bell } => notify(system, osc9, bell),
-                // C-class: the chdir. The blocking listing read runs here in
-                // the executor — never in the pure `apply()` transition that
-                // emitted us — then focus + flash via the shared `change_dir`.
-                // Synchronous: it completes before the next render, so the
-                // first post-action frame shows the new dir (mark-jump / `..` /
-                // `gs` / `gp` / `gh` / prev-dir).
-                Effect::ChangeDir {
-                    path,
-                    focus,
-                    on_ok,
-                    err_prefix,
-                } => {
-                    self.state
-                        .change_dir(&path, focus.as_deref(), on_ok.as_deref(), err_prefix);
-                    // The chdir may have moved the focused column into a
-                    // different worktree → re-key its harpoon. This effect runs
-                    // in the executor AFTER `apply`'s reconcile, so without this
-                    // the swap would lag a frame (synchronous chdirs inside
-                    // `apply_inner` are already covered by that reconcile).
-                    self.reconcile_harpoon();
+                // The read runs on a worker (`navigate/opening.rs`). What follows
+                // in this list was asked for as if the folder were open, so it
+                // waits for that.
+                effect @ Effect::ChangeDir { .. } => {
+                    if self.change_folder(effect) {
+                        return self.after_folder(effects);
+                    }
                 }
                 // A-class: signal the group, then (on success) toggle the
                 // task's paused flag — re-found by id, same tick — and
@@ -160,26 +148,8 @@ impl App {
                         Some(Err(_)) | None => self.state.flash_error(on_err),
                     }
                 }
-                // Pane `^z` toggle: SIGTSTP (suspend) / SIGCONT (resume) to the
-                // pane's process group. The `suspended` flip + flash already ran
-                // in the producer; only signal here (a failed kill is rare — we
-                // just read a live pid — so flash and let the loop survive).
                 #[cfg(unix)]
-                Effect::SignalPane { tab, resume } => {
-                    // SIGSTOP (not SIGTSTP): uncatchable, so Claude can't run
-                    // its self-suspend handler — which on macOS ends in the
-                    // false-exit. The agent just freezes; reader keeps blocking.
-                    let sent = self
-                        .runtime
-                        .every_tab_set_mut()
-                        .flat_map(|(_, tabs)| tabs.tabs_mut().iter_mut())
-                        .find(|t| t.info.id == tab)
-                        .map(|t| t.pane.suspend(resume));
-                    if let Some(Err(e)) = sent {
-                        self.state
-                            .flash_error(format!("pane: signal failed: {e:#}"));
-                    }
-                }
+                Effect::SignalPane { tab, resume } => self.signal_pane(&tab, resume),
                 // Capture `^C`: a real signal to the running command's
                 // foreground job, through its jar when it runs in one. A failure
                 // (the command already gone) is silent: the capture is
@@ -235,21 +205,11 @@ impl App {
                 // The single spawn site lives in `file_ops` (shared with the gF
                 // executor open); this arm just hands it the op.
                 Effect::FileOp(op) => self.spawn_file_op(op),
-                // Interactive `W n`: hand the create job to the shared worktree
-                // worker with an interactive completion (chdir into the new tree
-                // when it lands, not an MCP reply).
-                Effect::WorktreeCreateInteractive { dir, branch, base } => self.spawn_worktree_job(
-                    worktree_ops::WorktreeJob::Create {
-                        anchors: vec![dir],
-                        branch,
-                        base,
-                        open: false,
-                    },
-                    worktree_ops::WorktreeCompletion::InteractiveCreate,
-                ),
+                Effect::Worktree(answer) => self.spawn_worktree_answer(answer),
                 Effect::Inventory(op) => self.spawn_inventory_op(op),
                 Effect::ReadMakefile(read) => self.spawn_makefile_read(read),
                 Effect::ReadPaneInfo(read) => self.spawn_pane_info_read(read),
+                Effect::RemoteConnect(op) => self.spawn_remote_connect(op),
             }
         }
     }
@@ -274,6 +234,26 @@ impl App {
                 err_prefix,
             },
             other => other,
+        }
+    }
+
+    /// Pane `^z` toggle: stop or continue the group of the program in `tab`. The
+    /// `suspended` flip and its flash already ran in the producer; only signal
+    /// here (a failed kill is rare, as the pid was just read, so flash and let
+    /// the loop survive). SIGSTOP (not SIGTSTP): uncatchable, so Claude can't run
+    /// its self-suspend handler, which on macOS ends in the false exit. The agent
+    /// just freezes; the reader keeps blocking.
+    #[cfg(unix)]
+    fn signal_pane(&mut self, tab: &str, resume: bool) {
+        let sent = self
+            .runtime
+            .every_tab_set_mut()
+            .flat_map(|(_, tabs)| tabs.tabs_mut().iter_mut())
+            .find(|t| t.info.id == tab)
+            .map(|t| t.pane.suspend(resume));
+        if let Some(Err(e)) = sent {
+            self.state
+                .flash_error(format!("pane: signal failed: {e:#}"));
         }
     }
 
@@ -451,13 +431,5 @@ fn notify(system: Option<(String, String)>, osc9: Option<String>, bell: bool) {
     }
     if bell {
         crate::notifications::ring_bell();
-    }
-}
-
-/// Move the process to `dir`. A failure (the dir vanished) leaves the settle
-/// seeing divergence, so it retries once the column moves on.
-fn set_process_cwd(dir: &std::path::Path) {
-    if let Err(e) = std::env::set_current_dir(dir) {
-        crate::spyc_debug!("process cwd → {}: {e}", dir.display());
     }
 }

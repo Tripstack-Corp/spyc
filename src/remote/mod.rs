@@ -1,0 +1,152 @@
+//! spyc's side of a remote host (#2182).
+//!
+//! It keeps one ssh connection to each host, a `ControlMaster` every helper command runs through
+//! ([`ssh`]), and the bootstrap through it ([`bootstrap`]): the far side's
+//! target and directories, the store entry this build needs there, and the
+//! push of this build's `spyc-jar` and `spyc` when it isn't there. Where
+//! this build keeps the binaries of the other targets is [`binaries`]'s.
+//!
+//! spyc never reads ssh's configuration or keys: a host is an alias handed
+//! to `ssh` as given, and the connection never asks for anything
+//! (`BatchMode`), nor does a jump host's `ssh`, which has no terminal to ask
+//! on ([`own_session`]), so a host is reached with keys or an agent alone.
+//!
+//! All of it blocks, so all of it runs on a worker off the loop
+//! (`app::remote_host`); nothing here touches the Model.
+
+pub mod binaries;
+pub mod bootstrap;
+pub mod own_session;
+pub mod ssh;
+pub mod target;
+
+use std::fmt;
+use std::path::PathBuf;
+
+pub use binaries::Source;
+pub use bootstrap::{Ready, Sources, connect, word};
+pub use ssh::{Alive, ForwardRequest, ForwardSpec, HELPER_OPTIONS, Hosts, Link, Ssh};
+pub use target::Target;
+
+/// Why a host couldn't be readied, as the user is told.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// The connection couldn't be made: what `ssh` said last.
+    CantConnect(String),
+    /// The connection went while spyc was doing `step`.
+    Lost { step: &'static str, said: String },
+    /// The far side runs `uname`, a target spyc ships no build for.
+    NoBuild { uname: String },
+    /// This spyc carries no build for the far side's target.
+    NotCarried { target: Target, looked: PathBuf },
+    /// The file at spyc's path `at` isn't the one this spyc runs, or there is
+    /// none (`gone`): an install since it started. Nothing is sent.
+    Replaced { at: PathBuf, gone: bool },
+    /// The far side's store at `dir` can't be written.
+    CantWrite { dir: String, said: String },
+    /// spyc's directory there is a link or isn't the far user's own: why.
+    /// Nothing in it is run or written.
+    Untrusted(String),
+    /// The build spyc put in `entry` doesn't run there.
+    CantRun { entry: String, said: String },
+    /// The far side's `entry` says it is another build after the push.
+    NotThisBuild { entry: String, said: String },
+    /// The far side said something spyc can't use, or this side failed.
+    Other(String),
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // `ssh`'s words and the far side's are another machine's text.
+        let clean = |said: &str| spyc_jar::clean::shown(said, spyc_jar::client::SHOWN_AT_MOST);
+        match self {
+            Self::CantConnect(said) => write!(f, "can't connect: {}", clean(said)),
+            Self::Lost { step, said } if said.is_empty() => {
+                write!(f, "the connection was lost while {step}")
+            }
+            Self::Lost { step, said } => {
+                write!(f, "the connection was lost while {step}: {}", clean(said))
+            }
+            Self::NoBuild { uname } => {
+                write!(f, "it runs {}, and spyc has no build for it", clean(uname))
+            }
+            Self::NotCarried { target, looked } => write!(
+                f,
+                "this spyc carries no build for {target} (looked in {})",
+                looked.display()
+            ),
+            Self::Replaced { at, gone } => write!(
+                f,
+                "restart spyc, then connect again: {} {}",
+                if *gone {
+                    "since it started, nothing is at"
+                } else {
+                    "since it started, another build is at"
+                },
+                at.display()
+            ),
+            Self::CantWrite { dir, said } => {
+                write!(f, "can't write spyc's store ({dir}): {}", clean(said))
+            }
+            Self::Untrusted(why) => {
+                write!(f, "spyc won't use its store there: {}", clean(why))
+            }
+            Self::CantRun { entry, said } => write!(
+                f,
+                "spyc's build in {entry} can't run there ({}): is it mounted noexec?",
+                clean(said)
+            ),
+            Self::NotThisBuild { entry, said } => {
+                write!(f, "{entry} says it is another build ({})", clean(said))
+            }
+            Self::Other(said) => f.write_str(&clean(said)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What `ssh` or the far side said reaches the user cleaned and cut, in
+    /// every failure that shows it.
+    #[test]
+    fn a_failure_shows_another_machines_words_cleaned() {
+        let said = format!("\x1b[2Jno\u{202e} way\u{7} {}", "x".repeat(4096));
+        let entry = "/e".to_string();
+        for failure in [
+            Failure::CantConnect(said.clone()),
+            Failure::Lost {
+                step: "looking",
+                said: said.clone(),
+            },
+            Failure::NoBuild {
+                uname: said.clone(),
+            },
+            Failure::CantWrite {
+                dir: entry.clone(),
+                said: said.clone(),
+            },
+            Failure::Untrusted(said.clone()),
+            Failure::CantRun {
+                entry: entry.clone(),
+                said: said.clone(),
+            },
+            Failure::NotThisBuild {
+                entry,
+                said: said.clone(),
+            },
+            Failure::Other(said),
+        ] {
+            let shown = failure.to_string();
+            assert!(
+                !shown
+                    .chars()
+                    .any(|c| c.is_control() || spyc_jar::clean::unseen(c)),
+                "{shown:?}"
+            );
+            assert!(shown.contains(r"\u{202e} way"), "{shown:?}");
+            assert!(shown.contains("more chars)"), "not cut: {shown:?}");
+        }
+    }
+}

@@ -115,6 +115,33 @@ pub fn echoes_lines_and_size() -> String {
     )
 }
 
+/// Says `ready`, then adds the size its terminal has, `ROWS COLS`, to `log`
+/// each time it is told of one (`SIGWINCH`).
+pub fn notes_each_size_in(log: &Path) -> String {
+    capped(&format!(
+        "trap \"stty size >> {}\" WINCH; echo ready || exit 1; while :; do sleep 0.05; done",
+        log.display()
+    ))
+}
+
+/// Looks at its size on each turn, which it counts in `beats`, and draws only
+/// at a new one: makes `read`, waits for `go`, draws four rows as wide as that
+/// (`row0` to `row3`), makes `drawn` and waits for `on`, all in `dir`. Not a
+/// `SIGWINCH` trap: a shell may take a second one within the first.
+pub fn draws_only_at_a_new_size(dir: &Path) -> String {
+    capped(&format!(
+        "had=$(stty size); echo x > {at}/ready || exit 1; while :; do now=$(stty size); \
+         if [ \"$now\" != \"$had\" ]; then had=$now; echo x > {at}/read || exit 1; {go}; \
+         printf \"\\033[?1049h\\033[2J\\033[H\" || exit 1; \
+         for row in 0 1 2 3; do printf \"%-${{now#* }}s\" row$row || exit 1; done; \
+         echo x > {at}/drawn || exit 1; {on}; fi; \
+         echo x >> {at}/beats || exit 1; sleep 0.02; done",
+        at = dir.display(),
+        go = held_until(&dir.join("go")),
+        on = held_until(&dir.join("on")),
+    ))
+}
+
 /// Prints `n` bytes of lines of `a`, then [`echoes_lines`].
 pub fn prints_lines_then_echoes(n: u64) -> String {
     capped(&format!(
@@ -209,6 +236,16 @@ pub fn waits_then_prints_and_copies_to(go: &Path, n: u64, out: &Path) -> String 
         held_until(go),
         out.display()
     ))
+}
+
+/// A pane's command that waits for `go` to exist, runs what it says and reads
+/// its input until that ends: what it paints comes once its pane has its size.
+pub fn runs_once_written(go: &Path) -> String {
+    sh_c(&capped(&format!(
+        "{}; . {} || exit 1; exec cat >/dev/null",
+        held_until(go),
+        go.display()
+    )))
 }
 
 /// Prints `READY` and reads 500 bytes at most every 20 ms, as a program
@@ -404,8 +441,13 @@ pub fn calls_itself(name: &str, pid: &Path, dir: &Path) -> String {
 
 /// A wait until `dir` goes, or the cap: looks 0.1 s apart.
 fn until_gone(dir: &Path) -> String {
+    each_look_until_gone(dir, "")
+}
+
+/// [`until_gone`], with `then` run at each look, before its sleep.
+fn each_look_until_gone(dir: &Path, then: &str) -> String {
     format!(
-        "n=0; while [ -d {dir} ] && [ $n -lt {looks} ]; do n=$((n+1)); sleep 0.1; done",
+        "n=0; while [ -d {dir} ] && [ $n -lt {looks} ]; do n=$((n+1)); {then}sleep 0.1; done",
         dir = dir.display(),
         looks = looks(10)
     )
@@ -425,12 +467,22 @@ pub fn leaves_a_job_on_its_terminal() -> String {
 /// exists, the job left running until `dir` goes. The job has no terminal
 /// and notes its pid in `dir/job`; it adds `ready` to `dir/said` once it
 /// listens, then `hup` for each hangup it takes and `usr1` for each
-/// `SIGUSR1`. The program itself ignores the hangup.
+/// `SIGUSR1`, the hangups that came before it first. The program itself
+/// ignores the hangup.
+///
+/// Its traps only count, and its loop notes. A trap's action can't check a
+/// write: when a second signal comes during it, busybox's `sh` and dash give
+/// its command the status of the one the first signal interrupted, here a
+/// `sleep` the hangup killed.
 pub fn leaves_a_job_in_its_group(dir: &Path) -> String {
     let d = dir.display();
+    let note = format!(
+        "t=$u; while [ $i -lt $h ]; do i=$((i+1)); echo hup >> {d}/said || exit 1; done; \
+         while [ $j -lt $t ]; do j=$((j+1)); echo usr1 >> {d}/said || exit 1; done; "
+    );
     format!(
-        "(trap 'echo hup >> {d}/said || exit 1' HUP; trap 'echo usr1 >> {d}/said || exit 1' USR1; echo ready >> {d}/said || exit 1; {gone}) </dev/null >/dev/null 2>&1 & echo $! > {d}/job || exit 1; trap '' HUP; {wait}",
-        gone = until_gone(dir),
+        "(h=0; u=0; i=0; j=0; trap 'h=$((h+1))' HUP; trap 'u=$((u+1))' USR1; echo ready >> {d}/said || exit 1; {gone}) </dev/null >/dev/null 2>&1 & echo $! > {d}/job || exit 1; trap '' HUP; {wait}",
+        gone = each_look_until_gone(dir, &note),
         wait = held_until(&dir.join("go")),
     )
 }
@@ -530,6 +582,20 @@ pub fn held_until(go: &Path) -> String {
     )
 }
 
+/// A program on a remote test host's `PATH` in place of a system one
+/// (`tests/common/ssh_host.rs`): capped, it runs `before`, a shell line given the
+/// program's input and output, touches `began`, waits for `go` as
+/// [`gated_jar`] does, and fails, as the step it stood in for.
+pub fn far_side_held(began: &Path, go: &Path, before: &str) -> String {
+    format!(
+        "#!/bin/sh\n{CAP_JOB}\n{before}\n: > '{began}' || exit 1\nwhile [ ! -e '{go}' ]; do [ -d '{dir}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.05; done\nkill $! 2>/dev/null\nexit 1\n",
+        began = began.display(),
+        go = go.display(),
+        dir = go.parent().expect("a directory").display(),
+        test = std::process::id(),
+    )
+}
+
 /// A `spyc-jar` that touches `began` (when given) and runs `jar` once `go`
 /// exists, giving up once `go`'s directory or the test process has gone.
 pub fn gated_jar(began: Option<&Path>, go: &Path, jar: &Path) -> String {
@@ -559,11 +625,11 @@ pub fn jar_outliving_its_end(told: &Path, jar: &Path) -> String {
 }
 
 /// A `spyc-jar` that runs `jar` for anything but a start (`--wire`); a
-/// start notes its pid in `waiting` and waits for `go`, giving up once
-/// `root` or the test process has gone.
+/// start notes its pid in `waiting`, which appears with the pid in it, and
+/// waits for `go`, giving up once `root` or the test process has gone.
 pub fn jar_starting_on_go(waiting: &Path, go: &Path, root: &Path, jar: &Path) -> String {
     format!(
-        "#!/bin/sh\ncase \"$1\" in --wire) ;; *) exec '{jar}' \"$@\";; esac\n{CAP_JOB}\necho $$ > '{waiting}' || exit 1\nwhile [ ! -e '{go}' ]; do [ -d '{root}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.05; done\nkill $! 2>/dev/null\nexec '{jar}' \"$@\"\n",
+        "#!/bin/sh\ncase \"$1\" in --wire) ;; *) exec '{jar}' \"$@\";; esac\n{CAP_JOB}\necho $$ > '{waiting}.new' && mv '{waiting}.new' '{waiting}' || exit 1\nwhile [ ! -e '{go}' ]; do [ -d '{root}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.05; done\nkill $! 2>/dev/null\nexec '{jar}' \"$@\"\n",
         jar = jar.display(),
         waiting = waiting.display(),
         go = go.display(),
@@ -678,6 +744,12 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
             Dir,
         ),
         p("echoes_lines_and_size", echoes_lines_and_size(), Term),
+        p("notes_each_size_in", notes_each_size_in(&file), Term),
+        p(
+            "draws_only_at_a_new_size",
+            draws_only_at_a_new_size(dir),
+            Term,
+        ),
         p("counts_to", counts_to(3000), Term),
         p("counts_flat_out", counts_flat_out(), Term),
         p("counts_and_echoes", counts_and_echoes(), Term),
@@ -760,6 +832,7 @@ fn waiting_for_go(dir: &Path) -> Vec<Program> {
     let copies = waits_then_prints_and_copies_to(&go, 1000, &dir.join("file"));
     vec![
         p("marks_then_waits_for", marks_then_waits_for(&go), Term),
+        p("runs_once_written", runs_once_written(&go), Term),
         p("waits_then_prints_and_copies_to", copies, Term),
     ]
 }
@@ -826,6 +899,11 @@ fn jars(dir: &Path) -> Vec<Program> {
     let jar = Path::new("/bin/true");
     vec![
         p("gated_jar", gated_jar(Some(&file), &go, jar), Dir),
+        p(
+            "far_side_held",
+            far_side_held(&file, &go, "head -c 16 >/dev/null || exit 1"),
+            Dir,
+        ),
         p(
             "jar_outliving_its_end",
             jar_outliving_its_end(&go, jar),

@@ -53,6 +53,7 @@ pub enum PickerKind {
     Sessions,
     History,
     JumpHistory,
+    Agents,
 }
 
 /// Where to render the pager. v1.5 introduces this so the same
@@ -263,6 +264,9 @@ pub struct PagerView {
     /// directly in `$EDITOR`. When `None`, content is a buffer (command
     /// output, help, etc.) and `v` uses a temp file.
     pub source_path: Option<std::path::PathBuf>,
+    /// The file on disk isn't all UTF-8: `lines` has U+FFFD where it has other
+    /// bytes, so a copy of them isn't the file's text ([`Self::copied`]).
+    pub not_utf8: bool,
     /// When set, the pager acts as a picker: j/k move a highlighted cursor
     /// instead of scrolling, and Enter selects. The value is the 0-based
     /// line index of the highlighted row.
@@ -271,6 +275,9 @@ pub struct PagerView {
     /// while its own pager is the one in view, never on a pager opened over
     /// it: the help, an older buffer, a worker's late pager.
     pub picker: Option<PickerKind>,
+    /// The agent board's rows, on the pager that shows them: `lines` is drawn
+    /// from these and the two change together.
+    pub agent_board: Option<crate::ui::agent_board::Board>,
     /// When set, render a vi cursor on the picker line at this column offset.
     /// Used by the history editor to show the editing cursor inline.
     pub picker_edit_cursor: Option<(usize, crate::ui::line_edit::Mode)>,
@@ -412,6 +419,10 @@ pub struct PagerView {
     /// and every lookup falls back to it.
     pub md_kept: Vec<usize>,
 }
+
+/// The end of the title of a file that isn't all UTF-8
+/// ([`PagerView::not_utf8`]).
+pub const NOT_UTF8: &str = " · not UTF-8";
 
 /// Sentinel title used to identify the pager-help overlay so the
 /// `Esc` handler can dismiss just the help and pop back to the

@@ -39,6 +39,7 @@ mod layout;
 pub(super) mod overlays;
 #[cfg(test)]
 mod tiny_terminal_tests;
+mod view_keys;
 
 /// What to do with the top overlay when its child has (or hasn't) exited.
 /// Editor/pager overlays auto-close; command overlays hold for a dismiss key.
@@ -191,6 +192,17 @@ impl App {
         }
     }
 
+    /// Settle what a frame settles without writing one, for a key taken before
+    /// the next is drawn. Nothing reaches the terminal, and the buffer is left
+    /// as [`ratatui::Terminal::draw`] expects to find it.
+    pub(super) fn settle_unseen_frame(&mut self, terminal: &mut crate::Tui) {
+        if !self.has_terminal() {
+            return;
+        }
+        self.render(&mut terminal.get_frame());
+        terminal.current_buffer_mut().reset();
+    }
+
     /// Settle every pager of the project in view still owed its tail
     /// (`pending_scroll_to_bottom`) once a frame has measured it. Whether any
     /// moved.
@@ -283,31 +295,12 @@ impl App {
         if let Some(held) = self.held_drag_layout(area) {
             return held;
         }
-        // Layout:
-        //   - No pane: status (top row), list (middle), prompt (bottom row).
-        //   - With pane: status (top row of the top *pane*), list (rest of
-        //     top pane), divider row, pane, prompt (bottom row).
         // `pane_hidden` makes the toggle act like "no pane" for layout
         // purposes — the file list reclaims the full middle region; the pty
         // stays alive in `pane_tabs`, just no rect for it this frame.
-        let layout = Self::compute_layout(
-            area,
-            self.runtime.project().pane_tabs.is_some()
-                && !self.state.active_project().pane.pane_hidden,
-            self.effective_pane_pct(),
-            self.state.active_project().config.layout.status_position,
-        );
-        // Carve the single-column layout into a left/right split when one is
-        // open AND no zoom is active — a `^a z` zoom fills one region full-screen
-        // and takes precedence over the split (otherwise the zoomed pane would
-        // be clamped to the left column). The split state is kept, so un-zoom
-        // restores it.
-        let mut layout = match self.state.active_project().vsplit {
-            Some(vsplit) if self.state.active_project().pane.zoom == state::ZoomTarget::None => {
-                Self::carve_vsplit(layout, vsplit, area, self.view.project().overlay_column)
-            }
-            _ => layout,
-        };
+        let pane_open = self.runtime.project().pane_tabs.is_some()
+            && !self.state.active_project().pane.pane_hidden;
+        let mut layout = self.split_layout(area, pane_open, self.view.project().overlay_column);
         // Grow the prompt upward to fit a long, wrapped command line (runs after
         // the carve so it uses the final, possibly column-scoped, prompt width).
         if let Some(rect) = layout.pane {
@@ -317,6 +310,37 @@ impl App {
         }
         self.grow_prompt_for_wrap(&mut layout, area);
         layout
+    }
+
+    /// The project's regions in `area`, its zoom and its split taken in, with
+    /// a pane if `pane_open` and the overlay in `overlay_side`'s column. The
+    /// pane is whole here: a tab's strip comes off it last ([`Self::fit_tabs`]).
+    ///   - No pane: status (top row), list (middle), prompt (bottom row).
+    ///   - With pane: status (top row of the top *pane*), list (rest of
+    ///     top pane), divider row, pane, prompt (bottom row).
+    pub(in crate::app) fn split_layout(
+        &self,
+        area: ratatui::layout::Rect,
+        pane_open: bool,
+        overlay_side: Option<state::Side>,
+    ) -> FrameLayout {
+        let layout = Self::compute_layout(
+            area,
+            pane_open,
+            self.effective_pane_pct(),
+            self.state.active_project().config.layout.status_position,
+        );
+        // Carve the single-column layout into a left/right split when one is
+        // open AND no zoom is active — a `^a z` zoom fills one region full-screen
+        // and takes precedence over the split (otherwise the zoomed pane would
+        // be clamped to the left column). The split state is kept, so un-zoom
+        // restores it.
+        match self.state.active_project().vsplit {
+            Some(vsplit) if self.state.active_project().pane.zoom == state::ZoomTarget::None => {
+                Self::carve_vsplit(layout, vsplit, area, overlay_side)
+            }
+            _ => layout,
+        }
     }
 
     /// Pre-draw pass: compute the frame layout and settle the derived list
@@ -331,6 +355,10 @@ impl App {
         if self.runtime.project().top_overlay.is_none() {
             self.settle_list_grid(&layout);
         }
+        if layout.pane.is_some() {
+            self.fit_tabs(area);
+        }
+        self.prepare_claimers();
         self.prepare_panes(&layout);
         layout
     }
@@ -363,7 +391,7 @@ impl App {
     }
 
     /// Settle the Runtime-owned pane/overlay state for this frame BEFORE the
-    /// draw: resize the panes/overlay to their laid-out rects, drain pending
+    /// draw: resize the overlays to their laid-out rects, drain pending
     /// output, clear the per-pane `output_dirty`, flag overlay dismissal, and
     /// run the LowerPane pager's first-frame scroll snap. Kept out of
     /// `render_inner` so the draw path performs no mutations.
@@ -372,8 +400,7 @@ impl App {
     /// immediately before `render_inner` with nothing between them, so the
     /// resize → drain → (clear/snap) → draw ordering each branch relied on is
     /// preserved. The conditions mirror `render_inner`'s branches — the bottom
-    /// pane resize+drain is uniform across all of them (always to
-    /// `layout.pane`); `output_dirty` is cleared only on the non-overlay draw
+    /// pane's drain is uniform across all of them; `output_dirty` is cleared only on the non-overlay draw
     /// paths (the overlay path leaves it set); the snap is the LowerPane,
     /// not-in-help, pending-only case. Uses `drain_all` only — never
     /// `clear_wake`, which stays owned by the pre-recv loop scan (the
@@ -445,13 +472,11 @@ impl App {
             self.view.needs_full_repaint = true;
         }
 
-        // Bottom pane: resize to its rect + drain (uniform across the overlay,
+        // Bottom pane: drain, sized by `fit_tabs` (uniform across the overlay,
         // TopPane-pager, and default draw paths). `output_dirty` is cleared
         // only on the non-overlay paths, matching `render_inner`.
-        if let (Some(tabs), Some(rect)) =
-            (self.runtime.project_mut().pane_tabs.as_mut(), layout.pane)
+        if let (Some(tabs), Some(_)) = (self.runtime.project_mut().pane_tabs.as_mut(), layout.pane)
         {
-            let _ = tabs.active_mut().resize(rect.height, rect.width);
             tabs.drain_all();
             if !overlay_active {
                 tabs.active_mut().output_dirty = false;
@@ -1179,6 +1204,7 @@ mod purity_guard {
         ("render/activity_hud.rs", include_str!("activity_hud.rs")),
         ("render/agent_hud.rs", include_str!("agent_hud.rs")),
         ("render/layout.rs", include_str!("layout.rs")),
+        ("render/view_keys.rs", include_str!("view_keys.rs")),
         ("ui/agent_hud.rs", include_str!("../../ui/agent_hud.rs")),
         ("ui/status.rs", include_str!("../../ui/status.rs")),
         (
