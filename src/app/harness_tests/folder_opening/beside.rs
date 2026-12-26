@@ -56,7 +56,11 @@ fn folders(root: &Path, stand: Stand) -> [PathBuf; 2] {
         Stand::BInsideA => [one, x],
         Stand::AInsideB => [x, one],
         Stand::BIgnored => [one.clone(), one.join("ignored")],
-        Stand::NoRepository => [root.join("here/sub"), root.join("other")],
+        Stand::NoRepository => {
+            let sub = root.join("here/sub");
+            std::fs::write(sub.join("o.txt"), "text\n").unwrap();
+            [sub, root.join("other")]
+        }
     }
 }
 
