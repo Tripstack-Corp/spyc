@@ -423,27 +423,6 @@ mod tests {
     }
 
     #[test]
-    fn a_long_conversation_keeps_its_newest_lines_within_a_scrollback() {
-        let jsonl: String = (0..15_000)
-            .map(|i| prompt(&format!("prompt {i}")))
-            .collect();
-        let flat = render_to_flat(&jsonl);
-        assert!(
-            flat.len() <= 10_000,
-            "{} lines: more than a terminal scrollback holds",
-            flat.len()
-        );
-        assert!(
-            flat.iter().any(|l| l.contains("prompt 14999")),
-            "the newest prompt is kept"
-        );
-        assert!(
-            !flat.iter().any(|l| l.contains("prompt 0")),
-            "the oldest prompts go first"
-        );
-    }
-
-    #[test]
     fn a_record_the_view_renders_is_never_passed_over_unparsed() {
         assert!(unrendered_record(br#"{"type":"api-request","body":"x"}"#));
         assert!(unrendered_record(br#"  {"type":"mode","mode":"default"}"#));
@@ -706,3 +685,7 @@ mod tests {
         assert_eq!(choose_session(None, |_| true, &[], 100), None);
     }
 }
+
+#[cfg(test)]
+#[path = "claude_transcript_parts_tests.rs"]
+mod parts_tests;
