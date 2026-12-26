@@ -198,8 +198,8 @@ second, complete file list, each column labelled `a` and `b`.
   root* (so `b` in a separate worktree searches its own tree, with its
   own pinned harpoon list). **g w** jumps the focused column to its
   worktree / repo root; `PROJECT_HOME` (jumped by `Space p`) stays the
-  overall anchor. Git markers in each column refresh on filesystem
-  events independently. Over a flow-control-sensitive SSH or serial link,
+  overall anchor. What changes on disk shows in both columns by itself,
+  files and git markers alike, whichever has the keyboard. Over a flow-control-sensitive SSH or serial link,
   `^s` (XOFF) may be caught before spyc sees it.
 - **W l** opens a **worktree picker** — `j`/`k` (or arrows) move the
   highlighted row, `gg` and `G` go to the first and last, `Enter`

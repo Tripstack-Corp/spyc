@@ -155,8 +155,9 @@ file-commander* on the right — has since landed: a second cwd + per-column git
 `tool_root`/`harpoon_root`), focus-aware MCP context, and **dual fs-watch** —
 the watch worker (`watch.rs`) re-points a second recursive-tree + non-recursive
 gitdir watch onto column `b`, and the fs-event predicates (`config::
-is_listing_path` / `is_gitdir_status_path`) accept either column, so `b`'s
-markers refresh on edits, not just the 1 Hz poll. Session restore reopens both
+listings_of` / `is_gitdir_status_path`) accept either column. A change flags
+the column it was heard in (`Commander::heard`), and the debounced refresh reads
+the focused column's folder and that of any other column flagged. Session restore reopens both
 columns: the saved split persists `b`'s cwd (`SavedVsplit::right_cwd`) and `-r`
 reopens the second commander there.
 

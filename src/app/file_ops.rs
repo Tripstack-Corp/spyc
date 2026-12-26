@@ -7,6 +7,7 @@ use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use super::navigate::Reread;
 use super::state::folder::{FolderOpen, Found};
 use super::state::{PagerRequest, ProjectId, Side};
 use super::{App, Effect, PaneInput, PaneTarget, Wake, pager_handler};
@@ -726,13 +727,16 @@ impl App {
                 // The fs-driven refresh may have shifted cursor_file /
                 // git_branch — mirror the old inline `context_dirty`.
                 self.view.project_mut().context_dirty = true;
-            } else if self.state.focused_side() == side
-                && self.state.col(side).listing.dir == listing.dir
-            {
+            } else if (self.state.get_col(side)).is_some_and(|col| col.listing.dir == listing.dir) {
                 // Its rows were rebuilt meanwhile, by a git result or by a
-                // newer read, and nothing tells which. The change this read
-                // was for must be shown, so read the directory again.
-                self.runtime.listing_refresh.dirty = true;
+                // newer read, and nothing tells which, or the user has gone to
+                // the other column. The change this read was for must be shown,
+                // so read the directory again.
+                if self.state.focused_side() == side {
+                    self.runtime.listing_refresh.dirty = true;
+                } else {
+                    self.reread(side, Reread::Always);
+                }
             }
         }
         // A refresh requested while this read was in flight → re-spawn
