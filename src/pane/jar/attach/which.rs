@@ -122,10 +122,9 @@ fn rows(sessions: &[Session], saved: &[Manifest]) -> Vec<Row> {
 /// When `session` was saved and the folders of its projects, as `spyc -r` lists
 /// them.
 fn whereabouts(session: &Manifest) -> String {
-    use spyc_jar::clean::{shown, shown_path};
     let folders = match session.projects.as_slice() {
-        [one] => shown_path(&one.anchor().display().to_string(), FOLDERS_COLS),
-        several => shown(&project_list_label(several), FOLDERS_COLS),
+        [one] => spyc_jar::clean::shown_path(&one.anchor().display().to_string(), FOLDERS_COLS),
+        several => spyc_jar::clean::shown(&project_list_label(several), FOLDERS_COLS),
     };
     format!("{}  {folders}", format_relative_time(session.epoch_secs))
 }
