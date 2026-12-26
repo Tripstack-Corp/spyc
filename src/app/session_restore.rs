@@ -420,7 +420,7 @@ impl App {
         for saved in &manifest.projects {
             if std::ptr::eq(saved, active) {
                 order.push(self.state.active);
-            } else if let Some(opened) = self.restore_out_of_view_as(saved, from, held) {
+            } else if let Some(opened) = self.restore_out_of_view(saved, from, held) {
                 order.push(opened.id);
                 others.held.extend(opened.held);
                 others.problems.extend(
@@ -441,26 +441,8 @@ impl App {
     /// and its context file written so its agents' tools answer for it.
     /// `None` when none of those directories is left, or when an open project
     /// already has its home or its start directory, which are one project's
-    /// each (`App::project_at_saved`).
-    pub(super) fn restore_out_of_view(
-        &mut self,
-        saved: &SavedProject,
-        held: &Held,
-    ) -> Option<OutOfView> {
-        self.restore_out_of_view_as(saved, BackFrom::Save, held)
-    }
-
-    /// [`Self::restore_out_of_view`], for a project another spyc handed over.
-    pub(super) fn restore_handed_over(
-        &mut self,
-        saved: &SavedProject,
-        held: &Held,
-    ) -> Option<OutOfView> {
-        self.restore_out_of_view_as(saved, BackFrom::Handover, held)
-    }
-
-    /// [`Self::restore_out_of_view`], its tabs back from what `from` says.
-    fn restore_out_of_view_as(
+    /// each (`App::project_at_saved`). Its tabs come back from what `from` says.
+    fn restore_out_of_view(
         &mut self,
         saved: &SavedProject,
         from: BackFrom<'_>,
@@ -472,6 +454,15 @@ impl App {
         }
         let new = NewProject::read(&at, saved.anchor(), &ConfigPlaces::here());
         Some(self.restore_read_as(new, saved, from, held))
+    }
+
+    /// [`Self::restore_out_of_view`], for a project another spyc handed over.
+    pub(super) fn restore_handed_over(
+        &mut self,
+        saved: &SavedProject,
+        held: &Held,
+    ) -> Option<OutOfView> {
+        self.restore_out_of_view(saved, BackFrom::Handover, held)
     }
 
     /// [`Self::restore_out_of_view`], for a project that isn't open and that a
