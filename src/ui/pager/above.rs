@@ -18,6 +18,9 @@ use crate::ui::markdown::MermaidBlock;
 /// What going to the top says while lines are still to come above it.
 const MORE_ABOVE: &str = "the top so far: older lines are still loading";
 
+/// What a view with nothing in it yet says while lines are still to come.
+const NOTHING_YET: &str = "nothing to show yet: older lines are still loading";
+
 impl PagerView {
     /// Put `lines` above the view's own, with their display-only `marks` and
     /// their `diagrams`, both numbered from the first of `lines`. The line at
@@ -101,6 +104,19 @@ impl PagerView {
     pub fn set_more_above(&mut self, more: bool) {
         self.more_above = more;
         if !more && self.flash.as_deref() == Some(MORE_ABOVE) {
+            self.flash = None;
+        }
+    }
+
+    /// Say that nothing has come to show yet, and that more is to come.
+    pub fn say_nothing_yet(&mut self) {
+        self.more_above = true;
+        self.flash = Some(NOTHING_YET.to_owned());
+    }
+
+    /// Take that back, now that something has.
+    pub fn unsay_nothing_yet(&mut self) {
+        if self.flash.as_deref() == Some(NOTHING_YET) {
             self.flash = None;
         }
     }

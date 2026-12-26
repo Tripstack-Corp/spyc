@@ -332,6 +332,54 @@ fn the_parts_add_up_to_one_read_from_the_start() {
     }
 }
 
+/// Parts sent for how much was read, each in the middle of anything, still add
+/// up to the text of one read from the start, and have all of its times.
+#[test]
+fn parts_sent_for_what_was_read_add_up_to_the_same_text() {
+    let jsonl = conversation();
+    let file = file_of(&jsonl);
+    let (theme, tz) = (Theme::default(), jiff::tz::TimeZone::UTC);
+    let copied = |doc: &TranscriptDoc| -> Vec<(String, Option<String>)> {
+        let line = |i: usize| {
+            let text = doc.display_only.text(i, &doc.lines[i])?;
+            Some((text, doc.display_only.time(i).map(str::to_owned)))
+        };
+        (0..doc.lines.len()).filter_map(line).collect()
+    };
+    for show_tool_calls in [true, false] {
+        let look = look(&theme, &tz, show_tool_calls);
+        let mut whole = Page::new(&look);
+        jsonl.lines().for_each(|line| whole.push_record(line));
+        let whole = copied(&whole.out);
+        for read_most in [1, 150, 700, 3000] {
+            for batch in [1, 1 << 20] {
+                let sizes = Sizes {
+                    block: 50,
+                    batch,
+                    read_most,
+                    ..Sizes::VIEW
+                };
+                let (mut joined, mut parts) = (TranscriptDoc::default(), 0);
+                send_parts(file.path(), &look, sizes, &|| true, &mut |part| {
+                    parts += 1;
+                    let newer = std::mem::replace(&mut joined, part.doc);
+                    joined.append_doc(newer);
+                });
+                let case = format!("{read_most} bytes, batches of {batch}: {parts} parts");
+                assert!(parts > 1, "{case}");
+                let joined = copied(&joined);
+                let text = |lines: &[(String, _)]| -> Vec<String> {
+                    lines.iter().map(|(text, _)| text.clone()).collect()
+                };
+                assert_eq!(text(&joined), text(&whole), "{case}");
+                for ((line, time), (_, shown)) in whole.iter().zip(&joined) {
+                    assert!(time.is_none() || time == shown, "{case}: {line}");
+                }
+            }
+        }
+    }
+}
+
 /// However many lines a view holds, they are the newest of the whole, and it
 /// says that older ones are left out just when some are.
 #[test]

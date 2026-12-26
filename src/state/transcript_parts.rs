@@ -61,9 +61,12 @@ pub struct Sizes {
     /// Bytes of records after which one is cut off from those before it though
     /// nothing in them settles the time last shown.
     pub batch_most: usize,
-    /// Lines in the first part, at least.
+    /// Bytes of the file after whose reading a part is sent with the lines it
+    /// has, since most of a conversation can be what the view doesn't show.
+    pub read_most: u64,
+    /// Lines in the first part, at least, unless it is sent for what was read.
     pub newest: usize,
-    /// Lines in each later part, at least: enough that a long transcript
+    /// Lines in each later part, likewise: enough that a long transcript
     /// doesn't cost hundreds of frames, few enough to be put in place between
     /// two of them.
     pub part: usize,
@@ -77,6 +80,7 @@ impl Sizes {
         block: 64 * 1024,
         batch: 128 * 1024,
         batch_most: 16 * 1024 * 1024,
+        read_most: 4 * 1024 * 1024,
         newest: NEWEST_LINES,
         part: 2_000,
         most: MAX_LINES,
@@ -105,6 +109,8 @@ pub struct RecordsFromEnd {
     skip: fn(&[u8]) -> bool,
     /// The start of the file couldn't be reached.
     cut_short: bool,
+    /// Where reading pauses: 0 for not before the start.
+    pause_at: u64,
 }
 
 impl RecordsFromEnd {
@@ -129,12 +135,13 @@ impl RecordsFromEnd {
             max_record_bytes,
             skip,
             cut_short: false,
+            pause_at: 0,
         })
     }
 
     /// The line above the last one handed on. `None` at the start of the file,
-    /// where it can't be read any more ([`Self::cut_short`]) and once `open`
-    /// says nobody is waiting.
+    /// where it can't be read any more ([`Self::cut_short`]), once `open` says
+    /// nobody is waiting, and at a pause ([`Self::pause_after`]).
     pub fn next(&mut self, open: &dyn Fn() -> bool) -> Option<String> {
         loop {
             if let Some(end) = self.block.iter().rposition(|&b| b == b'\n') {
@@ -151,10 +158,21 @@ impl RecordsFromEnd {
             if self.from == 0 {
                 return self.take_line();
             }
-            if !open() || !self.read_block() {
+            if self.paused() || !open() || !self.read_block() {
                 return None;
             }
         }
+    }
+
+    /// Read `bytes` more, and pause: [`Self::next`] then gives `None` until this
+    /// is called again, and goes on in the middle of a line if it was in one.
+    pub const fn pause_after(&mut self, bytes: u64) {
+        self.pause_at = self.from.saturating_sub(bytes);
+    }
+
+    /// Whether reading has paused, with more of the file above.
+    pub const fn paused(&self) -> bool {
+        self.from > 0 && self.from <= self.pause_at
     }
 
     /// Whether the file got shorter, or couldn't be read, before its start was

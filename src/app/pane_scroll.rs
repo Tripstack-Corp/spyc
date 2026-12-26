@@ -875,7 +875,10 @@ impl PagerStream for TranscriptStream {
         let mut outcome = DrainOutcome::Idle;
         loop {
             match self.rx.try_recv() {
-                Ok(part) if view.more_above => {
+                Ok(part) if part.doc.is_empty() && part.above != Some(0) => {
+                    view.say_nothing_yet();
+                }
+                Ok(part) if !view.lines.is_empty() => {
                     let doc = part.doc;
                     view.prepend(doc.lines, doc.display_only, doc.mermaid_blocks);
                     view.set_more_above(part.above != Some(0));
@@ -893,6 +896,7 @@ impl PagerStream for TranscriptStream {
                     view.display_only = part.doc.display_only;
                     view.markdown_rendered = true;
                     view.streaming = false;
+                    view.unsay_nothing_yet();
                     // Re-arm park-at-bottom: the mount-time flag already fired on
                     // the empty pager (content arrives async), so without this the
                     // view stays at the top instead of the newest turn.
@@ -901,7 +905,7 @@ impl PagerStream for TranscriptStream {
                 }
                 Err(TryRecvError::Empty) => return outcome,
                 // The worker died between two parts: what came is all there is.
-                Err(TryRecvError::Disconnected) if view.more_above => {
+                Err(TryRecvError::Disconnected) if !view.lines.is_empty() => {
                     view.set_more_above(false);
                 }
                 // Resolved to nothing, or the worker died before sending: flash the

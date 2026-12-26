@@ -104,7 +104,10 @@ fn unrendered_record(line: &[u8]) -> bool {
 /// to `send` in parts, the newest messages first and each part in
 /// chronological order, reading the file from its end. The parts one above the
 /// other are what one read from the start would show, the newest
-/// [`MAX_LINES`](crate::state::transcript_parts::MAX_LINES) lines of it. Sends
+/// [`MAX_LINES`](crate::state::transcript_parts::MAX_LINES) lines of it, but
+/// that where little of what is read shows, a message can have a time and a
+/// date line though it shares them with the one above. The first part is empty
+/// when nothing shows in the end of the file that was read for it. Sends
 /// nothing when the file can't be read or has nothing to show, and ends once
 /// `open` says the view has closed. Assistant prose is rendered through the
 /// Markdown viewer; user prompts and tool calls stay plain, agent-styled.
@@ -134,40 +137,53 @@ fn send_parts(
         records,
         look,
         sizes,
-        above: None,
+        held: Vec::new(),
+        held_bytes: 0,
+        owes_blank: false,
+        ended: false,
     };
     let mut room = sizes.most;
-    let mut first = true;
+    // Nothing to show has been sent yet, and that has been said.
+    let (mut first, mut said) = (true, false);
     loop {
         // One part: batches until it has its lines, the newest first.
         let mut docs = Vec::new();
-        let (mut lines, mut bytes, mut timed) = (0, 0, false);
+        let (mut lines, mut timed) = (0, false);
         let want = if first { sizes.newest } else { sizes.part };
-        let more = loop {
-            let (doc, read) = batches.next(open);
-            lines += doc.lines.len();
-            bytes += read;
-            timed |= doc.display_only.has_times();
-            docs.push(doc);
-            if batches.above.is_none() {
-                break false;
-            }
+        batches.records.pause_after(sizes.read_most);
+        loop {
+            let batch = batches.next(open);
+            let paused = batch.is_none();
             // The first part has the time gutter if the view is to have one,
             // which would move the text if it came later.
-            let gutter = !first || timed || bytes >= sizes.batch_most;
-            if lines >= want.min(room) && gutter {
-                break true;
+            let doc = match batch {
+                None if first && (lines == 0 || !timed) => batches.render_held(false),
+                batch => batch.unwrap_or_default(),
+            };
+            lines += doc.lines.len();
+            timed |= doc.display_only.has_times();
+            docs.push(doc);
+            if batches.ended || paused || (lines >= want.min(room) && (!first || timed)) {
+                break;
             }
-        };
+        }
         if !open() {
             return;
+        }
+        let more = !batches.ended;
+        if lines == 0 && (first || more) {
+            if !more {
+                return;
+            }
+            if first && !std::mem::replace(&mut said, true) {
+                let doc = crate::state::TranscriptDoc::default();
+                send(TranscriptPart { doc, above: None });
+            }
+            continue;
         }
         let mut doc = crate::state::TranscriptDoc::default();
         for newer in docs.into_iter().rev() {
             doc.append_doc(newer);
-        }
-        if first && doc.is_empty() {
-            return;
         }
         let full = lines > room;
         doc.drop_oldest(lines.saturating_sub(room));
@@ -191,41 +207,77 @@ struct Batches<'a> {
     records: RecordsFromEnd,
     look: &'a TranscriptLook<'a>,
     sizes: Sizes,
-    /// The record above the last batch, already read.
-    above: Option<String>,
+    /// The records read and not rendered yet, the newest first, and their size.
+    held: Vec<String>,
+    held_bytes: usize,
+    /// The lines handed on last have a blank line above them once there is
+    /// something above it.
+    owes_blank: bool,
+    /// Everything has been handed on.
+    ended: bool,
 }
 
 impl Batches<'_> {
-    /// The next records up, rendered as they show below those above them, and
-    /// their size. [`Self::above`] is `None` after the last batch.
+    /// The next records up, rendered as they show below those above them.
+    /// `None` at a pause in the reading, where what was read is held.
     ///
     /// Whether a message has a blank line, a time and a date line above it
     /// depends on the messages before it. So a batch is cut below a record
     /// that shows a time, which settles all of that, and is rendered after it;
     /// that record's own lines are then dropped, since it opens the next batch.
-    fn next(&mut self, open: &dyn Fn() -> bool) -> (crate::state::TranscriptDoc, usize) {
-        let mut batch: Vec<String> = self.above.take().into_iter().collect();
-        let mut bytes = batch.iter().map(String::len).sum();
-        let mut page = Page::new(self.look);
+    fn next(&mut self, open: &dyn Fn() -> bool) -> Option<crate::state::TranscriptDoc> {
         while let Some(record) = self.records.next(open) {
-            if bytes >= self.sizes.batch {
+            if self.held_bytes >= self.sizes.batch {
                 let mut before = Page::new(self.look);
                 before.push_record(&record);
-                if before.times.any_shown() || bytes >= self.sizes.batch_most {
-                    self.above = Some(record);
-                    page = before;
-                    break;
+                if before.times.any_shown() || self.held_bytes >= self.sizes.batch_most {
+                    let doc = self.render_after(before);
+                    self.held_bytes = record.len();
+                    self.held.push(record);
+                    return Some(doc);
                 }
             }
-            bytes += record.len();
-            batch.push(record);
+            self.held_bytes += record.len();
+            self.held.push(record);
         }
+        if self.records.paused() {
+            return None;
+        }
+        self.ended = true;
+        Some(self.render_held(true))
+    }
+
+    /// The records that are held, rendered as the conversation's first if
+    /// `at_start`. Otherwise the messages above aren't known yet, and the
+    /// first one here shows its time and its date, though it may share them
+    /// with the one before it.
+    fn render_held(&mut self, at_start: bool) -> crate::state::TranscriptDoc {
+        let mut page = Page::new(self.look);
+        page.last_was_blank = at_start;
+        let mut doc = self.render_after(page);
+        let blank = |line: &Line<'_>| line.spans.iter().all(|s| s.content.is_empty());
+        if !at_start && doc.lines.first().is_some_and(blank) {
+            doc.drop_oldest(1);
+            self.owes_blank = true;
+        }
+        doc
+    }
+
+    /// The records that are held, rendered after what `page` has.
+    fn render_after(&mut self, mut page: Page<'_>) -> crate::state::TranscriptDoc {
         let before = page.out.lines.len();
-        for record in batch.iter().rev() {
-            page.push_record(record);
+        for record in self.held.drain(..).rev() {
+            page.push_record(&record);
         }
+        self.held_bytes = 0;
         page.out.drop_oldest(before);
-        (page.out, bytes)
+        if self.owes_blank && !page.out.is_empty() {
+            self.owes_blank = false;
+            if !page.last_was_blank {
+                page.out.lines.push(Line::from(""));
+            }
+        }
+        page.out
     }
 }
 
