@@ -148,26 +148,8 @@ impl App {
                         Some(Err(_)) | None => self.state.flash_error(on_err),
                     }
                 }
-                // Pane `^z` toggle: SIGTSTP (suspend) / SIGCONT (resume) to the
-                // pane's process group. The `suspended` flip + flash already ran
-                // in the producer; only signal here (a failed kill is rare — we
-                // just read a live pid — so flash and let the loop survive).
                 #[cfg(unix)]
-                Effect::SignalPane { tab, resume } => {
-                    // SIGSTOP (not SIGTSTP): uncatchable, so Claude can't run
-                    // its self-suspend handler — which on macOS ends in the
-                    // false-exit. The agent just freezes; reader keeps blocking.
-                    let sent = self
-                        .runtime
-                        .every_tab_set_mut()
-                        .flat_map(|(_, tabs)| tabs.tabs_mut().iter_mut())
-                        .find(|t| t.info.id == tab)
-                        .map(|t| t.pane.suspend(resume));
-                    if let Some(Err(e)) = sent {
-                        self.state
-                            .flash_error(format!("pane: signal failed: {e:#}"));
-                    }
-                }
+                Effect::SignalPane { tab, resume } => self.signal_pane(&tab, resume),
                 // Capture `^C`: a real signal to the running command's
                 // foreground job, through its jar when it runs in one. A failure
                 // (the command already gone) is silent: the capture is
@@ -252,6 +234,26 @@ impl App {
                 err_prefix,
             },
             other => other,
+        }
+    }
+
+    /// Pane `^z` toggle: stop or continue the group of the program in `tab`. The
+    /// `suspended` flip and its flash already ran in the producer; only signal
+    /// here (a failed kill is rare, as the pid was just read, so flash and let
+    /// the loop survive). SIGSTOP (not SIGTSTP): uncatchable, so Claude can't run
+    /// its self-suspend handler, which on macOS ends in the false exit. The agent
+    /// just freezes; the reader keeps blocking.
+    #[cfg(unix)]
+    fn signal_pane(&mut self, tab: &str, resume: bool) {
+        let sent = self
+            .runtime
+            .every_tab_set_mut()
+            .flat_map(|(_, tabs)| tabs.tabs_mut().iter_mut())
+            .find(|t| t.info.id == tab)
+            .map(|t| t.pane.suspend(resume));
+        if let Some(Err(e)) = sent {
+            self.state
+                .flash_error(format!("pane: signal failed: {e:#}"));
         }
     }
 
