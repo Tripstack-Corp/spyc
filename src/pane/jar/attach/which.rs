@@ -47,8 +47,7 @@ pub(super) fn taken(running: &[Running], detach: bool) -> anyhow::Result<Option<
     let mut sessions: Vec<Session> = jarred.map(|(r, free)| Session::Jarred(r, free)).collect();
     // With no terminal to take one to, what `spyc -r` does for it is said.
     if std::io::stdin().is_terminal() {
-        let placed = plain::placed(None).into_iter();
-        sessions.extend(placed.map(|(saved, at)| Session::Plain(Box::new(saved), at)));
+        sessions.extend(never_detached(running, plain::placed(None)));
     }
     if !detach && sessions.iter().any(Session::is_free) {
         sessions.retain(Session::is_free);
@@ -74,6 +73,18 @@ pub(super) fn taken(running: &[Running], detach: bool) -> anyhow::Result<Option<
         Session::Plain(_, At::ATerminal) if !detach => Ok(None),
         Session::Plain(saved, at) => plain::taken_from(&saved, at).map(Some),
     }
+}
+
+/// The sessions `placed` that aren't among those `running`. One just detached is
+/// in both: its tabs' jars run with no owner until its new spyc has taken them.
+fn never_detached(
+    running: &[Running],
+    placed: Vec<(Manifest, At)>,
+) -> impl Iterator<Item = Session<'_>> {
+    let runs = |name: &str| (running.iter()).any(|r| super::goes_by(&r.name, &r.address, name));
+    (placed.into_iter())
+        .filter(move |(saved, _)| !runs(&saved.name))
+        .map(|(saved, at)| Session::Plain(Box::new(saved), at))
 }
 
 /// A line of the question.
@@ -213,6 +224,25 @@ mod tests {
         let why = answer(b"ANISE\n").unwrap_err().to_string();
         assert!(why.contains("its number"), "{why}");
         assert!(answer(b"4\n").is_err() && answer(b"\n").is_err());
+    }
+
+    /// A session that has just gone to a jar of its own, its tabs' jars not yet
+    /// taken by its new spyc, is offered once, by the name it goes by or started
+    /// as.
+    #[test]
+    fn a_session_just_detached_is_offered_once() {
+        let running = [Running {
+            name: "CLOVE".into(),
+            address: "ANISE".into(),
+            socket: "/s/ANISE.sock".into(),
+            client: None,
+        }];
+        let at = |id, name| (*saved(id, name, "/w"), At::NoTerminal);
+        let placed = vec![at(1, "CLOVE"), at(2, "ANISE"), at(3, "SAGE")];
+        let left: Vec<_> = (never_detached(&running, placed))
+            .map(|s| s.name().to_owned())
+            .collect();
+        assert_eq!(left, ["SAGE"]);
     }
 
     /// A name and a folder off disk can't draw on the terminal that asks.
