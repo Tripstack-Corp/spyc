@@ -223,7 +223,8 @@ impl App {
     pub(crate) fn land_worktree_rows(&mut self) -> bool {
         let landed = self
             .runtime
-            .worktree_rows_results
+            .worktree_reads
+            .results
             .wait(std::time::Duration::from_secs(5));
         self.apply_worktree_rows();
         landed

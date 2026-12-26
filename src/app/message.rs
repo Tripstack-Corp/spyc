@@ -239,7 +239,7 @@ pub enum Wake {
     /// `settle_terminal` draws it at the loop's top.
     Terminal,
     /// `W l`'s worktrees were read and dated (`worktree_list`) and landed on
-    /// `runtime.worktree_rows_results`. Payloadless, same shape as
+    /// `runtime.worktree_reads`. Payloadless, same shape as
     /// `ClosedRows`; `apply_worktree_rows` drains it in the pre-recv scan.
     WorktreeRows,
     /// A make menu's Makefile was read (`Effect::ReadMakefile`) and landed on
