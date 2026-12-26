@@ -122,8 +122,8 @@ pub fn handed_on_env(depth: ColorDepth) -> Vec<(&'static str, &'static str)> {
 }
 
 /// Rewrite every truecolor cell in `buf` to the resolved depth in place.
-/// No-op for `TrueColor`. Runs once per frame on the diffed buffer (only changed
-/// cells are present), after the pure `&self` render pass.
+/// No-op for `TrueColor`. Runs once per frame on the whole finished buffer,
+/// after the pure `&self` render pass and before the diff.
 pub fn downgrade_buffer(buf: &mut Buffer, depth: ColorDepth) {
     if depth == ColorDepth::TrueColor {
         return;
@@ -173,19 +173,28 @@ pub fn rgb_to_ansi256(r: u8, g: u8, b: u8) -> u8 {
     }
 }
 
-/// Index (0..=5) of the cube level nearest to `v`.
-fn nearest_cube_level(v: u8) -> usize {
-    let mut best = 0;
-    let mut best_dist = u16::MAX;
-    for (i, &step) in CUBE_STEPS.iter().enumerate() {
-        let d = u16::from(v.abs_diff(step));
-        if d < best_dist {
-            best_dist = d;
-            best = i;
-        }
-    }
-    best
+/// Index (0..=5) of the cube level nearest to `v`, the lower of two as near.
+const fn nearest_cube_level(v: u8) -> usize {
+    NEAREST_LEVEL[v as usize] as usize
 }
+
+/// [`nearest_cube_level`] of every component: a frame asks it three times for
+/// each truecolor cell.
+const NEAREST_LEVEL: [u8; 256] = {
+    let mut nearest = [0; 256];
+    let mut level = 0;
+    let mut v = 0;
+    while v < nearest.len() {
+        while level + 1 < CUBE_STEPS.len()
+            && CUBE_STEPS[level + 1].abs_diff(v as u8) < CUBE_STEPS[level].abs_diff(v as u8)
+        {
+            level += 1;
+        }
+        nearest[v] = level as u8;
+        v += 1;
+    }
+    nearest
+};
 
 /// Squared Euclidean distance between two RGB triples.
 fn dist2(a: (u8, u8, u8), b: (u8, u8, u8)) -> i32 {
@@ -398,6 +407,14 @@ mod tests {
         // A saturated colour lands in the cube (16..=231), not the grey ramp.
         let idx = rgb_to_ansi256(0x7a, 0xa2, 0xf7);
         assert!((16..=231).contains(&idx), "expected cube index, got {idx}");
+    }
+
+    #[test]
+    fn each_component_goes_to_the_nearest_cube_level() {
+        for v in 0..=u8::MAX {
+            let nearest = (0..CUBE_STEPS.len()).min_by_key(|i| CUBE_STEPS[*i].abs_diff(v));
+            assert_eq!(Some(nearest_cube_level(v)), nearest, "{v}");
+        }
     }
 
     #[test]

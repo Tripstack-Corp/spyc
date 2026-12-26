@@ -32,15 +32,14 @@ const FUNCTION: Rule = Rule {
     pins: &[
         ("src/app/actions.rs::App::apply_inner", 260),
         ("src/app/archive_route.rs::classify", 102),
-        ("src/app/bootstrap.rs::App::new", 191),
+        ("src/app/bootstrap.rs::App::new", 152),
         ("src/app/effect/executor.rs::App::run_effects", 145),
         ("src/app/file_ops.rs::run_file_op", 162),
-        ("src/app/key_dispatch/mod.rs::App::handle_key", 123),
         (
             "src/app/key_dispatch/prompts.rs::App::handle_vi_prompt_key",
             133,
         ),
-        ("src/app/mcp.rs::App::execute_mcp_command", 214),
+        ("src/app/mcp.rs::App::execute_mcp_command", 143),
         ("src/app/pager_handler/file_view.rs::build_view_of", 151),
         (
             "src/app/pager_handler/motion.rs::App::handle_pager_motion",

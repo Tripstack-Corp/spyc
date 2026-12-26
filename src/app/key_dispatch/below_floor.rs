@@ -4,9 +4,9 @@
 //! the pane, `^a Space d`, or as a key bound to detach (`map … detach`),
 //! whatever pager, menu or overlay was open when the terminal shrank. A key
 //! bound to a script starts nothing, and a script already running carries on.
-//! The floor applies in one place, [`App::handle_input`], where the
-//! terminal's keys, pastes and clicks are dispatched; a guard below keeps it
-//! there.
+//! The floor applies where the terminal's keys, pastes and clicks are
+//! dispatched, [`App::handle_input`], and where those held for a folder are,
+//! [`App::give_held`]; a guard below keeps it there.
 
 use anyhow::Result;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
@@ -33,6 +33,19 @@ impl App {
                 Ok(Vec::new())
             }
             Event::Mouse(mouse) => Ok(self.handle_mouse(mouse)),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// A key or paste that arrived through [`Self::handle_input`] and was held
+    /// for a folder, now that the folder is open: what it does, with the floor
+    /// as it is now.
+    pub(in crate::app) fn give_held(&mut self, event: Event) -> Result<Vec<Effect>> {
+        let below = self.frame_too_small();
+        match event {
+            Event::Key(key) if below => self.key_below_the_floor(key),
+            Event::Key(key) => self.dispatch_key(key),
+            Event::Paste(text) if !below => Ok(self.dispatch_paste(text)),
             _ => Ok(Vec::new()),
         }
     }
@@ -191,6 +204,7 @@ mod floor_guard {
     /// rule in one place.
     const ALLOWED: &[(&str, &str)] = &[
         ("src/app/key_dispatch/below_floor.rs", "handle_input"),
+        ("src/app/key_dispatch/below_floor.rs", "give_held"),
         ("src/app/key_dispatch/mod.rs", "handle_resize"),
         ("src/app/render/layout.rs", "frame_too_small"),
         ("src/app/render/mod.rs", "render_once"),

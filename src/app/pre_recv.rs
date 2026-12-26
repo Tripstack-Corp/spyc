@@ -171,8 +171,10 @@ impl App {
 
         // Vsplit preview reloads (woke us via `Message::Wake(Wake::PreviewReload)`) —
         // install the rebuilt right-column view, preserving scroll. Always
-        // drained here; the apply re-kicks if a save landed mid-render.
-        if self.apply_preview_reloads() {
+        // drained here; the apply re-kicks if a save landed mid-render. And a
+        // look at a repository's files that found something new
+        // (`Wake::GitLook`), before the flush that sends the walk it asks for.
+        if self.apply_preview_reloads() | self.apply_git_looks() {
             ctx.draw.mark(3);
         }
 
@@ -398,6 +400,11 @@ impl App {
             self.run_effects(startup_fx, terminal, foreground_exec);
         }
 
+        // The keys typed for a folder that has opened, after the `spyc -c`
+        // commands, which came first.
+        self.settle_typed_ahead(ctx, terminal, foreground_exec);
+        self.settle_folder_notice(now_pre, ctx);
+
         // A project re-homed (`Space P`, `:project`, `gS`, a `spyc -c` one
         // just above, `-r`) reads the files that name its new place, before
         // the mouse mode reads `[mouse]` below.
@@ -431,6 +438,7 @@ impl App {
         // `release_scope` may have landed in the drain just above) + honour
         // their deadlines. Armed only while a waiter is parked ⇒ 0 dps idle.
         self.settle_scope_waiters(now_pre, ctx);
+        self.settle_folders();
 
         // Drain the git-worker results buffered into `ctx.git_pending` — the
         // SOLE apply/count/take site (see `drain_git_pending`).

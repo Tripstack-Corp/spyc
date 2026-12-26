@@ -6,10 +6,11 @@
 //! template). The cursor-file validation + preview load live with the other
 //! pager-build code (`pager_handler::{previewable_cursor_path, load_right_preview}`).
 
+use super::navigate::{OpenB, USERS_B};
 use super::{App, state};
 
 /// Default right-column width when a split opens (percent of the frame).
-const DEFAULT_VSPLIT_PCT: u16 = 50;
+pub(super) const DEFAULT_VSPLIT_PCT: u16 = 50;
 
 /// Each split column floors at this width; below `2*MIN_COL + 1` (the two
 /// columns + the divider) there's no room, so the split is refused.
@@ -155,115 +156,9 @@ impl App {
             .home
             .clone()
             .unwrap_or_else(|| self.state.cur().listing.dir.clone());
-        self.open_second_commander_at(&dir);
-    }
-
-    /// Open (or re-target) the second file-commander rooted at `dir` and move
-    /// keyboard focus into it — the `^s n` (and session-restore) path: the user
-    /// asked for `b`, so put them in it. For the agent-initiated open (MCP
-    /// worktree create/open) use [`Self::open_second_commander_at_background`],
-    /// which makes `b` active without pulling the user out of the pane.
-    pub(super) fn open_second_commander_at(&mut self, dir: &std::path::Path) {
-        // The user asking for `b` takes ownership of the column: any preview an
-        // agent displaced earlier stops being owed back.
-        self.view.project_mut().displaced_preview = None;
-        if let Err(e) = self.open_second_commander_at_inner(dir, true) {
-            self.state.flash_error(format!("open: {e:#}"));
-        }
-    }
-
-    /// Agent-initiated open (MCP `create_worktree open=true` / `open_worktree`):
-    /// make `b` the active/`cur()` column so the agent's follow-up
-    /// navigate_to / search / pick_files land there, but leave keyboard focus
-    /// where it is — the user is mid-conversation with the agent in the pane and
-    /// shouldn't be yanked out of it. Differs from the `^s n` open only when the
-    /// pane is focused (then focus stays on the pane); from a file column the two
-    /// coincide, since a `cur() == b` file column necessarily owns the keyboard.
-    ///
-    /// A preview open in that column is **set aside, not discarded**: the user
-    /// was reading it and never asked for the commander, so closing `b` puts the
-    /// file (and the split shape it had) straight back. If `b` fails to open,
-    /// the preview stays where it was and the caller gets the error, to report
-    /// to whoever asked.
-    pub(super) fn open_second_commander_at_background(
-        &mut self,
-        dir: &std::path::Path,
-    ) -> anyhow::Result<()> {
-        let set_aside = if let (Some(shape), Some(preview)) = (
-            self.state.active_project().vsplit,
-            self.view.project_mut().right_pager.take(),
-        ) {
-            self.view.project_mut().displaced_preview = Some((shape, preview));
-            true
-        } else {
-            false
-        };
-        let opened = self.open_second_commander_at_inner(dir, false);
-        // Only a preview this call set aside goes back: an earlier agent open
-        // may hold one for a `b` that is still open.
-        if opened.is_err()
-            && set_aside
-            && let Some((_, preview)) = self.view.project_mut().displaced_preview.take()
-        {
-            self.view.project_mut().right_pager = Some(preview);
-        }
-        opened
-    }
-
-    /// Shared core of the two open paths. `grab_keyboard` moves keyboard focus
-    /// into `b` (leaving the pane); when false, `state.focus` is preserved so an
-    /// agent opening `b` in the background doesn't steal the pane from the user.
-    /// Either way `b` becomes the active/`cur()` column (`vsplit.focus = Right`).
-    /// The right region hosts a real commander (`state.right`) — mutually
-    /// exclusive with the `^s |` preview, so an open preview yields the column
-    /// (the agent path stashes it first; the user path discards it, having been
-    /// asked for).
-    /// Opens **top-only** regardless of `[layout] vsplit_mode`: full-height
-    /// clamps the bottom pane to the left column (pane under `a` only), which is
-    /// rarely what two peer browsers sharing one pane want — so the pane stays
-    /// full-width below both columns and `b` occupies the top-right region.
-    /// `^s f` flips it to full-height for the cases that do want that.
-    fn open_second_commander_at_inner(
-        &mut self,
-        dir: &std::path::Path,
-        grab_keyboard: bool,
-    ) -> anyhow::Result<()> {
-        // Canonicalize so a relative / `..`-laden path resolves cleanly (and so
-        // `cur().listing.dir` matches what later path comparisons expect).
-        let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-        let commander = state::Commander::for_dir(&dir, &self.state.active_project().config)?;
-        self.view.project_mut().right_pager = None; // a commander and the preview are exclusive
-        self.state.open_second(commander);
-        self.state.active_project_mut().vsplit = Some(state::VSplit {
-            width_pct: DEFAULT_VSPLIT_PCT,
-            mode: state::VsplitMode::TopOnly,
-            focus: state::Side::Right,
-        });
-        // `^s n` pulls the keyboard into `b`; a background (agent) open leaves
-        // `state.focus` as-is so the user keeps typing to the pane below.
-        if grab_keyboard {
-            self.state.active_project_mut().focus = state::Focus::FileList;
-        }
-        // Resolve `b`'s own repo root + populate its git markers now (per-column
-        // git — `b` may be a different repo/worktree than `a`). The 1 Hz poll
-        // keeps it fresh thereafter; without this its `current_repo_root` stays
-        // `None` and the poll's per-column walk would no-op.
-        self.state.update_repo_root(state::Side::Right, &dir);
-        self.state.refresh_git_state();
-        // Load `b`'s harpoon for its own worktree root (per-column harpoon —
-        // its absolute-path bookmarks pin to this worktree, not `a`'s). The
-        // repo root is resolved just above, so its `harpoon_root` is ready.
-        self.reconcile_harpoon();
-        // Build the right column's rows — `cur()` now resolves to it.
-        self.state.rebuild_rows();
-        self.state
-            .flash_info(if self.view.project().displaced_preview.is_some() {
-                "second commander (^s x closes it, restoring your preview)"
-            } else {
-                "second commander (^s x to close)"
-            });
-        self.view.needs_full_repaint = true;
-        Ok(())
+        let mut open = OpenB::new(dir, "open");
+        open.want.on_ok = Some(USERS_B.into());
+        self.open_b(open);
     }
 
     /// `^s x` — close the second commander: drop `state.right` and the split,
@@ -272,6 +167,7 @@ impl App {
     /// with the shape and focus it had — the user's reading position survives a
     /// worktree the agent opened over it.
     pub(super) fn close_second_commander(&mut self) {
+        self.b_is_theirs();
         if !self.state.close_second() {
             self.state.flash_info("no second commander");
             return;

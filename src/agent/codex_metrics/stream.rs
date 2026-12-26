@@ -56,9 +56,7 @@ impl Follow for Rollout {
     }
 
     fn line(&mut self, line: &[u8]) {
-        if let Ok(value) = serde_json::from_slice(line)
-            && let Some(event) = crate::agent::codex_records::metrics::decode(&value, &self.thread)
-        {
+        if let Some(event) = crate::agent::codex_records::metrics::decode(line, &self.thread) {
             self.reducer.fold(event);
         }
     }

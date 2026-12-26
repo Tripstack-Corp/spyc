@@ -1,18 +1,18 @@
 //! `App::new` — the constructor/bootstrap: reads config + args, builds the
-//! initial `Listing` / `Runtime` / `ViewState`, wires the resolver and session
+//! initial Model / `Runtime` / `ViewState`, wires the resolver and session
 //! restore, and arms MCP.
 
 use std::path::PathBuf;
 
 use crate::config::Config;
-use crate::fs::Listing;
 use crate::keymap::{Resolver, UserKeymap};
 use crate::spyc_debug;
 use crate::state::name_hold::NameHold;
-use crate::state::{Cursor, Harpoon, History, Inventory, Marks, Picks};
+use crate::state::{Harpoon, History, Inventory, Marks};
 use crate::ui::theme::Theme;
 
-use super::{App, FlashMessage, Mode, Runtime, View, ViewState, state, user_host_string};
+use super::runtime::GitWorker;
+use super::{App, FlashMessage, Mode, Runtime, ViewState, state, user_host_string};
 
 impl App {
     /// Install the terminal graphics-protocol `Picker` detected in
@@ -61,26 +61,6 @@ impl App {
                 Some("cwd not accessible, started in $HOME".to_string()),
             )
         };
-        let (listing, start_error) = match Listing::read(&cwd) {
-            Ok(l) => (l, start_error),
-            Err(e) => {
-                // Join with a separator when a cwd-fallback note is already
-                // present, else the two messages run together ("…$HOMEfailed…").
-                let combined = match start_error {
-                    Some(prev) => format!("{prev}; {e}"),
-                    None => format!("{e}"),
-                };
-                (Listing::empty(cwd.clone()), Some(combined))
-            }
-        };
-        // Defer the initial git-status read to the background worker
-        // (kicked off after AppState is built, below). Previously
-        // these two `git status` spawns blocked the first paint by
-        // 200-500 ms on a ~110k-file repo. Cache-miss handling in
-        // the chdir / event-loop path will populate `git_info` and
-        // `git_files` once the worker reports back.
-        let git_files: std::collections::HashMap<String, crate::ui::list_view::GitFileStatus> =
-            std::collections::HashMap::new();
         let (config, load_note) = launch_config(&cwd);
         let user_keymap = UserKeymap::from_bindings(config.bindings.clone());
         let theme = Theme::default().with_overrides(&config.colors);
@@ -124,26 +104,6 @@ impl App {
         super::archive::sweep_orphan_staging();
 
         let left = state::Commander {
-            listing,
-            picks: Picks::new(),
-            masks: state::Commander::masks_for(&config),
-            temp_filter: None,
-            sort_order: crate::fs::listing::SortMode::Name,
-            sort_reversed: false,
-            view: View::Dir,
-            cursor: Cursor::new(),
-            rows: Vec::new(),
-            grid_dims: crate::ui::list_view::GridDims::new(1, 1),
-            page: crate::ui::list_view::PageSpan::default(),
-            list_generation: 0,
-            // Per-column git: the startup branch string + (empty) markers,
-            // and empty cache/worker plumbing until the first chdir +
-            // `refresh_git_state` populate it. See [`state::GitCache`].
-            git: state::GitState {
-                info: None,
-                files: git_files,
-            },
-            git_cache: state::GitCache::default(),
             // Per-column harpoon, keyed by the column's `harpoon_root`
             // (worktree root, else PROJECT_HOME). Seeded from PROJECT_HOME
             // here; `reconcile_harpoon` re-keys it to the repo/worktree root
@@ -152,8 +112,10 @@ impl App {
                 .as_ref()
                 .map_or_default(|h| h.ancestor_set().clone()),
             harpoon,
-            pending_ghosts: std::collections::HashSet::new(),
-            restored_cursor: None,
+            // No git status yet: the worker is asked for one below, so
+            // that a large repository doesn't hold up the first paint.
+            // Nor a listing: `App::open_at_launch` has a worker read it.
+            ..state::Commander::unread_at(&cwd, &config)
         };
         let mut project = state::Project::new(
             project_home,
@@ -173,6 +135,7 @@ impl App {
             in_background: false,
             last_project: None,
             git_worker_available: false,
+            git_looks: state::GitLooks::default(),
             watch_reach: state::WatchReach::default(),
             inventory: Inventory::load(),
             marks: Marks::load(),
@@ -200,6 +163,7 @@ impl App {
             session_pick: None,
             taking_over: None,
             startup_commands: Vec::new(),
+            folders: state::folder::Folders::default(),
             last_search: None,
             quit_pending: None,
             history: History::load(),
@@ -234,8 +198,8 @@ impl App {
         // status read (status::repo_status) on cache miss so the chdir
         // UI returns immediately. Lives for the lifetime of the
         // process; the OS reaps the thread on exit. Both channel ends
-        // live on the Runtime (`runtime.git_worker_tx` sender,
-        // `runtime.git_result_rx` receiver); the Model holds no channel —
+        // live on the Runtime (`runtime.git_worker.requests` sender,
+        // `runtime.git_worker.results` receiver); the Model holds no channel —
         // it records desired requests in `state.git_cache.pending_git_requests`,
         // which the run loop flushes to the worker via `flush_git_requests`.
         // See `state::GitWorkerRequest` / `state::GitWorkerResult`.
@@ -248,13 +212,14 @@ impl App {
         });
         // The worker thread is up.
         app_state.git_worker_available = true;
+        let git_worker = GitWorker::wired(git_res_rx, git_req_tx);
         let mut app = Self {
             state: app_state,
             // Write context once on startup so claude sees initial state
             // (context_dirty: true).
             view: ViewState::new(theme, context_path, true, mcp_running, color_depth, active),
             exit_summary: None,
-            runtime: Runtime::new(Some(git_res_rx), Some(git_req_tx), Some(mcp_cmd_rx), active),
+            runtime: Runtime::new(git_worker, Some(mcp_cmd_rx), active),
         };
         app.view.local_tz = jiff::tz::TimeZone::system();
         app.state.rebuild_rows();
@@ -273,9 +238,7 @@ impl App {
         // only the per-file markers and dirty flag wait for the worker.
         app.state.col_mut(state::Side::Left).git.info =
             app.state.compute_git_info_fast(state::Side::Left);
-        let _ = app
-            .state
-            .git_file_statuses_cached(state::Side::Left, &initial_cwd, false);
+        app.state.queue_status_walk(state::Side::Left);
         // The bootstrap cache-miss queued a request into the Model's
         // outbox (git_worker_available is now true); flush it onto the
         // worker channel so the first per-file markers land as early as

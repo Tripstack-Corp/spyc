@@ -27,6 +27,7 @@ bound too, and on by default — see [Mouse](#mouse).
 | `D` | Open file in the in-app pager in top pane (bottom pane stays visible) |
 | `.` | Menu for the entry under the cursor: each row shows its key. `↑`/`↓` highlight a row, `←`/`→` move across its columns, `Enter` fires it, `Esc` closes; any other key closes the menu and does what it always does |
 | `u` / `-` | Climb to parent |
+| `Esc` | While a folder is opening, give up on it and stay |
 | `/` | Search current listing (incremental; glob-aware, `^`/`$` anchors) |
 | `n` / `N` | Next / previous match of the last search |
 | `~` / `Home` | Jump to home (`H` is the harpoon prefix) |
@@ -384,7 +385,7 @@ at the focused column's worktree/repo root (`gw`'s target) instead, or
 | Key | Action |
 |-----|--------|
 | `C` | Toggle colors / mono |
-| `^L` | Redraw, and look for git changes again |
+| `^L` | Redraw, and look for new files and git changes again |
 | `^R` | Reload config (also auto-reloads on save) |
 | `Esc` (×2) | Cancel a prompt (`Esc`→Normal→`Esc`→cancel) |
 | `:activity` | Toggle the activity monitor; `:activity transparent\|solid` → overlay style (transparent by default); `:activity dump` → per-pane why-status report, plus each MCP connection and the tab it's bound to |

@@ -1,10 +1,10 @@
 //! Path-reference navigation and Enter/Edit activation. `activate`
 //! (the `Enter` / `e` action handler) descends dirs / displays / edits
 //! the cursored file; `goto_file_navigate` (`gf` / `gF`) resolves a path
-//! reference scraped from pane output and chdirs + focuses it; and
+//! reference scraped from pane output and shows it in the list; and
 //! `jump_to_pane_path` does the same from a pre-extracted path string
-//! (Quick Select's Path-open). Extracted verbatim from `app/mod.rs`
-//! (the impl-extraction sweep). `jump_to_pane_path` / `goto_file_navigate`
+//! (Quick Select's Path-open). Every way to a folder is opened by `opening`,
+//! off the loop. `jump_to_pane_path` / `goto_file_navigate`
 //! are `pub` (called from `quick_select` / `effect`); `activate` is
 //! `pub(super)` (called from `actions`, and capped to match the
 //! app-private `ActivateIntent` it takes).
@@ -12,10 +12,21 @@
 use std::path::{Path, PathBuf};
 
 use crate::shell;
-use crate::spyc_debug;
 
 use super::file_ops::PagerDest;
-use super::{ActivateIntent, App, Effect, EntryKind, View, state};
+use super::state::folder::{After, Bases, Seek, Want};
+use super::{ActivateIntent, App, Effect, EntryKind, View};
+
+mod answers;
+mod gone;
+mod opening;
+mod reads;
+mod relist;
+mod second;
+pub(super) use answers::{Asked, FolderAnswer};
+pub(super) use reads::ReadOut;
+pub(super) use relist::{Relist, Reread};
+pub(super) use second::{BeforeB, OpenB, SavedB, USERS_B, saved_split};
 
 /// The directories a path printed in the pane resolves against, best first:
 /// the pane's cwd, then its worktree root, since a tool run from a
@@ -57,167 +68,72 @@ pub(super) fn find_path_ref(
     crate::pane::pathref::extract_path_ref_under(lines, bases)
 }
 
+/// `Enter`'s request for a folder.
+fn folder_to_open(path: PathBuf, focus: Option<PathBuf>, after: After) -> Want {
+    let seek = match after {
+        After::IfAFile(_) => Seek::OrFile,
+        _ => Seek::Folder,
+    };
+    Want {
+        focus,
+        after,
+        ..Want::new(path, seek, "chdir")
+    }
+}
+
 impl App {
-    /// [`path_ref_bases`] for a pane whose cwd is `pane_cwd`, against the
-    /// focused column.
-    fn path_ref_bases_for(&self, pane_cwd: &Path) -> Vec<PathBuf> {
-        let col = self.state.cur();
-        path_ref_bases(
-            pane_cwd,
-            &col.listing.dir,
-            col.git_cache.current_repo_root.as_deref(),
-            self.state.active_project().home.as_deref(),
-        )
-    }
-
-    /// `raw` as the pane printed it, resolved against the bases `gf` uses;
-    /// with none holding it, under the listing dir, so the miss names a path.
-    fn resolve_pane_path(&self, raw: &str) -> PathBuf {
-        let path = PathBuf::from(raw);
-        if path.is_absolute() {
-            return path;
+    /// `J`, and a binding that jumps: go to `target`, a folder or a file in
+    /// one, as typed.
+    pub(super) fn jump_to(&mut self, target: &str) -> Vec<Effect> {
+        if target.is_empty() {
+            return Vec::new();
         }
-        let column_dir = self.state.cur().listing.dir.clone();
-        let tab_cwd = self
-            .runtime
-            .project()
-            .pane_tabs
-            .as_ref()
-            .map_or_else(|| column_dir.clone(), |t| t.active_info().cwd.clone());
-        self.path_ref_bases_for(&tab_cwd)
+        let path = crate::paths::expand(target);
+        self.ask_for_folder(Want::new(path, Seek::LeadsTo, "jump"))
+            .map(Effect::FileOp)
             .into_iter()
-            .map(|base| base.join(&path))
-            .find(|p| p.exists())
-            .unwrap_or_else(|| column_dir.join(&path))
+            .collect()
     }
 
-    /// Navigate spyc to a path matched in the pane (uppercase intent
-    /// for a Path match). Mirrors `goto_file_navigate`'s post-resolve
-    /// flow but starts from a pre-extracted path string rather than
-    /// running pathref again.
+    /// What a path printed in the pane is resolved against.
+    fn printed_bases(&self, pane_cwd: PathBuf) -> Bases {
+        let col = self.state.cur();
+        Bases {
+            pane_cwd,
+            column_dir: col.listing.dir.clone(),
+            column_shows: !col.unread,
+            column_root: col.git_cache.current_repo_root.clone(),
+            home: self.state.active_project().home.clone(),
+        }
+    }
+
+    /// Show in the list a path picked from the pane (`^a u`, its uppercase
+    /// open), `raw` as the pane printed it.
     pub fn jump_to_pane_path(&mut self, raw: &str) {
-        let resolved = self.resolve_pane_path(raw);
-        if !resolved.exists() {
-            self.state
-                .flash_error(format!("path not found: {}", resolved.display()));
-            return;
-        }
-        let (chdir_to, focus) = if resolved.is_dir() {
-            (resolved, None)
-        } else if let Some(parent) = resolved.parent() {
-            (parent.to_path_buf(), Some(resolved.clone()))
-        } else {
-            self.state.flash_error("path has no parent dir");
-            return;
-        };
-        if let Err(e) = self.state.chdir(&chdir_to) {
-            self.state.flash_error(format!("chdir: {e:#}"));
-            return;
-        }
-        if let Some(p) = focus {
-            self.state.focus_on_path(&p);
-        }
-        self.state.active_project_mut().focus = state::Focus::FileList;
-        self.state.rebuild_rows();
-        self.view.needs_full_repaint = true;
+        let tab_cwd = self.runtime.project().pane_tabs.as_ref().map_or_else(
+            || self.state.cur().listing.dir.clone(),
+            |t| t.active_info().cwd.clone(),
+        );
+        let seek = Seek::Named(raw.into(), self.printed_bases(tab_cwd));
+        // The reason names the path.
+        self.open_from_pane(Want::new(raw.into(), seek, ""));
     }
 
-    // ---- Path references ------------------------------------------------------
-
-    /// `gf` / `gF` — scan the active pane's visible output for a file path
-    /// reference, navigate the file list there, and optionally open the
-    /// pager at the referenced line.
-    /// Resolve a path reference from already-read pane `lines` and navigate to
-    /// it (chdir + focus); `open_at_line` (gF) also opens the file in the pager
-    /// at the referenced line. The pickable read + the pane's cwd are supplied
-    /// by the `ReadPaneText` / `GotoFile` executor so the live-pane read lives
-    /// in `run_effects` — this half stays pure of the Runtime handle.
+    /// `gf` / `gF`: show in the list the newest path the pane's `lines` name,
+    /// and with `open_at_line` (`gF`) open the file at the line given with it.
+    /// The executor reads the pane, and a worker looks for the path, since each
+    /// one tried is a look at the disk.
     pub fn goto_file_navigate(
         &mut self,
         lines: Vec<String>,
         pane_cwd: PathBuf,
         open_at_line: bool,
     ) {
-        let bases = self.path_ref_bases_for(&pane_cwd);
-
-        // Debug: dump visible lines to the debug log so we can see what
-        // the terminal screen actually contains.
-        spyc_debug!("gf: {} lines from pane, bases={bases:?}", lines.len());
-        for (i, line) in lines.iter().enumerate() {
-            if !line.trim().is_empty() {
-                spyc_debug!("gf line[{i}]: {:?}", line);
-            }
-        }
-
-        let Some(pathref) = find_path_ref(&lines, &bases) else {
-            self.state
-                .flash_error("no path reference found in pane output");
-            return;
-        };
-
-        spyc_debug!(
-            "gf: found path={}, line={:?}",
-            pathref.path.display(),
-            pathref.line
-        );
-
-        let path = pathref.path;
-        let line = pathref.line;
-
-        // Exit scroll mode and switch focus to the file list so the user
-        // sees the navigation result.
-        if let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut()
-            && tabs.active().is_scrolling()
-        {
-            tabs.active_mut().exit_scroll_mode();
-        }
-        self.state.active_project_mut().focus = state::Focus::FileList;
-        self.view.needs_full_repaint = true;
-
-        // Navigate: if it's a directory, chdir there; if a file, chdir to
-        // its parent and focus on it.
-        if path.is_dir() {
-            if let Err(e) = self.state.chdir(&path) {
-                self.state.flash_error(format!("gf: {e:#}"));
-            }
-            return;
-        }
-
-        if let Some(parent) = path.parent() {
-            if parent != self.state.cur().listing.dir
-                && let Err(e) = self.state.chdir(parent)
-            {
-                self.state.flash_error(format!("gf: {e:#}"));
-                return;
-            }
-            self.state.focus_on_path(&path);
-        }
-
-        // gF: also open the file in the pager at the referenced line.
-        if open_at_line {
-            // Route through `plan_pager_open`: a regular file builds + installs
-            // inline here (bounded read, syntax/markdown render, lands at the
-            // referenced line); a non-regular file (a hostile `/dev/zero` /
-            // `/dev/input/*` reference scraped from pane output) reads on the
-            // file-op worker so it can't block this thread. `gF` already runs
-            // inside `run_effects`, so we spawn that worker directly rather than
-            // returning the effect.
-            let dest = PagerDest::Overlay {
-                scroll: line.map(|ln| ln.saturating_sub(1)),
-            };
-            if let Some(op) = self.plan_pager_open(&path, None, dest) {
-                self.spawn_file_op(op);
-            }
-        } else if let Some(ln) = line {
-            self.state.flash_info(format!(
-                "{}:{}",
-                path.file_name().map_or_else(
-                    || path.display().to_string(),
-                    |n| n.to_string_lossy().into_owned()
-                ),
-                ln
-            ));
-        }
+        let seek = Seek::Printed(lines, self.printed_bases(pane_cwd));
+        self.open_from_pane(Want {
+            after: After::Printed { open: open_at_line },
+            ..Want::new(PathBuf::new(), seek, "gf")
+        });
     }
 
     pub(super) fn activate(&mut self, intent: ActivateIntent) -> Vec<Effect> {
@@ -243,45 +159,49 @@ impl App {
         // Inventory view: enter drills down to the containing directory and
         // focuses on the item, then continues with the intent on that item.
         if self.state.cur().view == View::Inventory {
-            let target_dir = if kind == EntryKind::Dir {
-                path.clone()
-            } else {
-                path.parent()
-                    .map_or_else(|| path.clone(), Path::to_path_buf)
+            let is_dir = kind == EntryKind::Dir;
+            let folder = match path.parent() {
+                Some(parent) if !is_dir => parent.to_path_buf(),
+                _ => path.clone(),
             };
-            if let Err(e) = self.state.chdir(&target_dir) {
-                self.state.flash_error(format!("chdir: {e:#}"));
-                return Vec::new();
-            }
-            self.state.cur_mut().view = View::Dir;
-            self.state.focus_on_path(&path);
-            self.state.rebuild_rows();
-            if kind == EntryKind::Dir {
-                return Vec::new();
-            }
+            let after = if is_dir {
+                After::Stay
+            } else {
+                After::OpenEntry(path.clone(), intent)
+            };
+            let want = folder_to_open(folder, Some(path.clone()), after);
+            return match self.ask_for_folder(want) {
+                Some(op) => vec![Effect::FileOp(op)],
+                None if is_dir => Vec::new(),
+                None => self.activate_file(&path, intent),
+            };
         }
 
         // Symlinks are classified by lstat (`DirEntry::metadata`),
-        // so a symlink-to-dir comes through as `Symlink`, not `Dir`.
-        // Resolve through to the target for navigation so Enter does
-        // the obvious thing on `node_modules/foo -> .pnpm/...`. We
-        // *don't* generalize this to every op — `R`, picks, etc.
-        // intentionally operate on the link itself.
-        let descend = kind == EntryKind::Dir
-            || (kind == EntryKind::Symlink && crate::fs::target_is_dir(&path));
+        // so a symlink-to-dir comes through as `Symlink`, not `Dir`. The
+        // worker follows it, so Enter does the obvious thing on
+        // `node_modules/foo -> .pnpm/...`. We *don't* generalize this to
+        // every op — `R`, picks, etc. intentionally operate on the link
+        // itself. One in a mounted archive is a member like any other.
+        let after = match kind {
+            EntryKind::Dir => After::Stay,
+            EntryKind::Symlink if !self.state.mounts.holds_member(&path) => After::IfAFile(intent),
+            _ => return self.activate_file(&path, intent),
+        };
+        self.ask_for_folder(folder_to_open(path, None, after))
+            .map(Effect::FileOp)
+            .into_iter()
+            .collect()
+    }
 
-        if descend {
-            if let Err(e) = self.state.chdir(&path) {
-                self.state.flash_error(format!("chdir: {e:#}"));
-            }
-            return Vec::new();
-        }
-
+    /// Open the file `path`: page it or edit it, as `intent` says, or walk into
+    /// it when it is an archive.
+    fn activate_file(&mut self, path: &Path, intent: ActivateIntent) -> Vec<Effect> {
         // A member of a mounted archive: its bytes aren't on disk yet, so read
         // it through the mount rather than opening a path that doesn't exist.
         // A *mounted archive* is not a member of itself — it falls through to the
         // container branch below, so leaving one and coming back re-enters it.
-        if self.state.mounts.holds_member(&path) {
+        if self.state.mounts.holds_member(path) {
             // A member that is itself a container: walk into it, the same as
             // `Enter` on an archive out on disk. Its bytes have to become a real
             // file first, so the mount rides the extraction.
@@ -292,16 +212,16 @@ impl App {
                     .is_some_and(|n| crate::archive::looks_mountable(&n.to_string_lossy()))
             {
                 return self.open_member(
-                    &path,
+                    path,
                     crate::app::archive_ops::MaterializeThen::Mount {
-                        at: path.clone(),
+                        at: path.to_path_buf(),
                         then: None,
                     },
                 );
             }
             return match intent {
                 ActivateIntent::Display => self.open_member(
-                    &path,
+                    path,
                     crate::app::archive_ops::MaterializeThen::OpenPager(PagerDest::Overlay {
                         scroll: None,
                     }),
@@ -309,7 +229,7 @@ impl App {
                 // Edit the extracted copy; the next write-back notices the
                 // change and puts it back.
                 ActivateIntent::Edit => self.open_member(
-                    &path,
+                    path,
                     crate::app::archive_ops::MaterializeThen::Edit { in_pane: false },
                 ),
             };
@@ -324,7 +244,7 @@ impl App {
                 .file_name()
                 .is_some_and(|n| crate::archive::looks_mountable(&n.to_string_lossy()))
         {
-            return self.request_mount(&path, false);
+            return self.request_mount(path, false);
         }
 
         // File: dispatch based on intent.
@@ -332,14 +252,14 @@ impl App {
             ActivateIntent::Display => {
                 // An image goes to the full-screen overlay instead of the pager
                 // — a hex dump of a PNG answers nothing the picture doesn't.
-                if let Some(effect) = self.plan_image_open(&path) {
+                if let Some(effect) = self.plan_image_open(path) {
                     return vec![effect];
                 }
                 // Regular file → built + installed inline; a special file (a
                 // device under the cursor in `/dev`) → read off-thread via the
                 // returned `OpenSpecialFile` effect, so a blocking read can't
                 // freeze the input thread.
-                self.plan_pager_open(&path, None, PagerDest::Overlay { scroll: None })
+                self.plan_pager_open(path, None, PagerDest::Overlay { scroll: None })
                     .map(Effect::FileOp)
                     .into_iter()
                     .collect()
@@ -374,6 +294,7 @@ mod tests {
 
             // A pane line referencing the file at line 3 (compiler/grep shape).
             app.goto_file_navigate(vec!["foo.txt:3".to_string()], dir.clone(), true);
+            app.land_open_folders();
 
             let pager = app
                 .view
@@ -435,6 +356,7 @@ mod tests {
             let mut app = app_listing(&root.join("src/app"));
             let lines = vec!["error[E0308]: --> src/app/x.rs:3:5".to_string()];
             app.goto_file_navigate(lines, root.join("src"), false);
+            app.land_open_folders();
             assert_eq!(cursor_file(&app), root.join("src/app/x.rs"));
         });
     }
@@ -454,6 +376,7 @@ mod tests {
             let mut app = app_listing(&home.join("docs"));
             app.state.active_project_mut().home = Some(home.clone());
             app.goto_file_navigate(vec!["see docs/a.md".to_string()], elsewhere, false);
+            app.land_open_folders();
             assert_eq!(cursor_file(&app), home.join("docs/a.md"));
         });
     }
@@ -468,6 +391,7 @@ mod tests {
             let mut app = app_listing(&root.join("src/app"));
             let lines = vec!["main.rs".to_string(), "src/app/x.rs:3".to_string()];
             app.goto_file_navigate(lines, root.join("src"), false);
+            app.land_open_folders();
             assert_eq!(cursor_file(&app), root.join("src/app/x.rs"));
         });
     }
@@ -478,11 +402,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         crate::state::with_state_root(tmp.path(), || {
             let root = repo(tmp.path());
-            let app = app_listing(&root.join("src/app"));
-            assert_eq!(
-                app.resolve_pane_path("src/app/x.rs"),
-                root.join("src/app/x.rs")
-            );
+            let mut app = app_listing(&root.join("src/app"));
+            app.jump_to_pane_path("src/app/x.rs");
+            app.land_open_folders();
+            assert_eq!(cursor_file(&app), root.join("src/app/x.rs"));
         });
     }
 
@@ -499,6 +422,7 @@ mod tests {
             let mut app = App::test_app(dir.clone());
 
             app.goto_file_navigate(vec![target.display().to_string()], dir, true);
+            app.land_open_folders();
 
             assert!(
                 app.view.project().pager.is_none(),

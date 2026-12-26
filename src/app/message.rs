@@ -164,10 +164,18 @@ pub enum Wake {
     /// Payloadless, same shape as `Image`; `apply_away_recaps` drains it in the
     /// pre-recv scan.
     AwayRecap,
-    /// The watch worker landed a note on `runtime.watch_notes`: a listing is
-    /// too large to watch whole, or how far down it hears changed. Payloadless,
+    /// The watch worker landed a note on `runtime.watch_notes`: it watches the
+    /// listings asked for, one is too large to watch whole, or how far down it
+    /// hears changed. Payloadless,
     /// same shape as `Image`; `apply_watch_notes` drains it in the pre-recv scan.
     WatchedFlat,
+    /// A look at a repository's files found something new and landed it on
+    /// `runtime.git_looks` — same shape as `Image`; `apply_git_looks` drains it
+    /// in the pre-recv scan.
+    GitLook,
+    /// A move of the process cwd that the loop had stopped waiting for ended:
+    /// `settle_process_cwd` looks where the process is now.
+    ProcessCwd,
     /// An off-thread archive op (`Effect::Archive`) finished and landed its
     /// outcome on `runtime.archive_results` — a mount, a materialized member,
     /// or a staging cleanup. Payloadless wake of the same shape as

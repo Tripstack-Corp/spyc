@@ -111,7 +111,9 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   rather than recording a removal, since the archive never held it. As on disk,
   `c` over a file of the same name replaces it, while `c` over a directory or a
   link and `p` over any name already there are refused; so is either under a
-  name a pending rename or delete still holds, until `:archive write`. Everything
+  name a pending rename or delete still holds, until `:archive write`. A `p` or
+  `c` that fails part-way, as on a full disk, leaves nothing of that file pending,
+  and what it was to replace stays as it was. Everything
   else stays pending until
   `:archive write`; the suffix carries a `+2 ~1 -3` badge meanwhile, and each
   changed member is marked in the listing's own status gutter — and the archive

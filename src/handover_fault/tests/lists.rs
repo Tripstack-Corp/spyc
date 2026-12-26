@@ -207,6 +207,13 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
 /// isn't, does, and so does each function that calls it.
 pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     (
+        "src/fs/ops/apart.rs",
+        "end_running",
+        false,
+        "removes the folder each running copy makes its files in, as spyc ends, and says so \
+         on a channel: beside the user's files",
+    ),
+    (
         "src/app/activity_diagnostics/pane_info.rs",
         "read_within",
         false,
@@ -1047,6 +1054,16 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/app/archive/writes.rs",
+        "copy_one",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/writes.rs",
+        "drop",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/app/archive/writes.rs",
         "restore_late_edits",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
@@ -1203,8 +1220,28 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/fs/ops.rs",
-        "move_tree",
+        "copy_file",
         "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops.rs",
+        "as_the_old_one",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops.rs",
+        "copy_bytes",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops.rs",
+        "move_tree_by",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops/apart.rs",
+        "remove",
+        "the folder a copy makes its files in, beside the user's",
     ),
     (
         "src/fs/ops.rs",

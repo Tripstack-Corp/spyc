@@ -1,6 +1,7 @@
 //! Rebuild safe tabs and workspace layout without losing refused saved records,
 //! and drive the `/resume` keystrokes that recover a Claude conversation.
 
+use super::navigate::SavedB;
 use super::pane_starts::Record;
 use super::pane_tabs::TabSlot;
 use super::state::restore::{DeferredTab, restored_active_index};
@@ -750,76 +751,28 @@ impl App {
             Side::Left
         };
         let width_pct = sv.width_pct.clamp(20, 80); // clamp a hand-edited / older width
-        // A column browsing a container has a cwd that is not a directory and
-        // never was, so it fails the filter below, falls through to the preview
-        // branch with no `preview_path`, and the blank-split guard drops the
-        // whole split — silently. Land it on the directory the container is in,
-        // cursor on the container itself: one `Enter` from where they were, and
-        // a split they still have. (The left column remounts instead, but it can
-        // afford to: `Effect::ChangeDir` acts on the focused column, so aiming
-        // one at `b` would need the effect to be able to name a column.)
-        let container = sv
-            .right_cwd
-            .as_ref()
-            .filter(|p| !p.is_dir())
-            .and_then(|p| super::archive::archive_ancestor_of(p))
-            .map(|(archive, _)| archive);
-        if let Some(archive) = container {
-            let Some(parent) = archive.parent() else {
-                return;
-            };
-            self.open_second_commander_at(parent);
-            if let Some(v) = self.state.active_project_mut().vsplit.as_mut() {
-                v.width_pct = width_pct;
-                v.mode = mode;
-                v.focus = focus;
-            }
-            self.state.focus_on_path(&archive);
-            self.state.active_project_mut().focus = if pane_focused {
-                Focus::Pane
-            } else {
-                Focus::FileList
-            };
-            self.state.flash_info(format!(
-                "b was inside {} — reopened beside it",
-                archive
-                    .file_name()
-                    .unwrap_or(archive.as_os_str())
-                    .to_string_lossy()
-            ));
-            return;
-        }
-        if let Some(right_cwd) = sv.right_cwd.as_ref().filter(|p| p.is_dir()) {
-            // Reopen the second commander at its saved cwd (this sets
-            // `state.right` + `vsplit` + git/harpoon + rows), then override the
-            // split shape with the saved one (open_* uses defaults).
-            self.open_second_commander_at(right_cwd);
-            if let Some(v) = self.state.active_project_mut().vsplit.as_mut() {
-                v.width_pct = width_pct;
-                v.mode = mode;
-                v.focus = focus;
-            }
-            if let Some(saved) = sv.right_column.as_ref().filter(|_| {
-                self.state
-                    .get_col(Side::Right)
-                    .is_some_and(|c| saved_here(Some(right_cwd), &c.listing.dir))
-            }) {
-                self.state.restore_column(Side::Right, saved);
-            }
-            // `open_second_commander_at` forces `state.focus = FileList`;
-            // re-apply the saved region focus (the pane block may have wanted
-            // `Pane`).
+        // A folder that has gone leaves no split. A column browsing a container
+        // had a cwd that was never one: it lands beside the container, with the
+        // cursor on it, one `Enter` from where it was. (Column `a` mounts it
+        // again instead: `Effect::ChangeDir` acts on the focused column.)
+        let shape = VSplit {
+            width_pct,
+            mode,
+            focus,
+        };
+        if let Some(right_cwd) = sv.right_cwd.clone() {
+            self.reopen_b(SavedB {
+                dir: right_cwd,
+                column: sv.right_column.clone(),
+                shape,
+            });
             self.state.active_project_mut().focus = if pane_focused {
                 Focus::Pane
             } else {
                 Focus::FileList
             };
         } else {
-            self.state.active_project_mut().vsplit = Some(VSplit {
-                width_pct,
-                mode,
-                focus,
-            });
+            self.state.active_project_mut().vsplit = Some(shape);
             // Re-load the previewed file if it still exists (wraps to the
             // restored column width).
             if let Some(path) = sv.preview_path.as_ref().filter(|p| p.exists()) {

@@ -444,6 +444,7 @@ mod tests {
     fn press(app: &mut App, code: KeyCode) {
         app.handle_key(KeyEvent::new(code, KeyModifiers::empty()))
             .expect("a key in the list");
+        app.land_open_folders();
     }
 
     fn cursor(app: &App) -> usize {

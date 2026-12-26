@@ -13,6 +13,7 @@
 use crate::shell;
 use crate::ui::line_edit::LineEditor;
 
+use super::state::folder::{Seek, Want};
 use super::unseen_ends::AnsweredBy;
 use super::{App, Effect, Mode, state};
 
@@ -414,26 +415,14 @@ impl App {
                 super::spawn_foreground(program, argv, false)
             }
             PromptKind::Command => self.dispatch_command(&prompt.buffer),
-            // Jump / MakeDir / Worktree do unbounded blocking IO (chdir,
-            // create_dir_all, in-process gix worktree ops — repo opens +
+            // MakeDir / Worktree do unbounded blocking IO (`create_dir_all`,
+            // in-process gix worktree ops — repo opens +
             // checkout writes), so the pure-domain
             // `AppState::dispatch_prompt` punts them here. Each reconciles
             // harpoon afterward — they used to return `Handled`, whose App-side
             // path called `reconcile_harpoon`; the worktree arms re-anchor
             // `project_home`, so the reconcile must still run.
-            PromptKind::Jump => {
-                let trimmed = prompt.buffer.trim();
-                if !trimmed.is_empty() {
-                    // Surface a bad target (typo'd / nonexistent path) instead of
-                    // swallowing it — `jump_to` errors only when the path can't
-                    // be resolved (chdir failures already flash inside it).
-                    if let Err(e) = self.state.jump_to(trimmed) {
-                        self.state.flash_error(format!("jump: {e:#}"));
-                    }
-                }
-                self.reconcile_harpoon();
-                Vec::new()
-            }
+            PromptKind::Jump => self.jump_to(prompt.buffer.trim()),
             PromptKind::MakeDir => {
                 let name = prompt.buffer.trim();
                 if !name.is_empty() {
@@ -501,7 +490,8 @@ impl App {
                         // dir is gone). PROJECT_HOME is left untouched — it's the
                         // overall project anchor, not tied to a worktree.
                         if let Some(parent) = dir.parent() {
-                            let _ = self.state.chdir(parent);
+                            let parent = parent.to_path_buf();
+                            self.open_folder(Want::new(parent, Seek::Folder, "chdir"));
                         }
                     }
                     Err(e) => self.state.flash_error(format!("worktree remove: {e:#}")),

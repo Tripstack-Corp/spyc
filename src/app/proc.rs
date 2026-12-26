@@ -837,7 +837,7 @@ impl super::App {
         let Some(tx) = self.runtime.pane_wake_tx.clone() else {
             return;
         };
-        let count = std::sync::Arc::clone(&self.runtime.continues);
+        let count = std::sync::Arc::clone(&self.runtime.continues.count);
         let signals = match signal_hook::iterator::Signals::new([signal_hook::consts::SIGCONT]) {
             Ok(signals) => signals,
             Err(e) => {
@@ -922,14 +922,15 @@ impl super::App {
         let continues = self
             .runtime
             .continues
+            .count
             .load(std::sync::atomic::Ordering::Relaxed);
-        if continues == self.runtime.continues_seen
+        if continues == self.runtime.continues.seen
             || !self.has_terminal()
             || !crate::terminal::owns_foreground()
         {
             return false;
         }
-        self.runtime.continues_seen = continues;
+        self.runtime.continues.seen = continues;
         self.state.note_event("continued: the terminal taken back");
         if let Err(e) = crate::terminal::continued(terminal) {
             self.state

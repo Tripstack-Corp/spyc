@@ -54,8 +54,12 @@ pub(super) fn header() -> String {
     json!({"type":"session_meta","payload":{"id":THREAD,"history_base":{"thread_id":"parent-private"}}}).to_string() + "\n"
 }
 
+fn decode(record: &Value) -> Option<metrics::Event> {
+    metrics::decode(record.to_string().as_bytes(), THREAD)
+}
+
 fn fold(reducer: &mut Reducer, value: &Value) {
-    if let Some(event) = metrics::decode(value, THREAD) {
+    if let Some(event) = decode(value) {
         reducer.fold(event);
     }
 }
@@ -209,12 +213,50 @@ fn tool_identity_deduplicates_reorders_and_bounds_without_retaining_arguments() 
     assert_eq!(reducer.snapshot().tools.len(), 64);
 }
 
+/// A field that isn't the shape spyc reads is absent, and the rest of its
+/// record counts: `approval_policy` is a name or an object.
+#[test]
+fn an_odd_shape_costs_a_record_only_that_field() {
+    let context = record(
+        "turn_context",
+        json!({"turn_id": ["turn"], "model": "gpt-5", "effort": 3,
+               "approval_policy": {"granular": {}}, "sandbox_policy": "read-only"}),
+        1,
+    );
+    let Some(metrics::Event::Context { turn_id, mode, .. }) = decode(&context) else {
+        panic!("{context}");
+    };
+    assert_eq!(turn_id, None);
+    assert_eq!(mode.model.as_deref(), Some("gpt-5"));
+    assert_eq!(
+        (mode.effort, mode.approval, mode.sandbox),
+        (None, None, None)
+    );
+
+    let output = |output: Value| {
+        record(
+            "response_item",
+            json!({"type": "function_call_output", "call_id": "call-1", "output": output}),
+            1,
+        )
+    };
+    let plain = decode(&output(json!("done")));
+    assert!(plain.is_some());
+    for odd in [
+        json!(null),
+        json!([{"text": "done"}]),
+        json!({"a": [1, {}]}),
+    ] {
+        assert_eq!(decode(&output(odd)), plain);
+    }
+}
+
 #[test]
 fn foreign_records_and_closed_or_rebound_panes_cannot_supply_metrics() {
     let mut foreign = usage(10, 1);
     foreign["payload"]["thread_id"] = json!("other-thread");
     foreign["payload"]["session_id"] = json!("other-thread");
-    assert!(metrics::decode(&foreign, THREAD).is_none());
+    assert!(decode(&foreign).is_none());
     let (home, path) = rollout();
     append(&path, &usage(10, 1));
     let live = binding(home.path().to_owned());

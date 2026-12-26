@@ -112,9 +112,10 @@ pub(super) fn paged(app: &App) -> Option<PathBuf> {
     app.view.project().pager.as_ref()?.source_path.clone()
 }
 
-/// Run the directory changes in `effects` inline, as the executor does.
+/// Run the directory changes in `effects` inline, as the executor and the
+/// workers do.
 pub(super) fn change_dirs(app: &mut App, effects: Vec<Effect>) {
-    for effect in effects {
+    for effect in app.open_folders(effects) {
         if let Effect::ChangeDir {
             path,
             focus,

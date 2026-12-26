@@ -216,7 +216,7 @@ const IGNORED_SHOW_NOTHING: &str =
 /// Build the `:why-git` report (see [`cmd_why_git`]). Reads per-column git
 /// state plus a couple of `stat`s on each column's live gitdir to compare
 /// against its poll cache — the `→ next poll` verdict mirrors
-/// `refresh_git_state_for`'s short-circuit condition.
+/// `AppState::take_look`'s short-circuit condition.
 fn why_git_lines(app: &App) -> Vec<String> {
     use super::state::Side;
     let mut out = vec![
@@ -298,7 +298,7 @@ fn why_git_lines(app: &App) -> Vec<String> {
             let time = epoch_secs(*time);
             out.push(format!("    excludes:   {} mtime={time}", file.display()));
         }
-        // Mirrors `refresh_git_state_for`: skip the walk iff a full cached key
+        // Mirrors `AppState::take_look`: skip the walk iff a full cached key
         // equals the (both-present) on-disk key and no rewalk is forced.
         let short_circuits = matches!(cache_key, Some((ci, ch)) if live_idx == Some(ci) && live_head == Some(ch))
             && !gc.pending_worktree_rewalk;

@@ -64,6 +64,8 @@ pub(super) const fn pane_suspend_key_action(
 }
 
 impl App {
+    /// A key as it arrives: what is done once for each, then what it does
+    /// ([`Self::dispatch_key`]). One held for a folder arrives only here.
     pub fn handle_key(&mut self, key: KeyEvent) -> Result<Vec<Effect>> {
         // A mouse text selection is a transient, pointer-made thing: the next
         // keyboard action retires it, the way a terminal's own selection clears when
@@ -122,7 +124,12 @@ impl App {
         {
             self.view.focus_chord_completed = None;
         }
+        self.dispatch_key(key)
+    }
 
+    /// What a key that has arrived does: as it does, or once the folder it was
+    /// held for is open, or once the menu or question it was typed at has gone.
+    pub(in crate::app) fn dispatch_key(&mut self, key: KeyEvent) -> Result<Vec<Effect>> {
         // Any keypress clears a lingering flash message.
         self.state.flash = None;
         // Per-turn; the pager sink re-arms it (#166 flash relocation).
@@ -287,12 +294,16 @@ impl App {
         Ok(Vec::new())
     }
 
-    /// A key the inventory or graveyard view in the column takes itself: `Some`
+    /// A key held for a folder on its way in ([`Self::held_for_folder`]), or one
+    /// the inventory or graveyard view in the column takes itself: `Some`
     /// with its effects, `None` for the resolver. A chord's next key, and a
     /// prefix that arms one from the pane, are the resolver's, never a view's:
     /// the inventory's `x`, `p` and `Esc` also end `^a x`, `^a p` and `^a Esc`
     /// (#963).
     fn view_key(&mut self, key: KeyEvent) -> Option<Vec<Effect>> {
+        if self.held_for_folder(&crossterm::event::Event::Key(key)) {
+            return Some(Vec::new());
+        }
         let views_own = !super::util::is_spyc_meta_when_pane_focused(
             key,
             self.state.resolver.is_pending(),
@@ -439,6 +450,11 @@ impl App {
                 std::mem::discriminant(&self.state.mode),
             ));
         }
+        self.dispatch_paste(text)
+    }
+
+    /// [`Self::dispatch_key`], for a paste.
+    pub(in crate::app) fn dispatch_paste(&mut self, text: String) -> Vec<Effect> {
         let snap = self.route_snapshot();
         match route::route_input(snap, route::InputKind::Paste) {
             // ── modal sinks ──
@@ -470,7 +486,7 @@ impl App {
             // where it would have with none open.
             route::InputSink::Menu => {
                 self.clear_chord_hint();
-                self.handle_paste(text)
+                self.dispatch_paste(text)
             }
             // No text sink — swallow (don't leak to the bottom pane). Quick-
             // select / harpoon / the image gallery are single-key menus;
@@ -537,6 +553,9 @@ impl App {
                 Vec::new()
             }
             route::InputSink::Resolver => {
+                if self.held_for_folder(&crossterm::event::Event::Paste(text.clone())) {
+                    return Vec::new();
+                }
                 // File-list normal mode — nowhere sensible to send a paste.
                 // Some terminals wrap rapid-fire keystrokes in bracketed paste,
                 // so flash rather than silently drop.
@@ -657,9 +676,7 @@ impl App {
                         self.state.cur().list_generation.wrapping_add(1);
                 }
             }
-            BoundAction::Jump(path) => {
-                let _ = self.state.jump_to(path);
-            }
+            BoundAction::Jump(path) => return Ok(self.jump_to(path)),
             BoundAction::Command(cmd) => {
                 // Dispatch exactly like typed `:` input (table commands +
                 // `:!`/`:;` shell). Gated to $HOME config via `is_executing`.

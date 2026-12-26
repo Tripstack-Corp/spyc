@@ -8,7 +8,7 @@ use super::{Pane, engine};
 impl Pane {
     /// The kitty keyboard flags the program pushed, in force on its screen.
     pub fn kitty_keyboard_flags(&self) -> u8 {
-        engine::Engine::kitty_keyboard_flags(&*self.lock_parser())
+        self.modes.get().kitty_flags
     }
 
     /// After output: a program that just pushed kitty keyboard flags owns them,
@@ -29,6 +29,10 @@ impl Pane {
     /// foreground pushed its flags (#1176); `None` sends it the legacy way.
     pub(super) fn kitty_key(&mut self, key: crossterm::event::KeyEvent) -> Option<Vec<u8>> {
         let flags = self.kitty_keyboard_flags();
+        if flags == 0 {
+            self.kitty_owner = None;
+            return None;
+        }
         let fg = self.foreground_pgrp();
         let (route, owner) = kitty_route(flags, self.kitty_owner, fg, group_alive);
         self.kitty_owner = owner;
@@ -71,6 +75,9 @@ impl Pane {
     /// next only once the program has pushed its flags past it (#2029).
     pub(super) fn take_kitty_answer(&mut self) {
         use std::sync::mpsc::TryRecvError;
+        if !self.kitty_answer_pending() {
+            return;
+        }
         if let Some(answer) = &self.kitty_owner_asked {
             match answer.try_recv() {
                 Ok(owner) => {

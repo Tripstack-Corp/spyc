@@ -35,11 +35,14 @@ mod dispatch;
 pub mod events;
 pub use events::{Event, EventKind, EventLog, Origin};
 mod flash;
+pub mod folder;
 mod git;
 mod git_cache;
+mod git_look;
 mod homes;
 pub use git_cache::WatchReach;
 pub use git_cache::{GitCache, GitState, GitStatusCache, GitWorkerRequest, GitWorkerResult};
+pub use git_look::{GitLook, GitLooks};
 mod listing;
 mod navigation;
 mod pending_images;
@@ -419,6 +422,8 @@ pub struct AppState {
     /// `spyc -c` commands not yet run: they wait for startup to settle
     /// (`App::settle_startup_commands`).
     pub startup_commands: Vec<String>,
+    /// What the openings of folders keep between them (#60).
+    pub(in crate::app) folders: folder::Folders,
     pub frecency: Frecency,
     /// How much of the keymap the user has learned, global like `frecency`: what
     /// fades a menu's hint and retires the status bar's `. menu`. Written by
@@ -453,6 +458,8 @@ pub struct AppState {
     /// itself. With it, a walk is asked for in the column's
     /// `pending_git_requests`; without it, the walk runs inline.
     pub git_worker_available: bool,
+    /// The looks at the repositories on screen, one out at a time for each.
+    pub git_looks: GitLooks,
     /// How far down the watcher hears, by listing, as it last said.
     pub watch_reach: WatchReach,
 }
@@ -598,6 +605,29 @@ impl AppState {
             .collect()
     }
 
+    /// Whether a column of any project is opening a folder.
+    #[cfg(test)]
+    pub(in crate::app) fn a_folder_is_opening(&self) -> bool {
+        self.projects.iter().any(|p| {
+            let mut columns = std::iter::once(&p.left).chain(p.right.as_ref());
+            columns.any(|column| column.opening.is_some())
+        })
+    }
+
+    /// Note, for each folder being opened, what its read may lack: any change
+    /// `heard` now, and all of them in a project the user isn't in.
+    pub(in crate::app) fn note_unheard_by_openings(&mut self, heard: bool) {
+        let active = self.active;
+        for project in &mut self.projects {
+            let missed = heard || project.id != active;
+            for column in std::iter::once(&mut project.left).chain(project.right.as_mut()) {
+                if let Some(opening) = column.opening.as_mut() {
+                    opening.unheard |= missed;
+                }
+            }
+        }
+    }
+
     /// Every live column of every open project, mutably.
     pub fn every_column_mut(&mut self) -> impl Iterator<Item = &mut Commander> {
         self.projects
@@ -691,6 +721,23 @@ impl AppState {
     /// Open `commander` as the second column, replacing one already open.
     pub fn open_second(&mut self, commander: Commander) {
         self.active_project_mut().right = Some(commander);
+    }
+
+    /// Put `commander`, if any, in the active project's right column, and
+    /// return the one it takes the place of.
+    pub fn swap_right(&mut self, commander: Option<Commander>) -> Option<Commander> {
+        std::mem::replace(&mut self.active_project_mut().right, commander)
+    }
+
+    /// The folders `project`'s columns are opening.
+    pub(in crate::app) fn openings_in(
+        &self,
+        project: ProjectId,
+    ) -> impl Iterator<Item = &folder::Opening> {
+        self.project(project)
+            .into_iter()
+            .flat_map(|p| std::iter::once(&p.left).chain(p.right.as_ref()))
+            .filter_map(|column| column.opening.as_ref())
     }
 
     /// Close the second column. `false` when none was open.
@@ -874,6 +921,10 @@ impl AppState {
             harpoon_filter_set: std::collections::HashSet::new(),
             pending_ghosts: std::collections::HashSet::new(),
             restored_cursor: None,
+            unread: false,
+            unwatched: false,
+            installs: 0,
+            opening: None,
         };
         let pane = PaneLayout {
             pane_height_pct: 30,
@@ -897,6 +948,7 @@ impl AppState {
             in_background: false,
             last_project: None,
             git_worker_available: false,
+            git_looks: GitLooks::default(),
             watch_reach: WatchReach::default(),
             inventory: Inventory::new(),
             marks: Marks::default(),
@@ -933,6 +985,7 @@ impl AppState {
             session_pick: None,
             taking_over: None,
             startup_commands: Vec::new(),
+            folders: folder::Folders::default(),
             frecency: Frecency::default(),
             learned: crate::state::Learned::load(),
         }

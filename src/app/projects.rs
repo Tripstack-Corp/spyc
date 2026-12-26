@@ -593,6 +593,9 @@ impl App {
         let mut owners = HashSet::new();
         let closes = self.closes().clone();
         if let Some(mut project) = self.runtime.remove_project(id) {
+            for answer in std::mem::take(&mut project.folder_answers) {
+                answer.end();
+            }
             if let Some(tabs) = project.pane_tabs.as_mut() {
                 owners.extend(tabs.tabs().iter().map(|t| t.info.claim_owner.clone()));
                 while tabs.remove_at(0, &closes) {}

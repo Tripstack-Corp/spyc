@@ -351,13 +351,13 @@ document exceptions).
 If a feature feels like it needs a *new* surface, the answer is
 usually that an existing surface should be extended.
 
-### No spinners on the hot path (yet)
+### No spinners on the hot path
 
 Idle dps target is 0. Anything that polls — file watcher, capture
 streams, MCP socket — runs in a thread and pushes events; the
-loop only redraws when something changed. When background loading
-lands (tracked in Issues), the spinner is a single-row prompt-area
-indicator with a >50ms threshold so the common case never sees it.
+loop only redraws when something changed. A folder that takes over 50 ms to
+open is named in the prompt row, once and without animation, so the common
+case never sees it and a slow one costs a single frame.
 
 ## Status segments: grammar
 

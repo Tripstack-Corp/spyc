@@ -19,14 +19,16 @@
 //!   (`Hosts::end_all`);
 //! - `SIGTERM` or `SIGHUP` to spyc, a closed window's or a logout's: the
 //!   handler, which can take no lock, signals the groups in [`LEADERS`]
-//!   ([`end_from_a_signal_handler`]);
+//!   ([`end_from_a_signal_handler`]). It waits for a master that is being
+//!   started, whose pid isn't there yet, and no other starts after it;
 //! - its link's end, or its keepalive's.
 //!
 //! A spyc ended by `SIGKILL` or a crash that runs no handler leaves its
 //! masters running (#2278).
 
+use std::marker::PhantomData;
 use std::process::{Child, Command};
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions};
@@ -40,6 +42,24 @@ pub const MOST: usize = 64;
 static LEADERS: [AtomicI32; MOST] = [const { AtomicI32::new(0) }; MOST];
 /// A place in [`LEADERS`] taken by a master not started yet.
 const TAKEN: i32 = -1;
+
+/// Set as the signal handler begins: no place is given after it.
+static ENDING: AtomicBool = AtomicBool::new(false);
+/// The process whose masters [`LEADERS`] holds. One forked from it has a copy
+/// in which a start under way never ends.
+static OURS: AtomicU32 = AtomicU32::new(0);
+
+/// How often the signal handler looks again at a master being started.
+static LOOK_AGAIN: libc::timespec = libc::timespec {
+    tv_sec: 0,
+    tv_nsec: 5_000_000,
+};
+/// How many times: two seconds, which a start takes only when something is
+/// wrong.
+const LOOKS: usize = 400;
+/// What the handler leaves in spyc's log when it gave up on a start.
+const LEFT: &[u8] =
+    b"spyc: ended while an ssh to a remote host was still being started: it may run on\n";
 
 /// How long a master sent `SIGTERM` has before its group is killed.
 const END_WAIT: Duration = Duration::from_secs(2);
@@ -69,21 +89,65 @@ pub fn apart(command: &mut Command) {
     }
 }
 
+/// Why there is no [`Place`].
+pub enum NoPlace {
+    /// [`MOST`] masters run.
+    Full,
+    /// A signal is ending spyc.
+    Ending,
+}
+
 /// A place in [`LEADERS`] for a master about to start, given back when
 /// dropped unused.
-pub struct Place(&'static AtomicI32);
+pub struct Place {
+    at: &'static AtomicI32,
+    signals: ElsewhereSignals,
+}
 
 impl Place {
-    /// A free place; `None` with [`MOST`] masters running.
-    pub fn take() -> Option<Self> {
-        LEADERS
+    /// A free place.
+    pub fn take() -> Result<Self, NoPlace> {
+        OURS.store(std::process::id(), Ordering::SeqCst);
+        Self::take_from(&LEADERS, &ENDING)
+    }
+
+    fn take_from(
+        leaders: &'static [AtomicI32; MOST],
+        ending: &AtomicBool,
+    ) -> Result<Self, NoPlace> {
+        // First: the handler on this thread would wait for a start it keeps
+        // from going on.
+        let signals = ElsewhereSignals::now();
+        let at = leaders
             .iter()
             .find(|place| {
                 place
                     .compare_exchange(0, TAKEN, Ordering::SeqCst, Ordering::SeqCst)
                     .is_ok()
             })
-            .map(Self)
+            .ok_or(NoPlace::Full)?;
+        let place = Self { at, signals };
+        // Looked at once the place is taken, as the handler looks at the
+        // places once this is set: one of the two sees the other.
+        if ending.load(Ordering::SeqCst) {
+            return Err(NoPlace::Ending);
+        }
+        Ok(place)
+    }
+
+    /// Have `command`, the master's, take signals as this thread did before.
+    pub fn signals_as_before(&self, command: &mut Command) {
+        use std::os::unix::process::CommandExt as _;
+        let before = self.signals.before;
+        // SAFETY: the closure runs in the forked child before `exec`, where
+        // only async-signal-safe calls may run: `pthread_sigmask` is on
+        // POSIX's list, and `before` is a set it filled in.
+        unsafe {
+            command.pre_exec(move || {
+                libc::pthread_sigmask(libc::SIG_SETMASK, &raw const before, std::ptr::null_mut());
+                Ok(())
+            });
+        }
     }
 
     /// `child`, a master just started from a command made [`apart`], in
@@ -93,9 +157,9 @@ impl Place {
             .ok()
             .and_then(Pid::from_raw)
             .expect("a child's pid is a positive number");
-        self.0.store(group.as_raw_pid(), Ordering::SeqCst);
+        self.at.store(group.as_raw_pid(), Ordering::SeqCst);
         Leader {
-            place: self.0,
+            place: self.at,
             group,
             child,
         }
@@ -106,8 +170,50 @@ impl Drop for Place {
     fn drop(&mut self) {
         // Holds nothing once `lead` has put the group there.
         let _ = self
-            .0
+            .at
             .compare_exchange(TAKEN, 0, Ordering::SeqCst, Ordering::SeqCst);
+    }
+}
+
+/// `SIGTERM` and `SIGHUP` kept off this thread while it lives: another of
+/// spyc's takes them.
+struct ElsewhereSignals {
+    before: libc::sigset_t,
+    /// A mask is its thread's.
+    _here: PhantomData<*const ()>,
+}
+
+impl ElsewhereSignals {
+    fn now() -> Self {
+        // SAFETY: `sigset_t` is plain data, for which zeroes are a value, and
+        // each call is handed sets that live across it. None can fail with
+        // these arguments.
+        let before = unsafe {
+            let mut two: libc::sigset_t = std::mem::zeroed();
+            let mut before: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&raw mut two);
+            libc::sigaddset(&raw mut two, libc::SIGTERM);
+            libc::sigaddset(&raw mut two, libc::SIGHUP);
+            libc::pthread_sigmask(libc::SIG_BLOCK, &raw const two, &raw mut before);
+            before
+        };
+        Self {
+            before,
+            _here: PhantomData,
+        }
+    }
+}
+
+impl Drop for ElsewhereSignals {
+    fn drop(&mut self) {
+        // SAFETY: `before` is the set `now` had filled in for this thread.
+        unsafe {
+            libc::pthread_sigmask(
+                libc::SIG_SETMASK,
+                &raw const self.before,
+                std::ptr::null_mut(),
+            );
+        }
     }
 }
 
@@ -159,15 +265,77 @@ impl Leader {
 }
 
 /// End every master from `SIGTERM`'s and `SIGHUP`'s handler, which ends
-/// spyc straight after.
+/// spyc straight after. One being started is waited for, two seconds at
+/// most; spyc's log says so when that wasn't enough.
 ///
-/// Async-signal-safe: an atomic swap and a bare system call for each, with no
-/// lock and no allocation.
+/// Async-signal-safe: atomics and bare system calls (`kill`, `getpid`,
+/// `nanosleep`, `write`), with no lock and no allocation.
 pub fn end_from_a_signal_handler() {
-    for place in &LEADERS {
-        let group = place.swap(0, Ordering::SeqCst);
-        if let Some(group) = Pid::from_raw(group.max(0)) {
-            let _ = rustix::process::kill_process_group(group, Signal::TERM);
+    ENDING.store(true, Ordering::SeqCst);
+    for _ in 0..LOOKS {
+        let mut starting = false;
+        for place in &LEADERS {
+            let group = place.load(Ordering::SeqCst);
+            if group == TAKEN {
+                starting = true;
+                continue;
+            }
+            // Zeroed first, which tells `Leader::end` not to reap it.
+            let taken = place.compare_exchange(group, 0, Ordering::SeqCst, Ordering::SeqCst);
+            if let (Some(group), Ok(_)) = (Pid::from_raw(group), taken) {
+                let _ = rustix::process::kill_process_group(group, Signal::TERM);
+            }
         }
+        if !starting || std::process::id() != OURS.load(Ordering::SeqCst) {
+            return;
+        }
+        // SAFETY: `nanosleep` reads a constant and writes nothing back.
+        unsafe { libc::nanosleep(&raw const LOOK_AGAIN, std::ptr::null_mut()) };
+    }
+    // SAFETY: `write` is handed a constant and its length. A failure can't be
+    // told to anyone.
+    unsafe { libc::write(libc::STDERR_FILENO, LEFT.as_ptr().cast(), LEFT.len()) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whether this thread takes `SIGTERM` and `SIGHUP`.
+    fn takes_them() -> [bool; 2] {
+        let now = ElsewhereSignals::now();
+        [libc::SIGTERM, libc::SIGHUP].map(|signal| {
+            // SAFETY: `sigismember` reads a set `now` filled in.
+            unsafe { libc::sigismember(&raw const now.before, signal) == 0 }
+        })
+    }
+
+    #[test]
+    fn no_place_is_given_once_a_signal_is_ending_spyc() {
+        static LEADERS: [AtomicI32; MOST] = [const { AtomicI32::new(0) }; MOST];
+        let ending = AtomicBool::new(false);
+        assert!(Place::take_from(&LEADERS, &ending).is_ok(), "premise");
+        ending.store(true, Ordering::SeqCst);
+        let refused = Place::take_from(&LEADERS, &ending);
+        assert!(matches!(refused, Err(NoPlace::Ending)));
+        assert!(
+            LEADERS
+                .iter()
+                .all(|place| place.load(Ordering::SeqCst) == 0),
+            "the handler waits for none it was refused"
+        );
+        assert_eq!(takes_them(), [true, true]);
+    }
+
+    /// The handler on the thread that starts a master would wait for a start
+    /// that can't go on.
+    #[test]
+    fn a_thread_starting_a_master_leaves_the_signals_to_others() {
+        static LEADERS: [AtomicI32; MOST] = [const { AtomicI32::new(0) }; MOST];
+        assert_eq!(takes_them(), [true, true], "premise");
+        let place = Place::take_from(&LEADERS, &AtomicBool::new(false));
+        assert_eq!(takes_them(), [false, false]);
+        drop(place);
+        assert_eq!(takes_them(), [true, true]);
     }
 }

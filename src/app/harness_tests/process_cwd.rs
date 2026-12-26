@@ -54,7 +54,8 @@ fn type_str(app: &mut App, text: &str) {
 /// `Enter` on `dir`'s row.
 fn enter(app: &mut App, dir: &Path) {
     app.state.focus_on_path(dir);
-    press(app, KeyCode::Enter);
+    let effects = press(app, KeyCode::Enter);
+    run(app, effects);
     assert_eq!(
         app.state.cur().listing.dir,
         dir,
@@ -62,7 +63,7 @@ fn enter(app: &mut App, dir: &Path) {
     );
 }
 
-/// Run `effects` through the loop's executor.
+/// Run `effects` through the loop's executor, and land the folders they open.
 pub(super) fn run(app: &mut App, effects: Vec<Effect>) {
     use ratatui::{Terminal, TerminalOptions, Viewport, backend::CrosstermBackend, layout::Rect};
     let mut terminal = Terminal::with_options(
@@ -78,7 +79,11 @@ pub(super) fn run(app: &mut App, effects: Vec<Effect>) {
         reader_done: std::sync::Arc::default(),
         reader: std::thread::current(),
     };
-    app.run_effects(effects, &mut terminal, &fg);
+    let mut effects = effects;
+    while !effects.is_empty() {
+        app.run_effects(effects, &mut terminal, &fg);
+        effects = app.land_open_folders();
+    }
 }
 
 /// Wait until process `pid` runs in `dir`. A bound for a broken spawn, not a
@@ -259,7 +264,8 @@ fn a_relative_jump_after_a_navigation_goes_there_from_the_column() {
 
         press(&mut app, KeyCode::Char('J'));
         type_str(&mut app, "agent_hud");
-        press(&mut app, KeyCode::Enter);
+        let effects = press(&mut app, KeyCode::Enter);
+        run(&mut app, effects);
 
         assert_eq!(
             app.state.cur().listing.dir,
@@ -287,7 +293,8 @@ fn a_relative_jump_history_entry_goes_there_from_the_column() {
             app.view.pending_jump_history.is_some(),
             "`Space` in the `J` prompt opened no jump history"
         );
-        press(&mut app, KeyCode::Enter);
+        let effects = press(&mut app, KeyCode::Enter);
+        run(&mut app, effects);
 
         assert_eq!(
             app.state.cur().listing.dir,

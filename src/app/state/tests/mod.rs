@@ -13,6 +13,7 @@ use crate::state::Mark;
 
 mod apply;
 mod dispatch;
+mod folder;
 mod navigation;
 
 /// Build a minimal `AppState` for testing. Uses an empty listing
@@ -109,6 +110,7 @@ fn refreshed_listing_keeps_the_columns_sort_order() {
         dir,
         entries,
         truncated: false,
+        as_of: None,
     };
     fresh.sort(SortMode::Name, false);
     s.apply_refreshed_listing(fresh);
@@ -152,6 +154,7 @@ fn listing_of(names: &[&str]) -> crate::fs::Listing {
         dir,
         entries,
         truncated: false,
+        as_of: None,
     };
     listing.sort(SortMode::Name, false);
     listing
@@ -332,7 +335,7 @@ fn chdir_clears_dir_scoped_pending_ghosts() {
 
     let mut s = test_state();
     // Drive the RIGHT (non-focused) column.
-    let right = Commander::for_dir(&a, &s.active_project().config).unwrap();
+    let right = Commander::showing(Listing::read(&a).unwrap(), &s.active_project().config);
     s.active_project_mut().right = Some(right);
     s.active_project_mut()
         .right
@@ -351,158 +354,6 @@ fn chdir_clears_dir_scoped_pending_ghosts() {
             .pending_ghosts
             .is_empty(),
         "pending ghosts are dir-scoped and clear on chdir"
-    );
-}
-
-#[test]
-fn reset_orphaned_columns_snaps_a_removed_worktree_column_home() {
-    let tmp = tempfile::tempdir().unwrap();
-    let home = std::fs::canonicalize(tmp.path()).unwrap();
-    let sub = home.join("wt");
-    std::fs::create_dir(&sub).unwrap();
-
-    let mut s = test_state();
-    // Left (focused) sits in a real dir; Right sits in the soon-removed worktree.
-    let left = Commander::for_dir(&home, &s.active_project().config).unwrap();
-    let right = Commander::for_dir(&sub, &s.active_project().config).unwrap();
-    s.active_project_mut().left = left;
-    s.active_project_mut().right = Some(right);
-    s.active_project_mut().home = Some(home.clone());
-
-    // Simulate the worktree removal: Right's dir no longer exists.
-    std::fs::remove_dir_all(&sub).unwrap();
-    s.reset_orphaned_columns_to_home();
-
-    // Right snapped back to home (non-focused → no process-cwd change); Left
-    // (valid + focused) is left untouched.
-    assert_eq!(s.active_project().right.as_ref().unwrap().listing.dir, home);
-    assert_eq!(s.active_project().left.listing.dir, home);
-}
-
-/// A plain `refresh_listing` (the fs-event / poll path) must self-heal a column
-/// whose cwd was deleted *externally* — a raw `git worktree remove`, `rm -rf`,
-/// or another agent — not just spyc's own `remove_worktree`. This pins the
-/// wiring that keeps a pane from being stranded in a deleted worktree.
-/// (Deletes the non-focused Right column; the heal logic is identical for
-/// either side.)
-#[test]
-fn refresh_listing_self_heals_a_column_whose_dir_was_deleted() {
-    let tmp = tempfile::tempdir().unwrap();
-    let home = std::fs::canonicalize(tmp.path()).unwrap();
-    let sub = home.join("wt");
-    std::fs::create_dir(&sub).unwrap();
-
-    let mut s = test_state();
-    let left = Commander::for_dir(&home, &s.active_project().config).unwrap();
-    s.active_project_mut().left = left;
-    let right = Commander::for_dir(&sub, &s.active_project().config).unwrap();
-    s.active_project_mut().right = Some(right);
-    s.active_project_mut().home = Some(home.clone());
-
-    // Remove Right's dir WITHOUT going through spyc (the external-removal case).
-    std::fs::remove_dir_all(&sub).unwrap();
-
-    s.refresh_listing();
-
-    assert_eq!(
-        s.active_project().right.as_ref().unwrap().listing.dir,
-        home,
-        "refresh_listing snaps a column off a deleted dir back to PROJECT_HOME"
-    );
-    assert!(
-        s.flash
-            .as_ref()
-            .is_some_and(|f| f.text.contains("directory not found")),
-        "flashes the heal notice, got {:?}",
-        s.flash
-    );
-}
-
-/// A column sent home lists home. The rows are what is drawn and what the keys
-/// act on, so the directory alone isn't enough: the column without the
-/// keyboard kept the deleted folder's rows. Both ways the loop heals one: a
-/// watcher's refresh sends it home and reads off the loop, any other reads
-/// here.
-#[test]
-fn a_column_sent_home_lists_its_new_folder() {
-    let heals: [fn(&mut AppState); 2] = [
-        AppState::reset_orphaned_columns_to_home,
-        AppState::refresh_listing,
-    ];
-    for (case, heal) in heals.into_iter().enumerate() {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = std::fs::canonicalize(tmp.path()).unwrap();
-        let sub = home.join("wt");
-        std::fs::create_dir(&sub).unwrap();
-        std::fs::write(sub.join("gone.txt"), "").unwrap();
-        std::fs::write(home.join("kept.txt"), "").unwrap();
-
-        let mut s = test_state();
-        let left = Commander::for_dir(&home, &s.active_project().config).unwrap();
-        let right = Commander::for_dir(&sub, &s.active_project().config).unwrap();
-        s.active_project_mut().left = left;
-        s.active_project_mut().right = Some(right);
-        s.active_project_mut().home = Some(home.clone());
-        s.rebuild_rows_for(Side::Left);
-        s.rebuild_rows_for(Side::Right);
-        let listed = |s: &AppState, side| -> Vec<PathBuf> {
-            s.col(side).rows.iter().map(|r| r.path.clone()).collect()
-        };
-        assert_eq!(s.focused_side(), Side::Left, "premise");
-        assert_eq!(listed(&s, Side::Right), [sub.join("gone.txt")], "premise");
-        let drawn = s.col(Side::Right).list_generation;
-
-        std::fs::remove_dir_all(&sub).unwrap();
-        heal(&mut s);
-
-        assert_eq!(
-            listed(&s, Side::Right),
-            [home.join("kept.txt")],
-            "case {case}"
-        );
-        assert_ne!(
-            s.col(Side::Right).list_generation,
-            drawn,
-            "case {case}: its row cache still holds the old rows"
-        );
-    }
-}
-
-/// When PROJECT_HOME is *also* unavailable, the heal must not be a no-op (which
-/// would leave the column stranded — the very bug this fixes). It falls back to
-/// the orphaned dir's nearest existing ancestor so the column always lands
-/// somewhere real. (Non-focused Right column → chdir-free.)
-#[test]
-fn reset_orphaned_falls_back_to_nearest_ancestor_when_home_is_gone() {
-    let tmp = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(tmp.path()).unwrap();
-    let deep = base.join("a").join("b").join("c");
-    std::fs::create_dir_all(&deep).unwrap();
-
-    let mut s = test_state();
-    let left = Commander::for_dir(&base, &s.active_project().config).unwrap();
-    s.active_project_mut().left = left;
-    let right = Commander::for_dir(&deep, &s.active_project().config).unwrap();
-    s.active_project_mut().right = Some(right);
-    // PROJECT_HOME unset → the heal must fall back to an ancestor, not no-op.
-    s.active_project_mut().home = None;
-
-    // Remove b/ (and c/ under it), leaving `a` as the nearest existing ancestor.
-    std::fs::remove_dir_all(base.join("a").join("b")).unwrap();
-
-    s.reset_orphaned_columns_to_home();
-
-    assert_eq!(
-        s.active_project().right.as_ref().unwrap().listing.dir,
-        base.join("a"),
-        "falls back to the nearest existing ancestor when PROJECT_HOME is gone"
-    );
-    assert!(
-        s.flash
-            .as_ref()
-            .is_some_and(|f| f.text.contains("moved to")),
-        "ancestor landing flashes 'moved to', not 'project home', got {:?}",
-        s.flash
     );
 }
 
@@ -1121,8 +972,8 @@ fn throttled_worktree_edit_converges_on_next_poll() {
 /// It bumps the generation, enqueues exactly one request into the outbox
 /// (`pending_git_requests`), stamps `last_git_request_at`, and returns an
 /// empty map for this frame — the real markers arrive later via
-/// `git_result_rx`. Locks the outbox contract `flush_git_requests`
-/// (and the run loop) depend on after git_worker_tx moved to the Runtime.
+/// `git_worker.results`. Locks the outbox contract `flush_git_requests`
+/// (and the run loop) depend on.
 #[test]
 fn git_worker_available_enqueues_request_instead_of_spawning() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1155,7 +1006,8 @@ fn git_worker_available_enqueues_request_instead_of_spawning() {
         .clear();
     let gen_before = s.active_project().left.git_cache.git_generation;
 
-    let map = s.git_file_statuses_cached(crate::app::state::Side::Left, &root, false);
+    let key = s.compute_git_mtime_key_fast(crate::app::state::Side::Left);
+    let map = s.git_file_statuses_cached(crate::app::state::Side::Left, &root, false, key);
 
     assert!(
         map.is_empty(),
@@ -1254,7 +1106,7 @@ fn forced_rewalk_keeps_stale_markers_and_star_instead_of_blanking() {
         .clear();
     let gen_before = s.active_project().left.git_cache.git_generation;
 
-    let map = s.git_file_statuses_cached(Side::Left, &root, true);
+    let map = s.git_file_statuses_cached(Side::Left, &root, true, Some((idx, head)));
 
     // The markers survive the async window — NOT blanked (the flicker fix).
     assert!(

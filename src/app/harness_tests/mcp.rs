@@ -212,6 +212,7 @@ fn mcp_create_worktree_open_opens_column_b() {
             }
             crate::mcp_cmd::McpResponse::Error { message } => panic!("create errored: {message}"),
         };
+        app.land_open_folders();
         let b = app
             .state
             .active_project()
@@ -495,8 +496,7 @@ fn mcp_open_worktree_resolves_a_relative_path_against_project_home() {
         let mut app = App::test_app(a.clone());
         app.state.active_project_mut().home = Some(a.clone());
         browse(&mut app, &b);
-        let resp = app
-            .execute_mcp_command(crate::mcp_cmd::McpCommand::OpenWorktree { path: "sub".into() });
+        let resp = app.answer_to(crate::mcp_cmd::McpCommand::OpenWorktree { path: "sub".into() });
         assert!(matches!(resp, McpResponse::Ok { .. }), "{resp:?}");
         let opened = app
             .state
@@ -569,6 +569,7 @@ fn mcp_remove_worktree_tears_down_and_resets_occupied_column() {
             "removes a worktree even with a column inside it: {removed:?}"
         );
         assert!(!path.exists(), "worktree dir removed");
+        app.land_open_folders();
         assert_eq!(
             app.state
                 .active_project()
@@ -599,7 +600,7 @@ fn mcp_open_worktree_opens_column_b() {
             "single column to start"
         );
 
-        let resp = app.execute_mcp_command(crate::mcp_cmd::McpCommand::OpenWorktree {
+        let resp = app.answer_to(crate::mcp_cmd::McpCommand::OpenWorktree {
             path: wt.display().to_string(),
         });
         assert!(
@@ -844,6 +845,7 @@ fn created_worktree_outcome(
             flash: Some(format!("[mcp] created worktree {} (wt)", path.display())),
             mutated: true,
             open_path: open.then(|| path.to_path_buf()),
+            removed: None,
             created_path: Some(path.to_path_buf()),
         },
         completion,
@@ -873,6 +875,7 @@ fn a_created_worktree_opens_b_only_in_the_project_that_asked() {
         let outcome = created_worktree_outcome(&tree, true, WorktreeCompletion::Mcp(tx), foreign);
         app.runtime.worktree_results.land(outcome);
         assert!(app.apply_worktree_outcomes());
+        app.land_open_folders();
         assert!(
             rx.try_recv().is_ok(),
             "the agent is answered whichever project is active"
@@ -892,6 +895,7 @@ fn a_created_worktree_opens_b_only_in_the_project_that_asked() {
         let outcome = created_worktree_outcome(&tree, true, WorktreeCompletion::Mcp(tx), active);
         app.runtime.worktree_results.land(outcome);
         assert!(app.apply_worktree_outcomes());
+        app.land_open_folders();
         assert!(rx.try_recv().is_ok());
         assert_eq!(
             app.state
@@ -938,6 +942,7 @@ fn a_w_n_worktree_is_entered_only_by_the_project_that_asked() {
         );
         app.runtime.worktree_results.land(outcome);
         assert!(app.apply_worktree_outcomes());
+        app.land_open_folders();
         assert_eq!(
             app.state.cur().listing.dir,
             home,
@@ -972,6 +977,7 @@ fn a_worktree_that_fails_to_open_in_b_keeps_its_error_on_screen() {
         let outcome = created_worktree_outcome(&gone, true, WorktreeCompletion::Mcp(tx), active);
         app.runtime.worktree_results.land(outcome);
         assert!(app.apply_worktree_outcomes());
+        app.land_open_folders();
         assert!(rx.try_recv().is_ok());
         assert!(app.state.active_project().right.is_none());
         let flash = app.state.flash.as_ref().expect("a flash");
@@ -1000,7 +1006,7 @@ fn open_worktree_reports_a_b_that_failed_to_open() {
         // A process that can read it anyway (root) can't build this case.
         let readable = std::fs::read_dir(&locked).is_ok();
         let mut app = App::test_app(home);
-        let resp = app.execute_mcp_command(crate::mcp_cmd::McpCommand::OpenWorktree {
+        let resp = app.answer_to(crate::mcp_cmd::McpCommand::OpenWorktree {
             path: locked.display().to_string(),
         });
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1021,7 +1027,7 @@ fn mcp_open_worktree_rejects_non_dir() {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
         let mut app = App::test_app(tmp.path().to_path_buf());
-        let resp = app.execute_mcp_command(crate::mcp_cmd::McpCommand::OpenWorktree {
+        let resp = app.answer_to(crate::mcp_cmd::McpCommand::OpenWorktree {
             path: tmp.path().join("does-not-exist").display().to_string(),
         });
         assert!(matches!(resp, crate::mcp_cmd::McpResponse::Error { .. }));

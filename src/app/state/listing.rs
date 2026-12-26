@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 
 use crate::fs::{Entry, Listing};
 use crate::state::Cursor;
@@ -16,8 +16,13 @@ use super::format_age;
 
 impl AppState {
     pub fn focus_on_path(&mut self, path: &Path) {
-        if let Some(i) = self.cur().rows.iter().position(|r| r.path == path) {
-            self.cur_mut().cursor.index = i;
+        self.focus_on_path_in(self.focused_side(), path);
+    }
+
+    /// Put `side`'s cursor on `path`, when it is listed.
+    pub fn focus_on_path_in(&mut self, side: Side, path: &Path) {
+        if let Some(i) = self.col(side).rows.iter().position(|r| r.path == path) {
+            self.col_mut(side).cursor.index = i;
         }
     }
 
@@ -228,6 +233,7 @@ impl AppState {
             dir,
             entries: combined,
             truncated: false,
+            as_of: None,
         };
         tmp.sort(self.col(side).sort_order, self.col(side).sort_reversed);
         let rows: Vec<RowData> = tmp
@@ -293,14 +299,9 @@ impl AppState {
     }
 
     pub fn refresh_listing(&mut self) {
-        // Self-heal first: if a column's cwd was deleted out from under us (an
-        // external `git worktree remove` / `rm -rf` / another agent's teardown —
-        // anything spyc didn't route through its own `remove_worktree`), snap it
-        // back to PROJECT_HOME instead of leaving it stranded on a dead path with
-        // stale rows. Checks both columns (cheap `is_dir` stats); no-op when none
-        // is orphaned. Runs here because every fs-event / poll refresh lands in
-        // this method, so an external deletion is healed on the next refresh.
-        self.reset_orphaned_columns_to_home();
+        // Every fs-event / poll refresh lands here, so a folder removed by
+        // anyone is noticed at the next one, whichever column is in it.
+        self.check_columns();
         // Inside an archive there is nothing on disk to re-read: the rows come
         // from the index, so a refresh rebuilds them (picking up any pending
         // change) and keeps the cursor where it was.
@@ -310,6 +311,10 @@ impl AppState {
             let side = self.focused_side();
             self.install_listing(side, listing);
             self.rebuild_rows_for(side);
+            return;
+        }
+        // Never read: its opening does that, or the look flagged above.
+        if self.cur().unread {
             return;
         }
         match Listing::read(&self.cur().listing.dir) {
@@ -330,8 +335,14 @@ impl AppState {
     /// returns name-sorted entries, so an assignment that skips this silently
     /// reverts the user's `sort:mtime` to name while `sort_order` — and the
     /// status bar reading off it — still says mtime.
-    fn install_listing(&mut self, side: Side, new: Listing) {
-        self.col_mut(side).listing = new;
+    pub(super) fn install_listing(&mut self, side: Side, new: Listing) {
+        let col = self.col_mut(side);
+        col.listing = new;
+        col.unwatched |= std::mem::take(&mut col.unread);
+        col.installs += 1;
+        if let Some(opening) = self.col_mut(side).opening.as_mut() {
+            opening.relisted = true;
+        }
         let (order, reversed) = (self.col(side).sort_order, self.col(side).sort_reversed);
         self.col_mut(side).listing.sort(order, reversed);
     }
@@ -390,8 +401,7 @@ impl AppState {
         // mtime, so the reuse check alone would skip it. The walk runs off-thread
         // and returns the current (stale-but-same-repo) markers, so the gutter
         // holds steady until the fresh result lands rather than blanking.
-        let new_git_files = self.git_file_statuses_cached(side, &dir, should_invalidate);
-        let new_git_info = self.compute_git_info_fast(side);
+        let (new_git_info, new_git_files) = self.git_beside_listing(side, &dir, should_invalidate);
         let mut new_keys: Vec<&str> = new_git_files.keys().map(String::as_str).collect();
         new_keys.sort_unstable();
         crate::spyc_debug!(
@@ -410,12 +420,13 @@ impl AppState {
     /// Ready every column of the active project to be re-read, and flag each
     /// for a git re-walk, which the next [`Self::refresh_git_state`] makes: a
     /// switch does this for a project neither the watcher nor the poll looked
-    /// at while the user was away (#99). A column whose directory has gone is
-    /// sent home first, as a refresh does, and one inside an archive is
-    /// re-listed now from its index. Returns the directories left for a worker
-    /// to read ([`Self::apply_relisted_columns`]).
-    pub fn relist_columns(&mut self) -> Vec<(Side, PathBuf)> {
-        self.reset_orphaned_columns_to_home();
+    /// at while the user was away (#99). Each is looked for, and sent home if it
+    /// has gone, as at a refresh, and one inside an archive is re-listed now
+    /// from its index. Returns the columns left for a worker to read
+    /// ([`Self::install_relisted`]). One that has never been read is read by
+    /// its opening, or by that look.
+    pub fn relist_columns(&mut self) -> Vec<Side> {
+        self.check_columns();
         let mut reads = Vec::new();
         for side in self.active_sides() {
             self.col_mut(side).git_cache.pending_worktree_rewalk = true;
@@ -424,39 +435,20 @@ impl AppState {
                 let listing = mount.listing_for(&inner);
                 self.install_listing(side, listing);
                 self.rebuild_rows_for(side);
-            } else {
-                reads.push((side, dir));
+            } else if !self.col(side).unread {
+                reads.push(side);
             }
         }
         reads
     }
 
-    /// Install the listings a worker read for [`Self::relist_columns`], each
-    /// in its column if that column is still in the directory read. The
-    /// directory, not `list_generation`, is the check: a git result landing
-    /// first rebuilds the column's rows and bumps it. An install bumps it too,
-    /// so a watcher read started before the switch is either replaced (it
-    /// landed first) or dropped (it lands after). Returns whether any was
-    /// installed.
-    pub fn apply_relisted_columns(
-        &mut self,
-        reads: Vec<(Side, PathBuf, Result<Listing, String>)>,
-    ) -> bool {
-        let mut installed = false;
-        for (side, dir, result) in reads {
-            if self.get_col(side).is_none_or(|c| c.listing.dir != dir) {
-                continue;
-            }
-            match result {
-                Ok(listing) => {
-                    self.install_listing(side, listing);
-                    self.rebuild_rows_keeping_cursor_for(side);
-                    installed = true;
-                }
-                Err(e) => crate::spyc_debug!("relist: reading {side:?}'s directory failed: {e}"),
-            }
-        }
-        installed
+    /// Install a listing a worker read again of the folder `side` is in
+    /// (`App::land_relist`). It bumps `list_generation`, so a watcher read
+    /// started before it is either replaced (it landed first) or dropped (it
+    /// lands after).
+    pub fn install_relisted(&mut self, side: Side, listing: Listing) {
+        self.install_listing(side, listing);
+        self.rebuild_rows_keeping_cursor_for(side);
     }
 
     pub fn chdir(&mut self, path: &Path) -> Result<()> {
@@ -474,72 +466,31 @@ impl AppState {
     ///
     /// A relative `path` starts from the column's own directory. The process cwd
     /// is the loop's: `App::settle_process_cwd` brings it to the focused column.
+    ///
+    /// The read blocks ([`super::folder::FolderRequest::read`]); the install
+    /// ([`Self::install_folder`]) touches no disk.
     pub fn chdir_side(&mut self, side: Side, path: &Path) -> Result<()> {
-        let path = &self.col(side).listing.dir.join(path);
-        // A path inside a mounted archive is virtual — there is no directory to
-        // canonicalize and nothing to `chdir` into, since the "directory" is a
-        // file. `chdir_into_mount` builds the listing from the index instead,
-        // found by the form the mount is keyed by.
-        let at = crate::paths::canonical_mount_path(path);
-        if self.chdir_into_mount(side, &at) {
-            return Ok(());
-        }
-        let canonical =
-            std::fs::canonicalize(&at).with_context(|| format!("resolving {}", path.display()))?;
-        let new_listing = Listing::read(&canonical)?;
-        // A change is heard beneath the folder the column stands in, and there
-        // only as far down as it is watched. One anywhere else in the
-        // repository, or before the column came to it, went unheard.
-        let missed =
-            self.misses_beneath(side) || !canonical.starts_with(&self.col(side).listing.dir);
-        let focused = self.focused_side() == side;
-        let users = focused && !self.in_background;
-        if focused && self.col(side).listing.dir != canonical {
-            self.active_project_mut().prev_dir = Some(self.col(side).listing.dir.clone());
-        }
-        // If the directory had more than `MAX_ENTRIES`, the read
-        // stopped early. Surface that to the user with a flash so a
-        // partial listing isn't mistaken for the whole picture — the
-        // alternative was the pre-fix behaviour of hanging the event
-        // loop for many seconds on a 1M-entry tmp dir.
-        if new_listing.truncated {
-            self.flash_info(format!(
-                "listing capped at {} entries — directory has more",
-                crate::fs::listing::MAX_ENTRIES
-            ));
-        }
-        self.install_listing(side, new_listing);
-        // Resolve + cache the repo root for the new dir *before* the git
-        // calls below so they see the right root on the first run after chdir.
-        self.update_repo_root(side, &canonical);
-        // Refill the raw-status cache (if needed) before computing
-        // branch/dirty — `compute_git_info_fast` reads `dirty` off
-        // the cached raw output, so it must be current. It isn't where a
-        // change was missed; the worker walks again, one walk at a time.
-        let cache = &mut self.col_mut(side).git_cache;
-        cache.walked_here = false;
-        cache.pending_worktree_rewalk |= missed;
-        let force = self.take_rewalk(side);
-        let files = self.git_file_statuses_cached(side, &canonical, force);
-        let info = self.compute_git_info_fast(side);
-        self.col_mut(side).git.set(info, files);
-        // Cache key from the cached repo root — no subprocess. The
-        // chdir implicitly switched repos if the new tree has a
-        // different `.git/`, so seed the cache here rather than wait
-        // for the next 1 Hz poll to detect the mismatch.
-        let key = self.compute_git_mtime_key_fast(side);
-        self.col_mut(side).git_cache.git_poll_cache = key;
-        self.col_mut(side).picks.clear();
-        self.col_mut(side).temp_filter = None;
-        // Optimistic-delete ghosts are keyed by bare basename within the OLD
-        // dir; carrying them across a chdir would ghost a same-named file in the
-        // new dir. The new dir's own git status governs ghosts here.
-        self.col_mut(side).pending_ghosts.clear();
-        self.col_mut(side).cursor = Cursor::new();
-        self.col_mut(side).view = View::Dir;
-        self.rebuild_rows_for(side);
-        if users {
-            self.frecency.record(&canonical);
+        let read = self.folder_request(side, path).read()?;
+        self.land_read(side, read, !self.in_background)
+    }
+
+    /// Put `side` in the folder that was read. A visit counts towards frecency
+    /// when it is the `user`'s, in the column they work in.
+    pub(in crate::app) fn land_read(
+        &mut self,
+        side: Side,
+        read: super::folder::FolderRead,
+        user: bool,
+    ) -> Result<()> {
+        // A column that opens in a folder didn't go to it.
+        let first = self.col(side).unread;
+        let on_disk = self.install_folder(side, read)?;
+        if let Some(dir) = on_disk
+            && user
+            && !first
+            && self.focused_side() == side
+        {
+            self.frecency.record(&dir);
         }
         Ok(())
     }
@@ -554,7 +505,7 @@ impl AppState {
     /// entering a directory. Git state is cleared rather than computed: a member
     /// has no history, and discovery from a virtual path would climb out of the
     /// archive and report whatever repository happens to hold it.
-    fn chdir_into_mount(&mut self, side: Side, path: &Path) -> bool {
+    pub(super) fn chdir_into_mount(&mut self, side: Side, path: &Path) -> bool {
         let Some((mount, inner)) = self.mounts.resolve(path) else {
             return false;
         };
@@ -565,6 +516,7 @@ impl AppState {
             self.active_project_mut().prev_dir = Some(self.col(side).listing.dir.clone());
         }
         self.install_listing(side, listing);
+        self.drop_opening(side);
         self.col_mut(side)
             .git
             .set(None, std::collections::HashMap::new());
@@ -584,61 +536,30 @@ impl AppState {
         true
     }
 
-    /// Snap any column (A or B) whose cwd no longer exists back to a real
-    /// directory with a flash, rather than stranding it on a deleted path.
-    /// Cause-agnostic: covers a worktree torn down by spyc's own
-    /// `remove_worktree`/`clean_worktree`, **and** one removed out from under us
-    /// externally (a raw `git worktree remove`, `rm -rf`, or another agent) —
-    /// the latter is caught because [`Self::refresh_listing`] calls this on every
-    /// refresh. Target is PROJECT_HOME when it's still a directory; if PROJECT_HOME
-    /// is unset or itself gone, falls back to the orphaned dir's nearest existing
-    /// ancestor (worst case `/`) so the heal is **never** a no-op — a column is
-    /// always moved to somewhere real. No-op only when no column is orphaned.
-    /// (The `remove_worktree`/`clean_worktree` MCP flow no longer refuses a
-    /// worktree a column is in — it relies on this.)
-    pub fn reset_orphaned_columns_to_home(&mut self) {
-        let home = self.active_project().home.clone().filter(|h| h.is_dir());
+    /// Have the loop look whether a column's folder has gone, to send it home
+    /// (`App::settle_gone_columns`).
+    pub fn check_columns(&mut self) {
         for side in self.active_sides() {
-            let orphaned = self.col(side).listing.dir.clone();
-            if orphaned.is_dir() {
-                continue; // still a valid directory — leave it
-            }
-            // A path inside a mounted archive is *supposed* to look like a
-            // non-directory: the mount root is a file. Healing it would eject the
-            // column from the archive on the next refresh, and so would healing one
-            // whose archive is only being read again (#2596).
-            if self.mounts.contains(&orphaned) || self.mounts.is_reading_again(&orphaned) {
-                continue;
-            }
-            // Prefer PROJECT_HOME; else the nearest existing ancestor of the
-            // dead path (so even a missing PROJECT_HOME can't leave the column
-            // stranded). `to_home` only when we actually used PROJECT_HOME, so
-            // the flash doesn't claim "project home" for an ancestor landing.
-            let (target, to_home) = match &home {
-                Some(h) => (h.clone(), true),
-                None => (nearest_existing_ancestor(&orphaned), false),
-            };
-            if self.chdir_side(side, &target).is_ok() {
-                self.flash_info(if to_home {
-                    "directory not found, returning to project home".to_string()
-                } else {
-                    format!(
-                        "directory not found, moved to {}",
-                        crate::paths::display_tilde(&target)
-                    )
-                });
+            let column = (self.active, side);
+            if !self.folders.check.contains(&column) {
+                self.folders.check.push(column);
             }
         }
     }
 
-    /// Execute an [`Effect::ChangeDir`]: `chdir`, then on success focus
-    /// `focus` (by path) and flash `on_ok`; on failure flash
-    /// `"{err_prefix}: {e}"`. The single implementation shared by the
-    /// `run_effects` executor (the pure-Model `apply()` Action arms route
-    /// their chdirs through it via the deferred effect) — kept on `AppState`
-    /// so its behaviour is unit-testable without a `Tui`. Impure App-layer
-    /// callers that need bespoke post-chdir work (harpoon / finder /
-    /// inventory) stay on `chdir` directly.
+    /// The folder `side` ought to find on disk. One inside a mounted archive,
+    /// or one whose archive is only being read again (#2596), is in none, and
+    /// one that is opening a folder leaves its own whatever became of it.
+    pub fn dir_on_disk(&self, side: Side) -> Option<PathBuf> {
+        let col = self.get_col(side).filter(|col| col.opening.is_none())?;
+        let dir = &col.listing.dir;
+        let archived = self.mounts.contains(dir) || self.mounts.is_reading_again(dir);
+        (!archived).then(|| dir.clone())
+    }
+
+    /// Do at once what an [`Effect::ChangeDir`] asks for, read and all, for a
+    /// caller that goes on from there: stepping out of an archive that is
+    /// being unmounted.
     pub fn change_dir(
         &mut self,
         path: &Path,
@@ -714,16 +635,4 @@ impl AppState {
         }
         Ok(canon)
     }
-}
-
-/// The nearest existing directory at or above `path` — walk up its ancestors
-/// and return the first that is a directory. Column dirs are canonicalized
-/// (absolute), so the walk terminates at `/` (always a directory); the
-/// `unwrap_or` is a belt-and-suspenders for a pathological relative input.
-/// Used as the orphaned-column heal target when PROJECT_HOME is also gone, so
-/// a column is never left on a dead path.
-fn nearest_existing_ancestor(path: &Path) -> PathBuf {
-    path.ancestors()
-        .find(|p| p.is_dir())
-        .map_or_else(|| PathBuf::from("/"), Path::to_path_buf)
 }
