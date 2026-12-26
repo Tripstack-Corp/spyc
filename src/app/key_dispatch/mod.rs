@@ -614,7 +614,7 @@ impl App {
         // Help content is baked at open time for the current width (wrap
         // points, column count). Rebuild so it matches the new dimensions.
         if self.help_is_open() {
-            self.reopen_in_place(Self::open_help);
+            self.reopen_in_place(Self::build_help);
         }
         // Same for about: its markdown wrap points are baked at render time.
         if self.about_is_open() {

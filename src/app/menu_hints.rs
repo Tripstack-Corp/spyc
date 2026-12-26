@@ -7,7 +7,9 @@
 //! Model's `state.learned`; each change returns an `Effect::SaveLearned` for the
 //! executor to write `learned.json`.
 //!
-//! Also `:hints`, which lists what has faded, or with `reset` forgets it all.
+//! Also `:hints`, which lists what has faded, with `reset` forgets it all, and
+//! with `off` or `on` hides or shows every hint for this run: these, `. menu`
+//! and the prompt row's keys of the view in use (`render/view_keys.rs`).
 
 use strum::IntoEnumIterator;
 
@@ -18,6 +20,15 @@ use crate::keymap::Action;
 use crate::state::Learned;
 
 impl App {
+    /// `[ui]` as this run has it: `:hints off` turns every hint off.
+    pub(super) fn key_hints(&self) -> UiConfig {
+        let mut ui = self.state.active_project().config.ui;
+        if self.state.hints_off {
+            ui.menu_hints = MenuHints::Off;
+        }
+        ui
+    }
+
     /// Count `action` as fired by its key, toward its menu hint's fade, and
     /// return the write the count needs if it moved.
     pub(super) fn learn_key(&mut self, action: &Action) -> Option<Effect> {
@@ -32,7 +43,7 @@ impl App {
     /// Count one key-fired dispatch of what `name` names, and return the write
     /// the count needs if it moved.
     fn learn(&mut self, name: &str) -> Option<Effect> {
-        let cap = self.state.active_project().config.ui.count_cap()?;
+        let cap = self.key_hints().count_cap()?;
         self.state
             .learned
             .record(name, cap)
@@ -42,7 +53,7 @@ impl App {
     /// Note that an object's menu has opened, which retires the status bar's
     /// `. menu`, and return the write that needs the first time.
     pub(super) fn learn_menu(&mut self) -> Option<Effect> {
-        if !self.state.active_project().config.ui.teaches() {
+        if !self.key_hints().teaches() {
             return None;
         }
         self.state
@@ -53,14 +64,14 @@ impl App {
 
     /// Whether a menu row for the action named `name` still names its key.
     pub(super) fn names_the_key(&self, name: &str) -> bool {
-        let ui = self.state.active_project().config.ui;
-        ui.names_the_key(self.state.learned.count(name))
+        self.key_hints()
+            .names_the_key(self.state.learned.count(name))
     }
 
     /// Whether the status bar still shows `. menu`: no object's menu has ever
     /// opened, and the menus teach.
     pub(super) fn teaches_the_menu_key(&self) -> bool {
-        !self.state.learned.menu_seen && self.state.active_project().config.ui.teaches()
+        !self.state.learned.menu_seen && self.key_hints().teaches()
     }
 }
 
@@ -73,9 +84,30 @@ pub(super) fn persist(learned: &Learned) {
 }
 
 /// `:hints` lists the actions whose menu hint has faded; `:hints reset` forgets
-/// every count and the first-menu flag, so the hints and `. menu` return.
+/// every count and the first-menu flag, so the hints and `. menu` return;
+/// `:hints off` and `:hints on` hide and show them all until spyc quits.
 pub(super) fn cmd_hints(app: &mut App, args: &str) -> Vec<Effect> {
     match args {
+        "" if app.state.hints_off => {
+            let lines = vec!["Key hints are off for this run: `:hints on` shows them.".into()];
+            app.set_pager(crate::ui::pager::PagerView::new_plain("hints", lines));
+            Vec::new()
+        }
+        "off" => {
+            app.state.hints_off = true;
+            app.state
+                .flash_info("hints: off for this run (`:hints on` shows them)");
+            Vec::new()
+        }
+        "on" => {
+            app.state.hints_off = false;
+            app.state.flash_info(if app.key_hints().teaches() {
+                "hints: on"
+            } else {
+                "hints: still off, by `[ui] menu_hints = \"off\"` in the config"
+            });
+            Vec::new()
+        }
         "" => {
             let ui = app.state.active_project().config.ui;
             let lines = hints_lines(&app.state.learned, ui);
@@ -83,13 +115,14 @@ pub(super) fn cmd_hints(app: &mut App, args: &str) -> Vec<Effect> {
             Vec::new()
         }
         "reset" => {
+            app.state.hints_off = false;
             app.state.learned.forget();
             app.state
                 .flash_info("hints: every count forgotten; the menus name their keys again");
             vec![Effect::SaveLearned(app.state.learned.clone())]
         }
         _ => {
-            app.state.flash_error("usage: :hints [reset]");
+            app.state.flash_error("usage: :hints [on|off|reset]");
             Vec::new()
         }
     }

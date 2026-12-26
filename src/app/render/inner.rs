@@ -293,8 +293,9 @@ impl App {
     }
 
     /// Paint the prompt/flash/arming line into `rect` (the spyc command line),
-    /// or nothing when [`Self::prompt_row`] is idle. Called by the default draw
-    /// and by the overlay / `D`-pager branches, which return early.
+    /// or the keys of the view in use when [`Self::prompt_row`] is idle. Called
+    /// by the default draw and by the overlay / `D`-pager branches, which return
+    /// early.
     fn render_prompt_line(&self, frame: &mut Frame, rect: ratatui::layout::Rect) {
         use ratatui::{
             style::{Modifier, Style},
@@ -335,7 +336,12 @@ impl App {
                 ));
                 self.draw_chrome_line(frame, rect, line);
             }
-            None => {}
+            None => {
+                // Not chrome to select: a hint, with nothing worth a copy.
+                if let Some(line) = self.view_keys_line(rect.width) {
+                    frame.render_widget(ratatui::widgets::Paragraph::new(line), rect);
+                }
+            }
         }
     }
 

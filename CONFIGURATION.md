@@ -113,7 +113,7 @@ intraline = "char"             # intra-line highlight granularity: "char" | "wor
 confirm = true                 # y/N prompt before R / dd; false = yolo (still recoverable in the graveyard)
 
 [ui]
-menu_hints = "fade"            # a clicked menu row names its key: "fade" (until learned), "always", or "off"
+menu_hints = "fade"            # a clicked menu row names its key: "fade" (until learned), "always", or "off", which also clears the prompt row's keys
 menu_hints_fade_after = 3      # key presses of an action before its hint stops (min 1)
 ```
 
@@ -193,8 +193,10 @@ reload doesn't undo it.
 A menu row fired by a click or `Enter` names the key that does the same.
 `menu_hints = "fade"` (the default) stops once you have fired the action by
 that key `menu_hints_fade_after` times, `"always"` never stops, and `"off"`
-names no key, counts nothing and hides the status bar's `. menu`. `:hints`
-lists what has faded and `:hints reset` brings it back. The menus:
+names no key, counts nothing and hides the status bar's `. menu` and the keys
+an idle prompt row shows. `:hints` lists what has faded and `:hints reset`
+brings it back; `:hints off` and `:hints on` turn them all off and on for the
+rest of the run. The menus:
 [`docs/features/mouse.md`](docs/features/mouse.md).
 
 ### Startup tabs — `[pane] tabs`
