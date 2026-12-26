@@ -411,6 +411,52 @@ fn a_tab_restored_as_its_jar_ends_starts_once_that_has_gone() {
     });
 }
 
+/// #2680: a logout took the jars' folder, and the program ended meanwhile.
+/// `^a R` as the restored tab waits, its jar then putting its files back: the
+/// tab starts once, whatever becomes of that jar.
+#[test]
+fn a_restart_as_a_tab_waits_for_a_jar_that_comes_back_starts_it_once() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = short_dir();
+    let env = "SPYC_JAR_SOCKET_FIRST_CHECK_MS=4000 SPYC_JAR_SOCKET_CHECK_MS=4000";
+    let looks_soon = pausing_jar(dir.path(), "never", env);
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), looks_soon, crate::pane::jar::place::HOLD);
+        let (first, socket, _) = hup_tab(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        let saved = saved_now(&mut app);
+        crash_away(&mut app, &socket);
+        let jars = socket.parent().unwrap();
+        std::fs::remove_dir_all(jars).unwrap();
+        std::fs::create_dir(jars).unwrap();
+        std::fs::set_permissions(jars, std::fs::Permissions::from_mode(0o700)).unwrap();
+        end_it(first);
+        let slot = TabSlot::Append;
+        assert!(app.spawn_pane_tab(&saved.command, dir.path(), slot, None, Some(&saved), None));
+        eventually("the tab to wait for its jar, or start", || {
+            app.apply_pane_starts();
+            !tabs(&mut app).active().starting()
+                || held_text(&mut app).contains("once its jar has gone")
+        });
+        // A jar that was back sooner has let the tab start already.
+        if tabs(&mut app).active().starting() {
+            app.restart_active_tab();
+            assert!(!restart_asked(&app), "there is no program to end");
+        }
+        eventually("the tab to have started or not", || {
+            app.apply_pane_starts();
+            !tabs(&mut app).active().starting()
+        });
+        eventually("its program to start, or its end to show", || {
+            app.drain_pane_output();
+            starts(dir.path()).len() > 1 || tabs(&mut app).active().exit_status().is_some()
+        });
+        let all = starts(dir.path());
+        let _started = Ends(all.clone());
+        assert_eq!(all.len(), 2, "{}", all_shown(&mut app));
+    });
+}
+
 /// #2553: a tab restored while its program runs and its jar can't be reached
 /// is left `[detached]`; once that program and its jar have gone, `^a R`
 /// starts it, whether or not spyc has seen the jar go.

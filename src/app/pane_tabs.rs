@@ -659,7 +659,12 @@ impl App {
     /// still running: a restart kills that session exactly as `^a x` would, and
     /// `R` sits one shift away from `r` (rename). An exited tab restarts silently.
     pub fn restart_active_tab(&mut self) {
-        if self.runtime.project().pane_tabs.is_none() || self.asked_to_restart_beside_its_jar() {
+        let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
+            return;
+        };
+        if self.leaves_a_restart_to_its_start(tabs.active_index())
+            || self.asked_to_restart_beside_its_jar()
+        {
             return;
         }
         if self.needs_active_tab_confirm() {
@@ -694,6 +699,9 @@ impl App {
 
     /// Restart the active project's tab at `idx`, in its own slot.
     pub(super) fn restart_tab_now(&mut self, idx: usize) {
+        if self.leaves_a_restart_to_its_start(idx) {
+            return;
+        }
         let tabs = self.runtime.project().pane_tabs.as_ref();
         let Some(info) = tabs.and_then(|t| t.tabs().get(idx)).map(|e| &e.info) else {
             return;

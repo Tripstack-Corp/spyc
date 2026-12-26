@@ -13,6 +13,8 @@ use super::*;
 mod began_nothing;
 #[path = "mid_start.rs"]
 mod mid_start;
+#[path = "waits_for_its_jar.rs"]
+mod waits_for_its_jar;
 
 #[cfg(target_os = "linux")]
 #[path = "mark_kept.rs"]

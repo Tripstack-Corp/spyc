@@ -644,6 +644,9 @@ impl App {
                 .forget
                 .asks(socket.clone().unwrap_or_else(|| self.own_socket(tab)));
             launch.forget.goes_by(launch.earlier);
+            if let Some(saved) = taking.restored() {
+                launch.forget.restores(saved.jar_program);
+            }
         }
         // The jar as the record names it, or as the replaced tab's own
         // connection reaches it, read as the restart takes that connection
@@ -848,6 +851,7 @@ impl App {
         pane.host.watch_unreached_jar(exit_wake);
         pane.carry_held_input(entry.pane.take_held_input());
         let stand_in = std::mem::replace(&mut entry.pane, pane);
+        let start = stand_in.host.forget.clone();
         stand_in.shutdown_detached(END_WAIT, A_CLOSED_TAB.into(), self.closes());
         self.runtime.jar_takes += u64::from(adopted);
         self.view.needs_full_repaint = true;
@@ -862,6 +866,8 @@ impl App {
             && !retake
         {
             self.tab_has_no_usable_jar(project, tab, (socket, process), &why);
+        } else if start.owes_a_restart() {
+            self.restart_as_asked(&tab);
         }
     }
 }

@@ -106,7 +106,7 @@ pub(super) fn back(
         if !going || spec.retake || !had_ended(earlier) {
             return Ok(back);
         }
-        unreached_gone(spec, socket)?;
+        unreached_gone(spec, socket, earlier)?;
         if super::held(Some(socket), spec.adopt_process).is_none() {
             return Ok(Back::Gone);
         }
@@ -125,10 +125,12 @@ fn had_ended(earlier: Earlier) -> bool {
 
 /// Wait for the jar `spec` was to take back at `socket`, its program ended,
 /// to go, or to be at `socket` again, when it can be asked.
-fn unreached_gone(spec: &Spec, socket: &Path) -> anyhow::Result<()> {
+fn unreached_gone(spec: &Spec, socket: &Path, earlier: Earlier) -> anyhow::Result<()> {
     let watch = spec.watch.as_ref();
     if let Some(watch) = watch {
-        watch.say(if spec.only_back {
+        watch.say(if earlier.shown_ended().is_err() {
+            "Its program has ended, and what it left still runs; waiting for its jar to go."
+        } else if spec.only_back {
             "Its program has ended; ^a R can start it again once its jar has gone."
         } else {
             "Its program has ended; starting it again once its jar has gone."

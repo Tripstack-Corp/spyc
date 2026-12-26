@@ -257,6 +257,10 @@ struct Named {
     goes_by: std::sync::OnceLock<Earlier>,
     /// What the start left, for the tab's saves to name, and its jar's socket.
     left: std::sync::OnceLock<(LeftToEnd, PathBuf)>,
+    /// For a restore's start, the program its save names, if any.
+    restores: std::sync::OnceLock<Option<JarProcess>>,
+    /// `^a R` was pressed while the start was in flight.
+    restart: std::sync::atomic::AtomicBool,
 }
 
 /// A [`Forget`] once the tab has forgotten its program.
@@ -370,6 +374,49 @@ impl Forget {
     #[must_use]
     pub fn still_goes_by(&self) -> Option<Earlier> {
         (self.0.2.goes_by.get().copied()).filter(|_| !self.forgot() && !self.ran_nothing())
+    }
+
+    /// The start is a restore's, whose save names `program`.
+    pub fn restores(&self, program: Option<JarProcess>) {
+        let _ = self.0.2.restores.set(program);
+    }
+
+    /// The program that save names.
+    fn restored(&self) -> Option<JarProcess> {
+        self.0.2.restores.get().copied().flatten()
+    }
+
+    /// Whether the start is a restore's whose tab's program has ended: once
+    /// that one's jar has gone the tab starts, or waits for `^a R` to start it,
+    /// and a second start could only lose what is known of the first (#2680).
+    #[must_use]
+    pub fn follows_an_end(&self) -> bool {
+        self.0.2.restores.get().is_some()
+            && match self.0.2.goes_by.get() {
+                Some(Earlier::Ended) => true,
+                Some(Earlier::Ran { program, .. }) => !super::jar::runs(*program),
+                _ => false,
+            }
+    }
+
+    /// Whether what that program left may still run, beside which nothing
+    /// starts.
+    #[must_use]
+    pub fn follows_what_was_left(&self) -> bool {
+        (self.0.2.goes_by.get()).is_some_and(|earlier| earlier.shown_ended().is_err())
+    }
+
+    /// `^a R` was pressed on the tab while the start was in flight.
+    pub fn ask_restart(&self) {
+        (self.0.2.restart).store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether that restart is still to be made: the start, now over, began
+    /// nothing.
+    #[must_use]
+    pub fn owes_a_restart(&self) -> bool {
+        self.0.2.restart.load(std::sync::atomic::Ordering::Acquire)
+            && self.still_goes_by().is_some()
     }
 
     /// The start failed once its jar, at `socket`, ran, and `left` was told to
@@ -500,7 +547,7 @@ impl super::Pane {
     /// The program a save of this tab names, for a restore to look for: the
     /// one it runs, the one a failed start left told to end, or, while a start
     /// that has begun nothing yet is in flight, the one that start goes by
-    /// (#2585, #2594).
+    /// (#2585, #2594), or whose end the save it restores saw (#2680).
     pub fn saved_program(&self) -> Option<JarProcess> {
         if !self.starting {
             let left = || self.host.forget.left_to_end()?.program;
@@ -508,6 +555,7 @@ impl super::Pane {
         }
         match self.host.forget.still_goes_by()? {
             Earlier::Ran { program, .. } => Some(program),
+            Earlier::Ended => self.host.forget.restored(),
             _ => None,
         }
     }

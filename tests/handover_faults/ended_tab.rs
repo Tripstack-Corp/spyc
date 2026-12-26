@@ -74,7 +74,7 @@ fn home_with(world: &World, name: &str, tabs: &[String]) -> PathBuf {
 /// Put the keys in the files, with `^a k`, on the terminal that has `seen`
 /// what its spyc drew. spyc drops a `k` that comes within 60 ms of `^a k`, so
 /// type one into a prompt until it is drawn: what is typed next arrives whole.
-fn to_files(seen: &Mutex<Vec<u8>>, type_keys: impl Fn(&[u8])) {
+pub fn to_files(seen: &Mutex<Vec<u8>>, type_keys: impl Fn(&[u8])) {
     let from = seen.lock().unwrap().len();
     let drawn = || starting_tab::drawn_since(seen, from);
     type_keys(b"\x01k:");

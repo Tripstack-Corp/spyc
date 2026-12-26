@@ -128,7 +128,9 @@ impl App {
         let sid = restart.claude_resume;
         let resumed = sid.is_some();
 
-        if self.refuses_restart_beside_its_jar(tab_idx) {
+        if self.leaves_the_hooks_to_its_start(tab_idx)
+            || self.refuses_restart_beside_its_jar(tab_idx)
+        {
             return;
         }
         // A program in a jar is ended there by the start, once nothing

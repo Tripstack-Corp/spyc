@@ -322,6 +322,71 @@ impl App {
     }
 }
 
+/// A restart of a tab whose restore waits for its last jar to go, its program
+/// ended (#2680). The start in flight knows that end, so it is left to go on:
+/// one in its place would know only that a start was in flight, and refuse for
+/// good.
+impl App {
+    /// Whether the active project's tab at `idx` is one.
+    fn follows_an_end(&self, idx: usize) -> bool {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        (tabs.and_then(|tabs| tabs.tabs().get(idx)))
+            .is_some_and(|e| e.pane.starting() && e.pane.host.forget.follows_an_end())
+    }
+
+    /// `^a R` on the tab at `idx` when it is one: said, and kept for a start
+    /// that ends having begun nothing ([`Self::restart_as_asked`]). Whether it
+    /// was.
+    pub(in crate::app) fn leaves_a_restart_to_its_start(&mut self, idx: usize) -> bool {
+        if !self.follows_an_end(idx) {
+            return false;
+        }
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let Some(entry) = tabs.and_then(|tabs| tabs.tabs().get(idx)) else {
+            return false;
+        };
+        let start = &entry.pane.host.forget;
+        start.ask_restart();
+        let then = if start.follows_what_was_left() {
+            ", but what it left still runs; ^a R starts the tab once that has gone"
+        } else {
+            "; the tab starts again once its last jar has gone"
+        };
+        self.state
+            .flash_info(format!("restart: this tab's program has ended{then}"));
+        true
+    }
+
+    /// `:hooks on!` on the tab at `idx` when it is one: it runs nothing to
+    /// restart. Whether it was.
+    pub(in crate::app) fn leaves_the_hooks_to_its_start(&mut self, idx: usize) -> bool {
+        let follows = self.follows_an_end(idx);
+        if follows {
+            self.state.flash_info(
+                "restart: this tab's program has ended; it reads the hooks when it starts again",
+            );
+        }
+        follows
+    }
+
+    /// Make the restart `^a R` asked of the active project's tab `tab` while a
+    /// start was in flight, which has landed with nothing begun: once the tab
+    /// shows that its program has ended.
+    pub(super) fn restart_as_asked(&mut self, tab: &str) {
+        let tabs = self.runtime.project_mut().pane_tabs.as_mut();
+        let ended = tabs.and_then(|tabs| {
+            let idx = tabs.tabs().iter().position(|e| e.info.id == tab)?;
+            let pane = &mut tabs.tabs_mut()[idx].pane;
+            pane.try_harvest_exit_status();
+            let over = pane.exit_status().is_some() && pane.earlier().shown_ended().is_ok();
+            over.then_some(idx)
+        });
+        if let Some(idx) = ended {
+            self.restart_tab_now(idx);
+        }
+    }
+}
+
 impl App {
     /// Whether the jar at `held`, holding `record`'s tab, is ended before the
     /// tab's start: one a restart replaces, or a restored tab's whose start
