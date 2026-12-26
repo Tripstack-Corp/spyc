@@ -114,15 +114,22 @@ pub struct Hunk {
     pub lines: Vec<DiffLine>,
 }
 
+/// What git says below a file's last line when no newline ends it.
+pub const NO_NEWLINE: &str = "\\ No newline at end of file";
+
 /// A single line within a [`Hunk`]. `text` is the line content **without**
 /// the leading `+`/`-`/space marker and **without** the trailing newline —
-/// the renderer adds the marker and styling.
+/// the renderer adds the marker and styling. The carriage return of a Windows
+/// line break is part of the content, as it is to git.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffLine {
     /// Whether the line is unchanged context, added, or removed.
     pub origin: LineOrigin,
     /// The line content (no marker, no trailing newline).
     pub text: String,
+    /// The file ends with this line, and no newline ends the line, which a
+    /// view says below it ([`NO_NEWLINE`]).
+    pub no_newline: bool,
 }
 
 /// Which side of the diff a [`DiffLine`] belongs to.

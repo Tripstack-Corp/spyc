@@ -7,9 +7,9 @@ use ratatui::text::{Line, Span};
 
 use super::pieces::{FileColours, Look, Side, Unit};
 use super::{apply_bg, count_row, hunk_header_line, side_content};
-use crate::git::model::{Hunk, LineOrigin};
+use crate::git::model::{Hunk, LineOrigin, NO_NEWLINE};
 use crate::ui::theme::Theme;
-use crate::ui::{display_truncate, display_width, hidden};
+use crate::ui::{display_pad_right, display_truncate, display_width, hidden};
 
 /// Column separator for the side-by-side layout, and its display width.
 const SEP: &str = " │ ";
@@ -106,7 +106,7 @@ pub(super) fn rows(
             Some(true) => LineOrigin::Add,
             Some(false) => LineOrigin::Remove,
         };
-        split_cell_rows(
+        let mut rows = split_cell_rows(
             theme,
             Some(side.no),
             origin,
@@ -114,7 +114,12 @@ pub(super) fn rows(
             col_w,
             lnum_w,
             tab_width,
-        )
+        );
+        if side.has_no_newline(hunks) {
+            let wash = change.and_then(|is_add| theme.diff_row_bg(is_add));
+            rows.push(note_row(NO_NEWLINE, col_w, lnum_w, wash, theme));
+        }
+        rows
     };
     for unit in units {
         match *unit {
@@ -257,6 +262,21 @@ fn split_cell_rows(
             spans
         })
         .collect()
+}
+
+/// A cell row that says `note`, in line with the text above it.
+fn note_row(
+    note: &str,
+    col_w: usize,
+    lnum_w: usize,
+    bg: Option<Color>,
+    theme: &Theme,
+) -> Vec<Span<'static>> {
+    let indent = (lnum_w + 2).min(col_w);
+    let room = col_w - indent;
+    let note = display_pad_right(display_truncate(note, room), room);
+    let text = format!("{}{note}", " ".repeat(indent));
+    vec![Span::styled(text, apply_bg(theme.diff_meta_style(), bg))]
 }
 
 /// A fully-blank side-by-side cell row: the absent side of an unbalanced

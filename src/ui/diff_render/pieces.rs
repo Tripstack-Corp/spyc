@@ -12,7 +12,7 @@ use ratatui::text::Line;
 
 use super::{DiffLayout, DiffOpts, intraline, prepare_file, split, unified_rows};
 use crate::config::Intraline;
-use crate::git::model::{DiffKind, FileDiff, Hunk, LineOrigin};
+use crate::git::model::{DiffKind, DiffLine, FileDiff, Hunk, LineOrigin};
 use crate::ui::syntax::Highlighter;
 use crate::ui::theme::Theme;
 
@@ -47,7 +47,16 @@ pub(super) struct Side {
 
 impl Side {
     pub(super) fn text(self, hunks: &[Hunk]) -> &str {
-        &hunks[self.hunk as usize].lines[self.line as usize].text
+        &self.of(hunks).text
+    }
+
+    /// Whether it ends its file with no newline.
+    pub(super) fn has_no_newline(self, hunks: &[Hunk]) -> bool {
+        self.of(hunks).no_newline
+    }
+
+    fn of(self, hunks: &[Hunk]) -> &DiffLine {
+        &hunks[self.hunk as usize].lines[self.line as usize]
     }
 }
 
@@ -447,7 +456,7 @@ fn rows(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::git::model::{DiffLine, FileStatus};
+    use crate::git::model::FileStatus;
     use crate::ui::diff_render::{highlight_diff, lay_out_diff, render_diff_highlighted};
 
     fn file(name: &str, hunks: Vec<Hunk>) -> FileDiff {
@@ -470,6 +479,7 @@ mod tests {
                 _ => LineOrigin::Context,
             },
             text: line.as_ref()[1..].to_owned(),
+            no_newline: false,
         };
         Hunk {
             old_start: 1,
@@ -503,11 +513,13 @@ mod tests {
     /// across lines, Windows line breaks, joiners a colour parts from their
     /// letter, wide characters, tabs, and lines with nothing in them.
     fn model() -> crate::git::model::DiffModel {
+        let cut = format!("+{}", "more than a cell has room for ".repeat(1_500));
         let long: Vec<String> = (0..PIECE_UNITS * 3)
             .map(|i| {
                 let origin = [' ', '-', '-', '+', ' '][i % 5];
                 format!("{origin}\tlet v{i} = \"some words that are long enough to wrap\"; // {i}")
             })
+            .chain([cut])
             .collect();
         let odd = [
             " /* a comment that",
@@ -527,9 +539,17 @@ mod tests {
             "+ ",
             " ",
         ];
+        let mut last = hunk(&[
+            "-the last line, once",
+            "+the last line, now",
+            " and the end",
+        ]);
+        last.lines
+            .iter_mut()
+            .for_each(|line| line.no_newline = true);
         crate::git::model::DiffModel {
             files: vec![
-                file("long.rs", vec![hunk(&long), hunk(&odd)]),
+                file("long.rs", vec![hunk(&long), hunk(&odd), last]),
                 file("odd.rs", vec![hunk(&odd)]),
                 file("plain.nothing", vec![hunk(&odd)]),
                 file("empty.rs", Vec::new()),

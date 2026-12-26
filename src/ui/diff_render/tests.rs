@@ -14,18 +14,21 @@ fn ctx(text: &str) -> DiffLine {
     DiffLine {
         origin: LineOrigin::Context,
         text: text.to_string(),
+        no_newline: false,
     }
 }
 fn add(text: &str) -> DiffLine {
     DiffLine {
         origin: LineOrigin::Add,
         text: text.to_string(),
+        no_newline: false,
     }
 }
 fn rem(text: &str) -> DiffLine {
     DiffLine {
         origin: LineOrigin::Remove,
         text: text.to_string(),
+        no_newline: false,
     }
 }
 
@@ -393,6 +396,7 @@ fn lnum_width_floors_at_four_and_grows_with_digits() {
         lines: vec![DiffLine {
             origin: LineOrigin::Context,
             text: "x".into(),
+            no_newline: false,
         }],
     };
     // Small numbers keep the stable 4-wide gutter…

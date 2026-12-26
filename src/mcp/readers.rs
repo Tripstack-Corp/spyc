@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::git::model::{DiffKind, DiffModel, FileStatus, Hunk, LineOrigin};
+use crate::git::model::{DiffKind, DiffModel, FileStatus, Hunk, LineOrigin, NO_NEWLINE};
 
 /// The context file's text: read only when it is this user's own file that no
 /// one else can write, and not a link (`state::private::open_read`); a planted
@@ -805,6 +805,9 @@ fn diff_model_to_unified(model: &DiffModel) -> String {
                             LineOrigin::Remove => '-',
                         };
                         let _ = writeln!(out, "{marker}{}", line.text);
+                        if line.no_newline {
+                            let _ = writeln!(out, "{NO_NEWLINE}");
+                        }
                     }
                 }
             }
@@ -1542,6 +1545,7 @@ mod tests {
                         lines: vec![DiffLine {
                             origin: LineOrigin::Add,
                             text: "hello".into(),
+                            no_newline: false,
                         }],
                     }]),
                     lang_hint: "rs".into(),
@@ -1558,6 +1562,7 @@ mod tests {
                         lines: vec![DiffLine {
                             origin: LineOrigin::Remove,
                             text: "bye".into(),
+                            no_newline: false,
                         }],
                     }]),
                     lang_hint: String::new(),

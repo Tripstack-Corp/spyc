@@ -610,6 +610,7 @@ mod tests {
         let added = (0..lines).map(|i| DiffLine {
             origin: LineOrigin::Add,
             text: format!("let v{i} = \"/* {name} */\"; // {i}"),
+            no_newline: false,
         });
         FileDiff {
             old_path: Some(name.into()),
@@ -624,6 +625,7 @@ mod tests {
                 lines: std::iter::once(DiffLine {
                     origin: LineOrigin::Context,
                     text: "/* a comment that".into(),
+                    no_newline: false,
                 })
                 .chain(added)
                 .collect(),
@@ -887,10 +889,12 @@ mod tests {
                         DiffLine {
                             origin: LineOrigin::Remove,
                             text: "old".into(),
+                            no_newline: false,
                         },
                         DiffLine {
                             origin: LineOrigin::Add,
                             text: "new".into(),
+                            no_newline: false,
                         },
                     ],
                 }]),
