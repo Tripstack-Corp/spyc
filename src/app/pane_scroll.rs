@@ -1741,13 +1741,16 @@ mod transcript_parts_tests {
     }
 
     /// A checker's probe: the same lines there from the start, as the view is
-    /// parked then, beside those that came in two parts.
+    /// parked then, beside those that came in two parts. Without line numbers,
+    /// as `^a v` opens: their gutter keeps the width it was given for the most
+    /// lines that could come.
     #[test]
     fn check_view_2_a_short_first_part_ends_where_the_whole_would() {
         let older: Vec<String> = (0..50).map(|i| format!("older {i}")).collect();
         let older: Vec<&str> = older.iter().map(String::as_str).collect();
         let ends = |parts: Vec<TranscriptPart>| {
             let (mut view, tx, mut drain) = mounted();
+            view.show_line_numbers = false;
             for part in parts {
                 tx.send(part).unwrap();
                 drain(&mut view);

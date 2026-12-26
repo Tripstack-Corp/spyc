@@ -148,7 +148,9 @@ fn a_copy_before_anything_has_come_says_so() {
         screen(app);
         for key in ['s', 'y', 'Y', 'v'] {
             let effects = press(app, KeyCode::Char(key));
-            assert!(effects.is_empty(), "{key}: {effects:?}");
+            // The use of a key is counted, whatever it did.
+            let counted = |effect: &Effect| matches!(effect, Effect::SaveLearned(_));
+            assert!(effects.iter().all(counted), "{key}: {effects:?}");
             let said = view(app).flash.as_deref();
             assert_eq!(said, Some(&*format!("{key} waits: nothing is here yet")));
         }
