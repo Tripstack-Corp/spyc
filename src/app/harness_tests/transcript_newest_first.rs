@@ -1,7 +1,7 @@
 //! `^a v` on a long Claude conversation: the newest messages are there to read
 //! while the older ones load, and loading ends with the view.
 
-use super::transcript_mermaid::{app_in, claude_conversation, claude_user, screen};
+use super::transcript_mermaid::{app_in, claude_conversation, claude_user, press, screen};
 use super::*;
 use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
@@ -119,5 +119,97 @@ fn a_reload_takes_nothing_from_the_reading_it_replaces() {
         assert!(!scrollback(app).more_above);
         assert!(app.runtime.project().scroll_stream.is_none());
         assert!(!app.drain_pager_stream());
+    });
+}
+
+/// The scrollback's own word to the user.
+fn said(app: &App) -> &str {
+    scrollback(app).flash.as_deref().unwrap_or_default()
+}
+
+fn type_keys(app: &mut App, keys: &str) {
+    for key in keys.chars() {
+        let code = if key == '\n' {
+            KeyCode::Enter
+        } else {
+            KeyCode::Char(key)
+        };
+        press(app, code);
+    }
+}
+
+/// Paging up to the first line there is says that more is to come, as `g`
+/// does, and leaving it takes the words away.
+#[test]
+fn the_top_says_that_older_lines_are_loading() {
+    with_app(|app, dir| {
+        endless_conversation(app, dir);
+        open(app);
+        press(app, KeyCode::Char('k'));
+        let loading = "older lines are still loading";
+        assert!(!screen(app).contains(loading));
+        // One more part may land as the pages go by, and puts lines above.
+        let mut patience = crate::patience::Patience::new("the top");
+        while scrollback(app).scroll > 0 {
+            press(app, KeyCode::PageUp);
+            patience.tick(|| "never at the top".to_owned());
+        }
+        let shown = screen(app);
+        assert!(shown.contains(loading), "{shown}");
+        press(app, KeyCode::PageDown);
+        assert!(!screen(app).contains(loading));
+    });
+}
+
+/// A line's number counts from the first line of the conversation, so there
+/// is none to show, or to go to, until that has come.
+#[test]
+fn lines_have_no_number_while_older_ones_load() {
+    with_app(|app, dir| {
+        endless_conversation(app, dir);
+        open(app);
+        let row = |app: &mut App| {
+            let shown = screen(app);
+            let row = shown.lines().find(|row| row.contains("prompt 1999"));
+            row.expect("the newest prompt shows").to_owned()
+        };
+        press(app, KeyCode::Char('l'));
+        let numbered = row(app);
+        let before = numbered.split('❯').next().unwrap();
+        let mut gutters = before.split_whitespace();
+        assert!(gutters.all(|shown| shown.contains(':')), "{numbered}");
+
+        let scroll = scrollback(app).scroll;
+        type_keys(app, ":5\n");
+        assert_eq!(scrollback(app).scroll, scroll);
+        assert!(said(app).contains("still loading"), "{}", said(app));
+    });
+}
+
+/// A search says when it hasn't looked through all of it, and the keys that
+/// take the whole view wait until it is there.
+#[test]
+fn a_search_and_a_copy_know_that_older_lines_are_loading() {
+    with_app(|app, dir| {
+        endless_conversation(app, dir);
+        open(app);
+        type_keys(app, "/nowhere to be found\n");
+        assert!(said(app).contains("no matches so far"), "{}", said(app));
+        for key in ['y', 'Y', 's', 'v'] {
+            press(app, KeyCode::Char('k'));
+            assert_eq!(said(app), "");
+            let took = press(app, KeyCode::Char(key)).iter().any(|effect| {
+                matches!(
+                    effect,
+                    Effect::CopyToPagerClipboard { .. } | Effect::SavePagerOutput { .. }
+                )
+            });
+            assert!(!took, "`{key}`");
+            assert!(
+                said(app).contains("still loading"),
+                "`{key}`: {}",
+                said(app)
+            );
+        }
     });
 }
