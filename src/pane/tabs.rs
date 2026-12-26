@@ -325,6 +325,9 @@ pub struct TabInfo {
     /// program, each flashed too when its flag is set: a stand-in's start may
     /// start nothing (`app::pane_starts`).
     pub when_started: Vec<(String, bool)>,
+    /// The program a restart of this tab found ended: what it left running is
+    /// looked for once the tab has started again.
+    pub last_program: Option<crate::pane::earlier::LastProgram>,
 }
 
 impl TabInfo {
@@ -448,6 +451,7 @@ impl TabInfo {
             fg_unread: 0,
             fg_job: false,
             when_started: Vec::new(),
+            last_program: None,
         }
     }
 

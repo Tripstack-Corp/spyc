@@ -90,3 +90,23 @@ fn a_restart_names_what_its_ended_program_left_running() {
         over(&mut app, dir.path(), input);
     });
 }
+
+/// macOS hides the environment of its own programs, so nothing ties one of
+/// them to the program that ended: it is said by no pid.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_restart_names_nothing_it_cant_tie_to_its_ended_program() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (left, input) = exited_leaving(&mut app, dir.path(), "cat");
+        let said = restarts(&mut app, dir.path(), |said| said.contains("restarted"));
+        eventually("the look at what was left to land", || {
+            app.apply_pane_starts();
+            app.runtime.left_running.awaited() == 0
+        });
+        let after = app.flash_text().unwrap_or_default().to_owned();
+        assert_eq!(after, said, "something was said of pid {left}");
+        over(&mut app, dir.path(), input);
+    });
+}

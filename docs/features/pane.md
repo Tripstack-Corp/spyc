@@ -327,7 +327,12 @@ Multiple tabs, each running an independent pty:
 - **^a R** restart the active tab — respawns the same command in the same
   working directory, **in place**, so the tab keeps its number (and its `^a r`
   rename). Confirms first (`y`/`N`) when the child is still running, for the
-  same reason `^a x` does; an already-exited tab restarts silently. An
+  same reason `^a x` does; an already-exited tab restarts silently. Once an
+  exited tab has started again, the flash names what its last program left
+  running, each by its pid and command (a server put in the background, say),
+  and leaves it running. It names only what spyc can tie to that program, by
+  the variable that names the tab's jar in its environment: macOS hides the
+  environment of its own programs (`sh`, `sleep`), so those aren't named. An
   agent's tab comes back in its conversation, the one a session save records
   for it and `spyc -r` would resume, so `^a R` is also how a running agent
   picks up an update: claude is handed it with `/resume`, and codex, agy and

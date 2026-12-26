@@ -691,6 +691,7 @@ impl App {
                 return;
             }
         };
+        let last = self.last_program_of(idx);
         let replaced = self.held_jar_of(idx);
         let lost = self.lost_jar_of(idx);
         between_read_and_start(replaced.as_ref().map(|(s, _)| s.as_path()));
@@ -759,9 +760,17 @@ impl App {
         let entry = self.runtime.project_mut().pane_tabs.as_mut();
         match entry.and_then(|tabs| tabs.tabs_mut().get_mut(idx)) {
             // A stand-in's restart is said once it has started its program.
-            Some(e) if e.pane.starting() => e.info.when_started.push((note, true)),
+            Some(e) if e.pane.starting() => {
+                e.info.when_started.push((note, true));
+                e.info.last_program = last;
+            }
             Some(e) if e.pane.process_id().is_none() => {}
-            _ => self.noting_from(origin, |app| app.state.flash_info(note)),
+            _ => {
+                if let Some(last) = last {
+                    self.look_for_what_it_left(last, &note);
+                }
+                self.noting_from(origin, |app| app.state.flash_info(note));
+            }
         }
     }
 

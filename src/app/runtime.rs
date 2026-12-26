@@ -447,6 +447,9 @@ pub(super) struct Runtime {
     /// Where a jarred tab's pane lands once a worker launched it
     /// (`start_jarred_pane`); `apply_pane_starts` puts it in its tab.
     pub(super) pane_starts: Landing<super::pane_starts::PaneStart>,
+    /// What a restarted tab's last program was found to have left running
+    /// (`App::look_for_what_it_left`), said by `apply_pane_starts`.
+    pub(super) left_running: Landing<Option<String>>,
     /// Where a capture's host lands once a worker started its jar
     /// (`capture_host`); `apply_capture_starts` puts it in its capture or
     /// task.
@@ -656,6 +659,7 @@ impl Runtime {
             clipboard_paste_results: Landing::default(),
             jump_default_results: Landing::default(),
             pane_starts: Landing::default(),
+            left_running: Landing::default(),
             capture_starts: Landing::default(),
             capture_start_ids: super::capture_starts::StartIds::default(),
             orphan_jars: super::orphan_jars::OrphanJars::default(),

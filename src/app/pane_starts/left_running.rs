@@ -1,0 +1,43 @@
+//! What a tab's last program left running, named once `^a R` has started the
+//! tab again (#1937). It asks nothing and holds nothing up: the program ended,
+//! so the tab starts as it always has, and the look is made off the loop after.
+
+use super::unseen::say_survivors;
+use super::{App, Wake, spawn_worker};
+use crate::pane::earlier::LastProgram;
+
+impl App {
+    /// The program the active project's tab at `idx` had, once its end was
+    /// seen; `None` while it may run, or where nothing names it.
+    pub(in crate::app) fn last_program_of(&self, idx: usize) -> Option<LastProgram> {
+        let tabs = self.runtime.project().pane_tabs.as_ref()?;
+        let entry = tabs.tabs().get(idx)?;
+        entry.pane.last_program(&entry.info.id)
+    }
+
+    /// The tab has started again, as `note` says: look for what its `last`
+    /// program left running, to say it after that.
+    pub(in crate::app) fn look_for_what_it_left(&self, last: LastProgram, note: &str) {
+        let note = note.to_owned();
+        let wake = self.loop_waker(Wake::PaneStart);
+        spawn_worker(
+            self.runtime.left_running.sender_awaited(wake),
+            move || {
+                let left = last.left_running();
+                (!left.is_empty())
+                    .then(|| format!("{note}; left running: {}", say_survivors(left).named))
+            },
+            |_| None,
+        );
+    }
+
+    /// Say what the looks that landed found. Whether any found something.
+    pub(super) fn say_what_was_left(&mut self) -> bool {
+        let mut said = false;
+        for text in self.runtime.left_running.drain().into_iter().flatten() {
+            self.state.flash_info(text);
+            said = true;
+        }
+        said
+    }
+}

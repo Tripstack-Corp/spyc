@@ -34,11 +34,13 @@
 #[cfg(any(target_os = "linux", test))]
 mod boot;
 pub mod exact;
+mod left_running;
 pub mod table;
 #[cfg(not(all(test, target_os = "linux")))]
 use crate::running::signalable;
 pub use crate::running::{Signalable, runs as alive};
 pub use exact::{Exact, same as exact_same};
+pub use left_running::left_running;
 #[cfg(test)]
 pub mod exact_tests;
 #[cfg(all(test, target_os = "linux"))]

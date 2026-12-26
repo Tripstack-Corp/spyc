@@ -47,6 +47,7 @@ mod codex;
 mod held;
 mod in_flight;
 mod left;
+mod left_running;
 mod still_there;
 mod store_wait;
 mod taking;
@@ -737,9 +738,10 @@ impl App {
 
     /// Put each landed pane in its tab's place. Whether any landed.
     pub(crate) fn apply_pane_starts(&mut self) -> bool {
+        let said = self.say_what_was_left();
         let landed = self.runtime.pane_starts.drain();
         if landed.is_empty() {
-            return false;
+            return said;
         }
         let tabs: Vec<String> = landed.iter().map(|start| start.tab.clone()).collect();
         for start in landed {
@@ -831,6 +833,7 @@ impl App {
         // What the tab's start says once it has started the program.
         let ran = started && !pane.detached() && !pane.adopted();
         let notes = std::mem::take(&mut entry.info.when_started);
+        let last = entry.info.last_program.take().filter(|_| ran);
         let adopted = pane.adopted();
         if adopted {
             self.state.note_event(&format!(
@@ -852,6 +855,9 @@ impl App {
         self.view.needs_full_repaint = true;
         for (note, flash) in notes.into_iter().filter(|_| ran) {
             if flash {
+                if let Some(last) = last.clone() {
+                    self.look_for_what_it_left(last, &note);
+                }
                 self.state.flash_info(note);
             } else {
                 self.state.note_event(&note);
