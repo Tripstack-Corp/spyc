@@ -1,5 +1,6 @@
 //! The MCP tools that change what the focused column marks and shows: its
-//! filter and its picks.
+//! filter and its picks. A chord half typed at the list ends, since the key that
+//! ends it was to act on what was there before.
 
 use crate::app::App;
 use crate::mcp_cmd::McpResponse;
@@ -10,6 +11,7 @@ impl App {
         if let Some(refused) = self.no_picks_while_opening() {
             return refused;
         }
+        self.end_chord_of(self.state.focused_side());
         match pattern {
             Some(ref p) if p.is_empty() => self.state.cur_mut().temp_filter = None,
             Some(p) => self.state.cur_mut().temp_filter = Some(p),
@@ -36,6 +38,7 @@ impl App {
         if let Some(refused) = self.no_picks_while_opening() {
             return refused;
         }
+        self.end_chord_of(self.state.focused_side());
         // Collect matches first (immutable borrow of the focused
         // commander's entries), then insert — `cur()`/`cur_mut()` borrow
         // all of `state`, so iterating entries while inserting picks in
@@ -78,6 +81,7 @@ impl App {
 
     /// `clear_picks`: in the focused column.
     pub(super) fn mcp_clear_picks(&mut self) -> McpResponse {
+        self.end_chord_of(self.state.focused_side());
         let count = self.state.cur().picks.len();
         self.state.cur_mut().picks.clear();
         let next_gen = self.state.cur().list_generation.wrapping_add(1);

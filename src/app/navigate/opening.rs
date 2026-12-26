@@ -89,10 +89,10 @@ impl App {
         Some(FileOp::OpenFolder(Box::new(open)))
     }
 
-    /// End a chord half typed at the rows of `side`, which are giving way. A
-    /// `^a` chord isn't the list's, and one typed in another project isn't
-    /// this one's.
-    fn end_chord_of(&mut self, side: Side) {
+    /// End a chord half typed at the rows of `side`, which are giving way or
+    /// which an agent picks or filters. A `^a` chord isn't the list's, and one
+    /// typed in another project isn't this one's.
+    pub(in crate::app) fn end_chord_of(&mut self, side: Side) {
         let chord = self.state.resolver.pending_display();
         if self.is_at(side) && chord.is_some_and(|chord| !chord.contains('^')) {
             self.state.resolver.cancel();
