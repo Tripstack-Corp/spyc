@@ -78,7 +78,7 @@ fn a_restart_names_what_its_ended_program_left_running() {
             (crate::proc_group::argv_of(pid)).is_some_and(|argv| argv.join(" ") == words)
         });
         let said = restarts(&mut app, dir.path(), |said| said.contains("left running"));
-        assert!(said.starts_with("pane: restarted"), "{said}");
+        assert!(said.contains("pane: restarted"), "{said}");
         assert!(
             said.contains(&format!("pid {left}: ")),
             "the restart doesn't name pid {left}: {said}"

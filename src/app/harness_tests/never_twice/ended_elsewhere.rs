@@ -82,6 +82,11 @@ fn starts_once(app: &mut App, dir: &Path, first: i32) {
         starts(dir).len() > 1 || !tabs(app).active().starting()
     });
     lands(app);
+    if tabs(app).active().process_id().is_some() {
+        eventually("the program started again to note its pid", || {
+            starts(dir).len() > 1
+        });
+    }
     let shown = all_shown(app);
     let all = starts(dir);
     assert!(
@@ -138,9 +143,9 @@ fn a_tab_restored_during_the_discard_waits_for_the_jars_process_too() {
             mut app,
             saved,
             first,
-            socket,
             discard,
             holding,
+            ..
         } = discarded(dir.path(), jar);
         restores(&mut app, dir.path(), &saved);
         let shown = says_it_ended(&mut app);
@@ -148,10 +153,6 @@ fn a_tab_restored_during_the_discard_waits_for_the_jars_process_too() {
         drop(holding);
         let process = reached(&dir.path().join("files-gone"));
         discard.join().unwrap().expect("the program ended");
-        assert!(
-            !token_of(&app, &socket).exists(),
-            "the token of a jar known gone stays"
-        );
         eventually("the restore to look at the jar's process", || {
             app.apply_pane_starts();
             !tabs(&mut app).active().starting() || held_text(&mut app).contains("process to end")
@@ -165,6 +166,21 @@ fn a_tab_restored_during_the_discard_waits_for_the_jars_process_too() {
         drop(process);
         starts_once(&mut app, dir.path(), first);
         end(&mut app);
+    });
+}
+
+/// With no start in its place, the token goes once the jar has.
+#[test]
+fn a_discard_forgets_the_token_of_the_jar_it_saw_go() {
+    let dir = short_dir();
+    let jar = pausing_at(dir.path(), "socket-gone");
+    crate::state::with_state_root(dir.path(), || {
+        let gone = discarded(dir.path(), jar);
+        let token = token_of(&gone.app, &gone.socket);
+        assert!(token.exists(), "the token went before the jar");
+        drop(gone.holding);
+        gone.discard.join().unwrap().expect("the program ended");
+        assert!(!token.exists(), "the token of a jar known gone stays");
     });
 }
 

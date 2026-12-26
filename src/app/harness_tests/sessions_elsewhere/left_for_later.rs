@@ -365,7 +365,7 @@ fn restored_beside_silent_jars(test: impl FnOnce(App, [std::path::PathBuf; 2])) 
             &record(1),
             &judged,
             &std::collections::HashSet::new(),
-            Default::default(),
+            crate::pane::jar::start_mark::AskedMarks::default(),
         );
         assert!(restored(&app), "premise: the session was restored");
         test(app, jars);
@@ -463,7 +463,7 @@ fn a_later_restore_takes_the_task_a_running_spyc_only_kept() {
             &record(1),
             &judged,
             &std::collections::HashSet::new(),
-            Default::default(),
+            crate::pane::jar::start_mark::AskedMarks::default(),
         );
         assert!(restored(&app), "premise: the session was restored");
         let here = app.runtime.background_tasks.tasks.iter();
@@ -544,7 +544,7 @@ fn the_spyc_that_takes_the_session_on_holds_a_closed_projects_kept_jar() {
             &session,
             &crate::state::sessions::Judged::default(),
             &std::collections::HashSet::new(),
-            Default::default(),
+            crate::pane::jar::start_mark::AskedMarks::default(),
         );
         assert_eq!(taker.state.session_id, Some(COPY), "premise: it took it");
         assert_eq!(taker.holds_jars(&jars), [true, true]);
@@ -595,7 +595,7 @@ fn a_jar_found_as_the_pick_asked_and_gone_by_its_claim_is_named_ended() {
             &record(1),
             &judged,
             &std::collections::HashSet::new(),
-            Default::default(),
+            crate::pane::jar::start_mark::AskedMarks::default(),
         );
         assert!(restored(&app), "premise: the session was restored");
         let flash = app.flash_text().unwrap_or_default();

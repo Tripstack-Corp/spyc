@@ -175,7 +175,7 @@ fn a_copy_of_a_running_session_claims_nothing() {
             &session,
             &running,
             &std::collections::HashSet::new(),
-            Default::default(),
+            crate::pane::jar::start_mark::AskedMarks::default(),
         );
         assert!(restored(&app), "premise: the session was restored");
         assert_ne!(app.state.session_id, Some(1), "premise: it is a copy");
@@ -241,7 +241,7 @@ fn a_jar_another_spyc_held_as_the_picker_asked_is_named_ended_once_gone() {
             &session,
             &held,
             &std::collections::HashSet::new(),
-            Default::default(),
+            crate::pane::jar::start_mark::AskedMarks::default(),
         );
         let said = app.flash_text().unwrap_or_default().to_owned();
         assert!(
