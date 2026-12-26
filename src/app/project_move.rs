@@ -152,7 +152,7 @@ impl App {
     /// What in project `id` would end, or not come along, if it moved: an
     /// editor, a tab that runs outside a jar, or may, or hasn't started yet, or
     /// what a tab's program hasn't read.
-    fn what_cant_move(&mut self, id: ProjectId) -> Option<String> {
+    pub(super) fn what_cant_move(&mut self, id: ProjectId) -> Option<String> {
         self.in_project(id, |app| {
             let project = app.runtime.project_mut();
             if project.top_overlay.is_some() || project.top_overlay_right.is_some() {
@@ -237,7 +237,7 @@ impl App {
     /// Let project `id` go, its programs running on: end the connection to
     /// each of its jars, close its agents' MCP connections as they next speak,
     /// and drop it, its claims gone with it, and save this session without it.
-    fn let_project_go(&mut self, id: ProjectId, name: &str) {
+    pub(super) fn let_project_go(&mut self, id: ProjectId, name: &str) {
         let _step = crate::handover_fault::step();
         if id == self.state.active
             && let Some(to) = self.landing_after(id)

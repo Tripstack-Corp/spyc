@@ -22,6 +22,9 @@ mod ssh_host;
 use ssh_host::SshHost;
 
 mod lost_start;
+mod moved_on;
+mod no_record;
+mod prompts;
 mod typing;
 
 /// This build's binaries, for this machine's own target only.
@@ -184,6 +187,13 @@ impl Scene {
     /// Close the active tab once its start has landed, and wait for its end.
     fn close(&self, app: &mut App) {
         lands_jarred(app);
+        app.close_active_tab_now();
+        app.see_closes_out("test");
+        self.all_ended();
+    }
+
+    /// Close the active tab, whose program has ended.
+    fn close_ended(&self, app: &mut App) {
         app.close_active_tab_now();
         app.see_closes_out("test");
         self.all_ended();

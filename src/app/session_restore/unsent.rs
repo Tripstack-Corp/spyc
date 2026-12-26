@@ -334,7 +334,7 @@ impl App {
     }
 
     /// How many open tabs a restore left unstarted for their prompts.
-    pub(super) fn unstarted_for_their_prompts(&self) -> usize {
+    pub(in crate::app) fn unstarted_for_their_prompts(&self) -> usize {
         self.runtime
             .every_tab_set()
             .flat_map(|(_, tabs)| tabs.tabs())

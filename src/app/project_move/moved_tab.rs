@@ -69,7 +69,7 @@ impl App {
     /// The index of tab `n` of the project in view, the active one for none;
     /// flashed when there's none, or it can't move: still starting, ended,
     /// outside a jar, or its input not all read.
-    fn tab_to_move(&mut self, n: &str) -> Option<usize> {
+    pub(in crate::app) fn tab_to_move(&mut self, n: &str) -> Option<usize> {
         let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
             self.state.flash_error("detach tab: no tab is open");
             return None;
@@ -132,7 +132,7 @@ impl App {
     /// end the connection to its jar, close its agent's MCP connection as it
     /// next speaks, and close the tab, its claims gone with it, the user left
     /// on the tab they were on; then save this session without it.
-    pub(super) fn let_tab_go(&mut self, pane_id: &str, owner: String, name: &str) {
+    pub(in crate::app) fn let_tab_go(&mut self, pane_id: &str, owner: String, name: &str) {
         let _step = crate::handover_fault::step();
         let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() else {
             return;
