@@ -4341,7 +4341,7 @@ dependencies = [
 
 [[package]]
 name = "spyc"
-version = "3.0.1"
+version = "3.1.0-CURRENT"
 dependencies = [
  "ansi-to-tui",
  "anyhow",
@@ -4414,7 +4414,7 @@ dependencies = [
 
 [[package]]
 name = "spyc-jar"
-version = "3.0.1"
+version = "3.1.0-CURRENT"
 dependencies = [
  "anyhow",
  "nix 0.32.0",
