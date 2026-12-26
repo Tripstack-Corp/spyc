@@ -554,7 +554,8 @@ impl Unsent {
 
     /// Those whose loss loses anything: not an acknowledgement of output, a
     /// ping or an upgrade asked for, which a jar that never took them does
-    /// without (#2498).
+    /// without (#2498), nor a stored screen, which holds nothing the user
+    /// typed (#2635).
     #[must_use]
     pub fn lost(mut self) -> Self {
         self.0.retain(|kind| !proto::spared(*kind));
@@ -563,23 +564,17 @@ impl Unsent {
 }
 
 impl std::fmt::Display for Unsent {
-    /// `3 frames not sent: kind 2 ×2, kind 7 ×1`, each kind in the order
-    /// it was first queued.
+    /// `typed input, a signal`: what each was, for a user to read after "its
+    /// jar never took", once each, in the order it was first queued.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut counts: Vec<(u8, usize)> = Vec::new();
+        let mut said: Vec<&str> = Vec::new();
         for &kind in &self.0 {
-            match counts.iter_mut().find(|(k, _)| *k == kind) {
-                Some((_, n)) => *n += 1,
-                None => counts.push((kind, 1)),
+            let words = proto::in_words(kind);
+            if !said.contains(&words) {
+                said.push(words);
             }
         }
-        let n = self.0.len();
-        write!(f, "{n} frame{} not sent:", if n == 1 { "" } else { "s" })?;
-        for (i, (kind, count)) in counts.iter().enumerate() {
-            let sep = if i == 0 { " " } else { ", " };
-            write!(f, "{sep}kind {kind} \u{d7}{count}")?;
-        }
-        Ok(())
+        f.write_str(&said.join(", "))
     }
 }
 
@@ -1635,7 +1630,7 @@ pub mod tests {
             unsent.0[..unsent.0.len() - 1].iter().all(|&k| k == 2),
             "{unsent}"
         );
-        assert!(unsent.to_string().ends_with(", kind 4 \u{d7}1"), "{unsent}");
+        assert_eq!(unsent.0.last(), Some(&4), "{unsent}");
     }
 
     /// #2635: a screen (kind 7) the jar never stored loses nothing the user

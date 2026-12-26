@@ -239,7 +239,7 @@ fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<Cow<'static, str>> {
 /// closes with the last output shown but not yet acknowledged.
 fn said_unsent(unsent: Unsent) -> Option<String> {
     let lost = unsent.lost();
-    (!lost.is_empty()).then(|| lost.to_string())
+    (!lost.is_empty()).then(|| format!("the jar never took {lost}"))
 }
 
 /// Begin connection `n`: name the terminal, replay what it hasn't shown, give
@@ -630,7 +630,7 @@ mod tests {
         assert_eq!(said_unsent(Unsent(vec![ack, ack, ping])), None);
         assert_eq!(
             said_unsent(Unsent(vec![ack, input, ack])),
-            Some(format!("1 frame not sent: kind {input} \u{d7}1"))
+            Some("the jar never took typed input".to_string())
         );
     }
 

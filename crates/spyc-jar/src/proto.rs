@@ -334,9 +334,25 @@ pub(crate) const fn is_input(kind: u8) -> bool {
 }
 
 /// Whether a jar that never took a frame of `kind` from its owner missed
-/// nothing by it.
+/// nothing by it that a user would: a stored screen is only drawn again.
 pub(crate) const fn spared(kind: u8) -> bool {
-    matches!(kind, ACK | PING | UPGRADE)
+    matches!(kind, ACK | PING | UPGRADE | STORE_SNAPSHOT)
+}
+
+/// What a frame of `kind` from a jar's owner carries, in words a user reads.
+pub(crate) const fn in_words(kind: u8) -> &'static str {
+    match kind {
+        INPUT => "typed input",
+        RESIZE => "a new size",
+        SIGNAL => "a signal for its program",
+        REPLY => "an answer to its program",
+        SET_INFO => "a new name",
+        ACK_EXIT => "word that its program's end was seen",
+        ACK => "an acknowledgement",
+        UPGRADE => "an upgrade",
+        STORE_SNAPSHOT => "a stored screen",
+        _ => "a message",
+    }
 }
 
 /// Every kind this version knows is critical: a reader that doesn't know one
