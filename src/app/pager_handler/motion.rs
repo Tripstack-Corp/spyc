@@ -76,11 +76,7 @@ impl App {
             KeyCode::Char('n') => view.search_repeat(viewport),
             KeyCode::Char('N') => view.search_repeat_opposite(viewport),
             KeyCode::Char(':') => view.jump_buf = Some(String::new()),
-            KeyCode::Char('[' | ']') => {
-                if let KeyCode::Char(c) = key.code {
-                    self.view.pager_pending_bracket = Some(c);
-                }
-            }
+            KeyCode::Char(c @ ('[' | ']')) => self.view.pager_pending_bracket = Some(c),
             // vim's fold prefix. Armed here, answered in `handle_pager_bracket`
             // alongside the other chords, so the pager has one place where a
             // two-key sequence completes.
@@ -199,7 +195,8 @@ impl App {
                 // editor round-trip so a `v` from the lower-pane
                 // scrollback pager doesn't return as a centred
                 // overlay (reported as a regression).
-                let (scroll, mount, pane_scroll) = (view.scroll, view.mount, view.pane_scroll);
+                let (scroll, mount, pane_scroll) =
+                    (view.reading_line(), view.mount, view.pane_scroll);
 
                 // Top-pane pager (D) with a real source path: route
                 // the editor through the same top-overlay path as `V`
@@ -426,9 +423,10 @@ impl App {
             // on the ACTIVE pager (the focused column's slot), so closing
             // `b`'s pager doesn't evict `a`'s — a hardcoded
             // `view.pager.take()` here closed both columns at once.
-            let eligible = self
-                .active_pager_ref()
-                .is_some_and(|v| v.picker.is_none() && v.picker_cursor.is_none() && !v.streaming);
+            let eligible = self.active_pager_ref().is_some_and(|v| {
+                let done = !v.streaming || v.loading.is_some();
+                v.picker.is_none() && v.picker_cursor.is_none() && done
+            });
             if eligible {
                 // Persist scroll BEFORE the take — otherwise the take
                 // leaves the slot None and `remember_pager_position`'s
@@ -513,9 +511,9 @@ impl App {
 /// where the bottom is would be free to disagree with the first — which is how a
 /// view ends up either refusing to exit or exiting one line early.
 pub(super) fn scrolled_down(view: &mut PagerView, delta: i32, viewport: u16) -> bool {
-    let before = view.scroll;
+    let before = view.top_place();
     view.scroll_by(delta, viewport);
-    view.scroll != before
+    view.top_place() != before
 }
 
 #[cfg(test)]

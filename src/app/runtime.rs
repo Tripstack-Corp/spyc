@@ -54,6 +54,9 @@ pub(super) struct ProjectRuntime {
     /// drain reads the active project's only, so a stream left running here
     /// waits in its channel until this project is next in view.
     pub(super) pager_stream: Option<Box<dyn pager_stream::PagerStream>>,
+    /// The large files being read for this project's pagers
+    /// (`pager_handler::loading`), drained as `pager_stream` is.
+    pub(super) file_loads: Vec<super::pager_handler::FileLoad>,
     /// The lower-pane stream (agent transcript), drained into this project's
     /// `scroll_pager`. Kept in its own slot so starting a grep or git view
     /// does not kill a transcript still loading. Stashed / restored alongside

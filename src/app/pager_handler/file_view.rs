@@ -1,25 +1,29 @@
-//! Reading a file off disk into a [`PagerView`]: the special-file guards, the
-//! big-file cap, markdown and JSON alternate views, syntax highlighting, and
-//! the hex dump for binaries. No `App`, so the live-reload and special-file
-//! workers can run it off the main thread.
+//! What a file looks like in a [`PagerView`]: the special-file guards, its
+//! markdown and JSON laid out, and the hex dump for binaries. No `App`, so the
+//! workers that read a file (`loading`), reload it or open a special one can
+//! run it off the main thread.
 
 use std::path::Path;
 
+use ratatui::text::Line;
+
+use super::loading::{Limits, Request, load_whole};
 use crate::shell;
 use crate::ui::pager::PagerView;
+use crate::ui::pager::below::OtherSide;
+use crate::ui::theme::Theme;
 
-/// Pure load+render half of [`App::build_pager_view_for_file`]: read `path`
-/// off disk and build a `PagerView` (markdown render / syntax highlight /
-/// big-file truncation banner / binary hex-dump), wrapping markdown to
-/// `wrap_width` (or the centred-overlay body width when `None`). No
-/// `&mut self` — `theme` and `open_as_rendered` are passed in — so the
+/// Read `path` off disk, whole, and build a `PagerView` of it (markdown
+/// render / syntax highlight / truncation banner / binary hex-dump), wrapping
+/// markdown to `wrap_width` (or the centred-overlay body width when `None`).
+/// No `&mut self` — `theme` and `open_as_rendered` are passed in — so the
 /// live-reload worker can call it on a detached thread. Returns the error
-/// string (instead of flashing) on a read/decode failure; the caller decides
-/// where it surfaces. Does NOT restore the per-file scroll position (the
-/// `&mut self` wrapper does that, and the reload path preserves its own).
+/// string (instead of flashing) on a read failure; the caller decides where it
+/// surfaces. Does NOT restore the per-file scroll position (the `&mut self`
+/// wrapper does that, and the reload path preserves its own).
 pub(in crate::app) fn build_pager_view(
     path: &Path,
-    theme: &crate::ui::theme::Theme,
+    theme: &Theme,
     open_as_rendered: bool,
     wrap_width: Option<u16>,
 ) -> Result<PagerView, String> {
@@ -28,11 +32,17 @@ pub(in crate::app) fn build_pager_view(
     // view keeps the name the user knows it by.
     let read = crate::state::private::member_path(path)
         .map_err(|e| format!("{}: {e:#}", path.display()))?;
-    let mut view = build_view_of(&read, theme, open_as_rendered, wrap_width)?;
-    if view.source_path.is_some() {
-        view.source_path = Some(path.to_path_buf());
-    }
-    Ok(view)
+    refuse_what_blocks(&read)?;
+    load_whole(&Request {
+        path: path.to_path_buf(),
+        theme: theme.clone(),
+        open_as_rendered,
+        width: wrap_width.unwrap_or_else(|| {
+            let (term_w, _) = crossterm::terminal::size().unwrap_or((80, 24));
+            crate::ui::pager::centered_body_width(term_w)
+        }),
+        limits: Limits::current(),
+    })
 }
 
 /// `path` quoted for a `$PAGER` command line: an archive member's staged
@@ -43,258 +53,87 @@ pub(super) fn quoted_for_pager(path: &Path) -> String {
     shell::shell_quote(&named.display().to_string())
 }
 
-/// [`build_pager_view`] of the file at `path`, read there.
-fn build_view_of(
-    path: &Path,
-    theme: &crate::ui::theme::Theme,
-    open_as_rendered: bool,
-    wrap_width: Option<u16>,
-) -> Result<PagerView, String> {
-    let name = path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
-    // Special-file guard, applied BEFORE the text sniff (`looks_like_text`
-    // opens + reads the path). The reads further down are already byte-capped
-    // (`read_hex_window` / `read_truncated`), so a *readable* streaming device
-    // (`/dev/zero`, `/dev/urandom`) or block device samples fine — what we must
-    // avoid are the two block hazards:
-    //   * a FIFO or socket — opening/reading blocks waiting for a writer/peer;
-    //     detected via `metadata` (a stat, never blocks) and refused.
-    //   * a terminal (`/dev/stderr` → the tty) — reading blocks waiting for
-    //     input (the reported "Enter on /dev/stderr locks up"). Opening a char
-    //     device doesn't block, so open it and check `IsTerminal`; refuse a tty.
-    // `fs::metadata` follows symlinks, so `/dev/stderr` resolves to the device.
-    if let Ok(md) = std::fs::metadata(path) {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::FileTypeExt as _;
-            let ft = md.file_type();
-            if ft.is_fifo() || ft.is_socket() {
-                return Err(format!("{name}: not a readable file"));
-            }
-        }
-        if !md.is_file()
-            && std::fs::File::open(path).is_ok_and(|f| std::io::IsTerminal::is_terminal(&f))
-        {
-            return Err(format!("{name}: refusing to read a terminal"));
+/// Refuse a file whose reading would wait for someone. The reads are
+/// byte-capped, so a *readable* streaming device (`/dev/zero`, `/dev/urandom`)
+/// or block device samples fine — what we must avoid are the two block hazards:
+///   * a FIFO or socket — opening/reading blocks waiting for a writer/peer;
+///     detected via `metadata` (a stat, never blocks) and refused.
+///   * a terminal (`/dev/stderr` → the tty) — reading blocks waiting for
+///     input (the reported "Enter on /dev/stderr locks up"). Opening a char
+///     device doesn't block, so open it and check `IsTerminal`; refuse a tty.
+///
+/// `fs::metadata` follows symlinks, so `/dev/stderr` resolves to the device.
+fn refuse_what_blocks(path: &Path) -> Result<(), String> {
+    let Ok(md) = std::fs::metadata(path) else {
+        return Ok(());
+    };
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt as _;
+        let ft = md.file_type();
+        if ft.is_fifo() || ft.is_socket() {
+            return Err(format!("{name}: not a readable file"));
         }
     }
-    if shell::looks_like_text(path) {
-        let file_size = std::fs::metadata(path).map_or(0, |m| m.len());
-        // Big files used to OOM us: reading it all + syntect every
-        // token = file size × ~50 in pager state. Cap at
-        // MAX_PAGER_BYTES; past that, load just MAX_PAGER_LINES of
-        // plain text and tell the user how to hand off to $PAGER
-        // for the full thing.
-        let Some(crate::fs::ops::FileText {
-            text,
-            truncated,
-            not_utf8,
-        }) = crate::fs::ops::read_text(path, file_size).map_err(|e| format!("read: {e}"))?
-        else {
-            return hex_view(path, &name, theme);
-        };
-        let content = expand_tabs(&text);
-        let is_md = crate::ui::markdown::is_markdown_path(path);
-        // JSON pretty-print: try parse + canonical re-emit. On a
-        // successful parse with output differing from the raw
-        // bytes, `lines` holds the pretty version and `alt_lines`
-        // holds the raw (`m` toggles). Re-uses the alt-view
-        // machinery currently named for markdown (`alt_lines`,
-        // `markdown_rendered`) — the name stays markdown-specific even
-        // though JSON pretty-print also rides it.
-        let json_pretty: Option<String> = if !truncated && crate::ui::json::is_json_path(path) {
-            crate::ui::json::pretty_print(&content)
-        } else {
-            None
-        };
-        // Source-side lines: syntect-highlighted if available AND
-        // we loaded the whole file (highlighting a partial file
-        // would still mostly work but blows memory, and the
-        // savings is the whole point of truncation).
-        let source_lines: Vec<ratatui::text::Line<'static>> = if truncated {
-            content
-                .lines()
-                .map(|l| ratatui::text::Line::from(l.to_string()))
-                .collect()
-        } else {
-            crate::ui::syntax::highlight_to_lines(&name, &content).unwrap_or_else(|| {
-                content
-                    .lines()
-                    .map(|l| ratatui::text::Line::from(l.to_string()))
-                    .collect()
-            })
-        };
-        let mut view = if let Some(pretty) = json_pretty {
-            // Pretty differs from raw: build a styled view of the
-            // pretty bytes, stash the (already-highlighted) raw
-            // lines as alt for the `m` toggle.
-            let pretty_lines: Vec<ratatui::text::Line<'static>> =
-                crate::ui::syntax::highlight_to_lines(&name, &pretty).unwrap_or_else(|| {
-                    pretty
-                        .lines()
-                        .map(|l| ratatui::text::Line::from(l.to_string()))
-                        .collect()
-                });
-            let mut v = PagerView::new_styled(name.clone(), pretty_lines);
-            if pretty != content {
-                v.alt_lines = Some(source_lines);
-                // `markdown_rendered = true` semantically means
-                // "the processed/alt-form is in `lines`". Same
-                // interpretation for JSON: pretty is "rendered".
-                v.markdown_rendered = true;
-            }
-            v
-        } else if is_md && !truncated {
-            // Pre-compute both views; `m` toggles. Yank/save
-            // always hit the source via `source_text()`. Which
-            // view shows first is configurable via
-            // `[markdown] open_as_rendered`. Skipped for
-            // truncated files since markdown rendering of half a
-            // doc looks weird (broken refs, half-closed code
-            // fences).
-            // Hint the markdown renderer at the actual pager body
-            // width so wide tables expand instead of wrapping into
-            // the 80-col prose budget. Centred overlay pager
-            // claims 90% of the terminal minus block borders;
-            // matches the `pager_inner_area` math.
-            //
-            // Subtract the projected line-number gutter so a wide
-            // table doesn't overflow the right edge of the
-            // viewport. The gutter is `ilog10(lines) + 2` cells
-            // wide (see `pager::render`); we don't yet know the
-            // RENDERED line count (it can exceed the source's
-            // because of soft-break-as-hard-break + table
-            // expansion), so use 4× the source count as a
-            // conservative estimate, which buys ~1 digit of
-            // safety on the gutter.
-            // A caller-supplied `wrap_width` (the right-split column) wins;
-            // otherwise wrap to the centred overlay body width. The
-            // terminal-size query is lazy so the off-thread reload path
-            // (which always supplies a width) never touches the tty.
-            let body_w = wrap_width.unwrap_or_else(|| {
-                let (term_w, _) = crossterm::terminal::size().unwrap_or((80, 24));
-                crate::ui::pager::centered_body_width(term_w)
-            }) as usize;
-            let source_line_count = content.lines().count().max(1);
-            let gutter_w = (source_line_count.saturating_mul(4)).max(1).ilog10() as usize + 2;
-            let pager_w = body_w.saturating_sub(2 + gutter_w);
-            let doc = crate::ui::markdown::render_doc(&content, theme, Some(pager_w));
-            let crate::ui::markdown::MarkdownDoc {
-                lines: rendered,
-                mermaid_blocks,
-                headings,
-            } = doc;
-            // The outline rides along with the rendered view: folding rebuilds
-            // `lines` from this master copy rather than re-parsing, so it costs
-            // one clone here and nothing per keystroke.
-            let fold = Box::new(crate::ui::pager::outline::MarkdownFold {
-                lines: rendered.clone(),
-                headings,
-                mermaid_blocks: mermaid_blocks.clone(),
-                folded: std::collections::BTreeSet::new(),
-                marker: ratatui::style::Style::default()
-                    .fg(theme.status_suffix)
-                    .add_modifier(ratatui::style::Modifier::DIM),
-            });
-            if open_as_rendered {
-                let mut v = PagerView::new_styled(name, rendered);
-                v.alt_lines = Some(source_lines);
-                v.markdown_rendered = true;
-                v.mermaid_blocks = mermaid_blocks;
-                v.md_fold = Some(fold);
-                v
-            } else {
-                // Source first: `lines` holds source, `alt_lines`
-                // holds the rendered view, `markdown_rendered`
-                // is false. `m` swap is symmetric. The mermaid block
-                // ranges index the rendered view, so `visible_mermaid_block`
-                // ignores them until the user toggles to rendered.
-                let mut v = PagerView::new_styled(name, source_lines);
-                v.alt_lines = Some(rendered);
-                v.markdown_rendered = false;
-                v.mermaid_blocks = mermaid_blocks;
-                v.md_fold = Some(fold);
-                v
-            }
-        } else {
-            let display_name = if truncated {
-                format!(
-                    "{name} \u{26a0} truncated · {} MB",
-                    file_size / (1024 * 1024)
-                )
-            } else {
-                name
-            };
-            let mut v = PagerView::new_styled(display_name, source_lines);
-            if truncated {
-                // Append a banner row pointing at the escape
-                // hatch so the user knows the cap fired and what
-                // to do.
-                let warn_style = ratatui::style::Style::default()
-                    .fg(theme.pick)
-                    .add_modifier(ratatui::style::Modifier::BOLD);
-                v.lines.push_back(ratatui::text::Line::from(""));
-                v.lines
-                    .push_back(ratatui::text::Line::from(ratatui::text::Span::styled(
-                        format!(
-                            "[truncated at {} lines · {} MB total · press p to open in $PAGER]",
-                            crate::fs::ops::MAX_PAGER_LINES,
-                            file_size / (1024 * 1024)
-                        ),
-                        warn_style,
-                    )));
-                // Also flash an immediate hint — the banner is at
-                // the bottom and the user might not scroll there
-                // before wondering what happened to their file.
-                v.flash = Some(format!(
-                    "truncated at {} lines · press p for full file in $PAGER",
-                    crate::fs::ops::MAX_PAGER_LINES
-                ));
-            }
-            v
-        };
-        view.source_path = Some(path.to_path_buf());
-        if not_utf8 {
-            view.title.push_str(crate::ui::pager::NOT_UTF8);
-            view.not_utf8 = true;
-        }
-        Ok(view)
-    } else {
-        hex_view(path, &name, theme)
+    if !md.is_file()
+        && std::fs::File::open(path).is_ok_and(|f| std::io::IsTerminal::is_terminal(&f))
+    {
+        return Err(format!("{name}: refusing to read a terminal"));
+    }
+    Ok(())
+}
+
+/// `text`'s lines, without colours.
+pub(super) fn plain_lines(text: &str) -> Vec<Line<'static>> {
+    text.lines().map(|l| Line::from(l.to_string())).collect()
+}
+
+/// The JSON file `path` holding `text`, laid out; `None` for another file or
+/// one that isn't strict JSON.
+pub(super) fn json_laid_out(path: &Path, text: &str) -> Option<String> {
+    crate::ui::json::is_json_path(path)
+        .then(|| crate::ui::json::pretty_print(text))
+        .flatten()
+}
+
+/// The markdown `text` rendered for a pager `body_w` columns wide, so wide
+/// tables expand instead of wrapping into the 80-col prose budget.
+pub(super) fn markdown_side(text: &str, theme: &Theme, body_w: u16) -> OtherSide {
+    // Subtract the projected line-number gutter so a wide table doesn't
+    // overflow the right edge of the viewport. The gutter is
+    // `ilog10(lines) + 2` cells wide (see `pager::render`), and the RENDERED
+    // line count can exceed the source's (soft-break-as-hard-break, table
+    // expansion), so 4× the source count is a conservative estimate, which
+    // buys ~1 digit of safety on the gutter.
+    let source_line_count = text.lines().count().max(1);
+    let gutter_w = source_line_count.saturating_mul(4).ilog10() as usize + 2;
+    let pager_w = usize::from(body_w).saturating_sub(2 + gutter_w);
+    let doc = crate::ui::markdown::render_doc(text, theme, Some(pager_w));
+    // The outline rides along with the rendered view: folding rebuilds `lines`
+    // from this master copy rather than re-parsing, so it costs one clone here
+    // and nothing per keystroke.
+    let fold = Box::new(crate::ui::pager::outline::MarkdownFold {
+        lines: doc.lines.clone(),
+        headings: doc.headings,
+        mermaid_blocks: doc.mermaid_blocks.clone(),
+        folded: std::collections::BTreeSet::new(),
+        marker: ratatui::style::Style::default()
+            .fg(theme.status_suffix)
+            .add_modifier(ratatui::style::Modifier::DIM),
+    });
+    OtherSide {
+        lines: doc.lines,
+        mermaid_blocks: doc.mermaid_blocks,
+        fold: Some(fold),
     }
 }
 
 /// The view of a binary file called `name`: a hex dump via pretty-hex, styled
 /// in the ui layer.
-fn hex_view(path: &Path, name: &str, theme: &crate::ui::theme::Theme) -> Result<PagerView, String> {
+pub(super) fn hex_view(path: &Path, name: &str, theme: &Theme) -> Result<PagerView, String> {
     let lines = crate::ui::hex::hex_dump_lines(path, theme).map_err(|e| format!("hex: {e}"))?;
     Ok(PagerView::new_styled(format!("{name} [hex]"), lines))
-}
-
-/// Expand tab characters to spaces at 8-column tab stops (the pager renders
-/// with a fixed tab width). Sole caller is `build_pager_view`.
-fn expand_tabs(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut col = 0usize;
-    for ch in s.chars() {
-        if ch == '\t' {
-            let spaces = 8 - (col % 8);
-            for _ in 0..spaces {
-                out.push(' ');
-            }
-            col += spaces;
-        } else if ch == '\n' {
-            out.push(ch);
-            col = 0;
-        } else {
-            out.push(ch);
-            col += 1;
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -362,8 +201,8 @@ mod tests {
         );
     }
 
+    use crate::app::pager_handler::with_limits;
     use crate::app::{App, Effect};
-    use crate::fs::ops::{MAX_PAGER_BYTES, MAX_PAGER_LINES};
     use crate::ui::pager::PagerView;
 
     /// `bytes` in a file called `name`, and the pager's view of it.
@@ -411,36 +250,35 @@ mod tests {
         }
     }
 
-    /// The same for a file over the pager's cap, which is read line by line.
+    /// The same for a file over the pager's limits, which says that it is cut.
     #[test]
-    fn a_file_over_the_cap_opens_with_a_bad_byte_in_it() {
-        let mut bytes = b"caf\xe9\n".to_vec();
-        bytes.resize(bytes.len() + MAX_PAGER_BYTES as usize, b'x');
-        for at in (100..bytes.len()).step_by(100) {
-            bytes[at] = b'\n';
-        }
-        let (_dir, _path, view) = paged("big.log", &bytes);
-        assert_eq!(rows(&view)[0], "caf\u{fffd}");
-        assert!(view.lines.len() > MAX_PAGER_LINES, "the lines and a banner");
-        for said in ["truncated", "not UTF-8"] {
-            assert!(view.title.contains(said), "{said}: {}", view.title);
+    fn a_file_over_the_limits_opens_with_a_bad_byte_in_it() {
+        let bytes = [&b"caf\xe9\n"[..], &b"xxxxxxxxx\n".repeat(100)].concat();
+        for (most_bytes, most_lines, lines) in [(499, 1000, 51), (5000, 40, 40)] {
+            let (_dir, _path, view) =
+                with_limits(most_bytes, most_lines, || paged("big.log", &bytes));
+            let rows = rows(&view);
+            assert_eq!(rows[0], "caf\u{fffd}");
+            assert_eq!(rows.len(), lines + 2, "the lines, a gap and why it ends");
+            assert_eq!(
+                rows[lines - 1],
+                if lines == 51 { "xxxx" } else { "xxxxxxxxx" }
+            );
+            for said in ["truncated", "not UTF-8"] {
+                assert!(view.title.contains(said), "{said}: {}", view.title);
+            }
+            assert!(!view.save_content().contains("truncated"), "no copy has it");
         }
     }
 
-    /// The cap can fall inside a character, after any of its bytes. That
-    /// character is left out, and the file isn't called something it isn't.
+    /// A file exactly as long as the limits is whole.
     #[test]
-    fn a_character_the_cap_cuts_in_two_is_no_bad_byte() {
-        let cap = MAX_PAGER_BYTES as usize;
-        for character in ["é", "€", "😀"] {
-            for before in 0..character.len() {
-                let mut text = "x".repeat(before);
-                text.push_str(&character.repeat(cap / character.len() + 8));
-                let (_dir, _path, view) = paged("one-line.txt", text.as_bytes());
-                assert!(!view.title.contains("not UTF-8"), "{}", view.title);
-                let whole = cap - (cap - before) % character.len();
-                assert!(rows(&view)[0] == text[..whole], "{before} and {character}");
-            }
+    fn a_file_that_ends_at_the_limits_is_whole() {
+        let bytes = b"one\ntwo\n";
+        for (most_bytes, most_lines) in [(8, 100), (100, 2), (8, 2)] {
+            let (_dir, _path, view) = with_limits(most_bytes, most_lines, || paged("a.txt", bytes));
+            assert_eq!(rows(&view), ["one", "two"]);
+            assert_eq!(view.title, "a.txt");
         }
     }
 
@@ -452,20 +290,6 @@ mod tests {
             let (_dir, _path, view) = paged("latin1.txt", &[b"caf", &last[..]].concat());
             assert_eq!(rows(&view), ["caf\u{fffd}"]);
             assert!(view.title.contains("not UTF-8"), "{}", view.title);
-        }
-    }
-
-    /// The byte the cap falls after can look like the start of a character
-    /// and be an odd byte: what follows it in the file tells.
-    #[test]
-    fn an_odd_byte_just_before_the_cap_is_shown_and_told() {
-        let cap = MAX_PAGER_BYTES as usize;
-        for odd in [0xe9, 0xc3, 0xf0] {
-            let mut bytes = vec![b'x'; cap + 64];
-            bytes[cap - 1] = odd;
-            let (_dir, _path, view) = paged("one-line.txt", &bytes);
-            assert!(view.title.contains("not UTF-8"), "{}", view.title);
-            assert!(rows(&view)[0].ends_with("x\u{fffd}"));
         }
     }
 

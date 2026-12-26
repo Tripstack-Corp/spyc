@@ -10,6 +10,7 @@ use std::collections::VecDeque;
 use ratatui::text::Line;
 
 mod above;
+pub mod below;
 mod construct;
 mod display_only;
 mod layout;
@@ -18,6 +19,7 @@ mod place;
 mod render;
 mod scroll_search;
 mod selection;
+mod tall;
 
 pub use construct::{build_pager_help, build_scrollback_help};
 pub use display_only::{DisplayOnly, TIME_GUTTER_COLS};
@@ -33,16 +35,25 @@ enum Search {
     /// initiated in — `/` forward, `?` backward — carried through to the
     /// committed `Active` so the landing match and `n`/`N` honour it.
     Typing { query: String, backward: bool },
-    /// A query has been committed. `matches` holds line indices that
-    /// contain the query; `cursor` is an index into `matches`. `backward`
+    /// A query has been committed. `matches` holds the hits in order;
+    /// `cursor` is an index into `matches`. `backward`
     /// is the initiating direction (see `Typing`): `n` repeats along it,
     /// `N` against it.
     Active {
         query: String,
-        matches: Vec<usize>,
+        matches: Vec<Hit>,
         cursor: usize,
         backward: bool,
     },
+}
+
+/// A line a search found, or, in a long line, one of the places it found there
+/// ([`scroll_search::LONG_LINE`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Hit {
+    line: usize,
+    /// The bytes of the line it is at. Empty for a line that is one hit.
+    bytes: (usize, usize),
 }
 
 /// Which picker a pager is ([`PagerView::picker`]).
@@ -207,6 +218,8 @@ pub struct PagerView {
     /// past line 65 536. Line indices into `lines` are `usize` everywhere
     /// else; this matches.
     pub scroll: usize,
+    /// Where in that line its top row starts, for one taller than the screen.
+    inside: Option<tall::Inside>,
     search: Search,
     /// When true, show line numbers in the gutter.
     pub show_line_numbers: bool,
@@ -283,6 +296,8 @@ pub struct PagerView {
     pub picker_edit_cursor: Option<(usize, crate::ui::line_edit::Mode)>,
     /// When true, suppress [EOF] and tilde markers (content is still arriving).
     pub streaming: bool,
+    /// The load that fills this view from a large file, while it runs.
+    pub loading: Option<below::Loading>,
     /// Lines are still to come above the first one ([`Self::set_more_above`]).
     pub more_above: bool,
     /// Where `g` left the user before the first line had come.
@@ -301,18 +316,8 @@ pub struct PagerView {
     /// UIs (find finder, task viewer) where each source line maps to
     /// a single selectable row.
     ///
-    /// KNOWN LIMITATION (wrap + a single over-tall logical line):
-    /// `scroll` indexes *logical* lines, so scrolling moves a whole
-    /// logical line at a time. `scroll_max` counts visual rows so the
-    /// trailing lines stay reachable at "Bot", but if one logical line
-    /// itself wraps to MORE visual rows than the viewport (e.g. a
-    /// 2000-char minified line in an 80×24 box), the rows of that single
-    /// line below the first viewportful can't be scrolled to — the next
-    /// scroll step jumps past it to the following logical line. Fully
-    /// fixing this needs visual-row-granular scrolling (an intra-line row
-    /// offset), a larger change to the scroll model. Mitigation today:
-    /// toggle `wrap` off to truncate (then the line is one row), or `v`
-    /// to open the file in `$EDITOR`.
+    /// Scrolling moves a logical line at a time, and a row at a time in a line
+    /// with more rows than the viewport ([`tall`]).
     pub wrap: bool,
     /// Alternate-view buffer used by the Markdown viewer. When
     /// `Some`, `m` toggles `lines` ↔ `alt_lines` (rendered ↔

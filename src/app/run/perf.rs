@@ -187,9 +187,10 @@ fn json_file() -> Vec<(String, String)> {
 /// A formatted 1 MB JSON file opened in the pager.
 fn json_open(dir: &Path) -> Box<dyn FnMut()> {
     let path = dir.join(JSON_FILE);
-    let mut app = App::perf_app(dir);
+    let theme = crate::ui::theme::Theme::default();
     Box::new(move || {
-        std::hint::black_box(app.build_pager_view_for_file(&path, None).is_some());
+        let view = crate::app::pager_handler::build_pager_view(&path, &theme, true, Some(100));
+        std::hint::black_box(view.is_ok());
     })
 }
 

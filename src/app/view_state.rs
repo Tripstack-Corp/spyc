@@ -304,6 +304,34 @@ impl ProjectView {
             context_dirty,
         }
     }
+
+    /// The view that load `id` fills, wherever it is kept, under a help too.
+    pub(super) fn view_of_load(&mut self, id: u32) -> Option<&mut PagerView> {
+        let slots = [
+            &mut self.pager,
+            &mut self.pager_right,
+            &mut self.right_pager,
+            &mut self.scroll_pager,
+        ];
+        let is_it = |view: &PagerView| view.loading.as_ref().is_some_and(|l| l.id == id);
+        slots
+            .into_iter()
+            .flatten()
+            .chain(self.displaced_preview.as_mut().map(|(_, view)| view))
+            .chain(
+                self.before_b
+                    .as_mut()
+                    .and_then(super::navigate::BeforeB::preview_mut),
+            )
+            .chain(self.pager_history.iter_mut())
+            .find_map(|view| {
+                if is_it(view) {
+                    Some(view)
+                } else {
+                    view.covered.as_deref_mut().filter(|view| is_it(view))
+                }
+            })
+    }
 }
 
 /// MVU end-state: the **ViewState** cluster — render ephemerals + derived

@@ -125,7 +125,7 @@ impl Drop for ReadWatch {
 ///
 /// Panics when the read is to be held on the thread that made the watch,
 /// which would wait for itself: code meant to read off the loop read on it.
-pub(super) fn on_read(dir: &Path) {
+pub fn on_read(dir: &Path) {
     pass(dir, |_| true);
 }
 
