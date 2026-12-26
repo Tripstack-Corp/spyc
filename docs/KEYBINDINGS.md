@@ -5,6 +5,11 @@ reference as an overlay; this file is the browsable version. The keys you'll use
 most are in the
 [tour](TOUR.md#keybindings).
 
+While the prompt row is idle it shows a few keys of the view you are in: the file
+list, the inventory, the graveyard, the pane, or a pager beside them. `?` opens on
+the same keys. `:hints off` clears the row for the rest of the run, and
+`[ui] menu_hints = "off"` for good.
+
 Binding tiers (see [DESIGN.md](../DESIGN.md) → "Binding taxonomy"): **frame**
 keys drive the file view (letters / `g` / `H` / `[`/`]`); **pane** keys use the
 `^a` prefix; **global** workspace ops are on the `Space` leader. The mouse is

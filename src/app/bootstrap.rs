@@ -103,20 +103,7 @@ impl App {
         // stops a `SIGKILL`ed session's extracted bytes from living forever.
         super::archive::sweep_orphan_staging();
 
-        let left = state::Commander {
-            // Per-column harpoon, keyed by the column's `harpoon_root`
-            // (worktree root, else PROJECT_HOME). Seeded from PROJECT_HOME
-            // here; `reconcile_harpoon` re-keys it to the repo/worktree root
-            // once the first chdir resolves `current_repo_root`.
-            harpoon_filter_set: harpoon
-                .as_ref()
-                .map_or_default(|h| h.ancestor_set().clone()),
-            harpoon,
-            // No git status yet: the worker is asked for one below, so
-            // that a large repository doesn't hold up the first paint.
-            // Nor a listing: `App::open_at_launch` has a worker read it.
-            ..state::Commander::unread_at(&cwd, &config)
-        };
+        let left = first_column(harpoon, &cwd, &config);
         let mut project = state::Project::new(
             project_home,
             left,
@@ -341,6 +328,27 @@ fn check_health() -> Vec<String> {
         spyc_debug!("health check: cleaned {} orphaned file(s)", report.cleaned);
     }
     report.warnings
+}
+
+/// The column a launch opens, at `cwd` and not yet read: the worker is asked for
+/// its git status later in `App::new`, so that a large repository doesn't hold
+/// up the first paint, and `App::open_at_launch` has a worker list it.
+///
+/// Its harpoon is keyed by the column's `harpoon_root` (worktree root, else
+/// PROJECT_HOME). It is seeded from PROJECT_HOME; `reconcile_harpoon` re-keys it
+/// once the first chdir resolves `current_repo_root`.
+fn first_column(
+    harpoon: Option<Harpoon>,
+    cwd: &std::path::Path,
+    config: &Config,
+) -> state::Commander {
+    state::Commander {
+        harpoon_filter_set: harpoon
+            .as_ref()
+            .map_or_default(|h| h.ancestor_set().clone()),
+        harpoon,
+        ..state::Commander::unread_at(cwd, config)
+    }
 }
 
 /// The launch project's config, read at `cwd` as for any project, with the
