@@ -8,7 +8,7 @@
 //! ask which project they are in. An agent in a project the user isn't looking
 //! at reads and moves its own, never the user's view.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 
 use serde_json::json;
@@ -244,6 +244,8 @@ impl App {
             self.navigate_for(&path, reply);
         } else if let McpCommand::OpenWorktree { path } = command {
             self.open_b_for(&path, reply);
+        } else if let McpCommand::CallerContext { pane_id, project } = command {
+            self.answer_caller(pane_id.as_deref(), project, reply);
         } else if let Some(planned) = self.plan_worktree_job(&command) {
             match planned {
                 Ok(job) => {
@@ -297,7 +299,10 @@ impl App {
                 self.bind_connection(pane_id.as_deref(), cwd.as_deref())
             }
             McpCommand::CallerContext { pane_id, project } => {
-                self.caller_context(pane_id.as_deref(), project)
+                match self.caller_context(pane_id.as_deref(), project) {
+                    Ok((about, _)) => about.answer(),
+                    Err(closed) => closed,
+                }
             }
             _ => unreachable!("answer_binding is handed only Bind and CallerContext"),
         }
@@ -337,48 +342,93 @@ impl App {
             .map(|(_, id)| id)
     }
 
-    fn caller_context(&self, pane_id: Option<&str>, project: ProjectId) -> McpResponse {
+    /// Answer `CallerContext` once the disk its tab is on has: a thread looks,
+    /// one for each tab, and whoever asked bounds the wait.
+    fn answer_caller(&self, pane_id: Option<&str>, project: ProjectId, reply: Sender<McpResponse>) {
+        match self.caller_context(pane_id, project) {
+            Ok((about, Some(tab))) => tab.repo_looks.run(move || {
+                let _ = reply.send(about.answer());
+            }),
+            Ok((about, None)) => {
+                let _ = reply.send(about.answer());
+            }
+            Err(closed) => {
+                let _ = reply.send(closed);
+            }
+        }
+    }
+
+    /// What the loop knows of a caller, and its tab if that is live, whichever
+    /// project holds it.
+    fn caller_context(
+        &self,
+        pane_id: Option<&str>,
+        project: ProjectId,
+    ) -> Result<(AboutCaller, Option<&crate::pane::TabEntry>), McpResponse> {
         let Some(p) = self.state.project(project) else {
-            return McpResponse::Error {
+            return Err(McpResponse::Error {
                 message: "the project this connection belongs to has closed".into(),
-            };
+            });
         };
-        let mut about = serde_json::Map::new();
-        about.insert(
-            "project".into(),
-            json!({
+        let tab = pane_id.and_then(|id| self.runtime.tab_of_pane(id));
+        let about = AboutCaller {
+            project: json!({
                 "id": project.to_string(),
                 "label": p.label(),
                 "home": p.home,
                 "active": project == self.state.active,
             }),
-        );
-        if let Some(pane) = pane_id.and_then(|id| self.pane_context(id)) {
-            about.insert("pane".into(), pane);
+            pane: tab.map(|(number, entry)| CallerTab {
+                id: entry.info.id.clone(),
+                number,
+                label: entry
+                    .info
+                    .label
+                    .as_given(AsGiven::PaneContextAnswer)
+                    .to_string(),
+                cwd: entry.live_cwd(),
+            }),
+        };
+        Ok((about, tab.map(|(_, entry)| entry)))
+    }
+}
+
+/// What `CallerContext` is answered from.
+struct AboutCaller {
+    project: serde_json::Value,
+    pane: Option<CallerTab>,
+}
+
+/// The caller's own tab: where it runs, not the column the user is browsing.
+struct CallerTab {
+    id: String,
+    number: usize,
+    label: String,
+    cwd: PathBuf,
+}
+
+impl AboutCaller {
+    /// The answer, with the worktree root and branch of the tab's live cwd.
+    /// Reads its repository, so the loop leaves it to a thread.
+    fn answer(self) -> McpResponse {
+        let mut about = json!({ "project": self.project });
+        if let Some(tab) = self.pane {
+            let worktree_root = super::state::find_repo_root(&tab.cwd);
+            let git_branch = worktree_root
+                .as_deref()
+                .and_then(crate::git::discovery::head_branch);
+            about["pane"] = json!({
+                "id": tab.id,
+                "tab": tab.number,
+                "label": tab.label,
+                "cwd": tab.cwd,
+                "worktree_root": worktree_root,
+                "git_branch": git_branch,
+            });
         }
         McpResponse::Ok {
-            message: serde_json::Value::Object(about).to_string(),
+            message: about.to_string(),
         }
-    }
-
-    /// Where the tab with `pane_id` runs, in whichever project holds it: the
-    /// tab's live cwd and that cwd's worktree root and branch, not the column
-    /// the user is browsing. `None` when no live tab has the id.
-    fn pane_context(&self, pane_id: &str) -> Option<serde_json::Value> {
-        let (tab, entry) = self.runtime.tab_of_pane(pane_id)?;
-        let cwd = entry.live_cwd();
-        let worktree_root = super::state::find_repo_root(&cwd);
-        let git_branch = worktree_root
-            .as_deref()
-            .and_then(crate::git::discovery::head_branch);
-        Some(json!({
-            "id": pane_id,
-            "tab": tab,
-            "label": entry.info.label.as_given(AsGiven::PaneContextAnswer),
-            "cwd": cwd,
-            "worktree_root": worktree_root,
-            "git_branch": git_branch,
-        }))
     }
 }
 

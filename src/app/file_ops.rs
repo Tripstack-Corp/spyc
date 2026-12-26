@@ -110,6 +110,8 @@ pub enum FileOp {
         /// Not if this is still the folder's time.
         unless: Option<SystemTime>,
     },
+    /// Finish the `:why-git` report with what the repositories' files say.
+    WhyGit(Box<super::commands::Dump>),
     /// Read the folder a column is opening ([`super::state::folder`]).
     OpenFolder(Box<FolderOpen>),
     /// Find whether the folder a column shows has gone
@@ -171,6 +173,8 @@ pub enum FileOutcome {
     },
     /// Computed `L` long-listing lines, ready to open in a fit-to-content pager.
     LongListReady { title: String, lines: Vec<String> },
+    /// The lines of the `:why-git` report.
+    WhyGitReady(Vec<String>),
     /// Computed file-type classification: `flash` is set for a single path
     /// (shown in the status line), otherwise `pager_lines` holds the
     /// `name: type` rows for a multi-file pager.
@@ -408,6 +412,7 @@ pub fn run_file_op(op: FileOp) -> FileOutcome {
             let lines = crate::fs::long_listing::format_long_listing(&refs);
             FileOutcome::LongListReady { title, lines }
         }
+        FileOp::WhyGit(dump) => FileOutcome::WhyGitReady(dump.lines()),
         FileOp::FileType { paths } => {
             // Single path → a status flash; multiple → a pager table. Mirrors
             // the synchronous behaviour the pure `apply` arm used to produce.
@@ -550,6 +555,19 @@ impl App {
         (changed, effects)
     }
 
+    fn show_file_types(&mut self, flash: Option<String>, pager_lines: Vec<String>) {
+        if let Some(msg) = flash {
+            self.state.flash_info(msg);
+        } else {
+            self.open_pager_request(PagerRequest {
+                title: "file types".to_string(),
+                lines: pager_lines,
+                columns: 1,
+                fit_to_content: false,
+            });
+        }
+    }
+
     /// A result for a project the user isn't in. What it changes lands in
     /// that project ([`App::land_in`]); what would act on the view in front of
     /// the user is dropped and said so. A project that has closed gets nothing.
@@ -653,17 +671,9 @@ impl App {
                     fit_to_content: true,
                 });
             }
+            FileOutcome::WhyGitReady(lines) => self.show_why_git(lines),
             FileOutcome::FileTypeReady { flash, pager_lines } => {
-                if let Some(msg) = flash {
-                    self.state.flash_info(msg);
-                } else {
-                    self.open_pager_request(PagerRequest {
-                        title: "file types".to_string(),
-                        lines: pager_lines,
-                        columns: 1,
-                        fit_to_content: false,
-                    });
-                }
+                self.show_file_types(flash, pager_lines);
             }
             FileOutcome::SpecialFileOpened { result, dest } => match result {
                 Ok(view) => self.install_pager_at_dest(*view, dest),

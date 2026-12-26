@@ -14,10 +14,12 @@ use crate::fs::Listing;
 
 mod install;
 mod opening;
+mod project;
 mod seek;
 pub(in crate::app) use opening::{
     After, DROPPED, FolderAsked, FolderOpen, Folders, Found, Opening, TypedAhead, Want,
 };
+pub(in crate::app) use project::{NewProject, ProjectFound, ProjectSeek};
 pub(in crate::app) use seek::{Bases, Seek};
 
 /// A folder a column is to open, with what the Model knows that the read needs.
@@ -59,6 +61,8 @@ pub enum FolderRead {
     /// A place in a mounted archive, whose listing is in the Model.
     InMount(PathBuf),
     OnDisk(Box<FolderOnDisk>),
+    /// A project to open, not a folder for the column.
+    Project(Box<ProjectFound>),
     /// The path leads to no folder, which the request allowed for.
     NotAFolder,
     /// The folder the column stands in, which has what is asked for and isn't
@@ -74,7 +78,7 @@ pub struct FolderOnDisk {
 
 /// The repository a folder is in; every field empty when it is in none.
 #[derive(Default)]
-struct RepoRead {
+pub struct RepoRead {
     /// Before the first read of the repository's files.
     began: Option<Instant>,
     root: Option<PathBuf>,

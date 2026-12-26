@@ -6,8 +6,8 @@
 use super::menu_tests::{app_over_entries, cursor_on, drawn_at, flash, offers, right_click};
 use super::status_menu_tests::{esc, git_menu, menu, on_bar, read_git, repo_app};
 use super::tests::{FRAME, drawn_menu, press};
-use crate::app::App;
 use crate::app::state::Side;
+use crate::app::{App, Effect};
 use crate::keymap::Action;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::os::unix::fs::PermissionsExt;
@@ -34,9 +34,9 @@ fn type_keys(app: &mut App, keys: &str) {
     }
 }
 
-fn enter(app: &mut App) {
+fn enter(app: &mut App) -> Vec<Effect> {
     app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-        .unwrap();
+        .unwrap()
 }
 
 // ── the git segment: a claimed worktree ──
@@ -78,7 +78,17 @@ fn a_claimed_worktrees_git_menu_offers_no_delete() {
         app.view.term_size = (120, 24);
         read_git(&mut app, &wt);
         type_keys(&mut app, " wdy");
-        enter(&mut app);
+        for effect in enter(&mut app) {
+            let Effect::Worktree(answer) = effect else {
+                panic!("the removal: {effect:?}");
+            };
+            app.spawn_worktree_answer(answer);
+        }
+        let results = &mut app.runtime.worktree_results;
+        crate::patience::until("the refusal", std::time::Duration::from_millis(1), || {
+            !results.is_empty()
+        });
+        app.apply_worktree_outcomes();
         let said = flash(&app).unwrap_or_default();
         assert!(
             said.contains("locked (claimed)"),

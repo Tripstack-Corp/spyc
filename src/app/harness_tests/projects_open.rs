@@ -223,6 +223,7 @@ fn space_n_onto_the_project_in_view_says_so() {
         leader(app, 'n');
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
             .unwrap();
+        app.land_open_folders();
         assert_eq!(app.state.active, t.x);
         assert_eq!(app.state.open_projects().count(), 2);
         assert!(
@@ -357,6 +358,7 @@ fn space_n_inside_an_archive_offers_the_directory_holding_it() {
         let offered = space_n_offers(app);
         app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
             .unwrap();
+        app.land_open_folders();
 
         assert_eq!(offered, t.z_home.display().to_string());
         assert_eq!(

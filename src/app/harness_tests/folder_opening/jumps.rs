@@ -440,7 +440,7 @@ fn a_column_b_that_never_opens_puts_back_what_was_there() {
 /// comes to it is for the folder it shows.
 #[test]
 fn keys_typed_on_the_way_to_a_new_project_are_for_its_folder() {
-    leaves_the_loop_free(|on, to| on.app.open_project(to));
+    leaves_the_loop_free(|on, to| on.app.open_project_now(to));
 }
 
 /// The folder a column shows is removed, and home is slow. The loop goes on,

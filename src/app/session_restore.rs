@@ -4,12 +4,14 @@
 use super::navigate::SavedB;
 use super::pane_starts::Record;
 use super::pane_tabs::TabSlot;
+use super::state::folder::NewProject;
 use super::state::restore::{DeferredTab, restored_active_index};
 use super::state::{Focus, ProjectId, Side, VSplit, VsplitMode};
 use super::{
     App, Effect, RESTORE_BANNER_SETTLE, RESTORE_RESUME_ENTER_DELAY, RESTORE_RESUME_VERIFY_DELAY,
     RESTORE_RESUME_VERIFY_RETRIES, RESTORE_RESUME_VERIFY_TAIL,
 };
+use crate::config::ConfigPlaces;
 use crate::pane::tabs::StartEnv;
 use crate::state::sessions::{Held, Manifest, SavedProject, SavedTab};
 
@@ -468,7 +470,29 @@ impl App {
         if self.project_at_saved(saved).is_some() {
             return None;
         }
-        let (id, config_problem) = self.create_project(&at, saved.anchor());
+        let new = NewProject::read(&at, saved.anchor(), &ConfigPlaces::here());
+        Some(self.restore_read_as(new, saved, from, held))
+    }
+
+    /// [`Self::restore_out_of_view`], for a project that isn't open and that a
+    /// worker has read.
+    pub(super) fn restore_read(
+        &mut self,
+        new: NewProject,
+        saved: &SavedProject,
+        held: &Held,
+    ) -> OutOfView {
+        self.restore_read_as(new, saved, BackFrom::Save, held)
+    }
+
+    fn restore_read_as(
+        &mut self,
+        new: NewProject,
+        saved: &SavedProject,
+        from: BackFrom<'_>,
+        held: &Held,
+    ) -> OutOfView {
+        let (id, config_problem) = self.add_project(new);
         let tabs = restore_plans(saved, from, held, self.own_claude_home().as_deref());
         let column_problem = self.in_project(id, |app| {
             let landed = app.restore_column_a(saved, false).is_some();
@@ -484,11 +508,11 @@ impl App {
                 )
             })
         });
-        Some(OutOfView {
+        OutOfView {
             id,
             problem: config_problem.or(column_problem),
             held: tabs.held,
-        })
+        }
     }
 
     /// Bring `saved`'s tabs, which another spyc handed over, into the project
@@ -826,7 +850,7 @@ fn codex_home_of(tab: &SavedTab) -> Option<&std::path::Path> {
 
 /// Where column `a` may land, in order: its own directory, the project's
 /// anchor, its start directory.
-fn landings(project: &SavedProject) -> impl Iterator<Item = &std::path::Path> {
+pub(super) fn landings(project: &SavedProject) -> impl Iterator<Item = &std::path::Path> {
     project
         .left_cwd
         .as_deref()

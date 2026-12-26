@@ -508,6 +508,8 @@ pub struct TabEntry {
     live_cwd_lookup: Option<Receiver<Option<Found>>>,
     /// When we last kicked a refresh — the `LIVE_CWD_TTL` gate.
     live_cwd_kicked_at: Option<std::time::Instant>,
+    /// The looks at the repository the tab is in, for its own agent.
+    pub repo_looks: super::in_turn::InTurn,
     /// Stashed `^a-v` scrollback pager. Holds the whole `PagerView`
     /// (scroll position, search state, visual selection, line buffer
     /// snapshot — everything) while the user is on another tab so a
@@ -524,13 +526,14 @@ pub struct TabEntry {
 const LIVE_CWD_TTL: std::time::Duration = std::time::Duration::from_secs(1);
 
 impl TabEntry {
-    pub const fn new(pane: Pane, info: TabInfo) -> Self {
+    pub fn new(pane: Pane, info: TabInfo) -> Self {
         Self {
             pane,
             info,
             live_cwd_cache: None,
             live_cwd_lookup: None,
             live_cwd_kicked_at: None,
+            repo_looks: super::in_turn::InTurn::default(),
             stashed_scrollback_pager: None,
         }
     }

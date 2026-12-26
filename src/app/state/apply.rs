@@ -450,7 +450,7 @@ impl AppState {
                 } else {
                     let dir = target.display().to_string();
                     self.mode = Mode::Prompting(Prompt::simple(
-                        PromptKind::WorktreeDeleteConfirm,
+                        PromptKind::WorktreeDeleteConfirm(target),
                         format!("remove worktree {dir}? (y/N): "),
                     ));
                 }
