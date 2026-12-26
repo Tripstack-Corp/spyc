@@ -404,3 +404,50 @@ fn another_spycs_request_is_refused_at_its_end_at_esc_and_at_a_quit() {
         });
     }
 }
+
+/// A tab opened between the wait's end and the loop's next look at the `^d`,
+/// as a key read in between does, is waited for: nothing is handed over.
+#[test]
+fn a_tab_opened_as_the_wait_ends_is_waited_for() {
+    with_a_starting_tab(|app, dir| {
+        app.detach();
+        open(dir, "a");
+        land(app);
+        settle(app, Duration::ZERO);
+        assert!(asked(app), "premise: it goes on");
+        jars_by(app, gate(dir, "b", &built_jar()));
+        assert!(app.open_pane_tab_in("cat", dir));
+        assert!(app.settle_asked_handover(), "premise: it was asked");
+        let (held, row) = (app.runtime.handover_state.held(), notice(app));
+        open(dir, "b");
+        land(app);
+        settle(app, Duration::ZERO);
+        let went = asked(app);
+        end_all(app);
+        assert!(!held, "handed over with a tab starting");
+        assert!(row.starts_with("detach (Esc"), "{row:?}");
+        assert!(went, "it didn't go on: {:?}", flash(app));
+    });
+}
+
+/// What is said during the wait, a quit's warning say, shows beside it.
+#[test]
+fn a_warning_during_the_wait_is_shown() {
+    with_a_starting_tab(|app, dir| {
+        app.state.flash_info("said before");
+        app.detach();
+        app.state.flash_info("press again to quit");
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        let drawn: String = (terminal.backend().buffer().content().iter())
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+        open(dir, "a");
+        land(app);
+        end(app);
+        assert!(drawn.contains("press again to quit"), "{drawn}");
+        assert!(drawn.contains("detach (Esc stops)"), "{drawn}");
+        assert!(!drawn.contains("said before"), "{drawn}");
+    });
+}

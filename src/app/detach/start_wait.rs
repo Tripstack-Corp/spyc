@@ -88,6 +88,8 @@ impl App {
             }
             return true;
         }
+        // What was said before it isn't the wait's.
+        self.state.flash = None;
         self.state
             .note_event(&format!("{}: waiting for {what}", leaving.verb()));
         self.start_wait().asked = Some(Asked {
@@ -128,8 +130,7 @@ impl App {
     }
 
     /// What is still starting that `leaving` waits for; `None` when nothing
-    /// is, or when it would be refused for something else, which no wait
-    /// changes.
+    /// is, or when a program outside a jar refuses it, which no wait changes.
     fn held_up_by(&mut self, leaving: Leaving) -> Option<String> {
         self.state.session_name.as_ref()?;
         if self.ends_in_place().is_some() {

@@ -266,13 +266,16 @@ impl App {
         if let Mode::Prompting(p) = &self.state.mode {
             return (!p.kind.draws_as_popup()).then_some(PromptRow::Prompt(p));
         }
-        // What a `^d` waits for shows for as long as it does, but for an error.
+        // What a `^d` waits for shows for as long as it does, after what was
+        // just said (a quit's warning), and an error alone.
         let waits = self.start_wait_notice();
-        if let Some(waits) = waits.filter(|_| !self.state.error_shows()) {
-            return Some(PromptRow::Waiting(waits));
-        }
-        if let Some(flash) = &self.state.flash {
-            return Some(PromptRow::Flash(flash));
+        match (&self.state.flash, waits) {
+            (Some(flash), Some(waits)) if !self.state.error_shows() => {
+                return Some(PromptRow::Waiting(format!("{} · {waits}", flash.text)));
+            }
+            (Some(flash), _) => return Some(PromptRow::Flash(flash)),
+            (None, Some(waits)) => return Some(PromptRow::Waiting(waits)),
+            (None, None) => {}
         }
         let arming = self.state.resolver.pending_display();
         arming

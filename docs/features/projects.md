@@ -564,7 +564,9 @@ commands you pasted one by one. spyc names on the terminal each program that had
 what it hadn't read may be lost. A few lines typed ahead of a busy program are kept, and it
 doesn't ask about them. From its own jar `^d` loses none of it, and asks nothing.
 A tab still starting needs no second `^d`: `^d` and `:upgrade` wait for it, the status line saying
-for which, then go on by themselves. `Esc` or `^c` stops the wait, and nothing has changed. You
+for which, then go on by themselves. `Esc` or `^c` in the file list or the pane stops the wait, and
+nothing has changed. In its own jar `^d` waits for nothing, and `:upgrade` only for a tab still
+being taken back from a spyc that runs on. You
 can work on meanwhile: a tab you open or restart is waited for too, one you close isn't, and one
 that fails to start comes along ended. A question on the screen is answered first, and `:q` quits.
 After 60 s spyc stops waiting, stays as it was and names the tab: close it, or ask again.

@@ -155,15 +155,35 @@ impl App {
     /// handover, or say why there can be none. A tab opened while a question
     /// was up is waited for.
     fn detach_answered(&mut self) {
-        if self.waits_for_starts(Leaving::Detach) {
-            return;
-        }
-        if let Some(why) = self.handover_refusal() {
-            self.state.flash_error(why);
+        if !self.may_hand_over() {
             return;
         }
         self.agree_to_drop();
         self.runtime.handover_state.asked = true;
+    }
+
+    /// Whether a handover can start now: nothing is starting, which it then
+    /// waits for, and nothing refuses it, which this says.
+    fn may_hand_over(&mut self) -> bool {
+        if self.waits_for_starts(Leaving::Detach) {
+            return false;
+        }
+        let why = self.handover_refusal();
+        let may = why.is_none();
+        why.into_iter().for_each(|why| self.state.flash_error(why));
+        may
+    }
+
+    /// Start the handover a `^d` asked the loop for, whether one did. Looked at
+    /// again first: a key the loop read since may have opened a tab.
+    pub(super) fn settle_asked_handover(&mut self) -> bool {
+        let asked = std::mem::take(&mut self.runtime.handover_state.asked);
+        if asked && self.may_hand_over() {
+            self.prepare_handover();
+        } else if asked {
+            self.withdraw_agreement();
+        }
+        asked
     }
 
     /// Why `^d` in a plain spyc would be refused, when it would. What is still
@@ -682,10 +702,7 @@ impl App {
         if upgrade {
             self.upgrade();
         }
-        let handover = std::mem::take(&mut self.runtime.handover_state.asked);
-        if handover {
-            self.prepare_handover();
-        }
+        let handover = self.settle_asked_handover();
         let settled = upgrade || handover;
         if !std::mem::take(&mut self.runtime.detach_pending) {
             return settled;

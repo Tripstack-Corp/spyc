@@ -43,6 +43,7 @@ Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): a hosted program's PTY and eng
 - **A handover waits for what is starting (#2414).** `^d`, `:upgrade`,
   `spyc/release` and `spyc/upgrade` wait for a tab, capture or task whose jar
   is still starting, the loop running on, then go on as if just asked
+  (in spyc's own jar `:upgrade` waits only for one still being taken back)
   (`app/detach/start_wait.rs`), so every check is made as things then stand.
   Nothing is saved or let go before that. The clock ends the wait and decides
   nothing else: spyc stays. `:detach project` refuses for one, as it says.
