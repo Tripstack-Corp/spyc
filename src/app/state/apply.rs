@@ -115,7 +115,7 @@ impl AppState {
                         self.flash_error("not in inventory");
                     }
                 }
-                self.rebuild_rows();
+                self.rebuild_rows_keeping_cursor();
             }
             Action::Drop => {
                 // In dir view, p = put (handled by App, not here).
@@ -140,7 +140,7 @@ impl AppState {
                 } else if *n == 2 {
                     self.cur_mut().masks.toggle_mask2();
                 }
-                self.rebuild_rows();
+                self.rebuild_rows_keeping_cursor();
             }
             Action::LimitPrompt => {
                 let prefix = if self.cur().temp_filter.is_some() {

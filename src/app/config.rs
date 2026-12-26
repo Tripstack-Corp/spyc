@@ -213,7 +213,7 @@ impl App {
             let sides: Vec<_> = self.state.active_sides().collect();
             for side in sides {
                 self.state.col_mut(side).masks = masks.clone();
-                self.state.rebuild_rows_for(side);
+                self.state.rebuild_rows_keeping_cursor_for(side);
             }
         }
         warnings

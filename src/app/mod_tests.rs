@@ -909,6 +909,7 @@ mod guard_tests {
             "agent_board",
             "commands",
             "detach",
+            "lua",
             "mcp",
             "project_move",
             "render",

@@ -120,7 +120,7 @@ impl App {
             return false;
         }
         let name = strip_exit_suffix(&self.active_tab_label());
-        self.state.mode = Mode::Prompting(
+        self.ask_of_active_tab(
             Prompt::simple(
                 PromptKind::ClosePane,
                 format!("close tab '{name}'? its program may still run, and this ends it [y/N] "),

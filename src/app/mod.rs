@@ -379,6 +379,7 @@ pub struct App {
 }
 
 /// Internal per-item record used to build ListView rows each frame.
+#[derive(Clone)]
 pub struct RowData {
     pub path: PathBuf,
     pub display: String,

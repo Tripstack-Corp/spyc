@@ -90,7 +90,7 @@ impl App {
         // Under `=h` the column lists what its harpoon holds, whichever column
         // has the keyboard.
         if matches!(self.state.col(side).temp_filter.as_deref(), Some("h")) {
-            self.state.rebuild_rows_for(side);
+            self.state.rebuild_rows_keeping_cursor_for(side);
         }
     }
 

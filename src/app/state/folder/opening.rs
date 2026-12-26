@@ -17,6 +17,7 @@ use crossterm::event::Event;
 use super::seek::Place;
 use super::{AskedOn, FolderRead, FolderRequest, Seek};
 use crate::app::route::InputSink;
+use crate::app::state::worked_on::{Work, WorkedOn};
 use crate::app::state::{AppState, Focus, ProjectId, Side};
 use crate::app::{ActivateIntent, Effect};
 use crate::lua::LuaRequest;
@@ -158,9 +159,10 @@ pub(in crate::app) struct Folders {
     pub answering: Option<Box<AskedOn>>,
     /// What a `dd` half typed removes, as its first `d` was typed.
     pub removing: Option<Vec<PathBuf>>,
-    /// What the last copy or move asked for works on, and in which column,
-    /// until it starts.
-    pub worked_on: Option<(ProjectId, Side, Vec<PathBuf>)>,
+    /// What the copies and moves asked for work on, until each starts.
+    pub work: Work,
+    /// That of the one now at the archive screen.
+    pub screened: Option<WorkedOn>,
 }
 
 /// What was typed for a folder that is now open, until the list takes it.

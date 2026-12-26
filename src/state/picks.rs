@@ -29,6 +29,7 @@ pub struct Picks {
     set: Arc<HashSet<PathBuf>>,
     /// Each pick's hash, summed: a set has no order.
     sum: u64,
+    changes: u64,
 }
 
 fn hash_of(path: &Path) -> u64 {
@@ -43,12 +44,15 @@ impl Picks {
     }
 
     pub fn clear(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            changes: self.changes + 1,
+            ..Self::default()
+        };
     }
 
     pub fn toggle(&mut self, path: &Path) {
-        if Arc::make_mut(&mut self.set).remove(path) {
-            self.sum = self.sum.wrapping_sub(hash_of(path));
+        if self.contains(path) {
+            self.remove(path);
         } else {
             self.insert(path);
         }
@@ -58,6 +62,7 @@ impl Picks {
         if !self.set.contains(path) {
             Arc::make_mut(&mut self.set).insert(path.to_path_buf());
             self.sum = self.sum.wrapping_add(hash_of(path));
+            self.changes += 1;
         }
     }
 
@@ -78,7 +83,14 @@ impl Picks {
         if self.set.contains(path) {
             Arc::make_mut(&mut self.set).remove(path);
             self.sum = self.sum.wrapping_sub(hash_of(path));
+            self.changes += 1;
         }
+    }
+
+    /// Another number once anything was picked or unpicked, or the picks were
+    /// cleared, as on leaving the folder.
+    pub const fn changes(&self) -> u64 {
+        self.changes
     }
 
     pub fn contains(&self, path: &Path) -> bool {

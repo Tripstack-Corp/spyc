@@ -151,8 +151,10 @@ it opens.
   another folder while you type, `c`, `M`, `!`, `;`, `:`, `+` and the others
   still act on the files you had selected and in the folder you were in, and
   `J` and `:cd` move the column you were in. A copy, a move or a removal ends the
-  picks it works on and leaves any others. A pattern to pick by, or a `:` command of your own in Lua, then does nothing
-  and says so.
+  picks it works on and leaves any others. If a copy or a move fails, what it
+  left undone is picked again, unless you have picked other files or left the
+  folder by then. A pattern to pick by, or a `:` command of your own in Lua, then
+  does nothing and says so.
 - **A menu is for the entry it names.** If the list has changed under it, its
   next key does nothing but close it, and spyc says so.
 - **Some things still wait for a disk that doesn't answer**, and all of spyc

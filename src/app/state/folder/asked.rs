@@ -8,19 +8,20 @@
 use std::path::{Path, PathBuf};
 
 use crate::app::state::{AppState, Side};
-use crate::app::{Mode, RowData};
+use crate::app::{Mode, Prompt, RowData};
 use crate::fs::EntryKind;
 use crate::shell::PanePath;
 
 /// The focused column as a prompt was opened on it.
 #[derive(Debug, Clone)]
 pub struct AskedOn {
-    /// `None` for whichever has the keyboard.
-    side: Option<Side>,
+    side: Side,
     dir: PathBuf,
     selection: Vec<PanePath>,
     row: Option<AskedRow>,
     repo_root: Option<PathBuf>,
+    /// The id of the tab a question is about.
+    of_tab: Option<String>,
 }
 
 /// The entry under the cursor.
@@ -37,10 +38,8 @@ impl AskedOn {
         &self.dir
     }
 
-    /// The same files, for a script: what it opens goes to the column with the
-    /// keyboard, which it may have moved itself.
-    pub fn in_any_column(self) -> Self {
-        Self { side: None, ..self }
+    pub fn of_tab(&self) -> Option<&str> {
+        self.of_tab.as_deref()
     }
 }
 
@@ -64,11 +63,12 @@ impl AppState {
     /// What the user works on now, or in the prompt being answered.
     pub(in crate::app) fn list_now(&self) -> AskedOn {
         AskedOn {
-            side: Some(self.asked_side()),
+            side: self.asked_side(),
             dir: self.asked_dir().to_path_buf(),
             selection: self.selection_pane_paths(),
             row: self.asked_row(),
             repo_root: self.asked_repo_root(),
+            of_tab: None,
         }
     }
 
@@ -101,6 +101,31 @@ impl AppState {
         }
     }
 
+    /// Ask `prompt`, about the tab `id`.
+    pub(in crate::app) fn ask_of_tab(&mut self, prompt: Prompt, id: Option<String>) {
+        self.mode = Mode::Prompting(prompt);
+        self.note_asked_on();
+        if let Mode::Prompting(prompt) = &mut self.mode
+            && let Some(on) = prompt.asked_on.as_mut()
+        {
+            on.of_tab = id;
+        }
+    }
+
+    /// The row the cursor was on as a prompt was opened: `then`, unless its file
+    /// is on another now.
+    pub(in crate::app) fn row_of(&self, on: Option<&AskedOn>, then: usize) -> usize {
+        let rows = &self.cur().rows;
+        let Some(asked) = on.and_then(|on| on.row.as_ref()) else {
+            return then;
+        };
+        if rows.get(then).is_some_and(|row| row.path == asked.path) {
+            return then;
+        }
+        let now = rows.iter().position(|row| row.path == asked.path);
+        now.unwrap_or(then)
+    }
+
     /// The selection of the prompt being answered.
     pub(in crate::app::state) fn asked_selection(&self) -> Option<&[PanePath]> {
         let on = self.folders.answering.as_ref();
@@ -114,7 +139,7 @@ impl AppState {
     }
 
     fn side_of(&self, on: Option<&AskedOn>) -> Side {
-        on.and_then(|on| on.side)
+        on.map(|on| on.side)
             .filter(|side| self.get_col(*side).is_some())
             .unwrap_or_else(|| self.focused_side())
     }

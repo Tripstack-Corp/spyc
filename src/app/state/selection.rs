@@ -53,16 +53,6 @@ impl AppState {
         col.list_generation = col.list_generation.wrapping_add(1);
     }
 
-    /// [`Self::unpick`] what the copy or move that starts works on.
-    pub(in crate::app) fn unpick_worked_on(&mut self) {
-        if let Some((project, side, paths)) = self.folders.worked_on.take()
-            && project == self.active
-            && self.get_col(side).is_some()
-        {
-            self.unpick(side, &paths);
-        }
-    }
-
     /// What the `d` just typed would remove with a second one, if one was.
     pub(in crate::app) fn removal_begun(&self) -> Option<Vec<PathBuf>> {
         let count = self.resolver.removal_begun()?;

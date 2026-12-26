@@ -17,7 +17,7 @@ impl App {
             Some(p) => self.state.cur_mut().temp_filter = Some(p),
             None => self.state.cur_mut().temp_filter = None,
         }
-        self.state.rebuild_rows();
+        self.state.rebuild_rows_keeping_cursor();
         let count = self.state.cur().rows.len();
         // An agent's pattern, so cleaned before it is flashed (#1868).
         let label = self

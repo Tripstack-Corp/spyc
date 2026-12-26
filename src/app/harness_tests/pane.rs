@@ -1068,6 +1068,39 @@ fn closing_a_running_tab_confirms_first() {
     });
 }
 
+/// The tab `^a x` or `^a R` asked about goes before the answer, as one that
+/// `:detach tab` takes: `y` is not for the tab in front since.
+#[test]
+fn an_answer_for_a_tab_that_has_gone_ends_no_other() {
+    for asks in [App::close_active_tab, App::restart_active_tab] {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let dir = tmp.path().join("work");
+            std::fs::create_dir(&dir).unwrap();
+            let mut app = App::test_app(dir);
+            app.open_pane_tab("cat");
+            app.open_pane_tab("cat");
+            asks(&mut app);
+            assert!(matches!(app.state.mode, Mode::Prompting(_)), "premise");
+            app.drop_active_tab().expect("the tab it asked about");
+            let front = |app: &App| {
+                let tabs = app.runtime.project().pane_tabs.as_ref();
+                tabs.map(|t| (t.active_info().id.clone(), t.len()))
+            };
+            let before = front(&app);
+            assert!(before.is_some(), "premise");
+            app.handle_key(key('y')).unwrap();
+            assert!(matches!(app.state.mode, Mode::Normal));
+            assert_eq!(front(&app), before);
+            assert!(
+                app.flash_text().unwrap_or_default().contains("nothing"),
+                "{:?}",
+                app.flash_text()
+            );
+        });
+    }
+}
+
 /// `^a R` on a tab whose child is still running confirms before restarting —
 /// the restart kills the child, losing the session exactly as `^a x` would, and
 /// `R` is one shift away from `r` (rename). `n` keeps it, `y` restarts it.

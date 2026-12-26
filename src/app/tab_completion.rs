@@ -317,7 +317,7 @@ impl App {
                 if dir == column_dir {
                     // Local dir — also filter the listing.
                     self.state.cur_mut().temp_filter = Some(format!("{typed}*"));
-                    self.state.rebuild_rows();
+                    self.state.rebuild_rows_keeping_cursor();
                 }
                 self.state.flash_info(cycle_hint(&matches));
                 self.view.tab_state = Some(TabState {
@@ -497,7 +497,7 @@ impl App {
     pub(crate) fn clear_tab_preview(&mut self) {
         if self.view.tab_state.is_some() && self.state.cur().temp_filter.is_some() {
             self.state.cur_mut().temp_filter = None;
-            self.state.rebuild_rows();
+            self.state.rebuild_rows_keeping_cursor();
         }
         self.view.tab_state = None;
     }

@@ -27,6 +27,14 @@ impl Commander {
         let any = saved != SavedColumn::default() || !self.picks.is_empty();
         any.then(|| (saved, self.picks.clone()))
     }
+
+    /// Whether the cursor is on the file a restore wants it on.
+    pub(super) fn is_on_restored(&self) -> bool {
+        let under = self.rows.get(self.cursor.index);
+        let name = under.and_then(|row| row.path.file_name());
+        let restored = self.restored_cursor.as_ref();
+        restored.is_some_and(|restored| name == Some(restored.name.as_os_str()))
+    }
 }
 
 impl AppState {

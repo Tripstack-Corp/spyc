@@ -9,7 +9,7 @@ use super::edits::let_changes_go;
 use super::{archive_ancestor_of, display_name};
 use crate::app::archive_ops::{ArchiveOp, MaterializeThen};
 use crate::app::archive_route::PendingChange;
-use crate::app::file_ops::FileOp;
+use crate::app::state::worked_on::WorkedOn;
 use crate::app::{App, Effect};
 use crate::archive::read::print::Origin;
 
@@ -21,22 +21,44 @@ impl App {
     /// Two questions, in order: does this effect want an archive mounted before it
     /// can run at all, and does it name something inside one that already is?
     pub(in crate::app) fn screen_archive_effect(&mut self, effect: Effect) -> Option<Effect> {
-        let works_on_picks = matches!(
-            effect,
-            Effect::FileOp(FileOp::Copy { .. } | FileOp::Move { .. } | FileOp::RenameEach { .. })
-        );
-        let screened = self.mount_and_retry(effect);
-        if works_on_picks {
-            match &screened {
-                // Its picks go as it starts (`App::spawn_file_op`).
-                Some(Effect::FileOp(_)) => {}
-                // It has begun, with what it needs out of the archive.
-                Some(_) => self.state.unpick_worked_on(),
-                // Refused, so they stay, and are no later operation's.
-                None => self.state.folders.worked_on = None,
+        self.state.folders.screened = self.take_work_of(&effect);
+        let mut screened = self.mount_and_retry(effect);
+        let Some(on) = self.state.folders.screened.take() else {
+            return screened;
+        };
+        match &mut screened {
+            // Its picks go as it starts (`App::spawn_file_op`).
+            Some(Effect::FileOp(op)) => {
+                if let Some(reads) = op.reads() {
+                    self.state.folders.work.expect(&reads, on);
+                }
             }
+            // It has begun, with what it needs out of the archive.
+            Some(Effect::Archive(ArchiveOp::MaterializeMany { picks, .. })) => {
+                *picks = self.state.unpick_worked_on(on).map(Box::new);
+            }
+            Some(_) => {
+                self.state.unpick_worked_on(on);
+            }
+            // Refused.
+            None => self.pick_again(&on),
         }
         screened
+    }
+
+    /// What `effect` works on, if it is a copy or a move of picks.
+    fn take_work_of(&mut self, effect: &Effect) -> Option<WorkedOn> {
+        let Effect::FileOp(op) = effect else {
+            return None;
+        };
+        self.state.folders.work.take(&op.reads()?)
+    }
+
+    /// `effect` won't run: what it was of is picked as before.
+    pub(super) fn drop_effect(&mut self, effect: &Effect) {
+        if let Some(on) = self.take_work_of(effect) {
+            self.pick_again(&on);
+        }
     }
 
     /// The archive nobody has mounted that `path` is, or is a place in.
@@ -136,7 +158,9 @@ impl App {
                     // An edit from before a removal goes with the member.
                     self.scan_archive_edits();
                     self.record_pending(changes);
-                    self.state.unpick_worked_on();
+                    if let Some(on) = self.state.folders.screened.take() {
+                        self.state.unpick_worked_on(on);
+                    }
                 }
                 None
             }
@@ -182,8 +206,40 @@ impl App {
             entries,
             staging_root,
             then,
+            picks: None,
             placed: self.runtime.archive_shared.placed.clone(),
         }))
+    }
+
+    /// Do `then` with the members that were extracted, `picks` being what a copy
+    /// or move among it was of.
+    pub(super) fn do_after_extraction(
+        &mut self,
+        staged: Vec<(PathBuf, PathBuf)>,
+        then: MaterializeThen,
+        picks: Option<Box<WorkedOn>>,
+    ) -> Vec<Effect> {
+        for (_, real) in &staged {
+            self.record_staged(real);
+        }
+        match then {
+            MaterializeThen::Retry(effect) => {
+                let map = staged.into_iter().collect();
+                let effect = crate::app::archive_route::rewrite_paths(*effect, &map);
+                if let (Effect::FileOp(op), Some(picks)) = (&effect, picks)
+                    && let Some(reads) = op.reads()
+                {
+                    self.state.folders.work.expect(&reads, *picks);
+                }
+                vec![effect]
+            }
+            // Opening and editing act on one member, so a batch acts on the
+            // first: the paths that produce these carry exactly one.
+            then => match staged.first() {
+                Some((_, real)) => self.do_after_materialize(then, real),
+                None => Vec::new(),
+            },
+        }
     }
 
     /// The directories the additions and replacements among `changes` are

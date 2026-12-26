@@ -714,7 +714,7 @@ impl App {
             // next unrelated listing change. Either column may show the archive,
             // or the directory it lives in.
             for side in self.state.active_sides() {
-                self.state.rebuild_rows_for(side);
+                self.state.rebuild_rows_keeping_cursor_for(side);
             }
         }
         any

@@ -309,7 +309,7 @@ impl App {
         self.state.inventory.picks = picks;
         // Every column: a directory's rows mark the files that are taken.
         for side in self.state.active_sides() {
-            self.state.rebuild_rows_for(side);
+            self.state.rebuild_rows_keeping_cursor_for(side);
         }
         if is_put {
             // A put into a mount lands in staging, which is where an addition's

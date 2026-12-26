@@ -105,7 +105,7 @@ impl App {
     }
 
     /// [`Self::ask_for_folder`], in `side`.
-    fn ask_for_folder_in(&mut self, side: Side, want: Want) -> Option<FileOp> {
+    pub(in crate::app) fn ask_for_folder_in(&mut self, side: Side, want: Want) -> Option<FileOp> {
         let path = self.state.col(side).listing.dir.join(&want.path);
         // Any other seek is of a path on disk.
         let plain = matches!(want.seek, Seek::Folder | Seek::OrFile);

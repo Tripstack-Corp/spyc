@@ -17,12 +17,14 @@ mod install;
 mod opening;
 mod project;
 mod seek;
+mod shown;
 pub(in crate::app) use asked::AskedOn;
 pub(in crate::app) use opening::{
     After, DROPPED, FolderAsked, FolderOpen, Folders, Found, Opening, TypedAhead, Want,
 };
 pub(in crate::app) use project::{NewProject, ProjectFound, ProjectSeek};
 pub(in crate::app) use seek::{Bases, Seek};
+pub(in crate::app) use shown::ListsThen;
 
 /// A folder a column is to open, with what the Model knows that the read needs.
 #[derive(Debug)]

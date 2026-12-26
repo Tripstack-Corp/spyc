@@ -551,16 +551,34 @@ impl App {
     pub fn close_active_tab(&mut self) {
         if self.needs_active_tab_confirm() {
             let label = self.active_tab_label();
-            self.state.mode = Mode::Prompting(Prompt::simple(
-                PromptKind::ClosePane,
-                format!("close running tab '{label}'? [y/N] "),
-            ));
+            let question = format!("close running tab '{label}'? [y/N] ");
+            self.ask_of_active_tab(Prompt::simple(PromptKind::ClosePane, question));
             return;
         }
         if self.asked_to_end_unseen() {
             return;
         }
         self.close_active_tab_now();
+    }
+
+    /// Ask `prompt` about the active tab.
+    pub(super) fn ask_of_active_tab(&mut self, prompt: Prompt) {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let id = tabs.map(|tabs| tabs.active_info().id.clone());
+        self.state.ask_of_tab(prompt, id);
+    }
+
+    /// Close the question on screen. Whether the active tab is the one it asked
+    /// about, which may have gone since.
+    pub(super) fn end_question_of_tab(&mut self) -> bool {
+        let prompt = std::mem::replace(&mut self.state.mode, Mode::Normal);
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let active = tabs.map(|tabs| tabs.active_info().id.as_str());
+        let Mode::Prompting(prompt) = prompt else {
+            return false;
+        };
+        let asked = prompt.asked_on.as_ref().and_then(|on| on.of_tab());
+        asked.is_some() && asked == active
     }
 
     /// Close the active pane tab unconditionally — the shared body reached
@@ -647,7 +665,7 @@ impl App {
         if self.needs_active_tab_confirm() {
             let label = self.active_tab_label();
             let question = self.restart_question(&label);
-            self.state.mode = Mode::Prompting(Prompt::simple(PromptKind::RestartPane, question));
+            self.ask_of_active_tab(Prompt::simple(PromptKind::RestartPane, question));
             return;
         }
         self.restart_active_tab_now();
