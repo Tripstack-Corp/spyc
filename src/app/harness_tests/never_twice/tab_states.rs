@@ -221,7 +221,9 @@ fn a_handover_waits_for_a_conversation_to_be_handed_back() {
         let root = std::fs::canonicalize(dir.path()).unwrap();
         let home = root.join("claude-home");
         super::super::claude_home::conversation(&home, &root, CLAUDES, "hello", false);
-        let claude = fake_agent(&root, "claude").display().to_string();
+        // One that reads: input left unread holds a move up by itself.
+        let claude = super::super::jar_start::script(&root, "claude", "exec cat\n");
+        let claude = claude.display().to_string();
         let mut app = jar_app(&root, built_jar(), crate::pane::jar::place::HOLD);
         app.state.session_name = Some("OTTER".into());
         assert!(app.open_pane_tab_in(&claude, &root));
