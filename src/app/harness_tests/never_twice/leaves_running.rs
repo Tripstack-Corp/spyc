@@ -4,18 +4,22 @@
 
 use super::*;
 
+/// The input of the first start's job and of the second's, held open. One
+/// each: on macOS a FIFO's last close can wake one of two readers only.
+type Inputs = [std::fs::File; 2];
+
 /// Opens a tab whose program starts a job in a group of its own, then exits
-/// 3: `runs` as the job, reading `dir/in`, held open by the file returned. The
-/// job's pid, once the tab reads `[exited 3]`.
-fn exited_leaving(app: &mut App, dir: &Path, runs: &str) -> (i32, std::fs::File) {
-    fifo(&dir.join("in"));
-    let input = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(dir.join("in"))
-        .expect("the job's input");
+/// 3: `runs` as the job, until its input ends. The job's pid, once the tab
+/// reads `[exited 3]`.
+fn exited_leaving(app: &mut App, dir: &Path, runs: &str) -> (i32, Inputs) {
+    let inputs = ["in1", "in2"].map(|name| {
+        fifo(&dir.join(name));
+        (std::fs::OpenOptions::new().read(true).write(true))
+            .open(dir.join(name))
+            .expect("the job's input")
+    });
     let body = format!(
-        "set -m\necho $$ >> {at}/pid\n{runs} < {at}/in > /dev/null 2>&1 &\necho $! >> {at}/left\nexit 3\n",
+        "set -m\necho $$ >> {at}/pid\n{runs} < {at}/in$(($(wc -l < {at}/pid))) > /dev/null 2>&1 &\necho $! >> {at}/left\nexit 3\n",
         at = dir.display()
     );
     let program = crate::app::harness_tests::jar_start::script(dir, "leaves", &body);
@@ -30,7 +34,7 @@ fn exited_leaving(app: &mut App, dir: &Path, runs: &str) -> (i32, std::fs::File)
     });
     let left = jobs(dir)[0];
     assert!(alive(left), "premise: the job outlives its program");
-    (left, input)
+    (left, inputs)
 }
 
 /// The pid of each job `dir/left` names, in order.
@@ -58,8 +62,8 @@ fn restarts(app: &mut App, dir: &Path, done: impl Fn(&str) -> bool) -> String {
 }
 
 /// The jobs end with their input; the tab with it.
-fn over(app: &mut App, dir: &Path, input: std::fs::File) {
-    drop(input);
+fn over(app: &mut App, dir: &Path, inputs: Inputs) {
+    drop(inputs);
     eventually("both jobs to end", || {
         jobs(dir).len() == 2 && jobs(dir).iter().all(|pid| !alive(*pid))
     });
@@ -72,7 +76,7 @@ fn a_restart_names_what_its_ended_program_left_running() {
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         let words = crate::pane::jar::test_dir::waits_for_its_input().join(" ");
-        let (left, input) = exited_leaving(&mut app, dir.path(), &words);
+        let (left, inputs) = exited_leaving(&mut app, dir.path(), &words);
         eventually("the job to run as itself", || {
             let pid = left.unsigned_abs();
             (crate::proc_group::argv_of(pid)).is_some_and(|argv| argv.join(" ") == words)
@@ -89,7 +93,7 @@ fn a_restart_names_what_its_ended_program_left_running() {
             "the new program's own job is named: {said}; {again:?}"
         );
         assert!(alive(left), "the restart ended it");
-        over(&mut app, dir.path(), input);
+        over(&mut app, dir.path(), inputs);
     });
 }
 
@@ -101,7 +105,7 @@ fn a_restart_names_nothing_it_cant_tie_to_its_ended_program() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let (left, input) = exited_leaving(&mut app, dir.path(), "cat");
+        let (left, inputs) = exited_leaving(&mut app, dir.path(), "cat");
         let said = restarts(&mut app, dir.path(), |said| said.contains("restarted"));
         eventually("the look at what was left to land", || {
             app.apply_pane_starts();
@@ -109,6 +113,6 @@ fn a_restart_names_nothing_it_cant_tie_to_its_ended_program() {
         });
         let after = app.flash_text().unwrap_or_default().to_owned();
         assert_eq!(after, said, "something was said of pid {left}");
-        over(&mut app, dir.path(), input);
+        over(&mut app, dir.path(), inputs);
     });
 }
