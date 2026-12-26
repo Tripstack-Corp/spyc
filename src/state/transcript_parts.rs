@@ -122,8 +122,9 @@ impl Record {
 /// session's id or a time in it.
 const START_BYTES: usize = 1024;
 
-/// How much of the start of a line too long to keep is kept for `skip`.
-const OPENING_BYTES: usize = 64;
+/// How much of the start of a line too long to keep is kept for `skip`: enough
+/// for what each agent's records say they are.
+const OPENING_BYTES: usize = 256;
 
 /// A JSONL file's lines, the last first. The file is read as it was when
 /// opened: what is written after its end then isn't looked at, and once it is
@@ -132,7 +133,7 @@ const OPENING_BYTES: usize = 64;
 /// [`OPENING_BYTES`], is passed over without being decoded.
 pub struct RecordsFromEnd {
     file: File,
-    /// The file's length when it was opened.
+    /// Where reading began: the file's length when it was opened, or less.
     len: u64,
     /// Where what has been read begins.
     from: u64,
@@ -163,7 +164,19 @@ impl RecordsFromEnd {
         skip: fn(&[u8]) -> bool,
     ) -> Option<Self> {
         let file = File::open(path).ok()?;
-        let len = file.metadata().ok()?.len();
+        Self::of(file, u64::MAX, block_bytes, max_record_bytes, skip)
+    }
+
+    /// The records in the first `end` bytes of `file`. `None` when it can't be
+    /// read.
+    pub fn of(
+        file: File,
+        end: u64,
+        block_bytes: usize,
+        max_record_bytes: usize,
+        skip: fn(&[u8]) -> bool,
+    ) -> Option<Self> {
+        let len = file.metadata().ok()?.len().min(end);
         let start = start_of(&file, len).ok()?;
         Some(Self {
             file,
@@ -215,6 +228,16 @@ impl RecordsFromEnd {
     /// Whether reading has paused, with more of the file above.
     pub const fn paused(&self) -> bool {
         self.from > 0 && self.from <= self.pause_at
+    }
+
+    /// Where what has been read begins.
+    pub const fn position(&self) -> u64 {
+        self.from
+    }
+
+    /// Whether every line of the file has been handed on.
+    pub const fn ended(&self) -> bool {
+        self.from == 0 && self.block.is_empty() && self.tail.is_empty()
     }
 
     /// What to say if the file got shorter, was written over or couldn't be
@@ -519,6 +542,17 @@ fn say_at_the_top(doc: &mut TranscriptDoc, why: &str, theme: &Theme) {
     doc.insert_lines(0, vec![said, Line::from("")]);
     doc.display_only.add_line(0);
     doc.display_only.add_line(1);
+}
+
+/// The whole of a conversation, as the parts that `render` sends add up to it.
+#[cfg(test)]
+pub fn joined(render: impl FnOnce(&mut dyn FnMut(TranscriptPart))) -> TranscriptDoc {
+    let mut whole = TranscriptDoc::default();
+    render(&mut |part| {
+        let newer = std::mem::replace(&mut whole, part.doc);
+        whole.append_doc(newer);
+    });
+    whole
 }
 
 /// A transcript rendered whole, as the view gets it: its newest lines, then

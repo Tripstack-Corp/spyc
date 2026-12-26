@@ -224,9 +224,19 @@ to be duplicates.
 **A forked codex thread's rollout holds only its own turns.** Its
 `session_meta.history_base` names the parent thread and the byte offset in the
 parent's rollout where the fork branched, instead of copying what came before.
-So `^a v` on a fork reads the parent's rollout up to that offset first, and
-further back for a fork of a fork (`src/state/codex_history.rs`). Without that
-walk a branch would show none of the history it was forked to keep.
+So `^a v` on a fork reads its own rollout from the end, then the parent's back
+from that offset, and further back for a fork of a fork
+(`src/state/codex_history.rs`). Without that walk a branch would show none of
+the history it was forked to keep.
+
+**A rollout is read from its end.** Each line says what it is in its first 130
+bytes or so (`type`, then `payload.type`), so the records the view never shows
+are passed over unparsed: the wire's copy of each message, encrypted reasoning,
+token counts and the copy of the history that a compaction writes. A record
+written twice shows where it was written first. The exception is a copy that
+comes long after the first, as when a command ends many turns later: it is on
+the screen before the first copy has been read, so it shows where it was written
+last.
 
 ---
 

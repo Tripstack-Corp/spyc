@@ -676,7 +676,7 @@ impl AgentProfile for CodexProfile {
     fn transcript(&self) -> Option<TranscriptSpec> {
         Some(TranscriptSpec {
             resolve: crate::state::codex_transcript::resolve_active_rollout,
-            render: TranscriptRender::Whole(crate::state::codex_transcript::render_transcript_doc),
+            render: TranscriptRender::InParts(crate::state::codex_transcript::render_parts),
             config_key: None,
             default_enabled: true,
             miss_message: Some(

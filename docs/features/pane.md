@@ -210,9 +210,10 @@ clipboard writes. How it answers:
     one-line output preview with a `(+N lines)` count. The
     transcript loads in the background, its newest lines first, so a big
     session doesn't stall spyc: older lines arrive above without moving
-    what you read. A Claude Code session is read from its end, so its
-    newest messages show at once however long it is, and the view goes back
-    to the first one; past 100,000 lines the oldest are left out, and the top
+    what you read. A Claude Code or codex session is read from its end, so
+    its newest messages show at once however long it is, and the view goes
+    back to the first one, for a codex fork the first of what it was forked
+    from; past 100,000 lines the oldest are left out, and the top
     of the view says so. A message of more than 16 MiB leaves a line in its
     place that says how big it is, and a file that is cut short or written
     over while it loads leaves what was read, with a line at the top that says
