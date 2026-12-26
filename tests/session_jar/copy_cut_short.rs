@@ -1,7 +1,7 @@
 //! A spyc that ends, or is killed, while its `c` runs: what is left where the copy
 //! was going.
 
-use super::read_back::{SPYC, pauses, wait_shown};
+use super::read_back::{SPYC, a_frame_shows, pauses, wait_shown};
 use super::*;
 use rustix::process::Signal;
 
@@ -105,7 +105,12 @@ fn a_detach_asks_and_a_no_lets_the_copy_finish() {
     let (mut spyc, held) = copying(&dirs);
     spyc.type_keys(b"\x04");
     wait_shown(&spyc, "it asks", CUT_SHORT);
+    let asked = spyc.text().len();
     spyc.type_keys(b"n");
+    // A key clears what is said, so the copy's word comes only once this one is in.
+    eventually("the question goes", || {
+        a_frame_shows(&spyc.text(), asked, "Enter open")
+    });
     drop(held);
     wait_shown(&spyc, "the copy is done", "copied 1 item");
     assert_eq!(names(&dest), ["big.txt"]);
