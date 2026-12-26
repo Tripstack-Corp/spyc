@@ -17,6 +17,8 @@ mod chk_not_begun;
 mod mid_start;
 #[path = "not_begun.rs"]
 mod not_begun;
+#[path = "waiting_starts.rs"]
+mod waiting_starts;
 
 #[cfg(target_os = "linux")]
 #[path = "mark_kept.rs"]

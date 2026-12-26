@@ -273,10 +273,6 @@ impl App {
         // does a session a handover gives to its own jar's spyc, which takes
         // none of its jars (#2037), and one another spyc claimed first (#1882).
         let running = manifest.saved_elsewhere() || judged.taken.is_some();
-        // Before any tab starts (SPYC-TRAP `not-begun-read-once`).
-        let spent = take::spend_not_begun(manifest, !running);
-        let (read, manifest) =
-            (spent.as_ref()).map_or((manifest, manifest), |s| (&s.record, &s.back));
         // A jar gone since it was asked isn't kept, and the restore names its
         // program as ended (#2380).
         let (judged, ended) = flash::ended_since_asked(manifest, judged, &found);
@@ -287,6 +283,7 @@ impl App {
         // started again, and its tab stays in the file, which the restore
         // then doesn't adopt, for a later one to try (#2037). This spyc holds
         // it for that restore and keeps its tab saved, unopened (#2239, #2325).
+        let read = manifest;
         let manifest = &self.kept_for_a_later_restore(manifest, judged);
         let Some(active) = manifest.active() else {
             self.state
@@ -361,7 +358,7 @@ impl App {
         }
         self.record_open_roots();
         // Saved before it says what it kept (#2340).
-        self.save_and_settle_claim(claimed.claim, (read, &judged.held), adopt, spent.is_some());
+        self.save_and_settle_claim(claimed.claim, (read, &judged.held), adopt);
         self.flash_restored(manifest, judged, &others);
         effects
     }

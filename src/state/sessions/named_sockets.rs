@@ -19,7 +19,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::pane::jar::start_mark::Marks;
+use crate::pane::jar::start_mark::Start;
 use crate::state::private::Listed;
 
 /// How many times the directory is listed before a read whose listing never
@@ -46,12 +46,12 @@ pub fn jar_sockets_named_in(dir: &Path) -> Option<BTreeSet<PathBuf>> {
         #[cfg(test)]
         super::mid_read::after_listing();
         let mut whole = true;
-        let marks = crate::pane::jar::start_mark::left_beside(dir);
+        let starts = crate::pane::jar::start_mark::left_beside(dir);
         for (name, _) in listed.iter().filter(|(_, seen)| seen.read) {
             let path = dir.join(name);
             #[cfg(test)]
             super::mid_read::before_read(&path);
-            match sockets_of(&path, &marks) {
+            match sockets_of(&path, &starts) {
                 Read::Named(sockets) => named.extend(sockets),
                 Read::Gone => whole = false,
                 Read::Bad => return None,
@@ -123,9 +123,9 @@ enum Read {
 }
 
 /// The jar sockets the session file at `path` names: those a restore takes
-/// back from it, read through the restore's own parse, and those `marks`
+/// back from it, read through the restore's own parse, and those `starts`
 /// say its tabs were started in since.
-fn sockets_of(path: &Path, marks: &Marks) -> Read {
+fn sockets_of(path: &Path, starts: &[Start]) -> Read {
     let text = match crate::state::private::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Read::Gone,
@@ -137,7 +137,7 @@ fn sockets_of(path: &Path, marks: &Marks) -> Read {
     match session {
         Some(mut session) => {
             let mut sockets: Vec<PathBuf> = session.jar_sockets().map(Path::to_path_buf).collect();
-            super::started_since::follow(&mut session, marks);
+            super::started_since::follow(&mut session, starts);
             sockets.extend(session.jar_sockets().map(Path::to_path_buf));
             Read::Named(sockets)
         }

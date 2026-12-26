@@ -274,10 +274,10 @@ mark too, for the next save to take. A mark whose start
 began nothing (no process named, its jar never asked, and no jar at its socket)
 is passed over where the save names a program, which decides. A save made as
 that start stood names none, and there the mark says what the save can't: a
-start is marked once the program its tab had is found ended, so with no jar
+start is marked once the program its tab had is found ended, before it waits for
+a slow `spyc-jar` (`waiting-start-marked`, below), so with no jar
 begun, nothing of the tab runs, and `spyc -r` starts it (#2563,
-`Start::got_no_further`). A save made before the mark, as the start waits for a
-slow `spyc-jar`, says so itself (`not-begun-read-once`, below). That holds only once the spyc that made the mark has
+`Start::got_no_further`). That holds only once the spyc that made the mark has
 gone, which is judged only in the process table the mark names or an earlier
 boot of that machine; a mark of 3.0 names none, and its tab stays refused. A
 start in a jar or with jars off that comes after replaces such a mark or doesn't
@@ -293,43 +293,37 @@ save lists it, its mark goes with the first save made once its program has
 ended. The sweep of gone jars spares
 the jars both the save and the marks name.
 
-<!-- SPYC-TRAP: not-begun-read-once -->
-A tab saved while its start waited for a slow `spyc-jar` had begun nothing, and
-no mark was there yet to say so, so `spyc -r` refused it for good (#2563). Only
-the spyc whose start it is knows, so its save says it, in `SavedTab::not_begun`
-beside a `program_state` of `starting`: a jar's start, no take-back, that hasn't
-gone to its jar, in the place of a tab whose program had ended or that had none
-(`Forget::begun_nothing`). It is a field and no new `program_state`, as 3.0 reads
-a state it doesn't know as `running`, passes over the mark that names the
-program, and removes that mark with its next save; `starting` it refuses and
-follows. Absent means not known, as before.
+<!-- SPYC-TRAP: waiting-start-marked -->
+The first jar of a session waits for the store to run `spyc-jar` once, however
+long that takes. A tab saved meanwhile names no program, and with no mark yet
+`spyc -r` refused it for good, though nothing had begun (#2563). So a start is
+marked before it waits (`start_mark::mark_waiting`), once the program its tab
+had is found ended, as one that got no further; `mark_start` writes the same
+again as it goes to its jar. That is said in the mark and never in the save. A
+save outlives what it says: a restore of part of a session leaves its record,
+its own save takes the marks, and a record that still said "nothing had begun"
+would have the next `spyc -r` start the tab a second time. With the mark gone
+nothing says so, and the tab is refused. The marks go so with the save of any
+spyc of 3.0 or since, whichever makes the restore between.
 
-It was true as the save was made, and a start goes on, so two things overrule
-it. A mark is written before anything a start begins, so the reader drops the
-word where any mark may be of a start in the tab's place, by its id, the ids it
-replaces or its file's name, or where one can't be read
-(`start_mark::Marks::silent_on`). And a mark goes: with a save of the spyc that
-restored the tab, whose own record is another file when it restored a part, and
-a start with jars off that replaces nothing leaves none. So a restore spends the
-word (`take::spend_not_begun`): under its claim, before any tab starts, it saves
-the record without it, and goes by it only if that worked. It then saves its own
-session at once. A copy, a session taken over from another machine, a closed
-project's tabs and a handover's have it dropped. A restart with jars off, in the
-place of a tab whose save may say it, doesn't go ahead unmarked.
+What `spyc -r` does with a tab saved as it started, naming no program:
 
-What `spyc -r` does, by what reached the disk before spyc died:
-
-| On disk | The tab |
+| The start's mark | The tab |
 |---|---|
-| the save, no mark | starts, once |
-| the save and a mark, no jar begun; that spyc has gone | starts, once |
-| the same, that spyc not known to have gone (another machine's, 3.0's) | refused |
-| a mark, its jar never asked and gone | starts, once |
-| a mark, its jar asked, no program named | refused, or taken back from that jar |
-| a mark that names the program | taken back, or started once that has ended |
-| the save landing after the mark, or after the program ran | as the mark says: a mark goes only with a later save |
-| a mark that can't be written (a full disk) | nothing was started, so it starts |
-| a restore's spent record, no mark | refused: that restore may have started it |
+| says it got no further, and its spyc has gone | starts, once |
+| the same, its spyc replaced in its process by an `:upgrade` | starts, once |
+| the same, its spyc not known to have gone (it was another machine's, say) | refused |
+| names a jar that was never asked, and has gone | starts, once |
+| says its jar was asked, and names no program | taken back from that jar, or refused |
+| names the program | taken back, or started once that has ended |
+| none: a save took it, or it couldn't be written (a full disk) | refused |
+| can't be read | refused |
+
+A save written before the tab was opened can land after that mark, and leaves
+it: only a start that went to its jar is over once its token has gone. A mark
+already there is an earlier start's, and stays until `mark_start` replaces it. A
+restart with jars off in the place of a marked tab goes no further than a mark
+of its own that can't be written: the one there would speak for it.
 
 <!-- SPYC-TRAP: jar-asked-on-disk-first -->
 A crash between a restart's jar starting and its answer left that jar with no

@@ -152,7 +152,6 @@ pub fn tab(command: &str, dir: &Path, pane_id: &str, socket: &Path) -> super::Sa
         program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
         copy_of: None,
         built_by_spyc: false,
-        not_begun: false,
     }
 }
 
@@ -197,7 +196,6 @@ pub fn codex_tab(command: &Path, dir: &Path, session: &str) -> super::SavedTab {
         program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
         copy_of: None,
         built_by_spyc: false,
-        not_begun: false,
     }
 }
 

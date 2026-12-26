@@ -265,19 +265,23 @@ impl JarredLaunch {
             }
             Taking::Start { .. } | Taking::Retake(..) => {}
         }
-        if !taking.takes_back(tab, place.as_ref()) {
+        let waiting = if taking.takes_back(tab, place.as_ref()) {
+            None
+        } else {
             earlier
                 .shown_ended()
                 .map_err(|e| said(e.into(), LastJar::at(asked.as_deref(), jar_process)))?;
             watch.found_ended();
-        }
+            let marks = || jar::start_mark::mark_waiting(place.as_ref(), &self.forget);
+            matches!(taking, Taking::Start { .. }).then(marks).flatten()
+        };
         let spec = jar_spec(taking, place.as_ref(), tab, watch)?;
         let env: Vec<(&str, &str)> = self
             .extra_env
             .iter()
             .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect();
-        Pane::launch(
+        let pane = Pane::launch(
             crate::pane::Launch {
                 command: &self.command,
                 rows: self.rows,
@@ -296,7 +300,10 @@ impl JarredLaunch {
             },
             wake,
         )
-        .map_err(|e| said(e, LastJar::at(asked.as_deref(), jar_process)))
+        .map_err(|e| said(e, LastJar::at(asked.as_deref(), jar_process)));
+        // Its own mark says more by now, or nothing was begun.
+        drop(waiting);
+        pane
     }
 }
 

@@ -162,7 +162,7 @@ fn a_restart_with_no_spyc_jar_starts_again_once_it_is_back() {
 /// The starts marked where a program on a PTY of spyc's marks its own.
 fn marked() -> Vec<Start> {
     let sessions = crate::state::sessions::sessions_dir().unwrap();
-    left_in(&sessions.with_file_name("jar-tokens")).starts
+    left_in(&sessions.with_file_name("jar-tokens"))
 }
 
 /// With jars off, a saved tab restarted since: the program that restart

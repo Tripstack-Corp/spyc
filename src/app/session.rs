@@ -159,10 +159,6 @@ pub(super) fn saved_tab(
     } else {
         t.info.cwd.clone()
     };
-    let not_begun = t.pane.has_begun_nothing();
-    if not_begun {
-        t.pane.host.forget.says_not_begun();
-    }
     SavedTab {
         command: saved_command,
         // Strip any `[exited N]` suffix — that's
@@ -193,7 +189,6 @@ pub(super) fn saved_tab(
         program_state: t.pane.program_state(),
         copy_of: t.info.copy_of.clone(),
         built_by_spyc: t.info.built_by_spyc,
-        not_begun,
     }
 }
 
@@ -330,11 +325,7 @@ impl App {
                 self.in_project(other, |app| app.saved_tabs(&mut claims));
             }
         }
-        let mut project = self.in_project(id, |app| app.saved_project(&mut claims));
-        // Its starts go on once it has closed.
-        for tab in &mut project.tabs {
-            tab.not_begun = false;
-        }
+        let project = self.in_project(id, |app| app.saved_project(&mut claims));
         ClosedProject {
             closed_secs: crate::sysinfo::epoch_secs(),
             project,
@@ -1220,7 +1211,6 @@ mod tests {
                     program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
                     copy_of: None,
                     built_by_spyc: false,
-                    not_begun: false,
                 });
             crate::state::sessions::save_session(&saved).expect("seed the restore point");
 
@@ -1822,7 +1812,6 @@ mod tests {
             program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
             copy_of: None,
             built_by_spyc: false,
-            not_begun: false,
         };
         let tmp = tempfile::tempdir().expect("tempdir");
         crate::state::with_state_root(tmp.path(), || {
@@ -1902,7 +1891,6 @@ mod tests {
             program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
             copy_of: None,
             built_by_spyc: false,
-            not_begun: false,
         };
         let one = Manifest::one_project(1, 0, "ONE", "/w/spyc", vec![tab("vim"), tab("zsh")]);
         let row = crate::app::session_picker::picker_row(0, &one, "", false);

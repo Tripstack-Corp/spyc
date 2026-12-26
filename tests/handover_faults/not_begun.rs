@@ -1,7 +1,7 @@
 //! A spyc killed while a tab's start still waits for a slow `spyc-jar`, with a
-//! save made meanwhile (#2563): nothing was marked and no jar asked, which only
-//! that spyc knew and its save says. `spyc -r` starts the tab, once, whatever
-//! stops the `-r` spyc in its turn.
+//! save made meanwhile (#2563): the save names no program, no jar was asked, and
+//! the start's mark says that it got no further. `spyc -r` starts the tab, once,
+//! whatever stops the `-r` spyc in its turn.
 
 use super::began_nothing::{none_starts_beside, started_since_and_killed};
 use super::*;
@@ -27,13 +27,24 @@ fn waiting(world: &World, home: &Path) -> (Spyc, PathBuf) {
     saved_as(world, "starting", &a);
     let tab = saved_tabs(world).remove(0);
     assert!(tab["jar_program"].is_null(), "premise: no program: {tab}");
-    let marks = std::fs::read_dir(world.state().join("spyc/jar-tokens"));
-    let marked = |e: std::fs::DirEntry| e.path().extension().is_some_and(|x| x == "starting");
-    assert!(
-        !marks.into_iter().flatten().flatten().any(marked),
-        "premise: no start is marked"
-    );
+    assert_eq!(marks_of_waiting(world), [tab["pane_id"].clone()]);
     (a, go)
+}
+
+/// The tabs whose start's mark says that it got no further: no jar, no program
+/// and nothing asked.
+pub fn marks_of_waiting(world: &World) -> Vec<serde_json::Value> {
+    (std::fs::read_dir(world.state().join("spyc/jar-tokens"))
+        .into_iter()
+        .flatten()
+        .flatten())
+    .filter(|e| e.path().extension().is_some_and(|x| x == "starting"))
+    .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+    .filter_map(|said| serde_json::from_str::<serde_json::Value>(&said).ok())
+    .map(|said| said["start"].clone())
+    .filter(|s| s["unasked"] == true && s["jar"].is_null() && s["program"].is_null())
+    .map(|s| s["tab"].clone())
+    .collect()
 }
 
 /// That spyc killed as its tab waits. The session's name.
@@ -63,14 +74,14 @@ fn a_restore_killed_before_its_save_leaves_no_second_start() {
     started_since_and_killed(true, "restore.started", killed_waiting);
 }
 
-/// With jars off, whose start leaves no mark.
+/// With jars off, whose start is marked in the place of the one that waited.
 #[test]
 fn a_restore_with_jars_off_killed_before_its_save_leaves_no_second_start() {
     started_since_and_killed(false, "restore.started", killed_waiting);
 }
 
 /// The start goes on, and that spyc is killed with the tab's program running,
-/// before a save that names it: the save says that nothing had begun, the mark
+/// before a save that names it: the mark, which said that nothing had begun,
 /// says what did, and none starts beside it.
 #[test]
 fn a_start_that_went_on_since_the_save_leaves_no_second_start() {
@@ -91,6 +102,6 @@ fn a_start_that_went_on_since_the_save_leaves_no_second_start() {
     std::fs::remove_file(&save).unwrap();
     assert!(alive(first), "premise: the program runs on");
     let tab = saved_tabs(&world).remove(0);
-    assert_eq!(tab["not_begun"], true, "premise: no save since: {tab}");
+    assert_eq!(tab["program_state"], "starting", "premise: no save since");
     none_starts_beside(&world, &name, first);
 }

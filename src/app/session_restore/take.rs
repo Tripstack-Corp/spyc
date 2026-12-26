@@ -138,15 +138,11 @@ impl App {
     /// saved the claim is all that does, so it stays. The session's record,
     /// as `read`, then loses what this spyc took and what running spycs
     /// `held` of it ([`Self::leave_the_rest_of`]), under the claim.
-    ///
-    /// One that brought back a tab whose start had begun nothing (`at_once`,
-    /// [`Spent`]) saves here too, as the record says nothing of that tab now.
     pub(super) fn save_and_settle_claim(
         &mut self,
         claim: Holding,
         (read, held): (&Manifest, &HashSet<PathBuf>),
         adopted: bool,
-        at_once: bool,
     ) {
         // A test holds a restore here, its tabs started and not yet saved.
         crate::pause::at("restore.started");
@@ -156,7 +152,7 @@ impl App {
             crate::spyc_debug!("restore: the session it left part of isn't touched: {e:#}");
         }
         // Saved before the claim goes, so whoever wins it next reads the copy.
-        let saved = self.save_what_a_restore_kept(leaves_some || at_once);
+        let saved = self.save_what_a_restore_kept(leaves_some);
         if !(leaves_some && saved) {
             claim.keep();
             return;
@@ -243,8 +239,6 @@ impl App {
         manifest.pid = Some(std::process::id());
         manifest.process_started = crate::proc_group::own_start_secs();
         manifest.process_exact = crate::proc_group::own_exact().into();
-        // A spyc no one here can see may still begin what it had not.
-        manifest = manifest.without_not_begun();
         let mut taken = Vec::new();
         if let Some(place) = self.runtime.jar_place.as_ref() {
             // Its own jar's token by every address that goes by its name.
@@ -316,42 +310,6 @@ enum Claiming {
     /// A spyc that has gone saved it again since it was read: the record it
     /// saved last, not claimed.
     SavedSince(Box<Manifest>),
-}
-
-/// A session with a tab saved before its start had begun anything
-/// (`SavedTab::not_begun`), as a restore of it goes on.
-pub(super) struct Spent {
-    /// As its record is now, which says so of no tab.
-    pub(super) record: Manifest,
-    /// As the restore brings it back.
-    pub(super) back: Manifest,
-}
-
-/// `read` with that word spent, when a tab of it has it: taken off its record,
-/// which this restore has claimed (`ours`), and only then gone by. A copy never
-/// goes by it, nor does a restore that can't write the record: those tabs are
-/// refused, as an older spyc's are.
-///
-/// SPYC-TRAP(not-begun-read-once): a save of this spyc's takes the mark of what
-/// it starts, and a start with jars off may leave none, so a record that still
-/// said so would have the next restore start the tab a second time.
-pub(super) fn spend_not_begun(read: &Manifest, ours: bool) -> Option<Spent> {
-    if !read.says_not_begun() {
-        return None;
-    }
-    let record = read.clone().without_not_begun();
-    // One gone since it was read may be a restore's that took it whole.
-    let spent = ours
-        && crate::state::sessions::session_exists(read.id)
-        && crate::state::sessions::save_session(&record)
-            .inspect_err(|e| crate::spyc_debug!("restore: the record can't be written: {e:#}"))
-            .is_ok();
-    let back = if spent {
-        read.clone().with_not_begun_ended()
-    } else {
-        record.clone()
-    };
-    Some(Spent { record, back })
 }
 
 /// `judged`, the session `read` as its jars said, claimed when the restore
@@ -555,56 +513,6 @@ mod tests {
             assert_eq!(kept_after(&read), ["left"], "premise: the one read is");
             let since = ["taken", "left", "new"];
             assert_eq!(kept_after(&session(&since)), since);
-        });
-    }
-
-    /// #2563: only a restore that has the session as its own, and could take the
-    /// word off its record, goes by a tab saved before its start had begun
-    /// anything. For a copy, and with a record that can't be written, it is one
-    /// saved as it started, which is refused.
-    #[test]
-    fn a_start_not_begun_is_gone_by_once_it_is_off_the_record() {
-        let dir = tempfile::tempdir().expect("a directory for the state");
-        crate::state::with_state_root(dir.path(), || {
-            let tab = serde_json::from_value(serde_json::json!({
-                "command": "sh", "label": "sh", "cwd": "/", "pane_id": "p",
-                "program_state": "starting", "not_begun": true,
-            }));
-            let tabs = vec![tab.expect("fixture")];
-            let read = Manifest::one_project(7, 7, "SAGE", dir.path(), tabs);
-            crate::state::sessions::save_session(&read).expect("save the session");
-            let on_disk = || crate::state::sessions::load_manifests()[0].says_not_begun();
-            let goes_by = |ours| {
-                let spent = spend_not_begun(&read, ours).expect("a tab says so");
-                assert!(!spent.record.says_not_begun() && !spent.back.says_not_begun());
-                spent.back.projects[0].tabs[0].program_state
-            };
-            assert_eq!(goes_by(false), SavedProgramState::Starting, "a copy");
-            assert!(on_disk(), "a copy wrote another spyc's record");
-            // One taken over from another machine, whose spyc no one sees here.
-            let app = App::test_app(dir.path().to_path_buf());
-            let ours = app.make_taken_session_ours(read.clone()).expect("taken");
-            assert!(!ours.says_not_begun() && !on_disk(), "taken over");
-            crate::state::sessions::save_session(&read).expect("save it again");
-            assert_eq!(goes_by(true), SavedProgramState::Ended);
-            assert!(!on_disk(), "the record still says so");
-            let sessions = crate::state::sessions::sessions_dir().expect("a directory");
-            let mode = |mode| {
-                use std::os::unix::fs::PermissionsExt;
-                let mode = std::fs::Permissions::from_mode(mode);
-                std::fs::set_permissions(&sessions, mode).expect("set the mode");
-            };
-            mode(0o500);
-            let failed = crate::state::sessions::save_session(&read).is_err();
-            let state = goes_by(true);
-            mode(0o700);
-            assert!(failed, "premise: the record can't be written");
-            assert_eq!(state, SavedProgramState::Starting, "not written");
-            crate::state::sessions::remove_session(7).expect("remove the record");
-            assert_eq!(goes_by(true), SavedProgramState::Starting, "gone");
-            assert!(!crate::state::sessions::session_exists(7));
-            let none = Manifest::one_project(8, 8, "SAGE", dir.path(), vec![]);
-            assert!(spend_not_begun(&none, true).is_none());
         });
     }
 }

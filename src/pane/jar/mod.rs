@@ -686,8 +686,6 @@ pub fn spawn(
     (earlier, forget): (crate::pane::earlier::Earlier, &crate::pane::earlier::Forget),
 ) -> anyhow::Result<Jarred> {
     let place = &spec.place;
-    // Before the mark, so no save made once it is there says that nothing began.
-    forget.begins();
     place.prepare().context("no place for the tab's jar")?;
     sweep_once(place);
     let socket = place.socket(&spec.name);
@@ -705,7 +703,11 @@ pub fn spawn(
     let starting = start_token::Starting::alone_at(&socket, spec.watch.as_ref(), look)?;
     ending::clear_for_start(place, &socket, spec.watch.as_ref(), look)?;
     set_last_record_aside(&socket, spec.watch.as_ref());
-    store::touch_entry_of(&place.binary);
+    if let Some(entry) = place.binary.parent()
+        && spyc_jar::store::store_of(&place.binary).is_some()
+    {
+        store::touch(entry);
+    }
     let token = start_token::StartToken::save_new(place, &socket, starting)?;
     // SPYC-TRAP(jar-start-marked-first): marked before the jar runs, kept until a save lists it.
     let mut marked = start_mark::mark_start(place, &socket, &spec.name, forget.replaced())?;

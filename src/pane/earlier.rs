@@ -257,10 +257,6 @@ struct Named {
     goes_by: std::sync::OnceLock<Earlier>,
     /// What the start left, for the tab's saves to name, and its jar's socket.
     left: std::sync::OnceLock<(LeftToEnd, PathBuf)>,
-    /// The start has gone to its jar: its mark comes next.
-    begins: std::sync::atomic::AtomicBool,
-    /// A save may say that the tab's start had begun nothing.
-    said_not_begun: std::sync::atomic::AtomicBool,
 }
 
 /// A [`Forget`] once the tab has forgotten its program.
@@ -373,32 +369,6 @@ impl Forget {
     #[must_use]
     pub fn still_goes_by(&self) -> Option<Earlier> {
         (self.0.2.goes_by.get().copied()).filter(|_| !self.forgot() && !self.ran_nothing())
-    }
-
-    /// The start goes to its jar now, to mark it, look for it or start it.
-    pub(super) fn begins(&self) {
-        (self.0.2.begins).store(true, std::sync::atomic::Ordering::Release);
-    }
-
-    /// Whether the start is a jar's that hasn't begun, in the place of a tab
-    /// with nothing that runs: no mark says anything of it, no jar was asked
-    /// for, and a save made now may say so ([`Self::says_not_begun`]).
-    #[must_use]
-    pub fn begun_nothing(&self) -> bool {
-        self.0.1.get().is_some()
-            && !self.0.2.begins.load(std::sync::atomic::Ordering::Acquire)
-            && matches!(self.still_goes_by(), Some(Earlier::None | Earlier::Ended))
-    }
-
-    /// A save says so of the tab, or of the one it replaces.
-    pub fn says_not_begun(&self) {
-        (self.0.2.said_not_begun).store(true, std::sync::atomic::Ordering::Release);
-    }
-
-    /// Whether a save may have said so.
-    #[must_use]
-    pub fn saved_not_begun(&self) -> bool {
-        (self.0.2.said_not_begun).load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// The start failed once its jar, at `socket`, ran, and `left` was told to
@@ -539,12 +509,6 @@ impl super::Pane {
             Earlier::Ran { program, .. } => Some(program),
             _ => None,
         }
-    }
-
-    /// Whether a start in this tab's place is in flight and has begun nothing
-    /// (`SavedTab::not_begun`).
-    pub fn has_begun_nothing(&self) -> bool {
-        self.starting && self.host.forget.begun_nothing()
     }
 
     /// The program this tab had, as a start in its place looks for it, as
@@ -718,36 +682,6 @@ mod tests {
         let e = start(gone, &going).expect("no such program");
         assert!(refused(&e).is_none(), "{e:#}");
         assert!(going.ran_nothing(), "{e:#}");
-    }
-
-    /// #2563: a start says that it has begun nothing only while it is a jar's
-    /// start, not a take-back, that hasn't gone to its jar, in the place of a
-    /// tab with nothing that runs.
-    #[test]
-    fn a_start_has_begun_nothing_only_until_it_goes_to_its_jar() {
-        let ran = Earlier::Ran {
-            program: PROGRAM,
-            told: false,
-            jarred: true,
-        };
-        let start = |earlier, asks: bool| {
-            let forget = Forget::default();
-            if asks {
-                forget.asks("/tmp/j.sock".into());
-            }
-            forget.goes_by(earlier);
-            forget
-        };
-        assert!(start(Earlier::None, true).begun_nothing());
-        assert!(start(Earlier::Ended, true).begun_nothing());
-        assert!(!start(ran, true).begun_nothing(), "what it had may run");
-        assert!(!start(Earlier::None, false).begun_nothing(), "a take-back");
-        assert!(!Forget::default().begun_nothing());
-        for goes in [Forget::begins, Forget::forget, Forget::nothing_ran] {
-            let start = start(Earlier::None, true);
-            goes(&start);
-            assert!(!start.begun_nothing());
-        }
     }
 
     /// A failed start's jar is the restored tab's only where it has the socket

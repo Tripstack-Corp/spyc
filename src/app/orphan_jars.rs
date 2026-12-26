@@ -975,7 +975,6 @@ fn saved_tab(o: Orphan) -> SavedTab {
         program_state: crate::state::sessions::SavedProgramState::Running,
         copy_of: None,
         built_by_spyc: false,
-        not_begun: false,
     }
 }
 

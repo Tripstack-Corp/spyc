@@ -18,7 +18,6 @@ mod manifest;
 #[cfg(test)]
 pub mod mid_read;
 mod named_sockets;
-mod not_begun;
 mod program_state;
 mod prune;
 mod resume_token;
@@ -189,12 +188,6 @@ pub struct SavedTab {
     #[serde(default, skip_serializing_if = "is_false")]
     #[serde(deserialize_with = "manifest::only_true")]
     pub built_by_spyc: bool,
-    /// The start `program_state` says was in flight had begun nothing yet, so
-    /// a restore may start the tab unless a start's mark says more
-    /// ([`not_begun`], #2563). Absent, nothing says.
-    #[serde(default, skip_serializing_if = "is_false")]
-    #[serde(deserialize_with = "manifest::only_true")]
-    pub not_begun: bool,
 }
 
 /// A jar as a process: its pid, and when it started, in seconds since the
@@ -457,7 +450,7 @@ pub fn load_manifests_in(dir: &std::path::Path) -> Vec<Manifest> {
     };
     // SPYC-TRAP(restart-read-with-marks): each tab as its last start left it.
     // Marks before sessions: a mark goes only once a save says as much.
-    let marks = crate::pane::jar::start_mark::left_beside(dir);
+    let starts = crate::pane::jar::start_mark::left_beside(dir);
     let mut sessions: Vec<Manifest> = entries
         .into_iter()
         .filter(|e| e.path.extension().is_some_and(|ext| ext == "json"))
@@ -469,7 +462,7 @@ pub fn load_manifests_in(dir: &std::path::Path) -> Vec<Manifest> {
         })
         .collect();
     for session in &mut sessions {
-        started_since::follow(session, &marks);
+        started_since::follow(session, &starts);
     }
     sessions.sort_by_key(|s| std::cmp::Reverse(s.epoch_secs));
     // No dedup: every saved session is a distinct restore point (its own

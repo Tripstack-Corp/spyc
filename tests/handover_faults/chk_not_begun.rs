@@ -1,16 +1,16 @@
-//! A checker's tests of `SavedTab::not_begun` (#2563), run against real
-//! processes: each looks for a second start of the tab's program, or a tab
+//! A checker's tests of a tab saved as its start waited for a slow `spyc-jar`
+//! (#2563), run against real processes: each looks for a second start of the tab's program, or a tab
 //! that should start and doesn't.
 
 use super::super::detach_window::{Stopped, listed, spyc_r_picks};
 use super::super::two_restores::{session_file, spyc_r_held_at_read};
 use super::began_nothing::none_starts_beside;
-use super::not_begun::killed_waiting;
+use super::not_begun::{killed_waiting, marks_of_waiting};
 use super::*;
 use crate::test_programs;
 
 /// The record of session `name`.
-fn record(world: &World, name: &str) -> serde_json::Value {
+pub fn record(world: &World, name: &str) -> serde_json::Value {
     let text = std::fs::read_to_string(session_file(world, name)).unwrap();
     serde_json::from_str(&text).unwrap()
 }
@@ -24,15 +24,18 @@ fn tabs_of(record: &serde_json::Value) -> Vec<serde_json::Value> {
     .collect()
 }
 
-/// Whether a tab of session `name`'s record says that nothing had begun.
+/// Whether a tab of session `name`'s record was saved as it started, naming
+/// nothing.
 fn says(world: &World, name: &str) -> bool {
-    tabs_of(&record(world, name))
-        .iter()
-        .any(|t| t["not_begun"] == true)
+    tabs_of(&record(world, name)).iter().any(names_nothing)
+}
+
+fn names_nothing(tab: &serde_json::Value) -> bool {
+    tab["program_state"] == "starting" && tab["jar_program"].is_null()
 }
 
 /// Every start mark: its file and what it says.
-fn marks(world: &World) -> Vec<(PathBuf, String)> {
+pub fn marks(world: &World) -> Vec<(PathBuf, String)> {
     (std::fs::read_dir(world.state().join("spyc/jar-tokens"))
         .into_iter()
         .flatten()
@@ -44,8 +47,8 @@ fn marks(world: &World) -> Vec<(PathBuf, String)> {
 }
 
 /// A spyc whose `n` tabs wait for a slow `spyc-jar`, a save made meanwhile
-/// that says so of each; `vars` are that spyc's alone.
-fn waiting_with(
+/// that names nothing of each; `vars` are that spyc's alone.
+pub fn waiting_with(
     world: &World,
     home: &Path,
     n: usize,
@@ -66,10 +69,10 @@ fn waiting_with(
         || a.tail(),
     );
     eventually(
-        "a save says that no tab's start had begun anything",
+        "a save names nothing, and each start's mark says it got no further",
         || {
             let tabs = saved_tabs(world);
-            tabs.len() == n && tabs.iter().all(|t| t["not_begun"] == true)
+            tabs.len() == n && tabs.iter().all(names_nothing) && marks_of_waiting(world).len() == n
         },
         || format!("{:?}\n{}", saved_tabs(world), a.tail()),
     );
@@ -77,7 +80,7 @@ fn waiting_with(
     (a, go, name)
 }
 
-fn gated(asked: &Path, go: &Path, jar: &Path) -> String {
+pub fn gated(asked: &Path, go: &Path, jar: &Path) -> String {
     test_programs::gated_jar(Some(asked), go, jar)
 }
 
@@ -100,20 +103,21 @@ fn went_on(world: &World, home: &Path, n: usize) -> String {
 }
 
 /// A `-r` spyc in a home of its own.
-fn r_with(world: &World, home: &str, vars: &[(&str, &str)]) -> Spyc {
+pub fn r_with(world: &World, home: &str, vars: &[(&str, &str)]) -> Spyc {
     let home = world.home(home, 0);
     let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
     Spyc::start_with(world, spyc, (&home, &world.root), &["-r"], vars)
 }
 
-fn owns(world: &World, r: &Spyc, program: i32) -> bool {
+pub fn owns(world: &World, r: &Spyc, program: i32) -> bool {
     (world.jars().iter()).any(|s| {
         pid_of(s, "program_pid") == Some(program) && pid_of(s, "owner_pid") == Some(r.pid())
     })
 }
 
-fn refused(r: &Spyc) -> bool {
-    squeezed(&r.text()).contains("can'tberestarted")
+pub fn refused(r: &Spyc) -> bool {
+    let text = squeezed(&r.text());
+    text.contains("can'tberestarted") || text.contains("nothingwasstarted")
 }
 
 /// `r` ends with each of `programs` its own or refused, or starts another.
@@ -129,14 +133,14 @@ fn settles(world: &World, r: &Spyc, programs: &[i32]) {
     );
 }
 
-fn end_all(world: &World) {
+pub fn end_all(world: &World) {
     for pid in running_programs(world) {
         kill_now(pid);
     }
 }
 
 /// Every saved session, what each tab of it says, the marks and the starts.
-fn shown(world: &World, name: &str, when: &str) {
+pub fn shown(world: &World, name: &str, when: &str) {
     println!("== {when} (session {name})");
     let dir = world.state().join("spyc/sessions");
     for e in std::fs::read_dir(dir).unwrap().flatten() {
@@ -152,10 +156,9 @@ fn shown(world: &World, name: &str, when: &str) {
         );
         for t in tabs_of(&r) {
             println!(
-                "    {} {} not_begun={} unopened={} jar={} program={}",
+                "    {} {} unopened={} jar={} program={}",
                 t["pane_id"],
                 t["program_state"],
-                t["not_begun"],
                 t["unopened"],
                 t["jar_socket"],
                 t["jar_program"]["pid"]
@@ -291,14 +294,13 @@ enum Then {
 /// Two tabs saved as they waited for a slow `spyc-jar`, their starts gone on
 /// since, spyc killed. `spyc -r` takes the second back and keeps the first,
 /// whose jar doesn't answer, for a later restore; `then` is done to a tab, and
-/// that later `spyc -r` is made. `word` is whether the record says that
-/// nothing had begun: without it, it is as an older spyc saved it.
-fn a_later_restore_after(then: Then, word: bool) {
-    a_later_restore_by(then, word, Path::new(env!("CARGO_BIN_EXE_spyc")));
+/// that later `spyc -r` is made.
+fn a_later_restore_after(then: Then) {
+    a_later_restore_by(then, Path::new(env!("CARGO_BIN_EXE_spyc")));
 }
 
 /// [`a_later_restore_after`], the first restore made by `by`.
-fn a_later_restore_by(then: Then, word: bool, by: &Path) {
+fn a_later_restore_by(then: Then, by: &Path) {
     let _turn = Turn::take();
     let world = world_pausing_at("autosave");
     let home = world.root.join("hs");
@@ -308,15 +310,6 @@ fn a_later_restore_by(then: Then, word: bool, by: &Path) {
     let config = format!("[pane]\njars = true\ntabs = [{tab}, {tab}]\n");
     std::fs::write(home.join(".spycrc.toml"), config).unwrap();
     let name = went_on(&world, &home, 2);
-    if !word {
-        let file = session_file(&world, &name);
-        let text = std::fs::read_to_string(&file).unwrap();
-        let mut saved: serde_json::Value = serde_json::from_str(&text).unwrap();
-        for tab in saved["projects"][0]["tabs"].as_array_mut().unwrap() {
-            tab.as_object_mut().unwrap().remove("not_begun");
-        }
-        std::fs::write(&file, serde_json::to_vec(&saved).unwrap()).unwrap();
-    }
     let id = tabs_of(&record(&world, &name))[0]["pane_id"].clone();
     let first: PathBuf = (marks(&world).into_iter())
         .filter_map(|(_, t)| serde_json::from_str::<serde_json::Value>(&t).ok())
@@ -352,7 +345,7 @@ fn a_later_restore_by(then: Then, word: bool, by: &Path) {
     shown(
         &world,
         &name,
-        &format!("{then:?}, word {word}: restored but for the first"),
+        &format!("{then:?}: restored but for the first"),
     );
     drop(stopped);
     let (mut ran, mut running) = (2, 2);
@@ -385,44 +378,25 @@ fn a_later_restore_by(then: Then, word: bool, by: &Path) {
     end_all(&world);
     let _ = k.child.kill();
     println!(
-        "VERDICT {then:?} word {word}: (started, running) {seen:?}, expected {:?}",
+        "VERDICT {then:?}: (started, running) {seen:?}, expected {:?}",
         (ran, running)
     );
-    assert_eq!(
-        seen,
-        (ran, running),
-        "(started, running) {then:?} word {word}"
-    );
+    assert_eq!(seen, (ran, running), "(started, running) {then:?}");
 }
 
 #[test]
 fn chk_r_a_tab_restarted_since_a_part_restore_starts_no_second() {
-    a_later_restore_after(Then::Restarted, true);
-}
-
-#[test]
-fn chk_r_a_tab_restarted_since_a_part_restore_as_before() {
-    a_later_restore_after(Then::Restarted, false);
+    a_later_restore_after(Then::Restarted);
 }
 
 #[test]
 fn chk_r_a_tab_closed_since_a_part_restore_stays_closed() {
-    a_later_restore_after(Then::Closed, true);
-}
-
-#[test]
-fn chk_r_a_tab_closed_since_a_part_restore_as_before() {
-    a_later_restore_after(Then::Closed, false);
+    a_later_restore_after(Then::Closed);
 }
 
 #[test]
 fn chk_r_a_kept_jar_killed_leaves_its_program_the_only_one() {
-    a_later_restore_after(Then::JarKilled, true);
-}
-
-#[test]
-fn chk_r_a_kept_jar_killed_as_before() {
-    a_later_restore_after(Then::JarKilled, false);
+    a_later_restore_after(Then::JarKilled);
 }
 
 /// The spyc is killed as its start asks the jar (`start.asked`), and one of the
@@ -661,10 +635,7 @@ fn chk_a_restore_beside_the_living_spyc_starts_nothing() {
     let (r, status, number) = spyc_r_row_in(&world, &name, "hr");
     println!("row {status}");
     spyc_r_picks(&world, &r, number);
-    assert!(
-        says(&world, &name),
-        "the copy took the word off another spyc's record"
-    );
+    assert!(says(&world, &name), "the copy wrote another spyc's record");
     std::fs::write(&go, "").unwrap();
     started(&world, 1, &a);
     let program = world.starts()[0].0;
@@ -759,10 +730,10 @@ fn chk_a_record_that_cant_be_written_starts_nothing() {
     );
 }
 
-/// The claim is won and the record can't be written: the tab is refused, and a
-/// later restore starts it once.
+/// The claim is won and the record can't be written: the tab starts, and its
+/// mark, which no save took, gives it back to a later restore.
 #[test]
-fn chk_a_claimed_record_that_cant_be_written_starts_nothing() {
+fn chk_a_claimed_record_that_cant_be_written_starts_one() {
     use std::os::unix::fs::PermissionsExt;
     let _turn = Turn::take();
     let world = world_pausing_at("none-such");
@@ -783,7 +754,7 @@ fn chk_a_claimed_record_that_cant_be_written_starts_nothing() {
     z.type_keys(&[number]);
     std::thread::sleep(Duration::from_secs(5));
     shown(&world, &name, "then");
-    assert_eq!(first, (0, true));
+    assert_eq!(first, (1, false));
     assert_eq!(
         (world.starts().len(), refused(&z)),
         (1, false),
@@ -812,56 +783,6 @@ fn chk_another_tabs_mark_keeps_none_from_starting() {
         || r.tail(),
     );
     assert!(!refused(&r), "{}", r.tail());
-}
-
-/// A save made once the start has gone to its jar doesn't say so.
-#[test]
-fn chk_a_save_made_once_the_start_goes_to_its_jar_doesnt_say_so() {
-    let _turn = Turn::take();
-    let world = world_pausing_at("jar-spawned");
-    let stands = fifo(&world, "jar-spawned");
-    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
-    let _ = std::process::Command::new(spyc)
-        .arg("--version")
-        .fork_output();
-    let home = world.home("ha", 1);
-    let a = Spyc::start(&world, spyc, (&home, &world.project("alpha")), &[], None);
-    let gate = hold(&stands, "the start stands, its jar started");
-    std::fs::remove_dir_all(world.state().join("spyc/sessions")).unwrap_or_default();
-    a.type_keys(b"\x01kj");
-    eventually(
-        "a save since",
-        || !saved_tabs(&world).is_empty(),
-        || a.tail(),
-    );
-    let tabs = saved_tabs(&world);
-    drop(gate);
-    assert_eq!(tabs[0]["program_state"], "starting", "premise: {tabs:?}");
-    assert!(tabs[0]["not_begun"].is_null(), "{tabs:?}");
-}
-
-/// With jars off no save says so, whenever it is made.
-#[test]
-fn chk_with_jars_off_no_save_says_so() {
-    let _turn = Turn::take();
-    let world = world_pausing_at("autosave.writing");
-    let writing = fifo(&world, "autosave.writing");
-    let home = home_running(&world, "NOTE; exec cat", false);
-    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
-    let a = Spyc::start(&world, spyc, (&home, &world.project("alpha")), &[], None);
-    drop(hold(&writing, "its first save stands"));
-    std::fs::remove_file(&writing).unwrap();
-    let mut said = false;
-    for _ in 0..100 {
-        said |= saved_tabs(&world).iter().any(|t| !t["not_begun"].is_null());
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert!(
-        !saved_tabs(&world).is_empty(),
-        "premise: saved; {}",
-        a.tail()
-    );
-    assert!(!said, "{:?}", saved_tabs(&world));
 }
 
 /// `spyc -r` in a jar of its own, watched by a `spyc attach`, and a second
@@ -897,7 +818,7 @@ fn chk_a_restore_beside_an_attach_starts_one() {
     assert_eq!(seen, (1, 1));
 }
 
-/// A mark no one can read, of no tab here, keeps the tab from starting.
+/// A mark no one can read, of no tab here, keeps none from starting.
 #[test]
 fn chk_note_a_strange_mark_beside_a_tab_that_should_start() {
     let _turn = Turn::take();
@@ -912,10 +833,11 @@ fn chk_note_a_strange_mark_beside_a_tab_that_should_start() {
         || refused(&r) || !world.starts().is_empty(),
         || r.tail(),
     );
-    println!(
-        "a strange mark: refused {} starts {:?}",
-        refused(&r),
-        world.starts()
+    assert_eq!(
+        (refused(&r), world.starts().len()),
+        (false, 1),
+        "{}",
+        r.tail()
     );
 }
 
@@ -1017,7 +939,7 @@ fn chk_a_restart_of_a_waiting_tab_starts_one() {
     assert!(before <= 1 && running_programs(&world).len() <= 1);
 }
 
-/// `^d` as the tab waits: no record says so once the session is handed on.
+/// `^d` as the tab waits: its start is made once, or not at all.
 #[test]
 fn chk_a_detach_of_a_waiting_tab_says_so_no_more() {
     let _turn = Turn::take();
@@ -1117,23 +1039,38 @@ fn chk_a_released_spyc_between_starts_nothing_twice() {
     }
 }
 
-/// A released spyc makes the part restore, which leaves the word it doesn't
-/// know in the record; this build makes the later one.
+/// A released spyc makes the part restore, whose save takes the marks as this
+/// build's does; this build makes the later one.
+fn chk_o(then: Then) {
+    let olds = old_spycs();
+    if olds.is_empty() {
+        println!("not run: REFUTE_OLD names no released spyc");
+    }
+    for old in olds {
+        println!("== by {}", old.display());
+        a_later_restore_by(then, &old);
+    }
+}
+
 #[test]
 fn chk_o_a_tab_restarted_in_a_released_spyc_starts_no_second() {
-    let olds = old_spycs();
-    let Some(old) = olds.last() else {
-        println!("not run: REFUTE_OLD names no released spyc");
-        return;
-    };
-    a_later_restore_by(Then::Restarted, true, old);
+    chk_o(Then::Restarted);
+}
+
+#[test]
+fn chk_o_a_tab_closed_in_a_released_spyc_stays_closed() {
+    chk_o(Then::Closed);
+}
+
+#[test]
+fn chk_o_a_jar_a_released_spyc_kept_killed_leaves_its_program_the_only_one() {
+    chk_o(Then::JarKilled);
 }
 
 /// Two projects, each with a tab saved as it waited for a slow `spyc-jar`,
 /// their starts gone on since and spyc killed. The second project's directory
 /// is away as `spyc -r` brings the first back: the record then lists the second
-/// project's tab alone, as its mark says, and says of none that nothing had
-/// begun, so a later `spyc -r` starts no second copy.
+/// project's tab alone, as its mark says, so a later `spyc -r` starts no second copy.
 #[test]
 fn chk_a_project_away_leaves_a_record_that_says_so_of_no_tab() {
     let _turn = Turn::take();
@@ -1167,6 +1104,5 @@ fn chk_a_project_away_leaves_a_record_that_says_so_of_no_tab() {
     assert_eq!(left.len(), 1, "{left:?}");
     assert_eq!(left[0]["pane_id"], id_away, "{left:?}");
     assert_eq!(left[0]["program_state"], "running", "{left:?}");
-    assert!(left[0]["not_begun"].is_null(), "{left:?}");
     assert_eq!(world.starts().len(), 2);
 }
