@@ -21,8 +21,11 @@ the agent's activity dot while it runs, drops its status and session when it
 exits, reads as a shell while it is stopped with `^Z`, and is saved as the shell
 it was launched as. An agent that outlived its spyc (a Claude Code background
 session across `spyc -r`) reaches the restarted one instead. Until a spyc has its
-tab again, spyc's tools only read in an agent's new connection: it never acts
-through another project's spyc. How the entry finds the right spyc: [docs/architecture/mcp.md → "MCP server"](../architecture/mcp.md#mcp-server).
+tab again, spyc's tools only read in an agent's new connection, rather than act
+through another project's spyc. When you run one spyc inside another's pane, a
+few of the inner one's agents still act in the outer one's project, most of them
+started by spyc 3.0.0. Which they are, and how the entry finds the right spyc:
+[docs/architecture/mcp.md → "An agent's MCP follows its pane's jar"](../architecture/mcp.md#an-agents-mcp-follows-its-panes-jar).
 
 **`spyc --install-agents`** does the same from the command line, without
 waiting for a launch: claude's `settings.json` (in `$CLAUDE_CONFIG_DIR`, else
