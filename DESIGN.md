@@ -60,7 +60,7 @@ These are the names. Use them in code and when writing.
   suffix's long form and the path's middle, never to under a third of the
   bar. It narrows in steps (the other projects' longer labels cut to one
   length in the middle, then the label in view's,
-  `w…ud ■ | tripstack_platform | fika ●`; then `spyc 2/4 ■`; then
+  `w…ud ■ | inventory_platform | docs ●`; then `spyc 2/4 ■`; then
   `spyc ■`), none of which drops a block in another project: the last
   cuts the label before it loses that `■`. Each step holds its width as
   the agents change: a glyph's place stays, blank, while there is nothing

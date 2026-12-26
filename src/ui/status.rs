@@ -1206,7 +1206,7 @@ mod tests {
     /// session.
     #[test]
     fn the_labels_are_whole_until_the_bar_is_full() {
-        let labels = ["water_cooler_cloud", "tripstack_platform", "fika"];
+        let labels = ["warehouse_in_cloud", "inventory_platform", "docs"];
         let chips = three_chips(labels);
         for mono in [false, true] {
             let widest = full_bar(&chips, mono, 400);
@@ -1232,7 +1232,7 @@ mod tests {
                         .rfind(|s| s.contains("..."))
                         .map_or(0, dw);
                     assert!(path <= PATH_FLOOR, "{at}");
-                    let shortest = !text.contains("fika") || text.contains("w\u{2026}ud");
+                    let shortest = !text.contains("docs") || text.contains("w\u{2026}ud");
                     assert!(text.contains(labels[1]) || shortest, "{at}");
                 }
             }

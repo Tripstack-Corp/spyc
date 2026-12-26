@@ -178,7 +178,7 @@ rest of the bar never shifts as they work and finish: each glyph has its
 place, blank while there's nothing to show. Once the bar is
 full, the other projects' longer labels are cut to one length, in the middle, so
 every project keeps its chip, and the label of the project you're in is cut last
-(`w…ud ■ | tripstack_platform | fika ●`); narrower, the chips collapse to where you
+(`w…ud ■ | inventory_platform | docs ●`); narrower, the chips collapse to where you
 are among them and the others' most urgent glyph (`spyc 2/4 ■`, project 2 of
 4); then the project you're in stands alone, with a red `■` while another is
 blocked, which is never dropped: the label is cut first. Each `Space j` row
