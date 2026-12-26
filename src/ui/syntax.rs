@@ -217,6 +217,21 @@ mod tests {
         assert!(lines.is_none());
     }
 
+    /// A line longer than any person writes, as a minified bundle's one line
+    /// is, is left plain. The lines round it keep their colours.
+    #[test]
+    fn a_line_no_one_wrote_by_hand_is_left_plain() {
+        let long = format!("const a = [{}];", "\"k\",1,".repeat(5_000));
+        let lines = highlight_to_lines("a.js", &format!("let b = 1;\n{long}\nlet c = 2;\n"));
+        let lines = lines.expect("JavaScript has a syntax");
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].spans.len() > 1 && lines[2].spans.len() > 1);
+        let [whole] = lines[1].spans.as_slice() else {
+            panic!("the long line is {} spans", lines[1].spans.len());
+        };
+        assert_eq!((whole.content.as_ref(), whole.style), (&*long, Style::default()));
+    }
+
     #[test]
     fn highlights_typescript() {
         let lines = highlight_to_lines("component.ts", "const x: number = 42;\n");

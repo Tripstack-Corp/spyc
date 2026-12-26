@@ -59,6 +59,8 @@ pub struct FileText {
 /// U+FFFD goes where `:grep` and the git views put it, and never takes a
 /// newline, so a line has one number in all of them.
 pub fn read_text(path: &Path, size: u64) -> io::Result<Option<FileText>> {
+    #[cfg(test)]
+    super::read_watch::on_read(path);
     let (mut bytes, truncated) = if size > MAX_PAGER_BYTES {
         let (bytes, _, truncated) = read_truncated(path, MAX_PAGER_LINES)?;
         (bytes, truncated)
