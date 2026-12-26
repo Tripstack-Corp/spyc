@@ -24,9 +24,9 @@
 //! `[detached]`, saying why and what to do. A retake closes the tab's old
 //! connection before it asks for the lease.
 //!
-//! What's typed into a starting tab is dropped: nothing runs to read it, and
-//! keys held back would reach a program that has drawn a prompt they weren't
-//! typed for. A tab closed or restarted while it starts takes nothing: the
+//! What's typed into a starting tab is dropped, and said to be: nothing runs to
+//! read it, and keys held back would reach a program that has drawn a prompt
+//! they weren't typed for (`pane::held_paste`). A tab closed or restarted while it starts takes nothing: the
 //! pane that lands for it is ended at once. A quit waits for every start in
 //! flight and ends what it started (`in_flight`). A landing lands only on the
 //! stand-in of the start that launched it, never on a later start that took the

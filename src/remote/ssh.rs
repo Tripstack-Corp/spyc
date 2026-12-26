@@ -671,6 +671,11 @@ fn gave_up(said: &str) -> String {
     }
 }
 
+/// Whether a program of this file name is ssh, its shell on another machine.
+pub fn is_ssh(name: &str) -> bool {
+    name == "ssh"
+}
+
 /// The last line of `text` that says something.
 pub fn last_line(text: &str) -> String {
     text.lines()

@@ -34,6 +34,7 @@ pub mod closes;
 pub mod earlier;
 #[cfg(unix)]
 mod end_wake;
+mod held_paste;
 mod in_turn;
 pub mod jar;
 mod kitty;
@@ -158,6 +159,8 @@ pub struct Pane {
     /// What was sent the program while the answer was awaited, in order
     /// (`send::Held`).
     held_input: send::HeldInput,
+    /// What it knows of the pastes among them (`held_paste`).
+    pastes: held_paste::Pastes,
     /// A stand-in whose program runs on in its jar and may be being typed at:
     /// what is sent meanwhile is held for it (`Pane::hold_input`).
     holds_input: bool,
@@ -254,6 +257,7 @@ impl Pane {
             kitty_owner_asked: None,
             kitty_owner_named: None,
             held_input: send::HeldInput::default(),
+            pastes: held_paste::Pastes::default(),
             holds_input: false,
             kitty_note: None,
             scroll_offset: 0,
@@ -466,7 +470,8 @@ impl Pane {
     }
 
     /// Whether this is a stand-in for a tab whose jar is starting or being
-    /// taken back: nothing runs here yet, and what's typed is dropped.
+    /// taken back: nothing runs here yet, and what's typed is dropped and said
+    /// to be, or held for the program it is taken back with.
     pub const fn starting(&self) -> bool {
         self.starting
     }

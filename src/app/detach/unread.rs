@@ -39,14 +39,26 @@ fn may_lose(unread: &[String]) -> Option<String> {
 
 /// The first of `tabs` with input still on its way, as [`may_lose`] says it.
 pub(in crate::app) fn unread_tab(tabs: &[TabEntry]) -> Option<String> {
-    let tab = tabs.iter().find(|e| e.pane.host.input_on_its_way())?;
+    let on_its_way = |e: &&TabEntry| e.pane.host.input_on_its_way() || e.pane.holds_a_paste();
+    let tab = tabs.iter().find(on_its_way)?;
     may_lose(&[format!("the tab {}", tab.info.shown_label())])
 }
 
 impl App {
-    /// The programs in jars that haven't read all their input, in words.
+    /// The programs in jars that haven't read all their input, in words, and
+    /// the tabs that hold a paste for theirs.
     pub(in crate::app) fn unread_input(&self) -> Option<String> {
-        may_lose(&unread(self.jar_hosts()))
+        let tabs = self.runtime.every_tab_set();
+        let holding = (tabs.flat_map(|(_, tabs)| tabs.tabs()))
+            .filter(|e| e.pane.holds_a_paste())
+            .map(|e| e.info.shown_label());
+        let mut waiting: Vec<String> = holding.collect();
+        for program in unread(self.jar_hosts()) {
+            if !waiting.contains(&program) {
+                waiting.push(program);
+            }
+        }
+        may_lose(&waiting)
     }
 
     /// Before the jars are let go: wait until every program has read what was

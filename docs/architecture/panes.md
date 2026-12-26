@@ -296,6 +296,19 @@ replaces knew. A confirmed file-pipe waits in the
 same queue, and a tab taken back again hands what it held, through its
 stand-in, to the next pane.
 
+A shell that has never asked for marks may be about to: one still reading its
+startup file hasn't yet, and the terminal keeps what it is sent, so lines pasted
+then ran one by one (#2635). `pane::held_paste` holds a paste with a line end in
+it from a program that runs what it reads (a shell with no command of its own,
+`ssh`, an agent), and all that is sent after it, until the program asks for
+marks. A program's silence never says that it won't ask, so nothing is concluded
+from a wait: two seconds after the last key the loop asks the user
+(`App::settle_held_pastes`), as a terminal does before a paste that isn't safe.
+The question goes by itself once the program asks for marks. A program that has
+asked before is sent its pastes by its mode of the moment, on or off, since a
+shell turns marks off for a program it runs. Any other program (`cat`) gets its
+paste at once. A tab made of a task holds nothing either.
+
 Key repeats and releases (flag 2) take three steps. spyc pushes
 disambiguation on the host terminal, and the loop-bottom reconcile
 `settle_key_event_types` adds repeats and releases to that entry

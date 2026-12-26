@@ -199,6 +199,11 @@ pub enum PromptKind {
     /// [`Self::ClosePane`]: `y`/`Y` restarts, anything else keeps the tab. An
     /// exited tab has nothing to lose and restarts without asking.
     RestartPane,
+    /// The active tab's shell hasn't asked for pastes to be marked, so it would
+    /// run the lines pasted into it one by one (`pane::held_paste`). `y`/`Y`
+    /// sends them, and that program's later pastes; anything else drops them
+    /// and what was typed after them. It goes by itself once the shell asks.
+    PasteConfirm,
     /// A mount big enough to ask about first — a `.tar.gz` that has to be
     /// extracted, or an archive whose expansion ratio looks like a bomb. `y`/`Y`
     /// / Enter re-issues the mount as confirmed; anything else abandons it.

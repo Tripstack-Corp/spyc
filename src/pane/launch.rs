@@ -184,6 +184,7 @@ impl Pane {
         let parser = starting_engine(snapshot.as_ref(), marked, (rows, cols));
         let mut pane = Self::adopt(host, parser, wake);
         pane.kitty_owner_asked = kitty_owner;
+        pane.guard_pastes(command);
         pane.host.finish_start(unfinished);
         Ok(pane)
     }

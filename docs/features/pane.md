@@ -331,6 +331,15 @@ Multiple tabs, each running an independent pty:
   ordinary paste over 8 MiB is refused. A tab whose program runs in a jar
   takes at most 16 MiB at once, what its jar holds unread: a larger pipe is
   refused and none of it sent.
+- **Pasting lines into a shell** never runs them unasked. A shell such as zsh
+  or bash asks for pastes to be marked, so it puts them on its prompt for you to
+  edit. While one is still starting, or in one that never asks (`sh`), spyc
+  holds the paste and what you type after it. It goes marked as soon as the
+  shell asks. Two seconds after your last key spyc asks `sh would run these 2
+  lines one by one: paste? [y/N]`: `y` sends them as they are, and later pastes
+  to that program too, and any other key drops them. So it is in an `ssh` tab
+  and an agent's. A program that is no shell, such as `cat`, gets its paste at
+  once.
 - **^a p / ^a [** prev tab
 - **^a n / ^a ]** next tab
 - **^a ^a** jump to the last-active tab (screen/tmux "last window")
@@ -442,7 +451,9 @@ full disk: it isn't started until that can be written.
 You can quit while tabs are still coming back or starting: the quit ends
 their programs, and the next `spyc -r` starts each tab again. A tab or a task
 that is still starting can't be moved by `:pane-to-task` or `:task-to-pane`:
-spyc says so, and the move works once its program runs.
+spyc says so, and the move works once its program runs. What you type or paste
+into a tab still starting, as right behind the `y` of `^a R`, reaches no
+program: the status line says so, and again once the tab has started.
 
 A jar that started and then
 failed before spyc reached it leaves a tab that can't be restarted, which `^a x` closes. So does a tab whose jar

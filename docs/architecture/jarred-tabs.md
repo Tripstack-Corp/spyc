@@ -548,9 +548,11 @@ worker makes a jar's `Spec`, which is what makes a launch wait on a jar, and
 `only_a_worker_asks_for_a_tabs_jar` holds every module outside `src/pane` to
 that.
 
-- **What's typed into a starting tab is dropped.** No program runs to read
-  it, and keys held back would reach a program that has since drawn a prompt
-  they weren't typed for.
+- **What's typed into a starting tab is dropped, and said to be.** No program
+  runs to read it, and keys held back would reach a program that has since drawn
+  a prompt they weren't typed for. The status line says so as they are typed and
+  once the tab has started, over what the start itself says (#2635,
+  `Pane::note_dropped`).
 - **A tab that never started says why.** Its stand-in ends `[not started]`
   with the error on its screen, and `^a R` starts it again, unless the tab had
   a program whose end wasn't seen (`jar-never-twice`).

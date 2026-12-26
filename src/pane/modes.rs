@@ -35,6 +35,8 @@ const APPLICATION_CURSOR: u32 = 1 << 8;
 const BRACKETED_PASTE: u32 = 1 << 9;
 const ALTERNATE_SCREEN: u32 = 1 << 10;
 const PROGRAM_EVENTS: u32 = 1 << 11;
+/// Not a mode of the moment: pastes were in brackets at some change so far.
+const ASKED_FOR_MARKS: u32 = 1 << 31;
 const MOUSE_MODE: u32 = 12;
 const MOUSE_ENCODING: u32 = 16;
 
@@ -93,15 +95,42 @@ impl SharedModes {
         Modes::unpack(self.0.load(Ordering::Acquire))
     }
 
+    /// Whether the program has ever asked for pastes to be marked: one that
+    /// has knows of marks, and turns them off only to have its input as it is.
+    pub fn asked_for_marks(&self) -> bool {
+        self.0.load(Ordering::Acquire) & ASKED_FOR_MARKS != 0
+    }
+
     /// For the engine alone, with its lock held.
     pub fn publish(&self, modes: Modes) {
-        self.0.store(modes.pack(), Ordering::Release);
+        let asked = if modes.bracketed_paste {
+            ASKED_FOR_MARKS
+        } else {
+            self.0.load(Ordering::Acquire) & ASKED_FOR_MARKS
+        };
+        self.0.store(modes.pack() | asked, Ordering::Release);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A program that turned the marks off again has still asked for them.
+    #[test]
+    fn marks_once_asked_for_stay_asked_for() {
+        let shared = SharedModes::default();
+        shared.publish(Modes::default());
+        assert!(!shared.asked_for_marks());
+        for bracketed_paste in [true, false] {
+            shared.publish(Modes {
+                bracketed_paste,
+                ..Modes::default()
+            });
+            assert!(shared.asked_for_marks());
+            assert_eq!(shared.get().bracketed_paste, bracketed_paste);
+        }
+    }
 
     /// Every mode comes back as it went in, and alone.
     #[test]

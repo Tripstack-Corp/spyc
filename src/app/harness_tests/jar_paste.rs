@@ -434,8 +434,8 @@ fn a_pane_that_read_the_asking_says_so_before_its_replay_ends() {
     });
 }
 
-/// A program that reads nothing until the test makes `go`, as a shell in its
-/// startup file does, then prints what it is told to and notes all it is sent
+/// A program that reads nothing until the test opens `go`, a pipe, as a shell in
+/// its startup file does, then prints what it is told to and notes all it is sent
 /// in `got`.
 struct Slow {
     dir: crate::pane::jar::test_dir::TestDir,
@@ -451,9 +451,8 @@ impl Slow {
     fn open(&self, name: &str, says: &str) -> App {
         let dir = self.dir.path();
         let body = format!(
-            "stty raw -echo\nprintf 'starting up'\n\
-             while [ ! -e '{dir}/go' ] && [ -d '{dir}' ]; do sleep 0.05; done\n\
-             printf '{says}'\nexec cat > '{dir}/got'\n",
+            "stty raw -echo\nmkfifo '{dir}/go'\nprintf 'starting up'\n\
+             : < '{dir}/go'\nprintf '{says}'\nexec cat > '{dir}/got'\n",
             dir = dir.display()
         );
         let program = script(dir, name, &body).display().to_string();
@@ -483,9 +482,13 @@ impl Slow {
     }
 }
 
-/// The question the loop has up `after` now, if any.
+/// The question the loop has up `after` the last thing held, if any; with
+/// nothing held, after the program's last output.
 fn asked_after(app: &mut App, after: Duration) -> Option<String> {
-    let now = std::time::Instant::now() + after;
+    let tab = tabs(app);
+    let held = tab.active().paste_question().map(|held| held.since);
+    let from = held.or(tab.active_info().last_output_at);
+    let now = from.expect("the program printed") + after;
     app.settle_held_pastes(now, &mut RunCtx::for_test());
     match &app.state.mode {
         Mode::Prompting(p) => Some(p.prefix.clone()),
@@ -582,6 +585,52 @@ fn the_question_goes_once_the_shell_asks_for_marks() {
         tabs(&mut app).active_mut().shutdown_reporting(END, || {});
         assert!(asked.is_some(), "not asked");
         assert_eq!(still, None);
+        assert_eq!(got, "\x1b[200~one\ntwo\n\x1b[201~k");
+    });
+}
+
+/// Leaving a shell with lines held for it is asked about, naming it, and one
+/// that ends with them held never got them, which is said.
+#[test]
+fn lines_held_for_a_shell_are_named_at_a_detach_and_said_once_it_ends() {
+    let slow = Slow::new();
+    crate::state::with_state_root(slow.dir.path(), || {
+        let mut app = slow.open("sh", "ready");
+        assert_eq!(app.unread_input(), None, "premise: nothing is held");
+        paste(&mut app, "one\ntwo\n");
+        let unread = app.unread_input().unwrap_or_default();
+        assert!(unread.starts_with("sh hasn't read"), "{unread:?}");
+        let pid = tabs(&mut app).active().process_id().unwrap();
+        let pid = rustix::process::Pid::from_raw(pid.cast_signed()).unwrap();
+        rustix::process::kill_process(pid, rustix::process::Signal::KILL).unwrap();
+        eventually("spyc to say the lines weren't pasted", || {
+            app.drain_pane_output();
+            (app.flash_text()).is_some_and(|said| said.starts_with("not pasted"))
+        });
+        assert_eq!(asked_after(&mut app, LATER), None, "asked of no program");
+        assert_eq!(app.unread_input(), None);
+    });
+}
+
+/// A tab whose lease lapsed holds lines for its shell still, and the pane that
+/// takes the jar back waits for the shell to ask for marks as well.
+#[test]
+fn lines_held_for_a_shell_wait_on_once_its_tab_is_taken_back() {
+    let slow = Slow::new();
+    crate::state::with_state_root(slow.dir.path(), || {
+        let mut app = slow.open("zsh", "\\033[?2004hready");
+        paste(&mut app, "one\ntwo\n");
+        lapse(&mut app);
+        assert!(app.retake_lapsed_tabs(), "the tab is taken back");
+        type_into(&mut app, b"k");
+        land(&mut app);
+        eventually("the pane to read its replay", || {
+            app.drain_pane_output();
+            tabs(&mut app).active().paste_question().is_some()
+        });
+        slow.goes_on();
+        let got = slow.got_up_to(&mut app, 'k');
+        tabs(&mut app).active_mut().shutdown_reporting(END, || {});
         assert_eq!(got, "\x1b[200~one\ntwo\n\x1b[201~k");
     });
 }

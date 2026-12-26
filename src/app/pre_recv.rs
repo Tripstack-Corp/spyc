@@ -359,6 +359,10 @@ impl App {
         if self.settle_lua_runaway(now_pre, ctx) {
             ctx.draw.mark(3);
         }
+        // Lines held from a shell that would run them: ask about them.
+        if self.settle_held_pastes(now_pre, ctx) {
+            ctx.draw.mark(3);
+        }
 
         // A deferred terminal scrollback snapshot: take it once the settle
         // window has elapsed. Armed only between `^a v` (or a
