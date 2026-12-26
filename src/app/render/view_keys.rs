@@ -63,21 +63,50 @@ impl App {
         }
     }
 
-    /// What the idle prompt row shows in `width` cells. Nothing with the hints
+    /// The keys the idle prompt row shows in `width` cells. None with the hints
     /// off, under a full-frame pager, which covers the row, or where a zoomed
     /// pane's status bar has it.
-    pub(super) fn view_keys_line(&self, width: u16) -> Option<Line<'static>> {
+    fn row_keys(&self, width: u16) -> Vec<Shown> {
         let project = self.state.active_project();
         let shares_the_status_bar = project.pane.zoom == state::ZoomTarget::BottomPane
             && project.config.layout.status_position == StatusPosition::Top;
         if !self.key_hints().teaches() || self.modal_pager_open() || shares_the_status_bar {
-            return None;
+            return Vec::new();
         }
-        let view = self.key_view()?;
+        let Some(view) = self.key_view() else {
+            return Vec::new();
+        };
         if view == KeyView::Pager && self.pager_is_in_a_mode() {
-            return None;
+            return Vec::new();
         }
-        let keys = fitting(self.keys_shown(view), usize::from(width));
+        fitting(self.keys_shown(view), usize::from(width))
+    }
+
+    /// Whether the status bar names the menu's key, beside a prompt row of
+    /// `width` cells: until a menu first opens, in a view that has one, and only
+    /// where the row's keys don't. A flash or a chord on the row changes
+    /// nothing, so the bar doesn't shift as one comes and goes, and nor does it
+    /// gain the key under a prompt or a pager over the frame, where `.` opens
+    /// no menu.
+    pub(super) fn bar_names_the_menu_key(&self, width: u16) -> bool {
+        let names_it = |keys: &[Shown]| {
+            keys.iter().any(|(_, row)| {
+                matches!(
+                    row.does,
+                    Does::Act(Action::ContextMenu | Action::PaneContextMenu)
+                )
+            })
+        };
+        self.teaches_the_menu_key()
+            && self
+                .key_view()
+                .is_some_and(|view| names_it(&self.keys_shown(view)))
+            && !names_it(&self.row_keys(width))
+    }
+
+    /// The idle prompt row's keys ([`Self::row_keys`]), drawn.
+    pub(super) fn view_keys_line(&self, width: u16) -> Option<Line<'static>> {
+        let keys = self.row_keys(width);
         let key_style = Style::default().fg(self.view.theme.status_path);
         let label_style = Style::default().fg(self.view.theme.status_suffix);
         let mut spans = Vec::with_capacity(keys.len() * 3);

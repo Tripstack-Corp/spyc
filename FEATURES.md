@@ -54,7 +54,7 @@ on-demand answer to "what can I do from here?", modelled on Neovim's which-key.
   row with its key. The arrows and `Enter` pick a row, `Esc` closes, and any
   other key closes the menu and does what it always does. A right-click opens
   the menu of what it lands on ([Mouse](#mouse) lists them; hold ⌃ on
-  iTerm2). Until one first opens, the status bar ends with `. menu`.
+  iTerm2). The idle prompt row names both keys.
 
 ## Browsing files
 

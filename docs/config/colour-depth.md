@@ -24,7 +24,8 @@ in mono and draws no colour at all: not in its own frame, in highlighted code or
 in what a program in a pane prints. Bold, dim and reverse video stay, and what a
 background marks is in reverse video. A mark on something already marked, such as
 the edit cursor in the `!?` history or a drag over a search hit, is drawn plain
-and underlined, so it still shows.
+and underlined, so it still shows. An agent that finished is marked `◊`, not the
+teal `■`, to tell it from one that needs you.
 
 A program that paints its whole screen in a background, as vim does with many
 colour schemes, is drawn plain, and what differs from that background is in

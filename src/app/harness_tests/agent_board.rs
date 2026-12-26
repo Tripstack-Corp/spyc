@@ -372,7 +372,7 @@ fn the_board_reads_in_mono_at_40_columns() {
         for words in [
             &["Needs you (2)"][..],
             &["\u{25a0}", "claude", "<1m", "permission"],
-            &["\u{25a0}", "claude", "<1m", "finished"],
+            &["\u{25ca}", "claude", "<1m", "finished"],
             &["Working (1)"],
             &["\u{25cf}", "claude", "<1m", "working"],
         ] {

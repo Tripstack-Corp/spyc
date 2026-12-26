@@ -244,6 +244,50 @@ fn help_opens_on_the_views_keys() {
     });
 }
 
+/// Until a menu first opens its key is named in one place: the prompt row,
+/// else the status bar, where the row is too narrow for it or has given its
+/// place to a zoomed pane's bar. A flash or a prompt on the row, or a pager
+/// over the frame, moves nothing on the bar.
+#[test]
+fn the_menu_key_is_named_in_one_place() {
+    with_app(|app, dir| {
+        let named = |app: &mut App| (prompt_row(app).contains(". menu"), bar_names_menu(app));
+        assert_eq!(named(app), (true, false), "the list");
+        app.state.flash_info("copied");
+        assert!(!bar_names_menu(app), "under a flash");
+        press(app, &[key('/')]);
+        assert!(!bar_names_menu(app), "under a prompt");
+        press(app, &[esc(), esc()]);
+        press(app, &[key('?')]);
+        assert!(!bar_names_menu(app), "under a pager over the frame");
+        press(app, &[esc()]);
+
+        app.view.term_size = (34, 24);
+        assert_eq!(named(app), (false, true), "too narrow for the row");
+        press(app, &[key('i')]);
+        assert_eq!(named(app), (false, false), "the inventory has no menu");
+        press(app, &[esc()]);
+        app.view.term_size = (35, 24);
+        assert_eq!(named(app), (true, false), "just wide enough");
+
+        app.view.term_size = (120, 24);
+        open_a_pane(app, dir);
+        assert_eq!(named(app), (true, false), "the pane's own menu key");
+        app.view.term_size = (60, 24);
+        assert_eq!(named(app), (false, true), "the pane, narrow");
+        app.view.term_size = (120, 24);
+        app.state.active_project_mut().pane.zoom = state::ZoomTarget::BottomPane;
+        assert!(bar_names_menu(app), "a zoomed pane");
+    });
+}
+
+/// Whether the status bar, on the top row, names the menu's key.
+fn bar_names_menu(app: &mut App) -> bool {
+    let buf = drawn(app);
+    let bar: String = (0..buf.area.width).map(|x| buf[(x, 0)].symbol()).collect();
+    bar.contains(". menu")
+}
+
 /// `:hints off` clears the row, and the status bar's `. menu` with it, and
 /// `:hints on` or `:hints reset` brings both back; `?` keeps its section.
 #[test]
@@ -252,11 +296,7 @@ fn hints_off_clears_the_row_for_this_run() {
         for back_on in ["hints on", "hints reset"] {
             let _ = app.dispatch_command("hints off");
             assert_eq!(prompt_row(app), "");
-            let top: String = {
-                let buf = drawn(app);
-                (0..120).map(|x| buf[(x, 0)].symbol()).collect()
-            };
-            assert!(!top.contains(". menu"), "{top:?}");
+            assert!(!bar_names_menu(app), "the bar takes it up");
             press(app, &[key('?')]);
             assert_eq!(first_section(app)[0], "Keys here: the file list");
             press(app, &[esc()]);

@@ -139,8 +139,9 @@ a click on a pager menu's "close the pager" no longer names `q`. What you have
 learned is yours, kept across runs and projects: `:hints` lists the actions
 and pager rows whose hint has faded, and `:hints reset` brings every hint
 back. The menus themselves never fade; each row keeps
-its key. Until you first open an object's menu, the status bar ends with
-`. menu`, the key that opens one. `[ui] menu_hints` sets how many presses it
+its key. The key that opens one is among those the idle prompt row shows; where
+the row is too narrow to show it, or a zoomed pane has the row, the status bar
+ends with `. menu` until you first open an object's menu. `[ui] menu_hints` sets how many presses it
 takes, or keeps the hints for good, or turns them off, and `:hints off` turns
 them off for this run ([configuration](../../CONFIGURATION.md)).
 

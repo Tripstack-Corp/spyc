@@ -350,7 +350,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 "●  ■  ○  ·",
-                "agent tab dot: pulse ● working, red square ■ blocked, teal square ■ done, blue ○ waiting on background work, dim · idle (:why-status explains it in a pager)",
+                "agent tab dot: pulse ● working, red square ■ blocked, teal square ■ done (◊ in mono), blue ○ waiting on background work, dim · idle (:why-status explains it in a pager)",
             ),
             (
                 ":hooks [on|on!|off|ask] [agent]",

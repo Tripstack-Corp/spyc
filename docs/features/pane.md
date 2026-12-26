@@ -61,7 +61,9 @@ clipboard writes. How it answers:
   divider, and so does any tab whose program reports its own status (OSC 7501):
   - a pulsing **`●`** (an orange-to-spark breath) while it's working;
   - a steady hot-red **`■`** when it's **blocked** on you, and a calm teal
-    **`■`** when it's **done**: a square is a settled state, and your turn. A
+    **`■`** when it's **done**: a square is a settled state, and your turn.
+    In mono (`C`, or [`NO_COLOR`](../config/colour-depth.md#no-colour-no_color)),
+    which can't tell red from teal, a done is a **`◊`**. A
     done that landed while you weren't looking at its tab stays teal until
     you are, even after its report times out. When you come back to it, the
     status bar recaps what it did meanwhile until your next key: the turns

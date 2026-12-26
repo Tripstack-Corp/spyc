@@ -46,13 +46,28 @@ pub struct ProjectChips {
     pub pulse: Color,
 }
 
-/// The glyph for `attention`, the tab dots' own, in mono too: a red `■`
-/// blocked, a teal `■` a done not yet seen, a `●` in `pulse` working and a
-/// hollow `○` waiting, which never pulses and is uncoloured in mono.
+impl ProjectAttention {
+    /// What it says in words, on the agent board and in a notification alike.
+    pub const fn words(self) -> &'static str {
+        match self {
+            Self::Waiting => "waiting",
+            Self::Working => "working",
+            Self::UnseenDone => "finished",
+            Self::Blocked => "needs you",
+        }
+    }
+}
+
+/// The glyph for `attention`, wherever an agent's state is drawn, its tab's dot
+/// included: a red `■` blocked, a teal `■` a done, a `●` in `pulse` working and a
+/// hollow `○` waiting, which never pulses and is uncoloured in mono. Mono
+/// can't tell red from teal, so there a done is a `◊`, which isn't one of the
+/// characters some terminals draw two columns wide.
 pub fn glyph(attention: ProjectAttention, pulse: Color, theme: &Theme) -> Span<'static> {
     let bold = |fg| Style::default().fg(fg).add_modifier(Modifier::BOLD);
     match attention {
         ProjectAttention::Blocked => Span::styled("\u{25a0}", bold(BLOCKED_RED)),
+        ProjectAttention::UnseenDone if theme.mono => Span::styled("\u{25ca}", bold(theme.take)),
         ProjectAttention::UnseenDone => Span::styled("\u{25a0}", bold(theme.take)),
         ProjectAttention::Working => Span::styled("\u{25cf}", bold(pulse)),
         ProjectAttention::Waiting if theme.mono => Span::raw("\u{25cb}"),
@@ -446,8 +461,10 @@ mod tests {
         assert_eq!(text(&quiet.spans(9, 100, &theme)), "a-\u{2026}ject  ");
     }
 
-    /// The glyphs are the tab dots': shape and colour, and in mono only the
-    /// waiting `○` drops its colour, as on the dot.
+    /// The glyphs are the tab dots': shape and colour. In mono the waiting `○`
+    /// drops its colour, as on the dot, and no two share a shape: the done's
+    /// is `◊`, one column wide even in a terminal that draws East Asian
+    /// ambiguous characters in two.
     #[test]
     fn each_attention_has_the_tab_dots_glyph() {
         let theme = Theme::default();
@@ -473,6 +490,11 @@ mod tests {
         );
         let span = glyph(Waiting, Color::Red, &mono);
         assert_eq!((span.content.as_ref(), span.style.fg), ("○", None));
+        let shapes = [Blocked, UnseenDone, Working, Waiting]
+            .map(|attention| glyph(attention, Color::Red, &mono).content);
+        assert_eq!(shapes, ["■", "◊", "●", "○"]);
+        let done = unicode_width::UnicodeWidthStr::width_cjk(shapes[1].as_ref());
+        assert_eq!(done, 1);
     }
 
     /// The segment is as wide whatever the agents are doing, at every step it

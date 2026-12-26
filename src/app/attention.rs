@@ -109,8 +109,10 @@ pub(super) fn put_off(info: &TabInfo) -> bool {
 pub(super) fn reason(info: &TabInfo) -> String {
     match info.activity {
         AgentActivity::Error => "error".to_owned(),
-        AgentActivity::Blocked => blocked_why(info).unwrap_or_else(|| "needs you".to_owned()),
-        _ => "finished".to_owned(),
+        AgentActivity::Blocked => {
+            blocked_why(info).unwrap_or_else(|| ProjectAttention::Blocked.words().to_owned())
+        }
+        _ => ProjectAttention::UnseenDone.words().to_owned(),
     }
 }
 

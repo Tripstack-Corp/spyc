@@ -627,8 +627,7 @@ fn every_mark_shows_in_mono() {
 }
 
 /// Each dot of the agent board is drawn with no colour, and what one says is
-/// told without it: by its shape, or by the words of its row where two states
-/// share a shape.
+/// told without it, by its shape and by the words of its row.
 #[test]
 fn the_agent_boards_dots_are_told_apart_with_no_colour() {
     use crate::pane::AgentActivity::{Blocked, Done, Waiting, Working};
@@ -644,7 +643,7 @@ fn the_agent_boards_dots_are_told_apart_with_no_colour() {
         leader(&mut t.app, 'b');
         for (dot, tab, word) in [
             ("\u{25a0}", 1, "needs you"),
-            ("\u{25a0}", 2, "finished"),
+            ("\u{25ca}", 2, "finished"),
             ("\u{25cf}", 3, "working"),
             ("\u{25cb}", 4, "waiting"),
         ] {
@@ -655,4 +654,52 @@ fn the_agent_boards_dots_are_told_apart_with_no_colour() {
             assert!(row.contains(word), "{word}: {row}");
         }
     });
+}
+
+/// The next frame's rows as text.
+fn rows(app: &mut App) -> Vec<String> {
+    let buf = settled(app);
+    (0..buf.area.height)
+        .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect())
+        .collect()
+}
+
+/// The mark of an agent that needs you and of one that finished, wherever
+/// spyc draws them: on the tab bar, a project's chip, its `Space j` row and
+/// the agent board. In colour both are a square, red or teal; with none they
+/// differ by shape.
+#[test]
+fn needs_you_and_finished_differ_by_shape_with_no_colour() {
+    use crate::pane::AgentActivity::{Blocked, Done};
+    let palettes = [Palette::Dark, Palette::Light, Palette::Mono].map(Some);
+    for palette in palettes.into_iter().chain([None]) {
+        let finished = palette.map_or("\u{25a0}", |_| "\u{25ca}");
+        with_projects(&["aproj", "bproj", "cproj"], 0, |t| {
+            t.app.view.term_size = (120, 30);
+            if let Some(palette) = palette {
+                palette.put_on(&mut t.app);
+            }
+            t.agent(0);
+            t.all_say(&[(0, Blocked, 1), (0, Done, 2), (1, Blocked, 3), (2, Done, 4)]);
+            let shows = |app: &mut App, text: &str| {
+                let rows = rows(app);
+                let shown = rows.iter().any(|row| row.contains(text));
+                assert!(shown, "{palette:?}: no {text:?} in {rows:#?}");
+            };
+            shows(&mut t.app, "[2]\u{25a0}");
+            shows(&mut t.app, &format!("[3]{finished}"));
+            shows(&mut t.app, "bproj \u{25a0}");
+            shows(&mut t.app, &format!("cproj {finished}"));
+            leader(&mut t.app, 'j');
+            shows(&mut t.app, "[2] \u{25a0}");
+            shows(&mut t.app, &format!("[3] {finished}"));
+            t.app.handle_key(esc()).unwrap();
+            leader(&mut t.app, 'b');
+            for (place, dot) in [("bproj:1", "\u{25a0}"), ("cproj:1", finished)] {
+                let y = usize::from(at(&mut t.app, place).1);
+                let row = rows(&mut t.app).swap_remove(y);
+                assert!(row.contains(&format!("{dot} claude")), "{palette:?}: {row}");
+            }
+        });
+    }
 }

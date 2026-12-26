@@ -52,7 +52,7 @@ pub struct StatusBar<'a> {
     /// it. `None` draws the pepper still.
     pub cooking: Option<Color>,
     /// Draw [`MENU_KEY`] after the suffix: the key that opens an object's menu,
-    /// until the first menu ever opens.
+    /// until the first menu ever opens, unless the prompt row names it.
     pub teach_menu: bool,
 }
 
