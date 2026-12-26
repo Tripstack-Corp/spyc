@@ -685,6 +685,7 @@ impl App {
             entry.info.claude_home.clone_from(&tab.claude_home);
             entry.info.built_by_spyc = tab.built_by_spyc;
             entry.info.carried_live.clone_from(&tab.live);
+            (entry.info.carried_session).clone_from(&tab.agent_session_id);
             if let crate::agent::ResumeAction::ClaudeStdin { session_id } = plan.resume {
                 // Pin the exact session this pane is resuming so the next
                 // save persists it directly, never re-deriving it from the
