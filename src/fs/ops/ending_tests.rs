@@ -155,6 +155,13 @@ fn end_it(case: &str, dest: PathBuf) {
             std::thread::sleep(crate::patience::HANG_GUARD);
             Ok(())
         }),
+        "no room" => halfway(move || {
+            let made = folders(&dest).pop().expect("a copy runs");
+            assert!(made.is_file(), "premise: {}", made.display());
+            signal(SIGHUP);
+            std::thread::sleep(crate::patience::HANG_GUARD);
+            Ok(())
+        }),
         #[cfg(target_os = "macos")]
         "beside" | "undeletable" => {
             let denies = match case {
@@ -407,6 +414,16 @@ fn a_folder_that_cant_go_as_spyc_ends_goes_with_a_later_copy() {
     fs::set_permissions(within, fs::Permissions::from_mode(0o755)).unwrap();
     copy_selection_to(&[&tmp.path().join("from")], &tmp.path().join("dest")).unwrap();
     assert_eq!(folders(&tmp.path().join("dest")), [] as [PathBuf; 0]);
+}
+
+/// The hidden file of a copy to a path with room for that and for no folder with the
+/// mark in it.
+#[test]
+fn a_copy_to_a_path_too_long_for_a_folder_leaves_nothing_with_a_closed_terminal() {
+    let tmp = tempfile::tempdir().unwrap();
+    // Less `/dest/from` and `/sub`, there are 24 and 20 bytes for a name.
+    let deep = super::given_tests::deep(tmp.path(), libc::PATH_MAX as usize - 36);
+    assert_eq!(left_by_a_copy_in(&deep, "no room"), (vec![], BY_HANGUP));
 }
 
 /// The hidden file of a copy to a folder that takes no other folder, and the folder in

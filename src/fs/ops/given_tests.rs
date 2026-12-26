@@ -48,7 +48,7 @@ fn a_folder_that_cant_go_from_its_place_goes_with_a_later_copy() {
 }
 
 /// A folder in `tmp` whose path is `len` bytes long.
-fn deep(tmp: &Path, len: usize) -> PathBuf {
+pub(super) fn deep(tmp: &Path, len: usize) -> PathBuf {
     let mut at = tmp.canonicalize().unwrap();
     while at.as_os_str().len() < len {
         // One byte of the rest would be a separator with no name.
