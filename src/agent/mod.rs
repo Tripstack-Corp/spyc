@@ -42,7 +42,6 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use crate::pane::Pane;
 use crate::state::sessions::{AgentKind, SessionCandidate};
 use crate::ui::theme::Theme;
 use detect_rules::DetectionRule;
@@ -180,13 +179,13 @@ pub trait AgentProfile: Sync {
         program.rsplit('/').next() == Some(self.binary())
     }
 
-    /// SAVE: resolve `(session_id, session_name)` to persist. Default:
-    /// nothing to resume. `claude_home`, here and below, is the tab's Claude
+    /// SAVE: resolve `(session_id, session_name)` to persist. `printed` is the
+    /// end of what the pane printed. Default: nothing to resume. `claude_home`, here and below, is the tab's Claude
     /// Code configuration directory, where claude keeps its sessions; the
     /// other agents find their own.
     fn resolve_resume_target(
         &self,
-        _pane: &Pane,
+        _printed: &[String],
         _cwd: &Path,
         _spawn_epoch_secs: u64,
         _claimed: &HashSet<String>,
@@ -583,14 +582,13 @@ impl AgentProfile for CodexProfile {
     }
     fn resolve_resume_target(
         &self,
-        pane: &Pane,
+        printed: &[String],
         _cwd: &Path,
         _spawn_epoch_secs: u64,
         claimed: &HashSet<String>,
         _claude_home: Option<&Path>,
     ) -> (Option<String>, Option<String>) {
-        let lines = pane.recent_lines(200);
-        let id = crate::state::sessions::extract_codex_resume_token(&lines)
+        let id = crate::state::sessions::extract_codex_resume_token(printed)
             .filter(|tok| !claimed.contains(tok));
         (id, None)
     }
@@ -734,14 +732,13 @@ impl AgentProfile for AgyProfile {
     /// so a guess from it could only ever be another conversation (#589).
     fn resolve_resume_target(
         &self,
-        pane: &Pane,
+        printed: &[String],
         _cwd: &Path,
         _spawn_epoch_secs: u64,
         claimed: &HashSet<String>,
         _claude_home: Option<&Path>,
     ) -> (Option<String>, Option<String>) {
-        let lines = pane.recent_lines(200);
-        let id = crate::state::sessions::extract_agy_resume_token(&lines)
+        let id = crate::state::sessions::extract_agy_resume_token(printed)
             .filter(|tok| !claimed.contains(tok));
         (id, None)
     }
