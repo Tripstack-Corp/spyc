@@ -141,11 +141,13 @@ struct Judge {
 
 impl Judge {
     /// Whether the exclude files have a say in `path`. They have none in one
-    /// outside every column's tree, nor in one at a listing's level.
+    /// outside every column's tree, nor in one at any listing's level: a folder
+    /// one column shows may be deep in the other's, and ignored there.
     fn must_look(&self, path: &Path) -> bool {
+        let mut listings = self.columns.iter().map(|(_, listing)| listing);
         self.preview.as_deref() != Some(path)
-            && (self.columns.iter())
-                .any(|(_, listing)| path.starts_with(listing) && !is_cwd_level(path, listing))
+            && !listings.clone().any(|listing| is_cwd_level(path, listing))
+            && listings.any(|listing| path.starts_with(listing))
     }
 
     /// Whether `dir` may wait in place of what is in it: below a listing, and
