@@ -321,7 +321,7 @@ thread_local! {
 /// Test-only: with half the bytes of this thread's next file copied, run
 /// `meanwhile`. The copy fails if that does.
 #[cfg(test)]
-fn halfway(meanwhile: impl FnOnce() -> io::Result<()> + 'static) {
+pub fn halfway(meanwhile: impl FnOnce() -> io::Result<()> + 'static) {
     HALFWAY.set(Some(Box::new(meanwhile)));
 }
 

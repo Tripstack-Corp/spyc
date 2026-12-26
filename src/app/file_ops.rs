@@ -900,6 +900,9 @@ impl App {
 }
 
 #[cfg(test)]
+mod own_source_tests;
+
+#[cfg(test)]
 mod tests {
     use super::super::state::Side;
     use super::{App, Effect, FileOp, FileOutcome, PagerDest, run_file_op};

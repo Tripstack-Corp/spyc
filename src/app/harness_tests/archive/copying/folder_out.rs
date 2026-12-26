@@ -608,6 +608,31 @@ fn a_move_out_and_a_yank_of_a_folder_are_refused() {
     }
 }
 
+/// The archive is what the files come from: a link to it, and its own name.
+#[test]
+fn a_copy_out_that_leads_onto_the_archive_is_refused() {
+    for kind in KINDS {
+        let itself = [&STORED[..], &[M::File(kind, "a member")]].concat();
+        opened(kind, &itself, |fx| {
+            let was = std::fs::read(&fx.archive).unwrap();
+            let out = fx.out();
+            std::fs::create_dir(out.join("in")).unwrap();
+            std::os::unix::fs::symlink(&fx.archive, out.join("in/a.txt")).unwrap();
+            std::os::unix::fs::symlink(&fx.archive, out.join("top.txt")).unwrap();
+            for (name, dest) in [("in", ""), ("top.txt", ""), (kind, "..")] {
+                fx.copy(name, dest);
+                let told = fx.told();
+                assert!(!told.contains("copied 1"), "{kind} {name}: {told}");
+                assert!(told.contains("its own source"), "{kind} {name}: {told}");
+                assert!(
+                    std::fs::read(&fx.archive).unwrap() == was,
+                    "{kind} {name}: {told}"
+                );
+            }
+        });
+    }
+}
+
 /// Of several copied out, the ones that arrived whole are done with.
 #[test]
 fn the_picks_of_what_was_left_come_back() {
