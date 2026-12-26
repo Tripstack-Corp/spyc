@@ -11,6 +11,8 @@ use super::*;
 
 #[path = "began_nothing.rs"]
 mod began_nothing;
+#[path = "chk_not_begun.rs"]
+mod chk_not_begun;
 #[path = "mid_start.rs"]
 mod mid_start;
 #[path = "not_begun.rs"]

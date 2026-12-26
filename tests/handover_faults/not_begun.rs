@@ -37,7 +37,7 @@ fn waiting(world: &World, home: &Path) -> (Spyc, PathBuf) {
 }
 
 /// That spyc killed as its tab waits. The session's name.
-fn killed_waiting(world: &World, home: &Path) -> String {
+pub fn killed_waiting(world: &World, home: &Path) -> String {
     let (mut a, go) = waiting(world, home);
     let name = session_name(world);
     crash(&mut a);
