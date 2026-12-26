@@ -15,6 +15,7 @@ pub mod disk_tree;
 pub mod emoji_diff;
 pub mod help;
 pub mod hex;
+pub mod hidden;
 pub mod json;
 pub mod line_edit;
 pub mod line_select;

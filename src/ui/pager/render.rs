@@ -9,6 +9,7 @@ use ratatui::{
     widgets::{Block, Borders, Clear, Paragraph},
 };
 
+use crate::ui::hidden;
 use crate::ui::theme::Theme;
 
 use super::{Mount, PagerView, VisualKind};
@@ -92,15 +93,16 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
         let title_style = Style::default()
             .fg(theme.prompt_prefix)
             .add_modifier(Modifier::BOLD);
+        let title = hidden::title(&view.title);
         let title_line: Line<'static> = if let Some(ref msg) = view.flash {
             Line::from(vec![
-                Span::styled(format!("  {}  ", view.title), title_style),
+                Span::styled(format!("  {title}  "), title_style),
                 Span::styled(format!(" {msg} "), flash_style),
                 Span::styled("  ", title_style),
             ])
         } else {
             Line::from(Span::styled(
-                format!("  {}   ({} lines)  ", view.title, view.lines.len()),
+                format!("  {title}   ({} lines)  ", view.lines.len()),
                 title_style,
             ))
         };
@@ -210,6 +212,7 @@ fn render_single_column(frame: &mut Frame, content_area: Rect, view: &PagerView,
         // end-of-line marker naturally ends up on the last wrapped
         // piece because we apply markers *before* wrap.
         let styled = apply_row_styling(line, view, abs_idx, theme);
+        let styled = mark_hidden(line, styled, theme);
         // Tabs always expand to `view.tab_width` columns so indentation lines
         // up (a raw `\t` would otherwise collapse or misalign). With `w` on the
         // expansion shows a `→` marker; with `w` off it's plain indentation.
@@ -336,7 +339,8 @@ fn render_multi_column(
                 .enumerate()
                 .map(|(i, line)| {
                     let abs_idx = col_start + i;
-                    styled_line_for_render(line, view, abs_idx, theme)
+                    let styled = styled_line_for_render(line, view, abs_idx, theme);
+                    mark_hidden(line, styled, theme)
                 })
                 .collect()
         } else {
@@ -741,6 +745,17 @@ fn styled_line_for_render(
     Line::from(spans)
 }
 
+/// `styled`, a row of the view's `line` with its selection and hits painted,
+/// with the characters no one would see marked ([`hidden`]). They are looked
+/// for in `line`, since painting can part an emoji from its joiner.
+fn mark_hidden(line: &Line<'static>, styled: Line<'static>, theme: &Theme) -> Line<'static> {
+    let marks = hidden::in_line(line);
+    if marks.is_empty() {
+        return styled;
+    }
+    hidden::mark_line(&styled, &marks, theme.pick)
+}
+
 /// Expand tab characters to `tab_width` columns so indentation lines up in the
 /// pager (a raw `\t` renders as a single cell / gets dropped otherwise). With
 /// `show_marker` the first cell of each expanded tab is a `→` in the
@@ -790,7 +805,7 @@ fn expand_tabs(
 /// colours. Tabs are already expanded by [`expand_tabs`] before this runs, so
 /// only the remaining cues are handled here. Visual cues:
 ///   `·`  trailing space
-///   `^M` carriage return
+///   `^M` carriage return at the line's end; one inside it is marked already
 ///   `$`  end-of-line (non-empty lines only — blank lines are obviously blank)
 fn apply_whitespace_markers(line: &Line<'static>, theme: &Theme) -> Line<'static> {
     // Warm amber-ish so markers are visible against dark backgrounds

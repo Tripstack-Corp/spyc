@@ -4,12 +4,14 @@
 
 use ratatui::{
     layout::Rect,
+    style::Color,
     text::{Line, Span},
 };
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use super::{Mount, PagerView};
+use crate::ui::hidden;
 
 /// Flatten styled spans back to plain text (for case-insensitive matching).
 pub(super) fn line_plain_text(line: &Line) -> String {
@@ -128,15 +130,28 @@ pub(super) fn prev_word_start(chars: &[char], col: usize) -> Option<usize> {
 /// so the real row count is higher. That undercount made `scroll_max`
 /// clamp short of the true bottom on wide-char content with wrap on.
 ///
+/// A hidden character counts as the columns of its mark (`ui::hidden`), which
+/// are cut across rows as text is.
+///
 /// Empty lines render as one visual row (a blank line); this matches the
 /// renderer. `width == 0` yields one row to match `wrap_line`'s
 /// short-circuit. A char wider than `width` is forced onto a row by
 /// itself (matching `wrap_line`'s "force at least one char" guard), so a
 /// row is never left empty.
-pub(super) fn visual_rows(line: &Line<'_>, width: usize, tab_width: usize) -> usize {
+pub(super) fn visual_rows(line: &Line<'static>, width: usize, tab_width: usize) -> usize {
     if width == 0 {
         return 1;
     }
+    let marks = hidden::in_line(line);
+    if marks.is_empty() {
+        return drawn_rows(line, width, tab_width);
+    }
+    let marked = hidden::mark_line(line, &marks, Color::Reset);
+    drawn_rows(&marked, width, tab_width)
+}
+
+/// [`visual_rows`] of a line whose hidden characters are marks already.
+fn drawn_rows(line: &Line<'_>, width: usize, tab_width: usize) -> usize {
     let mut rows = 1usize;
     let mut col = 0usize;
     // Per grapheme cluster, matching `wrap_line_capped`'s advance exactly — a
@@ -174,6 +189,45 @@ pub(super) fn visual_rows(line: &Line<'_>, width: usize, tab_width: usize) -> us
         }
     }
     rows
+}
+
+/// The character of `line` drawn at column `col` of its visual row `row`, by
+/// index, with rows cut at `width` as [`wrap_line_capped`] cuts them, or never
+/// when it is `None`. A tab and a hidden character's mark are each the one
+/// character all their columns stand for. Past the end of the row it is the
+/// row's last.
+pub(super) fn char_at(
+    line: &Line<'_>,
+    width: Option<usize>,
+    tab_width: usize,
+    (row, col): (usize, usize),
+) -> usize {
+    let text = line_plain_text(line);
+    let (mut at_row, mut at_col) = (0usize, 0usize);
+    let (mut first, mut last) = (0usize, 0usize);
+    for cluster in text.graphemes(true) {
+        let cells = if cluster == "\t" {
+            vec![(0, 1); tab_width.max(1)]
+        } else {
+            hidden::cells(cluster)
+        };
+        for (i, w) in cells.into_iter().filter(|(_, w)| *w > 0) {
+            if at_col > 0 && width.is_some_and(|width| at_col + w > width) {
+                at_row += 1;
+                at_col = 0;
+            }
+            if at_row > row {
+                return last;
+            }
+            last = first + i;
+            if at_row == row && col < at_col + w {
+                return last;
+            }
+            at_col += w;
+        }
+        first += cluster.chars().count();
+    }
+    first.saturating_sub(1)
 }
 
 /// Split a styled line into 1+ visual rows, each at most `width`
