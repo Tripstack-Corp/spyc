@@ -52,9 +52,10 @@ fn a_restore_sends_a_remote_agent_no_prompt_again() {
                 app.apply_pane_starts();
                 !tabs(&mut app).active().starting()
             });
-            let said = shown(&mut app);
-            assert_eq!(scene.starts().len(), 1, "sent again: {said}");
-            assert!(said.contains("sends any prompt again"), "{said}");
+            eventually("the tab to say how its prompt goes", || {
+                shown(&mut app).contains("sends any prompt again")
+            });
+            assert_eq!(scene.starts().len(), 1, "sent again");
             assert_eq!(host_of(&mut app).as_deref(), Some("rt-prompt"));
             drop(app);
         }

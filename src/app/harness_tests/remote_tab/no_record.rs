@@ -97,9 +97,12 @@ fn settles(app: &mut App) {
 /// save still names, and says `why`.
 fn left_alone(scene: &Scene, app: &mut App, why: &str) {
     settles(app);
+    // What a stand-in says goes through its screen's own thread.
+    eventually(&format!("the tab to say {why:?}"), || {
+        shown(app).contains(why)
+    });
     let said = shown(app);
     assert_eq!(scene.starts().len(), 1, "a second program: {said}");
-    assert!(said.contains(why), "it doesn't say {why:?}: {said}");
     assert!(said.contains("^a R"), "no way on: {said}");
     let (_, tab) = saved(app);
     let remote = tab.remote.expect("a remote tab");
