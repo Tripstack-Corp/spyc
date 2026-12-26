@@ -20,10 +20,16 @@ fn place(dir: &Path) -> Place {
 }
 
 impl FarTab {
+    /// Where this spyc's connection reaches its jar.
+    pub fn listens(&self) -> PathBuf {
+        let place = self.this_place().unwrap();
+        forwards::listens(&place, &self.host, &self.jar().socket)
+    }
+
     /// The token its jar takes an owner by.
     pub fn token(&self) -> Vec<u8> {
         let place = self.this_place().unwrap();
-        let forward = forwards::path(&place, &self.host, &self.jar().socket);
+        let forward = forwards::token_of(&place, &self.host, &self.jar().socket);
         tokens::load(&place, &forward).unwrap()
     }
 }

@@ -1,13 +1,14 @@
 //! `:detach tab` by the real binaries, for a tab on a remote host: its program
-//! runs on there, and `spyc attach` of the session it moved to has it.
+//! runs on there, `spyc attach` of the session it moved to has it, and so has
+//! `:attach` in the spyc it left; and two spycs with tabs on one host.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::super::ssh_host::SshHost;
 use super::super::{fork_lock, patience, running};
 use super::refuter::EndsSshs;
-use super::{Spyc, end_by_pid, scratch};
+use super::{ENDED, Spyc, end_by_pid, scratch};
 
 /// The pids the program noted, one per start.
 fn noted(root: &Path) -> Vec<i32> {
@@ -22,6 +23,13 @@ impl Drop for EndsNoted<'_> {
         let pids: Vec<u32> = noted(self.0).iter().map(|p| p.unsigned_abs()).collect();
         end_by_pid(&pids);
     }
+}
+
+/// All that spyc's event logs say.
+fn logged(root: &Path) -> String {
+    let files = std::fs::read_dir(root.join("state/spyc/events")).expect("the event logs");
+    let logs = files.filter_map(|e| std::fs::read_to_string(e.ok()?.path()).ok());
+    logs.collect()
 }
 
 /// The session spyc's event log says it detached the tab into.
@@ -57,6 +65,122 @@ fn wait_for<T>(what: &str, spyc: &Spyc, found: impl Fn() -> Option<T>) -> T {
         patience.tick(|| spyc.text());
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// A program at `root/name` that notes its pid, says `HERE-`, and keeps what is
+/// typed into it in `root/name.typed`.
+fn keeping(root: &Path, name: &str) -> PathBuf {
+    let program = root.join(name);
+    fork_lock::write_program(
+        &program,
+        format!(
+            "#!/bin/sh\necho $$ >> '{}'\necho HERE-$$\nexec tee -a '{}.typed'\n",
+            root.join("noted").display(),
+            program.display()
+        ),
+    )
+    .expect("write the program");
+    program
+}
+
+/// Wait until the program [`keeping`] made at `program` has `line`.
+fn wait_typed(program: &Path, line: &str, spyc: &Spyc) {
+    let kept = PathBuf::from(format!("{}.typed", program.display()));
+    wait_for(&format!("the program to have {line:?}"), spyc, || {
+        let text = std::fs::read_to_string(&kept).unwrap_or_default();
+        text.lines().any(|l| l == line).then_some(())
+    });
+}
+
+/// From the pane to the list.
+fn to_the_list(spyc: &Spyc) {
+    spyc.type_keys(b"\x01");
+    std::thread::sleep(Duration::from_millis(300));
+    spyc.type_keys(b"k");
+    std::thread::sleep(Duration::from_millis(300));
+}
+
+/// `:attach` in the spyc the tab left has it back, though the spyc that had it
+/// meanwhile reached the same jar from this same machine.
+#[test]
+fn a_remote_tab_comes_back_to_the_spyc_it_left() {
+    let Some(host) = SshHost::start() else {
+        return;
+    };
+    let (_dir, root) = scratch();
+    let _ends = EndsSshs(&root);
+    let _noted = EndsNoted(&root);
+    let program = keeping(&root, "stays");
+    let spyc = Spyc::start(&root, &host);
+    spyc.wait_shown("\x1b[?2026l");
+    spyc.type_keys(format!(":tab @far {}\r", program.display()).as_bytes());
+    spyc.wait_shown("HERE-");
+    let first = noted(&root)[0];
+    to_the_list(&spyc);
+    spyc.type_keys(b":detach tab\r");
+    let name = wait_for("the tab's own session", &spyc, || moved_into(&root));
+    let with_name = root.join("spyc-attach");
+    fork_lock::write_program(
+        &with_name,
+        format!(
+            "#!/bin/sh\nexec '{}' attach {name}\n",
+            env!("CARGO_BIN_EXE_spyc")
+        ),
+    )
+    .expect("spyc attach");
+    let next = Spyc::start_as(&root, &host, "", "", &with_name, &[]);
+    next.wait_shown("HERE-");
+    next.type_keys(b"there\r");
+    wait_typed(&program, "there", &next);
+    drop(next);
+    wait_for("the first spyc to let it go", &spyc, || {
+        (sessions_with(&root, "stays") == [name.clone()]).then_some(())
+    });
+
+    let taken_back = || logged(&root).matches("taken back from its jar").count();
+    let before = taken_back();
+    spyc.type_keys(format!(":attach tab {name}\r").as_bytes());
+    wait_for("the first spyc to have the tab again", &spyc, || {
+        (taken_back() > before).then_some(())
+    });
+    spyc.type_keys(b"back\r");
+    wait_typed(&program, "back", &spyc);
+    assert!(
+        !spyc.text().contains("AllowTcpForwarding"),
+        "it blamed sshd's configuration"
+    );
+    assert_eq!(noted(&root), [first], "started again");
+    assert!(running::runs(first));
+}
+
+/// Two spycs with tabs on one host, and one quits: the other's tab goes on.
+#[test]
+fn a_spyc_that_quits_leaves_another_spycs_tab_on_that_host() {
+    let Some(host) = SshHost::start() else {
+        return;
+    };
+    let (_dir, root) = scratch();
+    let _ends = EndsSshs(&root);
+    let _noted = EndsNoted(&root);
+    let programs = [keeping(&root, "ones"), keeping(&root, "others")];
+    let [one, other] = &programs.each_ref().map(|program| {
+        let spyc = Spyc::start(&root, &host);
+        spyc.wait_shown("\x1b[?2026l");
+        spyc.type_keys(format!(":tab @far {}\r", program.display()).as_bytes());
+        spyc.wait_shown("HERE-");
+        spyc
+    });
+    let pids = noted(&root);
+    to_the_list(other);
+    other.type_keys(b":q\r");
+    std::thread::sleep(Duration::from_millis(300));
+    other.type_keys(b"y");
+    other.wait_shown(ENDED);
+    assert!(!running::runs(pids[1]), "premise: the quit ended its own");
+    one.type_keys(b"goes on\r");
+    wait_typed(&programs[0], "goes on", one);
+    assert_eq!(noted(&root), pids);
+    assert!(running::runs(pids[0]));
 }
 
 #[test]

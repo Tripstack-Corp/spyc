@@ -17,8 +17,12 @@ use super::{Failure, FarStart, Link, Reached, Ready, Why, ssh};
 /// so, or has another owner since. A jar that has gone, or says its owner left
 /// otherwise, or a connection to the host that has gone, is no stall. The link
 /// may stand still again meanwhile: the jar is asked for as long as ssh lives.
+/// Where the forward's socket was tidied away, the host says what became of it.
 pub(in crate::pane::jar) fn let_go_meanwhile(host: &str, forward: &Path) -> bool {
     while ssh::hosts().connected(host).is_some() {
+        if forward.symlink_metadata().is_err() {
+            return true;
+        }
         let asked = Instant::now();
         match place::describe_within(forward, ADOPT_WAIT) {
             Ok(said) => {

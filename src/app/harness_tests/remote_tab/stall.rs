@@ -90,6 +90,29 @@ fn a_tab_whose_link_stood_still_is_taken_back() {
     });
 }
 
+/// What spyc's ssh listens on here tidied away, as macOS does in `$TMPDIR`
+/// after three days: it is made again for the tab's next take-back.
+#[test]
+fn a_forward_whose_socket_was_tidied_away_is_made_again() {
+    let Some(scene) = Scene::new("rt-tidied") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let pid = scene.tab(&mut app);
+        let far = tabs(&mut app).active_info().far.clone();
+        std::fs::remove_file(far.expect("a remote tab").listens()).expect("its socket here");
+        let (manifest, _) = saved(&mut app);
+        tabs(&mut app).active().host.sever_jar();
+        std::mem::forget(app);
+        let mut app = scene.app();
+        app.restore_session(&manifest);
+        lands_jarred(&mut app);
+        assert_eq!(scene.start(1), pid);
+        scene.close(&mut app);
+    });
+}
+
 /// A terminal that took the program while the link stood still keeps it: the
 /// tab says so, and is let go.
 #[test]

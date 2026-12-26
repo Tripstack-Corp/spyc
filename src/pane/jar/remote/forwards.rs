@@ -7,8 +7,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
 
-use crate::pane::jar::Place;
-use crate::pane::jar::place;
+use crate::pane::jar::{Place, place, take};
 
 /// The directory of the forwards, for a place whose socket directories are
 /// `dirs`.
@@ -17,14 +16,23 @@ pub(super) fn dir(dirs: &[PathBuf]) -> PathBuf {
         .map_or_else(|| PathBuf::from("/"), |base| base.join("remote"))
 }
 
-/// The socket here that reaches the jar at `socket` on `host`: named by the
-/// SHA-256 of both, as a local jar's is by its tab, so its token is swept as a
-/// pane jar's and never as a session's.
-pub(super) fn path(place: &Place, host: &str, socket: &str) -> PathBuf {
+/// What the token of the jar at `socket` on `host` is kept by, whichever spyc
+/// has the tab: named by the SHA-256 of both, as a local jar's is by its tab, so
+/// it is swept as a pane jar's and never as a session's. Nothing listens there.
+pub(super) fn token_of(place: &Place, host: &str, socket: &str) -> PathBuf {
     place::socket_in(&dir(&place.dirs), &format!("{host}\0{socket}"))
 }
 
-/// [`path`], its directory made this user's alone; why not, when it can't be.
+/// The socket here where this spyc's connection to `host` reaches the jar at
+/// `socket` there. It is this spyc's alone: ssh takes a path that is there
+/// already for its own, so another spyc's connection to the same jar would
+/// take the forward from this one's, and leave nothing listening as it ends.
+pub(super) fn listens(place: &Place, host: &str, socket: &str) -> PathBuf {
+    let spyc = take::own_spyc();
+    place::socket_in(&dir(&place.dirs), &format!("{host}\0{socket}\0{spyc}"))
+}
+
+/// [`listens`], its directory made this user's alone; why not, when it can't be.
 pub(super) fn ready(place: &Place, host: &str, socket: &str) -> anyhow::Result<PathBuf> {
     use std::os::unix::fs::DirBuilderExt;
     place.prepare()?;
@@ -35,7 +43,7 @@ pub(super) fn ready(place: &Place, host: &str, socket: &str) -> anyhow::Result<P
         Err(e) => return Err(e).with_context(|| format!("create {}", dir.display())),
     }
     place::private_dir(&dir)?;
-    let forward = path(place, host, socket);
+    let forward = listens(place, host, socket);
     if let Some(long) = place::too_long(&forward) {
         anyhow::bail!("no forward to {host}: {long}");
     }

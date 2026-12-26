@@ -143,7 +143,10 @@ A remote tab's program runs in a `spyc-jar` on the host, started detached over
 the master with the start on its standard input, and reached through a
 Unix-socket forward (`-L`) the master carries. The forwards listen in
 `remote/` beside the local jars' directory, so nothing that sweeps this
-machine's jars reads one. `pane::jar::remote::FarTab` is what the tab keeps, and
+machine's jars reads one. Each spyc's master listens at a path of its own there: ssh
+takes a path that is there already for its own, so with one path between two spycs a
+tab that left for another session and came back would find its forward taken and then
+dropped. A jar's token is kept by its host and socket alone, the same for them all. `pane::jar::remote::FarTab` is what the tab keeps, and
 `FarStart::run_far_start` its start, on a worker.
 
 <!-- SPYC-TRAP: remote-start-once -->

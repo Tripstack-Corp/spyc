@@ -23,6 +23,7 @@
 //! path that means nothing there.
 
 use std::ffi::OsString;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -263,7 +264,8 @@ impl FarTab {
     fn forget_far_jar(&self, place: &Place) {
         let _step = handover_fault::step();
         let socket = self.jar_gone();
-        tokens::forget(place, &forwards::path(place, &self.host, &socket));
+        tokens::forget(place, &forwards::token_of(place, &self.host, &socket));
+        let _ = crate::state::private::remove(&forwards::listens(place, &self.host, &socket));
         handover_fault::reached(Point::StartForgotten);
         mark::forget(place, &self.id, &self.host, &socket);
     }
@@ -580,9 +582,9 @@ impl Reached<'_> {
         let cwd = tab.far_dir(&self.at.home)?;
         let name = new_name(&self.at.here)?;
         let socket = format!("{}/{name}.sock", self.at.sockets.trim_end_matches('/'));
-        let forward = self.forward_of(&socket)?;
+        self.forward_of(&socket)?;
         let token = tokens::new()?;
-        self.keep_named(&socket, &forward, &token)?;
+        self.keep_named(&socket, &token)?;
         let input = self.start_bytes(&name, &socket, token, cwd);
         crate::pause::at("remote.start-named");
         match far_jar::start(&self.link, &self.at, &name, &input) {
@@ -610,14 +612,15 @@ impl Reached<'_> {
 
     /// Name the jar at `socket` as the tab's, on disk and then in the tab,
     /// unless the tab has closed: what closes it ends what it finds named.
-    fn keep_named(&self, socket: &str, forward: &Path, token: &[u8]) -> anyhow::Result<()> {
+    fn keep_named(&self, socket: &str, token: &[u8]) -> anyhow::Result<()> {
         let _step = handover_fault::step();
         let (tab, place) = (self.start.tab, &self.start.place);
-        tokens::save(place, forward, token)?;
+        let token_of = forwards::token_of(place, &tab.host, socket);
+        tokens::save(place, &token_of, token)?;
         handover_fault::reached(Point::StartAsked);
         let kept = tab.names_far_jar(place, socket);
         if kept.is_err() {
-            tokens::forget(place, forward);
+            tokens::forget(place, &token_of);
             handover_fault::reached(Point::StartForgotten);
         }
         kept
@@ -748,7 +751,8 @@ impl Reached<'_> {
         let jar = tab.jar();
         let forward = self.forward_of(&jar.socket)?;
         let _asking = self.start.watch.map(Watch::reads_while_wanted);
-        let Some(token) = tokens::load(&self.start.place, &forward) else {
+        let token_of = forwards::token_of(&self.start.place, &tab.host, &jar.socket);
+        let Some(token) = tokens::load(&self.start.place, &token_of) else {
             return Ok(self.done(&format!(
                 "This spyc keeps no token for this tab's jar on {}, so it can't take its program \
                  back, and nothing was started.\n^a x closes this tab.",
@@ -843,10 +847,15 @@ impl Reached<'_> {
         if let Some(met) = spyc_jar::client::met_in(e) {
             return Ok(self.done(&link::met_screen(met)));
         }
-        let trouble = format!(
-            "its jar there can't be reached through ssh ({e:#}): does {host}'s sshd allow \
-             forwarding (AllowTcpForwarding, AllowStreamLocalForwarding)?"
-        );
+        let mut trouble = format!("its jar there can't be reached through ssh ({e:#})");
+        // Taken here and closed with no answer, as when sshd won't forward.
+        if super::end_held::closed_unanswered(e) {
+            let _ = write!(
+                trouble,
+                ": does {host}'s sshd allow forwarding (AllowTcpForwarding, \
+                 AllowStreamLocalForwarding)?"
+            );
+        }
         self.start.tab.lock().trouble.clone_from(&trouble);
         Err(Unsettled::Unknown(trouble))
     }
@@ -879,12 +888,19 @@ impl Reached<'_> {
     }
 
     /// Have the master forward `local` here to `socket` there; one it
-    /// forwards already stays.
+    /// forwards already stays, unless what it listens on here has been tidied
+    /// away, as macOS does in `$TMPDIR` after three days.
     fn forward(&self, local: &Path, socket: &str) -> Result<(), String> {
         let spec = forwards::spec(local, socket)?;
-        self.link
-            .ask_forward(ForwardRequest::Forward, ForwardSpec::Local(&spec))
-            .map_err(|e| e.to_string())
+        let ask = |request| {
+            (self.link.ask_forward(request, ForwardSpec::Local(&spec))).map_err(|e| e.to_string())
+        };
+        ask(ForwardRequest::Forward)?;
+        if local.symlink_metadata().is_err() {
+            ask(ForwardRequest::Cancel)?;
+            ask(ForwardRequest::Forward)?;
+        }
+        Ok(())
     }
 }
 
