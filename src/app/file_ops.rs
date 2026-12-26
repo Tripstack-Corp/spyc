@@ -610,7 +610,9 @@ impl App {
 
     /// A result for a project the user isn't in. What it changes lands in
     /// that project ([`App::land_in`]); what would act on the view in front of
-    /// the user is dropped and said so. A project that has closed gets nothing.
+    /// the user is dropped and said so. A project that has closed gets nothing,
+    /// but what failed there is said (#2680): the user left it believing the
+    /// files were on their way.
     fn apply_file_outcome_elsewhere(&mut self, origin: ProjectId, outcome: FileOutcome) {
         match outcome {
             // One read is in flight for the whole process, so its bookkeeping
@@ -625,6 +627,11 @@ impl App {
             // `PaneTarget::Active` names no tab: delivered now, it would type
             // into the agent the user is looking at.
             FileOutcome::PipedContent { .. } => self.drop_landing(origin, "pipe dropped"),
+            other if !self.state.has_project(origin) => {
+                if let Some(why) = self.named_failure(&other) {
+                    self.land_closed(origin, |app| app.state.flash_error(why));
+                }
+            }
             other => {
                 self.land_in(origin, |app| {
                     let mut effects = Vec::new();
@@ -894,6 +901,39 @@ impl App {
             | FileOp::OpenFolder(_)
             | FileOp::FindGone { .. }
             | FileOp::WhyGit(_) => None,
+        }
+    }
+
+    /// What went wrong with the user's files, in words; `None` for what went
+    /// well and for a read.
+    fn named_failure(&self, outcome: &FileOutcome) -> Option<String> {
+        let failed = |what: String, result: &Result<(), String>| {
+            (result.as_ref().err()).map(|e| format!("{what} failed: {e}"))
+        };
+        match outcome {
+            FileOutcome::Copied { dest, result, .. } => {
+                failed(format!("the copy to {}", self.named_dest(dest)), result)
+            }
+            FileOutcome::Moved { dest, result, .. } => {
+                failed(format!("the move to {}", self.named_dest(dest)), result)
+            }
+            FileOutcome::RenamedEach {
+                count,
+                is_move,
+                result,
+            } => {
+                let work = if *is_move { "move" } else { "copy" };
+                failed(format!("the {work} of {count} file(s)"), result)
+            }
+            FileOutcome::Restored { rela_path, result } => {
+                let name = spyc_jar::clean::shown_path(rela_path, 40);
+                failed(format!("the restore of {name}"), result)
+            }
+            FileOutcome::OfPicks { failed, .. } => self.named_failure(failed),
+            FileOutcome::Stopped(message) => {
+                Some(format!("a file operation stopped unexpectedly: {message}"))
+            }
+            _ => None,
         }
     }
 

@@ -53,7 +53,8 @@ there instead, and says so when it is the one you're in. **`Space x`** closes
 the project in view and takes you to the one you were in last, else a
 neighbour. While a tab or an editor in it still runs, or an `[exited ?]` tab's
 program may, it asks first, since closing ends them; its agents' scope
-claims go, and an agent waiting on one is answered. The project is kept as it was, tabs and all, for `Space j` to
+claims go, and an agent waiting on one is answered. A copy or a move it
+started goes on, and one that fails still says so, naming the project. The project is kept as it was, tabs and all, for `Space j` to
 reopen. The only project open isn't closed this way (`:q` quits), and
 from inside an editor it says to quit the editor first, since closing would
 end it.

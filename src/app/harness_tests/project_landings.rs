@@ -12,6 +12,7 @@ use std::time::Duration;
 use super::jar_start::short_dir;
 use super::*;
 use crate::app::View;
+use crate::app::file_ops::{FileOp, FileOutcome};
 
 struct Two {
     app: App,
@@ -442,6 +443,61 @@ fn a_failed_write_that_lands_after_its_project_closed_says_so() {
             "{:?}",
             app.flash_text()
         );
+    });
+}
+
+/// #2680: a copy or a move that fails after its project closed says so, for
+/// that project; one that went well says nothing, and neither changes the
+/// project in view.
+#[test]
+fn a_copy_that_fails_after_its_project_closed_says_so() {
+    with_two(|t| {
+        let app = &mut t.app;
+        let full = || Err("disk full".to_owned());
+        let dest = || PathBuf::from("/full");
+        app.spawn_file_op(FileOp::Copy {
+            paths: vec![t.x_home.join("one.txt")],
+            dest: t.x_home.join("dest"),
+        });
+        app.make_active(t.y);
+        app.remove_test_project(t.x);
+        app.state.flash = None;
+        land(app);
+        assert_eq!(app.flash_text(), None, "a copy that went well");
+        assert!(t.x_home.join("dest/one.txt").exists(), "premise: it did");
+        let failures = [
+            FileOutcome::Copied {
+                count: 1,
+                dest: dest(),
+                result: full(),
+            },
+            FileOutcome::Moved {
+                count: 1,
+                dest: dest(),
+                result: full(),
+            },
+            FileOutcome::RenamedEach {
+                count: 1,
+                is_move: true,
+                result: full(),
+            },
+            FileOutcome::Restored {
+                rela_path: "one.txt".into(),
+                result: full(),
+            },
+            FileOutcome::Stopped("disk full".into()),
+        ];
+        for (nth, failed) in failures.into_iter().enumerate() {
+            app.state.flash = None;
+            app.runtime.file_results.land((t.x, failed));
+            app.apply_file_outcomes();
+            let said = app.flash_text().unwrap_or_default().to_owned();
+            assert!(
+                said.starts_with("xproj: ") && said.contains("disk full"),
+                "failure {nth}: {said:?}"
+            );
+        }
+        assert_eq!(app.state.cur().listing.dir, t.y_home);
     });
 }
 
