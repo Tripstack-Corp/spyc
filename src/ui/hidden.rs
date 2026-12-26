@@ -38,7 +38,7 @@ const fn may_hide(c: char) -> bool {
     c != '\t'
         && (c.is_control()
             || selector(c)
-            || matches!(c, '\u{2028}' | '\u{2029}')
+            || matches!(c, '\u{2028}' | '\u{2029}' | '\u{E0080}'..='\u{E0FFF}')
             || (unseen(c) && !drawn_format(c)))
 }
 
@@ -57,9 +57,16 @@ const fn drawn_format(c: char) -> bool {
     )
 }
 
-/// A variation selector: it picks a form of the character before it.
+/// A variation selector: it picks a form of the character before it. The first
+/// four are Mongolian's own.
 const fn selector(c: char) -> bool {
-    matches!(c, '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
+    matches!(
+        c,
+        '\u{180B}'..='\u{180D}'
+            | '\u{180F}'
+            | '\u{FE00}'..='\u{FE0F}'
+            | '\u{E0100}'..='\u{E01EF}'
+    )
 }
 
 /// A letter or sign of a script spelt with joiners and non-joiners: Arabic
@@ -75,12 +82,32 @@ const fn spelt_with_joiners(c: char) -> bool {
     ) && !unseen(c)
 }
 
-/// Whether a selector after `c` has something to pick a form of.
-const fn has_forms(c: char) -> bool {
-    match c {
-        '0'..='9' | '#' | '*' => true,
-        _ => !(c.is_ascii() || c.is_whitespace() || may_hide(c)),
-    }
+/// Whether `c` is of a kind that `selector` picks a form of: a Mongolian
+/// letter, a sign with an emoji form, an ideograph, or for the rest a letter or
+/// sign from Myanmar's on that isn't an emoji. After any other it is seen by
+/// no one.
+const fn has_forms(c: char, selector: char) -> bool {
+    let of_the_kind = match selector {
+        '\u{180B}'..='\u{180F}' => matches!(c, '\u{1800}'..='\u{18AF}'),
+        '\u{FE0E}' | '\u{FE0F}' => matches!(
+            c,
+            '0'..='9'
+                | '#'
+                | '*'
+                | '©'
+                | '®'
+                | '\u{203C}'..='\u{303D}'
+                | '\u{3297}'
+                | '\u{3299}'
+                | '\u{1F000}'..='\u{1FAFF}'
+        ),
+        '\u{E0100}'..='\u{E01EF}' => matches!(
+            c,
+            '\u{3400}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{20000}'..='\u{3FFFF}'
+        ),
+        _ => matches!(c, '\u{1000}'..='\u{1EFFF}' | '\u{20000}'..='\u{3FFFF}'),
+    };
+    of_the_kind && !c.is_whitespace() && !may_hide(c)
 }
 
 /// Whether `text` could hold a character to mark. The answer for nearly every
@@ -112,7 +139,7 @@ fn part_of_what_is_seen(cluster: &[char], i: usize) -> bool {
         return false;
     };
     match cluster[i] {
-        c if selector(c) => has_forms(before),
+        c if selector(c) => has_forms(before, c),
         '\u{200C}' => spelt_with_joiners(before),
         // A cluster goes on to another wide character only where the joiner
         // joins the two.
@@ -215,10 +242,40 @@ pub fn width(text: &str) -> usize {
     }
 }
 
-/// `cluster`, one grapheme cluster, as the cells it is drawn in: each
-/// character's index in it and its columns. One cell for a cluster drawn as it
-/// is; with a mark in it, one for each column of the mark, which wraps as text
-/// does.
+/// The columns a row of `spans` is drawn in, a tab as one. Its marks are looked
+/// for in the whole row, since colouring can part a letter from its joiner.
+pub fn row_width(spans: &[Span<'static>]) -> usize {
+    let drawn = |spans: &[Span<'static>]| -> usize {
+        let widths = spans.iter().map(|s| super::display_width(&s.content));
+        widths.sum()
+    };
+    if !spans.iter().any(|s| suspect(&s.content)) {
+        return drawn(spans);
+    }
+    let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
+    let line = Line::from(spans.to_vec());
+    drawn(&mark_line(&line, &hidden(&text), Color::Reset).spans)
+}
+
+/// `text` in the pieces a row can be cut between, each with its place: its
+/// grapheme clusters, and the characters of one that has marks in it, so a run
+/// of them isn't one piece wider than any row.
+pub fn pieces(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    text.grapheme_indices(true).flat_map(|(at, cluster)| {
+        let marked = suspect(cluster) && !hidden(cluster).is_empty();
+        let whole = (!marked).then_some((at, cluster));
+        let each = cluster
+            .char_indices()
+            .filter(move |_| marked)
+            .map(move |(i, c)| (at + i, &cluster[i..i + c.len_utf8()]));
+        whole.into_iter().chain(each)
+    })
+}
+
+/// `cluster`, one grapheme cluster, as the cells it is drawn in: each one's
+/// first character's index in it and its columns. One cell for a cluster drawn
+/// as it is; with marks in it, one for each column of a mark, which wraps as
+/// text does, and one for each cluster the marks part.
 pub fn cells(cluster: &str) -> Vec<(usize, usize)> {
     let marks = if suspect(cluster) {
         hidden(cluster)
@@ -228,15 +285,37 @@ pub fn cells(cluster: &str) -> Vec<(usize, usize)> {
     if marks.is_empty() {
         return vec![(0, super::display_width(cluster))];
     }
+    let chars: Vec<char> = cluster.chars().collect();
     let mut out = Vec::new();
-    for (i, c) in cluster.chars().enumerate() {
-        if marks.contains(&i) {
-            out.extend(std::iter::repeat_n((i, 1), mark(c).len()));
-        } else {
-            out.push((i, c.width().unwrap_or(0)));
+    let mut from = 0;
+    for end in marks.into_iter().chain([chars.len()]) {
+        let plain: String = chars[from..end].iter().collect();
+        for seen in plain.graphemes(true) {
+            out.push((from, super::display_width(seen)));
+            from += seen.chars().count();
         }
+        if let Some(&c) = chars.get(end) {
+            out.extend(std::iter::repeat_n((end, 1), mark(c).len()));
+        }
+        from = end + 1;
     }
     out
+}
+
+/// The last character of what is drawn where `text`'s character `at` is: the
+/// end of an emoji of several, but `at` itself for a mark or the letter beside
+/// one.
+pub fn cell_end(text: &str, at: usize) -> usize {
+    let mut first = 0;
+    for cluster in text.graphemes(true) {
+        let len = cluster.chars().count();
+        if at < first + len {
+            let mut starts = cells(cluster).into_iter().map(|(i, _)| first + i);
+            return starts.find(|i| *i > at).unwrap_or(first + len) - 1;
+        }
+        first += len;
+    }
+    at
 }
 
 #[cfg(test)]

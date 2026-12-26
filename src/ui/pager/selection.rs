@@ -4,6 +4,7 @@
 use super::{PagerView, PlacementCursor, Search, VisualKind, VisualSelection};
 
 use super::layout::{char_at, next_word_start, prev_word_start, visual_rows};
+use crate::ui::hidden;
 
 impl PagerView {
     /// True while the user is selecting a line range with `V`.
@@ -418,9 +419,10 @@ impl PagerView {
                         continue;
                     };
                     let from = if idx == s_line { s_col } else { 0 };
-                    // `e_col` is inclusive; `None` means "to end of line".
+                    // `e_col` is inclusive, as is the rest of an emoji it
+                    // starts; `None` means "to end of line".
                     let to = if idx == e_line {
-                        Some(e_col.saturating_add(1))
+                        Some(hidden::cell_end(&plain, e_col).saturating_add(1))
                     } else {
                         None
                     };

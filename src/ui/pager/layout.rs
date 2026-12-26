@@ -283,10 +283,12 @@ pub(super) fn wrap_line_capped(
                 consumed_bytes = idx + g.len();
                 visual += w;
             }
-            // Force at least one cluster even if it's wider than the
-            // remaining budget (tiny pager boxes shouldn't infinite
-            // loop on a 2-col emoji in a 1-col viewport).
+            // Force one cluster onto an empty row even if it's wider than
+            // the row (tiny pager boxes shouldn't infinite loop on a 2-col
+            // emoji in a 1-col viewport). On a row with something in it, it
+            // starts the next one, as `drawn_rows` counts it.
             if consumed_bytes == 0
+                && current_w == 0
                 && let Some(first) = rest.graphemes(true).next()
             {
                 consumed_bytes = first.len();

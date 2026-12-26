@@ -4,7 +4,6 @@
 
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
-use unicode_segmentation::UnicodeSegmentation;
 
 use super::{
     DiffOpts, FileHighlight, apply_bg, compute_intra, hunk_header_line, pick, prepare_file,
@@ -30,8 +29,9 @@ const MAX_WRAP_ROWS_PER_CELL: usize = 512;
 
 /// Display columns `s` occupies once the pager has expanded its tabs.
 ///
-/// The **single** width metric for the side-by-side layout: both the wrap scan
-/// ([`wrap_spans`]) and the cell padding ([`split_cell_rows`]) measure with this,
+/// The **single** width metric for the side-by-side layout: the wrap scan
+/// ([`wrap_spans`]) measures with this and the cell padding ([`split_cell_rows`])
+/// with the same over a whole row ([`row_tabbed_width`]),
 /// and the layout is only correct while they agree. Two metrics that disagree by
 /// one column produce exactly the raggedness this exists to prevent, so measure
 /// per grapheme cluster and route it through here rather than adding a
@@ -51,8 +51,21 @@ const MAX_WRAP_ROWS_PER_CELL: usize = 512;
 /// A hidden character counts as the columns of the mark the pager draws for it
 /// (`ui::hidden`).
 fn tabbed_width(s: &str, tab_width: usize) -> usize {
+    hidden::width(s) + tab_fill(s, tab_width)
+}
+
+/// The columns the tabs of `s` take past the one each is measured as.
+fn tab_fill(s: &str, tab_width: usize) -> usize {
     let tabs = s.bytes().filter(|b| *b == b'\t').count();
-    hidden::width(s) + tabs * tab_width.max(1).saturating_sub(1)
+    tabs * tab_width.max(1).saturating_sub(1)
+}
+
+/// [`tabbed_width`] over a row of spans, for its padding. It is less than their
+/// sum only where a span's edge parts a joiner from its letter: alone it would
+/// be a mark, which the wrap leaves room for, and in the row it isn't.
+fn row_tabbed_width(row: &[Span<'static>], tab_width: usize) -> usize {
+    let tabs = row.iter().map(|s| tab_fill(&s.content, tab_width));
+    hidden::row_width(row) + tabs.sum::<usize>()
 }
 
 pub(super) fn render_file_split(
@@ -259,10 +272,7 @@ fn split_cell_rows(
             } else {
                 spans.push(Span::styled(" ".repeat(prefix_w), pad_style));
             }
-            let used: usize = row_spans
-                .iter()
-                .map(|s| tabbed_width(s.content.as_ref(), tab_width))
-                .sum();
+            let used = row_tabbed_width(&row_spans, tab_width);
             spans.extend(row_spans);
             if used < content_w {
                 spans.push(Span::styled(" ".repeat(content_w - used), pad_style));
@@ -360,7 +370,7 @@ pub(super) fn wrap_spans(
             // emoji-presentation sequence (base + U+FE0F: 1 + 0 per char, 2 as
             // a cluster), so it would admit a column the padding then believes
             // is already occupied, and the cell would overrun its budget.
-            for (idx, cluster) in rest.grapheme_indices(true) {
+            for (idx, cluster) in hidden::pieces(rest) {
                 let w = tabbed_width(cluster, tab_width);
                 if visual + w > remaining {
                     break;
@@ -368,10 +378,11 @@ pub(super) fn wrap_spans(
                 consumed_bytes = idx + cluster.len();
                 visual += w;
             }
-            // Force at least one cluster even if it's wider than `remaining`
-            // so a 2-col glyph in a 1-col viewport doesn't infinite-loop.
+            // Force one cluster onto an empty row even if it's wider than the
+            // row, so a 2-col glyph in a 1-col viewport doesn't infinite-loop.
             if consumed_bytes == 0
-                && let Some(first) = rest.graphemes(true).next()
+                && current_w == 0
+                && let Some((_, first)) = hidden::pieces(rest).next()
             {
                 consumed_bytes = first.len();
                 visual = tabbed_width(first, tab_width).max(1);

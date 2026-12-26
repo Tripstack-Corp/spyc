@@ -25,11 +25,13 @@ spyc.
   one that turns the text round it about (`<U+202E>`), a zero-width one
   (`<U+200B>`), a stray control character (`^[`) and a carriage return
   inside a line (`^M`) are drawn as their names, in reverse, so code can't
-  read as something it isn't. A yank, a save and a search see the file's own
-  characters. A family emoji, a flag and a Persian or Hindi word keep the
-  joiners they are drawn with. The carriage return of a Windows line break
-  shows only with `w`, or in a side-by-side diff where one side has it and
-  the other doesn't. The file's name in the title is marked the same way
+  read as something it isn't. A yank, a save and a search see the
+  characters themselves. A family emoji, a flag and a Persian or Hindi word
+  keep the joiners they are drawn with. The carriage return of a Windows line
+  break shows only with `w`, in a file whose syntax is coloured, or in a
+  side-by-side diff where one side has it and the other doesn't. The file's
+  name in the title is marked the same way, and so is a message or a search
+  under the text
 - **W** toggle line wrap (default on for content; off for picker UIs)
 - **m** toggle rendered ↔ source for Markdown, and laid out ↔ as written
   for a `.json` file

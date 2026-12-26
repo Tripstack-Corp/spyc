@@ -62,12 +62,12 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
     // row does, over the status: the flash answers the key just pressed, and
     // the next key clears it.
     let footer = match &view.flash {
-        Some(msg) if borderless => Some((msg.clone(), flash_style)),
+        Some(msg) if borderless => Some((hidden::title(msg), flash_style)),
         _ => view.status_text().map(|text| {
             let style = Style::default()
                 .fg(theme.prompt_prefix)
                 .add_modifier(Modifier::BOLD);
-            (text, style)
+            (hidden::title(&text), style)
         }),
     };
     // Reserve the bottom row for the search/status bar. In multi-column
@@ -97,7 +97,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
         let title_line: Line<'static> = if let Some(ref msg) = view.flash {
             Line::from(vec![
                 Span::styled(format!("  {title}  "), title_style),
-                Span::styled(format!(" {msg} "), flash_style),
+                Span::styled(format!(" {} ", hidden::title(msg)), flash_style),
                 Span::styled("  ", title_style),
             ])
         } else {
@@ -482,7 +482,11 @@ fn paint_visual_selection(
                 let ((s_line, s_col), (e_line, e_col)) = sel.char_endpoints();
                 let eol = line_plain_text(&styled).chars().count().saturating_sub(1);
                 let from = if abs_idx == s_line { s_col } else { 0 };
-                let to = if abs_idx == e_line { e_col } else { eol };
+                let to = if abs_idx == e_line {
+                    hidden::cell_end(&line_plain_text(&styled), e_col)
+                } else {
+                    eol
+                };
                 let cursor_col = if abs_idx == sel.cursor {
                     Some(sel.cursor_col)
                 } else {
