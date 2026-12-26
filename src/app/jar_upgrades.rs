@@ -826,6 +826,46 @@ mod tests {
         assert!(!app.say_store_fallback(Some(&beside)), "said once");
     }
 
+    /// A put's error and the store's notice in one pass of the loop: the error is
+    /// what the frame shows, and the notice comes once a key took the error away.
+    #[test]
+    fn the_stores_fallback_takes_no_errors_place() {
+        use crate::app::inventory_ops::InventoryOutcome;
+        let root = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(root.path(), || {
+            let mut app = App::test_app(root.path().to_path_buf());
+            let beside = Binary::Beside(PathBuf::from("/opt/spyc/spyc-jar"), "no room".into());
+            app.file_inventory_outcome(InventoryOutcome::Put {
+                count: 0,
+                put: Vec::new(),
+                failed: 1,
+                err: Some("File too large".into()),
+                lost: 0,
+                refused: None,
+                archive: None,
+                dest_dir: root.path().to_path_buf(),
+            });
+            assert!(app.apply_inventory_outcomes());
+            app.say_store_fallback(Some(&beside));
+            let shown = last_row(&mut app);
+            assert!(shown.contains("File too large"), "{shown}");
+            let key = crossterm::event::KeyCode::Char('j');
+            app.handle_key(key.into()).unwrap();
+            app.say_store_fallback(Some(&beside));
+            let shown = last_row(&mut app);
+            assert!(shown.contains("jars start from"), "{shown}");
+        });
+    }
+
+    /// What the bottom row of a frame drawn now says.
+    fn last_row(app: &mut App) -> String {
+        let backend = ratatui::backend::TestBackend::new(100, 12);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        let buf = terminal.backend().buffer();
+        (0..100).map(|x| buf[(x, 11)].symbol()).collect()
+    }
+
     /// A rejected or failed upgrade stops upgrades for this session only, and a
     /// jar busy past its last pause is left for the next start. Nothing of
     /// either is saved: the next spyc asks every jar again.
