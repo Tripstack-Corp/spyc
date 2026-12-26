@@ -113,8 +113,105 @@ fn end_it(case: &str, dest: PathBuf) {
                 unsafe { libc::_exit(0) }
             });
         }),
+        "restoring" => meanwhile("restore.halfway", || {
+            signal(SIGHUP);
+            std::thread::sleep(A_WHILE);
+        }),
+        "restoring, itself" => meanwhile("restore.halfway", || signal_here(SIGHUP)),
+        "restored" => meanwhile("copy.folder-going", || {
+            signal(SIGHUP);
+            std::thread::sleep(A_WHILE);
+        }),
+        "restoring, a quit" => meanwhile("restore.halfway", || {
+            // Not on this thread, which it waits for.
+            std::thread::spawn(|| {
+                end_running();
+                // SAFETY: `_exit` runs nothing more.
+                unsafe { libc::_exit(0) }
+            });
+            std::thread::sleep(A_WHILE);
+        }),
         _ => panic!("{case}"),
     }
+}
+
+/// How many files the restored folder has, and what each holds.
+const RESTORED: usize = 40;
+const EACH: usize = 8 * 1024;
+
+/// Not a test of its own: the process that [`left_by_a_restore`] runs.
+#[test]
+fn a_restoring_process() {
+    let (Ok(case), Some(at)) = (std::env::var(CASE), std::env::var_os(AT)) else {
+        return;
+    };
+    crate::terminal::install_signal_handlers();
+    let at = PathBuf::from(at);
+    let restored = std::thread::spawn(move || {
+        let mut tar = tar::Builder::new(Vec::new());
+        for n in 0..RESTORED {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(EACH as u64);
+            header.set_mode(0o644);
+            let name = format!("from/{n}/a.txt");
+            let text = [b'x'; EACH];
+            tar.append_data(&mut header, name, &text[..]).unwrap();
+        }
+        let tar = tar.into_inner().unwrap();
+        end_it(&case, at.join("dest"));
+        let done = unpack_new(&tar[..], "from", &at.join("dest"));
+        // The process ends under it.
+        std::thread::sleep(crate::patience::HANG_GUARD);
+        done
+    });
+    panic!("nothing ended the restore: {:?}", restored.join().unwrap());
+}
+
+/// What is in the folder a restore was going to, once its process ended as `case`
+/// says, and its exit status.
+fn left_by_a_restore(case: &str) -> (Vec<String>, Option<i32>) {
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("dest");
+    fs::create_dir(&dest).unwrap();
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "fs::ops::ending_tests::a_restoring_process"])
+        .args(["--nocapture", "--test-threads=1"])
+        .env(CASE, case)
+        .env(AT, tmp.path())
+        .fork_output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(!said.contains("panicked"), "{case}: {said}");
+    if dest.join("from").exists() {
+        let arrived = super::tests::names(&dest.join("from"));
+        assert_eq!(arrived.len(), RESTORED, "{case}: a part of it");
+    }
+    (super::tests::names(&dest), out.status.code())
+}
+
+#[test]
+fn a_restore_cut_short_leaves_nothing() {
+    assert_eq!(left_by_a_restore("restoring"), (vec![], BY_HANGUP));
+}
+
+/// The handler would wait there for the thread it stopped: the signal waits instead,
+/// until the restore is done.
+#[test]
+fn a_signal_to_the_restore_itself_waits_for_it() {
+    let left = left_by_a_restore("restoring, itself");
+    assert_eq!(left, (vec!["from".to_string()], BY_HANGUP));
+}
+
+#[test]
+fn a_restore_cut_short_by_a_quit_leaves_nothing() {
+    assert_eq!(left_by_a_restore("restoring, a quit"), (vec![], Some(0)));
+}
+
+/// Its tree has just been moved in, and its folder is still to go.
+#[test]
+fn a_restore_that_has_arrived_leaves_only_what_it_brought() {
+    let left = left_by_a_restore("restored");
+    assert_eq!(left, (vec!["from".to_string()], BY_HANGUP));
 }
 
 /// Not a test of its own: the process that [`left_by`] runs.

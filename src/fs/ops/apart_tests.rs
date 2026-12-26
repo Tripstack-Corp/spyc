@@ -65,6 +65,49 @@ fn what_a_killed_spyc_left_further_down_goes_with_the_next_copy_there() {
     assert_eq!(names(&again.join("from")), ["a.txt"]);
 }
 
+/// What a killed spyc's restore had unpacked in `left`: a read-only folder with a
+/// file, and a link to `elsewhere`. The file.
+fn with_a_tree(left: &Path, elsewhere: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let _ = fs::remove_file(left.join("new"));
+    let closed = left.join("tree/folder/closed");
+    fs::create_dir_all(&closed).unwrap();
+    fs::write(closed.join("b.txt"), OLD).unwrap();
+    std::os::unix::fs::symlink(elsewhere, left.join("tree/folder/link")).unwrap();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o555)).unwrap();
+    closed.join("b.txt")
+}
+
+/// The folder a link in it leads to stays.
+#[test]
+fn a_tree_a_killed_spyc_left_goes_with_the_next_copy_there() {
+    let tmp = tempdir().unwrap();
+    let (from, dest) = over_another(tmp.path());
+    let left = left_by_a_killed_spyc(tmp.path(), &from, &dest);
+    let elsewhere = tmp.path().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    fs::write(elsewhere.join("c.txt"), OLD).unwrap();
+    with_a_tree(&left, &elsewhere);
+    copy_selection_to(&[&from], &dest).unwrap();
+    assert_eq!(names(&dest), ["a.txt"]);
+    assert_eq!(names(&elsewhere), ["c.txt"]);
+}
+
+#[test]
+fn what_is_copied_out_of_a_tree_a_killed_spyc_left_arrives() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let tmp = tempdir().unwrap();
+    let (from, dest) = over_another(tmp.path());
+    let left = left_by_a_killed_spyc(tmp.path(), &from, &dest);
+    let file = with_a_tree(&left, tmp.path());
+    copy_selection_to(&[&file], &dest).unwrap();
+    assert_eq!(fs::read_to_string(dest.join("b.txt")).unwrap(), OLD);
+    assert!(file.exists(), "it was a copy");
+    // So that the test's own folder can go.
+    let closed = file.parent().unwrap();
+    fs::set_permissions(closed, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 /// One whose part of a file is itself copied, to be rescued, or is picked with
 /// others: it isn't removed first.
 #[test]

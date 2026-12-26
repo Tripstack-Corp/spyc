@@ -172,6 +172,11 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "the mark in that folder, made 0600 and new",
     ),
     (
+        "src/fs/ops/arrive.rs",
+        "fs::rename(from, to)?;",
+        "what was made in that folder, moved to its place among the user's files",
+    ),
+    (
         "src/archive/write.rs",
         "",
         "an archive the user writes, beside its source, at the user's umask",

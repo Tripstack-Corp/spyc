@@ -1,0 +1,191 @@
+//! What arrives under a name where nothing is: a file put from the inventory, and
+//! what an entry of the graveyard holds. Each is made whole in a copy's folder
+//! ([`super::apart`]) and moved in from there, never over what another program put
+//! at the name meanwhile.
+
+use super::apart::{self, Apart, UntilEnding};
+use super::{atomic, kept};
+use crate::signals_elsewhere::SignalsElsewhere;
+use std::fs::{self, Permissions};
+use std::io;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
+
+/// Make a file at `at`, where nothing is, by `fill`, which is handed the path to
+/// make it at. One that fails leaves nothing.
+pub fn new_file<T>(
+    at: &Path,
+    apart: &mut Apart,
+    fill: impl FnOnce(&Path) -> io::Result<T>,
+) -> io::Result<T> {
+    nothing_at(at)?;
+    let folder = at.parent().filter(|p| !p.as_os_str().is_empty());
+    let folder = folder.unwrap_or(Path::new("."));
+    let made = apart.inside(folder)?.join(apart::NEW);
+    let filled = fill(&made).and_then(|filled| {
+        crate::pause::at_once_made("copy.made");
+        move_new(&made, at).map(|()| filled)
+    });
+    if filled.is_err() {
+        let _ = fs::remove_file(&made);
+    }
+    filled
+}
+
+/// Unpack the tarball `from`, of a file or a folder `name`, into `dest`. A folder
+/// that is there already takes what it hasn't got; anything else there refuses all
+/// of it. One that fails leaves nothing.
+pub fn unpack_new(from: impl io::Read, name: &str, dest: &Path) -> io::Result<()> {
+    let at = dest.join(name);
+    let there = fs::symlink_metadata(&at).is_ok_and(|there| there.is_dir());
+    if !there {
+        nothing_at(&at)?;
+    }
+    // Dropped after the folder: a signal's handler waits for this thread to remove it.
+    let elsewhere = SignalsElsewhere::now();
+    let mut apart = Apart::default();
+    // In the folder it joins, which may be on another disk than `dest`, or be the
+    // only one of the two that takes a new file.
+    let tree = apart.for_a_tree(if there { &at } else { dest }, &elsewhere)?;
+    let mut archive = tar::Archive::new(UntilEnding::new(from));
+    archive.set_preserve_permissions(true);
+    archive.set_preserve_mtime(true);
+    archive.set_overwrite(false);
+    archive.unpack(&tree).map_err(|e| {
+        let why = format!("{name}: {}", first_cause(&e));
+        io::Error::new(e.kind(), why)
+    })?;
+    let joined = move_all_in(&tree, dest)?;
+    drop(apart);
+    // Last, the innermost first: one may be read-only. A folder of another user's
+    // that this one may write to keeps its own.
+    for (folder, mode) in joined.into_iter().rev() {
+        let _ = fs::set_permissions(folder, Permissions::from_mode(mode));
+    }
+    Ok(())
+}
+
+/// What `e` says at its root: `tar`'s errors name only the file.
+fn first_cause(e: &io::Error) -> String {
+    let mut cause: &dyn std::error::Error = e;
+    while let Some(under) = cause.source() {
+        cause = under;
+    }
+    cause.to_string()
+}
+
+/// Move all that `tree` holds into `dest`, or, when some of it can't go, none. The
+/// folders that were there, each with the mode it is to have.
+fn move_all_in(tree: &Path, dest: &Path) -> io::Result<Vec<(PathBuf, u32)>> {
+    let (mut moves, mut joined) = (Vec::new(), Vec::new());
+    what_goes_where(tree, dest, &mut moves, &mut joined)?;
+    if moves.is_empty() && joined.is_empty() {
+        return Err(io::Error::other("there is nothing in its archive"));
+    }
+    for (n, (from, to)) in moves.iter().enumerate() {
+        if let Err(e) = move_new(from, to) {
+            if went_along(from) {
+                continue;
+            }
+            for (from, to) in moves[..n].iter().rev() {
+                let _ = move_new(to, from);
+            }
+            return Err(e);
+        }
+    }
+    Ok(joined)
+}
+
+/// Whether `at` is where macOS keeps a file's attributes on a disk with none, and
+/// has gone where that file did.
+fn went_along(at: &Path) -> bool {
+    is_beside_a_file(at) && fs::symlink_metadata(at).is_err()
+}
+
+fn is_beside_a_file(at: &Path) -> bool {
+    at.file_name()
+        .is_some_and(|name| name.as_encoded_bytes().starts_with(b"._"))
+}
+
+/// Each move that brings what `from` holds into the folder `to`, and each folder
+/// that is in both, outermost first. An error when something else is.
+fn what_goes_where(
+    from: &Path,
+    to: &Path,
+    moves: &mut Vec<(PathBuf, PathBuf)>,
+    joined: &mut Vec<(PathBuf, u32)>,
+) -> io::Result<()> {
+    let listed = fs::read_dir(from)?.map(|entry| entry.map(|entry| entry.path()));
+    let mut listed = listed.collect::<io::Result<Vec<_>>>()?;
+    // The file first, whose move takes the other along.
+    listed.sort_by_key(|at| is_beside_a_file(at));
+    for from in listed {
+        let to = to.join(from.file_name().expect("it was listed"));
+        let is_folder = |at: &Path| fs::symlink_metadata(at).is_ok_and(|there| there.is_dir());
+        if !is_folder(&from) || !is_folder(&to) {
+            nothing_at(&to)?;
+            moves.push((from, to));
+            continue;
+        }
+        let mode = fs::symlink_metadata(&from)?.permissions().mode() & 0o7777;
+        // To read it and to take from it.
+        fs::set_permissions(&from, Permissions::from_mode(0o700))?;
+        joined.push((to.clone(), mode));
+        what_goes_where(&from, &to, moves, joined)?;
+    }
+    Ok(())
+}
+
+/// An error when there is something at `at`, a link that leads nowhere too.
+fn nothing_at(at: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(at) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(io::Error::new(e.kind(), format!("{}: {e}", at.display()))),
+        Ok(_) => Err(already(at)),
+    }
+}
+
+fn already(at: &Path) -> io::Error {
+    let why = format!("{} already exists", at.display());
+    io::Error::new(io::ErrorKind::AlreadyExists, why)
+}
+
+/// Rename `from`, made by spyc, to `to`, where nothing is. It keeps its mode, and
+/// the flags and the ACL the system gave it.
+fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+    let kept = kept::let_go(from);
+    // A folder moves to another only when its owner may write in it.
+    let there = fs::symlink_metadata(from)?;
+    let mode = there.permissions().mode();
+    let closed = there.is_dir() && mode & 0o200 == 0;
+    if closed {
+        fs::set_permissions(from, Permissions::from_mode(mode | 0o200))?;
+    }
+    let moved = rename_new(from, to);
+    let at = if moved.is_ok() { to } else { from };
+    if closed {
+        let _ = fs::set_permissions(at, Permissions::from_mode(mode));
+    }
+    if let Some(kept) = kept {
+        kept.give_back();
+    }
+    moved
+}
+
+/// Rename `from` to `to` if nothing is there. A filesystem that can't do that in one
+/// step is asked first, so that there a file put in the way between the two is
+/// replaced.
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    use rustix::io::Errno;
+    match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+        Err(Errno::INVAL | Errno::NOTSUP | Errno::NOSYS) => {
+            nothing_at(to)?;
+            fs::rename(from, to)?;
+        }
+        Err(Errno::EXIST) => return Err(already(to)),
+        done => done?,
+    }
+    atomic::did(atomic::Step::Renamed);
+    Ok(())
+}

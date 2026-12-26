@@ -16,7 +16,8 @@
 //! Single regular files and directory trees use the same shape so
 //! there's only one read/write code path. tar's `HeaderMode::Complete`
 //! captures mode bits (chmod), mtime, and (best-effort) UID/GID;
-//! restore opts in to `set_preserve_permissions(true)` and
+//! restore (`fs::ops::unpack_new`) opts in to
+//! `set_preserve_permissions(true)` and
 //! `set_preserve_mtime(true)`. Symlinks are preserved as symlinks.
 //! xattrs / ACLs / macOS resource forks are NOT preserved — adding
 //! them later requires PAX extensions in the tar header and is
@@ -247,24 +248,19 @@ impl Graveyard {
         Ok(entry)
     }
 
-    /// Restore `entry`'s tarball into `dest_dir`. Refuses to
-    /// overwrite existing files (`set_overwrite(false)`) — caller
-    /// can flash a clear error and let the user pick a different
-    /// destination. Preserves mode bits and mtime.
+    /// Restore `entry`'s tarball into `dest_dir`: all of it, once it
+    /// is unpacked beside its place, or none. Refuses to overwrite
+    /// existing files — caller can flash a clear error and let the
+    /// user pick a different destination. Preserves mode bits and
+    /// mtime.
     pub fn restore(entry: &Entry, dest_dir: &Path) -> std::io::Result<()> {
         let dir = graveyard_dir()
             .ok_or_else(|| std::io::Error::other("no $HOME / $XDG_STATE_HOME for graveyard"))?;
         let tar_path = dir.join(format!("{}.tar.zst", entry.id));
         let (tar_file, _) = crate::state::private::open_stored(&tar_path)?;
         let zstd_reader = zstd::stream::read::Decoder::new(tar_file)?;
-        let mut archive = tar::Archive::new(Halfway(zstd_reader, 0));
-        archive.set_preserve_permissions(true);
-        archive.set_preserve_mtime(true);
-        // Don't clobber: if a path under dest_dir already exists,
-        // tar errors and we surface the failure to the user.
-        archive.set_overwrite(false);
         std::fs::create_dir_all(dest_dir)?;
-        archive.unpack(dest_dir)
+        crate::fs::ops::unpack_new(zstd_reader, &entry.filename, dest_dir)
     }
 
     /// Delete `entry`'s spyc artifacts (.json and .tar.zst). Used
@@ -396,23 +392,6 @@ fn trash_all(paths: &[PathBuf]) -> Result<(), trash::Error> {
 #[cfg(not(target_os = "macos"))]
 fn trash_all(paths: &[PathBuf]) -> Result<(), trash::Error> {
     trash::delete_all(paths)
-}
-
-/// What an entry's tarball is read through: a test's hold (`restore.halfway`) once
-/// some of it has been.
-struct Halfway<R>(R, usize);
-
-const HALFWAY: usize = 64 * 1024;
-
-impl<R: std::io::Read> std::io::Read for Halfway<R> {
-    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
-        let before = self.1;
-        self.1 += self.0.read(into)?;
-        if before < HALFWAY && self.1 >= HALFWAY {
-            crate::pause::at_once_made("restore.halfway");
-        }
-        Ok(self.1 - before)
-    }
 }
 
 fn graveyard_dir() -> Option<PathBuf> {
@@ -696,6 +675,22 @@ mod tests {
             assert_eq!(names(&proj.join("sub")), ["b.txt"]);
             let b = std::fs::read_to_string(proj.join("sub/b.txt")).unwrap();
             assert_eq!(b, "newer");
+        });
+    }
+
+    /// One of which a part can't go in is left as it was too, and the cause is said.
+    #[test]
+    fn a_folder_that_cant_all_go_in_adds_nothing() {
+        crate::state::with_state_root(fresh_root().path(), || {
+            let (entry, dest) = removed_folder(|_| {});
+            let proj = dest.path().join("proj");
+            std::fs::create_dir_all(proj.join("sub")).unwrap();
+            set_mode(&proj.join("sub"), 0o555);
+            let why = Graveyard::restore(&entry, dest.path()).unwrap_err();
+            set_mode(&proj.join("sub"), 0o755);
+            assert!(why.to_string().contains("Permission denied"), "{why}");
+            assert_eq!(names(&proj), ["sub"], "{why}");
+            assert_eq!(names(&proj.join("sub")), [] as [&str; 0]);
         });
     }
 
