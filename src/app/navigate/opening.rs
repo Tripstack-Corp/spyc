@@ -81,14 +81,20 @@ impl App {
     }
 
     /// Run a `:` command line on what its prompt was opened on. A folder it
-    /// goes to opens in that column, though another has the focus by now.
+    /// goes to opens in that column, though another has the focus by now. An
+    /// archive is mounted for the user at the list only, as for `J`.
     pub(in crate::app) fn run_typed_command(&mut self, line: &str) -> Vec<Effect> {
         let effects = self.dispatch_command(line);
         if self.state.asked_side() == self.state.focused_side() {
             return effects;
         }
         let there = |effect| match effect {
-            Effect::ChangeDir { .. } => {
+            Effect::ChangeDir { ref path, .. } => {
+                let path = self.state.asked_dir().join(path);
+                if self.unmounted_archive_of(&path).is_some() {
+                    self.say_not_opened(&path);
+                    return None;
+                }
                 let op = self.ask_for_folder(folder_wanted(effect)?)?;
                 Some(Effect::FileOp(op))
             }
