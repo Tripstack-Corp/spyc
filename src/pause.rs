@@ -6,7 +6,9 @@
 //! already taken (#1448), and a spyc giving its session up (#1943):
 //! `release.answer`, its socket thread holding the loop's answer to
 //! `spyc/release` before it writes it, `release.written`, once that write
-//! has returned, `release.severed`, every jar let go and the context files
+//! has returned, `upgrade.answer` and `shutdown.answer`, the same thread
+//! holding the answer to `spyc/upgrade` and `spyc/shutdown` (#2697),
+//! `release.severed`, every jar let go and the context files
 //! still there (a `^d` and an `:upgrade` pass it too, #2164), and
 //! `release.let-go`, every jar let go and the context
 //! files removed, before spyc quits (#2155); `move.resaved`, `:detach

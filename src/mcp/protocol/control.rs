@@ -166,18 +166,22 @@ pub(super) fn request(
     }
     match method {
         RELEASE_METHOD => release(w, id, tx, conn),
-        UPGRADE_METHOD => match ask_within(tx, McpCommand::Upgrade, UPGRADE_ANSWER_WAIT) {
-            Ok(answer) => send_result(w, id, answer),
-            // The loop may yet take the upgrade up (`accept_upgrade`), so
-            // this is no refusal (#1492).
-            Err(NotAnswered::Late) => send_error(
-                w,
-                id.clone(),
-                LOOP_DIDNT_ANSWER,
-                "spyc's loop didn't answer spyc/upgrade in time, and may still upgrade",
-            ),
-            Err(why) => send_error(w, id.clone(), -32000, &why.to_string()),
-        },
+        UPGRADE_METHOD => {
+            let asked = ask_within(tx, McpCommand::Upgrade, UPGRADE_ANSWER_WAIT);
+            crate::pause::at("upgrade.answer");
+            match asked {
+                Ok(answer) => send_result(w, id, answer),
+                // The loop may yet take the upgrade up (`accept_upgrade`), so
+                // this is no refusal (#1492).
+                Err(NotAnswered::Late) => send_error(
+                    w,
+                    id.clone(),
+                    LOOP_DIDNT_ANSWER,
+                    "spyc's loop didn't answer spyc/upgrade in time, and may still upgrade",
+                ),
+                Err(why) => send_error(w, id.clone(), -32000, &why.to_string()),
+            }
+        }
         UNWRITTEN_METHOD => {
             match ask_within(tx, McpCommand::UnwrittenArchives, UPGRADE_ANSWER_WAIT) {
                 Ok(answer) => send_as_is(w, id, &answer),
@@ -187,6 +191,7 @@ pub(super) fn request(
         _ => {
             let drop = archives(&params["drop"]);
             tell(tx, McpCommand::Shutdown { drop });
+            crate::pause::at("shutdown.answer");
             send_result(w, id, json!({}))
         }
     }
