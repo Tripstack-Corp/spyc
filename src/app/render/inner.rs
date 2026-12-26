@@ -289,9 +289,7 @@ impl App {
             return false;
         };
         let rows = self.view.chrome_rows.borrow();
-        let holds = |row: &&crate::app::mouse::ChromeRow| {
-            matches!(&row.line.spans[..], [text] if text.content == flash.text)
-        };
+        let holds = |row: &&crate::app::mouse::ChromeRow| matches!(&row.line.spans[..], [text] if text.content == flash.text);
         let Some(row) = rows.iter().find(holds) else {
             return false;
         };

@@ -25,7 +25,11 @@ impl App {
         }
         if self.view.project().scroll_pager.is_some() {
             // `Esc` is the scrollback's only while the keyboard is on it.
-            let leave = if self.state.pane_focused() { "Esc" } else { "^a j, then Esc," };
+            let leave = if self.state.pane_focused() {
+                "Esc"
+            } else {
+                "^a j, then Esc,"
+            };
             self.state.flash_error(format!(
                 "quick select labels the live pane: press {leave} to leave the scrollback first"
             ));
