@@ -297,7 +297,7 @@ fn one_unreadable(on: &mut Loop, a_folder: bool) -> [PathBuf; 3] {
     }
     std::fs::write(shut, "text\n").unwrap();
     std::fs::write(after, "text\n").unwrap();
-    std::fs::set_permissions(shut, std::fs::Permissions::from_mode(0)).unwrap();
+    std::fs::set_permissions(shut, std::fs::Permissions::from_mode(0o000)).unwrap();
     on.app.state.refresh_listing();
     paths
 }
