@@ -90,7 +90,7 @@ codex_daemon = false           # false: codex panes run `--no-daemon`, so their 
 preview_pasted_images = true   # keep a copy of images you paste into an agent pane, for `^a g`
 claude_esc_guard = true        # drop a bare Esc that would interrupt a working Claude in vim NORMAL mode
 ctrl_w_prefix = true           # ^w is a pane prefix like ^a; false sends a focused pane's ^w to its program
-agent_hud = "off"             # "off", "compact", or "full"; only your own files decide
+agent_hud = "full"            # "off", "compact" or "full"; only your own files decide
 agent_hud_resets = "clock"    # when a plan window resets: "clock" (3:40pm, Thu 9am) or "countdown" (2h05m)
 jars = true                   # run each tab's program in a spyc-jar, which outlives spyc; false: none, programs end with spyc
                               # (your own files only; with no usable spyc-jar, spyc offers to run without)
@@ -139,7 +139,7 @@ flash, and a live reload keeps the config it already had.
 
 ### Agent HUD — `[pane] agent_hud`
 
-The native agent strip below a Codex, Claude Code or Antigravity tab is **off by default**: `agent_hud = "compact"` (two rows) or `"full"` (four) in `~/.spycrc.toml`, or `:agent hud off|compact|full` for the session, and `agent_hud_resets` picks clock times or countdowns. What each row shows and where its facts come from: [`docs/config/agent-hud.md`](docs/config/agent-hud.md).
+The native agent strip below a Codex, Claude Code or Antigravity tab is **on and full by default** (four rows, fewer in a small pane): `agent_hud = "off"` or `"compact"` (two rows) in `~/.spycrc.toml`, or `:agent hud off|compact|full` for the session, and `agent_hud_resets` picks clock times or countdowns. What each row shows and where its facts come from: [`docs/config/agent-hud.md`](docs/config/agent-hud.md).
 
 ### Colour depth — `[layout] color_depth`
 

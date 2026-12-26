@@ -43,6 +43,9 @@ quick-select and `y` in the pager are the mouse-free yank paths.
   the left or right column, and dim the inactive one, then close the split
   beside a preview, or close the second commander beside one. The keyboard
   stays where it was.
+- **On the agent strip** under an agent's pane, the `agent strip` menu opens:
+  hide it (`:agent hud off`), show two rows or four, and where each figure
+  comes from. The keyboard stays where it was.
 - **On an open pager**, the pager takes the keyboard and its menu opens,
   titled with the pager's title. A running `!` capture's menu, opened
   anywhere on screen, offers background (`^Z`), interrupt (`^C`) and kill

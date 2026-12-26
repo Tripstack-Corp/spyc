@@ -52,12 +52,49 @@ pub struct HudLayout {
 /// The strip's first row: the rule between the agent and the strip.
 const RULE: u16 = 1;
 
-pub fn partition(rect: Rect, requested: AgentHudMode) -> HudLayout {
-    let rows = match requested {
-        AgentHudMode::Off => 0,
-        _ if rect.width == 0 || rect.height < 8 + RULE => 0,
-        AgentHudMode::Full if rect.height >= 10 + RULE => 4 + RULE,
-        _ => 2 + RULE,
+/// The rows an agent keeps above a strip the user asked for.
+const ASKED_KEEPS: u16 = 6;
+/// The rows an agent keeps above one nobody asked for: the tallest question an
+/// agent is known to ask at an ordinary width (`codex-approval-exec.txt`), so
+/// the strip never cuts one off.
+const UNASKED_KEEPS: u16 = 14;
+/// A narrower pane gets no strip nobody asked for: the same question wraps to
+/// 19 rows at 40 columns, where the strip has room for little but the model.
+const UNASKED_COLS: u16 = 50;
+
+/// The strip a tab is to have, before its pane's size is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Strip {
+    /// The mode the user's file or `:agent hud` names.
+    Asked(AgentHudMode),
+    /// The default mode, which the user named nowhere.
+    Unasked,
+}
+
+impl Strip {
+    pub const NONE: Self = Self::Asked(AgentHudMode::Off);
+}
+
+impl From<AgentHudMode> for Strip {
+    fn from(mode: AgentHudMode) -> Self {
+        Self::Asked(mode)
+    }
+}
+
+/// `rect` shared between the agent and its strip. Full gives way to compact,
+/// then the strip and its rule go, before the agent has fewer rows than the
+/// strip is to leave it.
+pub fn partition(rect: Rect, strip: impl Into<Strip>) -> HudLayout {
+    let (mode, keeps) = match strip.into() {
+        Strip::Asked(mode) => (mode, ASKED_KEEPS),
+        Strip::Unasked if rect.width < UNASKED_COLS => (AgentHudMode::Off, 0),
+        Strip::Unasked => (AgentHudMode::default(), UNASKED_KEEPS),
+    };
+    let fits = |rows| rect.width != 0 && rect.height >= rows + RULE + keeps;
+    let rows = match mode {
+        AgentHudMode::Full if fits(4) => 4 + RULE,
+        AgentHudMode::Compact | AgentHudMode::Full if fits(2) => 2 + RULE,
+        _ => 0,
     };
     let child = Rect {
         height: rect.height.saturating_sub(rows),
@@ -82,8 +119,16 @@ pub const fn shown_mode(strip: Rect) -> AgentHudMode {
 
 /// The dim rule that heads the strip, so it reads as spyc's text rather than
 /// more of the agent's footer.
-pub fn rule(width: u16, theme: &Theme) -> Line<'static> {
-    let mut span = Palette::of(theme).label(&"─".repeat(usize::from(width)));
+///
+/// `hint` ends it, where there is room for half a rule before it.
+pub fn rule(width: u16, hint: Option<&str>, theme: &Theme) -> Line<'static> {
+    let width = usize::from(width);
+    let hint = hint
+        .map(|hint| format!(" {hint} ─"))
+        .filter(|hint| display_width(hint) * 2 <= width)
+        .unwrap_or_default();
+    let line = "─".repeat(width - display_width(&hint)) + &hint;
+    let mut span = Palette::of(theme).label(&line);
     if theme.mono {
         span.style.fg = Some(Color::Reset);
     }
@@ -209,6 +254,9 @@ pub struct HudView<'a> {
     pub resets: crate::config::AgentHudResets,
     pub hooks: Hooks,
     pub mcp_connections: usize,
+    /// Each row says what it will hold: the agent has nothing to show yet, and
+    /// the user didn't ask for the strip.
+    pub introduce: bool,
 }
 
 pub fn lines(
@@ -222,6 +270,7 @@ pub fn lines(
     }
     let p = Palette::of(theme);
     let agent = match view.metrics {
+        _ if view.introduce => introduction(view.metrics, p),
         Metrics::Codex(snapshot) => codex::rows(snapshot, view, p),
         Metrics::Claude {
             snapshot,
@@ -242,7 +291,9 @@ pub fn lines(
         mode_row.cells.push(mcp(view.mcp_connections, p));
         mode_row.cells.extend(claude::organization(view, p));
         mode_row.cells.extend(agy::plan_tier(view, p));
-        mode_row.trailer = claude::subagents(view, p).or_else(|| agy::subagents(view, p));
+        mode_row.trailer = claude::subagents(view, p)
+            .or_else(|| agy::subagents(view, p))
+            .or(mode_row.trailer);
         rows.push(agent.tools);
         match thinking_row(view, p) {
             // The mode row still sizes the columns, so none moves as the
@@ -280,6 +331,28 @@ struct AgentRows {
     tools: Row,
     /// The template appends the health cells.
     mode: Row,
+}
+
+/// The rows of an agent with nothing to show yet, each saying what it will.
+fn introduction(metrics: Metrics<'_>, p: Palette) -> AgentRows {
+    let row = |heading: &str, says: &str| Row {
+        cells: vec![Field(vec![p.heading(heading)])],
+        trailer: Some(Trailer::Field(Field(vec![p.label(says)]))),
+    };
+    let usage = |says| row("context", says);
+    let (usage, tools, mode) = match metrics {
+        Metrics::Codex(_) => (
+            usage("once it answers: tokens by request, turn and thread, and plan limits"),
+            row("recent", "the tools it called last and what failed"),
+            row("mode", "what it may do unasked"),
+        ),
+        Metrics::Claude { .. } | Metrics::Agy { .. } => (
+            usage("once it answers: tokens in use, cache hits and plan limits"),
+            row("tools", "calls made, failures and what runs now"),
+            row("agents", "subagents and background work"),
+        ),
+    };
+    AgentRows { usage, tools, mode }
 }
 
 #[derive(Default)]
@@ -900,6 +973,7 @@ mod tests {
             resets: crate::config::AgentHudResets::Clock,
             hooks: Hooks::Unverified,
             mcp_connections: 0,
+            introduce: false,
         }
     }
 
@@ -998,6 +1072,7 @@ mod tests {
             resets: crate::config::AgentHudResets::Clock,
             hooks: Hooks::Reported,
             mcp_connections: 1,
+            introduce: false,
         }
     }
 
@@ -1364,6 +1439,40 @@ mod tests {
         );
     }
 
+    /// A strip nobody asked for leaves the agent more: its tallest known
+    /// question fits, and in a narrow pane there is none.
+    #[test]
+    fn an_unasked_strip_leaves_the_agent_room_for_its_questions() {
+        let question = include_str!("../../tests/fixtures/codex-approval-exec.txt");
+        let tallest = u16::try_from(question.lines().count()).unwrap();
+        let strip = |width, height| {
+            let parts = partition(Rect::new(0, 0, width, height), Strip::Unasked);
+            assert_eq!(
+                parts.child.height + parts.strip.map_or(0, |s| s.height),
+                height
+            );
+            assert!(parts.strip.is_none() || parts.child.height >= tallest);
+            parts.strip.map(|s| s.height)
+        };
+        for height in 0..60 {
+            strip(120, height);
+        }
+        assert_eq!(strip(120, tallest + 2), None);
+        assert_eq!(strip(120, tallest + 3), Some(3), "compact first");
+        assert_eq!(strip(120, tallest + 5), Some(5), "then full");
+        assert_eq!(strip(UNASKED_COLS - 1, 60), None);
+        assert_eq!(strip(UNASKED_COLS, 60), Some(5));
+    }
+
+    #[test]
+    fn a_rule_is_as_wide_as_the_strip_with_its_hint_or_without_room_for_it() {
+        for width in 0..=60 {
+            let line = rule(width, Some("a hint"), &Theme::default()).to_string();
+            assert_eq!(display_width(&line), usize::from(width));
+            assert_eq!(line.ends_with("─ a hint ─"), width >= 18, "{width}: {line}");
+        }
+    }
+
     #[test]
     fn unknown_context_stays_unknown_even_when_lifetime_tokens_exceed_the_window() {
         let at = "2026-10-13T12:00:00Z".parse().unwrap();
@@ -1454,6 +1563,7 @@ mod tests {
             resets: crate::config::AgentHudResets::Clock,
             hooks,
             mcp_connections: 1,
+            introduce: false,
         }
     }
 

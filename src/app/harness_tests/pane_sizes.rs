@@ -14,21 +14,21 @@ use std::path::Path;
 use std::time::Duration;
 
 /// A full-height split, which narrows the pane below column `a`.
-const SPLIT: state::VSplit = state::VSplit {
+pub(super) const SPLIT: state::VSplit = state::VSplit {
     width_pct: 50,
     mode: state::VsplitMode::FullHeight,
     focus: state::Side::Left,
 };
 
 /// Draw a frame, as the loop does after each change.
-fn frame(app: &mut App) {
+pub(super) fn frame(app: &mut App) {
     let (cols, rows) = app.view.term_size;
     let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
     terminal.draw(|f| app.render(f)).unwrap();
 }
 
 /// The pane the active tab is drawn in, as (rows, cols).
-fn shown(app: &App) -> (u16, u16) {
+pub(super) fn shown(app: &App) -> (u16, u16) {
     let (cols, rows) = app.view.term_size;
     let pane = app.frame_layout(Rect::new(0, 0, cols, rows)).pane;
     let pane = pane.expect("a pane is drawn");
@@ -36,7 +36,7 @@ fn shown(app: &App) -> (u16, u16) {
 }
 
 /// The sizes tab `index`'s program was told since this was last asked.
-fn told(app: &mut App, index: usize) -> Vec<(u16, u16)> {
+pub(super) fn told(app: &mut App, index: usize) -> Vec<(u16, u16)> {
     std::mem::take(&mut tabs(app).tabs_mut()[index].pane.host.told)
 }
 
@@ -56,7 +56,7 @@ fn with_tabs(test: impl FnOnce(&mut App, &Path)) {
         let mut app = App::test_app(dir.clone());
         app.view.term_size = (120, 40);
         let project = app.state.active_project_mut();
-        project.config.pane.agent_hud = AgentHudMode::Compact;
+        project.config.pane.agent_hud = Some(AgentHudMode::Compact);
         project.vsplit = Some(SPLIT);
         project.pane.pane_height_pct = 60;
         open(&mut app, &dir, false);
@@ -171,8 +171,8 @@ fn a_split_or_strip_that_comes_or_goes_tells_one_size() {
         let changes: [fn(&mut state::Project); 4] = [
             |p| p.vsplit = None,
             |p| p.vsplit = Some(SPLIT),
-            |p| p.config.pane.agent_hud = AgentHudMode::Off,
-            |p| p.config.pane.agent_hud = AgentHudMode::Full,
+            |p| p.config.pane.agent_hud = Some(AgentHudMode::Off),
+            |p| p.config.pane.agent_hud = Some(AgentHudMode::Full),
         ];
         for (n, change) in changes.iter().enumerate() {
             change(app.state.active_project_mut());

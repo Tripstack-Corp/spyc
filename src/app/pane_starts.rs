@@ -655,6 +655,7 @@ impl App {
         let retake = matches!(taking, Taking::Retake(..));
         let kept = launch.kept;
         let (jarred, watch) = jar::starting_watched(taking.note(), socket.as_deref(), size);
+        self.may_keep_its_agents_size(&watch, &launch.command);
         // What the tab knew of its program (#1582). A retake's tab keeps its own.
         let replaced = match &taking {
             Taking::Start {
@@ -827,7 +828,13 @@ impl App {
                 }
             }
         };
-        let _ = pane.resize(size.0, size.1);
+        let has = pane.host.last_size;
+        entry.info.size_kept = pane.adopted() && has != size && start.keeps(has);
+        if entry.info.size_kept {
+            super::shell_agents::schedule_look(&mut entry.info, std::time::Instant::now());
+        } else {
+            let _ = pane.resize(size.0, size.1);
+        }
         // What the tab's start says once it has started the program.
         let ran = started && !pane.detached() && !pane.adopted();
         let notes = std::mem::take(&mut entry.info.when_started);

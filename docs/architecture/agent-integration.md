@@ -144,7 +144,7 @@ closed tabs are discarded. Pending image bytes remain in memory only.
 
 ## Native agent HUD
 
-The optional strip is a visible consumer of `codex_metrics` for a Codex tab,
+The strip is a visible consumer of `codex_metrics` for a Codex tab,
 `claude_metrics` for a Claude Code tab and `agy_metrics` for an agy tab, not an
 activity authority. Claude's and agy's readers fill one set of types,
 `agent::metrics`, whose token counts are disjoint; Codex's overlap, so it keeps
@@ -192,6 +192,10 @@ tool it runs now.
 wrapping. Its child rectangle is shared by PTY resize, draw, mouse routing,
 scrollback and held-grid selection. A geometry change cancels a held pane drag
 without forwarding its remaining events. Fullscreen images disable the strip.
+A strip's rows are known before its program starts (`App::strip_for`), from the
+agent, the mode asked for and `TabInfo::feeds_strip`, never from what has been
+collected: a program started, restored or taken back from its jar has the size it
+is drawn at, and is told none as figures arrive.
 `ui::agent_hud` budgets grapheme widths and escapes control characters in labels.
 Drawing reads cached facts and timestamps. Metric landings compare the same
 visible projection the renderer uses, so hidden fields cause no repaint. One

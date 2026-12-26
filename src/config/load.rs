@@ -366,7 +366,7 @@ impl Config {
         if trust == Trust::Trusted
             && let Some(mode) = file.agent_hud
         {
-            self.pane.agent_hud = mode;
+            self.pane.agent_hud = Some(mode);
         }
         if trust == Trust::Trusted
             && let Some(b) = file.jars

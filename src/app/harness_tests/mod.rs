@@ -542,6 +542,7 @@ mod codex_questions;
 mod column_state;
 mod ctrl_w;
 mod cwd_file;
+mod default_strip;
 mod disk_tree;
 mod esc_guard;
 mod file_work;

@@ -91,7 +91,7 @@ fn summary(effects: &[Effect]) -> Option<String> {
 fn hud_row(app: &mut App) -> String {
     app.view.term_size = (160, 40);
     let project = app.state.active_project_mut();
-    project.config.pane.agent_hud = AgentHudMode::Compact;
+    project.config.pane.agent_hud = Some(AgentHudMode::Compact);
     project.pane.pane_height_pct = 50;
     let rect = app
         .frame_layout(Rect::new(0, 0, 160, 40))

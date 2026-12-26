@@ -222,6 +222,8 @@ pub struct AgentHudState {
     pub update: Option<Update>,
     pub as_of: Option<Timestamp>,
     pub work: (u64, u64),
+    /// The session's file was missing and is being looked up again.
+    pub looked_again: bool,
     next_generation: u64,
     retry_due: bool,
 }
@@ -235,14 +237,15 @@ impl AgentHudState {
         }
     }
 
-    /// The mode in force: this session's choice, else the config file's.
-    pub fn mode(&self, preference: AgentHudMode) -> AgentHudMode {
-        self.choice.unwrap_or(preference)
+    /// The mode asked for: this session's choice, else the config file's.
+    /// `None` when neither names one.
+    pub fn mode(&self, preference: Option<AgentHudMode>) -> Option<AgentHudMode> {
+        self.choice.or(preference)
     }
 
     /// A reload that changes the file's own preference is the newer word, so
     /// it replaces the choice; any other reload keeps it.
-    pub fn config_reloaded(&mut self, before: AgentHudMode, after: AgentHudMode) {
+    pub fn config_reloaded(&mut self, before: Option<AgentHudMode>, after: Option<AgentHudMode>) {
         if before != after {
             self.choice = None;
         }
@@ -280,10 +283,11 @@ impl AgentHudState {
         if unchanged {
             return None;
         }
-        Some(
-            self.replace_target(target)
-                .map_or(ConsumerChange::Stop, ConsumerChange::Start),
-        )
+        let same = |target: &Target| self.binding.as_ref().is_some_and(|b| target.matches(b));
+        let again = retry && target.as_ref().is_some_and(same);
+        let binding = self.replace_target(target);
+        self.looked_again = again;
+        Some(binding.map_or(ConsumerChange::Stop, ConsumerChange::Start))
     }
 
     /// A new consumer generation never reuses a cancelled worker's binding.
@@ -291,6 +295,7 @@ impl AgentHudState {
         self.update = None;
         self.work = (0, 0);
         self.retry_due = false;
+        self.looked_again = false;
         self.binding = target.and_then(|target| {
             // An exhausted counter cancels instead of reusing an old incarnation.
             self.next_generation = self.next_generation.checked_add(1)?;
@@ -506,18 +511,23 @@ mod tests {
     #[test]
     fn a_choice_outranks_the_file_until_the_file_itself_changes() {
         let mut model = AgentHudState::default();
-        assert_eq!(model.mode(AgentHudMode::Off), AgentHudMode::Off);
+        let (off, compact) = (Some(AgentHudMode::Off), Some(AgentHudMode::Compact));
+        assert_eq!(model.mode(off), off);
+        assert_eq!(model.mode(None), None, "neither names one");
         model.choice = Some(AgentHudMode::Full);
-        assert_eq!(model.mode(AgentHudMode::Off), AgentHudMode::Full);
-        model.config_reloaded(AgentHudMode::Off, AgentHudMode::Off);
+        assert_eq!(model.mode(off), Some(AgentHudMode::Full));
+        model.config_reloaded(off, off);
         assert_eq!(
             model.choice,
             Some(AgentHudMode::Full),
             "an unrelated edit keeps it"
         );
-        model.config_reloaded(AgentHudMode::Off, AgentHudMode::Compact);
+        model.config_reloaded(off, compact);
         assert_eq!(model.choice, None, "editing agent_hud is the newer word");
-        assert_eq!(model.mode(AgentHudMode::Compact), AgentHudMode::Compact);
+        assert_eq!(model.mode(compact), compact);
+        model.choice = Some(AgentHudMode::Full);
+        model.config_reloaded(compact, None);
+        assert_eq!(model.choice, None, "so is taking the line out");
     }
 
     #[test]

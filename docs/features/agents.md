@@ -296,9 +296,11 @@ Manage it in-app with `:skill`:
 
 ## Native agent HUD
 
-`:agent hud compact` enables a two-row strip, under a dim rule, below the active
-Codex, Claude Code, or Antigravity pane; `:agent hud full` adds a tools row and a
-mode row.
+A four-row strip sits under a dim rule below the active Codex, Claude Code or
+Antigravity pane: the agent's state, its usage, its tools and its mode.
+`:agent hud compact` keeps the first two rows and `:agent hud off` hides it, for
+the session; `[pane] agent_hud` in `~/.spycrc.toml` decides for every one, and a
+right-click on the strip offers the same.
 Every agent shares one layout of aligned, coloured columns, led by the tab's
 own activity dot, its session and model, with a `waiting` agent's note at the
 end of the row, or what a blocked one waits on (`Bash`, `question`, `plan`, `command`,
@@ -339,7 +341,8 @@ throughput (`t/s`), and on the mode row `background`, `queued`, approval mode,
 `:agent hud off` stops collection; `:agent hud dump` (or
 `info`), or a double-click on the strip, opens saveable source and freshness
 diagnostics with every tool's tally. A drag across the strip copies its text.
-The strip always leaves the agent at least six rows, and costs nothing while
+A small or narrow pane has a compact strip or none, so the agent keeps 14 rows,
+or six under a mode you asked for, and the strip costs nothing while
 the agent is idle. See [configuration and source semantics](../config/agent-hud.md#agent-hud--pane-agent_hud)
 for the home-only preference and size fallbacks.
 

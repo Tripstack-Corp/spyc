@@ -591,7 +591,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 ":agent hud off|compact|full",
-                "native Codex / Claude Code / Antigravity strip (off by default)",
+                "strip under Codex, Claude Code and Antigravity tabs (full by default; or right-click it)",
             ),
             (
                 ":agent hud info|dump",

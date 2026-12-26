@@ -177,11 +177,12 @@ impl Pane {
         // A program taken back from its jar: its pane starts from the jar's
         // snapshot, and the replay brings it up to date; the jar says, when it
         // answers, who turned the kitty keyboard flags in force on.
+        let size = host.last_size;
         let (snapshot, kitty_owner) = host.take_adoption().map_or((None, None), |a| {
             let _ = a.kitty_wake.set(std::sync::Arc::clone(&wake));
             (a.snapshot, Some(a.kitty_owner))
         });
-        let parser = starting_engine(snapshot.as_ref(), marked, (rows, cols));
+        let parser = starting_engine(snapshot.as_ref(), marked, size);
         let mut pane = Self::adopt(host, parser, wake);
         pane.kitty_owner_asked = kitty_owner;
         pane.host.finish_start(unfinished);

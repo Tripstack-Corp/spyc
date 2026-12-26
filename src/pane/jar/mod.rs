@@ -369,6 +369,9 @@ pub struct Adoption {
     pub kitty_owner: KittyOwnerAnswer,
     /// Wakes the loop once that answer has come: set when the pane is built.
     pub kitty_wake: KittyWake,
+    /// The (rows, cols) the program has: the tab's, or its own
+    /// ([`Watch::may_keep`]).
+    pub size: (u16, u16),
 }
 
 /// A tab's stand-ins while its jar starts or is taken back: `note` on its
