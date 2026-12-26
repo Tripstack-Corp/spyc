@@ -314,7 +314,7 @@ impl App {
 
     /// Whether the active project's tab at `tab_idx` runs codex whose launch
     /// home isn't known yet.
-    pub(super) fn codex_home_unknown(&self, tab_idx: usize) -> bool {
+    fn codex_home_unknown(&self, tab_idx: usize) -> bool {
         self.runtime
             .project()
             .pane_tabs

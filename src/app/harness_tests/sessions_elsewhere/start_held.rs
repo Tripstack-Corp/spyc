@@ -131,7 +131,7 @@ fn start_held_starts_every_held_tab_once() {
     });
 }
 
-/// A tab started or closed while the question is up isn't started again.
+/// A tab started while the question is up isn't started again.
 #[test]
 fn a_tab_gone_since_the_question_is_not_started_again() {
     with_a_copy(|app, dir| {
@@ -147,7 +147,8 @@ fn a_tab_gone_since_the_question_is_not_started_again() {
     });
 }
 
-/// Another project's held tabs stay held, and aren't asked about.
+/// Another project's held tabs stay held, and aren't asked about, though
+/// the one in view has one, which starts.
 #[test]
 fn another_projects_held_tabs_stay_held() {
     with_a_copy(|app, dir| {
@@ -156,10 +157,24 @@ fn another_projects_held_tabs_stay_held() {
         std::fs::create_dir_all(&home).expect("make q");
         let q = app.add_test_project(&home);
         app.make_active(q);
+        assert!(app.open_pane_tab_in(&noting(&dir.join("q-ran")), &home));
+        let info = tabs(app).active_info_mut();
+        info.copy_of = Some(elsewhere::HOST.into());
+        tabs(app)
+            .active_mut()
+            .shutdown_reporting(std::time::Duration::from_millis(500), || {});
+        std::fs::remove_file(dir.join("q-ran")).ok();
         let _ = app.dispatch_command("start-held");
-        assert!(!asks(app), "it asks about another project's tabs");
+        assert!(asks(app), "{:?}", app.flash_text());
+        assert!(drawn(app).contains("Start 1 held tab?"), "{}", drawn(app));
+        press(app, KeyCode::Char('y'));
+        eventually("its own held tab to start", || {
+            app.apply_pane_starts();
+            std::fs::read_to_string(dir.join("q-ran")).is_ok_and(|s| s.ends_with('\n'))
+        });
         app.make_active(copy);
         assert_eq!(held(app), [false, true, true]);
+        assert!(!dir.join("one").exists() && !dir.join("two").exists());
     });
 }
 

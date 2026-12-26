@@ -107,7 +107,11 @@ impl App {
             let Some(idx) = self.tab_position(&tab.id) else {
                 continue;
             };
-            if self.codex_home_unknown(idx) {
+            // As `^a R` refuses one (`restart_active_tab_now`).
+            let codex = crate::state::sessions::AgentKind::Codex;
+            let tabs = self.runtime.project().pane_tabs.as_ref();
+            let no_home = tabs.is_some_and(|t| t.tabs()[idx].info.codex_home.is_none());
+            if no_home && crate::agent::detect(&tab.command).kind() == codex {
                 continue;
             }
             self.restart_tab_now(idx);
