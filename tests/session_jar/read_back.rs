@@ -197,6 +197,18 @@ pub fn a_frame_shows(text: &str, before: usize, what: &str) -> bool {
     false
 }
 
+/// Wait for a message of `spyc`'s, in one piece or drawn over a line that has some
+/// of its letters in their places.
+pub fn wait_shown(spyc: &Attached, what: &str, message: &str) {
+    let shown = |text: &str| text.contains(message) || a_frame_shows(text, 0, message);
+    patience::until_seen(
+        what,
+        Duration::from_millis(50),
+        || shown(&spyc.text()),
+        || format!("the terminal showed:\n{:?}", spyc.text()),
+    );
+}
+
 /// A message drawn over one much like it, then drawn over itself.
 #[test]
 fn a_message_is_seen_that_no_whole_draw_has() {

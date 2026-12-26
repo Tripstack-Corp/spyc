@@ -166,13 +166,9 @@ pub(super) fn shows(app: &mut App, needle: &str) {
     }
 }
 
-/// Land the tab's pane as the loop's drain does, through [`crate::patience`].
+/// [`App::land_started_pane`].
 pub(super) fn land(app: &mut App) {
-    let mut patience = crate::patience::Patience::new("the tab's pane to land");
-    while !app.runtime.pane_starts.wait(Duration::from_millis(50)) {
-        patience.tick(|| "no pane has landed".to_string());
-    }
-    assert!(app.apply_pane_starts());
+    app.land_started_pane();
 }
 
 pub(super) fn type_into(app: &mut App, bytes: &[u8]) {
@@ -246,6 +242,113 @@ fn a_tab_whose_jar_is_slow_to_start_shows_it_starting_then_goes_live() {
         type_into(&mut app, b"typed\r");
         shows(&mut app, "typed");
         assert_started_once(&mut app, dir.path(), &ran);
+    });
+}
+
+/// Who looks at the tabs' output: a frame, or the loop and then a frame. Each
+/// marks a tab by itself.
+#[derive(Clone, Copy, Debug)]
+enum Look {
+    Frame,
+    LoopThenFrame,
+}
+
+/// What the tab bar shows of each of `count` tabs after `look`: its dot, `+`
+/// or a blank.
+fn drawn_marks(app: &mut App, look: Look, count: usize) -> String {
+    if matches!(look, Look::LoopThenFrame) {
+        app.drain_pane_output();
+    }
+    (1..=count)
+        .map(|n| super::project_tabs::tab_glyph(app, n).expect("the tab is drawn"))
+        .collect()
+}
+
+/// Whether each of the first `count` tabs has gone live and shown all its jar
+/// had for it.
+fn live_and_read(app: &mut App, count: usize) -> bool {
+    app.apply_pane_starts();
+    (tabs(app).tabs().iter().take(count)).all(|t| !t.pane.starting() && t.pane.host.replay_ended())
+}
+
+/// Of the tabs out of view, only one whose program has printed is drawn with a
+/// `+`: neither what spyc says there while its jar starts nor the end of an
+/// empty replay is output, whoever looks.
+#[test]
+fn only_a_tab_whose_program_printed_is_drawn_with_a_plus() {
+    for look in [Look::Frame, Look::LoopThenFrame] {
+        let dir = short_dir();
+        crate::state::with_state_root(dir.path(), || {
+            let gate = gated_jar(dir.path());
+            let mut app = jar_app(dir.path(), gate, crate::pane::jar::place::HOLD);
+            for command in ["cat", "cat", "sh -c 'printf x; exec cat'", "cat"] {
+                assert!(app.open_pane_tab_in(command, dir.path()));
+            }
+            eventually("what each starting tab says is looked at", || {
+                drawn_marks(&mut app, look, 4);
+                (tabs(&mut app).tabs().iter().take(3))
+                    .all(|t| t.pane.starting() && t.pane.output_dirty)
+            });
+            let starting = drawn_marks(&mut app, look, 4);
+
+            std::fs::write(dir.path().join("go"), "").unwrap();
+            eventually("the tab that printed is marked", || {
+                live_and_read(&mut app, 4) && drawn_marks(&mut app, look, 4).ends_with("+ ")
+            });
+            let live = drawn_marks(&mut app, look, 4);
+            (tabs(&mut app).tabs_mut()[0].pane)
+                .send_bytes(b"x")
+                .unwrap();
+            eventually("one byte marks a silent tab", || {
+                drawn_marks(&mut app, look, 4).starts_with('+')
+            });
+            let printed = drawn_marks(&mut app, look, 4);
+            for tab in tabs(&mut app).tabs_mut() {
+                tab.pane.shutdown_reporting(END, || {});
+            }
+            assert_eq!(
+                [starting.as_str(), &live, &printed],
+                ["    ", "  + ", "+ + "],
+                "{look:?}"
+            );
+        });
+    }
+}
+
+/// An agent that has printed nothing is drawn idle, not working, while its jar
+/// starts and once it runs, and working once it prints.
+#[test]
+fn an_agent_that_printed_nothing_is_drawn_idle() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let gate = gated_jar(dir.path());
+        let mut app = jar_app(dir.path(), gate, crate::pane::jar::place::HOLD);
+        let agent = script(dir.path(), "claude", "exec cat\n");
+        assert!(app.open_pane_tab_in(&agent.display().to_string(), dir.path()));
+        assert!(app.open_pane_tab_in("cat", dir.path()));
+        let drawn = |app: &mut App| {
+            app.drain_pane_output();
+            app.settle_agent_activity(super::project_tabs::now(), &mut RunCtx::for_test());
+            super::project_tabs::tab_glyph(app, 1)
+        };
+        eventually("what the starting tab says is looked at", || {
+            drawn(&mut app);
+            tabs(&mut app).tabs()[0].pane.output_dirty
+        });
+        let starting = drawn(&mut app);
+        std::fs::write(dir.path().join("go"), "").unwrap();
+        eventually("both tabs are live", || live_and_read(&mut app, 2));
+        let live = drawn(&mut app);
+        (tabs(&mut app).tabs_mut()[0].pane)
+            .send_bytes(b"x")
+            .unwrap();
+        eventually("its output is drawn as work", || {
+            drawn(&mut app) == Some('●')
+        });
+        for tab in tabs(&mut app).tabs_mut() {
+            tab.pane.shutdown_reporting(END, || {});
+        }
+        assert_eq!([starting, live], [Some('·'), Some('·')]);
     });
 }
 

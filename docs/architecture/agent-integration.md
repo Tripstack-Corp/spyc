@@ -303,8 +303,8 @@ handling as probed on 2026-09-30.
 `src/wiring/` installs an agent's `spyc` MCP entry and its status hooks once,
 into that agent's own user configuration (#619); nothing is written into the
 directories agents run in. The first time spyc launches an agent it asks, once
-for that agent, whether to wire it (`app::wiring::offer_wiring`), and records
-the answer in `state::wiring_consent`; `:hooks on|off|ask <agent>` and
+for that agent, whether to wire it (`app::wiring::offer_wiring`), once no other
+prompt is up, and records the answer in `state::wiring_consent`; `:hooks on|off|ask <agent>` and
 `spyc --install-agents` / `--remove-agents` change it later. The install runs
 on a worker, because claude's MCP entry goes through its CLI, and wakes the
 loop with `Wake::Wiring`. Agents that read their hooks only at startup (codex,

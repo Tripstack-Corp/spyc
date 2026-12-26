@@ -12,9 +12,11 @@
 //! xattrs / ACLs / reflinks.
 
 mod apart;
+mod arrive;
 mod kept;
 
-pub use apart::{Apart, end_running, take_away_running};
+pub use apart::{Apart, end_running, take_away_running, untimed};
+pub use arrive::{new_file, unpack_new};
 
 use super::atomic;
 use std::fs;
@@ -463,6 +465,7 @@ fn dispatch_selection(
     if sources.is_empty() {
         return Ok(());
     }
+    apart.spare(sources);
     let dest_exists = dest.exists();
     if dest_exists && dest.is_dir() {
         for src in sources {
@@ -630,6 +633,8 @@ pub fn read_hex_window(path: &Path, cap: usize) -> io::Result<(Vec<u8>, bool)> {
 
 #[cfg(test)]
 mod apart_tests;
+#[cfg(test)]
+mod ending_tests;
 
 #[cfg(test)]
 mod tests {

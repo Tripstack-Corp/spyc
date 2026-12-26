@@ -3,12 +3,12 @@
 //! path is a config file or a listing-dir change. Extracted verbatim from
 //! `app/mod.rs` (the impl-extraction sweep), same child-module `impl App`
 //! pattern. All four are `pub` — `reload_config`/`is_config_path`/
-//! `is_listing_path` are called from `actions`/`sources`, and
+//! `listings_of` are called from `actions`/`sources`, and
 //! `candidate_config_paths` from `run_setup` in the parent module.
 
 use std::path::{Path, PathBuf};
 
-use super::state::ProjectId;
+use super::state::{ProjectId, Side};
 use super::{App, Config, FlashKind, IgnoreMasks, Theme, UserKeymap};
 
 impl App {
@@ -213,7 +213,7 @@ impl App {
             let sides: Vec<_> = self.state.active_sides().collect();
             for side in sides {
                 self.state.col_mut(side).masks = masks.clone();
-                self.state.rebuild_rows_for(side);
+                self.state.rebuild_rows_keeping_cursor_for(side);
             }
         }
         warnings
@@ -284,14 +284,20 @@ impl App {
             || is_project_file(path)
     }
 
-    /// True iff `path` is the listing directory or anything beneath it
-    /// that we care about for refresh purposes. `notify` events sometimes
+    /// Whether `path` is a listing path of any open column.
+    #[cfg(test)]
+    pub fn is_listing_path(&self, path: &Path) -> bool {
+        self.listings_of(path).next().is_some()
+    }
+
+    /// The open columns for which `path` is the listing directory or anything
+    /// beneath it that we care about for refresh purposes. `notify` events sometimes
     /// include just the directory and sometimes the affected child;
     /// recursive listing watches (since v1.21.7) also send events for
     /// arbitrary depths, so we accept the whole subtree -- with
     /// `.git/` carved out for tighter filtering since rebase/gc/pack
     /// activity inside there would otherwise spam refresh.
-    pub fn is_listing_path(&self, path: &Path) -> bool {
+    pub fn listings_of(&self, path: &Path) -> impl Iterator<Item = Side> {
         // Ignore OUR OWN context-file writes -- the ~150ms snapshot churn lands
         // in the listing dir and would otherwise spin refresh_listing →
         // git-status → redraw. Only *our* pid's files (every project's, and
@@ -300,20 +306,17 @@ impl App {
         // real listing changes the user must see, so they pass through (the
         // refresh debounce bounds any residual churn from a second active
         // instance).
-        if path
+        let ours = path
             .file_name()
             .and_then(|n| n.to_str())
             .and_then(crate::context::context_file_pid)
-            == Some(std::process::id())
-        {
-            return false;
-        }
-        // Accept if the path is a listing path for EITHER active column — both
-        // columns' trees are watched (dual fs-watch), so `b`'s edits refresh
-        // its markers too. `current_gitdir` is per-column.
-        self.state.active_sides().any(|side| {
-            let c = self.state.col(side);
-            listing_path_in(path, &c.listing.dir, c.git_cache.current_gitdir.as_deref())
+            == Some(std::process::id());
+        // Both columns' trees are watched (dual fs-watch). `current_gitdir` is
+        // per-column.
+        self.state.active_sides().filter(move |side| {
+            let c = self.state.col(*side);
+            let gitdir = c.git_cache.current_gitdir.as_deref();
+            !ours && listing_path_in(path, &c.listing.dir, gitdir)
         })
     }
 

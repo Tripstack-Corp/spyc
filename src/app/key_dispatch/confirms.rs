@@ -60,7 +60,7 @@ impl App {
     const fn confirm_answer(kind: &PromptKind) -> Option<Answer> {
         let answer: Answer = match kind {
             PromptKind::RemoveConfirm => Self::handle_remove_confirm_key,
-            PromptKind::GraveyardPurgeAllConfirm => Self::handle_graveyard_purge_all_confirm,
+            PromptKind::GraveyardPurgeAllConfirm(_) => Self::handle_graveyard_purge_all_confirm,
             PromptKind::HookConsent { .. } => Self::handle_hook_consent_key,
             PromptKind::SkillUpdate { .. } => Self::handle_skill_update_key,
             PromptKind::ProjectTabsConsent { .. } => Self::handle_project_tabs_consent_key,
@@ -111,29 +111,21 @@ impl App {
     /// the cheap prep (which paths) happens here.
     pub fn handle_remove_confirm_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         let confirmed = matches!(key.code, KeyCode::Char('y' | 'Y'));
+        let side = self.state.side_of_question();
         self.state.mode = Mode::Normal;
-        // Pull the targeted paths out of the preview slot. This is the
-        // authoritative list (computed at prompt time so `Ndd` ignores any
-        // cursor wiggle); selection_paths() would re-derive from current state
-        // and could disagree. Owned `PathBuf`s so they can move onto the worker.
+        // The paths named as it asked: the selection may have changed under the
+        // question. Owned, so they can move onto the worker.
         let preview = self.state.pending_delete_preview.take();
         if !confirmed {
             return Vec::new();
         }
-        let paths: Vec<PathBuf> = preview.unwrap_or_else(|| {
-            self.state
-                .selection_paths()
-                .iter()
-                .map(|p| p.to_path_buf())
-                .collect()
-        });
+        let paths = preview.unwrap_or_default();
         if paths.is_empty() {
             return Vec::new();
         }
-        // The picks are the items being removed — clear them now (they're
-        // gone from the user's intent); the listing still shows the files
+        // They are gone from the user's intent; the listing still shows the files
         // until the worker unlinks them and the refresh lands.
-        self.state.cur_mut().picks.clear();
+        self.state.unpick(side, &paths);
         // Optimistically ghost the removed rows so they don't momentarily
         // vanish before the off-thread `git status` re-adds a tracked file as a
         // struck-through ghost (the post-`R` list "bounce"). Only with a git
@@ -144,7 +136,7 @@ impl App {
         // authoritative status lands. (Files in subdirs of a removed dir aren't
         // ghosted — only the dir's own row is, and a dir never ghosts.)
         let (worker, in_repo, dir) = {
-            let col = self.state.cur();
+            let col = self.state.col(side);
             (
                 self.state.git_worker_available,
                 col.git_cache.current_repo_root.is_some(),
@@ -158,14 +150,14 @@ impl App {
                 .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
                 .filter(|name| {
                     self.state
-                        .cur()
+                        .col(side)
                         .git
                         .files
                         .get(name)
                         .is_none_or(|st| !st.untracked)
                 })
                 .collect();
-            self.state.cur_mut().pending_ghosts.extend(names);
+            self.state.col_mut(side).pending_ghosts.extend(names);
         }
         self.state
             .flash_info(format!("removing {} item(s)…", paths.len()));
@@ -204,11 +196,17 @@ impl App {
     /// graveyard-view refresh land via `apply_graveyard_outcomes`.
     pub(super) fn handle_graveyard_purge_all_confirm(&mut self, key: KeyEvent) -> Vec<Effect> {
         let confirmed = matches!(key.code, KeyCode::Char('y' | 'Y'));
-        self.state.mode = Mode::Normal;
+        let prev = std::mem::replace(&mut self.state.mode, Mode::Normal);
+        let Mode::Prompting(Prompt {
+            kind: PromptKind::GraveyardPurgeAllConfirm(entries),
+            ..
+        }) = prev
+        else {
+            return Vec::new();
+        };
         if !confirmed {
             return Vec::new();
         }
-        let entries = self.state.graveyard.clone();
         if entries.is_empty() {
             self.state.flash_info("graveyard: nothing to purge");
             return Vec::new();
@@ -219,14 +217,17 @@ impl App {
     }
 
     /// Single-key confirmation for `^a x` on a tab whose child is still
-    /// running. `y`/`Y` closes it; anything else keeps it. Always the active
-    /// tab (the modal prompt blocks tab switching). An exited tab opens this
-    /// prompt only when its program may still run (`unseen_ends`).
+    /// running. `y`/`Y` closes it; anything else keeps it. A tab that
+    /// has gone since takes no other with it. An exited tab opens this prompt only
+    /// when its program may still run (`unseen_ends`).
     pub(super) fn handle_close_pane_confirm_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         let confirmed = matches!(key.code, KeyCode::Char('y' | 'Y'));
-        self.state.mode = Mode::Normal;
-        if confirmed {
+        let is_there = self.end_question_of_tab();
+        if confirmed && is_there {
             self.close_active_tab_now();
+        } else if confirmed {
+            self.state
+                .flash_info("the tab it asked about is no longer in front: nothing closed");
         } else {
             self.view.needs_full_repaint = true;
         }
@@ -341,9 +342,12 @@ impl App {
     /// `restart_active_tab`.
     pub(super) fn handle_restart_pane_confirm_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         let confirmed = matches!(key.code, KeyCode::Char('y' | 'Y'));
-        self.state.mode = Mode::Normal;
-        if confirmed {
+        let is_there = self.end_question_of_tab();
+        if confirmed && is_there {
             self.restart_active_tab_now();
+        } else if confirmed {
+            self.state
+                .flash_info("the tab it asked about is no longer in front: nothing restarted");
         } else {
             self.view.needs_full_repaint = true;
         }
@@ -409,6 +413,7 @@ impl App {
             editor,
             suggestion,
             answered_by,
+            asked_on,
         }) = prev_mode
         else {
             return Vec::new();
@@ -433,6 +438,7 @@ impl App {
                     editor,
                     suggestion,
                     answered_by,
+                    asked_on,
                 });
                 self.state.flash_info("press y or n");
                 self.pulse_border();
@@ -458,6 +464,7 @@ impl App {
             editor,
             suggestion,
             answered_by,
+            asked_on,
         }) = prev_mode
         else {
             return Vec::new();
@@ -491,6 +498,7 @@ impl App {
                     editor,
                     suggestion,
                     answered_by,
+                    asked_on,
                 });
                 self.state.flash_info("press y or n (Esc: not now)");
                 self.pulse_border();

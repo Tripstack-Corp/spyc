@@ -1,3 +1,4 @@
+use super::jar_start::short_dir;
 use super::*;
 
 /// The context snapshot announces the running spyc's identity — its pid and
@@ -285,7 +286,7 @@ fn created_at(resp: McpResponse) -> std::path::PathBuf {
 /// worktree comes off the calling agent's own repo, not an error.
 #[test]
 fn mcp_create_worktree_falls_back_to_the_calling_panes_repo() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let root = std::fs::canonicalize(tmp.path()).unwrap();
         let repo = root.join("repo");
@@ -293,9 +294,9 @@ fn mcp_create_worktree_falls_back_to_the_calling_panes_repo() {
         let outside = root.join("outside");
         std::fs::create_dir(&outside).unwrap();
 
-        let mut app = App::test_app(outside);
+        let mut app = App::test_app_in_jars(outside, &tmp);
         app.state.active_project_mut().home = None;
-        assert!(app.open_pane_tab_in("cat", &repo));
+        assert!(app.open_landed_tab_in("cat", &repo));
         let pane_id = app.runtime.project().pane_tabs.as_ref().unwrap().tabs()[0]
             .info
             .id
@@ -330,7 +331,7 @@ fn mcp_create_worktree_uses_project_home() {
 /// a third.
 #[test]
 fn mcp_create_worktree_uses_the_start_dir_of_a_project_with_no_home() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let root = std::fs::canonicalize(tmp.path()).unwrap();
         let (a, b, c) = (root.join("a"), root.join("b"), root.join("c"));
@@ -338,9 +339,9 @@ fn mcp_create_worktree_uses_the_start_dir_of_a_project_with_no_home() {
         init_repo(&b);
         init_repo(&c);
 
-        let mut app = App::test_app(a);
+        let mut app = App::test_app_in_jars(a, &tmp);
         browse(&mut app, &c);
-        assert!(app.open_pane_tab_in("cat", &b));
+        assert!(app.open_landed_tab_in("cat", &b));
         let pane_id = app.runtime.project().pane_tabs.as_ref().unwrap().tabs()[0]
             .info
             .id
@@ -436,15 +437,15 @@ fn mcp_create_worktree_anchors_on_project_home_not_the_browsed_column() {
 /// is the fallback for a project outside any repo.
 #[test]
 fn mcp_create_worktree_prefers_project_home_over_the_calling_pane() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let root = std::fs::canonicalize(tmp.path()).unwrap();
         let (a, b) = home_in_a_browsing_b(&root);
         let outside = root.join("outside");
         std::fs::create_dir(&outside).unwrap();
-        let mut app = App::test_app(outside);
+        let mut app = App::test_app_in_jars(outside, &tmp);
         app.state.active_project_mut().home = Some(a);
-        assert!(app.open_pane_tab_in("cat", &b));
+        assert!(app.open_landed_tab_in("cat", &b));
         let pane_id = app.runtime.project().pane_tabs.as_ref().unwrap().tabs()[0]
             .info
             .id
@@ -1045,10 +1046,10 @@ fn mcp_open_worktree_rejects_non_dir() {
 #[test]
 fn register_list_release_scope_round_trip() {
     use crate::mcp_cmd::{McpCommand, McpResponse};
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = App::test_app(tmp.path().to_path_buf());
-        app.open_pane_tab("cat"); // a tab to own the claim
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
+        app.open_landed_tab("cat"); // a tab to own the claim
 
         let ok = |r: McpResponse| match r {
             McpResponse::Ok { message } => message,
@@ -1095,10 +1096,10 @@ fn register_list_release_scope_round_trip() {
 #[test]
 fn closing_a_tab_auto_releases_its_scope_claims() {
     use crate::mcp_cmd::{McpCommand, McpResponse};
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = App::test_app(tmp.path().to_path_buf());
-        app.open_pane_tab("cat");
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
+        app.open_landed_tab("cat");
         let resp = app.execute_mcp_command(McpCommand::RegisterScope {
             pane_id: None,
             pane: None,
@@ -1138,10 +1139,10 @@ fn other_merge_claim(paths: &[&str]) -> crate::state::scope_registry::ScopeClaim
 #[test]
 fn wait_for_scope_clear_immediate_when_no_conflict() {
     use crate::mcp_cmd::McpResponse;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = App::test_app(tmp.path().to_path_buf());
-        app.open_pane_tab("cat");
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
+        app.open_landed_tab("cat");
         let (tx, rx) = std::sync::mpsc::channel();
         app.handle_scope_wait(None, None, vec!["src/x.rs".to_string()], 5_000, tx);
         assert!(
@@ -1160,10 +1161,10 @@ fn wait_for_scope_clear_immediate_when_no_conflict() {
 #[test]
 fn wait_for_scope_clear_parks_then_clears_on_release() {
     use crate::mcp_cmd::McpResponse;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = App::test_app(tmp.path().to_path_buf());
-        app.open_pane_tab("cat");
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
+        app.open_landed_tab("cat");
         app.state
             .scope_registry
             .push(other_merge_claim(&["src/x.rs"]));
@@ -1192,10 +1193,10 @@ fn wait_for_scope_clear_parks_then_clears_on_release() {
 #[test]
 fn wait_for_scope_clear_times_out_when_conflict_persists() {
     use crate::mcp_cmd::McpResponse;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = App::test_app(tmp.path().to_path_buf());
-        app.open_pane_tab("cat");
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
+        app.open_landed_tab("cat");
         app.state
             .scope_registry
             .push(other_merge_claim(&["src/x.rs"]));
@@ -1302,15 +1303,15 @@ fn mcp_create_worktree_works_while_the_column_is_inside_an_archive() {
 /// An id no live tab carries is described as no tab at all.
 #[test]
 fn pane_context_answers_for_the_tab_while_the_user_browses_elsewhere() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let root = std::fs::canonicalize(tmp.path()).unwrap();
         let (wt, y) = (root.join("wt"), root.join("y"));
         std::fs::create_dir(&wt).unwrap();
         std::fs::create_dir(&y).unwrap();
         crate::git::test_support::run_git(&wt, &["init", "-q", "-b", "feat/x"]);
-        let mut app = App::test_app(y.clone());
-        assert!(app.open_pane_tab_in("cat", &wt));
+        let mut app = App::test_app_in_jars(y.clone(), &tmp);
+        assert!(app.open_landed_tab_in("cat", &wt));
         let id = app.runtime.project().pane_tabs.as_ref().unwrap().tabs()[0]
             .info
             .id
@@ -1350,11 +1351,11 @@ fn pane_context_answers_for_the_tab_while_the_user_browses_elsewhere() {
 #[test]
 fn the_activity_dump_lists_each_mcp_connection_and_its_tab() {
     use crate::mcp_cmd::McpCommand;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = App::test_app(dir.clone());
-        assert!(app.open_pane_tab_in("cat", &dir));
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+        assert!(app.open_landed_tab_in("cat", &dir));
         let id = app.runtime.project().pane_tabs.as_ref().unwrap().tabs()[0]
             .info
             .id

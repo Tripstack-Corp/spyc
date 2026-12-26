@@ -1,3 +1,4 @@
+use super::jar_start::short_dir;
 use super::*;
 use crate::app::RowData;
 use crate::fs::EntryKind;
@@ -6,15 +7,15 @@ use crate::fs::EntryKind;
 /// closing clears the right-region preview.
 #[test]
 fn vsplit_toggle_opens_and_closes() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("work");
         std::fs::create_dir(&dir).unwrap();
         // A real file under the cursor so the preview loads (its source_path
         // drives the same-file close vs different-file swap decision).
         std::fs::write(dir.join("a.md"), "# A\n\nbody").unwrap();
-        let mut app = App::test_app(dir);
-        app.open_pane_tab("cat"); // a pane open must not change the shape
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.open_landed_tab("cat"); // a pane open must not change the shape
         app.seed_rows(&["a.md"]);
         assert!(app.state.active_project().vsplit.is_none());
 
@@ -228,10 +229,10 @@ fn vsplit_focus_right_from_pane_only_in_full_height() {
 /// the bottom pane if that's where focus left from, not always the top list.
 #[test]
 fn vsplit_h_restores_left_vertical_position() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = App::test_app(std::path::PathBuf::from("/tmp/harness"));
-        app.open_pane_tab("cat"); // a pane must exist for Focus::Pane to restore
+        let mut app = App::test_app_in_jars(std::path::PathBuf::from("/tmp/harness"), &tmp);
+        app.open_landed_tab("cat"); // a pane must exist for Focus::Pane to restore
         app.state.active_project_mut().vsplit = Some(state::VSplit {
             width_pct: 50,
             mode: state::VsplitMode::FullHeight,
@@ -263,10 +264,10 @@ fn vsplit_h_restores_left_vertical_position() {
 /// the column — `^a k` then climbs back to the right column, not the left list.
 #[test]
 fn vsplit_pane_descend_remembers_the_right_column() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = App::test_app(std::path::PathBuf::from("/tmp/harness"));
-        app.open_pane_tab("cat"); // a pane to descend into
+        let mut app = App::test_app_in_jars(std::path::PathBuf::from("/tmp/harness"), &tmp);
+        app.open_landed_tab("cat"); // a pane to descend into
         app.state.active_project_mut().vsplit = Some(state::VSplit {
             width_pct: 50,
             mode: state::VsplitMode::FullHeight,
@@ -320,13 +321,13 @@ fn vsplit_opens_full_height_without_a_pane() {
 /// fullscreens the newly-active tab instead of flipping a hidden pane.
 #[test]
 fn tab_switch_from_list_zoom_fullscreens_the_tab() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("work");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.open_pane_tab("cat");
-        app.open_pane_tab("cat"); // two tabs
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.open_landed_tab("cat");
+        app.open_landed_tab("cat"); // two tabs
         app.state.active_project_mut().focus = state::Focus::FileList;
         app.toggle_pane_zoom(); // list focused → TopList
         assert_eq!(

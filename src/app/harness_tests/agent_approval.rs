@@ -1,4 +1,5 @@
 use super::agent_readiness::{agent_app, dump};
+use super::jar_start::short_dir;
 use super::*;
 use crate::mcp_cmd::{McpCommand, McpResponse};
 use crate::pane::AgentActivity;
@@ -28,9 +29,9 @@ fn permission() -> serde_json::Value {
 
 #[test]
 fn automatic_codex_permission_review_is_observed_without_latching_blocked() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "codex");
+        let mut app = agent_app(&tmp, tmp.path(), "codex");
         report(&mut app, "working", None);
         let original = app
             .runtime
@@ -76,13 +77,13 @@ fn automatic_codex_permission_review_is_observed_without_latching_blocked() {
 
 #[test]
 fn permission_observation_does_not_invent_working_or_change_claude_permissions() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         for (command, expected) in [
             ("codex", AgentActivity::Idle),
             ("claude", AgentActivity::Blocked),
         ] {
-            let mut app = agent_app(tmp.path(), command);
+            let mut app = agent_app(&tmp, tmp.path(), command);
             report(&mut app, "blocked", Some(permission()));
             app.settle_agent_activity(Instant::now(), &mut RunCtx::for_test());
             assert_eq!(
@@ -101,9 +102,9 @@ fn permission_observation_does_not_invent_working_or_change_claude_permissions()
 
 #[test]
 fn codex_permission_observation_preserves_question_correlation() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "codex");
+        let mut app = agent_app(&tmp, tmp.path(), "codex");
         let event = |name, call| {
             Some(
                 serde_json::json!({"hook_event_name":name, "tool_name":"request_user_input", "turn_id":"turn-1", "tool_use_id":call}),
@@ -145,13 +146,13 @@ fn codex_permission_observation_preserves_question_correlation() {
 
 #[test]
 fn visible_codex_approval_temporarily_overrides_working_with_honest_diagnostics() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         for (name, blocker) in [
             ("codex", "awaiting command approval"),
             ("agy", "awaiting tool-execution approval"),
         ] {
-            let mut app = agent_app(tmp.path(), name);
+            let mut app = agent_app(&tmp, tmp.path(), name);
             report(&mut app, "working", None);
             let at = app
                 .runtime
@@ -394,10 +395,12 @@ fn codex_mcp_and_network_waits_use_recorded_native_dialogues() {
 
 #[test]
 fn codex_approval_scan_has_a_deadline_despite_continuous_redraws() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = App::test_app(tmp.path().to_path_buf());
-        assert!(app.open_pane_tab_in("sh -c 'stty raw -echo; printf READY; exec cat'", tmp.path()));
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
+        assert!(
+            app.open_landed_tab_in("sh -c 'stty raw -echo; printf READY; exec cat'", tmp.path())
+        );
         let wait_screen = |app: &mut App, expected: &str| {
             // Startup is not the approval deadline under test. Parallel PTY
             // launches can take seconds; keep the same budget as agent_argv.
@@ -843,7 +846,7 @@ fn draw_agy_fixture(app: &mut App, dir: &std::path::Path, fixture: &str) {
 /// Opens a tab whose command reads as `agent` and draws `fixture` on its
 /// 30 × 132 screen from the top-left, through a pty running `cat`.
 pub(super) fn draw_fixture(app: &mut App, dir: &std::path::Path, agent: &str, fixture: &str) {
-    assert!(app.open_pane_tab_in("sh -c 'stty raw -echo; printf READY; exec cat'", dir));
+    assert!(app.open_landed_tab_in("sh -c 'stty raw -echo; printf READY; exec cat'", dir));
     wait_screen(app, "READY");
     {
         let entry = &mut app
@@ -892,9 +895,9 @@ fn settle_scrape_behind_working(app: &mut App) {
 
 #[test]
 fn agy_approval_scrape_runs_behind_a_live_working_report() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         let fixture = include_str!("../../../tests/fixtures/agy-output/approval-command.txt");
         draw_agy_fixture(&mut app, tmp.path(), fixture);
         settle_scrape_behind_working(&mut app);
@@ -1084,9 +1087,9 @@ fn agy_quick_select_leaves_out_mcp_file_access_and_wrapped_question_dialogs() {
             "Question",
         ),
     ] {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = short_dir();
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = App::test_app(tmp.path().to_path_buf());
+            let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
             draw_agy_fixture(&mut app, tmp.path(), &fixture);
             app.open_quick_select();
             let header = header_row(&fixture, header);
@@ -1111,9 +1114,9 @@ fn agy_quick_select_leaves_out_mcp_file_access_and_wrapped_question_dialogs() {
 #[test]
 fn agy_mcp_and_file_access_approvals_turn_the_dot_blocked() {
     for fixture in [AGY_MCP, AGY_FILE_ACCESS] {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = short_dir();
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = App::test_app(tmp.path().to_path_buf());
+            let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
             draw_agy_fixture(&mut app, tmp.path(), fixture);
             settle_scrape_behind_working(&mut app);
             let activity = app
@@ -1242,9 +1245,9 @@ fn agy_permission_editor_lookalikes_stay_output() {
 /// `^a u` labels nothing in the editor.
 #[test]
 fn agy_quick_select_leaves_out_the_permission_editor() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         draw_agy_fixture(&mut app, tmp.path(), &agy_editor_with_a_path());
         app.open_quick_select();
         let labelled = app.view.quick_select.as_ref().map(|qs| &qs.matches);
@@ -1258,9 +1261,9 @@ fn agy_quick_select_leaves_out_the_permission_editor() {
 /// The editor keeps agy's dot red behind its `working` report.
 #[test]
 fn agy_permission_editor_turns_the_dot_blocked() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         draw_agy_fixture(&mut app, tmp.path(), AGY_EDITOR);
         settle_scrape_behind_working(&mut app);
         let activity = app

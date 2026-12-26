@@ -42,8 +42,8 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use crate::pane::Pane;
 use crate::state::sessions::{AgentKind, SessionCandidate};
+use crate::state::transcript_parts::{TranscriptLook, TranscriptPart};
 use crate::ui::theme::Theme;
 use detect_rules::DetectionRule;
 
@@ -114,19 +114,29 @@ pub struct TranscriptQuery<'a> {
     pub claude_home: Option<&'a Path>,
 }
 
+/// How a transcript file becomes the view's lines, on a worker.
+#[derive(Clone, Copy)]
+pub enum TranscriptRender {
+    /// All of it at once. The arguments are [`TranscriptLook`]'s.
+    Whole(
+        fn(&Path, &Theme, Option<usize>, bool, &jiff::tz::TimeZone) -> crate::state::TranscriptDoc,
+    ),
+    /// In parts, each handed on as it is ready, from the newest messages back.
+    /// It ends early once the first closure says nobody is waiting any more.
+    InParts(RenderParts),
+}
+
+/// [`TranscriptRender::InParts`]: the file, how it is to look, whether the view
+/// is still there, and where each part goes.
+type RenderParts =
+    fn(&Path, &TranscriptLook<'_>, &dyn Fn() -> bool, &mut dyn FnMut(TranscriptPart));
+
 /// Describes an agent's on-disk transcript view for `^a v`.
 pub struct TranscriptSpec {
     /// Locate the transcript file for the pane (see [`TranscriptQuery`]).
     pub resolve: fn(TranscriptQuery) -> Option<PathBuf>,
     /// Render that file into pager lines, with the diagrams among them.
-    /// `width` is the pager body-width hint (cells) so agent prose reflows
-    /// to the scrollback pane width when rendered as Markdown; `None` falls
-    /// back to the default.
-    /// `show_tool_calls` keeps the agent's tool-use / tool-result lines
-    /// (`t` toggles them in the scrollback) — `false` renders prose only.
-    /// `tz` is the zone the times beside each message are shown in.
-    pub render:
-        fn(&Path, &Theme, Option<usize>, bool, &jiff::tz::TimeZone) -> crate::state::TranscriptDoc,
+    pub render: TranscriptRender,
     /// Config key gating the view; `None` = always-on (codex).
     pub config_key: Option<&'static str>,
     /// Default when the config key is unset.
@@ -180,13 +190,13 @@ pub trait AgentProfile: Sync {
         program.rsplit('/').next() == Some(self.binary())
     }
 
-    /// SAVE: resolve `(session_id, session_name)` to persist. Default:
-    /// nothing to resume. `claude_home`, here and below, is the tab's Claude
+    /// SAVE: resolve `(session_id, session_name)` to persist. `printed` is the
+    /// end of what the pane printed. Default: nothing to resume. `claude_home`, here and below, is the tab's Claude
     /// Code configuration directory, where claude keeps its sessions; the
     /// other agents find their own.
     fn resolve_resume_target(
         &self,
-        _pane: &Pane,
+        _printed: &[String],
         _cwd: &Path,
         _spawn_epoch_secs: u64,
         _claimed: &HashSet<String>,
@@ -583,14 +593,13 @@ impl AgentProfile for CodexProfile {
     }
     fn resolve_resume_target(
         &self,
-        pane: &Pane,
+        printed: &[String],
         _cwd: &Path,
         _spawn_epoch_secs: u64,
         claimed: &HashSet<String>,
         _claude_home: Option<&Path>,
     ) -> (Option<String>, Option<String>) {
-        let lines = pane.recent_lines(200);
-        let id = crate::state::sessions::extract_codex_resume_token(&lines)
+        let id = crate::state::sessions::extract_codex_resume_token(printed)
             .filter(|tok| !claimed.contains(tok));
         (id, None)
     }
@@ -667,7 +676,7 @@ impl AgentProfile for CodexProfile {
     fn transcript(&self) -> Option<TranscriptSpec> {
         Some(TranscriptSpec {
             resolve: crate::state::codex_transcript::resolve_active_rollout,
-            render: crate::state::codex_transcript::render_transcript_doc,
+            render: TranscriptRender::Whole(crate::state::codex_transcript::render_transcript_doc),
             config_key: None,
             default_enabled: true,
             miss_message: Some(
@@ -734,14 +743,13 @@ impl AgentProfile for AgyProfile {
     /// so a guess from it could only ever be another conversation (#589).
     fn resolve_resume_target(
         &self,
-        pane: &Pane,
+        printed: &[String],
         _cwd: &Path,
         _spawn_epoch_secs: u64,
         claimed: &HashSet<String>,
         _claude_home: Option<&Path>,
     ) -> (Option<String>, Option<String>) {
-        let lines = pane.recent_lines(200);
-        let id = crate::state::sessions::extract_agy_resume_token(&lines)
+        let id = crate::state::sessions::extract_agy_resume_token(printed)
             .filter(|tok| !claimed.contains(tok));
         (id, None)
     }
@@ -801,7 +809,7 @@ impl AgentProfile for AgyProfile {
     fn transcript(&self) -> Option<TranscriptSpec> {
         Some(TranscriptSpec {
             resolve: crate::state::agy_transcript::resolve_active_jsonl,
-            render: crate::state::agy_transcript::render_transcript_doc,
+            render: TranscriptRender::Whole(crate::state::agy_transcript::render_transcript_doc),
             config_key: Some("agy_transcript_scrollback"),
             default_enabled: true,
             miss_message: None,

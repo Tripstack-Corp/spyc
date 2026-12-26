@@ -82,6 +82,7 @@ fn space_x_with_a_running_tab_asks_and_n_keeps_the_project() {
 #[test]
 fn y_closes_the_project_and_lands_in_the_last_one() {
     with_three(|t| {
+        std::fs::write(t.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
         let app = &mut t.app;
         open(app, &t.z_home);
         let z = app.state.active;

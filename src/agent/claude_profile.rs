@@ -6,9 +6,8 @@ use std::path::Path;
 
 use super::{
     AgentProfile, ExitSummaryMode, ForkMode, RestorePlan, ResumeAction, StatusHookSupport,
-    TranscriptImageSpec, TranscriptSpec, chrome, closest_short_id, resume,
+    TranscriptImageSpec, TranscriptRender, TranscriptSpec, chrome, closest_short_id, resume,
 };
-use crate::pane::Pane;
 use crate::state::sessions::AgentKind;
 
 pub struct ClaudeProfile;
@@ -24,14 +23,14 @@ impl AgentProfile for ClaudeProfile {
     }
     fn resolve_resume_target(
         &self,
-        pane: &Pane,
+        printed: &[String],
         cwd: &Path,
         spawn_epoch_secs: u64,
         claimed: &HashSet<String>,
         claude_home: Option<&Path>,
     ) -> (Option<String>, Option<String>) {
         claude_home.map_or((None, None), |home| {
-            resume::resolve_claude_resume_target(pane, cwd, spawn_epoch_secs, claimed, home)
+            resume::resolve_claude_resume_target(printed, cwd, spawn_epoch_secs, claimed, home)
         })
     }
     /// Claude's pin is taken as-is. The hook names the conversation this tab
@@ -111,7 +110,7 @@ impl AgentProfile for ClaudeProfile {
     fn transcript(&self) -> Option<TranscriptSpec> {
         Some(TranscriptSpec {
             resolve: crate::state::claude_transcript::resolve_active_jsonl,
-            render: crate::state::claude_transcript::render_transcript_doc,
+            render: TranscriptRender::InParts(crate::state::claude_transcript::render_parts),
             config_key: Some("claude_transcript_scrollback"),
             default_enabled: false,
             miss_message: None,

@@ -241,6 +241,7 @@ impl App {
         let is_command = matches!(prompt.kind, PromptKind::Command);
         let shell = runs_in_a_shell(&prompt.kind, &prompt.buffer);
         let buffer = prompt.buffer.clone();
+        let asked = prompt.asked_on.as_ref().map(|on| on.dir().to_path_buf());
 
         if self.cycle_tab_completion(&buffer) {
             return;
@@ -261,7 +262,7 @@ impl App {
             let (before, word) = split_word(&buffer, last_word_only);
             (before, word, word.to_string())
         };
-        let column_dir = self.state.cur().listing.dir.clone();
+        let column_dir = asked.unwrap_or_else(|| self.state.cur().listing.dir.clone());
         let (dir, typed) = locate(&word, &column_dir, |d| {
             if shell {
                 shell_lookup(raw, &word, d)
@@ -316,7 +317,7 @@ impl App {
                 if dir == column_dir {
                     // Local dir — also filter the listing.
                     self.state.cur_mut().temp_filter = Some(format!("{typed}*"));
-                    self.state.rebuild_rows();
+                    self.state.rebuild_rows_keeping_cursor();
                 }
                 self.state.flash_info(cycle_hint(&matches));
                 self.view.tab_state = Some(TabState {
@@ -496,7 +497,7 @@ impl App {
     pub(crate) fn clear_tab_preview(&mut self) {
         if self.view.tab_state.is_some() && self.state.cur().temp_filter.is_some() {
             self.state.cur_mut().temp_filter = None;
-            self.state.rebuild_rows();
+            self.state.rebuild_rows_keeping_cursor();
         }
         self.view.tab_state = None;
     }

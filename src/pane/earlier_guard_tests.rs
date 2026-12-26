@@ -300,7 +300,8 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
          failed before it looked or once it had run one, or its own jar out of reach"
     );
     // "Nothing ran": at the spawn's own error, and where the jar ended with no
-    // owner having asked it (#2532).
+    // owner having asked it (#2532), or refused its first one, its program's
+    // start having made no process.
     ran_nothing.sort();
     let says: Vec<(String, String, bool)> = [
         ("pane/earlier.rs", "never_asked", false),
@@ -312,6 +313,7 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
     .collect();
     assert_eq!(
         ran_nothing, says,
-        "what says a start ran nothing: its spawn's Err arm, or its jar's end unasked"
+        "what says a start ran nothing: its spawn's Err arm, or its jar's end unasked or \
+         refusing"
     );
 }

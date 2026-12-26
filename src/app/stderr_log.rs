@@ -25,6 +25,17 @@ const MAX_LINE_BYTES: usize = 4 * 1024;
 /// log; a write landing between the read and the emptying is lost.
 const FILE_CAP: u64 = 4 * 1024 * 1024;
 
+/// This run's log.
+#[derive(Default)]
+pub(super) struct StderrLog {
+    /// Where it is (`crate::stderr_capture`); `None` when stderr wasn't
+    /// redirected.
+    path: Option<PathBuf>,
+    /// The worker following it: it reads what is appended and wakes the loop
+    /// with `Wake::Stderr` (`App::apply_stderr`).
+    follow: Option<Subscription<StderrSnapshot>>,
+}
+
 /// What the follower has read, as lines.
 #[derive(Default)]
 struct Lines {
@@ -185,16 +196,16 @@ impl App {
     /// This run's stderr log, when [`crate::stderr_capture`] redirected
     /// stderr; `run` follows it.
     pub fn set_stderr_log(&mut self, path: Option<PathBuf>) {
-        self.runtime.stderr_log = path;
+        self.runtime.stderr_log.path = path;
     }
 
     /// Follow the log, waking the loop through `wake` as it grows.
     pub(super) fn follow_stderr_log(&mut self, wake: Sender<Message>) {
-        let Some(path) = self.runtime.stderr_log.clone() else {
+        let Some(path) = self.runtime.stderr_log.path.clone() else {
             return;
         };
         let follow = Follow::new(path.clone(), FILE_CAP, follow_from(&path));
-        self.runtime.stderr_follow = Some(Subscription::start(path, follow, move || {
+        self.runtime.stderr_log.follow = Some(Subscription::start(path, follow, move || {
             let _ = wake.send(Message::Wake(Wake::Stderr));
         }));
     }
@@ -205,7 +216,8 @@ impl App {
         let before = self.state.stderr.unread();
         if let Some(reading) = self
             .runtime
-            .stderr_follow
+            .stderr_log
+            .follow
             .as_ref()
             .and_then(Subscription::take)
         {
@@ -230,7 +242,7 @@ impl App {
             h => h,
         };
         let at_bottom = view.scroll >= view.scroll_max(height);
-        let fresh = stderr_view(latest, self.runtime.stderr_log.as_deref());
+        let fresh = stderr_view(latest, self.runtime.stderr_log.path.as_deref());
         view.lines = fresh.lines;
         view.title = fresh.title;
         view.stderr_log = fresh.stderr_log;
@@ -246,13 +258,13 @@ impl App {
 
     /// `:stderr`, or a click on the `⚠N`: the log in the pager, newest last.
     pub(super) fn open_stderr_log(&mut self) -> Vec<Effect> {
-        if self.runtime.stderr_log.is_none() {
+        if self.runtime.stderr_log.path.is_none() {
             self.state.flash_info("stderr: not captured this run");
             return Vec::new();
         }
         let mut view = stderr_view(
             &self.state.stderr.latest,
-            self.runtime.stderr_log.as_deref(),
+            self.runtime.stderr_log.path.as_deref(),
         );
         view.scroll_to_bottom_auto();
         self.set_pager(view);

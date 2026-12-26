@@ -150,6 +150,14 @@ impl TestDir {
     }
 }
 
+impl std::ops::Deref for TestDir {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        self.path()
+    }
+}
+
 impl Drop for TestDir {
     fn drop(&mut self) {
         use crate::test_jars::{ended_or_gone, signal_program};

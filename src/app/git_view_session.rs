@@ -6,28 +6,32 @@
 //!
 //! Unlike the streaming grep stream (batches, drop on completion) and the
 //! one-shot transcript stream, `GitViewStream` RETAINS the built model
-//! (`retain_after_finish` = true) so the unified⇄side-by-side `|` toggle
-//! (`on_pager_command`) re-renders instantly without re-touching gix. The
-//! `GitViewKind` / `GitViewPayload` / `GitViewContent` enums + the off-thread
-//! `build_payload` (which also runs syntect, off the main thread) + the pure
-//! layout helpers live here too; the open entry
-//! point (`open_git_view`, called from `git_state`) mounts via
-//! `spawn_pager_stream`.
+//! (`retain_after_finish` = true) so the unified⇄side-by-side `|` toggle, `f`
+//! and a resize lay it out anew without re-touching gix. The loop lays out no
+//! row: [`colouring`] does, off-thread, the rows plain and all at once and then
+//! their colours, piece by piece.
+//! The `GitViewKind` / `GitViewPayload` / `GitViewContent` enums + the off-thread
+//! `build_payload` + the pure layout helpers live here too; the open entry
+//! point (`open_git_view`, called from `git_state`) mounts through
+//! `mount_stream_pager`.
 
 use std::path::PathBuf;
-
-use ratatui::text::Line;
+use std::sync::Arc;
 
 use crate::git::model::{BlameModel, CommitMeta, DiffModel};
-use crate::ui::diff_render::{self, DiffHighlight, DiffLayout, FileHighlight};
+use crate::pane::PaneWake;
+use crate::ui::diff_render::DiffLayout;
+use crate::ui::diff_render::pieces::Look;
 use crate::ui::pager::{self, PagerView};
-use crate::ui::{blame_render, theme::Theme};
 
 use super::App;
+use super::cooking::Cooking;
 use super::pager_stream::{DrainOutcome, PagerStream, PagerStreamCmd, PagerStreamMount, RenderCtx};
 
+mod colouring;
 mod loader;
 
+use colouring::{GitView, Laid, Run};
 use loader::{BuildProgress, LoaderWords};
 
 /// Which two sides a `git diff` view compares — the three diff keys (`gd` /
@@ -84,31 +88,27 @@ pub enum GitViewKind {
     },
 }
 
-/// A built git-view ready to render: the bounded model bundled with its
-/// precomputed syntax highlight. BOTH are produced off-thread in
-/// [`build_payload`] so the main thread never runs syntect — the `|` / `f` /
-/// resize re-renders only re-lay-out from the cached highlight. Diff and show
-/// share the [`DiffHighlight`] cache; blame carries one styled line per file
-/// line (`None` when syntect doesn't recognize the language). Bundling model +
-/// highlight in one variant makes a model/highlight mismatch unrepresentable.
+/// What a git view shows: the bounded model its worker built.
 pub enum GitViewContent {
-    /// A diff model and its highlight.
-    Diff(DiffModel, DiffHighlight),
-    /// A `show` commit-meta + diff + highlight triple. Boxed (a `CommitMeta`
-    /// plus two heap members) to keep the enum small (`large_enum_variant`).
-    Show(Box<(CommitMeta, DiffModel, DiffHighlight)>),
-    /// A blame model and its per-line highlight.
-    Blame(BlameModel, Option<Vec<Line<'static>>>),
+    Diff(DiffModel),
+    /// Boxed (a `CommitMeta` plus a heap member) to keep the enum small
+    /// (`large_enum_variant`).
+    Show(Box<(CommitMeta, DiffModel)>),
+    Blame(BlameModel),
 }
 
-/// The worker's result over `rx`. All variants are `Send` (owned `String`s /
-/// numbers / `Line<'static>`).
+/// A built view and its rows, plain, ready to mount.
+pub struct Built {
+    /// The title when the build decided it: a branch's diff names the commit
+    /// it left its base at, which only the worker knows.
+    title: Option<String>,
+    view: GitView,
+    laid: Laid,
+}
+
+/// The worker's result over `rx`.
 pub enum GitViewPayload {
-    /// A built view (model + highlight), ready to mount and render.
-    Built(GitViewContent),
-    /// A built view whose title the build decided: a branch's diff names the
-    /// commit it left its base at, which only the worker knows.
-    Titled(String, GitViewContent),
+    Built(Box<Built>),
     /// The diff/show produced no changes.
     Empty,
     /// The build failed (bad rev, not tracked, not a repo, …).
@@ -135,56 +135,6 @@ const fn effective_layout(layout: DiffLayout, width: usize) -> DiffLayout {
         DiffLayout::Unified
     } else {
         layout
-    }
-}
-
-/// What rendering a model produced: the styled lines, whether the pager should
-/// show its line-number gutter (off for diff/show — they carry their own; on
-/// for blame), and whether the pager should wrap long lines (off for the
-/// fixed-width side-by-side rows + blame gutter; on for unified, where long
-/// source lines should wrap rather than clip).
-struct Rendered {
-    lines: Vec<ratatui::text::Line<'static>>,
-    line_numbers: bool,
-    wrap: bool,
-}
-
-/// Render built content at the given `width`/`layout`, reusing its precomputed
-/// highlight so a re-render — `|`, `f`, or a resize — never re-runs syntect. The
-/// side-by-side rows are sized to exactly `width`, so `width` MUST be the pager's
-/// true text-body width (see [`git_view_body_width`]) or the rows wrap into
-/// stray tinted bars.
-fn render_model(
-    content: &GitViewContent,
-    theme: &Theme,
-    layout: DiffLayout,
-    width: usize,
-    opts: diff_render::DiffOpts,
-) -> Rendered {
-    match content {
-        GitViewContent::Diff(m, hl) => {
-            let eff = effective_layout(layout, width);
-            Rendered {
-                lines: diff_render::render_diff_highlighted(m, hl, theme, eff, width, opts),
-                line_numbers: false,
-                wrap: matches!(eff, DiffLayout::Unified),
-            }
-        }
-        GitViewContent::Show(b) => {
-            let eff = effective_layout(layout, width);
-            Rendered {
-                lines: diff_render::render_show_highlighted(
-                    &b.0, &b.1, &b.2, theme, eff, width, opts,
-                ),
-                line_numbers: false,
-                wrap: matches!(eff, DiffLayout::Unified),
-            }
-        }
-        GitViewContent::Blame(m, hl) => Rendered {
-            lines: blame_render::render_blame_highlighted(m, hl.as_deref(), theme),
-            line_numbers: true,
-            wrap: false,
-        },
     }
 }
 
@@ -247,49 +197,54 @@ impl PendingGitView {
     }
 }
 
-/// A [`PagerStream`] for a *mounted* git-view. The content (model + highlight) is
-/// built off-thread and the overlay is mounted (by `drain_pending_git_view`) only
-/// once it arrives, so this stream always holds ready content — `drain` is a
-/// no-op. The stream is RETAINED (`retain_after_finish`) purely so the `|` layout
-/// toggle (`on_pager_command`) can re-render from the held `content` without
-/// re-touching gix or syntect.
+/// A [`PagerStream`] for a *mounted* git-view. The view is built and laid out
+/// off-thread and the overlay is mounted (by `drain_pending_git_view`) only once
+/// that arrives, so this stream always holds ready content. Its colours land
+/// after, over `run`. The stream is RETAINED (`retain_after_finish`) so the `|`
+/// layout toggle (`on_pager_command`) can lay out the held `view` anew.
 pub struct GitViewStream {
     id: u32,
     /// Current layout for diff/show (ignored for blame).
     layout: DiffLayout,
-    /// The built model bundled with its syntax highlight, both computed once at
-    /// build time (off the main thread) and reused for every re-render (`|`,
-    /// `f`, resize) — see [`render_model`].
-    content: GitViewContent,
-    /// The pager title.
-    title: String,
+    view: Arc<GitView>,
+    /// What the pager shows, or will once `run` has landed its rows.
+    look: Look,
+    /// The layout or the colours still landing; `None` at rest.
+    run: Option<Run>,
+    /// What a run's workers wake the loop with, and count in.
+    wake: PaneWake,
+    cooking: Cooking,
 }
 
 impl GitViewStream {
-    /// Render the held content into `view` at the pager's true body width.
-    /// Width must match the render path (depends on `full_width`), else the
-    /// fixed-width side-by-side rows wrap into stray tinted bars.
-    fn render_into(&self, view: &mut PagerView, ctx: &RenderCtx) {
+    /// Lay the view out anew off-thread, unless it would come out as it is.
+    /// The pager keeps the rows it has until the new ones land. Width must
+    /// match the render path (depends on `full_width`), else the fixed-width
+    /// side-by-side rows wrap into stray tinted bars.
+    fn lay_out(&mut self, view: &PagerView, ctx: &RenderCtx) {
         let width = git_view_body_width(ctx.full_width);
-        let rendered = render_model(
-            &self.content,
-            &ctx.theme,
-            self.layout,
-            width,
-            diff_render::DiffOpts {
-                tab_width: ctx.tab_width,
-                intraline: ctx.intraline,
-            },
-        );
-        view.lines = rendered.lines.into();
-        view.show_line_numbers = rendered.line_numbers;
-        view.wrap = rendered.wrap;
-        view.streaming = false;
-        view.title.clone_from(&self.title);
-        // The `|` toggle swaps unified↔side-by-side, which changes the line
-        // count. A `scroll` left deep into the old layout would point past
-        // the new end and blank the viewport — clamp it to the new content.
-        view.clamp_scroll_auto();
+        let look = colouring::look(&self.view.content, self.layout, width, ctx);
+        if look != self.look {
+            self.look = look;
+            self.start_run(None, view.scroll);
+        }
+    }
+
+    /// Start a run for `look`, ending the one before it; `laid` is that
+    /// layout, when the pager shows it already.
+    fn start_run(&mut self, laid: Option<Laid>, shown: usize) {
+        self.run = None;
+        let look = self.look.clone();
+        let (cooking, wake) = (&self.cooking, &self.wake);
+        self.run = Some(Run::start(&self.view, look, laid, shown, cooking, wake));
+    }
+}
+
+impl Drop for GitViewStream {
+    fn drop(&mut self) {
+        let nothing = GitView::new(GitViewContent::Diff(DiffModel::default()));
+        let view = std::mem::replace(&mut self.view, Arc::new(nothing));
+        colouring::drop_off_loop(view);
     }
 }
 
@@ -302,10 +257,19 @@ impl PagerStream for GitViewStream {
         true
     }
 
-    fn drain(&mut self, _view: &mut PagerView, _ctx: &RenderCtx) -> DrainOutcome {
-        // The model was rendered at mount time; the stream lives only to back
-        // the `|` toggle. Nothing to drain.
-        DrainOutcome::Idle
+    fn drain(&mut self, view: &mut PagerView, _ctx: &RenderCtx) -> DrainOutcome {
+        let Some(run) = self.run.as_mut() else {
+            return DrainOutcome::Idle;
+        };
+        let (changed, over) = run.drain(view);
+        if over {
+            self.run = None;
+        }
+        if changed {
+            DrainOutcome::Changed
+        } else {
+            DrainOutcome::Idle
+        }
     }
 
     fn on_pager_command(
@@ -317,23 +281,20 @@ impl PagerStream for GitViewStream {
         match cmd {
             PagerStreamCmd::ToggleLayout => {
                 // Only meaningful for diff/show (blame has no layout).
-                if !matches!(
-                    self.content,
-                    GitViewContent::Diff(..) | GitViewContent::Show(_)
-                ) {
+                if matches!(self.view.content, GitViewContent::Blame(_)) {
                     return false;
                 }
                 self.layout = match self.layout {
                     DiffLayout::Unified => DiffLayout::SideBySide,
                     DiffLayout::SideBySide => DiffLayout::Unified,
                 };
-                self.render_into(view, ctx);
+                self.lay_out(view, ctx);
                 true
             }
             PagerStreamCmd::Rerender => {
-                // `f` toggled the body width; re-bake the fixed-width rows at
-                // the new width (`ctx.full_width` already reflects the toggle).
-                self.render_into(view, ctx);
+                // `f` or a resize changed the body width; re-bake the
+                // fixed-width rows at the new one.
+                self.lay_out(view, ctx);
                 true
             }
             PagerStreamCmd::Deeper
@@ -368,8 +329,12 @@ impl App {
         let progress = std::sync::Arc::new(BuildProgress::default());
         let worker_progress = std::sync::Arc::clone(&progress);
         let cooking = self.start_cooking();
+        // SideBySide is the product default for diff/show.
+        let layout = DiffLayout::SideBySide;
+        let (width, ctx) = (git_view_body_width(false), self.render_ctx(false));
         std::thread::spawn(move || {
-            let payload = build_payload(kind, &worker_progress);
+            let look = |content: &GitViewContent| colouring::look(content, layout, width, &ctx);
+            let payload = build_payload(kind, look, &worker_progress);
             drop(cooking);
             let _ = tx.send(payload);
             final_wake();
@@ -378,8 +343,7 @@ impl App {
             id,
             rx,
             title,
-            // SideBySide is the product default for diff/show.
-            layout: DiffLayout::SideBySide,
+            layout,
             progress,
             started: std::time::Instant::now(),
             words,
@@ -456,22 +420,23 @@ impl App {
     /// Show a built `payload`: in the loader's overlay when one is up, else in
     /// a new one.
     fn mount_git_view(&mut self, payload: GitViewPayload, loader: bool) {
-        // Non-empty content → mount the overlay now and render it. The model +
-        // highlight were both built off-thread (in `build_payload`); the main
-        // thread only lays them out.
+        // Non-empty content → mount the overlay now, with the rows the worker
+        // laid out; their colours follow.
         let pending = self
             .runtime
             .project_mut()
             .pending_git_view
             .take()
             .expect("the drain found a pending git view");
-        let (content, title) = match payload {
-            GitViewPayload::Built(c) => (c, pending.title),
-            GitViewPayload::Titled(title, c) => (c, title),
-            GitViewPayload::Empty | GitViewPayload::Error(_) | GitViewPayload::Cancelled => {
-                unreachable!("empty/error/cancelled handled above")
-            }
+        let GitViewPayload::Built(built) = payload else {
+            unreachable!("empty/error/cancelled handled above")
         };
+        let Built {
+            title,
+            view,
+            mut laid,
+        } = *built;
+        let title = title.unwrap_or(pending.title);
         if !loader {
             self.mount_stream_pager(
                 PagerStreamMount::Overlay {
@@ -481,159 +446,118 @@ impl App {
                 pending.id,
             );
         }
-        let stream = GitViewStream {
-            id: pending.id,
-            layout: pending.layout,
-            content,
-            title,
-        };
         let full_width = self
             .view
             .project()
             .pager
             .as_ref()
             .is_some_and(|p| p.full_width);
-        let ctx = RenderCtx {
-            theme: self.view.theme.clone(),
-            full_width,
-            tab_width: self.state.active_project().config.pager.tab_width,
-            intraline: self.state.active_project().config.diff.intraline,
-        };
-        if let Some(view) = self.view.project_mut().pager.as_mut() {
-            stream.render_into(view, &ctx);
+        let ctx = self.render_ctx(full_width);
+        let width = git_view_body_width(full_width);
+        let look = colouring::look(&view.content, pending.layout, width, &ctx);
+        if let Some(pager) = self.view.project_mut().pager.as_mut() {
+            colouring::show_laid(pager, &mut laid);
+            pager.streaming = false;
+            pager.title = title;
         }
+        let mut stream = GitViewStream {
+            id: pending.id,
+            layout: pending.layout,
+            view: Arc::new(view),
+            look,
+            run: None,
+            wake: self.make_pager_stream_wake(),
+            cooking: self.runtime.cooking.share(),
+        };
+        // The terminal may have been resized since the rows were laid out.
+        let laid = (laid.look == stream.look).then_some(laid);
+        stream.start_run(laid, 0);
         self.runtime.project_mut().pager_stream = Some(Box::new(stream));
         self.view.needs_full_repaint = true;
     }
 }
 
-/// Build the worker payload off-thread: the gix model AND its syntax highlight,
-/// so the main thread never runs syntect (the expensive part). Pure of any
-/// `App`/OS-handle state — it only touches the gix builders and the pure
-/// highlighters, all of which take owned inputs.
-fn build_payload(kind: GitViewKind, progress: &BuildProgress) -> GitViewPayload {
-    use crate::git::{blame, diff_model};
+/// Build the worker payload off-thread: the gix model and its first, plain
+/// layout, for the look `look` gives it. Pure of any `App`/OS-handle state — it
+/// only touches the gix builders and the pure renderers, all of which take
+/// owned inputs.
+fn build_payload(
+    kind: GitViewKind,
+    look: impl FnOnce(&GitViewContent) -> Look,
+    progress: &BuildProgress,
+) -> GitViewPayload {
     // A build reads the changes or the blame whole, with no stop of its own:
     // a loader closed before that starts, or while it runs, costs no more.
     if progress.cancelled() {
         return GitViewPayload::Cancelled;
     }
+    let (title, content) = match build_content(kind) {
+        Ok(built) => built,
+        Err(Unbuilt::Empty) => return GitViewPayload::Empty,
+        Err(Unbuilt::Error(why)) => return GitViewPayload::Error(why),
+    };
+    let look = look(&content);
+    let view = GitView::new(content);
+    match view.lay_out(look, progress) {
+        Some(laid) => GitViewPayload::Built(Box::new(Built { title, view, laid })),
+        None => GitViewPayload::Cancelled,
+    }
+}
+
+/// Why there is nothing to show.
+enum Unbuilt {
+    Empty,
+    Error(String),
+}
+
+/// Read what `kind` asks for, and the title it decides.
+fn build_content(kind: GitViewKind) -> Result<(Option<String>, GitViewContent), Unbuilt> {
+    use crate::git::{blame, diff_model};
+    let some = |model: DiffModel| {
+        if model.files.is_empty() {
+            Err(Unbuilt::Empty)
+        } else {
+            Ok(model)
+        }
+    };
+    let not = |why: &str| Unbuilt::Error(why.into());
     match kind {
         GitViewKind::Diff {
             repo_root,
             paths,
             scope,
         } => {
-            let m = match scope {
+            let model = match scope {
                 DiffScope::Cached => diff_model::diff_cached(&repo_root, &paths),
                 DiffScope::IndexToWorktree => {
                     diff_model::diff_index_to_worktree(&repo_root, &paths)
                 }
                 DiffScope::HeadToWorktree => diff_model::diff_head_to_worktree(&repo_root, &paths),
             };
-            match m {
-                Some(model) if model.files.is_empty() => GitViewPayload::Empty,
-                Some(model) => match highlight_parallel(&model, progress) {
-                    Some(hl) => GitViewPayload::Built(GitViewContent::Diff(model, hl)),
-                    None => GitViewPayload::Cancelled,
-                },
-                None => GitViewPayload::Error("git diff: not a git repository".into()),
-            }
+            let model = model.ok_or_else(|| not("git diff: not a git repository"))?;
+            Ok((None, GitViewContent::Diff(some(model)?)))
         }
         GitViewKind::SinceBase {
             repo_root,
             paths,
             base,
-        } => match diff_model::diff_since_base(&repo_root, base.as_deref(), &paths) {
-            Ok(diff) if diff.model.files.is_empty() => GitViewPayload::Empty,
-            Ok(diff) => match highlight_parallel(&diff.model, progress) {
-                Some(hl) => GitViewPayload::Titled(
-                    since_base_title(&diff.fork),
-                    GitViewContent::Diff(diff.model, hl),
-                ),
-                None => GitViewPayload::Cancelled,
-            },
-            Err(e) => GitViewPayload::Error(format!("git diff: {e:#}")),
-        },
-        GitViewKind::Show { repo_root, rev } => match diff_model::show_model(&repo_root, &rev) {
-            Some(pair) if pair.1.files.is_empty() => GitViewPayload::Empty,
-            Some((meta, model)) => match highlight_parallel(&model, progress) {
-                Some(hl) => {
-                    GitViewPayload::Built(GitViewContent::Show(Box::new((meta, model, hl))))
-                }
-                None => GitViewPayload::Cancelled,
-            },
-            None => GitViewPayload::Error(format!("git show: bad revision {rev}")),
-        },
-        GitViewKind::Blame { repo_root, path } => match blame::blame(&repo_root, &path) {
-            Some(_) if progress.cancelled() => GitViewPayload::Cancelled,
-            Some(model) => {
-                let hl = blame_render::highlight_blame(&model);
-                GitViewPayload::Built(GitViewContent::Blame(model, hl))
-            }
-            None => GitViewPayload::Error("git blame: not tracked at HEAD".into()),
-        },
-    }
-}
-
-/// Highlight `model`'s files on every core: syntect is nearly all of a large
-/// diff's build, and each file highlights on its own. The longest files go
-/// first, so a big one doesn't start last and finish alone. Each file counts
-/// in `progress`; `None` when the loader was closed, which stops every worker
-/// at its next file.
-fn highlight_parallel(model: &DiffModel, progress: &BuildProgress) -> Option<DiffHighlight> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    let files = &model.files;
-    progress.begin_highlighting(files.len());
-    let mut order: Vec<usize> = (0..files.len()).collect();
-    order.sort_by_key(|&i| std::cmp::Reverse(diff_line_count(&files[i])));
-    let workers = std::thread::available_parallelism()
-        .map_or(1, std::num::NonZero::get)
-        .min(files.len());
-    let next = AtomicUsize::new(0);
-    let mut slots: Vec<Option<FileHighlight>> =
-        std::iter::repeat_with(|| None).take(files.len()).collect();
-    std::thread::scope(|scope| {
-        let mut handles = Vec::with_capacity(workers);
-        for _ in 0..workers {
-            handles.push(scope.spawn(|| {
-                let mut done = Vec::new();
-                while !progress.cancelled()
-                    && let Some(&i) = order.get(next.fetch_add(1, Ordering::Relaxed))
-                {
-                    done.push((i, diff_render::highlight_file(&files[i])));
-                    progress.highlighted_one();
-                }
-                done
-            }));
+        } => {
+            let diff = diff_model::diff_since_base(&repo_root, base.as_deref(), &paths)
+                .map_err(|e| Unbuilt::Error(format!("git diff: {e:#}")))?;
+            let title = since_base_title(&diff.fork);
+            Ok((Some(title), GitViewContent::Diff(some(diff.model)?)))
         }
-        for handle in handles {
-            match handle.join() {
-                Ok(done) => {
-                    for (i, hl) in done {
-                        slots[i] = Some(hl);
-                    }
-                }
-                Err(panic) => std::panic::resume_unwind(panic),
-            }
+        GitViewKind::Show { repo_root, rev } => {
+            let (meta, model) = diff_model::show_model(&repo_root, &rev)
+                .ok_or_else(|| Unbuilt::Error(format!("git show: bad revision {rev}")))?;
+            let show = Box::new((meta, some(model)?));
+            Ok((None, GitViewContent::Show(show)))
         }
-    });
-    if progress.cancelled() {
-        return None;
-    }
-    Some(DiffHighlight::from_files(
-        slots
-            .into_iter()
-            .map(|hl| hl.expect("each file index is taken by exactly one worker"))
-            .collect(),
-    ))
-}
-
-/// How many diff lines `file` carries: its highlighting cost.
-fn diff_line_count(file: &crate::git::model::FileDiff) -> usize {
-    match &file.kind {
-        crate::git::model::DiffKind::Text(hunks) => hunks.iter().map(|h| h.lines.len()).sum(),
-        _ => 0,
+        GitViewKind::Blame { repo_root, path } => {
+            let model = blame::blame(&repo_root, &path)
+                .ok_or_else(|| not("git blame: not tracked at HEAD"))?;
+            Ok((None, GitViewContent::Blame(model)))
+        }
     }
 }
 
@@ -647,9 +571,38 @@ fn since_base_title(fork: &crate::git::branch::ForkPoint) -> String {
     )
 }
 
+/// A worker's answer that shows `content`, side by side 72 columns wide.
+#[cfg(test)]
+fn built_for_test(title: Option<String>, content: GitViewContent) -> GitViewPayload {
+    let look = Look {
+        theme: crate::ui::theme::Theme::default(),
+        layout: DiffLayout::SideBySide,
+        width: 72,
+        opts: crate::ui::diff_render::DiffOpts::default(),
+    };
+    let view = GitView::new(content);
+    let laid = view.lay_out(look, &BuildProgress::default());
+    let laid = laid.expect("not cancelled");
+    GitViewPayload::Built(Box::new(Built { title, view, laid }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::diff_render::pieces::PIECE_UNITS;
+
+    fn until(what: &str, done: impl FnMut() -> bool) {
+        crate::patience::until(what, std::time::Duration::from_millis(1), done);
+    }
+
+    /// Take in what the view's workers land until they are through.
+    fn settle(app: &mut App) {
+        until("the view's workers to end", || {
+            app.drain_pager_stream();
+            !app.runtime.cooking.any()
+        });
+        app.drain_pager_stream();
+    }
 
     /// A modified `name` whose one hunk adds `lines` lines of Rust.
     fn rust_file(name: &str, lines: usize) -> crate::git::model::FileDiff {
@@ -678,58 +631,108 @@ mod tests {
         }
     }
 
-    /// Highlighting on every core lays out exactly as highlighting one file
-    /// after another: each file keeps its own highlight, whatever order the
-    /// workers finished in.
-    #[test]
-    fn a_parallel_highlight_renders_as_a_sequential_one() {
-        let model = DiffModel {
-            files: [3, 400, 1, 57, 0, 1200, 9, 220]
-                .iter()
-                .enumerate()
-                .map(|(i, &n)| rust_file(&format!("f{i}.rs"), n))
-                .collect(),
+    fn rust_files(files: usize, lines: usize) -> GitView {
+        let file = |i| rust_file(&format!("f{i}.rs"), lines);
+        GitView::new(GitViewContent::Diff(DiffModel {
+            files: (0..files).map(file).collect(),
             truncated: false,
-        };
-        let render = |hl: &DiffHighlight| {
-            diff_render::render_diff_highlighted(
-                &model,
-                hl,
-                &Theme::default(),
-                DiffLayout::Unified,
-                120,
-                diff_render::DiffOpts {
-                    tab_width: 4,
-                    intraline: crate::config::Intraline::default(),
-                },
-            )
-        };
-        let sequential = render(&diff_render::highlight_diff(&model));
-        let progress = BuildProgress::default();
-        let parallel = highlight_parallel(&model, &progress).expect("not cancelled");
-        assert_eq!(render(&parallel), sequential);
-        let empty = DiffModel {
-            files: Vec::new(),
-            truncated: false,
-        };
-        let none = highlight_parallel(&empty, &BuildProgress::default());
-        assert!(none.expect("not cancelled").is_empty());
+        }))
     }
 
-    /// A cancelled build highlights nothing more and yields nothing.
+    fn a_look() -> Look {
+        Look {
+            theme: crate::ui::theme::Theme::default(),
+            layout: DiffLayout::Unified,
+            width: 0,
+            opts: crate::ui::diff_render::DiffOpts::default(),
+        }
+    }
+
+    /// A cancelled layout stops and yields nothing.
     #[test]
-    fn a_cancelled_highlight_stops_and_yields_nothing() {
-        let model = DiffModel {
-            files: (0..64)
-                .map(|i| rust_file(&format!("f{i}.rs"), 50))
-                .collect(),
-            truncated: false,
-        };
+    fn a_cancelled_layout_yields_nothing() {
+        let view = rust_files(64, 50);
         let progress = BuildProgress::default();
         progress.cancel();
-        assert!(highlight_parallel(&model, &progress).is_none());
-        let finished = BuildProgress::default();
-        assert!(highlight_parallel(&model, &finished).is_some());
+        assert!(view.lay_out(a_look(), &progress).is_none());
+        assert!(view.lay_out(a_look(), &BuildProgress::default()).is_some());
+    }
+
+    /// Closing a view, or laying it out anew, ends its workers with most of it
+    /// still to colour. The wake they fire at their first piece holds them
+    /// until the view is gone.
+    #[test]
+    fn a_closed_view_ends_its_workers() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::mpsc::channel;
+        let view = Arc::new(rust_files(1, 20_000));
+        let cooking = Cooking::default();
+        let woken = Arc::new(AtomicUsize::new(0));
+        let (first_tx, first) = channel();
+        let (go, held) = channel::<()>();
+        let held = std::sync::Mutex::new(held);
+        let wake: PaneWake = {
+            let woken = Arc::clone(&woken);
+            Arc::new(move || {
+                woken.fetch_add(1, Ordering::Relaxed);
+                let _ = first_tx.send(());
+                let _ = held.lock().unwrap().recv();
+            })
+        };
+        let laid = view.lay_out(a_look(), &BuildProgress::default());
+        let run = Run::start(&view, a_look(), laid, 0, &cooking, &wake);
+        first.recv().unwrap();
+        drop(run);
+        drop(go);
+        until("the workers to end", || !cooking.any());
+        // One wake for the piece, and one for the worker's end.
+        assert!(woken.load(Ordering::Relaxed) <= 2, "no second piece");
+    }
+
+    /// What landed while the loop was elsewhere goes in over several passes,
+    /// each asking for the next, and only rows on the screen ask for a frame.
+    #[test]
+    fn a_backlog_is_taken_in_over_several_passes() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let view = Arc::new(rust_files(1, 10_000));
+        let cooking = Cooking::default();
+        let woken = Arc::new(AtomicUsize::new(0));
+        let wake: PaneWake = {
+            let woken = Arc::clone(&woken);
+            Arc::new(move || {
+                woken.fetch_add(1, Ordering::Relaxed);
+            })
+        };
+        let mut pager = PagerView::new_plain("a view", Vec::<String>::new());
+        pager.last_viewport_h.set(10);
+        let mut laid = view.lay_out(a_look(), &BuildProgress::default()).unwrap();
+        colouring::show_laid(&mut pager, &mut laid);
+        let plain = pager.lines.clone();
+        let mut run = Run::start(&view, a_look(), Some(laid), 0, &cooking, &wake);
+        // One wake for each piece, a hunk header and a context line in the
+        // first, and one for the worker's end.
+        let wakes = 10_002_usize.div_ceil(PIECE_UNITS) + 1;
+        until("every piece to land", || {
+            woken.load(Ordering::Relaxed) >= wakes
+        });
+        let coloured = |pager: &PagerView| {
+            let rows = pager.lines.iter().zip(&plain);
+            rows.filter(|(now, was)| now != was).count()
+        };
+        let mut before = 0;
+        for pass in 0.. {
+            woken.store(0, Ordering::Relaxed);
+            let (changed, over) = run.drain(&mut pager);
+            assert_eq!(changed, pass == 0, "the screen is at the top");
+            let now = coloured(&pager);
+            assert!(now - before <= 1_200, "{} rows in a pass", now - before);
+            before = now;
+            assert_eq!(woken.load(Ordering::Relaxed), usize::from(!over));
+            if over {
+                break;
+            }
+        }
+        assert!(before >= 10_000, "{before} rows are coloured");
     }
 
     /// Closing the loader stops a build that hasn't got to its files: a blame
@@ -747,14 +750,15 @@ mod tests {
             repo_root: root.clone(),
             path: "a.txt".into(),
         };
+        let look = |_: &GitViewContent| a_look();
         assert!(matches!(
-            build_payload(blame(), &BuildProgress::default()),
+            build_payload(blame(), look, &BuildProgress::default()),
             GitViewPayload::Built(_)
         ));
         let progress = BuildProgress::default();
         progress.cancel();
         assert!(matches!(
-            build_payload(blame(), &progress),
+            build_payload(blame(), look, &progress),
             GitViewPayload::Cancelled
         ));
     }
@@ -807,13 +811,8 @@ mod tests {
     fn pending_git_view_content_mounts_overlay() {
         with_app(|app| {
             let (tx, rx) = std::sync::mpsc::channel();
-            let model = DiffModel {
-                files: Vec::new(),
-                truncated: false,
-            };
-            let hl = diff_render::highlight_diff(&model);
-            tx.send(GitViewPayload::Built(GitViewContent::Diff(model, hl)))
-                .unwrap();
+            let content = GitViewContent::Diff(DiffModel::default());
+            tx.send(built_for_test(None, content)).unwrap();
             app.runtime.project_mut().pending_git_view = Some(PendingGitView::for_test(7, rx));
             assert!(app.drain_pending_git_view());
             let pager = app
@@ -874,11 +873,11 @@ mod tests {
         };
         with_app(|app| {
             let (tx, rx) = std::sync::mpsc::channel();
-            let hl = diff_render::highlight_diff(&content);
-            tx.send(GitViewPayload::Built(GitViewContent::Diff(content, hl)))
+            tx.send(built_for_test(None, GitViewContent::Diff(content)))
                 .unwrap();
             app.runtime.project_mut().pending_git_view = Some(PendingGitView::for_test(9, rx));
             assert!(app.drain_pending_git_view());
+            settle(app);
             let widest = |app: &App| {
                 app.view
                     .project()
@@ -905,6 +904,7 @@ mod tests {
                 .unwrap()
                 .toggle_full_width();
             assert!(app.dispatch_pager_command(PagerStreamCmd::Rerender));
+            settle(app);
             let after = widest(app);
             assert!(
                 after > before,
@@ -953,10 +953,9 @@ mod tests {
             }],
             truncated: false,
         };
-        let hl = blame_render::highlight_blame(&model);
         with_app(|app| {
             let (tx, rx) = std::sync::mpsc::channel();
-            tx.send(GitViewPayload::Built(GitViewContent::Blame(model, hl)))
+            tx.send(built_for_test(None, GitViewContent::Blame(model)))
                 .unwrap();
             let mut pending = PendingGitView::for_test(3, rx);
             pending.title = "git blame f.rs".into();
@@ -982,6 +981,7 @@ mod tests {
             assert!(body(app).contains("fn main() {}"), "blame content rendered");
             // `f` re-render path: must reproduce the content from the cache.
             assert!(app.dispatch_pager_command(PagerStreamCmd::Rerender));
+            settle(app);
             assert!(
                 body(app).contains("fn main() {}"),
                 "blame re-renders from the cached highlight"

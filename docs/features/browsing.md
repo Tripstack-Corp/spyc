@@ -15,7 +15,8 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
 - **e / v** descend into a directory, or open a file in `$EDITOR` (suspends TUI)
 - **dd / Ndd** remove the cursor entry (+ N-1 below) to the graveyard,
   confirming with `y` (bare `d` arms the chord, vim-style; any other key
-  cancels)
+  cancels). If what they would remove changes after the first `d`, nothing is
+  removed
 - **V** open `$EDITOR` in the top pane — bottom pane stays visible.
   Focus nav still works while it's open: `^a-j`/`^a-k` to/from the bottom
   pane, `^a-h`/`^a-l` between split columns (same workflow as `D` below);
@@ -125,7 +126,8 @@ on the folder you are in, and after a moment the prompt line says `opening`.
 - **A folder you gave up on can be tried again.** The first few tries each ask
   the disk afresh. After four, a try waits for what those find, so it opens as
   soon as one is answered. Once 32 are waiting in all, no other folder is
-  opened until one is answered, and spyc says so.
+  opened until one is answered, and spyc says so. Agents may have 16 of those
+  waiting, so what they ask for leaves you the rest.
 
 This holds however you got there: `Enter`, `e`, `u`, `:cd`, the keys that go to
 a known place (`gh`, `gs`, `gp`, `gw`, marks), `J` and its history, a harpoon
@@ -143,6 +145,18 @@ it opens.
 - **A folder an agent opens** takes no key from you. What you type at the list
   is for the rows you see until it opens, and `Esc` there gives it up. If you
   open a folder first, the agent is told to try again once it has opened.
+  A column `b` it opens doesn't take the keyboard from a folder you are opening
+  in `a`.
+- **A prompt is about what you saw as you opened it.** If the list goes to
+  another folder while you type, `c`, `M`, `!`, `;`, `:`, `+` and the others
+  still act on the files you had selected and in the folder you were in, and
+  `J` and `:cd` move the column you were in. A copy, a move or a removal ends the
+  picks it works on and leaves any others. If a copy or a move fails, what it
+  left undone is picked again, unless you have picked other files or left the
+  folder by then. A pattern to pick by, or a `:` command of your own in Lua, then
+  does nothing and says so.
+- **A menu is for the entry it names.** If the list has changed under it, its
+  next key does nothing but close it, and spyc says so.
 - **Some things still wait for a disk that doesn't answer**, and all of spyc
   with them: a start in a folder there, before spyc has drawn anything, and
   restoring a session with a folder or a tab there. A project on a healthy disk
@@ -193,8 +207,8 @@ second, complete file list, each column labelled `a` and `b`.
   root* (so `b` in a separate worktree searches its own tree, with its
   own pinned harpoon list). **g w** jumps the focused column to its
   worktree / repo root; `PROJECT_HOME` (jumped by `Space p`) stays the
-  overall anchor. Git markers in each column refresh on filesystem
-  events independently. Over a flow-control-sensitive SSH or serial link,
+  overall anchor. What changes on disk shows in both columns by itself,
+  files and git markers alike, whichever has the keyboard. Over a flow-control-sensitive SSH or serial link,
   `^s` (XOFF) may be caught before spyc sees it.
 - **W l** opens a **worktree picker** — `j`/`k` (or arrows) move the
   highlighted row, `gg` and `G` go to the first and last, `Enter`
@@ -273,9 +287,12 @@ Inside the **inventory view** (`i`):
 - **x / d** remove item to graveyard
 - **ESC** return to directory view
 
-A `p` that fails part-way, as on a full disk, leaves no part of the file and keeps
-the item. On a disk that refuses the file's mode, the file is put without it, no
-more open to others than the item was, and spyc says so. A `p` of several items
+A `p` that fails part-way, as on a full disk, or is cut short, as when the
+terminal closes, leaves no part of the file and keeps the item. The file is made
+in a hidden `.spyc-copy-` folder and has its name once it is whole, as with
+[`c`](#file-operations). One that another program saved under that name meanwhile
+stays, and the item is kept. On a disk that refuses the file's mode, the file is
+put without it, no more open to others than the item was, and spyc says so. A `p` of several items
 goes on past one that fails. It says how many weren't put, how many lost their
 mode and why the first one did: `1 of 3 not put, 2 lost their mode: a.txt already
 exists`.
@@ -294,16 +311,26 @@ Picks feed into file operations and shell commands, where they become
   replaced, and spyc says why. The file's other hard links keep the old text.
   Until it is whole, the new file is in a hidden `.spyc-copy-` folder beside
   its place, which the list leaves out as it does every dotfile (`a`
-  shows them). A copy still running when you quit, or when the terminal
-  closes, ends there and its folder goes. A spyc killed with `kill -9` leaves
-  the folder, and the next `c` of a file into the folder it is in removes it;
-  one that another spyc is still copying into stays
+  shows them). A copy runs in spyc itself, so it ends when you quit, when `^d`
+  or `:upgrade` hands the session to another spyc, and when the terminal closes:
+  the files that had arrived stay, and the one on its way goes with its folder.
+  Where spyc can ask, it does first, for a move, a put, a removal, an undo and a
+  worktree being made or removed too; a `^d` in a session that has its own jar
+  only frees the terminal, and the copy goes on. A spyc killed with `kill -9`, or
+  ended while the disk doesn't answer, leaves the folder, and the next `c`, `p` or
+  restore of a file into the folder it is in removes it, but not one spyc was
+  killed in the middle of making, which is yours to delete. One that another
+  spyc is still copying into stays, and so does one you copy a file out of
 - **M** move selection to a destination
 - **R** remove selection (with confirmation). The prompt counts
   files inside any selected directory and surfaces the total
   (`remove 2 file(s) + 1 dir(s) (recursive, 40 file(s))? (y/N):`) so the blast
-  radius is visible before you press `y`. Removed items go to the
-  **graveyard** (see below) — recover with `:graveyard` or `:undo`.
+  radius is visible before you press `y`. A large folder is counted while the
+  prompt is up, which says `counting its files…` until the total is in; `y`
+  then removes the same files, counted or not. While many earlier counts still
+  wait on a disk that doesn't answer, it says `its files not counted`. Removed
+  items go to the **graveyard** (see below) — recover with `:graveyard` or
+  `:undo`.
 - **+** create a new directory
 - **L** long listing -- aligned table, name first (symlinks as
   `name -> target`), then mode, size, mtime, owner, group, links, octal,
@@ -333,6 +360,14 @@ a **graveyard** at `$XDG_STATE_HOME/spyc/graveyard/`, compressed, with
 their permissions (the executable bit included), modification time and,
 where it can, owner, all of which a restore puts back. Extended
 attributes, ACLs and macOS resource forks are not kept.
+
+A restore brings all of a file or a folder back, or none of it. It is unpacked in a
+hidden `.spyc-copy-` folder, as with [`c`](#file-operations), and moved in once it is
+whole, so one that fails, as on a full disk, or is cut short, as when the terminal
+closes, leaves nothing, and the entry stays in the graveyard. Ending spyc waits a
+second at most for that folder to go, so a large one may stay until the next restore,
+`c` or `p` there. A folder of the same name that is there takes what it hasn't got,
+unless a file is in both: then nothing is restored.
 
 - **`:graveyard`** — open the graveyard view (newest entries first). It
   has no default key; bind one with `map <KEY> command graveyard`

@@ -693,7 +693,7 @@ pub(super) fn spawn_in(place: &Place, command: &str, cwd: &Path) -> anyhow::Resu
 }
 
 /// A first start of the tab `name`, its jar in `place`.
-fn new_spec(place: &Place, name: &str) -> Spec {
+pub(super) fn new_spec(place: &Place, name: &str) -> Spec {
     Spec {
         place: place.clone(),
         name: name.into(),
@@ -711,6 +711,17 @@ fn new_spec(place: &Place, name: &str) -> Spec {
 
 /// [`spawn_in`], for the tab `name`.
 fn spawn_named(place: &Place, name: &str, command: &str, cwd: &Path) -> anyhow::Result<PtyHost> {
+    let forget = crate::pane::earlier::Forget::default();
+    spawn_spec(new_spec(place, name), &forget, command, cwd)
+}
+
+/// [`spawn_in`], as `spec` says, its tab's program forgotten by `forget`.
+pub(super) fn spawn_spec(
+    spec: Spec,
+    forget: &crate::pane::earlier::Forget,
+    command: &str,
+    cwd: &Path,
+) -> anyhow::Result<PtyHost> {
     PtyHost::spawn(crate::pane::pty_host::PtySpec {
         project_env: &[],
         shell: None,
@@ -724,11 +735,11 @@ fn spawn_named(place: &Place, name: &str, command: &str, cwd: &Path) -> anyhow::
         debug_dump: false,
         exec_replace: false,
         capture_launch_env: false,
-        jar: Some(new_spec(place, name)),
+        jar: Some(spec),
         record: None,
         record_process: None,
         earlier: crate::pane::earlier::Earlier::None,
-        forget: crate::pane::earlier::Forget::default(),
+        forget: forget.clone(),
         keep_unfinished: false,
     })
 }
@@ -1115,7 +1126,7 @@ fn a_jar_that_never_reports_an_exit_cannot_hold_a_shutdown() {
 /// The exit `host`'s jar connection recorded, however long a loaded machine
 /// takes to record it. Never `wait()`, whose bound (`EXIT_WAIT`) is how long
 /// a quit waits for an exit, not how long one takes to arrive.
-fn recorded_exit(host: &mut PtyHost) -> portable_pty::ExitStatus {
+pub(super) fn recorded_exit(host: &mut PtyHost) -> portable_pty::ExitStatus {
     let mut patience = crate::patience::Patience::new("the connection to record an exit");
     loop {
         if let Some(status) = host.child.try_wait().unwrap() {

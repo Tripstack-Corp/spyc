@@ -65,6 +65,86 @@ fn what_a_killed_spyc_left_further_down_goes_with_the_next_copy_there() {
     assert_eq!(names(&again.join("from")), ["a.txt"]);
 }
 
+/// What a killed spyc's restore had unpacked in `left`: a read-only folder with a
+/// file, and a link to `elsewhere`. The file.
+fn with_a_tree(left: &Path, elsewhere: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let _ = fs::remove_file(left.join("new"));
+    let closed = left.join("tree/folder/closed");
+    fs::create_dir_all(&closed).unwrap();
+    fs::write(closed.join("b.txt"), OLD).unwrap();
+    std::os::unix::fs::symlink(elsewhere, left.join("tree/folder/link")).unwrap();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o555)).unwrap();
+    closed.join("b.txt")
+}
+
+/// The folder a link in it leads to stays.
+#[test]
+fn a_tree_a_killed_spyc_left_goes_with_the_next_copy_there() {
+    let tmp = tempdir().unwrap();
+    let (from, dest) = over_another(tmp.path());
+    let left = left_by_a_killed_spyc(tmp.path(), &from, &dest);
+    let elsewhere = tmp.path().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    fs::write(elsewhere.join("c.txt"), OLD).unwrap();
+    with_a_tree(&left, &elsewhere);
+    copy_selection_to(&[&from], &dest).unwrap();
+    assert_eq!(names(&dest), ["a.txt"]);
+    assert_eq!(names(&elsewhere), ["c.txt"]);
+}
+
+#[test]
+fn what_is_copied_out_of_a_tree_a_killed_spyc_left_arrives() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let tmp = tempdir().unwrap();
+    let (from, dest) = over_another(tmp.path());
+    let left = left_by_a_killed_spyc(tmp.path(), &from, &dest);
+    let file = with_a_tree(&left, tmp.path());
+    copy_selection_to(&[&file], &dest).unwrap();
+    assert_eq!(fs::read_to_string(dest.join("b.txt")).unwrap(), OLD);
+    assert!(file.exists(), "it was a copy");
+    // So that the test's own folder can go.
+    let closed = file.parent().unwrap();
+    fs::set_permissions(closed, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// One whose part of a file is itself copied, to be rescued, or is picked with
+/// others: it isn't removed first.
+#[test]
+fn what_is_copied_out_of_a_killed_spycs_folder_arrives() {
+    for others_first in [false, true] {
+        let tmp = tempdir().unwrap();
+        let (from, dest) = over_another(tmp.path());
+        let left = left_by_a_killed_spyc(tmp.path(), &from, &dest);
+        let part = left.join("new");
+        let half = fs::read_to_string(&part).unwrap();
+        let sources: &[&Path] = if others_first {
+            &[&from, &part]
+        } else {
+            &[&part]
+        };
+        copy_selection_to(sources, &dest).unwrap();
+        assert_eq!(fs::read_to_string(dest.join("new")).unwrap(), half);
+        assert_eq!(fs::read_to_string(&part).unwrap(), half, "it was a copy");
+    }
+}
+
+/// One with something in it that can't go keeps its mark, so that a later copy,
+/// once it can, removes it.
+#[test]
+fn a_folder_that_cant_go_keeps_its_mark() {
+    let tmp = tempdir().unwrap();
+    let (from, dest) = over_another(tmp.path());
+    let left = left_by_a_killed_spyc(tmp.path(), &from, &dest);
+    fs::remove_file(left.join("new")).unwrap();
+    fs::create_dir(left.join("new")).unwrap();
+    copy_selection_to(&[&from], &dest).unwrap();
+    assert_eq!(names(&left), ["new", "spyc-copies-here"]);
+    fs::remove_dir(left.join("new")).unwrap();
+    copy_selection_to(&[&from], &dest).unwrap();
+    assert_eq!(names(&dest), ["a.txt"]);
+}
+
 /// Another copy's, that still runs, stays, and so does its file.
 #[test]
 fn the_folder_of_a_copy_still_running_stays() {
@@ -82,6 +162,22 @@ fn the_folder_of_a_copy_still_running_stays() {
             assert_eq!(names(&running), had);
             Ok(())
         }
+    });
+    copy_selection_to(&[&from], &dest).unwrap();
+    assert_eq!(names(&dest), ["a.txt", "b.txt"]);
+    assert_eq!(fs::read_to_string(dest.join("a.txt")).unwrap(), NEW);
+}
+
+/// One another copy has just made stays too: its mark is held before it is one.
+#[test]
+fn a_folder_just_made_by_another_copy_stays() {
+    let tmp = tempdir().unwrap();
+    let (from, dest) = over_another(tmp.path());
+    let other = tmp.path().join("b.txt");
+    fs::write(&other, "another\n").unwrap();
+    apart::meanwhile("copy.mark-held", {
+        let dest = dest.clone();
+        move || copy_selection_to(&[&other], &dest).unwrap()
     });
     copy_selection_to(&[&from], &dest).unwrap();
     assert_eq!(names(&dest), ["a.txt", "b.txt"]);

@@ -4,14 +4,26 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use crate::keymap::{Action, ResolverOutcome};
 use crate::state::{Cursor, Mark};
 
 use crate::app::View;
 
-use super::AppState;
+use super::{AppState, Side};
 
 impl AppState {
+    /// The files a command acts on: the picks, else the entry under the
+    /// cursor, or while a prompt is answered the ones it was opened on.
     pub fn selection_paths(&self) -> Vec<&Path> {
+        if let Some(asked) = self.asked_selection() {
+            asked.iter().map(|p| p.path.as_path()).collect()
+        } else {
+            self.selection_now()
+        }
+    }
+
+    /// The picks, else the entry under the cursor, prompt or no prompt.
+    pub(super) fn selection_now(&self) -> Vec<&Path> {
         if self.cur().view == View::Dir && !self.cur().picks.is_empty() {
             self.cur().picks.iter().map(PathBuf::as_path).collect()
         } else if let Some(row) = self.cur().rows.get(self.cur().cursor.index) {
@@ -21,12 +33,88 @@ impl AppState {
         }
     }
 
+    /// What `R` removes, or `dd`, or `Ndd` with `count`: the selection, or with
+    /// a count the entry under the cursor and those below, picks or no picks.
+    pub(super) fn removal_of(&self, count: Option<usize>) -> Vec<PathBuf> {
+        let Some(n) = count else {
+            let selection = self.selection_paths().into_iter();
+            return selection.map(Path::to_path_buf).collect();
+        };
+        let rows = self.cur().rows.iter().skip(self.cur().cursor.index);
+        rows.take(n).map(|row| row.path.clone()).collect()
+    }
+
+    /// End the picks of `paths` in `side`: an operation works on them now.
+    pub(in crate::app) fn unpick(&mut self, side: Side, paths: &[PathBuf]) {
+        let col = self.col_mut(side);
+        for path in paths {
+            col.picks.remove(path);
+        }
+        col.list_generation = col.list_generation.wrapping_add(1);
+    }
+
+    /// What the `d` just typed would remove with a second one, if one was.
+    pub(in crate::app) fn removal_begun(&self) -> Option<Vec<PathBuf>> {
+        let count = self.resolver.removal_begun()?;
+        Some(self.removal_of(count))
+    }
+
+    /// Have a `dd` remove what was there at its first `d`, as `outcome` of the
+    /// second, or nothing: a refresh between the two may have put the cursor on
+    /// another file, and `[delete] confirm = false` asks nothing.
+    pub(super) fn hold_to_first_d(
+        &mut self,
+        begun: bool,
+        outcome: ResolverOutcome,
+    ) -> ResolverOutcome {
+        let first = self.folders.removing.take().filter(|_| begun);
+        match outcome {
+            ResolverOutcome::Action(action) if !self.may_remove(first.as_deref(), &action) => {
+                ResolverOutcome::Ignored
+            }
+            outcome => {
+                self.folders.removing = self.removal_begun();
+                outcome
+            }
+        }
+    }
+
+    /// Whether `action` is no removal of anything but `first`, with a word to
+    /// the user where it isn't.
+    fn may_remove(&mut self, first: Option<&[PathBuf]>, action: &Action) -> bool {
+        let (Some(first), Action::RemovePrompt(count)) = (first, action) else {
+            return true;
+        };
+        let same = self.removal_of(*count) == first;
+        if !same {
+            self.flash_info("the list changed after the first d: nothing removed");
+        }
+        same
+    }
+
+    /// Whether a click on the menu row for `action` may do it, as
+    /// [`Self::hold_to_first_d`] says of a key. Asked with the chord still
+    /// half typed.
+    pub(in crate::app) fn may_click(&mut self, action: &Action) -> bool {
+        let first = self.folders.removing.take();
+        let count = self.resolver.removal_begun();
+        match (action, count) {
+            (Action::RemovePrompt(_), Some(count)) => {
+                self.may_remove(first.as_deref(), &Action::RemovePrompt(count))
+            }
+            _ => true,
+        }
+    }
+
     /// [`Self::selection_paths`], each marked with whether the column lists it
     /// as a directory. Kinds come from `lstat`, so a symlink to a directory is
     /// not one. A filter can hide a pick from `rows` but not from the listing,
     /// so both are consulted.
     pub fn selection_pane_paths(&self) -> Vec<crate::shell::PanePath> {
         use crate::fs::EntryKind;
+        if let Some(asked) = self.asked_selection() {
+            return asked.to_vec();
+        }
         let col = self.cur();
         let dirs: HashSet<&Path> = col
             .rows
@@ -58,7 +146,7 @@ impl AppState {
         &self,
         template: &str,
     ) -> Result<String, crate::shell::expand::NonUtf8Path> {
-        self.expand_selection_percent_in(template, self.cur().listing.dir.as_path())
+        self.expand_selection_percent_in(template, self.asked_dir())
     }
 
     /// [`Self::expand_selection_percent`] for a command that runs in `run_dir`,
@@ -68,10 +156,7 @@ impl AppState {
         template: &str,
         run_dir: &std::path::Path,
     ) -> Result<String, crate::shell::expand::NonUtf8Path> {
-        let in_mount = self
-            .mounts
-            .resolve(self.cur().listing.dir.as_path())
-            .is_some();
+        let in_mount = self.mounts.resolve(self.asked_dir()).is_some();
         let cwd = (!in_mount).then_some(run_dir);
         crate::shell::expand_percent(template, &self.selection_paths(), cwd)
     }

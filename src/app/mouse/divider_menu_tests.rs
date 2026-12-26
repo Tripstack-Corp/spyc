@@ -9,30 +9,30 @@ use super::tab_hit::tab_at_point;
 use super::tests::{FRAME, click, drawn, drawn_row, press};
 use crate::app::App;
 use crate::app::state::{Side, VsplitMode, ZoomTarget};
+use crate::pane::jar::test_dir::TestDir;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use std::path::Path;
 
 const TABS_MENU: &str = "pane tabs";
 const SPLIT_MENU: &str = "split";
 
 /// Run `body` over a fresh state root, with mouse reporting on, as a click
 /// needs it.
-fn with_mouse(body: impl FnOnce(&Path)) {
+fn with_mouse(body: impl FnOnce(&TestDir)) {
     let _lock = crate::mouse_test_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = TestDir::new("js");
     crate::state::with_state_root(tmp.path(), || {
         crate::set_mouse_capture_for_test(true);
-        body(tmp.path());
+        body(&tmp);
         crate::set_mouse_capture_for_test(false);
     });
 }
 
 /// An App over `work/` with a pane tab running `cat` for each of `tabs`, the
 /// keyboard in the file list.
-pub(super) fn app_with_tabs(tmp: &Path, tabs: usize) -> App {
+pub(super) fn app_with_tabs(tmp: &TestDir, tabs: usize) -> App {
     let mut app = app_with_tab(tmp, "cat");
     for _ in 1..tabs {
-        app.open_pane_tab("cat");
+        app.open_landed_tab("cat");
     }
     app.set_pane_focus(false);
     assert!(
@@ -110,7 +110,7 @@ pub(super) fn on_the_split(app: &mut App) -> (u16, u16) {
 
 /// An App with the split open on `notes.txt` by `^a |`, the keyboard in the
 /// file list.
-pub(super) fn app_with_split(tmp: &Path) -> App {
+pub(super) fn app_with_split(tmp: &TestDir) -> App {
     let mut app = app_with_tabs(tmp, 1);
     cursor_on(&mut app, "notes.txt");
     ctrl_a(&mut app);

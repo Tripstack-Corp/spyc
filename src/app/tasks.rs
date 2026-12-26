@@ -166,7 +166,7 @@ impl App {
         // Run in the FOCUSED column's dir (like `;`/`$` shell spawns + every
         // other prompt op since per-column), so `!touch foo` lands where the
         // user is looking — column `b`'s worktree, not `a`/PROJECT_HOME.
-        let dir = self.state.cur().listing.dir.clone();
+        let dir = self.state.asked_dir().to_path_buf();
         self.start_capture_in(expanded, title_cmd, cmd_display, &dir);
     }
 
@@ -483,11 +483,8 @@ impl App {
 
         self.state.active_project_mut().focus = state::Focus::Pane;
         if let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() {
+            // It comes to the front, so the user lands looking at it.
             tabs.push(entry);
-            // Switch active tab to the promoted one so the user
-            // lands looking at it.
-            let last = tabs.len().saturating_sub(1);
-            tabs.switch_to(last);
         } else {
             self.runtime.project_mut().pane_tabs = Some(PaneTabs::new(entry));
         }
@@ -511,8 +508,7 @@ impl App {
     /// `:exec`: run the executable under the cursor as a `!` capture, as
     /// `!./name` would, so its output streams into the live pager.
     pub(super) fn execute_entry(&mut self) {
-        let cur = self.state.cur();
-        let Some(row) = cur.rows.get(cur.cursor.index) else {
+        let Some(row) = self.state.asked_row() else {
             self.state.flash_error("exec: nothing under the cursor");
             return;
         };
@@ -952,6 +948,7 @@ mod spill_tests {
 mod tests {
     use super::{BackgroundTasks, DoneCounts, TaskStatus, status_glyph};
     use crate::pane::jar::Lost;
+    use crate::pane::jar::test_dir::TestDir;
     use crate::pane::pty_host::ProgramEnd;
 
     #[test]
@@ -987,13 +984,13 @@ mod tests {
     /// `count` `cat` captures, each sent to the background with `^Z`: tasks
     /// #1 to #`count`, oldest first.
     fn with_background_cats(count: usize, test: impl FnOnce(&mut crate::app::App)) {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
             let dir = tmp.path().join("w");
             std::fs::create_dir(&dir).unwrap();
-            let mut app = crate::app::App::test_app(dir);
+            let mut app = crate::app::App::test_app_in_jars(dir, &tmp);
             for _ in 0..count {
-                app.start_capture("cat", "cat", "cat");
+                app.start_landed_capture("cat", "cat", "cat");
                 app.background_capture();
             }
             test(&mut app);
@@ -1018,6 +1015,21 @@ mod tests {
             app.foreground_task(Some(9));
             assert_eq!(app.flash_text(), Some("no task #9"));
             assert_eq!(resumed(app), None);
+        });
+    }
+
+    /// `:task-to-pane` with a tab already open: the task's tab comes to the
+    /// front, the keyboard in it.
+    #[test]
+    fn a_task_moved_to_a_tab_is_the_tab_in_front() {
+        with_background_cats(1, |app| {
+            assert!(app.open_landed_tab("tail -f /dev/null"));
+            app.set_pane_focus(false);
+            app.dispatch_command("task-to-pane");
+            let tabs = app.runtime.project().pane_tabs.as_ref().expect("the tabs");
+            assert_eq!(tabs.len(), 2, "premise: {:?}", app.flash_text());
+            assert_eq!(tabs.active_info().command, "cat", "the tab in front");
+            assert!(app.state.pane_focused(), "the keyboard is in it");
         });
     }
 
@@ -1074,6 +1086,7 @@ mod tests {
 #[cfg(test)]
 pub(super) mod menu_action_tests {
     use crate::app::App;
+    use crate::pane::jar::test_dir::TestDir;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use std::os::unix::fs::PermissionsExt;
 
@@ -1114,9 +1127,10 @@ pub(super) mod menu_action_tests {
     /// live pager, as `!./name` would.
     #[test]
     fn exec_runs_the_executable_under_the_cursor_as_a_capture() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
             let mut app = app_on_file(tmp.path(), "hello.sh", 0o755);
+            app.take_stand_in_jars(&tmp);
 
             app.dispatch_command("exec");
 
@@ -1126,6 +1140,7 @@ pub(super) mod menu_action_tests {
                 .as_ref()
                 .expect("`:exec` started a capture");
             assert_eq!(capture.title, "! ./hello.sh");
+            app.land_unlanded_capture();
         });
     }
 
@@ -1151,12 +1166,12 @@ pub(super) mod menu_action_tests {
     /// background tasks, as `:pane-to-task` does.
     #[test]
     fn a_key_bound_to_pane_to_task_moves_the_active_tab_to_the_tasks() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
             let dir = tmp.path().join("work");
             std::fs::create_dir(&dir).unwrap();
-            let mut app = App::test_app(dir);
-            app.open_pane_tab("tail -f /dev/null");
+            let mut app = App::test_app_in_jars(dir, &tmp);
+            app.open_landed_tab("tail -f /dev/null");
             app.set_pane_focus(false);
             bind(&mut app, "map X pane_to_task");
 

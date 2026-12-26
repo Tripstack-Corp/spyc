@@ -122,6 +122,8 @@ mod session_start_tests;
 #[cfg(test)]
 mod socket_path_tests;
 #[cfg(test)]
+pub mod stand_in_tests;
+#[cfg(test)]
 mod start_tests;
 #[cfg(test)]
 mod start_token_tests;
@@ -179,7 +181,7 @@ pub use tokens::{
 pub use upgrade_answer::UpgradeAnswer;
 pub use watch::Watch;
 pub use welcome::Unwelcomed;
-use welcome::{closed_after_hello, jar_ended, unwelcomed_after};
+use welcome::{jar_ended, said_of_start, start_refused, why_unwelcomed};
 pub use whose::{Whose, whose};
 
 use link::{JarChild, JarMaster, JarReader, JarReplies, Link, ReplayGate};
@@ -697,6 +699,11 @@ pub fn spawn(
     };
     let _asking = spec.watch.as_ref().map(Watch::reads_while_wanted);
     let socket = place.bindable_socket(&spec.name)?;
+    #[cfg(test)]
+    if stand_in_tests::is_at(place) {
+        let (program, size) = ((argv, env), (rows, cols));
+        return stand_in_tests::spawn(spec, &socket, program, cwd, size, (earlier, forget));
+    }
     // SPYC-TRAP(jar-refused-start-writes-no-token): what `start_program` would
     // refuse is refused here, before the last jar's token is touched.
     let look = || earlier.shown_ended().map_err(anyhow::Error::from);
@@ -769,8 +776,8 @@ pub fn spawn(
             // Gone before `token` is given back.
             let _ = jar.kill();
             let _ = jar.wait();
-            marked.jar_ended(forget);
-            return Err(e);
+            marked.jar_ended(forget, start_refused(&e));
+            return Err(said_of_start(e, cwd));
         }
     };
     token.its_jar_runs();
@@ -925,17 +932,9 @@ fn answer(
         // A tab closed meanwhile wants it no longer.
         matches!(jar.try_wait(), Ok(None)) && watch.is_none_or(Watch::wanted)
     });
-    got.or_else(|e| match jar.try_wait().context("wait for spyc-jar")? {
-        Some(status) if status.code() == Some(spyc_jar::cli::WIRE_NOT_SERVED) => {
-            Err(jar_ended(status))
-        }
-        // Past its hello, the jar may have started the program; its
-        // connection closing then is its end, whether or not its exit has
-        // been collected yet.
-        Some(status) => Err(Unwelcomed(Some(status)).into()),
-        None if e.is::<start_mark::NotAsked>() => Err(e),
-        None if closed_after_hello(&e) => Err(Unwelcomed(None).into()),
-        None => Err(unwelcomed_after(&e, socket)),
+    got.or_else(|e| {
+        let ended = jar.try_wait().context("wait for spyc-jar")?;
+        Err(why_unwelcomed(e, ended, socket))
     })
 }
 

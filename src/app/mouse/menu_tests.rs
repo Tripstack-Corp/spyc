@@ -7,6 +7,7 @@ use super::tests::{
     FRAME, at, centre, click, drawn, drawn_menu, drawn_row, inside, menu_in, press,
 };
 use crate::app::{App, Effect, PaneInput, PaneTarget};
+use crate::pane::jar::test_dir::TestDir;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -88,14 +89,14 @@ fn tab_label(app: &App) -> String {
 }
 
 /// An App over `work/` with one pane tab running `cmd`, the keyboard in it.
-pub(super) fn app_with_tab(tmp: &Path, cmd: &str) -> App {
+pub(super) fn app_with_tab(tmp: &TestDir, cmd: &str) -> App {
     let dir = tmp.join("work");
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(dir.join("notes.txt"), "x").unwrap();
-    let mut app = App::test_app(dir);
+    let mut app = App::test_app_in_jars(dir, tmp);
     app.view.term_size = (FRAME.width, FRAME.height);
     app.state.refresh_listing();
-    app.open_pane_tab(cmd);
+    app.open_landed_tab(cmd);
     app.set_pane_focus(true);
     assert!(
         app.state.pane_focused(),
@@ -279,9 +280,9 @@ fn esc_closes_the_menu_without_acting() {
 /// opens.
 #[test]
 fn a_dot_typed_in_the_pane_reaches_the_child() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = TestDir::new("js");
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = app_with_tab(tmp.path(), "cat");
+        let mut app = app_with_tab(&tmp, "cat");
 
         let fx = app
             .handle_key(KeyEvent::new(KeyCode::Char('.'), KeyModifiers::NONE))
@@ -299,11 +300,10 @@ fn a_dot_typed_in_the_pane_reaches_the_child() {
 /// tab's does.
 #[test]
 fn ctrl_a_dot_opens_the_tab_menu_with_suspend_only_off_a_shell() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = TestDir::new("js");
     crate::state::with_state_root(tmp.path(), || {
         for (cmd, suspends) in [("sh", false), ("cat", true)] {
-            let dir = tmp.path().join(cmd.replace(' ', "-"));
-            std::fs::create_dir(&dir).unwrap();
+            let dir = TestDir::new("js");
             let mut app = app_with_tab(&dir, cmd);
             let label = tab_label(&app);
 
@@ -326,9 +326,9 @@ fn ctrl_a_dot_opens_the_tab_menu_with_suspend_only_off_a_shell() {
 /// with no menu open: from the pane, `j` is typed into the child.
 #[test]
 fn a_key_the_menu_does_not_take_reaches_its_usual_target() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = TestDir::new("js");
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = app_with_tab(tmp.path(), "cat");
+        let mut app = app_with_tab(&tmp, "cat");
         ctrl_a(&mut app);
         press(&mut app, '.');
         assert!(app.view.chord_hint.is_some(), "premise: the menu is open");
@@ -396,9 +396,9 @@ fn a_right_click_below_the_last_entry_opens_the_leader() {
 #[test]
 fn a_right_click_on_the_pane_opens_its_tab_menu_and_a_row_fires() {
     let _lock = crate::mouse_test_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = TestDir::new("js");
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = app_with_tab(tmp.path(), "cat");
+        let mut app = app_with_tab(&tmp, "cat");
         app.set_pane_focus(false);
         crate::set_mouse_capture_for_test(true);
         let label = tab_label(&app);
@@ -424,11 +424,11 @@ fn a_right_click_on_the_pane_opens_its_tab_menu_and_a_row_fires() {
 #[test]
 fn a_right_click_on_a_tab_label_switches_to_it_and_opens_its_menu() {
     let _lock = crate::mouse_test_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = TestDir::new("js");
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = app_with_tab(tmp.path(), "cat");
+        let mut app = app_with_tab(&tmp, "cat");
         let first = tab_label(&app);
-        app.open_pane_tab("tail -f /dev/null");
+        app.open_landed_tab("tail -f /dev/null");
         app.set_pane_focus(false);
         crate::set_mouse_capture_for_test(true);
         let divider = app.frame_layout(FRAME).divider.expect("a divider");
@@ -631,9 +631,9 @@ fn an_actions_own_message_gets_the_key_in_front() {
 #[test]
 fn a_which_key_rows_message_gets_its_key_in_front() {
     let _lock = crate::mouse_test_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = TestDir::new("js");
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = app_with_tab(tmp.path(), "cat");
+        let mut app = app_with_tab(&tmp, "cat");
         crate::set_mouse_capture_for_test(true);
         ctrl_a(&mut app);
         app.settle_chord_hint(
@@ -689,9 +689,9 @@ fn a_learned_keys_message_shows_as_it_is() {
 /// would otherwise be typed into the agent.
 #[test]
 fn a_question_mark_in_a_menu_opens_the_key_reference() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = TestDir::new("js");
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = app_with_tab(tmp.path(), "cat");
+        let mut app = app_with_tab(&tmp, "cat");
         ctrl_a(&mut app);
         press(&mut app, '.');
         assert!(app.view.chord_hint.is_some(), "premise: the menu is open");

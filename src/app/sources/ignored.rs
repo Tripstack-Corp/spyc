@@ -141,11 +141,22 @@ struct Judge {
 
 impl Judge {
     /// Whether the exclude files have a say in `path`. They have none in one
-    /// outside every column's tree, nor in one at a listing's level.
+    /// outside every column's tree, nor in one at any listing's level: a folder
+    /// one column shows may be deep in the other's, and ignored there.
     fn must_look(&self, path: &Path) -> bool {
+        let mut listings = self.columns.iter().map(|(_, listing)| listing);
         self.preview.as_deref() != Some(path)
-            && (self.columns.iter())
-                .any(|(_, listing)| path.starts_with(listing) && !is_cwd_level(path, listing))
+            && !listings.clone().any(|listing| is_cwd_level(path, listing))
+            && listings.any(|listing| path.starts_with(listing))
+    }
+
+    /// The repository whose exclude files decide on `path`: of those shown in
+    /// the columns above it, the innermost. A worktree in an ignored folder of
+    /// another repository has files of its own, and so has a submodule.
+    fn root_of(&self, path: &Path) -> Option<&Path> {
+        let above = (self.columns.iter()).filter(|(_, listing)| path.starts_with(listing));
+        let roots = above.map(|(root, _)| root.as_path());
+        roots.max_by_key(|root| root.components().count())
     }
 
     /// Whether `dir` may wait in place of what is in it: below a listing, and
@@ -157,8 +168,7 @@ impl Judge {
     }
 
     /// What of `waiting` isn't ignored. Fails open: with no matcher,
-    /// everything stays. Each column's checker judges only paths under its own
-    /// tree.
+    /// everything stays. One checker judges each path ([`Self::root_of`]).
     ///
     /// Reads the exclude files, so off spyc's first thread.
     fn keep(&self, waiting: Waiting, kept: &mut Kept) {
@@ -167,10 +177,14 @@ impl Judge {
         // A folder's paths side by side, so one look at it serves them all.
         paths.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
         folders.sort_unstable();
-        for (root, listing) in &self.columns {
+        let is_listing = |dir: &Path| self.columns.iter().any(|(_, listing)| listing == dir);
+        let mut roots: Vec<_> = self.columns.iter().map(|(root, _)| root).collect();
+        roots.dedup();
+        for root in roots {
+            let its = |path: &Path| self.root_of(path) == Some(root.as_path());
             // Building a checker reopens the repo and SHA-1s the whole index.
-            if paths.is_empty() && folders.is_empty() {
-                return;
+            if !paths.iter().any(|(path, _)| its(path)) && !folders.iter().any(|dir| its(dir)) {
+                continue;
             }
             crate::git::excludes::with_checker(root, |is_excluded| {
                 let mut ignored_folder: Option<PathBuf> = None;
@@ -182,21 +196,16 @@ impl Judge {
                         return false;
                     }
                     for up in path.ancestors().skip(1) {
-                        if up == listing || !is_excluded(up) {
+                        if is_listing(up) || !is_excluded(up) {
                             break;
                         }
                         ignored_folder = Some(up.to_path_buf());
                     }
                     true
                 };
-                paths.retain(|(path, _)| {
-                    !path.starts_with(listing)
-                        || is_cwd_level(path, listing)
-                        || self.preview.as_ref() == Some(path)
-                        || !is_ignored(path)
-                });
-                folders
-                    .retain(|dir| dir == listing || !dir.starts_with(listing) || !is_ignored(dir));
+                // Those that need no look never got here ([`Self::must_look`]).
+                paths.retain(|(path, _)| !its(path) || !is_ignored(path));
+                folders.retain(|dir| !its(dir) || is_listing(dir) || !is_ignored(dir));
             });
         }
         kept.paths.append(&mut paths);
@@ -548,6 +557,42 @@ mod tests {
         assert!(waiting.folders.contains(Path::new("/r/a")));
         waiting.add("/r/a/b/c/d".into(), EventKind::Any, &judge);
         assert!(waiting.paths.contains_key(Path::new("/r/a/b/c/d")));
+    }
+
+    /// `b` shows a worktree in a folder that `a`'s repository ignores. What its
+    /// own exclude files say of a file deep in it holds, whichever column each
+    /// is in.
+    #[test]
+    fn a_repository_in_an_ignored_folder_judges_its_own_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outer = std::fs::canonicalize(tmp.path()).unwrap().join("outer");
+        let inner = outer.join("target/inner");
+        std::fs::create_dir_all(&inner).unwrap();
+        for (repo, ignored) in [(&outer, "target/\n"), (&inner, "built/\n")] {
+            gix::init(repo).unwrap();
+            std::fs::write(repo.join(".gitignore"), ignored).unwrap();
+        }
+        let mut columns = [(outer.clone(), outer.clone()), (inner.clone(), inner)];
+        let [source, built, elsewhere] = [
+            "target/inner/src/deep/main.rs",
+            "target/inner/built/deep/x.o",
+            "target/debug/deep/x.o",
+        ]
+        .map(|path| outer.join(path));
+        for _ in 0..2 {
+            let judge = Judge {
+                columns: columns.to_vec(),
+                preview: None,
+            };
+            let mut waiting = Waiting::default();
+            for path in [&source, &built, &elsewhere] {
+                assert!(judge.must_look(path), "premise");
+                waiting.add(path.clone(), EventKind::Any, &judge);
+            }
+            let kept = judge_all(vec![(judge, waiting)]);
+            assert_eq!(kept.paths, [(source.clone(), EventKind::Any)]);
+            columns.reverse();
+        }
     }
 
     /// The projects' directory being made is told from a change in it.

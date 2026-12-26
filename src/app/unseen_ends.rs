@@ -47,6 +47,16 @@ impl AnsweredBy {
     }
 }
 
+/// A question that is up, as the loop tells it from another.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum QuestionUp {
+    /// `R`'s, by its number (`removals_asked`): it says more once its files
+    /// are counted, and still asks about the same ones.
+    Removal(u64),
+    /// Any other, by its text, which nothing changes while it is up.
+    Says(String),
+}
+
 /// What closing `tabs` would end unseen, for a question to say: `None` when
 /// each program still runs on its terminal or was seen to end.
 fn said_of<'a>(tabs: impl Iterator<Item = &'a mut PaneTabs>) -> Option<String> {
@@ -67,11 +77,14 @@ fn said_of<'a>(tabs: impl Iterator<Item = &'a mut PaneTabs>) -> Option<String> {
 }
 
 impl App {
-    /// What the question up now says: noted as the loop's pass begins, before
-    /// anything lands.
-    pub(super) fn question_up(&self) -> Option<String> {
+    /// The question up now: noted as the loop's pass begins, before anything
+    /// lands.
+    pub(super) fn question_up(&self) -> Option<QuestionUp> {
         match &self.state.mode {
-            Mode::Prompting(p) => Some(p.prefix.clone()),
+            Mode::Prompting(p) if matches!(p.kind, PromptKind::RemoveConfirm) => {
+                Some(QuestionUp::Removal(self.state.removals_asked))
+            }
+            Mode::Prompting(p) => Some(QuestionUp::Says(p.prefix.clone())),
             Mode::Normal => None,
         }
     }
@@ -79,9 +92,10 @@ impl App {
     /// The pass ends. A question that wasn't up as it began (`before`) is
     /// answered once drawn; one a key raised was up, and takes what was typed
     /// ahead.
-    pub(super) fn hold_raised_question(&mut self, before: Option<&String>) {
+    pub(super) fn hold_raised_question(&mut self, before: Option<&QuestionUp>) {
+        let now = self.question_up();
         if let Mode::Prompting(p) = &mut self.state.mode
-            && before != Some(&p.prefix)
+            && before != now.as_ref()
         {
             p.hold_until_drawn();
         }
@@ -106,7 +120,7 @@ impl App {
             return false;
         }
         let name = strip_exit_suffix(&self.active_tab_label());
-        self.state.mode = Mode::Prompting(
+        self.ask_of_active_tab(
             Prompt::simple(
                 PromptKind::ClosePane,
                 format!("close tab '{name}'? its program may still run, and this ends it [y/N] "),

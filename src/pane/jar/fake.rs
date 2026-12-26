@@ -12,7 +12,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use spyc_jar::client::Client;
 use spyc_jar::proto::{self, JarSignal, Msg, Role};
@@ -20,7 +20,8 @@ use spyc_jar::proto::{self, JarSignal, Msg, Role};
 use super::{ReplayGate, Resume, connect, offsets, test_dir};
 use crate::pane::pty_host::PtyHost;
 
-/// How long one frame may take to arrive.
+/// How long a bound socket may take to connect to, and a [`MetJar`]'s peer to
+/// say more.
 pub const WAIT: Duration = Duration::from_secs(5);
 
 /// How long [`FakeJar::heard`] waits for a frame between its patience's ticks.
@@ -61,16 +62,11 @@ pub struct FakeJar {
 }
 
 impl FakeJar {
-    /// The next frame that isn't a ping.
+    /// The next frame that isn't a ping, waited for as [`Self::heard`] waits.
     pub fn next(&self) -> Msg {
-        let until = Instant::now() + WAIT;
-        loop {
-            let left = until.saturating_duration_since(Instant::now());
-            match self.frames.recv_timeout(left) {
-                Ok(Msg::Ping { .. }) => {}
-                Ok(m) => return m,
-                Err(e) => panic!("the jar heard nothing more: {e}"),
-            }
+        match self.heard() {
+            Heard::Frame(m) => m,
+            Heard::Closed => panic!("the owner's connection closed, and no frame came"),
         }
     }
 
@@ -436,8 +432,8 @@ pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
 
 /// A [`FakeJar`] that names `pid` as its program and whose head is `head`,
 /// and its one owner, what `owner` makes of the jar's socket: a host, or a
-/// bare client a test drives itself. The owner asks for the jar's log from
-/// the start.
+/// bare client a test drives itself. The owner asks for the jar's log, from
+/// its head at the latest.
 pub fn fake_jar_with<T>(pid: u32, head: u64, owner: impl FnOnce(&Path) -> T) -> (FakeJar, T) {
     let dir = test_dir::TestDir::new("jf");
     let socket = dir.path().join("fake.sock");
@@ -519,9 +515,8 @@ pub fn fake_jar_with<T>(pid: u32, head: u64, owner: impl FnOnce(&Path) -> T) -> 
         }
     });
     let owner = owner(&socket);
-    let to_owner = conn_rx
-        .recv_timeout(WAIT)
-        .expect("the fake jar's connection");
+    // The thread sends it once the owner is welcome, or ends.
+    let to_owner = conn_rx.recv().expect("the fake jar's connection");
     let jar = FakeJar {
         frames,
         to_owner,
@@ -535,10 +530,10 @@ pub fn fake_jar_with<T>(pid: u32, head: u64, owner: impl FnOnce(&Path) -> T) -> 
         _listener: listener,
         _dir: dir,
     };
-    assert_eq!(
-        jar.next(),
-        Msg::Replay { from: 0 },
-        "premise: the owner asks for its log"
+    let asked = jar.next();
+    assert!(
+        matches!(asked, Msg::Replay { from } if from <= head),
+        "premise: the owner asks for its log: {asked:?}"
     );
     (jar, owner)
 }
@@ -572,19 +567,35 @@ fn answered(m: &Msg, answer: &mut UnixStream, refuses: &Refusing, strays: &Stray
     true
 }
 
+/// An owner's connection to the jar at `socket`, and its welcome, waited for
+/// through [`crate::patience`]: the jar's accept waits for every start of a
+/// program another test has begun ([`crate::fork_lock::accept_unforked`]).
+pub fn welcomed_at(socket: &Path) -> (Client, Msg) {
+    let mut patience = crate::patience::Patience::new("the fake jar's welcome");
+    Client::connect_while(socket, Role::Owner, WAIT, b"token", || {
+        patience.tick(String::new);
+        true
+    })
+    .expect("the fake jar answers")
+}
+
 /// A host whose program runs in the jar at `socket`, taken as its owner
 /// takes a new one: its log asked for from the start. A jar whose head is
 /// `head` replays the bytes before it.
 pub fn host_at(socket: &Path, head: u64) -> PtyHost {
-    let (client, welcome) =
-        Client::connect(socket, Role::Owner, WAIT, b"token").expect("the fake jar answers");
+    host_from(socket, 0, head)
+}
+
+/// [`host_at`], its log asked for from `from`, where a snapshot was taken.
+pub fn host_from(socket: &Path, from: u64, head: u64) -> PtyHost {
+    let (client, welcome) = welcomed_at(socket);
     let Msg::Welcome { child_pid, .. } = welcome else {
         panic!("no welcome: {welcome:?}");
     };
     let fresh = Resume {
         pid: child_pid,
-        replay: 0,
-        offsets: offsets::Offsets::new(0),
+        replay: from,
+        offsets: offsets::Offsets::new(from),
         gate: if head == 0 {
             ReplayGate::open()
         } else {

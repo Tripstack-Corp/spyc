@@ -285,6 +285,8 @@ pub struct PagerView {
     pub streaming: bool,
     /// Lines are still to come above the first one ([`Self::set_more_above`]).
     pub more_above: bool,
+    /// Where `g` left the user before the first line had come.
+    top_wanted: Option<above::Place>,
     /// True when the last line of `lines` is already an EOF marker
     /// (appended by the capture-finish / task-viewer paths). When
     /// set, the render-time `[EOF]` push is suppressed so it doesn't
@@ -347,6 +349,8 @@ pub struct PagerView {
     /// the first render. Updated from `render_single_column` /
     /// `render_multi_column` each frame.
     pub last_viewport_h: std::cell::Cell<u16>,
+    /// Whether the last frame had a footer, a row `last_viewport_h` is without.
+    last_had_footer: std::cell::Cell<bool>,
     /// Last content width the renderer used for line wrapping
     /// (terminal width minus line-number gutter, etc.). 0 until
     /// the first render. Used by `scroll_max` to size the bottom
@@ -379,6 +383,10 @@ pub struct PagerView {
     /// Mutually exclusive with `visual`. A reverse-video cell at
     /// `(row, col)` and a footer flash give the visual cue.
     pub placement: Option<PlacementCursor>,
+    /// The view a help (`H`) was opened over, which `Esc`/`q` gives back. It
+    /// goes where its help goes: with its tab, its project and its slot, and
+    /// away with it when another view takes the help's place.
+    pub covered: Option<Box<Self>>,
     /// Where this pager renders — overlay / top pane / lower pane.
     /// Default `Mount::Overlay` for every pre-v1.5 caller (set in
     /// each `new_*` constructor); v1.5 phases swap callers over to
@@ -431,7 +439,7 @@ pub const PAGER_HELP_TITLE: &str = "Pager help";
 
 /// Sentinel title for the scrollback / transcript help view (`H` in the
 /// `^a v` scrollback). Shown in the bottom `scroll_pager` slot over the
-/// stashed scrollback; `H` toggles it with [`PAGER_HELP_TITLE`] and `Esc`/`q`
+/// scrollback it covers; `H` toggles it with [`PAGER_HELP_TITLE`] and `Esc`/`q`
 /// restores the scrollback. Both titles are how the motion + close handlers
 /// recognize a help view sitting in the scroll slot.
 pub const SCROLLBACK_HELP_TITLE: &str = "Scrollback / transcript help";

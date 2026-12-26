@@ -302,3 +302,52 @@ fn adding_lines_costs_the_lines_added() {
     assert_eq!(cost(200_000), cost(2_000));
     assert!(cost(200_000).1, "no line was moved to make room");
 }
+
+/// `g` asks for the first line of all: the view goes there once that has come,
+/// however many parts later, unless the user has gone elsewhere since.
+#[test]
+fn the_top_asked_for_early_is_gone_to_once_it_has_come() {
+    type Then = fn(&mut PagerView);
+    let elsewhere: [(&str, bool, Then); 5] = [
+        ("stays", false, |_| {}),
+        ("turns the numbers on", false, |v| v.toggle_line_numbers()),
+        ("scrolls down", true, |v| v.scroll_by(1, H)),
+        ("selects", true, |v| v.enter_visual()),
+        ("finds a line", true, |v| type_search(v, "new0")),
+    ];
+    for (name, moved, then) in elsewhere {
+        for part in 0..3 {
+            let mut view = scrollback();
+            view.set_more_above(true);
+            view.scroll = 30;
+            view.go_top(H);
+            for landed in 0..3 {
+                if landed == part {
+                    then(&mut view);
+                }
+                above(&mut view, 10);
+                assert!(view.scroll >= 10, "{name}: the screen moved too soon");
+            }
+            view.set_more_above(false);
+            assert_eq!(view.scroll > 0, moved, "{name}: {}", view.scroll);
+            // Asked once, gone to once.
+            view.scroll = 25;
+            view.set_more_above(false);
+            assert_eq!(view.scroll, 25);
+        }
+    }
+}
+
+/// A selection whose end `g` took to the top goes on to the first line of all.
+#[test]
+fn a_selection_taken_to_the_top_goes_on_to_the_first_line() {
+    let mut view = scrollback();
+    view.set_more_above(true);
+    view.scroll = 30;
+    view.enter_visual();
+    view.go_top(H);
+    above(&mut view, 10);
+    view.set_more_above(false);
+    let selected = view.visual.expect("a selection").range();
+    assert_eq!((selected, view.scroll), ((0, 40), 0));
+}

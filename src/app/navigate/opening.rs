@@ -39,6 +39,24 @@ const fn runs_a_program(effect: &Effect) -> bool {
     matches!(effect, Effect::ForegroundExec { .. })
 }
 
+/// The folder an [`Effect::ChangeDir`] asks for; `None` for any other.
+fn folder_wanted(effect: Effect) -> Option<Want> {
+    let Effect::ChangeDir {
+        path,
+        focus,
+        on_ok,
+        err_prefix,
+    } = effect
+    else {
+        return None;
+    };
+    Some(Want {
+        focus,
+        on_ok,
+        ..Want::new(path, Seek::Folder, err_prefix)
+    })
+}
+
 /// `why` a folder didn't open, after what the asker wants said first.
 fn failure(prefix: &str, why: &str) -> String {
     if prefix.is_empty() {
@@ -56,14 +74,38 @@ fn refused_for(opening: &Opening) -> McpResponse {
 }
 
 impl App {
-    /// Move the focused column to a folder: the read to run on a worker, or
-    /// `None` for a folder of a mounted archive, which is open at once.
+    /// Move the focused column to a folder, or the one the prompt being answered
+    /// was opened on: the read to run on a worker, or `None` for a folder of a
+    /// mounted archive, which is open at once.
     pub(in crate::app) fn ask_for_folder(&mut self, want: Want) -> Option<FileOp> {
-        self.ask_for_folder_in(self.state.focused_side(), want)
+        self.ask_for_folder_in(self.state.asked_side(), want)
+    }
+
+    /// Run a `:` command line on what its prompt was opened on. A folder it
+    /// goes to opens in that column, though another has the focus by now. An
+    /// archive is mounted for the user at the list only, as for `J`.
+    pub(in crate::app) fn run_typed_command(&mut self, line: &str) -> Vec<Effect> {
+        let effects = self.dispatch_command(line);
+        if self.state.asked_side() == self.state.focused_side() {
+            return effects;
+        }
+        let there = |effect| match effect {
+            Effect::ChangeDir { ref path, .. } => {
+                let path = self.state.asked_dir().join(path);
+                if self.unmounted_archive_of(&path).is_some() {
+                    self.say_not_opened(&path);
+                    return None;
+                }
+                let op = self.ask_for_folder(folder_wanted(effect)?)?;
+                Some(Effect::FileOp(op))
+            }
+            effect => Some(effect),
+        };
+        effects.into_iter().filter_map(there).collect()
     }
 
     /// [`Self::ask_for_folder`], in `side`.
-    fn ask_for_folder_in(&mut self, side: Side, want: Want) -> Option<FileOp> {
+    pub(in crate::app) fn ask_for_folder_in(&mut self, side: Side, want: Want) -> Option<FileOp> {
         let path = self.state.col(side).listing.dir.join(&want.path);
         // Any other seek is of a path on disk.
         let plain = matches!(want.seek, Seek::Folder | Seek::OrFile);
@@ -90,10 +132,10 @@ impl App {
         Some(FileOp::OpenFolder(Box::new(open)))
     }
 
-    /// End a chord half typed at the rows of `side`, which are giving way. A
-    /// `^a` chord isn't the list's, and one typed in another project isn't
-    /// this one's.
-    fn end_chord_of(&mut self, side: Side) {
+    /// End a chord half typed at the rows of `side`, which are giving way or
+    /// which an agent picks or filters. A `^a` chord isn't the list's, and one
+    /// typed in another project isn't this one's.
+    pub(in crate::app) fn end_chord_of(&mut self, side: Side) {
         let chord = self.state.resolver.pending_display();
         if self.is_at(side) && chord.is_some_and(|chord| !chord.contains('^')) {
             self.state.resolver.cancel();
@@ -129,19 +171,8 @@ impl App {
     /// Execute an [`Effect::ChangeDir`]. Whether the folder is still opening,
     /// so that the effects after it are to wait ([`Self::after_folder`]).
     pub(in crate::app) fn change_folder(&mut self, effect: Effect) -> bool {
-        let Effect::ChangeDir {
-            path,
-            focus,
-            on_ok,
-            err_prefix,
-        } = effect
-        else {
+        let Some(want) = folder_wanted(effect) else {
             return false;
-        };
-        let want = Want {
-            focus,
-            on_ok,
-            ..Want::new(path, Seek::Folder, err_prefix)
         };
         let Some(op) = self.ask_for_folder(want) else {
             return false;
@@ -276,18 +307,26 @@ impl App {
     }
 
     /// `side` is in a folder. If it is a `b` that opens, what it covers is its
-    /// to give back, and an `agents` one is where its next calls go.
+    /// to give back, and an `agents` one is where its next calls go. A user who
+    /// opens a folder in `a` stays there, with the keys typed for it, and the
+    /// agent's next calls go there too.
     fn settle_in(&mut self, side: Side, agents: bool) {
         if side == Side::Right {
             let opened = self.b_is_theirs();
+            let moves = opened && agents && !self.user_waits_in_a();
             let split = self.state.active_project_mut().vsplit.as_mut();
-            if let Some(split) = split.filter(|_| opened && agents) {
+            if let Some(split) = split.filter(|_| moves) {
                 split.focus = Side::Right;
             }
         }
         if agents {
             self.end_chord_of(side);
         }
+    }
+
+    /// Whether the user opens a folder in `a`, or the keys typed for one wait.
+    fn user_waits_in_a(&self) -> bool {
+        self.folder_is_opening(Side::Left) || self.state.folders.typed_ahead.is_some()
     }
 
     /// `opening` has landed in `side`, unless it led to a file (not a
@@ -365,7 +404,8 @@ impl App {
             return then;
         }
         then.extend(opening.effects);
-        then.extend(self.apply_lua_requests(opening.requests));
+        // What the script asked for after the folder is for the folder.
+        then.extend(self.answering(None, |app| app.apply_lua_requests(opening.requests)));
         if !typed.is_empty() {
             self.state.folders.typed_ahead = Some(TypedAhead {
                 project: self.state.active,

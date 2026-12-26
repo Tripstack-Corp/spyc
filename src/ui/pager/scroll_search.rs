@@ -4,7 +4,7 @@
 
 use ratatui::text::Line;
 
-use super::{PagerView, Search, VisualKind};
+use super::{Mount, PagerView, Search, VisualKind};
 
 use super::layout::{partition_lines_static, visual_rows_capped};
 
@@ -188,6 +188,15 @@ impl PagerView {
             scroll: 0,
             fills: false,
         }
+    }
+
+    /// Whether the last frame had more rows than the lines take, drawn from the
+    /// first one.
+    pub(super) fn leaves_rows_free(&self) -> bool {
+        let rows = self.last_viewport_h.get();
+        // A line takes a row at least, so a long view isn't measured.
+        let few = self.lines.len() < usize::from(rows);
+        self.columns <= 1 && few && !self.content_end(rows).fills
     }
 
     fn clamp_scroll(&mut self, viewport_height: u16) {
@@ -574,6 +583,21 @@ impl PagerView {
         matches!(self.search, Search::Active { .. })
     }
 
+    /// Whether the view is drawn with no box around it: over the full width, or
+    /// in the lower pane, whose program has none either.
+    pub(super) const fn is_borderless(&self) -> bool {
+        self.full_width || matches!(self.mount, Mount::LowerPane)
+    }
+
+    /// Whether the bottom row is a footer: for a status, for a flash with no
+    /// title row to go in, and always in several columns, whose layout would
+    /// change with the height.
+    pub(super) fn has_footer(&self) -> bool {
+        self.columns > 1
+            || (self.is_borderless() && self.flash.is_some())
+            || self.status_text().is_some()
+    }
+
     /// Current search status for the footer line (e.g. `/foo 3/17`).
     pub(super) fn status_text(&self) -> Option<String> {
         if let Some(sel) = self.visual {
@@ -618,7 +642,7 @@ impl PagerView {
             });
         }
         match &self.search {
-            Search::Off => None,
+            Search::Off => self.top_so_far().map(str::to_owned),
             Search::Typing { query, backward } => {
                 Some(format!("{}{query}_", search_sigil(*backward)))
             }

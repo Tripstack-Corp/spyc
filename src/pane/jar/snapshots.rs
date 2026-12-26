@@ -85,8 +85,9 @@ impl SnapshotSink {
     }
 
     /// Note, once the first `parsed` bytes reach the jar's head at take-back,
-    /// whether the kitty keyboard flags are on there. Whether they reach it.
-    fn note_replay_end(&self, parsed: u64, parser: &Mutex<PaneEngine>) -> bool {
+    /// whether the kitty keyboard flags are on there. The jar's offset they
+    /// reach, once that is its head or past it.
+    fn note_replay_end(&self, parsed: u64, parser: &Mutex<PaneEngine>) -> Option<u64> {
         let gate = &self.0.gate;
         let reached = self
             .0
@@ -95,7 +96,7 @@ impl SnapshotSink {
             .unwrap_or_else(PoisonError::into_inner)
             .at(parsed);
         if reached < gate.live_from() {
-            return false;
+            return None;
         }
         #[cfg(test)]
         self.0.replay_note.wait_while_held();
@@ -104,7 +105,7 @@ impl SnapshotSink {
             .unwrap_or_else(PoisonError::into_inner)
             .kitty_keyboard_flags();
         gate.replay_ended(flags != 0);
-        true
+        Some(reached)
     }
 
     /// Hold the parser worker once its parsed bytes reach the jar's head,
@@ -182,15 +183,17 @@ impl Snapshotter {
     }
 
     /// Note the replay's end once the parsed bytes reach it
-    /// ([`SnapshotSink::note_replay_end`]). Whether it was noted just now,
-    /// for the worker to wake the loop: a pane holding what was typed for
-    /// its jar's answer may send it now.
-    pub fn note_replay(&mut self, parser: &Mutex<PaneEngine>) -> bool {
+    /// ([`SnapshotSink::note_replay_end`]). Where in the jar's output that
+    /// is, when it was noted just now, for the worker to wake the loop: a pane
+    /// holding what was typed for its jar's answer may send it now. At 0 the
+    /// program has printed nothing.
+    pub fn note_replay(&mut self, parser: &Mutex<PaneEngine>) -> Option<u64> {
         if self.replay_noted {
-            return false;
+            return None;
         }
-        self.replay_noted = self.sink.note_replay_end(self.parsed, parser);
-        self.replay_noted
+        let reached = self.sink.note_replay_end(self.parsed, parser);
+        self.replay_noted = reached.is_some();
+        reached
     }
 
     /// When this has something to do that no byte brings, looked at after a

@@ -533,7 +533,7 @@ impl App {
             let home = std::env::var("HOME").unwrap_or_default();
             std::path::PathBuf::from(cwd.replacen('~', &home, 1))
         } else {
-            std::path::PathBuf::from(cwd)
+            self.state.as_typed(std::path::PathBuf::from(cwd))
         };
         match self.state.expand_selection_percent_in(&cmd, &cwd_path) {
             Ok(cmd) => {
@@ -551,16 +551,34 @@ impl App {
     pub fn close_active_tab(&mut self) {
         if self.needs_active_tab_confirm() {
             let label = self.active_tab_label();
-            self.state.mode = Mode::Prompting(Prompt::simple(
-                PromptKind::ClosePane,
-                format!("close running tab '{label}'? [y/N] "),
-            ));
+            let question = format!("close running tab '{label}'? [y/N] ");
+            self.ask_of_active_tab(Prompt::simple(PromptKind::ClosePane, question));
             return;
         }
         if self.asked_to_end_unseen() {
             return;
         }
         self.close_active_tab_now();
+    }
+
+    /// Ask `prompt` about the active tab.
+    pub(super) fn ask_of_active_tab(&mut self, prompt: Prompt) {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let id = tabs.map(|tabs| tabs.active_info().id.clone());
+        self.state.ask_of_tab(prompt, id);
+    }
+
+    /// Close the question on screen. Whether the active tab is the one it asked
+    /// about, which may have gone since.
+    pub(super) fn end_question_of_tab(&mut self) -> bool {
+        let prompt = std::mem::replace(&mut self.state.mode, Mode::Normal);
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let active = tabs.map(|tabs| tabs.active_info().id.as_str());
+        let Mode::Prompting(prompt) = prompt else {
+            return false;
+        };
+        let asked = prompt.asked_on.as_ref().and_then(|on| on.of_tab());
+        asked.is_some() && asked == active
     }
 
     /// Close the active pane tab unconditionally — the shared body reached
@@ -647,7 +665,7 @@ impl App {
         if self.needs_active_tab_confirm() {
             let label = self.active_tab_label();
             let question = self.restart_question(&label);
-            self.state.mode = Mode::Prompting(Prompt::simple(PromptKind::RestartPane, question));
+            self.ask_of_active_tab(Prompt::simple(PromptKind::RestartPane, question));
             return;
         }
         self.restart_active_tab_now();
@@ -974,12 +992,13 @@ mod confirm_tests {
 mod suspend_action_tests {
     use crate::app::App;
     use crate::app::tasks::menu_action_tests::{bind, key};
+    use crate::pane::jar::test_dir::TestDir;
 
-    fn app_with_tab(tmp: &std::path::Path, cmd: &str) -> App {
+    fn app_with_tab(tmp: &TestDir, cmd: &str) -> App {
         let dir = tmp.join("work");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.open_pane_tab(cmd);
+        let mut app = App::test_app_in_jars(dir, tmp);
+        app.open_landed_tab(cmd);
         app.set_pane_focus(false);
         bind(&mut app, "map X pane_toggle_suspend");
         app
@@ -997,9 +1016,9 @@ mod suspend_action_tests {
 
     #[test]
     fn a_key_bound_to_pane_toggle_suspend_suspends_then_resumes_the_tab() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = app_with_tab(tmp.path(), "tail -f /dev/null");
+            let mut app = app_with_tab(&tmp, "tail -f /dev/null");
 
             let fx = app.handle_key(key('X')).unwrap();
             assert!(suspended(&app), "the tab is suspended");
@@ -1018,9 +1037,9 @@ mod suspend_action_tests {
     /// running and says why.
     #[test]
     fn pane_toggle_suspend_leaves_a_shell_tab_running() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = app_with_tab(tmp.path(), "sh");
+            let mut app = app_with_tab(&tmp, "sh");
 
             app.handle_key(key('X')).unwrap();
 

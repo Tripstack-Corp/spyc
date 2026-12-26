@@ -2,6 +2,7 @@
 //! agents inherit, the config a consented project gets up front, and what a
 //! report to a shell tab does before the tab knows which agent runs.
 
+use super::jar_start::short_dir;
 use super::*;
 use crate::mcp_cmd::{McpCommand, McpResponse};
 
@@ -18,7 +19,7 @@ fn tab_id(app: &App) -> String {
 /// the tab.
 #[test]
 fn a_shell_tab_carries_the_agent_env() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let got = dir.join("env.txt");
@@ -29,8 +30,8 @@ fn a_shell_tab_carries_the_agent_env() {
             tmp = dir.join("env.tmp").display(),
             got = got.display()
         );
-        let mut app = App::test_app(dir.clone());
-        assert!(app.open_pane_tab_in(&cmd, &dir));
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+        assert!(app.open_landed_tab_in(&cmd, &dir));
         let mut patience =
             crate::patience::Patience::new("the wait in a_shell_tab_carries_the_agent_env");
         while !got.exists() {
@@ -49,11 +50,11 @@ fn a_shell_tab_carries_the_agent_env() {
 /// until the tab knows which agent runs, it is evidence, not a status.
 #[test]
 fn a_report_to_a_shell_tab_is_recorded_not_applied() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = App::test_app(dir.clone());
-        assert!(app.open_pane_tab_in("sh", &dir));
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+        assert!(app.open_landed_tab_in("sh", &dir));
         let response = app.execute_mcp_command(McpCommand::ReportStatus {
             pane_id: Some(tab_id(&app)),
             pane: None,
@@ -158,12 +159,12 @@ fn kind_of(info: &crate::pane::TabInfo) -> crate::state::sessions::AgentKind {
 #[test]
 fn a_shell_tab_follows_the_agent_it_runs_and_returns_to_a_shell() {
     use crate::state::sessions::AgentKind;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let bin = fake_agents(&dir);
-        let mut app = App::test_app(dir.clone());
-        assert!(app.open_pane_tab_in("sh", &dir));
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+        assert!(app.open_landed_tab_in("sh", &dir));
         type_until(&mut app, "", "the shell", |info| {
             kind_of(info) == AgentKind::Other
         });
@@ -231,7 +232,7 @@ fn codex_caught_mid_exec(
 ) -> Option<std::time::Instant> {
     let codex = dir.join("codex");
     std::os::unix::fs::symlink("/bin/bash", &codex).unwrap();
-    assert!(app.open_pane_tab_in("sh", dir));
+    assert!(app.open_landed_tab_in("sh", dir));
     let line = run_fake_agent(&codex).replace('\r', " --no-daemon\r");
     shell_tab(app).pane.send_bytes(line.as_bytes()).unwrap();
     crate::patience::until_seen(
@@ -275,6 +276,113 @@ fn look_when_due(app: &mut App) -> Option<std::time::Instant> {
     ctx.scheduler.next()
 }
 
+/// Two shell tabs, a fake claude in front of the first, and a look at that one
+/// taken by a worker and landed, not yet applied. Then `meanwhile`, and what
+/// it saw applied: whether that changed anything.
+pub(super) fn looked_as(
+    app: &mut App,
+    dir: &std::path::Path,
+    meanwhile: impl FnOnce(&mut App),
+) -> bool {
+    let (wake, _woken) = std::sync::mpsc::channel();
+    app.runtime.pane_wake_tx = Some(wake);
+    let claude = fake_agents(dir).join("claude");
+    assert!(app.open_pane_tab_in("sh", dir));
+    assert!(app.open_pane_tab_in("sh", dir));
+    let line = run_fake_agent(&claude);
+    shell_tab(app).pane.send_bytes(line.as_bytes()).unwrap();
+    crate::patience::until_seen(
+        "claude in front of the shell",
+        std::time::Duration::from_millis(20),
+        || {
+            let front = shell_tab(app).pane.foreground_pgrp();
+            front.is_some_and(|group| {
+                super::super::shell_agents::identify(&crate::proc_group::members(group)).is_some()
+            })
+        },
+        String::new,
+    );
+    let due = app.view.started_at;
+    shell_tab(app).info.fg_check_due = Some(due);
+    let mut ctx = RunCtx::for_test();
+    assert!(!app.settle_shell_agents(due, &mut ctx), "it waits");
+    app.runtime.shell_looks.wait();
+    meanwhile(app);
+    app.settle_shell_agents(due, &mut ctx)
+}
+
+fn with_a_folder(body: impl FnOnce(&mut App, &std::path::Path)) {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        body(&mut App::test_app(dir.clone()), &dir);
+    });
+}
+
+fn agents_running(app: &App) -> Vec<Option<crate::state::sessions::AgentKind>> {
+    let tabs = app.runtime.project().pane_tabs.as_ref().unwrap().tabs();
+    tabs.iter()
+        .map(|t| t.info.running.map(|r| r.kind))
+        .collect()
+}
+
+#[test]
+fn what_a_worker_saw_reaches_its_tab_wherever_it_moved() {
+    use crate::state::sessions::AgentKind;
+    with_a_folder(|app, dir| {
+        assert!(looked_as(app, dir, |app| {
+            let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+            tabs.tabs_mut().swap(0, 1);
+        }));
+        assert_eq!(agents_running(app), [None, Some(AgentKind::Claude)]);
+    });
+}
+
+/// The tab next to it has its place by then.
+#[test]
+fn an_agent_seen_in_a_tab_that_has_closed_changes_nothing() {
+    with_a_folder(|app, dir| {
+        let changed = looked_as(app, dir, |app| {
+            let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+            tabs.switch_to(0);
+            app.close_active_tab_now();
+        });
+        assert_eq!(agents_running(app), [None]);
+        assert!(!changed, "a frame for nothing");
+    });
+}
+
+/// `^a R` gives the tab a new program, and a new id with it.
+#[test]
+fn an_agent_seen_in_a_tab_since_restarted_changes_nothing() {
+    with_a_folder(|app, dir| {
+        let changed = looked_as(app, dir, |app| {
+            shell_tab(app).info.id = "another".into();
+        });
+        assert_eq!(agents_running(app), [None, None]);
+        assert!(!changed, "a frame for nothing");
+    });
+}
+
+/// A tab due while a batch is out waits for it without a deadline in the past,
+/// which the loop would spin on, and is looked at next.
+#[test]
+fn a_tab_due_while_a_look_is_out_is_looked_at_after_it() {
+    with_a_folder(|app, dir| {
+        assert!(app.open_pane_tab_in("cat", dir));
+        let (due, mut ctx) = (app.view.started_at, RunCtx::for_test());
+        shell_tab(app).info.fg_check_due = Some(due);
+        let land = app.runtime.shell_looks.hold();
+        app.settle_shell_agents(due, &mut ctx);
+        assert_eq!(looked(app).1, Some(due), "it waits");
+        assert_eq!(ctx.scheduler.next(), None, "a deadline that has passed");
+        land();
+        app.settle_shell_agents(due, &mut ctx);
+        assert_eq!(looked(app).1, None, "looked at");
+        assert_eq!(shell_tab(app).info.fg_checked_at, Some(due));
+    });
+}
+
 /// The shell tab's agent and when its next look is due.
 fn looked(
     app: &App,
@@ -292,10 +400,10 @@ fn looked(
 /// `--no-daemon` (#1733).
 #[test]
 fn an_agent_caught_mid_exec_is_looked_at_again() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         let wake = codex_caught_mid_exec(&mut app, &dir, 1);
         let (running, due) = looked(&app);
         assert_eq!(running, None, "decided from an argv it didn't read");
@@ -314,10 +422,10 @@ fn an_agent_caught_mid_exec_is_looked_at_again() {
 /// corrects what they said (#1733).
 #[test]
 fn an_argv_that_never_reads_is_looked_at_a_few_times_only() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         codex_caught_mid_exec(&mut app, &dir, u32::MAX);
         let mut looks = 1;
         while let (None, Some(_)) = looked(&app) {
@@ -342,12 +450,12 @@ fn an_argv_that_never_reads_is_looked_at_a_few_times_only() {
 #[test]
 fn a_stopped_agent_leaves_the_tab_a_shell_until_it_is_brought_back() {
     use crate::state::sessions::AgentKind;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let bin = fake_agents(&dir);
-        let mut app = App::test_app(dir.clone());
-        assert!(app.open_pane_tab_in("sh", &dir));
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+        assert!(app.open_landed_tab_in("sh", &dir));
         let claude = run_fake_agent(&bin.join("claude"));
         type_until(&mut app, &claude, "claude", |info| {
             kind_of(info) == AgentKind::Claude
@@ -382,12 +490,12 @@ fn a_stopped_agent_leaves_the_tab_a_shell_until_it_is_brought_back() {
 #[test]
 fn an_agent_started_late_in_its_line_is_seen_once_it_draws() {
     use crate::state::sessions::AgentKind;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let bin = fake_agents(&dir);
-        let mut app = App::test_app(dir.clone());
-        assert!(app.open_pane_tab_in("sh", &dir));
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+        assert!(app.open_landed_tab_in("sh", &dir));
         let late = format!("sleep 1 && {}", run_fake_agent(&bin.join("claude")));
         type_until(&mut app, &late, "claude", |info| {
             kind_of(info) == AgentKind::Claude
@@ -401,13 +509,13 @@ fn an_agent_started_late_in_its_line_is_seen_once_it_draws() {
 #[test]
 fn a_shell_tab_running_an_agent_is_saved_as_its_shell() {
     use crate::state::sessions::AgentKind;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let state_root = tmp.path().join("state");
     crate::state::with_state_root(&state_root, || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let bin = fake_agents(&dir);
-        let mut app = App::test_app(dir.clone());
-        assert!(app.open_pane_tab_in("sh", &dir));
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+        assert!(app.open_landed_tab_in("sh", &dir));
         let claude = run_fake_agent(&bin.join("claude"));
         type_until(&mut app, &claude, "claude", |info| {
             kind_of(info) == AgentKind::Claude
@@ -456,15 +564,15 @@ pub(super) fn wiring_env(root: &std::path::Path) -> crate::wiring::Env {
 #[test]
 fn a_shell_tab_and_its_agents_write_nothing_into_the_project() {
     use crate::state::sessions::AgentKind;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let root = std::fs::canonicalize(tmp.path()).unwrap();
     crate::state::with_state_root(&root.join("state"), || {
         crate::wiring::with_env(wiring_env(&root), || {
             let dir = root.join("project");
             std::fs::create_dir_all(&dir).unwrap();
-            let mut app = App::test_app(dir.clone());
+            let mut app = App::test_app_in_jars(dir.clone(), &tmp);
             app.view.mcp_running = true;
-            assert!(app.open_pane_tab_in("sh", &dir));
+            assert!(app.open_landed_tab_in("sh", &dir));
             assert_eq!(
                 std::fs::read_dir(&dir).unwrap().count(),
                 0,
@@ -488,14 +596,14 @@ fn a_shell_tab_and_its_agents_write_nothing_into_the_project() {
 /// running claude would restart the shell, so that tab is left alone.
 #[test]
 fn hooks_on_bang_leaves_a_shell_tab_running_claude_alone() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let root = std::fs::canonicalize(tmp.path()).unwrap();
     crate::state::with_state_root(&root.join("state"), || {
         crate::wiring::with_env(wiring_env(&root), || {
             let dir = root.join("project");
             std::fs::create_dir_all(&dir).unwrap();
-            let mut app = App::test_app(dir.clone());
-            assert!(app.open_pane_tab_in("sh", &dir));
+            let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+            assert!(app.open_landed_tab_in("sh", &dir));
             let shell = app.runtime.project().pane_tabs.as_ref().unwrap().tabs()[0]
                 .pane
                 .process_id();

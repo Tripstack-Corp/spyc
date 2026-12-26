@@ -891,7 +891,7 @@ const fn started_with_pane(started: u64, spawn: u64) -> bool {
 /// any age of one. Claude writes a conversation only with its first
 /// message, so a pane saved before that took another pane's (#584).
 pub fn resolve_claude_resume_target(
-    pane: &crate::pane::Pane,
+    printed: &[String],
     cwd: &std::path::Path,
     pane_spawn_epoch_secs: u64,
     claimed: &std::collections::HashSet<String>,
@@ -900,8 +900,7 @@ pub fn resolve_claude_resume_target(
     use crate::state::sessions as s;
 
     let resolved: (Option<String>, Option<String>) = (|| {
-        let banner_lines = pane.recent_lines(200);
-        if let Some(tok) = s::extract_claude_resume_token(&banner_lines) {
+        if let Some(tok) = s::extract_claude_resume_token(printed) {
             if s::is_uuid(&tok) {
                 if s::claude_jsonl_exists(home, cwd, &tok) {
                     let name = s::find_claude_session_name(home, &tok);

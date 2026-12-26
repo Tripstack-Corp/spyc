@@ -1,7 +1,8 @@
 //! Why a new jar's start failed before the jar welcomed spyc (#1473): a jar
 //! that ended after spyc's hello reached it may have started the tab's
 //! program, so its tab reads `[jar lost]`; one that ended before, or that
-//! doesn't speak this wire version, started nothing. A session's start whose
+//! doesn't speak this wire version, or that says it couldn't start the program,
+//! started nothing. A session's start whose
 //! own jar exited says so here too, in the same words (#1742).
 
 use super::NoUsableJar;
@@ -43,6 +44,57 @@ pub(super) fn closed_after_hello(e: &anyhow::Error) -> bool {
 }
 
 impl std::error::Error for Unwelcomed {}
+
+/// Why a start that asked its jar at `socket` for the program failed, from
+/// `e`, what its wait for the welcome met, and `ended`, the jar's exit where
+/// it has been collected.
+pub(super) fn why_unwelcomed(
+    e: anyhow::Error,
+    ended: Option<std::process::ExitStatus>,
+    socket: &std::path::Path,
+) -> anyhow::Error {
+    match ended {
+        // Its own word, whether or not its exit has been collected yet.
+        _ if start_refused(&e) => e,
+        Some(status) if status.code() == Some(spyc_jar::cli::WIRE_NOT_SERVED) => jar_ended(status),
+        // Past its hello, the jar may have started the program; its
+        // connection closing then is its end, whether or not its exit has
+        // been collected yet.
+        Some(status) => Unwelcomed(Some(status)).into(),
+        None if e.is::<super::start_mark::NotAsked>() => e,
+        None if closed_after_hello(&e) => Unwelcomed(None).into(),
+        None => unwelcomed_after(&e, socket),
+    }
+}
+
+/// Whether `e`, from a start's wait for its welcome, is its jar's own word
+/// that it couldn't start the program: the OS made no process for it, so
+/// nothing ran. By the reason alone, which an owner is given for nothing else
+/// (`a_jar_refuses_an_owner_unspecified_only_where_its_program_didnt_start`); a
+/// refusal for any other, one spyc doesn't know among them, says no such thing.
+pub(super) fn start_refused(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<spyc_jar::client::Refusal>()
+        .is_some_and(|r| r.reason == spyc_jar::proto::reason::UNSPECIFIED)
+}
+
+/// What a tab says of the start in `cwd` that failed with `e`: of one its jar
+/// refused ([`start_refused`]), that its directory isn't there, when it isn't,
+/// else the jar's words. Any other says it as it is.
+pub(super) fn said_of_start(e: anyhow::Error, cwd: &std::path::Path) -> anyhow::Error {
+    if !start_refused(&e) {
+        return e;
+    }
+    if matches!(cwd.try_exists(), Ok(false)) {
+        let cwd = spyc_jar::clean::shown_path(&cwd.to_string_lossy(), CWD_AT_MOST);
+        return anyhow::anyhow!(
+            "this tab's program didn't start: its directory, {cwd}, isn't there"
+        );
+    }
+    e.context("this tab's jar ran nothing")
+}
+
+/// The most columns of a directory's path a tab shows.
+const CWD_AT_MOST: usize = 200;
 
 /// Why a new jar's start failed once its socket was there, other than by
 /// its connection closing: the jar may have started the tab's program by
@@ -89,4 +141,26 @@ pub(super) fn didnt_start(
         );
     }
     anyhow::anyhow!("{name}'s jar didn't start: it exited ({status}){why}")
+}
+
+#[cfg(test)]
+mod tests {
+    /// Of a start its jar refused, only one whose directory has gone is said
+    /// to have none: any other says the jar's own words.
+    #[test]
+    fn a_refused_start_blames_its_directory_only_when_it_has_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let said = |cwd: &std::path::Path| {
+            let refusal = spyc_jar::client::Refusal {
+                reason: spyc_jar::proto::reason::UNSPECIFIED,
+                why: "the program didn't start: no process to spare".into(),
+            };
+            format!("{:#}", super::said_of_start(refusal.into(), cwd))
+        };
+        let there = said(dir.path());
+        assert!(there.contains("no process to spare"), "{there}");
+        assert!(!there.contains("isn't there"), "{there}");
+        let gone = said(&dir.path().join("gone"));
+        assert!(gone.ends_with("/gone, isn't there"), "{gone}");
+    }
 }

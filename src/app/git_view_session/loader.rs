@@ -2,7 +2,7 @@
 //! cooking grace, its overlay opens on [`crate::ui::loader`]'s pepper and the
 //! build's progress, redrawn each frame of the cooking clock, and the built
 //! view later takes the same overlay. Closing the loader cancels the build:
-//! the worker stops at its next file while highlighting; reading the changes
+//! the worker stops at its next file while laying out; reading the changes
 //! or a blame, which has no stop of its own, it finishes, and nothing more is
 //! built.
 
@@ -17,23 +17,23 @@ use crate::app::cooking::COOKING_GRACE;
 /// loader.
 #[derive(Default)]
 pub struct BuildProgress {
-    /// Files to highlight: 0 while the changes are still being read.
+    /// Files to lay out: 0 while the changes are still being read.
     files: AtomicUsize,
-    /// Files highlighted so far.
-    highlighted: AtomicUsize,
+    /// Files laid out so far.
+    laid_out: AtomicUsize,
     /// The loader was closed: the worker stops at its next file.
     cancelled: AtomicBool,
 }
 
 impl BuildProgress {
-    /// The changes are read: `files` of them to highlight.
-    pub fn begin_highlighting(&self, files: usize) {
+    /// The changes are read: `files` of them to lay out.
+    pub fn begin_laying_out(&self, files: usize) {
         self.files.store(files, Ordering::Relaxed);
     }
 
-    /// One more file highlighted.
-    pub fn highlighted_one(&self) {
-        self.highlighted.fetch_add(1, Ordering::Relaxed);
+    /// One more file laid out.
+    pub fn laid_out_one(&self) {
+        self.laid_out.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Stop the build at its next file.
@@ -46,10 +46,10 @@ impl BuildProgress {
         self.cancelled.load(Ordering::Relaxed)
     }
 
-    /// Files highlighted, and files to highlight (0 while reading).
+    /// Files laid out, and files to lay out (0 while reading).
     fn counts(&self) -> (usize, usize) {
         (
-            self.highlighted.load(Ordering::Relaxed),
+            self.laid_out.load(Ordering::Relaxed),
             self.files.load(Ordering::Relaxed),
         )
     }
@@ -87,7 +87,7 @@ impl LoaderWords {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Drawn {
     frame: u64,
-    highlighted: usize,
+    laid_out: usize,
     files: usize,
     tenths: u128,
 }
@@ -108,10 +108,10 @@ impl App {
         if elapsed < COOKING_GRACE {
             return false;
         }
-        let (highlighted, files) = pending.progress.counts();
+        let (laid_out, files) = pending.progress.counts();
         let drawn = Drawn {
             frame: self.view.cooking_frame.unwrap_or(0),
-            highlighted,
+            laid_out,
             files,
             tenths: elapsed.as_millis() / 100,
         };
@@ -133,13 +133,13 @@ impl App {
             words.reading.to_string()
         } else {
             let noun = if files == 1 { "file" } else { "files" };
-            format!("highlighting {highlighted} / {files} {noun}")
+            format!("laying out {laid_out} / {files} {noun}")
         };
         let loader = crate::ui::loader::Loader {
             frame: drawn.frame,
             heading: words.heading,
             detail: &detail,
-            done: (files > 0).then(|| highlighted as f64 / files as f64),
+            done: (files > 0).then(|| laid_out as f64 / files as f64),
             elapsed: &format!("{:.1}s", elapsed.as_secs_f64()),
         };
         let theme = self.view.theme.clone();
@@ -229,15 +229,8 @@ mod tests {
     }
 
     fn built() -> GitViewPayload {
-        let model = DiffModel {
-            files: Vec::new(),
-            truncated: false,
-        };
-        let hl = crate::ui::diff_render::highlight_diff(&model);
-        GitViewPayload::Titled(
-            "git diff main\u{2026}".into(),
-            GitViewContent::Diff(model, hl),
-        )
+        let title = Some("git diff main\u{2026}".into());
+        super::super::built_for_test(title, GitViewContent::Diff(DiffModel::default()))
     }
 
     /// A build that finishes within the grace never shows a loader.
@@ -268,13 +261,13 @@ mod tests {
             assert!(!app.settle_git_view_loader(due), "nothing moved");
 
             let progress = progress(app);
-            progress.begin_highlighting(12);
-            progress.highlighted_one();
-            progress.highlighted_one();
-            progress.highlighted_one();
+            progress.begin_laying_out(12);
+            progress.laid_out_one();
+            progress.laid_out_one();
+            progress.laid_out_one();
             assert!(app.settle_git_view_loader(due));
             let text = pager_text(app);
-            assert!(text.contains("highlighting 3 / 12 files"), "{text}");
+            assert!(text.contains("laying out 3 / 12 files"), "{text}");
 
             tx.send(built()).unwrap();
             assert!(app.drain_pending_git_view());

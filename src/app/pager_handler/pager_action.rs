@@ -272,10 +272,12 @@ impl App {
                 });
                 Vec::new()
             }
-            PagerAction::Save => self
-                .active_pager_ref()
+            PagerAction::Save => active_pager_mut!(self)
                 .filter(|v| v.saveable)
                 .map_or_default(|v| {
+                    if v.waits_for_the_rest("s") {
+                        return Vec::new();
+                    }
                     vec![Effect::SavePagerOutput {
                         content: v.save_content(),
                     }]

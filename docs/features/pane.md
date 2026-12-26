@@ -210,7 +210,19 @@ clipboard writes. How it answers:
     one-line output preview with a `(+N lines)` count. The
     transcript loads in the background, its newest lines first, so a big
     session doesn't stall spyc: older lines arrive above without moving
-    what you read, and `g` says if more are still to come. **`r`** reloads
+    what you read. A Claude Code session is read from its end, so its
+    newest messages show at once however long it is, and the view goes back
+    to the first one; past 100,000 lines the oldest are left out, and the top
+    of the view says so. A message of more than 16 MiB leaves a line in its
+    place that says how big it is, and a file that is cut short or written
+    over while it loads leaves what was read, with a line at the top that says
+    so. While older lines are still loading, the bottom row
+    says so when you are at the top, a search that finds nothing says "so
+    far", lines show no number, and `:N`, `y`, `Y`, `s` and `v`, which need
+    the whole view, ask you to wait, as they do before the first line is
+    there. `g` goes to the oldest line there is,
+    then on to the first message once it is there, unless you move
+    meanwhile. **`r`** reloads
     it, since the agent keeps appending while you read. If no transcript
     exists yet (brand-new session), spyc flashes a hint.
   - **The transcript wins whenever the terminal has nothing.** An
@@ -245,8 +257,7 @@ clipboard writes. How it answers:
     its own help (the keys above + a blurb on the transcript engine),
     shown in the bottom pane; pressing `H` again toggles to the full
     pager-keys help (separate but linked), and `Esc`/`q` returns to the
-    scrollback. (`H` is a no-op in the *generic* overlay pager only when
-    it's a bottom scrollback — there it's this transcript help.)
+    scrollback. Like the scrollback, the help stays with its tab.
 - **^a t** open the active `agy` tab's thinking history in the
   **in-app pager**, in the bottom pane: each turn's prompt (`❯ …`), then
   the reasoning agy recorded for it, oldest first, without its replies or
@@ -424,8 +435,9 @@ does then depends on the program the tab had before:
 
 A live tab whose program `^a R` has ended, and whose new jar then can't start,
 says why too, and `^a R` starts it again. So does a tab whose jar ended before
-spyc asked it for its program, and one whose start spyc couldn't note in its
-state folder, as on a full disk: it isn't started until that can be written.
+spyc asked it for its program, one whose directory isn't there when its program
+is started, and one whose start spyc couldn't note in its state folder, as on a
+full disk: it isn't started until that can be written.
 
 You can quit while tabs are still coming back or starting: the quit ends
 their programs, and the next `spyc -r` starts each tab again. A tab or a task

@@ -166,7 +166,7 @@ impl App {
             &Sources {
                 selection: &selection,
                 inventory: &inventory,
-                dir: &self.state.cur().listing.dir,
+                dir: self.state.asked_dir(),
             },
         );
         match composed {

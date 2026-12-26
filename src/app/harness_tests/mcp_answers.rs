@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use super::jar_start::short_dir;
 use super::*;
 use crate::git::test_support::run_git;
 use crate::mcp::test_support::Conn;
@@ -67,7 +68,7 @@ struct Hostile {
 }
 
 fn with_hostile(test: impl FnOnce(&mut Hostile)) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let base = std::fs::canonicalize(tmp.path()).unwrap();
     let (state_dir, repo) = (base.join("state"), base.join("repo"));
     for dir in [&state_dir, &repo] {
@@ -107,7 +108,7 @@ fn with_hostile(test: impl FnOnce(&mut Hostile)) {
         ],
     );
     crate::state::with_state_root(&state_dir, || {
-        let mut app = App::test_app(repo.clone());
+        let mut app = App::test_app_in_jars(repo.clone(), &tmp);
         let project = app.state.active;
         app.ready_test_project(project, &repo);
         let mut panes = Vec::new();
@@ -334,7 +335,7 @@ fn a_worktree_answer_names_a_hostile_path_cleaned() {
 /// A repo on `branch` with `files` committed, open in a project with two
 /// `cat` tabs labelled `label`.
 fn with_repo(branch: &str, files: &[(&str, &str)], label: &str, test: impl FnOnce(&mut Hostile)) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let base = std::fs::canonicalize(tmp.path()).unwrap();
     let (state_dir, repo) = (base.join("state"), base.join("repo"));
     for dir in [&state_dir, &repo] {
@@ -355,7 +356,7 @@ fn with_repo(branch: &str, files: &[(&str, &str)], label: &str, test: impl FnOnc
         &["commit", "-q", "-m", "files", "--author=t <t@example.com>"],
     );
     crate::state::with_state_root(&state_dir, || {
-        let mut app = App::test_app(repo.clone());
+        let mut app = App::test_app_in_jars(repo.clone(), &tmp);
         let project = app.state.active;
         app.ready_test_project(project, &repo);
         let mut panes = Vec::new();

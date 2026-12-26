@@ -5,7 +5,7 @@
 //! domain logic live here; the `App` shell in `mod.rs` owns terminal state
 //! (pager widget, pane tabs, pty handles) and delegates to `AppState`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[cfg(test)]
 use crate::config::Config;
@@ -49,11 +49,13 @@ mod pending_images;
 pub use pending_images::{MAX_PENDING_IMAGES_PER_TAB, PendingImage};
 mod project;
 pub use project::{Project, ProjectId};
+pub mod removal;
 pub mod restore;
 mod roots;
 pub(super) use roots::find_repo_root;
 mod selection;
 mod stderr;
+pub mod worked_on;
 pub use stderr::{StderrLog, StderrSnapshot};
 
 /// Result of `AppState::dispatch_command` — tells the `App` caller what to do.
@@ -388,6 +390,9 @@ pub struct AppState {
     /// listing refresh that drops a row doesn't leave a stale
     /// index lit up.
     pub pending_delete_preview: Option<Vec<PathBuf>>,
+    /// How many times spyc has asked before a delete, which names the
+    /// question a count of its files is for (`state::removal`).
+    pub removals_asked: u64,
     /// Snapshot of the graveyard, refreshed when `View::Graveyard`
     /// is opened or after any entry-mutating action. Newest-first
     /// (matches `Graveyard::load`). Empty when not in graveyard
@@ -552,9 +557,10 @@ impl AppState {
         key: crossterm::event::KeyEvent,
     ) -> crate::keymap::ResolverOutcome {
         let mut resolver = std::mem::take(&mut self.resolver);
+        let removing = resolver.removal_begun().is_some();
         let outcome = resolver.feed(key, &self.active_project().user_keymap);
         self.resolver = resolver;
-        outcome
+        self.hold_to_first_d(removing, outcome)
     }
 
     /// Old `pane_focused` axis, derived from the active project's `focus`
@@ -664,12 +670,9 @@ impl AppState {
         let p = self.active_project();
         let browse_dir = || self.cur_real_dir().to_path_buf();
         match mode {
-            crate::config::NewTabCwd::WorktreeRoot => self
-                .cur()
-                .git_cache
-                .current_repo_root
-                .clone()
-                .unwrap_or_else(browse_dir),
+            crate::config::NewTabCwd::WorktreeRoot => {
+                self.asked_repo_root().unwrap_or_else(browse_dir)
+            }
             crate::config::NewTabCwd::ProjectHome => {
                 p.home.clone().unwrap_or_else(|| p.start_dir.clone())
             }
@@ -855,46 +858,6 @@ pub(super) fn format_age(epoch: u64) -> String {
     }
 }
 
-/// Count regular-file entries inside `dir`, **stopping once `cap` is reached**.
-/// Used by the `R` confirm prompt to surface the blast radius before the user
-/// types `y`. Symlinks count as a single entry (not followed) to match what
-/// `remove_tree` will actually unlink.
-///
-/// Runs on the input thread (inside the pure `apply`), so it is bounded: the
-/// old version was a fully-recursive, uncapped `read_dir` walk that froze
-/// the event loop for the whole tree when the cursor sat on a `node_modules`
-/// / `target/` (~100k+ files) — exactly the blocking-IO-on-input scaling
-/// pitfall the project has been bitten by. Iterative bounded-DFS (no recursion
-/// → no stack blow-up on a deep tree either), with early termination once the
-/// running count reaches `cap`. Returns a value `<= cap`; a return of exactly
-/// `cap` means "at least `cap`" (the caller shows `N+`).
-pub(super) fn count_files_in_dir_capped(dir: &Path, cap: u64) -> u64 {
-    let mut n = 0u64;
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(d) = stack.pop() {
-        if n >= cap {
-            break;
-        }
-        let Ok(rd) = std::fs::read_dir(&d) else {
-            continue;
-        };
-        for ent in rd.flatten() {
-            let Ok(md) = std::fs::symlink_metadata(ent.path()) else {
-                continue;
-            };
-            if md.file_type().is_symlink() || md.is_file() {
-                n += 1;
-                if n >= cap {
-                    return n;
-                }
-            } else if md.is_dir() {
-                stack.push(ent.path());
-            }
-        }
-    }
-    n
-}
-
 #[cfg(test)]
 impl AppState {
     /// Canonical test `AppState` for a given cwd — the single fixture
@@ -925,6 +888,7 @@ impl AppState {
             restored_cursor: None,
             unread: false,
             unwatched: false,
+            heard: false,
             installs: 0,
             opening: None,
         };
@@ -975,6 +939,7 @@ impl AppState {
             should_quit: false,
             quit_pending: None,
             pending_delete_preview: None,
+            removals_asked: 0,
             graveyard: Vec::new(),
             scope_registry: Vec::new(),
             codex_recovery: std::collections::HashMap::new(),
