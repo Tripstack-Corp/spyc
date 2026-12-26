@@ -320,7 +320,7 @@ impl App {
     /// hand its outcome here.
     pub(crate) fn file_graveyard_outcome(&self, outcome: super::graveyard_ops::GraveyardOutcome) {
         let origin = self.state.active;
-        self.runtime.graveyard_results.land((origin, outcome));
+        self.runtime.graveyard.results.land((origin, outcome));
     }
 
     /// File an inventory worker's outcome as `spawn_inventory_op` does, tagged

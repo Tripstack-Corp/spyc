@@ -279,7 +279,11 @@ fn look_when_due(app: &mut App) -> Option<std::time::Instant> {
 /// Two shell tabs, a fake claude in front of the first, and a look at that one
 /// taken by a worker and landed, not yet applied. Then `meanwhile`, and what
 /// it saw applied: whether that changed anything.
-fn looked_as(app: &mut App, dir: &std::path::Path, meanwhile: impl FnOnce(&mut App)) -> bool {
+pub(super) fn looked_as(
+    app: &mut App,
+    dir: &std::path::Path,
+    meanwhile: impl FnOnce(&mut App),
+) -> bool {
     let (wake, _woken) = std::sync::mpsc::channel();
     app.runtime.pane_wake_tx = Some(wake);
     let claude = fake_agents(dir).join("claude");

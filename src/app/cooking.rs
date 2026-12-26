@@ -86,6 +86,12 @@ impl Cooking {
         }
     }
 
+    /// How many workers are cooking.
+    #[cfg(test)]
+    pub fn count(&self) -> usize {
+        self.held.load(Ordering::Relaxed)
+    }
+
     /// Whether any worker is cooking.
     pub fn any(&self) -> bool {
         self.held.load(Ordering::Relaxed) > 0
