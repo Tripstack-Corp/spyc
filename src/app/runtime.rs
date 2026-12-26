@@ -254,10 +254,6 @@ pub(super) struct Runtime {
     pub(super) next_sink_id: u64,
     /// The debounced autosave: what was last saved, and the next save.
     pub(super) autosave: super::session::Autosave,
-    /// How many jars this spyc has taken back. A take-back marks its jar until
-    /// a save lists it (#1793), so each is a change the next autosave writes,
-    /// though nothing the session lists has changed.
-    pub(super) jar_takes: u64,
     /// The autosave in flight, on its worker (`session::autosave_worker`).
     pub(super) autosaves: Landing<super::session::Autosaved>,
     /// A deferred terminal scrollback snapshot: when to take it, and which tab
@@ -613,7 +609,6 @@ impl Runtime {
             loop_wake: std::sync::Arc::default(),
             next_sink_id: 0,
             autosave: super::session::Autosave::default(),
-            jar_takes: 0,
             autosaves: Landing::default(),
             pane_scroll_settle: None,
             scope_waiters: Vec::new(),

@@ -851,7 +851,7 @@ impl App {
         pane.carry_held_input(entry.pane.take_held_input());
         let stand_in = std::mem::replace(&mut entry.pane, pane);
         stand_in.shutdown_detached(END_WAIT, A_CLOSED_TAB.into(), self.closes());
-        self.runtime.jar_takes += u64::from(adopted);
+        self.runtime.autosave.jar_takes += u64::from(adopted);
         self.view.needs_full_repaint = true;
         for (note, flash) in notes.into_iter().filter(|_| ran) {
             if flash {

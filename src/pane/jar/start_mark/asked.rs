@@ -10,14 +10,14 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use super::super::{SocketState, socket_state, tokens};
 use super::{Start, Starter, changing, path_in, remove, starter_in};
 
 /// This spyc's marks made for an asking, by their paths: two askings under way
 /// may be of one jar, whose mark goes with the last of them.
-static ASKED: Mutex<Option<HashMap<PathBuf, Asked>>> = Mutex::new(None);
+static ASKED: LazyLock<Mutex<HashMap<PathBuf, Asked>>> = LazyLock::new(Mutex::default);
 
 struct Asked {
     askings: usize,
@@ -26,7 +26,7 @@ struct Asked {
     wrote: Vec<u8>,
 }
 
-fn asked() -> MutexGuard<'static, Option<HashMap<PathBuf, Asked>>> {
+fn asked() -> MutexGuard<'static, HashMap<PathBuf, Asked>> {
     ASKED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -60,7 +60,6 @@ pub fn mark_asked<'a>(dir: &Path, sockets: impl IntoIterator<Item = &'a Path>) -
 /// Mark the jar whose mark is at `path`; whether an asking's mark is there.
 fn marked(path: &Path) -> bool {
     let mut asked = asked();
-    let asked = asked.get_or_insert_default();
     let _changing = changing();
     let before = tokens::read_own(path);
     if let Some(ours) = asked.get_mut(path) {
@@ -91,6 +90,7 @@ fn marked(path: &Path) -> bool {
         wrote,
     };
     asked.insert(path.to_path_buf(), mark);
+    drop(asked);
     true
 }
 
@@ -107,7 +107,7 @@ impl AskedMarks {
         let mut asked = asked();
         self.0.retain(|(socket, path)| {
             let its = has(socket);
-            if let Some(asked) = asked.as_mut().filter(|_| its) {
+            if its {
                 asked.remove(path);
             }
             !its
@@ -118,9 +118,6 @@ impl AskedMarks {
 impl Drop for AskedMarks {
     fn drop(&mut self) {
         let mut asked = asked();
-        let Some(asked) = asked.as_mut() else {
-            return;
-        };
         for (_, path) in self.0.drain(..) {
             let Some(ours) = asked.get_mut(&path) else {
                 continue;
