@@ -251,4 +251,29 @@ mod tests {
         let text = read_with_history(&fork, budget).expect("read");
         assert_eq!(prompts(&text), ["newest inherited", "the fork's own"]);
     }
+
+    /// A fork's own turns can be many megabytes and still have the parent's
+    /// above them.
+    #[test]
+    fn a_long_fork_still_shows_what_it_inherited() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let before = meta(PARENT, None) + &user("inherited");
+        rollout(tmp.path(), PARENT, &before);
+        let noise = format!(
+            r#"{{"type":"turn_context","payload":{{"summary":"{}"}}}}"#,
+            "x".repeat(5 << 20)
+        ) + "\n";
+        let own = meta(FORK, Some((PARENT, before.len()))) + &noise + &user("the fork's own");
+        let fork = rollout(tmp.path(), FORK, &own);
+        let lines = super::super::codex_transcript::render_transcript_doc(
+            &fork,
+            &crate::ui::theme::Theme::default(),
+            None,
+            true,
+            &jiff::tz::TimeZone::UTC,
+        )
+        .lines;
+        let text: Vec<String> = lines.iter().map(ToString::to_string).collect();
+        assert_eq!(text, ["❯ inherited", "", "❯ the fork's own"]);
+    }
 }

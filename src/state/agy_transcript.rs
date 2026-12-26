@@ -2017,3 +2017,7 @@ mod tests {
         assert!(shown.contains("A --> B"), "{shown}");
     }
 }
+
+#[cfg(test)]
+#[path = "agy_transcript/parts_tests.rs"]
+mod parts_tests;

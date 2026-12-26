@@ -628,6 +628,7 @@ mod tab_completion;
 mod tab_cwd;
 mod thinking_history;
 mod tiny_terminal_input;
+mod transcript_codex;
 mod transcript_mermaid;
 mod transcript_newest_first;
 mod transcript_parts_land;
