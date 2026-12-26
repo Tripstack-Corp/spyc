@@ -267,11 +267,20 @@ mod tests {
             ("क्\u{200D}ष", "क्\u{200D}ष"),
             ("\u{06DD}", "\u{06DD}"),
             ("e\u{301} 日本", "e\u{301} 日本"),
+            ("ᠠ\u{180B}", "ᠠ\u{180B}"),
+            ("∩\u{FE00} 葛\u{E0100}", "∩\u{FE00} 葛\u{E0100}"),
+            ("©\u{FE0F} ❤\u{FE0F}", "©\u{FE0F} ❤\u{FE0F}"),
             // Not joined to anything, or hung on something seen to hide text.
             ("👨\u{200D}", "👨<U+200D>"),
             ("می\u{200C}\u{200C}", "می\u{200C}<U+200C>"),
             ("👍\u{FE0F}\u{FE01}", "👍\u{FE0F}<U+FE01>"),
             ("a\u{E0101}", "a<U+E0101>"),
+            ("ad\u{180B}min", "ad<U+180B>min"),
+            ("ad\u{E0100}min", "ad<U+E0100>min"),
+            ("é\u{FE01}", "é<U+FE01>"),
+            ("é\u{FE0F}", "é<U+FE0F>"),
+            ("👍\u{FE01}", "👍<U+FE01>"),
+            ("a\u{E0080}b\u{E0FFF}", "a<U+E0080>b<U+E0FFF>"),
             ("👍\u{E0068}\u{E0069}", "👍<U+E0068><U+E0069>"),
         ] {
             assert_eq!(marked(text), shown, "{text:?}");
@@ -292,7 +301,14 @@ mod tests {
     /// which character it stands for.
     #[test]
     fn a_marks_cells_are_its_columns() {
-        for text in ["a", "日", "a\u{200D}", "\u{202E}", "👨\u{200D}👩\u{200D}👧"] {
+        for text in [
+            "a",
+            "日",
+            "a\u{200D}",
+            "\u{202E}",
+            "👨\u{200D}👩\u{200D}👧",
+            "👨\u{200D}👩\u{200D}",
+        ] {
             let columns: usize = cells(text).iter().map(|(_, w)| w).sum();
             assert_eq!(columns, width(text), "{text:?}");
         }

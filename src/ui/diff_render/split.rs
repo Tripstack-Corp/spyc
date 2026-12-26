@@ -400,3 +400,47 @@ pub(super) fn wrap_spans(
     }
     pieces
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn columns(row: &[Span<'static>], tab_width: usize) -> usize {
+        row.iter()
+            .map(|s| tabbed_width(&s.content, tab_width))
+            .sum()
+    }
+
+    /// No row is wider than its cell: a wide character that starts a span
+    /// goes to the next row when one column is left, and a run of joiners on
+    /// one letter is cut between its marks.
+    #[test]
+    fn a_row_is_never_wider_than_its_cell() {
+        let parted = [Span::raw("aaaa"), Span::raw("日本")];
+        let run = [Span::raw(format!("a{}b", "\u{200D}".repeat(9)))];
+        for (spans, width) in [(&parted[..], 5), (&run[..], 20)] {
+            let rows = wrap_spans(spans, width, 4);
+            for row in &rows {
+                assert!(columns(row, 4) <= width, "{rows:?}");
+            }
+            let text = |spans: &[Span<'static>]| -> String {
+                spans.iter().map(|s| s.content.as_ref()).collect()
+            };
+            assert_eq!(text(&rows.concat()), text(spans));
+        }
+    }
+
+    /// Colouring can part a letter from the joiner it is spelt with, which is
+    /// then no mark, and the cell is padded for what is drawn.
+    #[test]
+    fn a_parted_joiner_takes_no_columns_from_the_padding() {
+        let content = vec![Span::raw("می"), Span::raw("\u{200C}"), Span::raw("خ")];
+        let theme = Theme::default();
+        let rows = split_cell_rows(&theme, Some(1), LineOrigin::Context, content, 30, 4, 4);
+        let drawn: usize = rows[0]
+            .iter()
+            .map(|s| crate::ui::display_width(&s.content))
+            .sum();
+        assert_eq!((rows.len(), drawn), (1, 30), "{rows:?}");
+    }
+}

@@ -205,3 +205,47 @@ fn a_side_by_side_diff_stays_in_line_with_marks_in_it() {
         );
     }
 }
+
+/// A wide character that doesn't fit beside a mark starts the next row, as
+/// the scroll counts it, and isn't lost at the edge.
+#[test]
+fn a_wide_character_after_a_mark_starts_the_next_row() {
+    let view = bare(&["a\u{200B}日本"]);
+    assert_eq!(rows(&view, 10, 3)[..2], ["a<U+200B>", "日本"]);
+    assert_eq!(visual_rows(&view.lines[0], 10, 4), 2);
+}
+
+/// A drag that ends on an emoji of several characters copies all of it, and
+/// one that ends on a letter leaves out the hidden character after it.
+#[test]
+fn a_drag_that_ends_on_an_emoji_copies_all_of_it() {
+    let heart = "❤\u{FE0F}";
+    let family = "👨\u{200D}👩\u{200D}👧";
+    let mut view = bare(&[&format!("a{heart}b"), &format!("a{family}b"), "xa\u{200D}b"]);
+    rows(&view, 40, 4);
+    for (row, want) in [(0, format!("a{heart}")), (1, format!("a{family}"))] {
+        let (line, col) = view.hit_test(1, row).expect("on the emoji");
+        view.begin_char_selection(line, 0);
+        view.extend_char_selection(line, col);
+        let (text, ..) = view.visual_yank_text(false).expect("a selection");
+        assert_eq!(text, want);
+    }
+    view.begin_char_selection(2, 0);
+    view.extend_char_selection(2, 1);
+    let (text, ..) = view.visual_yank_text(false).expect("a selection");
+    assert_eq!(text, "xa");
+}
+
+/// A flash can name a file, and is marked as the title is, in the title and
+/// in the bottom row of a pager with no title.
+#[test]
+fn a_flash_marks_the_name_in_it() {
+    let mut view = bare(&["x"]);
+    view.flash = Some("opened a\u{202E}b".to_owned());
+    view.full_width = false;
+    for mount in [Mount::Overlay, Mount::LowerPane] {
+        view.mount = mount;
+        let drawn = rows(&view, 60, 6).join("\n");
+        assert!(drawn.contains("opened a<U+202E>b"), "{mount:?}: {drawn}");
+    }
+}
