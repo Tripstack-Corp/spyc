@@ -20,6 +20,7 @@ use crate::app::route::InputSink;
 use crate::app::state::{AppState, Focus, ProjectId, Side};
 use crate::app::{ActivateIntent, Effect};
 use crate::lua::LuaRequest;
+use crate::pane::pathref::PathRef;
 use crate::state::sessions::SavedColumn;
 
 /// A folder to open, and what to do there.
@@ -170,9 +171,10 @@ pub(in crate::app) struct TypedAhead {
 /// What an opening's read found.
 pub struct Found {
     pub read: FolderRead,
-    /// The row that leads to what was asked for, and the line in it.
+    /// The row that leads to what was asked for.
     pub row: Option<PathBuf>,
-    pub line: Option<usize>,
+    /// The file there as the pane printed it, which is how it is opened.
+    pub printed: Option<PathRef>,
     /// What to say of it.
     pub said: Option<String>,
 }
@@ -182,7 +184,7 @@ impl Found {
         Self {
             read,
             row: None,
-            line: None,
+            printed: None,
             said: None,
         }
     }
@@ -218,21 +220,21 @@ impl FolderOpen {
     }
 
     fn find(mut self) -> Result<Found> {
-        let (row, line, said) = match self.seek.follow(&self.request.path)? {
+        let (row, printed, said) = match self.seek.follow(&self.request.path)? {
             Place::Folder {
                 path,
                 row,
-                line,
+                printed,
                 said,
             } => {
                 self.request.path = path;
-                (row, line, said)
+                (row, printed, said)
             }
-            Place::Same { row, line } => {
+            Place::Same { row, printed } => {
                 return Ok(Found {
                     read: FolderRead::Same,
                     row: Some(row),
-                    line,
+                    printed: Some(printed),
                     said: None,
                 });
             }
@@ -243,7 +245,7 @@ impl FolderOpen {
         Ok(Found {
             read,
             row,
-            line,
+            printed,
             said,
         })
     }

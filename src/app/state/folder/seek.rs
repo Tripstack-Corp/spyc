@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result, bail};
 
 use super::{ProjectFound, ProjectSeek};
+use crate::pane::pathref::PathRef;
 use crate::spyc_debug;
 
 /// How the path asked for leads to the folder to open.
@@ -46,17 +47,19 @@ pub(in crate::app) struct Bases {
 
 /// Where a [`Seek`] led.
 pub(super) enum Place {
-    /// `row` is what to put the cursor on, at `line`, and `said` what to say.
+    /// `row` is what to put the cursor on, and `said` what to say. `printed` is
+    /// that row's file as the pane names it: `row` has every link in its
+    /// folder's path followed.
     Folder {
         path: PathBuf,
         row: Option<PathBuf>,
-        line: Option<usize>,
+        printed: Option<PathRef>,
         said: Option<String>,
     },
     /// The column stands in it already, and it isn't to be read again.
     Same {
         row: PathBuf,
-        line: Option<usize>,
+        printed: PathRef,
     },
     NotAFolder,
     Project(Box<ProjectFound>),
@@ -67,7 +70,7 @@ impl Place {
         Self::Folder {
             path,
             row: None,
-            line: None,
+            printed: None,
             said: None,
         }
     }
@@ -85,7 +88,7 @@ impl Place {
         Ok(Self::Folder {
             row: Some(folder.join(name)),
             path: folder,
-            line: None,
+            printed: None,
             said: None,
         })
     }
@@ -177,16 +180,17 @@ impl Bases {
                 row: Some(row),
                 ..
             } => {
-                let line = found.line;
                 // Its picks and filter stay.
                 if self.column_shows && path == self.column_dir {
-                    Place::Same { row, line }
+                    Place::Same {
+                        row,
+                        printed: found,
+                    }
                 } else {
-                    let row = Some(row);
                     Place::Folder {
                         path,
-                        row,
-                        line,
+                        row: Some(row),
+                        printed: Some(found),
                         said: None,
                     }
                 }
@@ -215,7 +219,7 @@ fn homeward(gone: &Path, home: Option<PathBuf>) -> Place {
     Place::Folder {
         path,
         row: None,
-        line: None,
+        printed: None,
         said: Some(said),
     }
 }

@@ -409,7 +409,7 @@ impl App {
             return Ok(Vec::new());
         }
         let Some(hint) = self.view.chord_hint.as_ref() else {
-            return self.handle_key(key);
+            return self.dispatch_key(key);
         };
         let len = hint.entries.len();
         let selected = hint.menu.as_ref().and_then(|m| m.selected);
@@ -445,7 +445,7 @@ impl App {
             }
             _ => {
                 self.clear_chord_hint();
-                self.handle_key(key)
+                self.dispatch_key(key)
             }
         }
     }

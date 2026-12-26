@@ -64,6 +64,8 @@ pub(super) const fn pane_suspend_key_action(
 }
 
 impl App {
+    /// A key as it arrives: what is done once for each, then what it does
+    /// ([`Self::dispatch_key`]). One held for a folder arrives only here.
     pub fn handle_key(&mut self, key: KeyEvent) -> Result<Vec<Effect>> {
         // A mouse text selection is a transient, pointer-made thing: the next
         // keyboard action retires it, the way a terminal's own selection clears when
@@ -122,7 +124,12 @@ impl App {
         {
             self.view.focus_chord_completed = None;
         }
+        self.dispatch_key(key)
+    }
 
+    /// What a key that has arrived does: as it does, or once the folder it was
+    /// held for is open, or once the menu or question it was typed at has gone.
+    pub(in crate::app) fn dispatch_key(&mut self, key: KeyEvent) -> Result<Vec<Effect>> {
         // Any keypress clears a lingering flash message.
         self.state.flash = None;
         // Per-turn; the pager sink re-arms it (#166 flash relocation).
@@ -443,6 +450,11 @@ impl App {
                 std::mem::discriminant(&self.state.mode),
             ));
         }
+        self.dispatch_paste(text)
+    }
+
+    /// [`Self::dispatch_key`], for a paste.
+    pub(in crate::app) fn dispatch_paste(&mut self, text: String) -> Vec<Effect> {
         let snap = self.route_snapshot();
         match route::route_input(snap, route::InputKind::Paste) {
             // ── modal sinks ──
@@ -474,7 +486,7 @@ impl App {
             // where it would have with none open.
             route::InputSink::Menu => {
                 self.clear_chord_hint();
-                self.handle_paste(text)
+                self.dispatch_paste(text)
             }
             // No text sink — swallow (don't leak to the bottom pane). Quick-
             // select / harpoon / the image gallery are single-key menus;
