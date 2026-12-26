@@ -197,7 +197,7 @@ impl InputWriter {
         // may write EOF, as the native PTY's does. Dropping a host never joins
         // a worker waiting for a non-reading child. Descendants in other process
         // groups can retain the slave after host teardown; see the architecture.
-        std::thread::Builder::new()
+        crate::threads::refusable(std::thread::Builder::new())
             .name("pty-input".into())
             .spawn(move || {
                 let mut held = None;

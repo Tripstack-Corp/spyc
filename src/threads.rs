@@ -23,7 +23,7 @@ pub fn refused(e: &std::io::Error) -> String {
 }
 
 #[cfg(test)]
-pub use refusing::{to_be_had, with_no_threads};
+pub use refusing::{to_be_had, with_no_threads, with_threads};
 
 #[cfg(test)]
 mod refusing {
@@ -32,25 +32,32 @@ mod refusing {
     use super::Builder;
 
     thread_local! {
-        static NONE: Cell<bool> = const { Cell::new(false) };
+        static LEFT: Cell<Option<usize>> = const { Cell::new(None) };
     }
 
     /// Run `work` with no thread to be had for what it starts, as at the user's
     /// limit on processes.
     pub fn with_no_threads<T>(work: impl FnOnce() -> T) -> T {
-        NONE.set(true);
+        with_threads(0, work)
+    }
+
+    /// Run `work` with `left` threads to be had for what it starts itself.
+    pub fn with_threads<T>(left: usize, work: impl FnOnce() -> T) -> T {
+        LEFT.set(Some(left));
         let done = work();
-        NONE.set(false);
+        LEFT.set(None);
         done
     }
 
-    /// `thread`, asked for a stack no machine has inside [`with_no_threads`], so
-    /// that starting it fails as it does with none to be had.
+    /// `thread`, asked for a stack no machine has once [`with_threads`] has none
+    /// left, so that starting it fails as it does with none to be had.
     pub fn to_be_had(thread: Builder) -> Builder {
-        if NONE.get() {
-            thread.stack_size(1 << 50)
-        } else {
-            thread
+        match LEFT.get() {
+            Some(0) => thread.stack_size(1 << 50),
+            left => {
+                LEFT.set(left.map(|n| n - 1));
+                thread
+            }
         }
     }
 }
