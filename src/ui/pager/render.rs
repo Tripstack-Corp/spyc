@@ -12,7 +12,7 @@ use ratatui::{
 use crate::ui::theme::Theme;
 use crate::ui::{display_width, hidden};
 
-use super::{Mount, PagerView, VisualKind};
+use super::{PagerView, VisualKind};
 
 use super::layout::{
     COL_GAP, line_display_width, line_plain_text, pager_inner_area, partition_lines_static,
@@ -42,7 +42,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
     let ncols = view.columns.max(1) as usize;
     let multi_col_chunks = (ncols > 1).then(|| partition_lines_static(&view.lines, ncols));
 
-    let borderless = view.full_width || matches!(view.mount, Mount::LowerPane);
+    let borderless = view.is_borderless();
     // The position below is measured with `last_body_w`, so it is set to this
     // frame's width first: a gutter `c` or `l` just hid or showed changes it.
     if multi_col_chunks.is_none() {
@@ -77,7 +77,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
     // Decided before the block because the position indicator must be measured
     // against the same viewport the body gets: read off `inner - 2` it ignored
     // this row and could label a view "All" with a line still off-screen.
-    let show_search_row = footer.is_some() || ncols > 1;
+    let show_search_row = view.has_footer();
     let block = if borderless {
         Block::default()
     } else {
@@ -133,6 +133,7 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
     // showing only the top half of the pager filled with content
     // and the rest with `~` until the user manually scrolled).
     view.last_viewport_h.set(content_area.height);
+    view.last_had_footer.set(show_search_row);
     view.last_content_area.set(content_area);
 
     if let Some(chunks) = multi_col_chunks {

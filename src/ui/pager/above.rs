@@ -89,8 +89,17 @@ impl PagerView {
         }
         if short {
             self.scroll_to_bottom(self.last_viewport_h.get());
+            // Away from the top the footer has no more to say of what is
+            // loading, and its row goes back to the text.
+            self.scroll_to_bottom(self.next_viewport_h());
         }
         self.top_wanted = to_the_top.then(|| self.place());
+    }
+
+    /// The text's height in the next frame, on a screen like the last one's.
+    fn next_viewport_h(&self) -> u16 {
+        let drawn = self.last_viewport_h.get() + u16::from(self.last_had_footer.get());
+        drawn.saturating_sub(u16::from(self.has_footer()))
     }
 
     fn place(&self) -> Place {

@@ -349,6 +349,8 @@ pub struct PagerView {
     /// the first render. Updated from `render_single_column` /
     /// `render_multi_column` each frame.
     pub last_viewport_h: std::cell::Cell<u16>,
+    /// Whether the last frame had a footer, a row `last_viewport_h` is without.
+    last_had_footer: std::cell::Cell<bool>,
     /// Last content width the renderer used for line wrapping
     /// (terminal width minus line-number gutter, etc.). 0 until
     /// the first render. Used by `scroll_max` to size the bottom

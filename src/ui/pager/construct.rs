@@ -54,6 +54,7 @@ impl PagerView {
             jump_buf: None,
             flash: None,
             last_viewport_h: std::cell::Cell::new(0),
+            last_had_footer: std::cell::Cell::new(false),
             last_body_w: std::cell::Cell::new(0),
             // Zero-sized until the first render, which `hit_test` reads as "this
             // view has never been drawn, so no pointer position names a character".
