@@ -718,6 +718,9 @@ pub fn restore_screen(terminal: &mut Tui) -> Result<()> {
     let out = terminal.backend_mut();
     out.write_all(terminal_restore_seq().as_bytes())?;
     out.flush()?;
+    // A terminal that has gone refuses it: known here, not by whichever write
+    // comes next.
+    crate::term_out::drain();
     record_mouse_capture(false);
     KEY_EVENT_TYPES_ON.store(false, Ordering::Relaxed);
     terminal.show_cursor()?;
