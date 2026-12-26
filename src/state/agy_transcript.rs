@@ -2,9 +2,8 @@
 //! into styled pager lines (`^a v`), its thinking history (`^a t`, in
 //! [`thinking`]) or gallery image metadata (`^a g`).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
-use std::io::{BufReader, Read, Seek, SeekFrom};
-use std::ops::ControlFlow;
+use std::collections::{HashMap, HashSet};
+use std::io::{BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use ratatui::{
@@ -12,10 +11,18 @@ use ratatui::{
     text::{Line, Span},
 };
 
+use crate::state::transcript_parts::{
+    self, Above, Record, RecordsFromEnd, Rendered, Renderer, Sizes, TranscriptLook, TranscriptPart,
+    say_too_long,
+};
 use crate::ui::theme::Theme;
 
+mod full;
 mod thinking;
 
+#[cfg(test)]
+use full::FULL_LOAD_COUNTS;
+use full::{FullRecords, HydratedRecord, MAX_FULL_SCAN_BYTES, load_full_records};
 pub use thinking::render_thinking_history;
 
 /// Resolve the conversation JSONL for the Agy session running in the pane.
@@ -51,15 +58,190 @@ fn resolve_under_home(home: &Path, q: crate::agent::TranscriptQuery) -> Option<P
     Some(agy_transcript_path(home, &best.session_id))
 }
 
-/// Parse an Agy conversation JSONL into styled pager lines, in
-/// chronological order. Returns empty on read failure. Model prose is
-/// rendered through the Markdown viewer (`width` hints prose/table
-/// reflow); user prompts and tool calls stay plain.
+/// A record the view never renders, told from its opening bytes, which agy
+/// writes in this order, so it's passed over unparsed: tool results are most of
+/// a conversation's bytes. One written otherwise reaches the parser.
+fn unrendered_record(line: &[u8]) -> bool {
+    let kind = || {
+        let step = line.trim_ascii_start().strip_prefix(br#"{"step_index":"#)?;
+        let step_end = step.iter().position(|b| !b.is_ascii_digit())?;
+        let source = step[step_end..].strip_prefix(br#","source":""#)?;
+        let (source, rest) = source.split_at(source.iter().position(|&b| b == b'"')?);
+        let kind = rest.strip_prefix(br#"","type":""#)?;
+        Some((source, &kind[..kind.iter().position(|&b| b == b'"')?]))
+    };
+    kind().is_some_and(|kind| {
+        !matches!(
+            kind,
+            (b"USER_EXPLICIT", b"USER_INPUT") | (b"MODEL", b"PLANNER_RESPONSE")
+        )
+    })
+}
+
+/// Render an Agy conversation into styled pager lines and hand them to `send`
+/// in parts, as [`send_parts`](crate::state::transcript_parts::send_parts)
+/// does, reading it from its end. Sends nothing when the file can't be read or
+/// isn't a regular one. Model prose is rendered through the Markdown viewer;
+/// user prompts and tool calls stay plain.
 ///
 /// When a rendered record in `transcript.jsonl` marks `content` (or
-/// `tool_calls` while `show_tool_calls` is on) in `truncated_fields`,
-/// its untruncated counterpart is resolved by `step_index` from the
-/// sibling `transcript_full.jsonl` when present.
+/// `tool_calls` while they show) in `truncated_fields`, its untruncated
+/// counterpart is resolved by `step_index` from the sibling
+/// `transcript_full.jsonl` when present.
+pub fn render_parts(
+    path: &Path,
+    look: &TranscriptLook<'_>,
+    open: &dyn Fn() -> bool,
+    send: &mut dyn FnMut(TranscriptPart),
+) {
+    send_parts(path, look, Sizes::VIEW, open, send);
+}
+
+/// [`render_parts`], by `sizes`.
+fn send_parts(
+    path: &Path,
+    look: &TranscriptLook<'_>,
+    sizes: Sizes,
+    open: &dyn Fn() -> bool,
+    send: &mut dyn FnMut(TranscriptPart),
+) {
+    let max_record = crate::state::MAX_TRANSCRIPT_RECORD_BYTES;
+    let records = open_regular_file(path).and_then(|file| {
+        RecordsFromEnd::of(file, u64::MAX, sizes.block, max_record, unrendered_record)
+    });
+    let Some(records) = records else {
+        return;
+    };
+    let pages = Pages {
+        look,
+        open,
+        path,
+        full: None,
+        newest: sizes.newest,
+        above: None,
+    };
+    transcript_parts::send_parts(records, pages, look.theme, sizes, open, send);
+}
+
+/// Agy's records as lines.
+struct Pages<'a> {
+    look: &'a TranscriptLook<'a>,
+    /// Whether the view is still there.
+    open: &'a dyn Fn() -> bool,
+    path: &'a Path,
+    /// The full file, once a record needed it; `None` in it where there is none.
+    full: Option<Option<FullRecords>>,
+    /// How many lines are still to be rendered of the first part, which doesn't
+    /// wait for more than [`MAX_FULL_SCAN_BYTES`] of the full file.
+    newest: usize,
+    /// What the full file has of the record above those rendered so far.
+    above: Option<(u64, HydratedRecord)>,
+}
+
+impl Pages<'_> {
+    /// What the full file has of the `records` that are cut short.
+    fn hydrate(&mut self, records: &[Entry]) -> HashMap<u64, HydratedRecord> {
+        let mut known: HashMap<u64, HydratedRecord> = self.above.take().into_iter().collect();
+        let steps = || {
+            let rendered = records.iter().filter_map(|record| match record {
+                Entry::Record(val) => Some(val),
+                Entry::TooLong(_) => None,
+            });
+            rendered.filter_map(|val| Some((val["step_index"].as_u64()?, val)))
+        };
+        let needed: HashSet<u64> = steps()
+            .filter(|(step, val)| {
+                needs_full_record(val, self.look.show_tool_calls) && !known.contains_key(step)
+            })
+            .map(|(step, _)| step)
+            .collect();
+        if needed.is_empty() {
+            return known;
+        }
+        let lowest = steps().map(|(step, _)| step).min().unwrap_or(0);
+        let path = self.path;
+        let full = self.full.get_or_insert_with(|| FullRecords::beside(path));
+        if let Some(full) = full {
+            let window = if self.newest > 0 {
+                MAX_FULL_SCAN_BYTES
+            } else {
+                u64::MAX
+            };
+            let show = self.look.show_tool_calls;
+            known.extend(full.load(&needed, lowest, show, window, self.open));
+        }
+        known
+    }
+}
+
+impl Renderer for Pages<'_> {
+    fn settles(&mut self, record: &Record) -> bool {
+        let mut page = TranscriptPage::new(self.look);
+        if let Some(entry) = Entry::of(record) {
+            page.push(&entry, &HashMap::new());
+        }
+        page.times.any_shown()
+    }
+
+    fn render(&mut self, above: Above<'_>, records: &[Record]) -> Rendered {
+        let mut page = TranscriptPage::new(self.look);
+        let mut entries = Vec::new();
+        match above {
+            Above::Nothing => {}
+            Above::Unread => {
+                page.last_was_blank = false;
+                page.above_unread = true;
+            }
+            Above::Record(record) => entries.extend(Entry::of(record)),
+        }
+        let above = entries.len();
+        entries.extend(records.iter().rev().filter_map(Entry::of));
+        let mut full = self.hydrate(&entries);
+        for entry in &entries[..above] {
+            page.push(entry, &full);
+        }
+        let before = page.out.lines.len();
+        for entry in &entries[above..] {
+            page.push(entry, &full);
+        }
+        page.out.drop_oldest(before);
+        self.newest = self.newest.saturating_sub(page.out.lines.len());
+        self.above = entries[..above].iter().find_map(|entry| match entry {
+            Entry::Record(val) => full.remove_entry(&val["step_index"].as_u64()?),
+            Entry::TooLong(_) => None,
+        });
+        Rendered {
+            doc: page.out,
+            ends_blank: page.last_was_blank,
+            ends_with_reply: page.last_was_prose,
+            opens_with_call: page.opens_with_call,
+        }
+    }
+}
+
+/// A record that shows.
+enum Entry {
+    Record(serde_json::Value),
+    /// One of so many bytes, too long to read.
+    TooLong(usize),
+}
+
+impl Entry {
+    /// `None` for a line that isn't a record, one cut short as it is written
+    /// included, and for a record that doesn't show.
+    fn of(record: &Record) -> Option<Self> {
+        match record {
+            Record::Text(text) => serde_json::from_str(text.trim())
+                .ok()
+                .filter(is_rendered_record)
+                .map(Self::Record),
+            Record::TooLong(bytes) => Some(Self::TooLong(*bytes)),
+        }
+    }
+}
+
+/// The whole of the conversation at `path`, as its parts add up to it.
+#[cfg(test)]
 pub fn render_transcript_doc(
     path: &Path,
     theme: &Theme,
@@ -67,40 +249,13 @@ pub fn render_transcript_doc(
     show_tool_calls: bool,
     tz: &jiff::tz::TimeZone,
 ) -> crate::state::TranscriptDoc {
-    let Some(file) = open_regular_file(path) else {
-        return crate::state::TranscriptDoc::default();
-    };
-    let Ok(text) =
-        crate::state::read_file_tail_lossy(file, crate::state::MAX_TRANSCRIPT_TAIL_BYTES)
-    else {
-        return crate::state::TranscriptDoc::default();
-    };
-    let (records, needed_steps) = parse_rendered_records(&text, show_tool_calls);
-    let full_records = load_full_records(path, &needed_steps, show_tool_calls, MAX_FULL_SCAN_BYTES);
-
-    let mut page = TranscriptPage {
+    let look = TranscriptLook {
         theme,
         width,
         show_tool_calls,
-        user_style: Style::default()
-            .fg(theme.prompt_prefix)
-            .add_modifier(Modifier::BOLD),
-        tool_style: Style::default().fg(theme.take),
-        out: crate::state::TranscriptDoc::default(),
-        last_was_blank: true,
-        last_was_prose: false,
+        tz,
     };
-    let mut times = crate::state::transcript_times::TranscriptTimes::new(tz, theme);
-    for record in &records {
-        let hydrated = record["step_index"]
-            .as_u64()
-            .and_then(|step| full_records.get(&step));
-        let at = record_time(record).or_else(|| hydrated.and_then(|h| h.timestamp.as_deref()));
-        let first = page.out.lines.len();
-        page.push_record(record, hydrated);
-        times.mark(&mut page.out, first, at);
-    }
-    page.out
+    transcript_parts::joined(|send| render_parts(path, &look, &|| true, send))
 }
 
 /// When agy wrote `record`, as it gives it.
@@ -117,12 +272,61 @@ struct TranscriptPage<'a> {
     show_tool_calls: bool,
     user_style: Style,
     tool_style: Style,
+    dim_style: Style,
     out: crate::state::TranscriptDoc,
     last_was_blank: bool,
     last_was_prose: bool,
+    times: crate::state::transcript_times::TranscriptTimes,
+    /// What is above the page hasn't been read.
+    above_unread: bool,
+    /// Its first line is a tool call, and what is above it hasn't been read.
+    opens_with_call: bool,
 }
 
-impl TranscriptPage<'_> {
+impl<'a> TranscriptPage<'a> {
+    fn new(look: &TranscriptLook<'a>) -> Self {
+        let theme = look.theme;
+        Self {
+            theme,
+            width: look.width,
+            show_tool_calls: look.show_tool_calls,
+            user_style: Style::default()
+                .fg(theme.prompt_prefix)
+                .add_modifier(Modifier::BOLD),
+            tool_style: Style::default().fg(theme.take),
+            // Muted via status_suffix's grey, NOT Modifier::DIM, which renders
+            // near-invisible over it on dark backgrounds.
+            dim_style: Style::default().fg(theme.status_suffix),
+            out: crate::state::TranscriptDoc::default(),
+            last_was_blank: true,
+            last_was_prose: false,
+            times: crate::state::transcript_times::TranscriptTimes::new(look.tz, theme),
+            above_unread: false,
+            opens_with_call: false,
+        }
+    }
+
+    /// One record with what `full` has of it, or a line in its place that says
+    /// it is too long.
+    fn push(&mut self, entry: &Entry, full: &HashMap<u64, HydratedRecord>) {
+        let record = match entry {
+            Entry::Record(record) => record,
+            Entry::TooLong(bytes) => {
+                say_too_long(&mut self.out, *bytes, self.dim_style);
+                self.last_was_blank = false;
+                self.last_was_prose = false;
+                return;
+            }
+        };
+        let hydrated = record["step_index"]
+            .as_u64()
+            .and_then(|step| full.get(&step));
+        let at = record_time(record).or_else(|| hydrated.and_then(|h| h.timestamp.as_deref()));
+        let first = self.out.lines.len();
+        self.push_record(record, hydrated);
+        self.times.mark(&mut self.out, first, at);
+    }
+
     fn push_record(&mut self, record: &serde_json::Value, hydrated: Option<&HydratedRecord>) {
         let source = record["source"].as_str().unwrap_or("");
         let msg_type = record["type"].as_str().unwrap_or("");
@@ -190,6 +394,9 @@ impl TranscriptPage<'_> {
                     Vec::new()
                 };
                 if !labels.is_empty() {
+                    if self.out.is_empty() {
+                        self.opens_with_call = self.above_unread;
+                    }
                     if self.last_was_prose {
                         crate::state::push_transcript_blank(
                             &mut self.out.lines,
@@ -220,20 +427,6 @@ fn is_rendered_record(val: &serde_json::Value) -> bool {
 const MAX_IMAGE_SCAN_BYTES: u64 = 256 * 1024 * 1024;
 /// Maximum number of images returned for the `^a g` gallery.
 const MAX_GALLERY_IMAGES: usize = 4096;
-/// Maximum total (and per-record) bytes hydrated from `transcript_full.jsonl`.
-const MAX_FULL_HYDRATION_BYTES: usize = crate::state::MAX_TRANSCRIPT_TAIL_BYTES as usize;
-/// Maximum trailing bytes of `transcript_full.jsonl` scanned backward when hydrating truncated steps.
-const MAX_FULL_SCAN_BYTES: u64 = 64 * 1024 * 1024;
-/// Chunk size for the reverse `transcript_full.jsonl` scanner.
-const BACKWARD_CHUNK_BYTES: usize = 64 * 1024;
-/// Leading bytes kept of a line too large to hydrate: enough for
-/// `extract_leading_step` to read its `"step_index"`.
-const OVERSIZE_HEAD_BYTES: usize = 128;
-/// How far below the smallest needed step the backward scan reads before it
-/// stops. Agy can write a step after a higher one (a planner response after the
-/// tool step it started); in real transcripts the inversion spans one or two steps.
-const STEP_ORDER_SLACK: u64 = 8;
-
 /// Open `path` as a regular file without blocking if `path` is a named pipe.
 fn open_regular_file(path: &Path) -> Option<std::fs::File> {
     #[cfg(unix)]
@@ -518,300 +711,6 @@ fn index_image_record(
 
 fn needs_full_record(val: &serde_json::Value, show_tool_calls: bool) -> bool {
     field_is_truncated(val, "content") || (show_tool_calls && field_is_truncated(val, "tool_calls"))
-}
-
-fn parse_rendered_records(
-    text: &str,
-    show_tool_calls: bool,
-) -> (Vec<serde_json::Value>, HashSet<u64>) {
-    let mut records = Vec::new();
-    let mut needed = HashSet::new();
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let Ok(val) = serde_json::from_str::<serde_json::Value>(line) else {
-            continue;
-        };
-        if !is_rendered_record(&val) {
-            continue;
-        }
-        if needs_full_record(&val, show_tool_calls)
-            && let Some(step) = val["step_index"].as_u64()
-        {
-            needed.insert(step);
-        }
-        records.push(val);
-    }
-    (records, needed)
-}
-
-/// Lightweight projection of one hydrated record from `transcript_full.jsonl` so
-/// multi-megabyte tool-call arguments are dropped as soon as the step is parsed.
-struct HydratedRecord {
-    content: Option<String>,
-    /// For `^a t`; within the same hydration budget as the rest.
-    thinking: Option<String>,
-    tool_labels: Option<Vec<String>>,
-    media: Option<Vec<serde_json::Value>>,
-    timestamp: Option<String>,
-}
-
-impl HydratedRecord {
-    fn from_value(val: &serde_json::Value, show_tool_calls: bool) -> Self {
-        Self {
-            content: val["content"].as_str().map(str::to_owned),
-            thinking: val["thinking"].as_str().map(str::to_owned),
-            tool_labels: show_tool_calls
-                .then(|| {
-                    val["tool_calls"]
-                        .as_array()
-                        .map(|calls| calls.iter().map(tool_call_label).collect())
-                })
-                .flatten(),
-            media: val["media"].as_array().cloned(),
-            timestamp: record_time(val).map(str::to_owned),
-        }
-    }
-}
-
-#[cfg(test)]
-std::thread_local! {
-    static FULL_LOAD_COUNTS: std::cell::Cell<(usize, usize, usize)> = const { std::cell::Cell::new((0, 0, 0)) };
-}
-
-/// Extract the leading `"step_index": N` field from an Agy JSONL record without
-/// parsing the full JSON object. Agy records emit `"step_index"` as the first
-/// field of each line, so only the opening key is checked and a multi-megabyte
-/// payload is never parsed unless its step is needed.
-fn extract_leading_step(line: &str) -> Option<u64> {
-    let after_brace = line.trim_start().strip_prefix('{')?.trim_start();
-    let after_key = after_brace.strip_prefix("\"step_index\"")?.trim_start();
-    let after_colon = after_key.strip_prefix(':')?.trim_start();
-    let digits_len = after_colon.bytes().take_while(u8::is_ascii_digit).count();
-    if digits_len == 0 {
-        return None;
-    }
-    after_colon[..digits_len].parse::<u64>().ok()
-}
-
-fn load_full_records(
-    compact_path: &Path,
-    needed: &HashSet<u64>,
-    show_tool_calls: bool,
-    scan_window: u64,
-) -> HashMap<u64, HydratedRecord> {
-    #[cfg(test)]
-    FULL_LOAD_COUNTS.with(|c| c.set((0, 0, 0)));
-    let mut found = HashMap::new();
-    if needed.is_empty() {
-        return found;
-    }
-    let full_path = compact_path.with_file_name("transcript_full.jsonl");
-    let Some(file) = open_regular_file(&full_path) else {
-        return found;
-    };
-    let mut remaining: BTreeSet<u64> = needed.iter().copied().collect();
-    scan_full_records_backward(
-        file,
-        scan_window,
-        &mut remaining,
-        show_tool_calls,
-        &mut found,
-    );
-    found
-}
-
-/// Accumulates trailing chunks of a JSONL line while scanning backward from the
-/// end of `transcript_full.jsonl`. A line over `MAX_FULL_HYDRATION_BYTES` can't
-/// be hydrated, so it is marked `oversize` and only its first
-/// `OVERSIZE_HEAD_BYTES` are kept, for `extract_leading_step`.
-struct BackwardLineBuffer {
-    parts: Vec<Vec<u8>>,
-    total_len: usize,
-    oversize: bool,
-}
-
-impl BackwardLineBuffer {
-    const fn new() -> Self {
-        Self {
-            parts: Vec::new(),
-            total_len: 0,
-            oversize: false,
-        }
-    }
-
-    const fn is_empty(&self) -> bool {
-        self.total_len == 0 && !self.oversize
-    }
-
-    fn prepend(&mut self, slice: &[u8]) {
-        if slice.is_empty() {
-            return;
-        }
-        if self.oversize || self.total_len + slice.len() > MAX_FULL_HYDRATION_BYTES {
-            // A chunk boundary can fall inside `{"step_index":NNN`, so the head is
-            // `slice` followed by what was kept: `slice` alone can read as a lower step.
-            let mut head = Vec::with_capacity(OVERSIZE_HEAD_BYTES);
-            for part in std::iter::once(slice).chain(self.parts.iter().rev().map(Vec::as_slice)) {
-                let room = OVERSIZE_HEAD_BYTES - head.len();
-                head.extend_from_slice(&part[..part.len().min(room)]);
-            }
-            self.oversize = true;
-            self.total_len = head.len();
-            self.parts = vec![head];
-        } else {
-            self.parts.push(slice.to_vec());
-            self.total_len += slice.len();
-        }
-    }
-
-    fn take(&mut self) -> (Vec<u8>, bool) {
-        let oversize = self.oversize;
-        self.oversize = false;
-        let total = std::mem::take(&mut self.total_len);
-        if self.parts.len() <= 1 {
-            return (self.parts.pop().unwrap_or_default(), oversize);
-        }
-        let mut out = Vec::with_capacity(total);
-        for part in self.parts.drain(..).rev() {
-            out.extend_from_slice(&part);
-        }
-        (out, oversize)
-    }
-}
-
-/// Scan `transcript_full.jsonl` backward from EOF in 64 KiB chunks so the
-/// newest truncated steps (the ones visible at the bottom of `^a v`) are found
-/// and hydrated first without streaming the whole file from step 1.
-fn scan_full_records_backward(
-    mut file: std::fs::File,
-    scan_window: u64,
-    remaining: &mut BTreeSet<u64>,
-    show_tool_calls: bool,
-    found: &mut HashMap<u64, HydratedRecord>,
-) {
-    let Ok(meta) = file.metadata() else {
-        return;
-    };
-    let file_len = meta.len();
-    let scan_floor = file_len.saturating_sub(scan_window);
-    let mut pos = file_len;
-    let mut chunk_buf = vec![0u8; BACKWARD_CHUNK_BYTES];
-    let mut line_buf = BackwardLineBuffer::new();
-    let mut hydrated_bytes = 0usize;
-
-    while pos > scan_floor && !remaining.is_empty() {
-        let read_len = ((pos - scan_floor) as usize).min(BACKWARD_CHUNK_BYTES);
-        pos -= read_len as u64;
-        if file.seek(SeekFrom::Start(pos)).is_err()
-            || file.read_exact(&mut chunk_buf[..read_len]).is_err()
-        {
-            return;
-        }
-        #[cfg(test)]
-        FULL_LOAD_COUNTS.with(|c| {
-            let (lines, parsed, bytes) = c.get();
-            c.set((lines, parsed, bytes + read_len));
-        });
-        let chunk = &chunk_buf[..read_len];
-        let mut end = chunk.len();
-        for i in (0..chunk.len()).rev() {
-            if chunk[i] == b'\n' {
-                line_buf.prepend(&chunk[i + 1..end]);
-                end = i;
-                let (raw_line, oversize) = line_buf.take();
-                if inspect_full_line(
-                    &raw_line,
-                    oversize,
-                    remaining,
-                    show_tool_calls,
-                    &mut hydrated_bytes,
-                    found,
-                )
-                .is_break()
-                {
-                    return;
-                }
-            }
-        }
-        line_buf.prepend(&chunk[..end]);
-    }
-
-    if !line_buf.is_empty() && !remaining.is_empty() {
-        let (raw_line, oversize) = line_buf.take();
-        let _ = inspect_full_line(
-            &raw_line,
-            oversize,
-            remaining,
-            show_tool_calls,
-            &mut hydrated_bytes,
-            found,
-        );
-    }
-}
-
-fn inspect_full_line(
-    raw: &[u8],
-    oversize: bool,
-    remaining: &mut BTreeSet<u64>,
-    show_tool_calls: bool,
-    hydrated_bytes: &mut usize,
-    found: &mut HashMap<u64, HydratedRecord>,
-) -> ControlFlow<()> {
-    let trimmed_bytes = raw.trim_ascii();
-    if trimmed_bytes.is_empty() {
-        return ControlFlow::Continue(());
-    }
-    #[cfg(test)]
-    FULL_LOAD_COUNTS.with(|c| {
-        let (lines, parsed, bytes) = c.get();
-        c.set((lines + 1, parsed, bytes));
-    });
-    let Some(&min_needed) = remaining.first() else {
-        return ControlFlow::Break(());
-    };
-    let text = String::from_utf8_lossy(trimmed_bytes);
-    let Some(candidate_step) = extract_leading_step(&text) else {
-        return ControlFlow::Continue(());
-    };
-    if candidate_step.saturating_add(STEP_ORDER_SLACK) < min_needed {
-        return ControlFlow::Break(());
-    }
-    if !remaining.contains(&candidate_step) {
-        return ControlFlow::Continue(());
-    }
-    if oversize || hydrated_bytes.saturating_add(text.len()) > MAX_FULL_HYDRATION_BYTES {
-        remaining.remove(&candidate_step);
-        return if remaining.is_empty() {
-            ControlFlow::Break(())
-        } else {
-            ControlFlow::Continue(())
-        };
-    }
-    #[cfg(test)]
-    FULL_LOAD_COUNTS.with(|c| {
-        let (lines, parsed, bytes) = c.get();
-        c.set((lines, parsed + 1, bytes));
-    });
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return ControlFlow::Continue(());
-    };
-    if is_rendered_record(&val)
-        && val["step_index"].as_u64() == Some(candidate_step)
-        && remaining.remove(&candidate_step)
-    {
-        *hydrated_bytes = hydrated_bytes.saturating_add(text.len());
-        found.insert(
-            candidate_step,
-            HydratedRecord::from_value(&val, show_tool_calls),
-        );
-        if remaining.is_empty() || *hydrated_bytes >= MAX_FULL_HYDRATION_BYTES {
-            return ControlFlow::Break(());
-        }
-    }
-    ControlFlow::Continue(())
 }
 
 /// Strip `<USER_REQUEST>` wrapper tags when well-formed. The closing tag must
@@ -1798,7 +1697,7 @@ mod tests {
     #[test]
     fn an_oversize_line_split_inside_its_step_index_keeps_its_step() {
         const CHUNK: usize = 64 * 1024;
-        let cap = crate::state::MAX_TRANSCRIPT_TAIL_BYTES as usize;
+        let cap = crate::state::MAX_HYDRATION_BYTES;
         for line_len in [5 * 1024 * 1024, cap + 10] {
             for split_at in [1, 15] {
                 let dir = tempfile::tempdir().unwrap();
@@ -1890,7 +1789,7 @@ mod tests {
     /// hydrated, so the scan stops reading instead of walking the window.
     #[test]
     fn the_full_scan_stops_reading_once_the_hydration_budget_is_spent() {
-        let cap = crate::state::MAX_TRANSCRIPT_TAIL_BYTES as usize;
+        let cap = crate::state::MAX_HYDRATION_BYTES;
         let dir = tempfile::tempdir().unwrap();
         let compact = dir.path().join("transcript.jsonl");
         std::fs::write(

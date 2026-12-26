@@ -364,6 +364,7 @@ impl Renderer for Pages<'_> {
         let rendered = Rendered {
             doc: page.out,
             ends_blank: page.last_was_blank,
+            ..Rendered::default()
         };
         let seen = page.seen;
         self.shown.extend(seen);

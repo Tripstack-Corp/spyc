@@ -182,11 +182,9 @@ pub fn open_state_file_new(name: &str) -> Option<std::fs::File> {
         .ok()
 }
 
-/// Cap on bytes read from an agent transcript for `^a v` scrollback.
-/// Real Claude conversation JSONLs reach 100+ MB; reading the whole
-/// file froze the render thread and allocated hundreds of MB.
-/// Scrollback only needs recent history, so we read the tail.
-pub const MAX_TRANSCRIPT_TAIL_BYTES: u64 = 4 * 1024 * 1024;
+/// How much of agy's `transcript_full.jsonl` is taken in at once, in place of
+/// what `transcript.jsonl` cuts short.
+pub const MAX_HYDRATION_BYTES: usize = 4 * 1024 * 1024;
 
 /// The most lines agy's thinking history keeps, the newest: as many as a pane's
 /// terminal scrollback (`src/pane/mod.rs`).
@@ -196,62 +194,6 @@ pub const MAX_TRANSCRIPT_LINES: usize = 10_000;
 /// on. Of a longer one it gives only the size, so one pathological line can't
 /// take the memory that reading only a file's tail used to bound.
 pub const MAX_TRANSCRIPT_RECORD_BYTES: usize = 16 * 1024 * 1024;
-
-/// Read at most the last `max_bytes` of `path` as UTF-8 (lossy). When
-/// the file exceeds the cap, the leading partial line is dropped so
-/// callers always parse whole lines. Returns an io error only on
-/// open/metadata/seek/read failure.
-pub fn read_tail_lossy(path: &std::path::Path, max_bytes: u64) -> std::io::Result<String> {
-    read_prefix_tail_lossy(path, u64::MAX, max_bytes)
-}
-
-/// [`read_tail_lossy`] on an already-opened [`std::fs::File`], so a caller that
-/// verified the handle with `O_NONBLOCK` + `is_file()` never reopens the path.
-pub fn read_file_tail_lossy(f: std::fs::File, max_bytes: u64) -> std::io::Result<String> {
-    read_file_prefix_tail_lossy(f, u64::MAX, max_bytes)
-}
-
-/// [`read_tail_lossy`] of the file's first `end` bytes: the tail of that prefix,
-/// not of the file.
-pub fn read_prefix_tail_lossy(
-    path: &std::path::Path,
-    end: u64,
-    max_bytes: u64,
-) -> std::io::Result<String> {
-    let f = std::fs::File::open(path)?;
-    read_file_prefix_tail_lossy(f, end, max_bytes)
-}
-
-fn read_file_prefix_tail_lossy(
-    mut f: std::fs::File,
-    end: u64,
-    max_bytes: u64,
-) -> std::io::Result<String> {
-    use std::io::{Read, Seek, SeekFrom};
-    let end = f.metadata()?.len().min(end);
-    let start = end.saturating_sub(max_bytes);
-    if start == 0 {
-        // Whole prefix fits in the budget — return it verbatim.
-        let mut buf = Vec::new();
-        f.take(end).read_to_end(&mut buf)?;
-        return Ok(String::from_utf8_lossy_owned(buf));
-    }
-    // Seek to one byte *before* the window so we can tell whether the window
-    // begins exactly at a line boundary: read from `start - 1` and then drop
-    // everything up to and including the first '\n'. If `start - 1` is itself
-    // a '\n' (window starts a fresh line), that newline is at index 0 and we
-    // keep the whole first in-window line; otherwise we land mid-line and the
-    // first '\n' correctly bounds the partial head we discard. (`\n` is one
-    // byte, so `nl + 1` is always a char boundary.)
-    f.seek(SeekFrom::Start(start - 1))?;
-    let mut buf = Vec::new();
-    f.take(end - (start - 1)).read_to_end(&mut buf)?;
-    let text = String::from_utf8_lossy_owned(buf);
-    Ok(match text.find('\n') {
-        Some(nl) => text[nl + 1..].to_string(),
-        None => String::new(),
-    })
-}
 
 /// Cap on a SINGLE line of a transcript being streamed whole (the `^a g` image
 /// index, which needs every record rather than a tail).
@@ -646,7 +588,7 @@ mod state_writes_are_atomic {
 
 #[cfg(test)]
 mod tests {
-    use super::{push_transcript_prompt, read_tail_lossy};
+    use super::push_transcript_prompt;
     use std::io::Write;
 
     /// The thread-local override pins `config_root()` for the duration of the
@@ -715,45 +657,6 @@ mod tests {
         );
         assert_eq!(out, [] as [ratatui::prelude::Line<'_>; 0]);
         assert!(!last_was_blank);
-    }
-
-    #[test]
-    fn tail_returns_whole_small_file() {
-        let mut f = tempfile::NamedTempFile::new().unwrap();
-        write!(f, "a\nb\nc\n").unwrap();
-        assert_eq!(read_tail_lossy(f.path(), 1024).unwrap(), "a\nb\nc\n");
-    }
-
-    #[test]
-    fn tail_drops_partial_leading_line() {
-        let mut f = tempfile::NamedTempFile::new().unwrap();
-        for i in 0..10 {
-            writeln!(f, "{i:04}").unwrap(); // 10 lines of "NNNN\n", 5 bytes each
-        }
-        // 22 bytes from a 50-byte file seeks mid-line; the partial head
-        // must be dropped so every retained line is whole.
-        let got = read_tail_lossy(f.path(), 22).unwrap();
-        assert!(got.len() as u64 <= 22);
-        assert!(got.ends_with("0009\n"));
-        assert!(
-            got.lines().all(|l| l.len() == 4),
-            "no partial leading line: {got:?}"
-        );
-    }
-
-    #[test]
-    fn tail_keeps_whole_line_when_window_starts_at_line_boundary() {
-        let mut f = tempfile::NamedTempFile::new().unwrap();
-        for i in 0..10 {
-            writeln!(f, "{i:04}").unwrap(); // 5 bytes each, 50 total
-        }
-        // max_bytes = 25 makes the window start at byte 25 = the first byte of
-        // "0005", a clean line boundary. The whole "0005" line must be kept,
-        // not mistaken for a partial head and discarded.
-        let got = read_tail_lossy(f.path(), 25).unwrap();
-        assert!(got.starts_with("0005\n"), "kept the boundary line: {got:?}");
-        assert!(got.ends_with("0009\n"));
-        assert!(got.lines().all(|l| l.len() == 4));
     }
 
     #[cfg(unix)]

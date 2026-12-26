@@ -350,10 +350,25 @@ pub enum Above<'a> {
 }
 
 /// Records as lines, and what the lines below them need to know.
+#[derive(Default)]
 pub struct Rendered {
     pub doc: TranscriptDoc,
     /// The last line shown is blank.
     pub ends_blank: bool,
+    /// Of an agent whose calls are set apart from the reply above them: the
+    /// last record shown is a reply.
+    pub ends_with_reply: bool,
+    /// Of the same, below what is [`Above::Unread`]: the first line is a call.
+    pub opens_with_call: bool,
+}
+
+/// The blank line that goes above the lines handed on last, once it is known
+/// what is above them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Owed {
+    Nothing,
+    Blank,
+    BlankBelowReply,
 }
 
 /// How an agent's records become lines.
@@ -389,7 +404,7 @@ pub fn send_parts(
         sizes,
         held: Vec::new(),
         held_bytes: 0,
-        owes_blank: false,
+        owed: Owed::Nothing,
         ended: false,
     };
     let mut room = sizes.most;
@@ -407,7 +422,7 @@ pub fn send_parts(
             // The first part has the time gutter if the view is to have one,
             // which would move the text if it came later.
             let doc = match batch {
-                None if first && (lines == 0 || !timed) => batches.render_held(false),
+                None if first && (lines == 0 || !timed) => batches.render(Above::Unread),
                 batch => batch.unwrap_or_default(),
             };
             lines += doc.lines.len();
@@ -460,9 +475,7 @@ struct Batches<R, V> {
     /// The records read and not rendered yet, the newest first, and their size.
     held: Vec<Record>,
     held_bytes: usize,
-    /// The lines handed on last have a blank line above them once there is
-    /// something above it.
-    owes_blank: bool,
+    owed: Owed,
     /// Everything has been handed on.
     ended: bool,
 }
@@ -490,36 +503,32 @@ impl<R: Records, V: Renderer> Batches<R, V> {
             return None;
         }
         self.ended = true;
-        Some(self.render_held(true))
-    }
-
-    /// The records that are held, rendered as the conversation's first if
-    /// `at_start`, or else with what is above them unread.
-    fn render_held(&mut self, at_start: bool) -> TranscriptDoc {
-        if at_start {
-            return self.render(Above::Nothing);
-        }
-        let mut doc = self.render(Above::Unread);
-        let blank = |line: &Line<'_>| line.spans.iter().all(|s| s.content.is_empty());
-        if doc.lines.first().is_some_and(blank) {
-            doc.drop_oldest(1);
-            self.owes_blank = true;
-        }
-        doc
+        Some(self.render(Above::Nothing))
     }
 
     /// The records that are held, rendered below what is `above`.
     fn render(&mut self, above: Above<'_>) -> TranscriptDoc {
         let held = std::mem::take(&mut self.held);
         self.held_bytes = 0;
-        let Rendered {
-            mut doc,
-            ends_blank,
-        } = self.renderer.render(above, &held);
-        if self.owes_blank && !doc.is_empty() {
-            self.owes_blank = false;
-            if !ends_blank {
+        let rendered = self.renderer.render(above, &held);
+        let mut doc = rendered.doc;
+        if !doc.is_empty() {
+            let owed = match std::mem::replace(&mut self.owed, Owed::Nothing) {
+                Owed::Nothing => false,
+                Owed::Blank => true,
+                Owed::BlankBelowReply => rendered.ends_with_reply,
+            };
+            if owed && !rendered.ends_blank {
                 doc.lines.push(Line::from(""));
+            }
+        }
+        if matches!(above, Above::Unread) {
+            let blank = |line: &Line<'_>| line.spans.iter().all(|s| s.content.is_empty());
+            if doc.lines.first().is_some_and(blank) {
+                doc.drop_oldest(1);
+                self.owed = Owed::Blank;
+            } else if rendered.opens_with_call {
+                self.owed = Owed::BlankBelowReply;
             }
         }
         doc

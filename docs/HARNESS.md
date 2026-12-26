@@ -208,9 +208,13 @@ own Claude home, the `CLAUDE_CONFIG_DIR` its status hook reports, else the one
 its pane shell exported at launch, else spyc's own (`src/app/claude_home.rs`),
 so two profiles in one folder never show each other's conversation. When an Antigravity step in
 `transcript.jsonl` marks `content` or `tool_calls` in `truncated_fields`, spyc
-hydrates the newest truncated steps from sibling `transcript_full.jsonl` within
-a bounded scan and byte budget; any step left unhydrated renders its compact
-preview followed by a `[truncated]` line. zot has none yet.
+hydrates it from sibling `transcript_full.jsonl`, 4 MiB at most for each stretch
+of the conversation; any step left unhydrated renders its compact preview
+followed by a `[truncated]` line. Both files are read from their ends, the full
+one on from where the messages below left it, which `step_index` going up through
+a conversation allows. Tool results and the other steps the view never shows are
+told from a line's first 100 bytes (`step_index`, `source`, `type`) and passed
+over unparsed. zot has none yet.
 
 Codex scrollback accepts both legacy message/function-call events and current
 `item_completed` user/agent, command and MCP items, plus custom-tool calls.

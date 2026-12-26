@@ -160,6 +160,7 @@ impl Renderer for Pages<'_> {
         Rendered {
             doc: page.out,
             ends_blank: page.last_was_blank,
+            ..Rendered::default()
         }
     }
 }
