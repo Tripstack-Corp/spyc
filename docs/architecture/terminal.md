@@ -222,8 +222,8 @@ them only when that pid is the `owner_pid` the jar describes: what an earlier
 client left is never the terminal attached now. An older `spyc attach` leaves
 none, and spyc goes by its own environment then. It isn't sent to the jar: a
 pair a spyc reads back from a jar's description is part of version 1's frozen
-text (docs/JAR_PROTOCOL.md), and the jar needs none of this. Everything that
-asks what the terminal is asks `terminal::named`, never the environment: a
+text (`docs/architecture/jars/wire-v1.md`), and the jar needs none of this.
+Everything that asks what the terminal is asks `terminal::named`, never the environment: a
 `$TMUX` read elsewhere wraps for the first terminal's tmux with no error. A
 program spyc runs on the terminal gets its `COLORTERM`; a tab draws in spyc's
 own pane, and keeps the one spyc gives it.

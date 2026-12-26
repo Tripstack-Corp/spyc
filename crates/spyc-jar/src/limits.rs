@@ -2,8 +2,8 @@
 //!
 //! A client that waits on a jar for less than the jar's longest silence takes
 //! a busy jar for a gone one, and one heard from less often than the jar's
-//! deadline loses its lease (`JAR_PROTOCOL.md` → "A jar's time limits"). spyc
-//! checks its own waits against these when it compiles.
+//! deadline loses its lease (`docs/architecture/jars/wire-v1.md` → "A jar's time
+//! limits"). spyc checks its own waits against these when it compiles.
 
 use std::time::Duration;
 

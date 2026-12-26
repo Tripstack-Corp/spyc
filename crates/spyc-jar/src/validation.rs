@@ -1,7 +1,7 @@
-//! An upgrade's validation (`JAR_PROTOCOL.md` → "Upgrading: where each check
-//! runs", part 2): the new binary is run as `validate-handover` with the blob
-//! on its standard input, and must print the proof line for it within a
-//! deadline. What its failures answer: only what the binary did rejects it
+//! An upgrade's validation (`docs/architecture/jars/wire-v1.md` → "Upgrading:
+//! where each check runs", part 2): the new binary is run as
+//! `validate-handover` with the blob on its standard input, and must print the
+//! proof line for it within a deadline. What its failures answer: only what the binary did rejects it
 //! (reason 6), a crash of the validator ([`a_crash`]) among them; the
 //! machine's shortages, any other signal that ends the validator and running
 //! out of time are busy (reason 5, #2070), as is an `exec` of the new binary
