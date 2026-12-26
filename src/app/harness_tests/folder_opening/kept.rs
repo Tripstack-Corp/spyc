@@ -32,7 +32,9 @@ fn on_z_below_a_dotfile(on: &mut Loop) -> PathBuf {
 #[test]
 fn the_cursor_stays_on_its_file_whoever_rebuilds_the_rows() {
     type Change = fn(&mut Loop);
-    let ways: [(&str, Change); 2] = [
+    let ways: [(&str, Change); 4] = [
+        ("a filter", |on| on.keys("=z*\n")),
+        (":limit", |on| on.keys(":limit z*\n")),
         ("a mask", |on| {
             on.app.apply(&crate::keymap::Action::ToggleMask(1)).unwrap();
         }),
@@ -149,5 +151,57 @@ fn a_copy_whose_extraction_fails_keeps_its_picks() {
         });
         assert!(!root.join("to/README.md").exists(), "premise");
         assert_eq!(picks(on), 1, "{:?}", on.said());
+    });
+}
+
+/// What the user picks as a copy runs is for what they do next, so that copy's
+/// failure adds nothing to it. One of the file under the cursor picks nothing.
+#[test]
+fn an_operation_that_fails_picks_nothing_new() {
+    for picked_since in [true, false] {
+        with_loop(|on| {
+            let locked = on.here.parent().unwrap().join("locked");
+            std::fs::create_dir(&locked).unwrap();
+            let mode = std::fs::Permissions::from_mode;
+            std::fs::set_permissions(&locked, mode(0o555)).unwrap();
+            if picked_since {
+                ten(on);
+            }
+            let z = on.here.join("z.txt");
+            on.on(&z);
+            // Begun without the keys, whose loop would hear it fail.
+            let paths: Vec<_> = (on.app.state.selection_paths().into_iter())
+                .map(Path::to_path_buf)
+                .collect();
+            on.app.state.will_work_on(paths.clone());
+            on.app.spawn_file_op(crate::app::file_ops::FileOp::Copy {
+                paths,
+                dest: locked.clone(),
+            });
+            assert_eq!(picks(on), 0, "premise: they go as it starts");
+            if picked_since {
+                pick(on, "z.txt");
+            }
+            says(on, "error");
+            std::fs::set_permissions(&locked, mode(0o755)).unwrap();
+            let now: Vec<_> = on.app.state.cur().picks.iter().cloned().collect();
+            assert_eq!(now, if picked_since { vec![z] } else { vec![] });
+        });
+    }
+}
+
+/// A key the user binds is one key, so no chord of theirs is under way for an
+/// agent's picks to end.
+#[test]
+fn a_bound_control_key_leaves_no_chord_open() {
+    assert!(crate::config::dsl::parse_key("^xd").is_err());
+    with_loop(|on| {
+        let bound = crate::config::dsl::parse("map ^x remove_prompt");
+        let bound = bound.unwrap().expect("a binding");
+        on.app.state.active_project_mut().user_keymap.push(bound);
+        on.ctrl('x');
+        assert!(on.app.state.resolver.pending_display().is_none());
+        let asks = matches!(on.app.state.mode, crate::app::Mode::Prompting(_));
+        assert!(asks, "it acted at once: {:?}", on.said());
     });
 }
