@@ -1410,21 +1410,6 @@ fn the_prompt_row_borrows_the_tab_bar_and_gives_it_back() {
         let divider = layout.divider.expect("a pane is open");
         // Opening a tab flashes its hint; the test starts from an idle row.
         app.state.flash = None;
-        // And a tab in a jar counts as having printed once, at its start.
-        for entry in app
-            .runtime
-            .project_mut()
-            .pane_tabs
-            .as_mut()
-            .expect("tabs")
-            .tabs_mut()
-        {
-            let mut patience = crate::patience::Patience::new("the tab's start to be seen");
-            while !entry.pane.catch_up() {
-                patience.tick(|| "nothing has been seen of it".to_string());
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-        }
         let bar = |app: &mut App| screen_rows(app, 80, 24)[usize::from(divider.y)].clone();
         let is_tab_bar = |row: &str| row.contains("[1]  cat") && row.contains("[2]  cat");
         let tabs = bar(&mut app);
