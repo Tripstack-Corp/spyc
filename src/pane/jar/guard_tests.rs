@@ -600,6 +600,82 @@ fn jar_source(file: &str) -> String {
     crate::guard_support::production_half(&src)
 }
 
+/// #2698: spyc says that nothing ran where a new jar ends with 1
+/// (`welcome::ran_nothing`), so a jar may end so only where it made its program
+/// no process: here, each place that ends one with it. The jar's `main` does
+/// too, at its start's error, which comes before it takes a connection.
+#[test]
+fn a_jar_ends_with_a_failure_only_where_its_program_didnt_start() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src");
+    let squashed = |file: &str| -> String {
+        let code = jar_source(file);
+        code.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let mut ends = Vec::new();
+    let mut dirs = vec![src.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|x| x == "rs") {
+                let file = path.strip_prefix(&src).unwrap().to_str().unwrap();
+                let code = squashed(file);
+                let ends_with_1 =
+                    code.matches("socket, 1,").count() + code.matches("exit(1)").count();
+                ends.extend((0..ends_with_1).map(|_| file.to_string()));
+            }
+        }
+    }
+    ends.sort();
+    assert_eq!(
+        ends,
+        [
+            // `--detach`, which runs no program: its jar is a child of it.
+            "cli.rs",
+            "jar/accept.rs",
+            // A test's jar, that test gone: its program is ended first.
+            "jar/lifeline.rs",
+        ]
+    );
+    for (file, shape) in [
+        (
+            "jar/accept.rs",
+            "Ok(None) => {} Err(e) => { drop(st); let why = format!(",
+        ),
+        (
+            "jar/accept.rs",
+            "refuse(reason::UNSPECIFIED, why.clone()); \
+             super::end::end(&shared.cfg.socket, 1, &why); }",
+        ),
+        (
+            "jar/lifeline.rs",
+            "super::life::end_program(&shared); super::end::end(&shared.cfg.socket, 1,",
+        ),
+        // Nothing after the program's spawn can fail its start.
+        (
+            "pty.rs",
+            "let child = cmd.spawn().context(\"spawn the program\")?; Ok(child.id()) }",
+        ),
+        (
+            "jar/mod.rs",
+            "let pid = pid?; self.child_pid.store(pid, Ordering::SeqCst); self.wake_held(st); \
+             Ok(Some(pid)) }",
+        ),
+        // A start's error comes before a connection is taken.
+        (
+            "jar/mod.rs",
+            "let shared = self.launch()?; accept_loop(&shared) }",
+        ),
+        ("jar/mod.rs", "fn accept_loop(shared: &Arc<Shared>) -> ! {"),
+    ] {
+        assert!(
+            squashed(file).contains(shape),
+            "{file} no longer has: {shape}"
+        );
+    }
+}
+
 /// #2091: "A jar's time limits" gives each limit `spyc_jar::limits`
 /// publishes at the value the jar keeps, so a client sizing its waits from
 /// the table outwaits the jar. A new published `Duration` fails this until

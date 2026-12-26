@@ -426,7 +426,7 @@ does then depends on the program the tab had before:
 
 A live tab whose program `^a R` has ended, and whose new jar then can't start,
 says why too, and `^a R` starts it again. So does a tab whose jar ended before
-spyc asked it for its program, and one whose start spyc couldn't note in its
+spyc asked it for its program or for want of a thread, and one whose start spyc couldn't note in its
 state folder, as on a full disk: it isn't started until that can be written.
 
 You can quit while tabs are still coming back or starting: the quit ends
@@ -434,8 +434,8 @@ their programs, and the next `spyc -r` starts each tab again. A tab or a task
 that is still starting can't be moved by `:pane-to-task` or `:task-to-pane`:
 spyc says so, and the move works once its program runs.
 
-A jar that started and then
-failed before spyc reached it leaves a tab that can't be restarted, which `^a x` closes. So does a tab whose jar
+A jar that was asked for its program and was then
+killed before it answered leaves a tab that can't be restarted, which `^a x` closes. So does a tab whose jar
 ended its lease and has gone by the time spyc takes it back: it reads
 `[jar lost]`, and nothing names its program any more. A tab whose jars'
 directory has too long a path for a socket says so, naming the directory
@@ -553,7 +553,9 @@ the tab reads `[jar lost]` by itself.
 `^a R` on a tab whose jar still runs asks first, then ends the program in its jar and waits for
 the jar to go before it starts the tab again, with or without jars. Once the tab has seen its
 program exit (`[exited N]`), `^a R` and `:hooks on!` start it again at once, asking nothing, though
-its jar takes a moment longer to go. A live tab whose jar has lost
+its jar takes a moment longer to go. A restart that ended the program and then couldn't start it
+again, even with no thread left to the user, leaves the tab saying why, and the next `^a R` or
+`spyc -r` starts it, an agent in its conversation. A live tab whose jar has lost
 its socket and lock file is ended the same way, over the tab's own connection to the jar. `^a R` refuses, and says why,
 where another spyc owns the jar (asked at that moment, naming its pid), where this spyc has no
 token for it, where its jar doesn't answer (stopped, say), and where nothing can tell whether it

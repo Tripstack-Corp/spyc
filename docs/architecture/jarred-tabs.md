@@ -297,7 +297,12 @@ setting alike: nothing decides what a build does by its version
   having made no process (a failed spawn reaps the child it forked), says
   nothing ran, and that tab reads `None` (the owner's (B)). So does the end of
   a jar no owner had asked for its program, by its start's mark
-  (`jar-asked-on-disk-first`), once `jar::spawn` has reaped it (#2532).
+  (`jar-asked-on-disk-first`), once `jar::spawn` has reaped it (#2532), and of
+  one that ended as its own start failed, as with no thread for it, or that
+  could make its program no process: its exit status says so (#2698,
+  `a_jar_ends_with_a_failure_only_where_its_program_didnt_start`). A jar with
+  no thread for the start's connection closes it and runs on, and is asked
+  again.
   Nothing else calls `Forget::nothing_ran`.
   A start refused beside the tab's program, or what it left, started nothing,
   so its stand-in looks on for that program (`JarFacts::looks_for`, #1910),

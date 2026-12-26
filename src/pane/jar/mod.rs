@@ -183,7 +183,7 @@ pub use tokens::{
 pub use upgrade_answer::UpgradeAnswer;
 pub use watch::Watch;
 pub use welcome::Unwelcomed;
-use welcome::{closed_after_hello, jar_ended, unwelcomed_after};
+use welcome::{closed_after_hello, jar_ended, ran_nothing, unwelcomed_after};
 pub use whose::{Whose, whose};
 
 use link::{JarChild, JarMaster, JarReader, JarReplies, Link, ReplayGate};
@@ -350,6 +350,13 @@ pub struct Jarred {
 }
 
 impl Jarred {
+    /// Whether this is a stand-in whose text is all there, and which runs
+    /// nothing and waits for no start: its pane needs no thread, so that a tab
+    /// can say why it runs nothing when there is none to be had (#2698).
+    pub const fn is_final(&self) -> bool {
+        self.signals.is_none() && self.start.is_none()
+    }
+
     /// This, naming its jar as `process` where it names a jar but no
     /// process.
     #[must_use]
@@ -757,9 +764,13 @@ pub fn spawn(
         Err(e) => {
             // Gone before `token` is given back.
             let _ = jar.kill();
-            let _ = jar.wait();
-            marked.jar_ended(forget);
-            return Err(e);
+            // Its own exit, however the start saw it go.
+            let failed = jar.wait().ok().filter(|s| ran_nothing(*s));
+            marked.jar_ended(forget, failed.is_some());
+            return Err(match failed {
+                Some(status) if e.is::<Unwelcomed>() => jar_ended(status),
+                _ => e,
+            });
         }
     };
     token.its_jar_runs();
@@ -871,11 +882,13 @@ struct Resume {
 /// made, and then its welcome is waited for on that one connection, each for
 /// as long as the jar runs and the tab wants it, however slow its program is
 /// to start: never failed on time alone (#1473, #1924). A jar no connection
-/// reaches within its hold ends itself, having started nothing. Only the
-/// connection is tried again: once a hello is sent, the jar may take it as
-/// its owner, and another would be refused for it. After [`START_NOTICE`],
-/// `watch`'s tab says the program hasn't started; the jar's exit ends the
-/// wait at once.
+/// reaches within its hold ends itself, having started nothing. While its
+/// connection stands, no other is made: the jar may take that one as its
+/// owner, and another would be refused for it. One the jar closes unanswered
+/// is made again while the jar runs, as it has no thread for that one, or is
+/// ending (#2698): it starts its program once at most, and then its welcome
+/// names it. After [`START_NOTICE`], `watch`'s tab says the program hasn't
+/// started; the jar's exit ends the wait at once.
 fn answer(
     jar: &mut spyc_jar::spawn::Child,
     place: &Place,
@@ -913,11 +926,21 @@ fn answer(
         tell(false);
         std::thread::sleep(ANSWER_TRY);
     }
-    let got = place::connect_owner_asking(place, socket, token, || {
+    let mut waiting = || {
         tell(true);
         // A tab closed meanwhile wants it no longer.
         matches!(jar.try_wait(), Ok(None)) && watch.is_none_or(Watch::wanted)
-    });
+    };
+    let mut closed = false;
+    let got = loop {
+        let got = place::connect_owner_asking(place, socket, token, &mut waiting);
+        let Err(e) = &got else { break got };
+        closed |= closed_after_hello(e);
+        if !closed || e.is::<spyc_jar::client::Refusal>() || !waiting() {
+            break got;
+        }
+        std::thread::sleep(ANSWER_TRY);
+    };
     got.or_else(|e| match jar.try_wait().context("wait for spyc-jar")? {
         Some(status) if status.code() == Some(spyc_jar::cli::WIRE_NOT_SERVED) => {
             Err(jar_ended(status))
