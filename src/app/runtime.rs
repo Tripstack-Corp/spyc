@@ -141,6 +141,8 @@ pub(super) struct HandoverState {
     pub(super) handover: Option<super::detach::Handover>,
     /// `:upgrade`'s look at the installed spyc.
     pub(super) upgrade_ask: super::detach::UpgradeAsk,
+    /// The `spyc/upgrade`s accepted, their answers still to be written.
+    pub(super) upgrade_answers: super::detach::AnswersDue,
     /// How many `^c` had come as this quit began (`App::quit_begins`).
     pub(super) quit_at: Option<u32>,
     /// A test's `^c`, beside the process's.

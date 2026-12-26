@@ -199,7 +199,7 @@ impl App {
             c @ (McpCommand::HoldsJars { .. }
             | McpCommand::Authorize { .. }
             | McpCommand::UnwrittenArchives
-            | McpCommand::Upgrade) => self.answer_attach(c),
+            | McpCommand::Upgrade { .. }) => self.answer_attach(c),
             McpCommand::Release { answer } => self.release_session(answer),
             McpCommand::CreateWorktree { .. }
             | McpCommand::RemoveWorktree { .. }
@@ -328,6 +328,7 @@ impl App {
             McpCommand::Statusline { .. }
             | McpCommand::Disconnected { .. }
             | McpCommand::Shutdown { .. }
+            | McpCommand::UpgradeAnswered { .. }
             | McpCommand::ConnectionInitialized { .. }
             | McpCommand::ConnectionBound { .. }
             | McpCommand::ConnectionClosed { .. }
@@ -371,9 +372,20 @@ impl App {
                     message: "acknowledged".into(),
                 }
             }
-            McpCommand::Shutdown { drop } => {
+            McpCommand::UpgradeAnswered { ask, unwritten } => {
+                self.upgrade_answered(ask, unwritten.as_deref());
+                McpResponse::Ok {
+                    message: "noted".into(),
+                }
+            }
+            McpCommand::Shutdown { drop, unanswered } => {
                 self.state
                     .note_event("`spyc shutdown` asked: saving the session and quitting");
+                if let Some(why) = unanswered {
+                    self.state.note_event(&format!(
+                        "`spyc shutdown` has gone, or can't read the answer: {why}"
+                    ));
+                }
                 self.let_go_of(drop);
                 self.end_session();
                 McpResponse::Ok {

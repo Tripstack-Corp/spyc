@@ -330,6 +330,7 @@ impl App {
         if self.settle_store_wait(now_pre, ctx) {
             ctx.draw.mark(3);
         }
+        self.settle_upgrade_answer(ctx);
 
         // The running tabs' SSH-agent links, made again twice a day. Nothing
         // to draw.

@@ -266,7 +266,7 @@ fn an_upgrade_spyc_attach_asks_for_is_refused_over_unwritten_changes() {
     with_mount(true, |app, archive| {
         own_jar(app, archive);
         started_from_an_older_spyc(app, archive);
-        let answer = app.execute_mcp_command(McpCommand::Upgrade);
+        let answer = app.execute_mcp_command(McpCommand::Upgrade { ask: 1 });
         assert!(
             matches!(&answer, McpResponse::Error { message }
                 if message.contains("1 archive(s) have unwritten changes (:archive write)")),

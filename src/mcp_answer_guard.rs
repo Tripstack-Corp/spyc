@@ -168,14 +168,14 @@ const WRITES: &[(&str, &str, &str, usize, &str)] = &[
     (
         "send_result(",
         "src/mcp/protocol/control.rs",
-        "request/UPGRADE_METHOD",
+        "upgrade/Ok(answer)/closure",
         1,
         "`spyc/upgrade`'s answer, to spyc's own `attach`",
     ),
     (
         "send_result(",
         "src/mcp/protocol/control.rs",
-        "request/_",
+        "request/_/closure",
         1,
         "`spyc/shutdown`'s empty answer, to spyc's own `shutdown`",
     ),

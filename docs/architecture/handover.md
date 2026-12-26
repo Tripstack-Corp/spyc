@@ -25,7 +25,12 @@ nothing running outside a jar, nothing still being taken back from the spyc
 the session came from, no archive with unwritten changes, which
 `:upgrade` typed in spyc asks about), so `spyc attach` says a refusal and
 attaches at once (H7). Its wait for the new spyc's socket then only bounds the
-wait. What runs outside a jar would end: an upgrade in place `exec`s the new
+wait. The upgrade ends the socket thread that writes that answer, so the loop
+begins it only on the thread's word that the write has ended (#2697,
+`src/app/detach/upgrade_answer.rs`): written, or failed because whoever asked
+has gone. After 15 s with no word it goes ahead, and `:events` says that the
+answer may not have arrived. `spyc/shutdown` reaches the loop only once it was
+answered, for the same reason. No request asks for a `^d`. What runs outside a jar would end: an upgrade in place `exec`s the new
 binary, and every such terminal is close-on-exec. So `:upgrade` refuses for it
 in spyc's own jar as in a plain spyc, before anything is saved or let go
 (`App::ends_in_place`).

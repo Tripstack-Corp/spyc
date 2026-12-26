@@ -166,22 +166,7 @@ pub(super) fn request(
     }
     match method {
         RELEASE_METHOD => release(w, id, tx, conn),
-        UPGRADE_METHOD => {
-            let asked = ask_within(tx, McpCommand::Upgrade, UPGRADE_ANSWER_WAIT);
-            crate::pause::at("upgrade.answer");
-            match asked {
-                Ok(answer) => send_result(w, id, answer),
-                // The loop may yet take the upgrade up (`accept_upgrade`), so
-                // this is no refusal (#1492).
-                Err(NotAnswered::Late) => send_error(
-                    w,
-                    id.clone(),
-                    LOOP_DIDNT_ANSWER,
-                    "spyc's loop didn't answer spyc/upgrade in time, and may still upgrade",
-                ),
-                Err(why) => send_error(w, id.clone(), -32000, &why.to_string()),
-            }
-        }
+        UPGRADE_METHOD => upgrade(w, id, tx),
         UNWRITTEN_METHOD => {
             match ask_within(tx, McpCommand::UnwrittenArchives, UPGRADE_ANSWER_WAIT) {
                 Ok(answer) => send_as_is(w, id, &answer),
@@ -190,11 +175,52 @@ pub(super) fn request(
         }
         _ => {
             let drop = archives(&params["drop"]);
-            tell(tx, McpCommand::Shutdown { drop });
             crate::pause::at("shutdown.answer");
-            send_result(w, id, json!({}))
+            let write = || send_result(w, id, json!({}));
+            written_then(tx, write, |unanswered| McpCommand::Shutdown {
+                drop,
+                unanswered,
+            })
         }
     }
+}
+
+/// `spyc/upgrade`, authorized: the loop's answer written on `w`, then the
+/// loop told how the write went, before which it doesn't upgrade (#2697).
+fn upgrade(w: &mut impl Write, id: &Value, tx: &Sender<McpRequest>) -> io::Result<()> {
+    static ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let ask = ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let asked = ask_within(tx, McpCommand::Upgrade { ask }, UPGRADE_ANSWER_WAIT);
+    crate::pause::at("upgrade.answer");
+    let write = || match asked {
+        Ok(answer) => send_result(w, id, answer),
+        // The loop may yet take the upgrade up (`accept_upgrade`), so this is
+        // no refusal (#1492).
+        Err(NotAnswered::Late) => send_error(
+            w,
+            id.clone(),
+            LOOP_DIDNT_ANSWER,
+            "spyc's loop didn't answer spyc/upgrade in time, and may still upgrade",
+        ),
+        Err(why) => send_error(w, id.clone(), -32000, &why.to_string()),
+    };
+    written_then(tx, write, |unwritten| McpCommand::UpgradeAnswered {
+        ask,
+        unwritten,
+    })
+}
+
+/// `write`, then the loop told `word` of why it failed, if it did: a panic in
+/// it too, or the loop would wait for a word that never comes.
+fn written_then(
+    tx: &Sender<McpRequest>,
+    write: impl FnOnce() -> io::Result<()>,
+    word: impl FnOnce(Option<String>) -> McpCommand,
+) -> io::Result<()> {
+    let written = std::panic::catch_unwind(std::panic::AssertUnwindSafe(write))
+        .unwrap_or_else(|_| Err(io::Error::other("it panicked")));
+    tell(tx, word(written.as_ref().err().map(ToString::to_string)));
+    written
 }
 
 /// The archives of the list `value`; none when it isn't one.
