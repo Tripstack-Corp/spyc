@@ -537,6 +537,7 @@ impl App {
         if acts_on_rows {
             return false;
         }
+        crate::key_trace::log("  held: a folder is opening");
         let opening = self.state.cur_mut().opening.as_mut();
         if let Some(opening) = opening.filter(|_| !(agents && ahead)) {
             opening.typed.push(event.clone());
@@ -617,7 +618,12 @@ impl App {
             }
             let Some(event) = events.next() else { break };
             self.settle_unseen_frame(terminal);
-            let effects = match self.handle_input(event) {
+            crate::key_trace::log(if ahead.to_pager {
+                "  given to the pager"
+            } else {
+                "  given to the list"
+            });
+            let effects = match self.give_held(event) {
                 Ok(effects) => effects,
                 Err(e) => {
                     self.state.flash_error(format!("{e:#}"));
@@ -626,6 +632,10 @@ impl App {
             };
             let ends_here = effects.iter().any(runs_a_program);
             self.run_effects(effects, terminal, fg);
+            // As `take_input` ends a key.
+            if std::mem::take(&mut self.view.input_went_to_pager) {
+                self.relocate_flash_into_pager();
+            }
             // What was typed before a program took the terminal, or after a quit
             // or a detach was asked for, is dropped, as in `dispatch_effective`.
             if ends_here || self.is_leaving() {

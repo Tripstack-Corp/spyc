@@ -7,9 +7,12 @@
 //!
 //! The intent is diagnostic-only: when a user reports an input bug
 //! ("typed ^a-j too fast and the focus didn't switch"), they can flip
-//! the flag, reproduce, and ship the log. Each line is a single key
-//! event annotated with the elapsed time since spyc start, the
-//! key+modifiers, and where the dispatch sent it.
+//! the flag, reproduce, and ship the log. Each key or paste has one `RX`
+//! line, at its arrival, with the elapsed time since spyc start and the
+//! key+modifiers. The indented lines after it say where the dispatch sent
+//! it. One typed while a folder opens is `held`, and `given` once the folder
+//! is open, after the `RX` of any typed since: they are given in the order
+//! they came.
 
 use std::io::Write;
 use std::sync::Mutex;
