@@ -242,7 +242,7 @@ fn check_view_3_random_keys_leave_the_view_whole() {
         }
         let (mut steps, mut views) = (0, 0);
         for seed in 1..=60u64 {
-            let mut dice = Dice(seed * 0x9E37_79B9_7F4A_7C15);
+            let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
             let k = dice.next(3);
             open(app, root, kinds[k]);
             views += 1;
