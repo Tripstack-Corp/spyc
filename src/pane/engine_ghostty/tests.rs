@@ -373,6 +373,8 @@ mod kept_rows {
             assert_eq!(kept.size(), whole.size(), "after {after}");
             for (y, (k, w)) in kept.rows.iter().zip(&whole.rows).enumerate() {
                 assert_eq!(k, w, "row {y} after {after}");
+                let y = y as u16;
+                assert_eq!(kept.row_wrapped(y), whole.row_wrapped(y), "wrap of {y}");
             }
         });
     }
@@ -385,26 +387,50 @@ mod kept_rows {
             script in prop::collection::vec(any::<u8>(), 1..600),
             steps in prop::collection::vec((0..6_u8, 1..12_u16, 1..40_u16), 1..40),
         ) {
-            let mut e = <GhosttyEngine as Engine>::new(8, 30, 100);
-            let stream = crate::fuzz_support::escape_stream(&script);
-            let mut chunks = stream.chunks(stream.len() / steps.len() + 1);
-            for (what, a, b) in steps {
-                e.process(chunks.next().unwrap_or(b"\r\nx"));
-                match what {
-                    // Read through history and back, as a pager opening does.
-                    0 => {
-                        e.screen_mut().set_scrollback(usize::from(a));
-                        assert_as_filled_whole(&e, "a scroll");
-                        e.screen_mut().set_scrollback(0);
-                    }
-                    1 => e.screen_mut().set_size(a, b),
-                    // Two changes between frames.
-                    2 => continue,
-                    _ => {}
-                }
-                assert_as_filled_whole(&e, "output");
-            }
+            compare_at_every_step(&script, &steps);
         }
+    }
+
+    fn compare_at_every_step(script: &[u8], steps: &[(u8, u16, u16)]) {
+        let mut e = <GhosttyEngine as Engine>::new(8, 30, 100);
+        let stream = crate::fuzz_support::escape_stream(script);
+        let mut chunks = stream.chunks(stream.len() / steps.len() + 1);
+        for &(what, a, b) in steps {
+            e.process(chunks.next().unwrap_or(b"\r\nx"));
+            match what {
+                // Read through history and back, as a pager opening does.
+                0 => {
+                    e.screen_mut().set_scrollback(usize::from(a));
+                    assert_as_filled_whole(&e, "a scroll");
+                    e.screen_mut().set_scrollback(0);
+                }
+                1 => e.screen_mut().set_size(a, b),
+                // Two changes between frames.
+                2 => continue,
+                _ => {}
+            }
+            assert_as_filled_whole(&e, "output");
+        }
+    }
+
+    /// libghostty can end a soft wrap without marking the row changed. A row
+    /// kept with the old flag would have a copy join two lines. The random
+    /// test found this one.
+    #[test]
+    fn a_wrap_ended_on_an_unmarked_row_is_seen() {
+        let script = [
+            11, 32, 103, 129, 0, 165, 0, 108, 60, 218, 0, 0, 15, 0, 0, 0, 0, 0, 15, 0, 0, 15, 27,
+            0, 2, 1, 0, 14, 0, 0, 1, 17, 0, 104, 0, 0, 0, 0, 0, 152, 0, 0, 87, 0, 141, 0, 228, 90,
+            0, 5, 127, 125, 12, 38, 71, 54, 32, 0, 0, 41, 1, 131, 32, 46, 0, 73, 0, 0, 164, 0, 0,
+            181, 225, 14, 217, 60, 0,
+        ];
+        let mut steps = [(0, 1, 1); 9];
+        steps[0] = (1, 3, 1);
+        for i in [2, 3, 5] {
+            steps[i] = (2, 1, 1);
+        }
+        steps[4] = (3, 1, 1);
+        compare_at_every_step(&script, &steps);
     }
 
     /// The programs recorded for the engine's spike, a read at a time.
