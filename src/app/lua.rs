@@ -224,14 +224,14 @@ impl App {
     /// modal's display label) so the watchdog can raise the "keep waiting?"
     /// prompt if the job runs past `LUA_RUNAWAY_SOFT`. With nothing in flight,
     /// also record the project it was started in (`lua_origin`) and the list
-    /// (`lua_asked_on`).
+    /// (`lua_events.asked_on`).
     pub(super) fn submit_lua_job(&mut self, name: String, job: LuaJob) {
         if let Some(worker) = self.runtime.lua.as_ref() {
             match worker.submit(job) {
                 Ok(()) => {
                     if self.runtime.lua_inflight.is_none() {
                         self.runtime.lua_origin = self.state.active;
-                        self.runtime.lua_asked_on = Some(Box::new(self.state.list_now()));
+                        self.runtime.lua_events.asked_on = Some(Box::new(self.state.list_now()));
                     }
                     self.runtime.lua_inflight = Some(LuaInflight {
                         name,
@@ -310,10 +310,10 @@ impl App {
                 dropped |= !outcome.requests.is_empty();
                 continue;
             }
-            let on = self.runtime.lua_asked_on.take();
+            let on = self.runtime.lua_events.asked_on.take();
             let on = on.filter(|on| self.state.is_not_the_list(on));
             effects.extend(self.answering(on, |app| app.apply_lua_requests(outcome.requests)));
-            self.runtime.lua_asked_on = Some(Box::new(self.state.list_now()));
+            self.runtime.lua_events.asked_on = Some(Box::new(self.state.list_now()));
         }
         if dropped && held {
             self.state.flash_info(format!(

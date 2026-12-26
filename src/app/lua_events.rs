@@ -49,6 +49,9 @@ pub struct LuaEventState {
     /// silently re-baselines instead of firing, so an `on("dir_changed")`
     /// handler that itself navigates can't loop.
     pub(super) applying_requests: bool,
+    /// The list the scripts in flight were started on, set with `lua_origin`;
+    /// after a run's requests, the list those left.
+    pub(super) asked_on: Option<Box<super::state::folder::AskedOn>>,
     /// Last cwd `dir_changed` observed — `None` until the first settle seeds
     /// it (so the initial cwd is a baseline, not a spurious first fire).
     last_cwd: Option<std::path::PathBuf>,

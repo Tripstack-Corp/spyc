@@ -296,9 +296,6 @@ pub(super) struct Runtime {
     /// `lua_inflight`, it outlives the first outcome of an event's run of
     /// handlers.
     pub(super) lua_origin: super::state::ProjectId,
-    /// The list they were started on, set with it; after a run's requests, the
-    /// list those left.
-    pub(super) lua_asked_on: Option<Box<super::state::folder::AskedOn>>,
     /// Bookkeeping for `spyc.on` event dispatch (the Tier-C seam). Tracks the
     /// last-fired baselines so `settle_lua_events` fires only on a genuine
     /// change, plus the re-entrancy guard that stops a Lua event handler whose
@@ -610,7 +607,6 @@ impl Runtime {
             lua_registry: lua::LuaRegistry::default(),
             lua_inflight: None,
             lua_origin: active,
-            lua_asked_on: None,
             lua_events: lua_events::LuaEventState::default(),
             agent_hud: None,
             pending_capture: None,
