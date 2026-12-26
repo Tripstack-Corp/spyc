@@ -257,3 +257,19 @@ fn the_help_on_two_tabs_in_turn() {
         });
     }
 }
+
+/// `s` and `y` before the first part has come.
+#[test]
+fn a_copy_before_anything_has_come() {
+    loading(|app, _, _| {
+        let _parts = app.hand_fed_transcript();
+        screen(app);
+        for key in ['s', 'y'] {
+            let effects = press(app, KeyCode::Char(key));
+            println!(
+                "PROBE {key} with nothing in yet: {effects:?}, says {:?}",
+                view(app).flash
+            );
+        }
+    });
+}

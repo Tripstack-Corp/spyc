@@ -1740,6 +1740,34 @@ mod transcript_parts_tests {
         }
     }
 
+    /// A checker's probe: the same lines there from the start, as the view is
+    /// parked then, beside those that came in two parts.
+    #[test]
+    fn check_view_2_a_short_first_part_ends_where_the_whole_would() {
+        let older: Vec<String> = (0..50).map(|i| format!("older {i}")).collect();
+        let older: Vec<&str> = older.iter().map(String::as_str).collect();
+        let ends = |parts: Vec<TranscriptPart>| {
+            let (mut view, tx, mut drain) = mounted();
+            for part in parts {
+                tx.send(part).unwrap();
+                drain(&mut view);
+                screen(&view);
+                if std::mem::take(view.pending_scroll_to_bottom.get_mut()) {
+                    view.scroll_to_bottom_auto();
+                }
+                screen(&view);
+            }
+            screen(&view)
+        };
+        let mut all = older.clone();
+        all.push("the newest");
+        let whole = ends(vec![part(&all, Some(0))]);
+        let parts = ends(vec![part(&["the newest"], None), part(&older, Some(0))]);
+        println!("PROBE whole ends {:?}", &whole[17..]);
+        println!("PROBE parts end {:?}", &parts[17..]);
+        assert_eq!(parts, whole);
+    }
+
     /// A first part shorter than the screen leaves rows free, which the lines
     /// above it then fill: the newest line stays at the bottom.
     #[test]
