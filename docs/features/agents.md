@@ -126,7 +126,8 @@ characters escaped. `get_file_content` gives the bytes.
 - **`register_scope(paths, intent, [pr], [note])`** / **`list_scopes`** /
   **`release_scope(id)`** / **`wait_for_scope_clear(paths, [timeout_ms])`** --
   merge-coordination registry. Declare the files/globs you're touching and
-  whether you're `editing` or `merging`. The status bar names the agent that
+  whether you're `editing` or `merging`. The list marks a claimed
+  file `=`, or `#` for several agents. The status bar names the agent that
   claimed the file under the cursor, and the file's menu goes to its tab ([how
   a claim is matched](../AGENT_ORCHESTRATION.md#inspecting-it)). Other agents `list_scopes` to see
   overlaps, or **`wait_for_scope_clear`** to *block* until no other `merging`

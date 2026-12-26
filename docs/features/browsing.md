@@ -80,6 +80,12 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
   > actually ambiguous — ignored files are dropped when status is decoded and
   > never reach the gutter — but the notation inverts git's urgency, which is
   > worth knowing before you skim past one.
+- **Claim marks**: while a file or a folder of the list is claimed by an agent
+  (`register_scope`), a column at the left of Git's pair shows `=` beside it, or
+  `#` when several agents claimed it, and both beside a folder for the claimed
+  files in it. It is there only while the list has such a row. The status bar and
+  the file's menu (`.`) say who. [Which claims mark a
+  row](../AGENT_ORCHESTRATION.md#inspecting-it).
 - **`]g` / `[g`** jump the cursor to the next / previous file or dir
   with a non-clean git status. Wraps end-to-end so the chord is
   hold-to-cycle. Flashes "no git changes in this directory" when

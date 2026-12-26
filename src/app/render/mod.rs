@@ -21,7 +21,7 @@ use ratatui::Frame;
 #[cfg(test)]
 use crate::config::StatusPosition;
 use crate::spyc_debug;
-use crate::ui::list_view::Row;
+use crate::ui::list_view::{Row, gutter};
 
 use super::{App, FrameLayout, state};
 
@@ -527,6 +527,8 @@ impl App {
             self.view.project_mut().cached_rows_gen =
                 self.state.active_project().left.list_generation;
         }
+        self.settle_claim_marks(state::Side::Left);
+        self.settle_claim_marks(state::Side::Right);
         // Disjoint field borrows: cached_rows (read) + pages/cached_grid_key
         // (write) on `view`, and `state.left` (write) — all distinct fields, so
         // this passes the borrow checker without an accessor that locks all of
@@ -534,6 +536,7 @@ impl App {
         let pv = self.view.project_mut();
         settle_page(
             &pv.cached_rows,
+            gutter(pv.claims_of(state::Side::Left), layout.list.width),
             pv.cached_rows_gen,
             &mut self.state.active_project_mut().left,
             layout.list,
@@ -563,6 +566,7 @@ impl App {
                 let pv = self.view.project_mut();
                 settle_page(
                     &pv.right_cached_rows,
+                    gutter(pv.claims_of(state::Side::Right), rect.width),
                     pv.right_cached_rows_gen,
                     right,
                     rect,
@@ -586,11 +590,12 @@ impl App {
 /// `view` / `state` fields stay disjoint; called once per visible column.
 fn settle_page(
     rows: &[Row],
+    marker_w: u16,
     rows_gen: u64,
     commander: &mut state::Commander,
     rect: ratatui::layout::Rect,
     pages: &mut crate::ui::list_view::Pages,
-    cached_grid_key: &mut (u64, usize, usize, u16, u16),
+    cached_grid_key: &mut (u64, usize, usize, u16, u16, u16),
 ) {
     let key = |c: &state::Commander| {
         (
@@ -599,15 +604,16 @@ fn settle_page(
             c.cursor.index,
             rect.width,
             rect.height,
+            marker_w,
         )
     };
     if key(commander) == *cached_grid_key {
         return;
     }
-    let page = pages.around(rows, rect, rows_gen, commander.cursor.index);
+    let page = pages.around(rows, marker_w, rect, rows_gen, commander.cursor.index);
     commander.cursor.view_top = page.start;
     commander.page = page;
-    commander.grid_dims = crate::ui::list_view::grid_at(rows, page.start, rect).dims();
+    commander.grid_dims = crate::ui::list_view::grid_at(rows, marker_w, page.start, rect).dims();
     spyc_debug!(
         "page settled: vt={} cursor={} grid={}x{} prev={:?} next={:?}",
         page.start,

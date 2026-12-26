@@ -558,6 +558,7 @@ impl App {
         frame.render_widget(
             ListView {
                 rows: &self.view.project().cached_rows,
+                claims: self.view.project().claims_of(state::Side::Left),
                 cursor: self.state.active_project().left.cursor.index,
                 view_top: self.state.active_project().left.cursor.view_top,
                 empty_marker: self.state.active_project().left.view == View::Dir,
@@ -633,6 +634,7 @@ impl App {
                 frame.render_widget(
                     ListView {
                         rows: &self.view.project().right_cached_rows,
+                        claims: self.view.project().claims_of(state::Side::Right),
                         cursor: right.cursor.index,
                         view_top: right.cursor.view_top,
                         empty_marker: right.view == View::Dir,

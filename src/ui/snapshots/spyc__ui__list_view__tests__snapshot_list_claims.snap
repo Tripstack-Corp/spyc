@@ -1,0 +1,31 @@
+---
+source: src/ui/list_view.rs
+expression: "format!(...)"
+---
+40, none:
+  docs/
+ ~src/
+* a.rs
++~b.rs
+ ?xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+40:
+   docs/
+= ~src/
+#* a.rs
+=+~b.rs
+  ?xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+11:
+   docs/
+= ~src/
+#* a.rs
+=+~b.rs
+  ?xxxxxxxx
+
+10:
+  docs/
+ ~src/
+* a.rs
++~b.rs
+ ?xxxxxxxx

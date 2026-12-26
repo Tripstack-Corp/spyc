@@ -18,18 +18,23 @@
 //! no checkout inside it. A glob matches as the registry's own overlap rule has
 //! it, `*` crossing a `/`, so what shows here is what a waiting merge waits on.
 //!
-//! What a claim says is never shown: only its tab's label, cleaned.
+//! What a claim says is never shown: only its tab's label, cleaned. Which rows
+//! of a list have a claim's mark is `marks`'s, by the claims that name them.
+
+mod marks;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::landing::spawn_worker;
-use super::state::find_repo_root;
+use super::state::{ProjectId, Side, find_repo_root};
 use super::view_state::CommandRow;
 use super::{App, Effect, EntryKind, HintEntry, View, Wake};
 use crate::pane::TabEntry;
 use crate::state::scope_registry::ScopeClaim;
 use crate::ui::status::truncate_middle;
+
+pub(super) use marks::ClaimMarks;
 
 /// The columns an agent's name has on the status bar, and where the words have
 /// no room.
@@ -121,6 +126,15 @@ impl Cover {
     }
 }
 
+/// What a claim covers.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Covers {
+    all: Vec<Cover>,
+    /// Those of `all` a path names itself, which mark a list's rows. A glob's
+    /// are none, unless a file has the glob's own characters for a name.
+    named: Vec<Cover>,
+}
+
 /// `path` with every link followed, as far as it exists.
 fn real(path: &Path) -> PathBuf {
     let whole = path.ancestors().find_map(|at| {
@@ -156,10 +170,10 @@ fn before_glob(path: &Path) -> (PathBuf, PathBuf) {
 /// Read what a claim on `paths` covers, by an agent working in `cwd`. Nothing
 /// says whether a relative path starts there or at the checkout's root, so it
 /// is wherever [`bases`] finds it, which may be both.
-fn covers(paths: &[String], cwd: &Path) -> Vec<Cover> {
+fn covers(paths: &[String], cwd: &Path) -> Covers {
     let cwd = real(cwd);
     let root = find_repo_root(&cwd).unwrap_or_else(|| cwd.clone());
-    let mut out = Vec::new();
+    let mut out = Covers::default();
     for path in paths.iter().map(|path| path.trim()) {
         if path.is_empty() {
             continue;
@@ -179,23 +193,32 @@ fn covers(paths: &[String], cwd: &Path) -> Vec<Cover> {
                 .into_iter()
                 .map(|place| place.whole_checkout().unwrap_or(Cover::Under(place)))
                 .collect();
-            if !glob.as_os_str().is_empty() {
+            let is_glob = !glob.as_os_str().is_empty();
+            if !is_glob || named.symlink_metadata().is_ok() {
+                add_new(&mut out.named, own.clone());
+            }
+            if is_glob {
                 own.extend(glob_cover(&Place::read(real(&base.join(&before))), &glob));
             }
             // The whole checkout holds what `cwd` would add, and is on no other
             // worktree, as a folder of it would be.
             let whole = own.contains(&Cover::Checkout(root.clone()));
-            for cover in own {
-                if !out.contains(&cover) {
-                    out.push(cover);
-                }
-            }
+            add_new(&mut out.all, own);
             if whole {
                 break;
             }
         }
     }
     out
+}
+
+/// Add those of `more` that `covers` has not.
+fn add_new(covers: &mut Vec<Cover>, more: Vec<Cover>) {
+    for cover in more {
+        if !covers.contains(&cover) {
+            covers.push(cover);
+        }
+    }
 }
 
 /// The directories, of a checkout's `root` and the agent's `cwd`, that `path`
@@ -241,8 +264,10 @@ fn glob_cover(dir: &Place, glob: &Path) -> Option<Cover> {
 
 /// What a worker read.
 pub(super) enum Looked {
-    Claim(ScopeClaim, Vec<Cover>),
+    Claim(ScopeClaim, Covers),
     At(PathBuf, Option<Place>),
+    /// Which rows of a column lead elsewhere, by the look that found it.
+    Elsewhere(Side, u64, HashMap<PathBuf, Place>),
 }
 
 /// A claim of the registry's.
@@ -255,7 +280,7 @@ struct Claimed {
     read: bool,
     /// What it covers. Before its look lands, what an earlier claim did that
     /// it renews.
-    covers: Vec<Cover>,
+    covers: Covers,
 }
 
 impl Claimed {
@@ -270,7 +295,7 @@ impl Claimed {
         // The widest alone: all of them, each with what it took in turn, would
         // double with every claim of a burst.
         let renewed = known.into_iter().filter(renews);
-        let widest = renewed.max_by_key(|old| old.covers.len());
+        let widest = renewed.max_by_key(|old| old.covers.all.len());
         Self {
             claim: claim.clone(),
             asked: false,
@@ -288,6 +313,10 @@ pub(super) struct ClaimedFiles {
     /// Where each open column's directory and the cursor's folder or link are,
     /// each `None` until its look lands.
     places: HashMap<PathBuf, Option<Place>>,
+    /// The rows of each column, by [`Side`], that aren't where their names say.
+    elsewhere: [marks::Elsewhere; 2],
+    /// How often what is known here has changed.
+    changes: u64,
     /// Who claimed the cursor's file, as the frame being drawn says.
     here: Vec<Claimer>,
 }
@@ -348,12 +377,16 @@ impl App {
         let landed = self.runtime.claim_looks.drain();
         let files = &mut self.view.claimed_files;
         let any = !landed.is_empty();
+        files.changes += u64::from(any);
         for looked in landed {
             match looked {
                 Looked::At(path, place) => {
                     if let Some(known) = files.places.get_mut(&path) {
                         *known = place;
                     }
+                }
+                Looked::Elsewhere(side, look, places) => {
+                    files.found_elsewhere(side, look, places);
                 }
                 Looked::Claim(claim, covers) => {
                     if let Some(known) = files.claims.iter_mut().find(|c| c.claim == claim) {
@@ -374,6 +407,7 @@ impl App {
         let files = &mut self.view.claimed_files;
         let changed = !files.claims.iter().map(|c| &c.claim).eq(registry);
         if changed {
+            files.changes += 1;
             let mut old = std::mem::take(&mut files.claims);
             for claim in registry {
                 let claimed = match old.iter().position(|c| c.claim == *claim) {
@@ -385,6 +419,10 @@ impl App {
         }
         if files.claims.is_empty() {
             files.places.clear();
+            files
+                .elsewhere
+                .iter_mut()
+                .for_each(marks::Elsewhere::forget);
             return changed;
         }
         let sides = self.state.active_sides();
@@ -431,9 +469,10 @@ impl App {
                     let covers = covers(&claim.paths, &cwd.unwrap_or(tab_cwd));
                     Looked::Claim(claim, covers)
                 },
-                move |_| Looked::Claim(failed, Vec::new()),
+                move |_| Looked::Claim(failed, Covers::default()),
             );
         }
+        self.look_elsewhere();
         changed
     }
 
@@ -443,6 +482,7 @@ impl App {
         let files = &self.view.claimed_files;
         files.claims.iter().all(|c| !c.asked || c.read)
             && files.places.values().all(Option::is_some)
+            && files.elsewhere.iter().all(marks::Elsewhere::is_known)
     }
 
     /// The agents that claimed the entry under the cursor, in the order they
@@ -464,7 +504,7 @@ impl App {
         let at: Vec<&Place> = named.iter().chain(place(&row.path)).collect();
         let mut out: Vec<Claimer> = Vec::new();
         for known in &files.claims {
-            let mut covers = known.covers.iter();
+            let mut covers = known.covers.all.iter();
             if !covers.any(|cover| at.iter().any(|file| cover.has(file))) {
                 continue;
             }
@@ -474,27 +514,31 @@ impl App {
         out
     }
 
-    /// The agent that made `claim`; `None` once it has gone.
-    fn claimer(&self, claim: &ScopeClaim) -> Option<Claimer> {
+    /// The tab whose agent made `claim`, with its project and its place there;
+    /// `None` once the agent has gone.
+    fn claimers_tab(&self, claim: &ScopeClaim) -> Option<(ProjectId, usize, &TabEntry)> {
         self.runtime.every_tab_set().find_map(|(id, tabs)| {
             let mut tabs = tabs.tabs().iter().enumerate();
             let (tab, entry) = tabs.find(|(_, t)| t.info.claim_owner == claim.owner)?;
-            if !holds(entry, claim) {
-                return None;
-            }
-            let number = tab + 1;
-            let label = self.state.label_of(id).filter(|_| id != self.state.active);
-            Some(Claimer {
-                pane: entry.info.id.clone(),
-                name: crate::pane::tabs::strip_exit_suffix(&entry.info.shown_label()),
-                tab: label.map_or_else(
-                    || number.to_string(),
-                    |label| {
-                        let label = spyc_jar::clean::shown_name_joined(&label);
-                        format!("{label}:{number}")
-                    },
-                ),
-            })
+            holds(entry, claim).then_some((id, tab, entry))
+        })
+    }
+
+    /// The agent that made `claim`; `None` once it has gone.
+    fn claimer(&self, claim: &ScopeClaim) -> Option<Claimer> {
+        let (id, tab, entry) = self.claimers_tab(claim)?;
+        let number = tab + 1;
+        let label = self.state.label_of(id).filter(|_| id != self.state.active);
+        Some(Claimer {
+            pane: entry.info.id.clone(),
+            name: crate::pane::tabs::strip_exit_suffix(&entry.info.shown_label()),
+            tab: label.map_or_else(
+                || number.to_string(),
+                |label| {
+                    let label = spyc_jar::clean::shown_name_joined(&label);
+                    format!("{label}:{number}")
+                },
+            ),
         })
     }
 
@@ -556,7 +600,7 @@ mod tests {
         let dir = Place::read(real(file.parent().unwrap()));
         let file = dir.join(Path::new(file.file_name().unwrap()));
         let covers = covers(&[path.to_owned()], cwd);
-        covers.iter().any(|cover| cover.has(&file))
+        covers.all.iter().any(|cover| cover.has(&file))
     }
 
     /// A file, a directory and a glob, each named as an agent may, cover the

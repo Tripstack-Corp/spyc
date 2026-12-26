@@ -553,6 +553,19 @@ const SECTIONS: &[Section] = &[
         ],
     },
     Section {
+        title: "Claim marks (left of a row)",
+        rows: &[
+            (
+                "[=]",
+                "an agent claimed the file, or one in the folder (register_scope)",
+            ),
+            (
+                "[#]",
+                "several agents did; the status bar and the file's menu (.) say who",
+            ),
+        ],
+    },
+    Section {
         title: "Divider glyphs",
         rows: &[
             ("[N+]", "task #N has new unread output"),
@@ -645,11 +658,12 @@ const SECTIONS: &[Section] = &[
 
 /// The sections whose rows a binding doesn't touch: another view's own keys,
 /// and rows that name no key.
-const NOT_THE_LISTS: [&str; 6] = [
+const NOT_THE_LISTS: [&str; 7] = [
     "Key tiers",
     "Inventory view (inside i)",
     "Pane default command (^a c)",
     "Capture mode (! / !!) — substitution & runtime keys",
+    "Claim marks (left of a row)",
     "Divider glyphs",
     "CLI Flags",
 ];

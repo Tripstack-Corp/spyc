@@ -907,6 +907,7 @@ mod guard_tests {
         const AS_GROUP: &[&str] = &[
             "activity_diagnostics",
             "agent_board",
+            "claimed_files",
             "commands",
             "detach",
             "lua",

@@ -556,6 +556,18 @@ rebasing. Non-overlapping merges proceed in parallel untouched.
   whose agent has ended isn't shown, nor, once another agent runs in the same
   shell tab, named as that one's: a shell's agent is named only for claims made
   after the second it started in. The registry still keeps such a claim.
+- **The rows of a list**: `=` at the left of a file an agent claimed, `#` where
+  several did. A folder that holds a claimed file has the mark too, `#` when
+  several agents claimed files in it, so a claim can be followed down to its
+  file. Only a claim that names something marks a row: the file, a folder, or
+  the folder shown, which marks every row in it. One on a folder around that,
+  or by a glob (`src/*.rs`, `**`), marks none, but its agent counts for `#`
+  beside another's claim that names the file. In a folder claimed as a whole, a
+  glob counts only for the files that are named too. The folder of a worktree or
+  a submodule is marked for what is claimed in it, and not for the same file
+  claimed in another worktree. The marks take one column at the left, and only
+  while a row of that list has one; a list under 11 columns has none. They go
+  with the claim, or when its agent ends or its tab closes.
 - **`:agent registry`** — pager dump of every claim + how many agents are parked
   in a wait. While several projects are open, each claim names the project of
   the tab that owns it.

@@ -101,6 +101,7 @@ fn page_cols(app: &App, view_top: usize, (w, h): (u16, u16)) -> u16 {
     let list = app.frame_layout(Rect::new(0, 0, w, h)).list;
     ListView {
         rows: &app.view.project().cached_rows,
+        claims: &[],
         cursor: 0,
         view_top,
         empty_marker: false,
