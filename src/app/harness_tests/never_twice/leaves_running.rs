@@ -1,0 +1,92 @@
+//! #1937: `^a R` on a tab whose program ended starts it again, as it always
+//! has, and names what that program left running, tied to it by the jar its
+//! environment names.
+
+use super::*;
+
+/// Opens a tab whose program starts a job in a group of its own, then exits
+/// 3: `runs` as the job, reading `dir/in`, held open by the file returned. The
+/// job's pid, once the tab reads `[exited 3]`.
+fn exited_leaving(app: &mut App, dir: &Path, runs: &str) -> (i32, std::fs::File) {
+    fifo(&dir.join("in"));
+    let input = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(dir.join("in"))
+        .expect("the job's input");
+    let body = format!(
+        "set -m\necho $$ >> {at}/pid\n{runs} < {at}/in > /dev/null 2>&1 &\necho $! >> {at}/left\nexit 3\n",
+        at = dir.display()
+    );
+    let program = crate::app::harness_tests::jar_start::script(dir, "leaves", &body);
+    assert!(app.open_pane_tab_in(&program.display().to_string(), dir));
+    eventually("the tab to read [exited 3]", || {
+        app.apply_pane_starts();
+        app.drain_pane_output();
+        tabs(app).mark_exited();
+        (tabs(app).active_info().label)
+            .as_given(crate::pane::tabs::AsGiven::ForTest)
+            .ends_with("[exited 3]")
+    });
+    let left = jobs(dir)[0];
+    assert!(alive(left), "premise: the job outlives its program");
+    (left, input)
+}
+
+/// The pid of each job `dir/left` names, in order.
+fn jobs(dir: &Path) -> Vec<i32> {
+    let text = std::fs::read_to_string(dir.join("left")).unwrap_or_default();
+    text.lines().filter_map(|l| l.trim().parse().ok()).collect()
+}
+
+/// `^a R`: no question, and what the flash says once the program has started
+/// again and `done` holds of it.
+fn restarts(app: &mut App, dir: &Path, done: impl Fn(&str) -> bool) -> String {
+    app.state.flash = None;
+    app.restart_active_tab();
+    assert!(!restart_asked(app), "^a R asked");
+    eventually(
+        "the program to start again, and what the flash says",
+        || {
+            app.apply_pane_starts();
+            starts(dir).len() == 2 && done(app.flash_text().unwrap_or_default())
+        },
+    );
+    app.flash_text().unwrap_or_default().to_owned()
+}
+
+/// The jobs end with their input; the tab with it.
+fn over(app: &mut App, dir: &Path, input: std::fs::File) {
+    drop(input);
+    eventually("both jobs to end", || {
+        jobs(dir).len() == 2 && jobs(dir).iter().all(|pid| !alive(*pid))
+    });
+    end(app);
+}
+
+#[test]
+fn a_restart_names_what_its_ended_program_left_running() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let words = crate::pane::jar::test_dir::waits_for_its_input().join(" ");
+        let (left, input) = exited_leaving(&mut app, dir.path(), &words);
+        eventually("the job to run as itself", || {
+            let pid = left.unsigned_abs();
+            (crate::proc_group::argv_of(pid)).is_some_and(|argv| argv.join(" ") == words)
+        });
+        let said = restarts(&mut app, dir.path(), |said| said.contains("left running"));
+        assert!(said.starts_with("pane: restarted"), "{said}");
+        assert!(
+            said.contains(&format!("pid {left}: ")),
+            "the restart doesn't name pid {left}: {said}"
+        );
+        let again = jobs(dir.path());
+        assert!(
+            !again[1..].iter().any(|pid| said.contains(&pid.to_string())),
+            "the new program's own job is named: {said}; {again:?}"
+        );
+        assert!(alive(left), "the restart ended it");
+        over(&mut app, dir.path(), input);
+    });
+}

@@ -19,6 +19,7 @@ mod exited;
 mod failed_first;
 mod files_gone;
 mod landed;
+mod leaves_running;
 mod left_to_end;
 mod let_go;
 mod looks_first;
