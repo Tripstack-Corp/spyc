@@ -531,6 +531,7 @@ mod board_later;
 mod board_news;
 mod board_places;
 mod branch_diff;
+mod check_view_3;
 mod claimed_files;
 mod claims_pressed;
 mod claims_shown;
