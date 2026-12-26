@@ -92,6 +92,38 @@ fn a_terminated_spyc_takes_its_copys_folder_along() {
     only_the_old_file(&signalled(Signal::TERM).1);
 }
 
+/// What `^d` in a plain spyc says of a copy, which doesn't go with the session.
+const CUT_SHORT: &str = "is still running and would be cut short";
+
+/// `^d` in a plain spyc hands the session over and its process ends, the copy with
+/// it: it asks, and with a no the copy goes on.
+#[test]
+fn a_detach_asks_and_a_no_lets_the_copy_finish() {
+    let (dirs, dest) = project();
+    let (mut spyc, held) = copying(&dirs);
+    spyc.type_keys(b"\x04");
+    spyc.wait_for("it asks", CUT_SHORT);
+    spyc.type_keys(b"n");
+    drop(held);
+    spyc.wait_for("the copy is done", "copied 1 item");
+    assert_eq!(names(&dest), ["big.txt"]);
+    assert_eq!(std::fs::read_to_string(dest.join("big.txt")).unwrap(), NEW);
+    spyc.quit_spyc();
+}
+
+#[test]
+fn a_detach_agreed_to_takes_its_copys_folder_along() {
+    let (dirs, dest) = project();
+    let _sessions = EndSessions(&dirs);
+    let (mut spyc, _held) = copying(&dirs);
+    assert!(made_in(&dest).is_some(), "premise");
+    spyc.type_keys(b"\x04");
+    spyc.wait_for("it asks", CUT_SHORT);
+    spyc.type_keys(b"y");
+    assert!(spyc.exit().success(), "{:?}", spyc.text());
+    only_the_old_file(&dest);
+}
+
 /// Finder's Locked: a clone has it before spyc takes it off.
 #[cfg(target_os = "macos")]
 #[test]

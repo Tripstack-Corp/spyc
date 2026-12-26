@@ -3,9 +3,11 @@
 //! pending, so it is refused until the copy is done. One that fails part-way
 //! leaves nothing of the file to write.
 
+use super::archives::{archives, files_named};
 use super::read_back::{SPYC, a_frame_shows, pauses};
-use super::read_back_saves::{ZIP, in_zip, put};
+use super::read_back_saves::{ZIP, in_zip, listed, put};
 use super::*;
+use rustix::process::Signal;
 
 const POINT: &str = "copy.begun";
 const TEXT: &str = "all of the file\n";
@@ -83,6 +85,30 @@ fn an_archive_isnt_written_with_a_part_of_a_file_being_put_in() {
 #[test]
 fn an_archive_isnt_written_while_a_file_is_copied_in() {
     a_write_waits_for_the_copy(true);
+}
+
+/// A spyc killed with `big.txt` still on its way in leaves a list for the next one
+/// to keep that says so of it.
+#[test]
+fn a_killed_spycs_list_says_which_copy_hadnt_finished() {
+    for by_c in [false, true] {
+        let dirs = Dirs::new();
+        let (mut spyc, _held) = on_its_way(&dirs, by_c);
+        eventually("the change is listed", || {
+            listed(&dirs).contains("added big.txt")
+        });
+        send_signal(spyc.child.process_id().expect("its pid"), Signal::KILL);
+        let _ = spyc.exit();
+        let mut next = Attached::start_program(&dirs, Path::new(SPYC), &[], &[]);
+        next.wait_for("it says what is kept", "unwritten changes to pkg.zip");
+        let list = files_named(&archives(&dirs), "changes.txt");
+        let list = std::fs::read_to_string(&list[0]).unwrap();
+        next.quit_spyc();
+        assert!(
+            list.contains("added big.txt (its copy hadn't finished when this was written)\n"),
+            "by_c: {by_c}: {list}"
+        );
+    }
 }
 
 /// The most a file may hold on the disk [`on_a_full_disk`] has.

@@ -535,6 +535,7 @@ mod ctrl_w;
 mod cwd_file;
 mod disk_tree;
 mod esc_guard;
+mod file_work;
 mod focused_column;
 mod folder_opening;
 mod git_looks;
