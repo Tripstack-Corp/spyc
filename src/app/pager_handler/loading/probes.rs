@@ -125,9 +125,10 @@ fn copied(effects: &[Effect]) -> Option<&str> {
 }
 
 fn numbered(n: usize) -> String {
-    (1..=n)
+    let lines: Vec<_> = (1..=n)
         .map(|i| format!("line {i:08} of a file\n"))
-        .collect()
+        .collect();
+    lines.concat()
 }
 
 /// The lines of the file's own text and of its other side.
@@ -165,6 +166,10 @@ fn a_drag_over_the_last_line_in_copies_no_cut_line() {
         mouse(MouseEventKind::Down(left), area.x + 8, bottom - 1);
         mouse(MouseEventKind::Drag(left), area.x + area.width - 1, bottom);
         let effects = mouse(MouseEventKind::Up(left), area.x + area.width - 1, bottom);
+        eprintln!(
+            "PROBE drag: area {area:?}, selection {:?}",
+            pager(app).visual
+        );
         let Some(copy) = copied(&effects) else {
             assert!(flash(app).contains("wait"), "{:?}", flash(app));
             return;
@@ -272,11 +277,12 @@ fn files() -> Vec<(&'static str, Vec<u8>)> {
             .map(|_| words[dice(&mut seed, 8)])
             .collect::<String>()
     };
-    let mixed: String = (0..400).map(|i| format!("{i} {}\n", line(30))).collect();
+    let mixed: Vec<_> = (0..400).map(|i| format!("{i} {}\n", line(30))).collect();
+    let mixed = mixed.concat();
     let crlf = mixed.replace('\n', "\r\n");
     let one = line(6000);
     let tall = format!("first\n{}\nmiddle\n{}\nlast", line(4000), line(3000));
-    let rust: String = (0..300)
+    let rust: Vec<_> = (0..300)
         .map(|i| format!("fn f{i}() {{ /* {} */ {i} }}\r\n", line(6)))
         .collect();
     let json = format!("[{}1]", "{\"alpha\":[1,\"漢字\"]},".repeat(200));
@@ -288,7 +294,7 @@ fn files() -> Vec<(&'static str, Vec<u8>)> {
         ("crlf.log", crlf.into_bytes()),
         ("one.log", one.into_bytes()),
         ("tall.log", tall.into_bytes()),
-        ("a.rs", rust.into_bytes()),
+        ("a.rs", rust.concat().into_bytes()),
         ("a.json", json.into_bytes()),
         ("a.md", md.into_bytes()),
         ("bad.log", bad),
@@ -350,7 +356,12 @@ fn run(name: &str, bytes: &[u8], seed: u64) -> Option<String> {
                     20 => "RESIZE".to_string(),
                     _ => "HISTORY".to_string(),
                 };
-                did += &format!("[{k}]");
+                did.extend(["[", &k, "]"]);
+                // A mode left open takes the next keys as its own.
+                while pager(app).is_visual() || pager(app).is_placement() {
+                    keys(app, "\u{1b}");
+                }
+                let before = place(app);
                 let effects = match k.as_str() {
                     "RESIZE" => {
                         let (w, h) = (40 + dice(&mut d, 120), 12 + dice(&mut d, 40));
@@ -359,9 +370,6 @@ fn run(name: &str, bytes: &[u8], seed: u64) -> Option<String> {
                         Vec::new()
                     }
                     "HISTORY" => {
-                        if pager(app).is_visual() || pager(app).is_typing_search() {
-                            continue;
-                        }
                         keys(app, "q");
                         app.set_pager(PagerView::new_plain("other", vec!["x".into()]));
                         draw(app);
@@ -375,13 +383,17 @@ fn run(name: &str, bytes: &[u8], seed: u64) -> Option<String> {
                     }
                     k => keys(app, k),
                 };
+                // Any of these ends a wait, and so does whatever moved the view.
+                let acts = ["g", "jj", " ", "b", "VVjj y", "VVGy", "VV\u{1b}"];
                 going = match k.as_str() {
                     "G" => true,
                     k if k.starts_with(':') => true,
-                    "W" | "l" | "Hjjq" | "RESIZE" | "HISTORY" | "y" => going,
-                    _ => false,
+                    "RESIZE" | "HISTORY" => going,
+                    k => going && !acts.contains(&k) && place(app) == before,
                 };
                 if let Some(text) = copied(&effects) {
+                    // Its first line and the empty one after it are the title.
+                    let text = text.split_once("\n\n").map_or(text, |(_, text)| text);
                     let inside = format!("\n{text}\n");
                     let of_other = shown.as_ref().is_some_and(|t| t.contains(&inside));
                     if !around.contains(&inside) && !of_other {
@@ -464,7 +476,7 @@ fn keys_between_the_pieces_change_no_line_and_no_place() {
 fn a_search_begun_early_ends_with_every_hit() {
     let mut faults = Vec::new();
     for (name, bytes) in files() {
-        if name.ends_with(".md") || name.ends_with(".json") {
+        if ["a.md", "a.json"].contains(&name) {
             continue;
         }
         for part in [97, 700, 3001] {
