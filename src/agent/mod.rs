@@ -123,8 +123,13 @@ pub enum TranscriptRender {
     ),
     /// In parts, each handed on as it is ready, from the newest messages back.
     /// It ends early once the first closure says nobody is waiting any more.
-    InParts(fn(&Path, &TranscriptLook<'_>, &dyn Fn() -> bool, &mut dyn FnMut(TranscriptPart))),
+    InParts(RenderParts),
 }
+
+/// [`TranscriptRender::InParts`]: the file, how it is to look, whether the view
+/// is still there, and where each part goes.
+type RenderParts =
+    fn(&Path, &TranscriptLook<'_>, &dyn Fn() -> bool, &mut dyn FnMut(TranscriptPart));
 
 /// Describes an agent's on-disk transcript view for `^a v`.
 pub struct TranscriptSpec {

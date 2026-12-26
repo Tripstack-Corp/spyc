@@ -1584,12 +1584,11 @@ mod transcript_parts_tests {
 
     fn drain(rx: Receiver<TranscriptPart>) -> impl FnMut(&mut PagerView) -> DrainOutcome {
         let miss = "nothing there".to_owned();
-        let _open = std::sync::Arc::default();
         let mut stream = TranscriptStream {
             id: 1,
             rx,
             miss,
-            _open,
+            _open: std::sync::Arc::default(),
         };
         move |view| {
             let ctx = RenderCtx {

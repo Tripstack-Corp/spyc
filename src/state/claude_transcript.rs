@@ -38,7 +38,9 @@ use ratatui::{
     text::{Line, Span},
 };
 
-use crate::state::transcript_parts::{TranscriptLook, TranscriptPart, newest_first};
+use crate::state::transcript_parts::{
+    LEFT_OUT, NOT_READ, RecordsFromEnd, Sizes, TranscriptLook, TranscriptPart, say_at_the_top,
+};
 use crate::ui::theme::Theme;
 
 /// Resolve the conversation JSONL for the Claude session running in the pane.
@@ -98,11 +100,137 @@ fn unrendered_record(line: &[u8]) -> bool {
     !(rest.starts_with(br#"user""#) || rest.starts_with(br#"assistant""#))
 }
 
-/// Parse a Claude conversation JSONL into styled pager lines, in
-/// chronological order, keeping the newest [`crate::state::MAX_TRANSCRIPT_LINES`]
-/// of them. Returns empty on read failure. Assistant prose
-/// is rendered through the Markdown viewer (`width` hints prose/table
-/// reflow); user prompts and tool calls stay plain, agent-styled.
+/// Render a Claude conversation's JSONL into styled pager lines and hand them
+/// to `send` in parts, the newest messages first and each part in
+/// chronological order, reading the file from its end. The parts one above the
+/// other are what one read from the start would show, the newest
+/// [`MAX_LINES`](crate::state::transcript_parts::MAX_LINES) lines of it. Sends
+/// nothing when the file can't be read or has nothing to show, and ends once
+/// `open` says the view has closed. Assistant prose is rendered through the
+/// Markdown viewer; user prompts and tool calls stay plain, agent-styled.
+pub fn render_parts(
+    path: &Path,
+    look: &TranscriptLook<'_>,
+    open: &dyn Fn() -> bool,
+    send: &mut dyn FnMut(TranscriptPart),
+) {
+    send_parts(path, look, Sizes::VIEW, open, send);
+}
+
+/// [`render_parts`], by `sizes`.
+fn send_parts(
+    path: &Path,
+    look: &TranscriptLook<'_>,
+    sizes: Sizes,
+    open: &dyn Fn() -> bool,
+    send: &mut dyn FnMut(TranscriptPart),
+) {
+    let max_record = crate::state::MAX_TRANSCRIPT_RECORD_BYTES;
+    let Some(records) = RecordsFromEnd::open(path, sizes.block, max_record, unrendered_record)
+    else {
+        return;
+    };
+    let mut batches = Batches {
+        records,
+        look,
+        sizes,
+        above: None,
+    };
+    let mut room = sizes.most;
+    let mut first = true;
+    loop {
+        // One part: batches until it has its lines, the newest first.
+        let mut docs = Vec::new();
+        let (mut lines, mut bytes, mut timed) = (0, 0, false);
+        let want = if first { sizes.newest } else { sizes.part };
+        let more = loop {
+            let (doc, read) = batches.next(open);
+            lines += doc.lines.len();
+            bytes += read;
+            timed |= doc.display_only.has_times();
+            docs.push(doc);
+            if batches.above.is_none() {
+                break false;
+            }
+            // The first part has the time gutter if the view is to have one,
+            // which would move the text if it came later.
+            let gutter = !first || timed || bytes >= sizes.batch_most;
+            if lines >= want.min(room) && gutter {
+                break true;
+            }
+        };
+        if !open() {
+            return;
+        }
+        let mut doc = crate::state::TranscriptDoc::default();
+        for newer in docs.into_iter().rev() {
+            doc.append_doc(newer);
+        }
+        if first && doc.is_empty() {
+            return;
+        }
+        let full = lines > room;
+        doc.drop_oldest(lines.saturating_sub(room));
+        room -= doc.lines.len();
+        if full {
+            say_at_the_top(&mut doc, LEFT_OUT, look.theme);
+        } else if batches.records.cut_short() {
+            say_at_the_top(&mut doc, NOT_READ, look.theme);
+        }
+        let above = (full || !more).then_some(0);
+        send(TranscriptPart { doc, above });
+        if above.is_some() {
+            return;
+        }
+        first = false;
+    }
+}
+
+/// A conversation's records rendered some at a time, from its end.
+struct Batches<'a> {
+    records: RecordsFromEnd,
+    look: &'a TranscriptLook<'a>,
+    sizes: Sizes,
+    /// The record above the last batch, already read.
+    above: Option<String>,
+}
+
+impl Batches<'_> {
+    /// The next records up, rendered as they show below those above them, and
+    /// their size. [`Self::above`] is `None` after the last batch.
+    ///
+    /// Whether a message has a blank line, a time and a date line above it
+    /// depends on the messages before it. So a batch is cut below a record
+    /// that shows a time, which settles all of that, and is rendered after it;
+    /// that record's own lines are then dropped, since it opens the next batch.
+    fn next(&mut self, open: &dyn Fn() -> bool) -> (crate::state::TranscriptDoc, usize) {
+        let mut batch: Vec<String> = self.above.take().into_iter().collect();
+        let mut bytes = batch.iter().map(String::len).sum();
+        let mut page = Page::new(self.look);
+        while let Some(record) = self.records.next(open) {
+            if bytes >= self.sizes.batch {
+                let mut before = Page::new(self.look);
+                before.push_record(&record);
+                if before.times.any_shown() || bytes >= self.sizes.batch_most {
+                    self.above = Some(record);
+                    page = before;
+                    break;
+                }
+            }
+            bytes += record.len();
+            batch.push(record);
+        }
+        let before = page.out.lines.len();
+        for record in batch.iter().rev() {
+            page.push_record(record);
+        }
+        page.out.drop_oldest(before);
+        (page.out, bytes)
+    }
+}
+
+/// The whole of the conversation at `path`, as its parts add up to it.
+#[cfg(test)]
 pub fn render_transcript_doc(
     path: &Path,
     theme: &Theme,
@@ -110,44 +238,18 @@ pub fn render_transcript_doc(
     show_tool_calls: bool,
     tz: &jiff::tz::TimeZone,
 ) -> crate::state::TranscriptDoc {
-    let Some(records) = crate::state::jsonl_records(
-        path,
-        crate::state::MAX_TRANSCRIPT_RECORD_BYTES,
-        unrendered_record,
-    ) else {
-        return crate::state::TranscriptDoc::default();
-    };
-    let keep = crate::state::MAX_TRANSCRIPT_LINES;
-    let mut page = Page::new(&TranscriptLook {
+    let look = TranscriptLook {
         theme,
         width,
         show_tool_calls,
         tz,
+    };
+    let mut whole = crate::state::TranscriptDoc::default();
+    render_parts(path, &look, &|| true, &mut |part| {
+        let newer = std::mem::replace(&mut whole, part.doc);
+        whole.append_doc(newer);
     });
-
-    for record in records {
-        // The newest lines win; trimming in batches keeps it linear.
-        if page.out.lines.len() >= 2 * keep {
-            page.out.drop_oldest(page.out.lines.len() - keep);
-        }
-        page.push_record(&record);
-    }
-    let mut out = page.out;
-    if out.lines.len() > keep {
-        out.drop_oldest(out.lines.len() - keep);
-    }
-    out
-}
-
-/// [`render_transcript_doc`] for the view, its newest lines first.
-pub fn render_parts(
-    path: &Path,
-    look: &TranscriptLook<'_>,
-    _open: &dyn Fn() -> bool,
-    send: &mut dyn FnMut(TranscriptPart),
-) {
-    let doc = render_transcript_doc(path, look.theme, look.width, look.show_tool_calls, look.tz);
-    newest_first(doc).for_each(send);
+    whole
 }
 
 /// The pager lines being built, and the state carried between records.
