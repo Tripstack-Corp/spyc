@@ -426,8 +426,9 @@ impl App {
                 // Single choke point: quantize RGB → 256-colour for truecolor-blind
                 // terminals (old GNU screen). No-op at TrueColor, so capable
                 // terminals pay nothing; catches theme + syntect + diff + ANSI
-                // passthrough alike since it runs on the finished buffer.
-                crate::ui::color_depth::downgrade_buffer(frame.buffer_mut(), self.view.color_depth);
+                // passthrough alike since it runs on the finished buffer. Or no
+                // colour at all, under `$NO_COLOR`.
+                self.view.settle_colours(frame.buffer_mut());
                 // Here and not in a renderer: a VS16 emoji reaches the buffer
                 // from a flash, a file name and an agent's output alike.
                 crate::ui::emoji_diff::pin_emoji_widths(frame.buffer_mut());

@@ -164,6 +164,14 @@ pub enum Wake {
     /// Payloadless, same shape as `Image`; `apply_away_recaps` drains it in the
     /// pre-recv scan.
     AwayRecap,
+    /// An agent's branch and worktree, for its row on the agent board, landed
+    /// on `runtime.board_places`. Payloadless, same shape as `AwayRecap`;
+    /// `settle_agent_board` drains it before every wait.
+    BoardPlaces,
+    /// What a scope claim covers, or where a column's directory is, landed on
+    /// `runtime.claim_looks`. Payloadless, same shape as `Image`;
+    /// `apply_claim_looks` drains it in the pre-recv scan.
+    ClaimLooks,
     /// The watch worker landed a note on `runtime.watch_notes`: it watches the
     /// listings asked for, one is too large to watch whole, or how far down it
     /// hears changed. Payloadless,
@@ -247,7 +255,7 @@ pub enum Wake {
     /// `settle_terminal` draws it at the loop's top.
     Terminal,
     /// `W l`'s worktrees were read and dated (`worktree_list`) and landed on
-    /// `runtime.worktree_rows_results`. Payloadless, same shape as
+    /// `runtime.worktree_rows.results`. Payloadless, same shape as
     /// `ClosedRows`; `apply_worktree_rows` drains it in the pre-recv scan.
     WorktreeRows,
     /// A make menu's Makefile was read (`Effect::ReadMakefile`) and landed on

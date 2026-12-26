@@ -10,6 +10,15 @@ keys drive the file view (letters / `g` / `H` / `[`/`]`); **pane** keys use the
 `^a` prefix; **global** workspace ops are on the `Space` leader. The mouse is
 bound too, and on by default — see [Mouse](#mouse).
 
+## Keys of the view you are in
+
+While the prompt row is idle, it shows a few keys of the view you are in: the
+file list, the inventory, the graveyard, the pane, or a pager beside them. A key
+you have rebound shows as you bound it, and `?` opens on the same keys, above the
+full reference. `:hints off` clears the row for the rest of the run, and
+`[ui] menu_hints = "off"` for good. Where the row has no room for the menu's
+key, the status bar ends with `. menu` until you first open a menu.
+
 ## Navigation
 
 | Key | Action |
@@ -157,7 +166,7 @@ file view.
 | `^s n` | Open a second file-commander (column b, at PROJECT_HOME; top-only, `^s f` for full-height) |
 | `^s x` | Close the second file-commander (quitting keeps `b` open for `-r`) |
 | `^a u` | Quick Select — labeled picker for URL/path/SHA/IP |
-| `^a .` | Menu for the active pane tab: restart, suspend, fork, rename, close, info and the rest, each with its key (keys as in `.`'s menu) |
+| `^a .` | Menu for the active pane tab, titled with its name and why its agent needs you: restart, suspend, fork, rename, close, info and the rest, each with its key (keys as in `.`'s menu) |
 | `:pane-info` | What the active pane tab runs, in the pager: the command spyc started, its jar, and the process in front of its terminal now (pid, command line, working directory) |
 | `^a v` | Pane scrollback in the in-app pager (search, jump, visual yank) |
 | `^a t` | Open the active `agy` tab's thinking history in the in-app pager (`r` reloads) |
@@ -345,6 +354,7 @@ appear on the top bar and persist across `spyc -r`.
 | `Space 1`..`Space 9` | Go to open project N |
 | `Space ]` / `Space [` | Go to the next / previous project, wrapping |
 | `Space !` / `^a !` | Go to the agent that needs you, in any project: the longest-blocked first, then one that failed, then a done you haven't seen; again for the next one |
+| `Space b` | The agent board: every agent in every open project, under what it needs from you and why (`j`/`k` + Enter to go to one, `s` to mark its finished turn seen, `<` to put it off until its state changes, `/` to search, `q` to close) |
 | `gS` | Set start dir (target of `` ` ``) to current directory |
 | `:project [.\|<path>\|clear\|config\|name [NEW]]` | Manage `PROJECT_HOME`; `config` opens the project's own config file, `name` shows or changes the project's name |
 | `:startdir [.\|<path>]` | Manage start dir |
@@ -370,7 +380,7 @@ The **leader** (`Space`, or `^a Space` from the agent pane) opens a
 global/workspace menu: `Space w l\|n\|d` (worktree list/new/delete),
 `Space m` (the make menu), `Space p` (project home), `Space P` (set it here), `Space n` / `Space x` / `Space j` /
 `Space Space` / `Space 1-9` / `Space ]` `Space [` (projects), `Space !` (the agent that needs you),
-`Space s` (session info), `Space d` (detach), `Space ?` (help),
+`Space b` (the agent board), `Space s` (session info), `Space d` (detach), `Space ?` (help),
 `Space a` (about). Hold it to see the which-key popup. `W l` / `W n` /
 `W d` is a list-focus alias for the same worktree list / new / delete.
 
@@ -395,7 +405,7 @@ at the focused column's worktree/repo root (`gw`'s target) instead, or
 | `:dump-scrollback` | Write the active pane's scrollback to `spyc-scrollback.txt` in the state directory |
 | `:set KEY=VALUE` | Change a setting for this run: `sort` or `flags` |
 | `:hooks` | Each agent's wiring into spyc: `on` / `on!` / `off` / `ask` `[agent]`; bare lists the answers |
-| `:hints` | The menu hints that have faded, in the pager; `:hints reset` brings them all back |
+| `:hints` | The menu hints that have faded, in the pager; `:hints reset` brings them all back. `:hints off` / `:hints on`: hide or show every key hint for this run, the prompt row's keys included |
 | `:startup-tabs` | Where launch's pane tabs come from; `forget` re-asks about a project `.spycrc.toml`'s list |
 | `:skill` | Agent skill: `status` / `update` / `remove` / `ask` |
 | `:lua` | Lua engine: `status` / `on` / `off` / `reload` |

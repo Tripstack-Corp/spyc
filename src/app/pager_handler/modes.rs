@@ -85,9 +85,9 @@ impl App {
                         }
                     } else if matches!(
                         view.picker,
-                        Some(PickerKind::Worktrees | PickerKind::Projects)
+                        Some(PickerKind::Worktrees | PickerKind::Projects | PickerKind::Agents)
                     ) {
-                        // Worktree or project picker: land the highlighted
+                        // Worktree, project or agent list: land the highlighted
                         // cursor on the search match so Enter then goes there.
                         if let Some(line) = view.current_match_line() {
                             view.picker_cursor = Some(line);
@@ -397,7 +397,7 @@ impl App {
                     // Single `g` jumps to top (no `gg` two-key required —
                     // simpler than reusing the pager's pending-g state
                     // machine, and placement is short-lived anyway).
-                    view.placement_jump_to(0, viewport);
+                    view.go_top(viewport);
                     return Some(Vec::new());
                 }
                 KeyCode::Char('G') => {
@@ -496,7 +496,7 @@ impl App {
                     return Some(Vec::new());
                 }
                 KeyCode::Char('g') | KeyCode::Home => {
-                    view.visual_jump_to(0, viewport);
+                    view.go_top(viewport);
                     return Some(Vec::new());
                 }
                 KeyCode::Char('G') | KeyCode::End => {

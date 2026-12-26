@@ -28,7 +28,10 @@ impl App {
                 context_path,
                 false,
                 false,
-                crate::ui::color_depth::ColorDepth::TrueColor,
+                crate::ui::color_depth::Colours {
+                    depth: crate::ui::color_depth::ColorDepth::TrueColor,
+                    none: false,
+                },
                 active,
             ),
             exit_summary: None,
@@ -88,6 +91,19 @@ impl App {
             .collect::<Vec<_>>()
             .join("\n");
         Some((pager.title.clone(), text))
+    }
+
+    /// Open `dir` as a project, its read made here and now: for a test about
+    /// what follows.
+    pub(crate) fn open_project_now(&mut self, dir: &std::path::Path) {
+        use state::folder::{NewProject, ProjectFound};
+        let places = crate::config::ConfigPlaces::here();
+        self.open_found(ProjectFound {
+            open: None,
+            closed: Vec::new(),
+            new: NewProject::read(dir, dir, &places),
+            saved: None,
+        });
     }
 
     /// Read the folders `effects` open here and now, and land each as the
@@ -322,7 +338,8 @@ impl App {
     pub(crate) fn land_worktree_rows(&mut self) -> bool {
         let landed = self
             .runtime
-            .worktree_rows_results
+            .worktree_rows
+            .results
             .wait(std::time::Duration::from_secs(5));
         self.apply_worktree_rows();
         landed

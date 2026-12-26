@@ -244,9 +244,9 @@ impl App {
     ///
     /// id-gate: if the view slot whose `stream_id` matches this stream is gone
     /// (closed / replaced), the stream is dropped and its worker exits on its
-    /// next send. Exception for the overlay slot: if the stream pager is
-    /// temporarily stashed behind the help overlay (`view.pager_help_stash`),
-    /// the worker is left running — its buffered output drains when help closes.
+    /// next send. Exception: if the stream pager is temporarily stashed behind
+    /// the help (`pager_help_stash`, `scroll_pager_help_stash`), the worker is
+    /// left running — its buffered output drains when help closes.
     fn drain_one_pager_stream(&mut self, is_scroll: bool) -> bool {
         let stream_id = if is_scroll {
             self.runtime
@@ -262,17 +262,16 @@ impl App {
         // Find which view slot holds the pager for this stream.
         let Some(in_scroll) = self.stream_slot(id) else {
             // No slot holds this stream's pager: it was closed or replaced.
-            // Exception: the overlay stream's pager may be stashed behind the
-            // help overlay. If so, leave the stream alive — the worker keeps
-            // buffering and drains when `?` is dismissed and the pager returns.
-            if !is_scroll
-                && self
-                    .view
-                    .project()
-                    .pager_help_stash
-                    .as_ref()
-                    .is_some_and(|p| p.stream_id == Some(id))
-            {
+            // Exception: it may be stashed behind its slot's help. If so, leave
+            // the stream alive — the worker keeps buffering and drains when the
+            // help is dismissed and the pager returns.
+            let project = self.view.project();
+            let stash = if is_scroll {
+                &project.scroll_pager_help_stash
+            } else {
+                &project.pager_help_stash
+            };
+            if stash.as_ref().is_some_and(|p| p.stream_id == Some(id)) {
                 return false;
             }
             if is_scroll {
@@ -474,7 +473,7 @@ mod tests {
         fn drain(&mut self, view: &mut PagerView, _ctx: &RenderCtx) -> DrainOutcome {
             let outcome = self.outcome.take().unwrap_or(DrainOutcome::Idle);
             if matches!(outcome, DrainOutcome::Changed | DrainOutcome::Finished) {
-                view.lines.push(ratatui::text::Line::from("fake"));
+                view.lines.push_back(ratatui::text::Line::from("fake"));
             }
             outcome
         }
@@ -607,6 +606,29 @@ mod tests {
         });
     }
 
+    /// The same under a scrollback's help (`H`), which has a stash of its own:
+    /// a transcript that lands while it shows is there when it closes.
+    #[test]
+    fn a_scrollbacks_help_preserves_its_stream() {
+        with_app(|app| {
+            let project = app.view.project_mut();
+            project.scroll_pager_help_stash = Some(pager_with_stream_id(1));
+            project.scroll_pager = Some(PagerView::new_plain("help", Vec::<String>::new()));
+            app.runtime.project_mut().scroll_stream = Some(Box::new(FakeStream {
+                id: 1,
+                outcome: Some(DrainOutcome::Changed),
+                retain: false,
+            }));
+            assert!(!app.drain_pager_stream(), "it is behind the help");
+
+            let project = app.view.project_mut();
+            project.scroll_pager = project.scroll_pager_help_stash.take();
+            assert!(app.drain_pager_stream());
+            let view = app.view.project().scroll_pager.as_ref().unwrap();
+            assert_eq!(view.lines.len(), 1);
+        });
+    }
+
     /// Regression: starting a grep (overlay stream in `view.pager`) while a
     /// transcript is loading (scroll stream in `view.scroll_pager`) must not kill
     /// the transcript's worker. The two streams now live in separate slots.
@@ -651,7 +673,7 @@ mod tests {
             let mut prior = pager_with_stream_id(1);
             prior
                 .lines
-                .push(ratatui::text::Line::from("PRIOR DIFF CONTENT"));
+                .push_back(ratatui::text::Line::from("PRIOR DIFF CONTENT"));
             app.view.project_mut().pager_history.push(prior);
             // The freshly-mounted (second) git-view stream, about to report
             // "no changes".

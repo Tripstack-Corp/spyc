@@ -7,8 +7,8 @@
 
 use super::make_menu_tests::terminal_and_foreground;
 use super::menu_tests::{app_over_entries, cursor_on, flash, menu_lines};
-use super::status_menu_tests::{esc, read_git, repo_app};
-use super::tests::{FRAME, centre, click, drawn, drawn_row, open_the_leader_by_right_click, press};
+use super::status_menu_tests::{draw, esc, read_git, repo_app};
+use super::tests::{FRAME, centre, click, drawn_row, open_the_leader_by_right_click, press};
 use crate::app::{App, Effect};
 use crate::keymap::Action;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -108,8 +108,15 @@ pub(super) fn count_on_disk(tmp: &Path, name: &str) -> Option<u64> {
 }
 
 fn status_row(app: &mut App) -> String {
-    let buf = drawn(app);
-    (0..FRAME.width).map(|x| buf[(x, 0)].symbol()).collect()
+    let buf = draw(app);
+    (0..buf.area.width).map(|x| buf[(x, 0)].symbol()).collect()
+}
+
+/// Draw `app` too narrow for the prompt row to name the menu's key, which
+/// leaves it to the status bar.
+fn narrow(mut app: App) -> App {
+    app.view.term_size = (34, FRAME.height);
+    app
 }
 
 // ── the hint fades ──
@@ -457,12 +464,12 @@ fn hints_lists_a_faded_pager_row() {
 
 // ── the status bar's `. menu` ──
 
-/// A fresh install's status bar shows `. menu` until `.` opens a menu, and
-/// never again, in a later run too.
+/// A fresh install's status bar shows `. menu`, where the prompt row has no
+/// room for it, until `.` opens a menu, and never again, in a later run too.
 #[test]
 fn the_status_bar_teaches_the_menu_key_until_a_menu_opens() {
     with_mouse(|tmp| {
-        let mut app = app_over_entries(tmp);
+        let mut app = narrow(app_over_entries(tmp));
         assert!(status_row(&mut app).contains(". menu"), "a fresh install");
 
         cursor_on(&mut app, "notes.txt");
@@ -471,7 +478,7 @@ fn the_status_bar_teaches_the_menu_key_until_a_menu_opens() {
             .unwrap();
 
         assert!(!status_row(&mut app).contains(". menu"), "a menu opened");
-        let mut app = restart(tmp);
+        let mut app = narrow(restart(tmp));
         assert!(!status_row(&mut app).contains(". menu"), "the next run");
     });
 }
@@ -480,7 +487,7 @@ fn the_status_bar_teaches_the_menu_key_until_a_menu_opens() {
 #[test]
 fn off_hides_the_status_bars_menu_key() {
     with_mouse(|tmp| {
-        let mut app = app_over_entries(tmp);
+        let mut app = narrow(app_over_entries(tmp));
         with_config(&mut app, tmp, "[ui]\nmenu_hints = \"off\"\n");
 
         assert!(!status_row(&mut app).contains(". menu"));

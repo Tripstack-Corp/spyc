@@ -409,7 +409,9 @@ impl App {
                         let doc = resolve(query).map_or_default(|path| {
                             render(&path, &theme, width, show_tool_calls, &tz)
                         });
-                        let _ = tx.send(doc);
+                        for part in newest_first(doc) {
+                            let _ = tx.send(part);
+                        }
                     },
                     |id, rx| Box::new(TranscriptStream { id, rx, miss }),
                 );
@@ -614,7 +616,9 @@ impl App {
                         )
                     },
                 );
-                let _ = tx.send(doc);
+                for part in newest_first(doc) {
+                    let _ = tx.send(part);
+                }
             },
             |id, rx| Box::new(TranscriptStream { id, rx, miss }),
         );
@@ -791,13 +795,36 @@ fn retain_live_streams(
     parked.retain(|id, _| live.contains(id));
 }
 
+/// How many of a transcript's newest lines go to the view first, at least: more
+/// than any screen shows.
+const NEWEST_LINES: usize = 500;
+
+/// A piece of a rendered transcript, sent to the view above the ones before it.
+struct TranscriptPart {
+    doc: crate::state::TranscriptDoc,
+    /// How many lines are still to come above it: 0 for the last part.
+    above: usize,
+}
+
+/// `doc` as the view gets it: its newest lines, then those above them.
+fn newest_first(mut doc: crate::state::TranscriptDoc) -> impl Iterator<Item = TranscriptPart> {
+    let older = doc.take_older(NEWEST_LINES);
+    let above = older.lines.len();
+    let older = (above > 0).then_some(TranscriptPart {
+        doc: older,
+        above: 0,
+    });
+    std::iter::once(TranscriptPart { doc, above }).chain(older)
+}
+
 /// A [`PagerStream`] backing an agent-transcript scrollback view. The worker
 /// resolves + reads + renders the on-disk transcript off-thread and sends the
-/// rendered lines once; this drain installs them (or, on an empty / not-found
-/// result, flashes `miss` and closes back to the pane). One-shot — not retained.
+/// rendered lines in parts, the newest first; this drain installs that one and
+/// puts the others above it (or, on an empty / not-found result, flashes `miss`
+/// and closes back to the pane). Not retained past the last part.
 struct TranscriptStream {
     id: u32,
-    rx: std::sync::mpsc::Receiver<crate::state::TranscriptDoc>,
+    rx: std::sync::mpsc::Receiver<TranscriptPart>,
     /// Flashed when the transcript resolves to nothing (no session on disk yet,
     /// or a parse that yielded no renderable turns).
     miss: String,
@@ -809,29 +836,48 @@ impl PagerStream for TranscriptStream {
     }
 
     fn drain(&mut self, view: &mut PagerView, _ctx: &RenderCtx) -> DrainOutcome {
-        match self.rx.try_recv() {
-            Ok(doc) if !doc.is_empty() => {
-                view.lines = doc.lines;
-                // The lines are the rendered view (there's no source to toggle
-                // to), so `i` and `o` read the diagram ranges against them.
-                view.mermaid_blocks = doc.mermaid_blocks;
-                // A copy leaves the times and date lines out.
-                view.display_only = doc.display_only;
-                view.markdown_rendered = true;
-                view.streaming = false;
-                // Re-arm park-at-bottom: the mount-time flag already fired on
-                // the empty pager (content arrives async), so without this the
-                // view stays at the top instead of the newest turn.
-                view.pending_scroll_to_bottom.set(true);
-                DrainOutcome::Finished
+        use std::sync::mpsc::TryRecvError;
+        let mut outcome = DrainOutcome::Idle;
+        loop {
+            match self.rx.try_recv() {
+                Ok(part) if view.more_above => {
+                    let doc = part.doc;
+                    view.prepend(doc.lines, doc.display_only, doc.mermaid_blocks);
+                    view.set_more_above(part.above > 0);
+                }
+                Ok(part) if !part.doc.is_empty() => {
+                    // The line numbers' gutter is as wide as all of it needs.
+                    view.line_count_hint = Some(part.above + part.doc.lines.len());
+                    view.lines = part.doc.lines.into();
+                    // The lines are the rendered view (there's no source to toggle
+                    // to), so `i` and `o` read the diagram ranges against them.
+                    view.mermaid_blocks = part.doc.mermaid_blocks;
+                    // A copy leaves the times and date lines out.
+                    view.display_only = part.doc.display_only;
+                    view.markdown_rendered = true;
+                    view.streaming = false;
+                    // Re-arm park-at-bottom: the mount-time flag already fired on
+                    // the empty pager (content arrives async), so without this the
+                    // view stays at the top instead of the newest turn.
+                    view.pending_scroll_to_bottom.set(true);
+                    view.set_more_above(part.above > 0);
+                }
+                Err(TryRecvError::Empty) => return outcome,
+                // The worker died between two parts: what came is all there is.
+                Err(TryRecvError::Disconnected) if view.more_above => {
+                    view.set_more_above(false);
+                }
+                // Resolved to nothing, or the worker died before sending: flash the
+                // miss and close. (The pager was already mounted in scroll mode;
+                // `close_stream_pager` exits it.)
+                Ok(_) | Err(TryRecvError::Disconnected) => {
+                    return DrainOutcome::CloseInfo(self.miss.clone());
+                }
             }
-            // Resolved to nothing, or the worker died before sending: flash the
-            // miss and close. (The pager was already mounted in scroll mode;
-            // `close_stream_pager` exits it.)
-            Ok(_) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                DrainOutcome::CloseInfo(self.miss.clone())
+            if !view.more_above {
+                return DrainOutcome::Finished;
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => DrainOutcome::Idle,
+            outcome = DrainOutcome::Changed;
         }
     }
 }
@@ -1112,7 +1158,7 @@ mod settle_tests {
 
 #[cfg(test)]
 mod transcript_yank_tests {
-    use super::{DrainOutcome, PagerStream, PagerView, RenderCtx, TranscriptStream};
+    use super::{DrainOutcome, PagerStream, PagerView, RenderCtx, TranscriptStream, newest_first};
 
     /// A transcript's scrollback, as `^a v` shows it: a prompt late on one
     /// day and a reply early on the next, each with its time, and a date line
@@ -1145,7 +1191,9 @@ mod transcript_yank_tests {
             &jiff::tz::TimeZone::UTC,
         );
         let (tx, rx) = std::sync::mpsc::channel();
-        tx.send(doc).unwrap();
+        for part in newest_first(doc) {
+            tx.send(part).unwrap();
+        }
         let mut stream = TranscriptStream {
             id: 1,
             rx,
@@ -1219,7 +1267,7 @@ mod transcript_yank_tests {
 /// it, with each message's time against the same transcript with none.
 #[cfg(test)]
 mod transcript_layout_tests {
-    use super::{DrainOutcome, PagerStream, PagerView, RenderCtx, TranscriptStream};
+    use super::{DrainOutcome, PagerStream, PagerView, RenderCtx, TranscriptStream, newest_first};
 
     fn prompt(text: &str) -> serde_json::Value {
         serde_json::json!({"type": "user", "message": {"role": "user", "content": text}})
@@ -1262,7 +1310,9 @@ mod transcript_layout_tests {
             &jiff::tz::TimeZone::UTC,
         );
         let (tx, rx) = std::sync::mpsc::channel();
-        tx.send(doc).unwrap();
+        for part in newest_first(doc) {
+            tx.send(part).unwrap();
+        }
         let mut stream = TranscriptStream {
             id: 1,
             rx,
@@ -1485,5 +1535,128 @@ mod transcript_layout_tests {
         screen(&view, 40);
         assert_eq!(view.hit_test(2, 2), None);
         assert_eq!(view.hit_test(6, 2), Some((2, 0)));
+    }
+}
+
+/// A long transcript reaches its view in parts, the newest first.
+#[cfg(test)]
+mod transcript_parts_tests {
+    use std::sync::mpsc::{Receiver, Sender, channel};
+
+    use super::{
+        DrainOutcome, PagerStream, PagerView, RenderCtx, TranscriptPart, TranscriptStream,
+        newest_first,
+    };
+    use crate::state::TranscriptDoc;
+
+    /// 1,300 lines, a message that shows its time at every 40th.
+    fn long_transcript() -> TranscriptDoc {
+        let mut doc = TranscriptDoc::default();
+        for i in 0..1300 {
+            doc.lines
+                .push(format!("line {i} {}", "w ".repeat(i % 50)).into());
+            if i % 40 == 0 {
+                let time = format!("{:02}:{:02}", i / 60, i % 60);
+                doc.display_only.set_time(i, time);
+            }
+        }
+        doc
+    }
+
+    fn drain(rx: Receiver<TranscriptPart>) -> impl FnMut(&mut PagerView) -> DrainOutcome {
+        let miss = "nothing there".to_owned();
+        let mut stream = TranscriptStream { id: 1, rx, miss };
+        move |view| {
+            let ctx = RenderCtx {
+                theme: crate::ui::theme::Theme::default(),
+                full_width: false,
+                tab_width: 4,
+                intraline: crate::config::Intraline::default(),
+            };
+            stream.drain(view, &ctx)
+        }
+    }
+
+    /// The view as `^a v` mounts it, before the first part, and its worker's
+    /// end.
+    fn mounted() -> (
+        PagerView,
+        Sender<TranscriptPart>,
+        impl FnMut(&mut PagerView) -> DrainOutcome,
+    ) {
+        let mut view = PagerView::new_plain("t", Vec::new());
+        view.mount = crate::ui::pager::Mount::LowerPane;
+        view.streaming = true;
+        let (tx, rx) = channel();
+        (view, tx, drain(rx))
+    }
+
+    fn screen(view: &PagerView) -> Vec<String> {
+        let backend = ratatui::backend::TestBackend::new(40, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        let theme = crate::ui::theme::Theme::default();
+        terminal
+            .draw(|f| crate::ui::pager::render(f, f.area(), view, &theme))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        (0..20)
+            .map(|y| (0..40).map(|x| buf[(x, y)].symbol()).collect())
+            .collect()
+    }
+
+    /// The newest lines are there to read before the older ones, whose arrival
+    /// moves nothing: the text, the times and the gutters keep their columns.
+    /// Then the view holds the whole transcript.
+    #[test]
+    fn the_newest_lines_come_first_and_the_rest_go_above_them() {
+        let mut parts = newest_first(long_transcript());
+        let (mut view, tx, mut drain) = mounted();
+        tx.send(parts.next().unwrap()).unwrap();
+        assert!(matches!(drain(&mut view), DrainOutcome::Changed));
+        assert_eq!(view.lines[0].to_string().trim_end(), "line 800");
+        assert!(view.more_above && !view.streaming);
+        assert!(matches!(drain(&mut view), DrainOutcome::Idle));
+
+        // As the first frame does.
+        assert!(view.pending_scroll_to_bottom.replace(false));
+        view.scroll = 77;
+        // Without the numbers themselves, which count the lines there are.
+        let text = |view: &PagerView| -> Vec<String> {
+            let row = |row: String| format!("{}|{}", &row[..6], &row[11..]);
+            screen(view).into_iter().map(row).collect()
+        };
+        let before = text(&view);
+        tx.send(parts.next().unwrap()).unwrap();
+        assert!(matches!(drain(&mut view), DrainOutcome::Finished));
+        assert_eq!(text(&view), before);
+        assert!(!view.more_above && !view.pending_scroll_to_bottom.get());
+
+        assert!(parts.next().is_none());
+        let whole = long_transcript();
+        assert_eq!(view.lines, whole.lines);
+        for i in 0..whole.lines.len() {
+            assert_eq!(view.display_only.time(i), whole.display_only.time(i));
+        }
+    }
+
+    /// Both parts in one look, before any frame: the view opens at the bottom.
+    #[test]
+    fn parts_that_land_together_open_at_the_bottom() {
+        let (mut view, tx, mut drain) = mounted();
+        newest_first(long_transcript()).for_each(|part| tx.send(part).unwrap());
+        assert!(matches!(drain(&mut view), DrainOutcome::Finished));
+        assert_eq!(view.lines.len(), 1300);
+        assert!(view.pending_scroll_to_bottom.get());
+    }
+
+    /// A worker that ends early leaves what it sent, and no word of more.
+    #[test]
+    fn a_worker_that_ends_early_leaves_what_it_sent() {
+        let (mut view, tx, mut drain) = mounted();
+        tx.send(newest_first(long_transcript()).next().unwrap())
+            .unwrap();
+        drop(tx);
+        assert!(matches!(drain(&mut view), DrainOutcome::Finished));
+        assert!(!view.lines.is_empty() && !view.more_above);
     }
 }

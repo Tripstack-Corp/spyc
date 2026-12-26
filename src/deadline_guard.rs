@@ -131,7 +131,7 @@ const PINS: &[(&str, usize)] = &[
     ("src/app/harness_tests/project_move.rs", 2),
     ("src/app/harness_tests/project_switch.rs", 1),
     ("src/app/harness_tests/project_tabs.rs", 28),
-    ("src/app/harness_tests/projects_attention.rs", 5),
+    ("src/app/harness_tests/projects_attention.rs", 4),
     ("src/app/harness_tests/projects_close.rs", 1),
     ("src/app/harness_tests/projects_mcp.rs", 1),
     ("src/app/harness_tests/session_restore.rs", 1),

@@ -424,7 +424,7 @@ fn a_jar_offered_for_another_projects_kept_tab_comes_back_in_that_project() {
         let other = dir.path().join("other");
         std::fs::create_dir_all(&other).unwrap();
         let config = app.state.active_project().config.clone();
-        app.open_project(&other);
+        app.open_project_now(&other);
         assert_ne!(app.state.active, keeps, "premise: another is in view");
         app.state.active_project_mut().config = config;
         look(&mut app);

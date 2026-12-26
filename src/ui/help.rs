@@ -10,6 +10,7 @@ use ratatui::{
 
 use super::display_pad_right;
 use crate::keymap::live_key::first_key;
+use crate::keymap::view_keys::{KeyView, Shown};
 use crate::keymap::{Action, BoundAction, Resolver, ResolverOutcome, UserKeymap};
 use crate::ui::theme::Theme;
 
@@ -59,6 +60,10 @@ const SECTIONS: &[Section] = &[
             (
                 "Space !",
                 "go to the agent that needs you (^a ! from the pane)",
+            ),
+            (
+                "Space b",
+                "list every agent and what it needs, to go to one",
             ),
             ("Space m", "make: a Makefile's targets, to run one"),
             ("Space s", "session info"),
@@ -281,7 +286,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 ":hints",
-                "the menu hints that have faded; :hints reset brings them back",
+                "the menu hints that have faded; :hints reset brings them back, :hints off|on hides and shows every key hint for this run",
             ),
         ],
     },
@@ -345,7 +350,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 "●  ■  ○  ·",
-                "agent tab dot: pulse ● working, red square ■ blocked, teal square ■ done, blue ○ waiting on background work, dim · idle (:why-status explains it in a pager)",
+                "agent tab dot: pulse ● working, red square ■ blocked, teal square ■ done (◊ in mono), blue ○ waiting on background work, dim · idle (:why-status explains it in a pager)",
             ),
             (
                 ":hooks [on|on!|off|ask] [agent]",
@@ -666,8 +671,14 @@ const MIN_KEY_W: usize = 24;
 
 /// Build help content formatted to fit within `col_w` per column.
 /// Descriptions longer than the available width are wrapped at word
-/// boundaries with continuations indented to the description column.
-pub fn build_lines(theme: &Theme, user_keymap: &UserKeymap, col_w: usize) -> Vec<Line<'static>> {
+/// boundaries with continuations indented to the description column. The view
+/// it was opened from comes first, with the keys that work there (`here`).
+pub fn build_lines(
+    theme: &Theme,
+    user_keymap: &UserKeymap,
+    col_w: usize,
+    here: Option<(KeyView, Vec<Shown>)>,
+) -> Vec<Line<'static>> {
     let mut out: Vec<Line<'static>> = Vec::new();
     let key_style = Style::default().fg(theme.pick).add_modifier(Modifier::BOLD);
     let desc_style = Style::default().fg(theme.status_path);
@@ -678,8 +689,17 @@ pub fn build_lines(theme: &Theme, user_keymap: &UserKeymap, col_w: usize) -> Vec
     let user_bindings: Vec<_> = user_keymap.iter().collect();
     let key_w = max_key_width(&user_bindings);
 
-    for (i, section) in SECTIONS.iter().enumerate() {
-        if i > 0 {
+    if let Some((view, keys)) = here {
+        let title = format!("Keys here: {}", view.describe());
+        out.push(Line::from(Span::styled(title, section_style)));
+        for (key, row) in keys {
+            let desc = row.does.describe();
+            emit_row(&mut out, &key, desc, col_w, key_w, key_style, desc_style);
+        }
+    }
+
+    for section in SECTIONS {
+        if !out.is_empty() {
             out.push(Line::from(""));
         }
         out.push(Line::from(Span::styled(section.title, section_style)));
@@ -817,7 +837,7 @@ mod tests {
             .map(|line| crate::config::dsl::parse(line).unwrap().unwrap())
             .collect();
         let keymap = UserKeymap::from_bindings(bindings);
-        let lines: Vec<String> = build_lines(&Theme::default(), &keymap, 400)
+        let lines: Vec<String> = build_lines(&Theme::default(), &keymap, 400, None)
             .iter()
             .map(ToString::to_string)
             .collect();

@@ -61,7 +61,9 @@ clipboard writes. How it answers:
   divider, and so does any tab whose program reports its own status (OSC 7501):
   - a pulsing **`●`** (an orange-to-spark breath) while it's working;
   - a steady hot-red **`■`** when it's **blocked** on you, and a calm teal
-    **`■`** when it's **done**: a square is a settled state, and your turn. A
+    **`■`** when it's **done**: a square is a settled state, and your turn.
+    In mono (`C`, or [`NO_COLOR`](../config/colour-depth.md#no-colour-no_color)),
+    which can't tell red from teal, a done is a **`◊`**. A
     done that landed while you weren't looking at its tab stays teal until
     you are, even after its report times out. When you come back to it, the
     status bar recaps what it did meanwhile until your next key: the turns
@@ -206,10 +208,11 @@ clipboard writes. How it answers:
     labelled with their salient argument — `⚙ Bash(Find foo call
     sites)`, `⚙ Edit(src/lib.rs)` — and each result shows a dim
     one-line output preview with a `(+N lines)` count. The
-    transcript loads in the background, so a big session doesn't
-    stall spyc, and **`r`** reloads it — the agent keeps appending
-    while you read. If no transcript exists yet (brand-new
-    session), spyc flashes a hint.
+    transcript loads in the background, its newest lines first, so a big
+    session doesn't stall spyc: older lines arrive above without moving
+    what you read, and `g` says if more are still to come. **`r`** reloads
+    it, since the agent keeps appending while you read. If no transcript
+    exists yet (brand-new session), spyc flashes a hint.
   - **The transcript wins whenever the terminal has nothing.** An
     agent with a transcript running on the alternate screen (e.g.
     Claude Code's full-screen mode) has no terminal capture at all,

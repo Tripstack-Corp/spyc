@@ -43,18 +43,18 @@ prompt row names its key, until you have typed that key three times
 (`[ui] menu_hints`; `:hints` lists what you have learned). It's spyc's
 on-demand answer to "what can I do from here?", modelled on Neovim's which-key.
 
-- The delay is `[layout] chord_hint_delay_ms` (default **300** ms). Set
-  it to **0** to disable the popup entirely.
-- The popup always reflects the *real* bindings — it's generated from the
-  resolver, so it can't drift out of date (a test enforces that every
-  advertised key resolves to the action it shows).
-- `?` (or `F1`) still opens the full, scrollable, searchable key reference.
+- The delay is `[layout] chord_hint_delay_ms` (default **300** ms);
+  **0** turns the popup off.
+- The popup shows the keys as they are bound now, yours included.
+- **An idle prompt row shows a few keys of the view you are in**
+  ([which, and how to hide them](docs/KEYBINDINGS.md#keys-of-the-view-you-are-in)).
+- `?` (or `F1`) opens the full, searchable key reference, those keys first.
 - **`.` opens the same kind of menu for the entry under the cursor**, and
   **`^a .` for the active pane tab**: what you can do to that one thing, each
   row with its key. The arrows and `Enter` pick a row, `Esc` closes, and any
   other key closes the menu and does what it always does. A right-click opens
   the menu of what it lands on ([Mouse](#mouse) lists them; hold ⌃ on
-  iTerm2). Until one first opens, the status bar ends with `. menu`.
+  iTerm2). The idle prompt row names both keys.
 
 ## Browsing files
 
@@ -100,7 +100,7 @@ Full reference: [Archives](docs/features/archives.md).
 
 ## Projects and sessions
 
-Workspace commands sit behind the leader: `Space` in the file list, `^a Space` from the pane. One spyc holds several projects (`Space n` opens one, `Space x` closes it, `Space j` lists them and reopens one closed lately), each with its own columns, tabs and `PROJECT_HOME`. A session is saved as you go and on quit, and `spyc -r` restores every project's tabs and agent conversations. `^d` detaches; `spyc attach` returns.
+Workspace commands sit behind the leader: `Space` in the file list, `^a Space` from the pane. One spyc holds several projects (`Space n` opens, `Space x` closes, `Space j` lists and reopens), each with its own columns, tabs and `PROJECT_HOME`; `Space b` lists their agents. A session is saved as you go and on quit, and `spyc -r` restores every project's tabs and agent conversations. `^d` detaches; `spyc attach` returns.
 
 Full reference: [Projects and sessions](docs/features/projects.md).
 

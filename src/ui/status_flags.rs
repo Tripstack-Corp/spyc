@@ -69,6 +69,8 @@ pub struct FlagState<'a> {
     /// Worded elsewhere and shown as they are: an archive mount's badge, and
     /// background tasks when there is no pane divider to carry them.
     pub archive: Option<&'a str>,
+    /// The agents that claimed the cursor's file, in words and short.
+    pub claimed: Option<&'a (String, String)>,
     pub bg: Option<&'a str>,
 }
 
@@ -144,6 +146,7 @@ fn news(s: &FlagState<'_>) -> Vec<(String, String)> {
         ));
     }
     out.extend(s.archive.map(|a| both(a.to_string())));
+    out.extend(s.claimed.cloned());
     out.extend(s.bg.map(|b| both(b.to_string())));
     out
 }
@@ -168,7 +171,7 @@ fn legacy(s: &FlagState<'_>) -> String {
     };
     let arrow = if s.sort_reversed { "\u{2191}" } else { "" };
     format!(
-        "[picks:{} inv:{} m1:{} m2:{}{limit} hidden:{} sort:{}{arrow}{}{}]",
+        "[picks:{} inv:{} m1:{} m2:{}{limit} hidden:{} sort:{}{arrow}{}{}{}]",
         s.picks,
         s.inventory,
         on_off(s.masks[0].on),
@@ -176,6 +179,8 @@ fn legacy(s: &FlagState<'_>) -> String {
         s.hidden,
         s.sort,
         s.archive.map_or_else(String::new, |a| format!(" {a}")),
+        s.claimed
+            .map_or_else(String::new, |(words, _)| format!(" {words}")),
         s.bg.map_or_else(String::new, |b| format!(" {b}")),
     )
 }
@@ -205,6 +210,7 @@ mod tests {
             sort: SortMode::Name,
             sort_reversed: false,
             archive: None,
+            claimed: None,
             bg: None,
         }
     }

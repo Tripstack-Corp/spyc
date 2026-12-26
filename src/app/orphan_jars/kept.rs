@@ -148,18 +148,12 @@ impl App {
     }
 
     /// The later restore of the jars at `sockets` is here: they aren't kept
-    /// any more. Those that were.
-    pub(in crate::app) fn no_longer_kept(&mut self, sockets: &[&Path]) -> Vec<PathBuf> {
+    /// any more.
+    pub(in crate::app) fn no_longer_kept(&mut self, sockets: &[&Path]) {
         let taken = |jar: &Path| sockets.iter().any(|s| same_jar(jar, s));
         let jars = &mut self.runtime.orphan_jars;
         jars.kept_tasks.retain(|t| !taken(&t.jar_socket));
-        jars.kept.extract_if(.., |k| taken(k)).collect()
-    }
-
-    /// Keep the jars at `sockets` for a later restore again: this one came to
-    /// nothing.
-    pub(in crate::app) fn keep_again(&mut self, sockets: Vec<PathBuf>) {
-        self.runtime.orphan_jars.kept.extend(sockets);
+        jars.kept.retain(|k| !taken(k));
     }
 
     /// Save the session at once when a restore here has kept a tab's or a

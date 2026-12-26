@@ -2,7 +2,8 @@
 //!
 //! serde's `IgnoredAny` validates and skips the document without allocating its
 //! strings. This reader observes only root metadata fields, `toolCall.name`,
-//! the entry count of two root arrays, and the two `tool_input` strings a
+//! the entry count of two root arrays, how many entries of one are of two
+//! kinds, and the two `tool_input` strings a
 //! [`BlockedDetail`](super::BlockedDetail) is made of, while bytes pass by.
 //! Fixed field slots, a bounded token buffer and a depth limit also bound memory
 //! for huge keys, oversized metadata and deeply nested ignored content.
@@ -99,6 +100,13 @@ impl IntField {
 /// Claude Code's `Stop` lists in-flight background work and scheduled wakeups.
 const COUNTED: [&str; 2] = ["background_tasks", "session_crons"];
 
+/// The `type`s of `background_tasks` entries counted by themselves, and the
+/// wire's key for each count.
+const KINDS: [(&str, &str); 2] = [
+    ("shell", "background_shells"),
+    ("subagent", "background_helpers"),
+];
+
 /// How Claude Code describes the connections it keeps open on an artifact: the
 /// page watch, requested or armed on publish, and its presence. Neither is work
 /// a turn waits on; `Stop` lists both as a `monitor` without the `ambient` flag
@@ -166,6 +174,13 @@ pub fn read_payload(reader: impl Read) -> Option<String> {
                 .filter_map(|(key, count)| count.map(|count| (key.to_owned(), Value::from(count)))),
         )
         .collect();
+    if input.counts[0].is_some() {
+        for ((_, key), count) in KINDS.into_iter().zip(input.kinds) {
+            if count > 0 {
+                fields.insert(key.to_owned(), Value::from(count));
+            }
+        }
+    }
     if let Some(idle) = input.fully_idle {
         fields.insert("fully_idle".to_owned(), Value::Bool(idle));
     }
@@ -265,6 +280,8 @@ struct MetadataReader<R> {
     fields: [Option<String>; Field::ALL.len()],
     ints: [Option<u32>; IntField::COUNT],
     counts: [Option<u32>; COUNTED.len()],
+    /// How many of the first list's entries are of each of [`KINDS`].
+    kinds: [u32; KINDS.len()],
     tool_call_name: Option<String>,
     tool_description: Option<String>,
     tool_file: Option<String>,
@@ -296,6 +313,7 @@ impl<R> MetadataReader<R> {
             fields: std::array::from_fn(|_| None),
             ints: [None; IntField::COUNT],
             counts: [None; COUNTED.len()],
+            kinds: [0; KINDS.len()],
             tool_call_name: None,
             tool_description: None,
             tool_file: None,
@@ -591,6 +609,9 @@ impl<R> MetadataReader<R> {
                     if let Some(RootSlot::Counted(counted)) = self.slot {
                         self.counting = Some(counted);
                         self.counts[counted] = Some(0);
+                        if counted == 0 {
+                            self.kinds = [0; KINDS.len()];
+                        }
                         self.entry = None;
                     }
                 } else if byte == b'{'
@@ -625,6 +646,10 @@ impl<R> MetadataReader<R> {
                     && !entry.is_ambient()
                 {
                     self.counts[counted] = self.counts[counted].map(|n| n.saturating_add(1));
+                    let label = entry.label.as_deref().filter(|_| counted == 0);
+                    if let Some(kind) = KINDS.iter().position(|(kind, _)| Some(*kind) == label) {
+                        self.kinds[kind] = self.kinds[kind].saturating_add(1);
+                    }
                 }
                 self.depth = self.depth.saturating_sub(1);
                 if self.depth <= 1 {
@@ -771,7 +796,8 @@ mod tests {
     }
 
     /// Claude Code's `Stop` lists in-flight work with descriptions and shell
-    /// command lines; only how many entries each list had survives.
+    /// command lines; only how many entries each list had survives, and how
+    /// many were shells or subagents.
     #[test]
     fn stop_work_lists_are_counted_without_their_content() {
         let json = r#"{"hook_event_name":"Stop","background_tasks":[
@@ -781,7 +807,9 @@ mod tests {
         "last_assistant_message":"private-response"}"#;
         assert_eq!(
             metadata(json),
-            serde_json::json!({"hook_event_name":"Stop", "background_tasks":2, "session_crons":1})
+            serde_json::json!({
+                "hook_event_name":"Stop", "background_tasks":2, "background_shells":1, "session_crons":1
+            })
         );
         assert_eq!(
             metadata(r#"{"hook_event_name":"Stop","background_tasks":[],"session_crons":[]}"#),
@@ -824,9 +852,16 @@ mod tests {
             "object entries only, and an entry's own nested objects are not entries"
         );
         assert_eq!(
-            metadata(r#"{"background_tasks":[{},{}],"background_tasks":null}"#),
+            metadata(r#"{"background_tasks":[{"type":"shell"},{}],"background_tasks":null}"#),
             serde_json::json!({}),
             "last key wins, even when its value is not a list"
+        );
+        assert_eq!(
+            metadata(
+                r#"{"background_tasks":[{"type":"shell"}],"background_tasks":[{"type":"subagent"}]}"#
+            ),
+            serde_json::json!({"background_tasks":1, "background_helpers":1}),
+            "the kinds are the last list's too"
         );
     }
 
@@ -855,7 +890,9 @@ mod tests {
             metadata(&format!(
                 r#"{{"hook_event_name":"Stop","background_tasks":[{ambient},{work}]}}"#
             )),
-            serde_json::json!({"hook_event_name":"Stop", "background_tasks":5}),
+            serde_json::json!({
+                "hook_event_name":"Stop", "background_tasks":5, "background_shells":2, "background_helpers":1
+            }),
             "a model's monitor, a shell described as a watch, `ambient: false`, a later null description and a nested look-alike all count"
         );
     }

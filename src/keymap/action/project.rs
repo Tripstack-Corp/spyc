@@ -18,6 +18,8 @@ pub enum ProjectAction {
     List,
     /// `Space !` / `^a !` — go to the agent that needs you, in any project.
     Attention,
+    /// `Space b` — list every agent in every open project, to go to one.
+    Board,
     /// `Space Space` — go to the project the user was in last.
     Last,
     /// `Space ]` — go to the next open project, wrapping.
@@ -37,6 +39,7 @@ impl ProjectAction {
             Self::Close => "close the project in view",
             Self::List => "list the open projects",
             Self::Attention => "go to the agent that needs you",
+            Self::Board => "list every agent and what it needs",
             Self::Last => "go to the last project",
             Self::Next => "go to the next project",
             Self::Prev => "go to the previous project",
@@ -52,6 +55,7 @@ impl ProjectAction {
             Self::Close => "project_close",
             Self::List => "project_list",
             Self::Attention => "project_attention",
+            Self::Board => "agent_board",
             Self::Last => "project_last",
             Self::Next => "project_next",
             Self::Prev => "project_prev",
@@ -69,6 +73,7 @@ impl ProjectAction {
             "project_close" => Self::Close,
             "project_list" => Self::List,
             "project_attention" => Self::Attention,
+            "agent_board" => Self::Board,
             "project_last" => Self::Last,
             "project_next" => Self::Next,
             "project_prev" => Self::Prev,

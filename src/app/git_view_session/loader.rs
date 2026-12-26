@@ -149,7 +149,7 @@ impl App {
                 0 => fallback_body_height(),
                 h => usize::from(h),
             };
-            view.lines = crate::ui::loader::render(&loader, width, height, &theme);
+            view.lines = crate::ui::loader::render(&loader, width, height, &theme).into();
             view.show_line_numbers = false;
             view.wrap = false;
             view.streaming = true;

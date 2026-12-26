@@ -754,7 +754,7 @@ fn worktree_delete_refuses_when_other_column_inside() {
         assert!(
             matches!(
                 &app.state.mode,
-                Mode::Prompting(p) if matches!(p.kind, PromptKind::WorktreeDeleteConfirm)
+                Mode::Prompting(p) if matches!(p.kind, PromptKind::WorktreeDeleteConfirm(_))
             ),
             "b no longer inside → delete confirm prompt shown"
         );

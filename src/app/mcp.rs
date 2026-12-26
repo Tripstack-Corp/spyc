@@ -677,14 +677,14 @@ impl App {
         }
         let live = entry.info.reported.as_ref();
         let mut received = ReportedStatus::new(activity, now, now + report_ttl(activity, ttl_ms));
-        received.note = waiting::note_for(live, activity, note, hook_event.as_ref(), now);
+        waiting::take_note(&mut received, live, note, hook_event.as_ref(), now);
         received.blocked_on = waiting::blocked_on(live, activity, hook_event.as_ref());
         received.blocked_detail =
             waiting::blocked_detail(live, activity, hook_event.as_ref(), detail);
         entry.info.last_reported = Some(received.clone());
         entry.info.last_report_ignored = decision.err();
         if decision.is_ok() {
-            entry.info.reported = Some(received);
+            entry.info.land_report(received, hook_event.as_ref());
         }
         if let Some(event) = hook_event {
             record_hook_event(&mut entry.info, event, activity, now);

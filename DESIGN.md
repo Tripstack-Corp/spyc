@@ -32,7 +32,14 @@ ships a default; `.spycrc.toml`'s `[colors]` table overrides them.
 
 **Mono mode** (`C` toggle) drops to default terminal colours with
 modifiers (BOLD, DIM, REVERSED) carrying the structural information.
-Anything new must read in mono — no role-only-by-colour.
+Anything new must read in mono — no role-only-by-colour. So an agent's
+state has a shape of its own there: `●` working, `○` waiting, `■` needs
+you, `✕` failed, `·` idle, and `◊` finished, which in colour is a teal
+`■`. The marks of the states a project's chip shows and their words
+(`needs you`, `finished`) have one source, `ui/project_chips.rs`, for the
+tab bar, the chips, the agent board and the notifications. A new mark is one
+column wide wherever it is drawn: `◊` is, while `□` or `◇` takes two in a
+terminal set to draw East Asian ambiguous characters wide.
 
 ## Component vocabulary
 
@@ -55,9 +62,12 @@ These are the names. Use them in code and when writing.
   left by powerline's solid arrow, reversed in mono; the others dim, on a
   deeper brown than one project's segment) and the tab dots' glyph for
   its most urgent agent, parted by powerline's thin chevron
-  (`U+E0B1`; `|` in mono: `spyc ■ | web ● | api`). It gets a third of
-  the bar and narrows in steps (the longer labels cut to one length
-  in the middle, `spyc ■ | tri…atform | fika ●`; then `spyc 2/4 ■`; then
+  (`U+E0B1`; `|` in mono: `spyc ■ | web ● | api`). It uses all
+  the room the bar has, and gives way last, after the suffix's long form, the
+  path's middle and the session name (mono keeps the name), never to under a
+  third of the bar. It narrows in steps (the other projects' longer labels cut to one
+  length in the middle, then the label in view's,
+  `w…ud ■ | inventory_platform | docs ●`; then `spyc 2/4 ■`; then
   `spyc ■`), none of which drops a block in another project: the last
   cuts the label before it loses that `■`. Each step holds its width as
   the agents change: a glyph's place stays, blank, while there is nothing
@@ -159,8 +169,15 @@ rather than create a new modal type.
   message when it has one; a row that opens the `:` line names nothing, as
   the line shows its command. The hint fades for an action once the user has
   fired it by its key three times (`[ui] menu_hints`); a click never counts,
-  and the menus themselves never fade. Until the first menu opens, the
-  status bar ends with `. menu`.
+  and the menus themselves never fade. The key that opens a menu is named in
+  one place: among the view keys, or, until the first menu opens, by `. menu`
+  at the end of the status bar where the prompt row can't show it.
+- **View keys** — an idle prompt row names a few keys of the view that has
+  the keyboard, `?` always last (`^a Space ?` from the pane, `H` in a
+  pager). Anything the row has to say takes their place. `?` opens on the
+  same list, and each key is the one the user has bound. A new view adds its
+  list to `keymap/view_keys.rs`; the row is for the few keys that get someone
+  going, not for every key.
 
 ### Native agent strip
 
@@ -304,7 +321,7 @@ tagged on `Action::tier()` and the namespace placement is guarded by
 build-checked contract, not just a convention.
 
 - **GLOBAL** (`Tier::Global`) — workspace ops that make sense from *any*
-  focus: worktree, project (open, close, move between, home), session. Home: the **leader** — `Space`
+  focus: worktree, project (open, close, move between, home), the agent board, session. Home: the **leader** — `Space`
   in the file list. From the agent pane it's **`^a Space`**: a bare `Space`
   is literal text to the child, so it can't be intercepted there; the
   existing `^a` interception (`is_spyc_meta_when_pane_focused`) wakes spyc

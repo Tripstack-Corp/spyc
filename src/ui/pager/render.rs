@@ -10,6 +10,7 @@ use ratatui::{
 };
 
 use crate::ui::theme::Theme;
+use crate::ui::{display_width, hidden};
 
 use super::{Mount, PagerView, VisualKind};
 
@@ -61,12 +62,12 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
     // row does, over the status: the flash answers the key just pressed, and
     // the next key clears it.
     let footer = match &view.flash {
-        Some(msg) if borderless => Some((msg.clone(), flash_style)),
+        Some(msg) if borderless => Some((hidden::title(msg), flash_style)),
         _ => view.status_text().map(|text| {
             let style = Style::default()
                 .fg(theme.prompt_prefix)
                 .add_modifier(Modifier::BOLD);
-            (text, style)
+            (hidden::title(&text), style)
         }),
     };
     // Reserve the bottom row for the search/status bar. In multi-column
@@ -89,26 +90,10 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
             Some(chunks) => view.position_indicator_multi(chunks, content_h),
             None => view.position_indicator(content_h),
         };
-        let title = shown_title(view, inner_area.width.saturating_sub(2));
-        let title_style = Style::default()
-            .fg(theme.prompt_prefix)
-            .add_modifier(Modifier::BOLD);
-        let title_line: Line<'static> = if let Some(ref msg) = view.flash {
-            Line::from(vec![
-                Span::styled(format!("  {title}  "), title_style),
-                Span::styled(format!(" {msg} "), flash_style),
-                Span::styled("  ", title_style),
-            ])
-        } else {
-            Line::from(Span::styled(
-                format!("  {title}   ({} lines)  ", view.lines.len()),
-                title_style,
-            ))
-        };
         let title_right = format!("  {pos}  ");
         Block::default()
             .borders(Borders::ALL)
-            .title(title_line)
+            .title(title_line(view, inner_area.width, flash_style, theme))
             .title_bottom(
                 Line::from(Span::styled(
                     title_right,
@@ -163,6 +148,34 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
     }
 }
 
+/// The title row of a bordered pager `width` cells wide: its title, with a
+/// flash beside it or how many lines it has.
+fn title_line(view: &PagerView, width: u16, flash_style: Style, theme: &Theme) -> Line<'static> {
+    let room = width.saturating_sub(2);
+    let title = shown_title(view, room);
+    let title_style = Style::default()
+        .fg(theme.prompt_prefix)
+        .add_modifier(Modifier::BOLD);
+    // A flash with no room beside the title takes its place: the next key
+    // brings the title back. A file that isn't all UTF-8 keeps its title,
+    // which `shown_title` has cut to leave the flash room.
+    let fits = |msg: &str| {
+        view.not_utf8 || display_width(&title) + display_width(msg) + 6 <= usize::from(room)
+    };
+    match view.flash.as_deref().map(hidden::title) {
+        Some(msg) if fits(&msg) => Line::from(vec![
+            Span::styled(format!("  {title}  "), title_style),
+            Span::styled(format!(" {msg} "), flash_style),
+            Span::styled("  ", title_style),
+        ]),
+        Some(msg) => Line::from(Span::styled(format!("  {msg}  "), flash_style)),
+        None => Line::from(Span::styled(
+            format!("  {title}   ({} lines)  ", view.lines.len()),
+            title_style,
+        )),
+    }
+}
+
 /// The text's width in a single-column body `content_w` cells wide, after
 /// the time and line-number gutters, recorded in `last_body_w` for
 /// `scroll_max` and `hit_test`. 0 stays "unknown" (e.g. multi-col), so the
@@ -200,6 +213,7 @@ pub(super) fn line_rows(
     // end-of-line marker naturally ends up on the last wrapped
     // piece because we apply markers *before* wrap.
     let mut styled = apply_row_styling(line, view, abs_idx, theme);
+    styled = mark_hidden(line, styled, theme);
     // Tabs always expand to `view.tab_width` columns so indentation lines
     // up (a raw `\t` would otherwise collapse or misalign). With `w` on the
     // expansion shows a `→` marker; with `w` off it's plain indentation.
@@ -261,13 +275,16 @@ fn render_single_column(frame: &mut Frame, content_area: Rect, view: &PagerView,
         // Padded per piece (after tab expansion and wrap) so the pad width is
         // measured against what actually reaches the screen; the gutter is
         // prepended below and stays outside the highlight, as vim's is.
-        let fill = line_fill_bg(view, abs_idx, theme);
+        let fill = line_fill(view, abs_idx, theme);
         for (piece_idx, piece) in pieces.into_iter().enumerate() {
             if display_lines.len() >= viewport_h {
                 break;
             }
             let piece = match fill {
-                Some(bg) => pad_row_to_width(piece, body_w, bg),
+                Some((bg, line)) => {
+                    let style = Style::default().bg(bg).add_modifier(line);
+                    pad_row_to_width(piece, body_w, style)
+                }
                 None => piece,
             };
             if gutter_w > 0 {
@@ -352,12 +369,13 @@ fn render_multi_column(
         };
 
         let mut display_lines: Vec<Line<'static>> = if col_start < chunk_end {
-            view.lines[col_start..col_end]
-                .iter()
+            view.lines
+                .range(col_start..col_end)
                 .enumerate()
                 .map(|(i, line)| {
                     let abs_idx = col_start + i;
-                    styled_line_for_render(line, view, abs_idx, theme)
+                    let styled = styled_line_for_render(line, view, abs_idx, theme);
+                    mark_hidden(line, styled, theme)
                 })
                 .collect()
         } else {
@@ -399,25 +417,36 @@ fn render_multi_column(
 }
 
 /// A line selection's two tones: brighter on the cursor row, dim on the rest.
-const fn line_sel_bg(cursor: usize, abs_idx: usize, theme: &Theme) -> Color {
+/// Mono underlines the cursor row.
+const fn line_sel_mark(cursor: usize, abs_idx: usize, theme: &Theme) -> (Color, Modifier) {
     if abs_idx == cursor {
-        theme.cursor_bg
+        (theme.cursor_bg, theme.mono_underline())
     } else {
-        theme.cursor_bg_dim
+        (theme.cursor_bg_dim, Modifier::empty())
     }
 }
 
-/// Background a *whole-line* selection paints across `abs_idx`, or `None` when
+/// Every span of `line` marked with `bg` ([`Theme::mark`]) and `modifier`.
+fn mark_row(line: Line<'static>, bg: Color, modifier: Modifier, theme: &Theme) -> Line<'static> {
+    Line::from(
+        line.spans
+            .into_iter()
+            .map(|s| Span::styled(s.content, theme.mark(s.style, bg).add_modifier(modifier)))
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// What a *whole-line* selection paints across `abs_idx`, or `None` when
 /// the row isn't line-selected. Line visual (`V`) and line placement take whole
 /// rows, so the bg has to reach the full width — charwise and block are
 /// column-bounded and never fill. Placement is painted after visual, so it wins
 /// where both could name the row.
-fn line_fill_bg(view: &PagerView, abs_idx: usize, theme: &Theme) -> Option<Color> {
+fn line_fill(view: &PagerView, abs_idx: usize, theme: &Theme) -> Option<(Color, Modifier)> {
     if let Some(p) = view.placement
         && p.row == abs_idx
         && p.kind == VisualKind::Line
     {
-        return Some(theme.cursor_bg);
+        return Some((theme.cursor_bg, theme.mono_underline()));
     }
     let sel = view.visual?;
     if sel.kind != VisualKind::Line {
@@ -426,20 +455,20 @@ fn line_fill_bg(view: &PagerView, abs_idx: usize, theme: &Theme) -> Option<Color
     let (lo, hi) = sel.range();
     (lo..=hi)
         .contains(&abs_idx)
-        .then(|| line_sel_bg(sel.cursor, abs_idx, theme))
+        .then(|| line_sel_mark(sel.cursor, abs_idx, theme))
 }
 
-/// Extend a row with blank cells so a whole-line selection's background spans
+/// Extend a row with `style`d blank cells so a whole-line selection spans
 /// the content width. Painting only the existing spans left a blank line with
 /// no highlight at all and a short line highlighted just to its last glyph, so
 /// a `V` range read as a ragged column instead of a block (#120).
-fn pad_row_to_width(line: Line<'static>, width: usize, bg: Color) -> Line<'static> {
+fn pad_row_to_width(line: Line<'static>, width: usize, style: Style) -> Line<'static> {
     let pad = width.saturating_sub(line_display_width(&line));
     if pad == 0 {
         return line;
     }
     let mut spans = line.spans;
-    spans.push(Span::styled(" ".repeat(pad), Style::default().bg(bg)));
+    spans.push(Span::styled(" ".repeat(pad), style));
     Line::from(spans)
 }
 
@@ -466,14 +495,8 @@ fn paint_visual_selection(
             VisualKind::Line => {
                 // Only the glyphs the row actually has; `render_single_column`
                 // pads the rest of the width to the same bg.
-                let bg = line_sel_bg(sel.cursor, abs_idx, theme);
-                styled = Line::from(
-                    styled
-                        .spans
-                        .into_iter()
-                        .map(|s| Span::styled(s.content, s.style.bg(bg)))
-                        .collect::<Vec<_>>(),
-                );
+                let (bg, modifier) = line_sel_mark(sel.cursor, abs_idx, theme);
+                styled = mark_row(styled, bg, modifier, theme);
             }
             VisualKind::Block => {
                 let (lo_col, hi_col) = sel.col_range();
@@ -482,14 +505,7 @@ fn paint_visual_selection(
                 } else {
                     None
                 };
-                styled = paint_block_selection(
-                    &styled,
-                    lo_col,
-                    hi_col,
-                    cursor_col,
-                    theme.cursor_bg_dim,
-                    theme.cursor_bg,
-                );
+                styled = paint_block_selection(&styled, lo_col, hi_col, cursor_col, theme);
             }
             // Charwise: same painter as Block, but the column bounds are
             // per-row rather than a shared rectangle — first row from its
@@ -498,20 +514,18 @@ fn paint_visual_selection(
             VisualKind::Char => {
                 let ((s_line, s_col), (e_line, e_col)) = sel.char_endpoints();
                 let from = if abs_idx == s_line { s_col } else { 0 };
-                let to = if abs_idx == e_line { e_col } else { usize::MAX };
+                // The end of what is drawn there, in the part of the line that is.
+                let to = if abs_idx == e_line {
+                    hidden::cell_end(&line_plain_text(&styled), e_col)
+                } else {
+                    usize::MAX
+                };
                 let cursor_col = if abs_idx == sel.cursor {
                     Some(sel.cursor_col)
                 } else {
                     None
                 };
-                styled = paint_block_selection(
-                    &styled,
-                    from,
-                    to,
-                    cursor_col,
-                    theme.cursor_bg_dim,
-                    theme.cursor_bg,
-                );
+                styled = paint_block_selection(&styled, from, to, cursor_col, theme);
             }
         }
     }
@@ -544,13 +558,7 @@ fn apply_row_styling(
     {
         match p.kind {
             VisualKind::Line => {
-                styled = Line::from(
-                    styled
-                        .spans
-                        .into_iter()
-                        .map(|s| Span::styled(s.content, s.style.bg(theme.cursor_bg)))
-                        .collect::<Vec<_>>(),
-                );
+                styled = mark_row(styled, theme.cursor_bg, theme.mono_underline(), theme);
             }
             // `Char` never reaches placement — it is produced by a mouse drag,
             // which anchors on the press instead of pre-positioning. Grouped with
@@ -559,10 +567,17 @@ fn apply_row_styling(
                 // Re-style only the cursor cell so the rest of the row keeps
                 // its syntax-highlight / search styling while the user
                 // positions the placement anchor.
-                let cursor_style = Style::default()
-                    .bg(theme.cursor_bg)
-                    .fg(theme.cursor_fg)
-                    .add_modifier(Modifier::REVERSED | Modifier::BOLD);
+                // Mono marks it over what the row has there, a search hit's
+                // mark included.
+                let cursor_style = if theme.mono {
+                    theme.mark(style_at(&styled, p.col), theme.cursor_bg)
+                } else {
+                    Style::default()
+                        .bg(theme.cursor_bg)
+                        .fg(theme.cursor_fg)
+                        .add_modifier(Modifier::REVERSED)
+                }
+                .add_modifier(Modifier::BOLD);
                 styled = restyle_cursor_cell(&styled, p.col, cursor_style);
             }
         }
@@ -588,6 +603,12 @@ fn apply_row_styling(
             };
             styled = restyle_cursor_cell(&solid, col, cursor_style);
         } else {
+            // Mono parts it from the rows a search marked.
+            let modifier = if view.is_searched() {
+                Modifier::BOLD.union(theme.mono_underline())
+            } else {
+                Modifier::BOLD
+            };
             styled = Line::from(
                 styled
                     .spans
@@ -598,7 +619,7 @@ fn apply_row_styling(
                             s.style
                                 .bg(theme.cursor_bg)
                                 .fg(theme.cursor_fg)
-                                .add_modifier(Modifier::BOLD),
+                                .add_modifier(modifier),
                         )
                     })
                     .collect::<Vec<_>>(),
@@ -606,6 +627,15 @@ fn apply_row_styling(
         }
     }
     styled
+}
+
+/// The style of the character at char index `col`, or none past the end.
+fn style_at(line: &Line<'static>, col: usize) -> Style {
+    line.spans
+        .iter()
+        .flat_map(|s| s.content.chars().map(|_| s.style))
+        .nth(col)
+        .unwrap_or_default()
 }
 
 /// Re-style a single character cell at char index `col` within a styled
@@ -668,10 +698,10 @@ fn restyle_cursor_cell(line: &Line<'static>, col: usize, cursor_style: Style) ->
 }
 
 /// Paint a block-selection rectangle's row contribution onto a
-/// styled line: chars in `[lo_col..=hi_col]` get
-/// `selection_bg` overlaid on their existing style; the
-/// `cursor_col` cell (when set) gets `cursor_bg` instead so it
-/// reads like vi's "I'm here" cell. Char index is character-
+/// styled line: chars in `[lo_col..=hi_col]` get the dim cursor
+/// background over their existing style ([`Theme::mark`]); the
+/// `cursor_col` cell (when set) gets `cursor_bg` over that so it
+/// reads like vi's "I'm here" cell, underlined in mono. Char index is character-
 /// based (Unicode scalars), not display-width, so wide-glyph
 /// (CJK / emoji) counts as 1 — same convention vim uses for
 /// block mode.
@@ -684,8 +714,7 @@ fn paint_block_selection(
     lo_col: usize,
     hi_col: usize,
     cursor_col: Option<usize>,
-    selection_bg: ratatui::style::Color,
-    cursor_bg: ratatui::style::Color,
+    theme: &Theme,
 ) -> Line<'static> {
     let mut new_spans: Vec<Span<'static>> = Vec::new();
     let mut current_text = String::new();
@@ -696,10 +725,13 @@ fn paint_block_selection(
         for ch in span.content.chars() {
             let in_sel = col >= lo_col && col <= hi_col;
             let style = if in_sel {
+                let selected = theme.mark(span.style, theme.cursor_bg_dim);
                 if cursor_col == Some(col) {
-                    span.style.bg(cursor_bg)
+                    theme
+                        .mark(selected, theme.cursor_bg)
+                        .add_modifier(theme.mono_underline())
                 } else {
-                    span.style.bg(selection_bg)
+                    selected
                 }
             } else {
                 span.style
@@ -752,15 +784,25 @@ fn styled_line_for_render(
         .spans
         .iter()
         .map(|s| {
-            let mut style = s.style;
-            style = style.bg(bg);
+            let mut style = theme.mark(s.style, bg);
             if is_current {
-                style = style.add_modifier(Modifier::BOLD);
+                style = style.add_modifier(Modifier::BOLD | theme.mono_underline());
             }
             Span::styled(s.content.clone(), style)
         })
         .collect::<Vec<_>>();
     Line::from(spans)
+}
+
+/// `styled`, a row of the view's `line` with its selection and hits painted,
+/// with the characters no one would see marked ([`hidden`]). They are looked
+/// for in `line`, since painting can part an emoji from its joiner.
+fn mark_hidden(line: &Line<'static>, styled: Line<'static>, theme: &Theme) -> Line<'static> {
+    let marks = hidden::in_line(line);
+    if marks.is_empty() {
+        return styled;
+    }
+    hidden::mark_line(&styled, &marks, theme.pick)
 }
 
 /// Expand tab characters to `tab_width` columns so indentation lines up in the
@@ -811,7 +853,7 @@ fn expand_tabs(
 /// colours. Tabs are already expanded by [`expand_tabs`] before this runs, so
 /// only the remaining cues are handled here. Visual cues:
 ///   `·`  trailing space
-///   `^M` carriage return
+///   `^M` carriage return at the line's end; one inside it is marked already
 ///   `$`  end-of-line (non-empty lines only — blank lines are obviously blank)
 fn apply_whitespace_markers(line: &Line<'static>, theme: &Theme) -> Line<'static> {
     // Warm amber-ish so markers are visible against dark backgrounds

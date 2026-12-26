@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, bail};
 
+use super::{ProjectFound, ProjectSeek};
 use crate::pane::pathref::PathRef;
 use crate::spyc_debug;
 
@@ -29,6 +30,8 @@ pub(in crate::app) enum Seek {
     Named(PathBuf, Bases),
     /// It is the newest one in these lines that exists: `gf`.
     Printed(Vec<String>, Bases),
+    /// It is to be a project: `Space n`, and a closed one in `Space j`.
+    Project(ProjectSeek),
 }
 
 /// What a path printed in the pane is resolved against.
@@ -59,6 +62,7 @@ pub(super) enum Place {
         printed: PathRef,
     },
     NotAFolder,
+    Project(Box<ProjectFound>),
 }
 
 impl Place {
@@ -152,6 +156,7 @@ impl Seek {
                 Place::listing(&path)
             }
             Self::Printed(lines, bases) => bases.newest_in(&lines),
+            Self::Project(seek) => Ok(Place::Project(Box::new(seek.find(path)?))),
         }
     }
 }

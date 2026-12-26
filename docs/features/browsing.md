@@ -105,10 +105,9 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
   A note says once that a listing is too large.
 - **On a disk that stops answering** the markers and the branch stay as they
   were until it answers again. The panes, `Esc` and a quit don't wait for it.
-  Opening a project there, adding or removing a worktree from its prompt,
-  `:why-git` and an agent there asking spyc for its context still do, and so do
-  these keys on a file there: `Enter`, `D`, `R`, `dd`, `gb` and `^s |`. All of
-  spyc waits with them.
+  These keys on a file there still wait, and all of spyc with them: `Enter`,
+  `D`, `R`, `dd`, `gb` and `^s |`. An agent there that asks spyc for its
+  context is answered after a few seconds, without what is said of its own tab.
 
 ### A folder that is slow to open
 
@@ -130,8 +129,9 @@ on the folder you are in, and after a moment the prompt line says `opening`.
 
 This holds however you got there: `Enter`, `e`, `u`, `:cd`, the keys that go to
 a known place (`gh`, `gs`, `gp`, `gw`, marks), `J` and its history, a harpoon
-slot, `gf`, the `F` and worktree pickers, a project you go back to, an agent's
-`navigate_to` and the folder spyc starts in, whose list is empty until it opens.
+slot, `gf`, the `F` and worktree pickers, a project you open or go back to, an
+agent's `navigate_to` and the folder spyc starts in, whose list is empty until
+it opens.
 
 - **Column `b`** shows at once, empty, and fills once its folder has opened. If
   it can't be opened, or you press `Esc`, what was there before comes back: one
@@ -143,6 +143,12 @@ slot, `gf`, the `F` and worktree pickers, a project you go back to, an agent's
 - **A folder an agent opens** takes no key from you. What you type at the list
   is for the rows you see until it opens, and `Esc` there gives it up. If you
   open a folder first, the agent is told to try again once it has opened.
+- **Some things still wait for a disk that doesn't answer**, and all of spyc
+  with them: a start in a folder there, before spyc has drawn anything, and
+  restoring a session with a folder or a tab there. A project on a healthy disk
+  can wait too, for one open or closed lately on the dead one, but `Esc` gives
+  it up. `Space j` lists no closed project while the disk of any of them is
+  dead.
 - **A folder that is removed** while a column shows it sends that column to
   PROJECT_HOME, or to the nearest folder above that is still there.
 

@@ -8,6 +8,10 @@
 //! reads App's private state via the descendant rule, `pub` because
 //! `dispatch_prompt` in `app` calls it.
 
+mod why_git;
+
+pub(super) use why_git::{Dump, cmd_why_git};
+
 use crate::keymap::Action;
 use crate::pane::PaneTabs;
 use crate::ui::pager::PagerView;
@@ -192,154 +196,6 @@ pub(super) fn cmd_date(app: &mut App, _args: &str) -> Vec<Effect> {
 pub(super) fn cmd_about(app: &mut App, _args: &str) -> Vec<Effect> {
     let _ = app.apply(&Action::About);
     Vec::new()
-}
-
-/// `:why-git` — dump per-column git-marker refresh state to a saveable pager:
-/// each column's repo root + resolved gitdir, the cached poll key vs the LIVE
-/// on-disk one (`git::status::poll_key`, so you can see whether the 1 Hz poll will
-/// SHORT-CIRCUIT or re-walk), the displayed `git.files` marker count, and the
-/// worker generation. The diagnostic for "why is this column showing stale
-/// markers": if the poll short-circuits (cache == on-disk) yet the markers
-/// disagree with a fresh `git status`, the cache was stamped stale — capture
-/// this dump the moment it recurs so the exact broken invariant is pinned.
-pub(super) fn cmd_why_git(app: &mut App, _args: &str) -> Vec<Effect> {
-    let mut view = PagerView::new_plain("why-git", why_git_lines(app));
-    view.saveable = true;
-    app.set_pager(view);
-    Vec::new()
-}
-
-/// What `:why-git` says of a file with no marker because git ignores it.
-const IGNORED_SHOW_NOTHING: &str =
-    "An ignored file shows no marker: `git check-ignore -v FILE` names the rule that ignores it.";
-
-/// Build the `:why-git` report (see [`cmd_why_git`]). Reads per-column git
-/// state plus a couple of `stat`s on each column's live gitdir to compare
-/// against its poll cache — the `→ next poll` verdict mirrors
-/// `AppState::take_look`'s short-circuit condition.
-fn why_git_lines(app: &App) -> Vec<String> {
-    use super::state::Side;
-    let mut out = vec![
-        format!(
-            "spyc {} (pid {}) — git dump @ {}",
-            crate::VERSION,
-            std::process::id(),
-            crate::sysinfo::format_now(),
-        ),
-        String::new(),
-    ];
-    out.push(IGNORED_SHOW_NOTHING.to_string());
-    out.push(String::new());
-    for side in app.state.active_sides() {
-        let c = app.state.col(side);
-        let gc = &c.git_cache;
-        let label = match side {
-            Side::Left => "a (left)",
-            Side::Right => "b (right)",
-        };
-        out.push(format!("[{label}]  cwd: {}", c.listing.dir.display()));
-        out.push(format!(
-            "    repo_root: {}",
-            path_or_none(gc.current_repo_root.as_deref())
-        ));
-        out.push(format!(
-            "    gitdir:    {}",
-            path_or_none(gc.current_gitdir.as_deref())
-        ));
-        out.push(format!(
-            "    branch:    {}",
-            c.git.info.as_deref().unwrap_or("(no repo)")
-        ));
-        let mut names: Vec<&str> = c.git.files.keys().map(String::as_str).collect();
-        names.sort_unstable();
-        let sample = names.iter().take(6).copied().collect::<Vec<_>>().join(", ");
-        out.push(format!(
-            "    git.files: {} marker(s){}",
-            names.len(),
-            if names.is_empty() {
-                String::new()
-            } else {
-                format!(" [{sample}{}]", if names.len() > 6 { ", …" } else { "" })
-            }
-        ));
-        // The crux: the poll's freshness key (cached) vs the LIVE on-disk key.
-        // Both sides must come from `poll_key` — a plain `stat(<gitdir>/HEAD)`
-        // here reports a different quantity (it misses the resolved branch ref
-        // and the config fold), which reads as an impossible cache-newer-than-
-        // disk line and makes the verdict below lie.
-        let cache_key = gc.git_poll_cache;
-        let live = gc
-            .current_gitdir
-            .as_deref()
-            .and_then(|gd| crate::git::status::poll_key(gd, gc.current_config_path.as_deref()));
-        let (live_idx, live_head) = (live.map(|(i, _)| i), live.map(|(_, h)| h));
-        out.push(format!(
-            "    poll_cache: index={} head={}",
-            epoch_secs(cache_key.map(|(i, _)| i)),
-            epoch_secs(cache_key.map(|(_, h)| h)),
-        ));
-        out.push(format!(
-            "    on-disk:    index={} head={}  (head = latest of HEAD/ref + config)",
-            epoch_secs(live_idx),
-            epoch_secs(live_head)
-        ));
-        out.push(format!(
-            "    config:     {} mtime={}",
-            path_or_none(gc.current_config_path.as_deref()),
-            epoch_secs(
-                gc.current_config_path
-                    .as_deref()
-                    .and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
-            ),
-        ));
-        // As the git worker's last walk found them: a look here could wait on
-        // a lost mount.
-        for (file, time) in gc.excludes.files() {
-            let time = epoch_secs(*time);
-            out.push(format!("    excludes:   {} mtime={time}", file.display()));
-        }
-        // Mirrors `AppState::take_look`: skip the walk iff a full cached key
-        // equals the (both-present) on-disk key and no rewalk is forced.
-        let short_circuits = matches!(cache_key, Some((ci, ch)) if live_idx == Some(ci) && live_head == Some(ch))
-            && !gc.pending_worktree_rewalk;
-        out.push(format!(
-            "    → next poll: {}",
-            if short_circuits {
-                "SHORT-CIRCUITS (cache == on-disk → walk skipped; the markers above are what stick)"
-            } else {
-                "RE-WALKS (cache != on-disk, or rewalk forced → markers will refresh next poll)"
-            }
-        ));
-        match &gc.git_status_cache {
-            Some(sc) => out.push(format!(
-                "    status_cache: {} entr(y/ies) for {} (index={} head={})",
-                sc.entries.len(),
-                sc.repo_root.display(),
-                epoch_secs(Some(sc.index_mtime)),
-                epoch_secs(Some(sc.head_mtime)),
-            )),
-            None => out.push("    status_cache: (none)".to_string()),
-        }
-        out.push(format!(
-            "    generation: {}   pending_rewalk: {}   worker: {}",
-            gc.git_generation, gc.pending_worktree_rewalk, app.state.git_worker_available,
-        ));
-        out.push(String::new());
-    }
-    out
-}
-
-/// A `SystemTime` as `secs.mmm` since the epoch — stable + directly comparable
-/// across the poll-cache vs on-disk lines; `—` for `None`.
-fn epoch_secs(t: Option<std::time::SystemTime>) -> String {
-    match t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()) {
-        Some(d) => format!("{}.{:03}", d.as_secs(), d.subsec_millis()),
-        None => "—".to_string(),
-    }
-}
-
-fn path_or_none(p: Option<&std::path::Path>) -> String {
-    p.map_or_else(|| "(none)".to_string(), |p| p.display().to_string())
 }
 
 /// `:notify test` — fire every notification channel on demand (bell, the

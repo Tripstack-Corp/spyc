@@ -9,6 +9,7 @@ use std::time::SystemTime;
 use crate::git::worktree::Worktree;
 use crate::ui::pager;
 
+use super::landing::Landing;
 use super::state::ProjectId;
 use super::{App, Wake};
 
@@ -20,7 +21,7 @@ const BRANCH_MAX: usize = 40;
 
 /// What one read of the worktrees found for a `W l`.
 pub(super) struct WorktreeRows {
-    /// Which `W l` it is for (`Runtime::worktree_rows_seq`).
+    /// Which `W l` it is for (`RowReads::seq`).
     seq: u64,
     /// The project and directory it was asked in.
     project: ProjectId,
@@ -28,6 +29,16 @@ pub(super) struct WorktreeRows {
     /// Each worktree's path and row, in [`main_then_newest`]'s order; `None`
     /// outside a repo.
     rows: Option<Vec<(PathBuf, String)>>,
+}
+
+/// The reads `W l` has started.
+#[derive(Default)]
+pub(super) struct RowReads {
+    /// Where they land. Drained by [`App::apply_worktree_rows`], which keeps
+    /// only `seq`'s.
+    pub(super) results: Landing<WorktreeRows>,
+    /// The `W l` pressed last; rows read for any other are stale.
+    seq: u64,
 }
 
 /// Order `dated`, as [`crate::git::worktree::list`] gives it, the way the
@@ -194,13 +205,14 @@ impl App {
     /// being read.
     pub fn worktree_list(&mut self) {
         self.clear_pending_pickers();
-        self.runtime.worktree_rows_seq += 1;
-        let seq = self.runtime.worktree_rows_seq;
+        self.runtime.worktree_rows.seq += 1;
+        let seq = self.runtime.worktree_rows.seq;
         let project = self.state.active;
         let dir = self.state.cur().listing.dir.clone();
         let results = self
             .runtime
-            .worktree_rows_results
+            .worktree_rows
+            .results
             .sender(self.runtime.pane_wake_tx.clone(), Wake::WorktreeRows);
         let cooking = self.start_cooking();
         std::thread::spawn(move || {
@@ -220,8 +232,8 @@ impl App {
     /// its project is in view and its column is still where it was asked.
     /// Drained every pre-recv scan. Returns whether the frame changed.
     pub(crate) fn apply_worktree_rows(&mut self) -> bool {
-        let landed = self.runtime.worktree_rows_results.drain();
-        let latest = self.runtime.worktree_rows_seq;
+        let landed = self.runtime.worktree_rows.results.drain();
+        let latest = self.runtime.worktree_rows.seq;
         let Some(found) = landed.into_iter().find(|read| read.seq == latest) else {
             return false;
         };
@@ -277,9 +289,9 @@ mod tests {
             let dir = std::fs::canonicalize(tmp.path()).unwrap();
             std::fs::create_dir(dir.join("elsewhere")).unwrap();
             let mut app = App::test_app(dir.clone());
-            app.runtime.worktree_rows_seq += 1;
+            app.runtime.worktree_rows.seq += 1;
             let rows = WorktreeRows {
-                seq: app.runtime.worktree_rows_seq,
+                seq: app.runtime.worktree_rows.seq,
                 project: app.state.active,
                 dir: dir.clone(),
                 rows: Some(vec![(dir.clone(), "  [1]  main".into())]),
@@ -289,7 +301,8 @@ mod tests {
                 .unwrap();
             let tx = app
                 .runtime
-                .worktree_rows_results
+                .worktree_rows
+                .results
                 .sender(None, Wake::WorktreeRows);
             let _ = tx.send(rows);
             assert!(app.apply_worktree_rows(), "the frame says nothing");
@@ -480,13 +493,14 @@ mod tests {
                 .map(|(i, (path, branch))| (path.clone(), format!("  [{}]  {branch}", i + 1)))
                 .collect();
             let mut app = App::test_app(dir.clone());
-            app.runtime.worktree_rows_seq += 1;
+            app.runtime.worktree_rows.seq += 1;
             let tx = app
                 .runtime
-                .worktree_rows_results
+                .worktree_rows
+                .results
                 .sender(None, Wake::WorktreeRows);
             let _ = tx.send(WorktreeRows {
-                seq: app.runtime.worktree_rows_seq,
+                seq: app.runtime.worktree_rows.seq,
                 project: app.state.active,
                 dir,
                 rows: Some(rows),

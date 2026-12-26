@@ -162,6 +162,8 @@ pub enum CommandRow {
     /// `name SAFFRON_CUMIN`. `Enter` runs it and `Esc` cancels, as on any
     /// `:` line.
     Edit(String),
+    /// Go to the tab with this pane id: the agent that claimed a file.
+    Agent(String),
 }
 
 /// What an object's menu holds beside a chord popup's rows.
@@ -233,6 +235,9 @@ pub(super) struct ProjectView {
     /// `pager_history` because the latter silently drops
     /// `no_history=true` views — going through history would lose them.
     pub(super) pager_help_stash: Option<PagerView>,
+    /// The view `?` was opened from, whose keys lead it: a resize builds it
+    /// again while the help itself has the keyboard.
+    pub(super) help_from: Option<crate::keymap::view_keys::KeyView>,
     /// Stash for the real scrollback (`scroll_pager`) while its dedicated help
     /// (`H` in `^a v`) is shown in that same bottom slot. `H` toggles the help
     /// between scrollback- and pager-keys variants; `Esc`/`q` restores this.
@@ -292,6 +297,7 @@ impl ProjectView {
             before_b: None,
             pager_history: PagerHistory::new(),
             pager_help_stash: None,
+            help_from: None,
             scroll_pager_help_stash: None,
             cached_rows: Vec::new(),
             cached_rows_gen: u64::MAX, // force first build
@@ -333,6 +339,8 @@ pub struct ViewState {
     /// once so the FINAL save is the one rendered. Main-thread-only — set in the
     /// fs ingest, read+cleared in `apply_preview_reloads` — so a plain `bool`.
     pub(super) preview_dirty: bool,
+    /// Who claimed which file, and the cursor's (`app::claimed_files`).
+    pub(super) claimed_files: super::claimed_files::ClaimedFiles,
     /// Full-screen image overlay (the pager `i` key): a rendered diagram/image
     /// blitted over everything until dismissed (q/Esc), with its own verbs
     /// (`s`/`Y`/`o`/…). `None` when nothing is being viewed. Set by
@@ -455,11 +463,15 @@ pub struct ViewState {
     pub(super) hud_truecolor: bool,
     /// Resolved colour depth for the terminal spyc draws on (CLI `--color` >
     /// `[layout] color_depth` > auto: its `$COLORTERM`, else its answer), set
-    /// by [`Self::set_color_depth`]. When not `TrueColor`, the per-frame
+    /// by [`Self::set_colours`]. When not `TrueColor`, the per-frame
     /// render downgrades every `Color::Rgb` to the nearest 256-colour index
     /// so terminals that can't parse 24-bit SGR (old GNU screen) still get
     /// colours. `hud_truecolor` is derived from this — they never disagree.
     pub(super) color_depth: crate::ui::color_depth::ColorDepth,
+    /// Whether the terminal spyc draws on asked for no colour (`$NO_COLOR`,
+    /// with no depth named): while the theme is mono, a frame has none, a
+    /// pane's program included ([`Self::settle_colours`]).
+    pub(super) no_colour: bool,
     /// `--color`, by which the depth is resolved again for each terminal that
     /// attaches to spyc's own jar (#2234).
     pub(super) cli_color: crate::config::ColorMode,
@@ -598,10 +610,42 @@ pub struct ViewState {
 }
 
 impl ViewState {
-    /// Draw at `depth` from the next frame on.
-    pub(super) fn set_color_depth(&mut self, depth: crate::ui::color_depth::ColorDepth) {
-        self.color_depth = depth;
-        self.hud_truecolor = depth == crate::ui::color_depth::ColorDepth::TrueColor;
+    /// Draw with `colours` from the next frame on, for the terminal that
+    /// attached. `C`'s choice stands unless this terminal's `$NO_COLOR` says
+    /// other than the last one's.
+    pub(super) const fn set_colours(&mut self, colours: crate::ui::color_depth::Colours) {
+        self.color_depth = colours.depth;
+        self.hud_truecolor = matches!(colours.depth, crate::ui::color_depth::ColorDepth::TrueColor);
+        if self.no_colour != colours.none {
+            self.no_colour = colours.none;
+            self.theme.mono = colours.none;
+        }
+    }
+
+    /// Bring the drawn frame's colours to what the terminal takes: its depth,
+    /// or none under `$NO_COLOR` until `C` turns them on.
+    pub(super) fn settle_colours(&self, buf: &mut ratatui::buffer::Buffer) {
+        if self.draws_no_colour() {
+            crate::ui::color_depth::strip_buffer(buf);
+        } else {
+            crate::ui::color_depth::downgrade_buffer(buf, self.color_depth);
+        }
+    }
+
+    const fn draws_no_colour(&self) -> bool {
+        self.no_colour && self.theme.mono
+    }
+
+    /// Where a frame has no colour, tell the marks of the program just drawn in
+    /// `area` from the background it paints its screen with.
+    pub(super) fn part_ground(
+        &self,
+        buf: &mut ratatui::buffer::Buffer,
+        area: ratatui::layout::Rect,
+    ) {
+        if self.draws_no_colour() {
+            crate::ui::color_depth::part_ground(buf, area);
+        }
     }
 
     /// Build the initial ViewState around `active`'s `ProjectView`.
@@ -614,17 +658,22 @@ impl ViewState {
         context_path: PathBuf,
         context_dirty: bool,
         mcp_running: bool,
-        color_depth: crate::ui::color_depth::ColorDepth,
+        colours: crate::ui::color_depth::Colours,
         active: super::state::ProjectId,
     ) -> Self {
         use crate::ui::color_depth::ColorDepth;
         let mut projects = std::collections::HashMap::new();
         projects.insert(active, ProjectView::new(context_path, context_dirty));
+        let theme = Theme {
+            mono: theme.mono || colours.none,
+            ..theme
+        };
         Self {
             projects,
             active,
             dim_inactive: true,
             preview_dirty: false,
+            claimed_files: super::claimed_files::ClaimedFiles::default(),
             image_view: None,
             image_gallery: None,
             image_gallery_epoch: 0,
@@ -672,8 +721,9 @@ impl ViewState {
             // Derived from the resolved depth, not a second COLORTERM read, so the
             // HUD's "truecolor" line and the gradient path always match what we
             // actually emit (forcing `--color 256` also disables the RGB gradient).
-            hud_truecolor: color_depth == ColorDepth::TrueColor,
-            color_depth,
+            hud_truecolor: colours.depth == ColorDepth::TrueColor,
+            color_depth: colours.depth,
+            no_colour: colours.none,
             cli_color: crate::config::ColorMode::default(),
             is_ssh: started_over_ssh(),
             ssh_at_start: started_over_ssh(),

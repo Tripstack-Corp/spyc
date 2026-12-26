@@ -16,7 +16,8 @@ use crossterm::event::Event;
 
 use super::seek::Place;
 use super::{FolderRead, FolderRequest, Seek};
-use crate::app::state::{AppState, ProjectId, Side};
+use crate::app::route::InputSink;
+use crate::app::state::{AppState, Focus, ProjectId, Side};
 use crate::app::{ActivateIntent, Effect};
 use crate::lua::LuaRequest;
 use crate::pane::pathref::PathRef;
@@ -74,6 +75,9 @@ pub(in crate::app) enum After {
     SentHome,
     /// An agent or a script navigated: say so, and write the context it reads.
     Navigated,
+    /// Go to the project it is, if the user is still where they asked: with this
+    /// focus, and this taking the keys.
+    Project(Focus, InputSink),
 }
 
 /// An opening under way.
@@ -113,6 +117,9 @@ impl Opening {
         match self.want.after {
             After::Printed { .. } => "the path the pane printed".into(),
             After::SentHome => "home, since this folder has gone".into(),
+            After::Project(..) => {
+                format!("project {}", crate::paths::display_tilde(&self.want.path))
+            }
             _ => crate::paths::display_tilde(&self.want.path),
         }
     }
@@ -172,6 +179,17 @@ pub struct Found {
     pub said: Option<String>,
 }
 
+impl Found {
+    const fn only(read: FolderRead) -> Self {
+        Self {
+            read,
+            row: None,
+            printed: None,
+            said: None,
+        }
+    }
+}
+
 /// An opening's read, for a worker.
 #[derive(Debug)]
 pub struct FolderOpen {
@@ -220,14 +238,8 @@ impl FolderOpen {
                     said: None,
                 });
             }
-            Place::NotAFolder => {
-                return Ok(Found {
-                    read: FolderRead::NotAFolder,
-                    row: None,
-                    printed: None,
-                    said: None,
-                });
-            }
+            Place::NotAFolder => return Ok(Found::only(FolderRead::NotAFolder)),
+            Place::Project(found) => return Ok(Found::only(FolderRead::Project(found))),
         };
         let read = self.request.read()?;
         Ok(Found {

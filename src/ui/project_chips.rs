@@ -46,13 +46,28 @@ pub struct ProjectChips {
     pub pulse: Color,
 }
 
-/// The glyph for `attention`, the tab dots' own, in mono too: a red `■`
-/// blocked, a teal `■` a done not yet seen, a `●` in `pulse` working and a
-/// hollow `○` waiting, which never pulses and is uncoloured in mono.
+impl ProjectAttention {
+    /// What it says in words, on the agent board and in a notification alike.
+    pub const fn words(self) -> &'static str {
+        match self {
+            Self::Waiting => "waiting",
+            Self::Working => "working",
+            Self::UnseenDone => "finished",
+            Self::Blocked => "needs you",
+        }
+    }
+}
+
+/// The glyph for `attention`, wherever an agent's state is drawn, its tab's dot
+/// included: a red `■` blocked, a teal `■` a done, a `●` in `pulse` working and a
+/// hollow `○` waiting, which never pulses and is uncoloured in mono. Mono
+/// can't tell red from teal, so there a done is a `◊`, which isn't one of the
+/// characters some terminals draw two columns wide.
 pub fn glyph(attention: ProjectAttention, pulse: Color, theme: &Theme) -> Span<'static> {
     let bold = |fg| Style::default().fg(fg).add_modifier(Modifier::BOLD);
     match attention {
         ProjectAttention::Blocked => Span::styled("\u{25a0}", bold(BLOCKED_RED)),
+        ProjectAttention::UnseenDone if theme.mono => Span::styled("\u{25ca}", bold(theme.take)),
         ProjectAttention::UnseenDone => Span::styled("\u{25a0}", bold(theme.take)),
         ProjectAttention::Working => Span::styled("\u{25cf}", bold(pulse)),
         ProjectAttention::Waiting if theme.mono => Span::raw("\u{25cb}"),
@@ -62,6 +77,13 @@ pub fn glyph(attention: ProjectAttention, pulse: Color, theme: &Theme) -> Span<'
 
 /// The narrowest a label is cut to, its ellipsis included.
 const MIN_CUT: usize = 4;
+
+/// The most columns a label takes while every chip shows.
+#[derive(Clone, Copy)]
+struct LabelCaps {
+    in_view: usize,
+    others: usize,
+}
 
 /// The segment's spans, each with the part of it a click lands on: a
 /// project's chip, or the collapsed count.
@@ -118,8 +140,9 @@ const TAB_EDGE: &str = "\u{e0b0}";
 
 impl ProjectChips {
     /// The segment in at most `room` columns, the first that fits of: every
-    /// chip; every chip with the longer labels cut to one length, no shorter
-    /// than [`MIN_CUT`]; the project in view with its place among them
+    /// chip; every chip with the longer labels cut, to one length and no
+    /// shorter than [`MIN_CUT`], and once they are that short the label of
+    /// the project in view cut as far; the project in view with its place among them
     /// (`2/4`) and the others' most urgent glyph, its label cut to fit. Else
     /// the project in view's label cut to the room, with a red `■` while
     /// another project is blocked: a blocked agent elsewhere is what the
@@ -132,33 +155,51 @@ impl ProjectChips {
     /// its cell, blank while there is nothing to show, and which step is
     /// drawn doesn't depend on them.
     pub fn spans(&self, room: usize, most: usize, theme: &Theme) -> ChipSpans {
-        if let Some(cap) = self.label_cap(room, theme) {
-            return self.every_chip(cap, theme);
+        if let Some(caps) = self.label_caps(room, theme) {
+            return self.every_chip(caps, theme);
         }
         self.collapsed(room, theme)
             .unwrap_or_else(|| self.alone(room, most, theme))
     }
 
-    /// The longest a label may be for every chip to fit `room`: the widest
-    /// label's width when they all fit whole, else the longest cut, no
-    /// shorter than [`MIN_CUT`], that fits. `None` when even that doesn't.
-    fn label_cap(&self, room: usize, theme: &Theme) -> Option<usize> {
+    /// The columns every chip takes beside the labels: a space and a cell
+    /// after each, and a parting between two.
+    fn around_labels(&self, theme: &Theme) -> usize {
         let count = self.chips.len();
-        // A space and a cell after each label, and a parting between chips.
-        let partings = super::display_width(parting(theme)) * count.saturating_sub(1);
-        let budget = room.checked_sub(2 * count + partings)?;
-        let widths: Vec<usize> = self
-            .chips
-            .iter()
-            .map(|c| super::display_width(&c.label))
-            .collect();
-        let widest = widths.iter().copied().max().unwrap_or(0);
-        (widest.min(MIN_CUT)..=widest)
-            .rev()
-            .find(|&cap| widths.iter().map(|w| (*w).min(cap)).sum::<usize>() <= budget)
+        2 * count + super::display_width(parting(theme)) * count.saturating_sub(1)
     }
 
-    /// Every chip as `label glyph`, each label in at most `cap` columns,
+    /// The longest labels with which every chip fits `room`: whole when they
+    /// all fit, else the others' cut, and the one in view's only once theirs
+    /// is at [`MIN_CUT`]. `None` when they don't fit with every label that
+    /// short.
+    fn label_caps(&self, room: usize, theme: &Theme) -> Option<LabelCaps> {
+        let budget = room.checked_sub(self.around_labels(theme))?;
+        let others: Vec<usize> = self
+            .others()
+            .map(|c| super::display_width(&c.label))
+            .collect();
+        let widest = others.iter().copied().max().unwrap_or(0);
+        let in_view = self.active_width();
+        let cut_to = |cap: usize| others.iter().map(|w| (*w).min(cap)).sum::<usize>();
+        let shortest = widest.min(MIN_CUT);
+        if let Some(cap) = (shortest..=widest)
+            .rev()
+            .find(|&cap| cut_to(cap) + in_view <= budget)
+        {
+            return Some(LabelCaps {
+                in_view,
+                others: cap,
+            });
+        }
+        let left = budget.checked_sub(cut_to(shortest))?;
+        (left >= in_view.min(MIN_CUT)).then_some(LabelCaps {
+            in_view: left,
+            others: shortest,
+        })
+    }
+
+    /// Every chip as `label glyph`, each label in at most its `caps` columns,
     /// [`PARTING`]s between them: the one in view bold, the others dim, and
     /// the parting neither, to stand out from both. A click lands on a chip
     /// anywhere between its partings, spaces and glyph too, but not on a
@@ -166,7 +207,7 @@ impl ProjectChips {
     /// in [`in_view`]'s colours, out to the spaces either side of it, its
     /// parting's or the bar's padding ([`ChipSpans::edges`]), entered and left
     /// by [`TAB_EDGE`]s in colour.
-    fn every_chip(&self, cap: usize, theme: &Theme) -> ChipSpans {
+    fn every_chip(&self, caps: LabelCaps, theme: &Theme) -> ChipSpans {
         let mut spans = ChipSpans::default();
         let last = self.chips.len().saturating_sub(1);
         let mut before = Style::default();
@@ -185,6 +226,11 @@ impl ProjectChips {
             } else {
                 spans.edges[0] = pill;
             }
+            let cap = if chip.active {
+                caps.in_view
+            } else {
+                caps.others
+            };
             let drawn = label(chip, cap);
             let drawn = Span::styled(drawn.content, pill.patch(drawn.style));
             spans.push(drawn, part);
@@ -305,7 +351,7 @@ fn label(chip: &ProjectChip, cap: usize) -> Span<'static> {
 /// `label` in at most `columns`, its middle given up for an ellipsis when it
 /// doesn't fit: a third for the head and the rest for the tail, since a
 /// project's siblings often share its start (`web-api`, `web-app`).
-fn cut(label: &str, columns: usize) -> String {
+pub(super) fn cut(label: &str, columns: usize) -> String {
     if super::display_width(label) <= columns {
         return label.to_owned();
     }
@@ -415,8 +461,10 @@ mod tests {
         assert_eq!(text(&quiet.spans(9, 100, &theme)), "a-\u{2026}ject  ");
     }
 
-    /// The glyphs are the tab dots': shape and colour, and in mono only the
-    /// waiting `○` drops its colour, as on the dot.
+    /// The glyphs are the tab dots': shape and colour. In mono the waiting `○`
+    /// drops its colour, as on the dot, and no two share a shape: the done's
+    /// is `◊`, one column wide even in a terminal that draws East Asian
+    /// ambiguous characters in two.
     #[test]
     fn each_attention_has_the_tab_dots_glyph() {
         let theme = Theme::default();
@@ -442,6 +490,11 @@ mod tests {
         );
         let span = glyph(Waiting, Color::Red, &mono);
         assert_eq!((span.content.as_ref(), span.style.fg), ("○", None));
+        let shapes = [Blocked, UnseenDone, Working, Waiting]
+            .map(|attention| glyph(attention, Color::Red, &mono).content);
+        assert_eq!(shapes, ["■", "◊", "●", "○"]);
+        let done = unicode_width::UnicodeWidthStr::width_cjk(shapes[1].as_ref());
+        assert_eq!(done, 1);
     }
 
     /// The segment is as wide whatever the agents are doing, at every step it
@@ -514,11 +567,11 @@ mod tests {
     }
 
     /// Where every chip doesn't fit whole, each keeps its chip, the longer
-    /// labels cut to one length in the middle, so siblings sharing a start
-    /// stay told apart; only below a cut of `MIN_CUT` columns do the chips
-    /// collapse, the label in view cut to fit.
+    /// labels cut in the middle, so siblings sharing a start stay told apart,
+    /// the one in view last; only below a cut of `MIN_CUT` columns do the
+    /// chips collapse, the label in view cut to fit.
     #[test]
-    fn a_middle_width_cuts_every_label_to_one_length() {
+    fn a_middle_width_cuts_the_label_in_view_last() {
         let theme = Theme::default();
         let c = chips(&[
             ("spyc", Some(Blocked), false),
@@ -539,8 +592,13 @@ mod tests {
             ("web-app", None, true),
             ("docs", None, false),
         ]);
-        let cut = text(&siblings.spans(25, 100, &theme));
-        assert_eq!(cut, format!("w\u{2026}pi   {t} w\u{2026}pp   {t} docs  "));
+        let at = |room| text(&siblings.spans(room, 100, &theme));
+        assert_eq!(at(28), format!("w\u{2026}api   {t} web-app   {t} docs  "));
+        assert_eq!(at(27), format!("w\u{2026}pi   {t} web-app   {t} docs  "));
+        assert_eq!(
+            at(25),
+            format!("w\u{2026}pi   {t} w\u{2026}app   {t} docs  ")
+        );
     }
 
     /// Projects are parted by a chevron, powerline's own between the parts of

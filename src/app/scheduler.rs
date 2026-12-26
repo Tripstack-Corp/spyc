@@ -121,6 +121,10 @@ pub enum Deadline {
     /// A frame that only shows output, held for its pace (`run/pace.rs`).
     /// Armed only while one is owed, so idle stays 0 dps. PRE-recv.
     PaneFrame,
+    /// The agent board: wake when an age on it next reads differently, at most
+    /// once a minute. Armed only while the board is in view, so a closed one
+    /// costs nothing. PRE-recv (`settle_agent_board`).
+    AgentBoard,
 }
 
 /// Run()-local deadline scheduler. **Advisory** — it only computes the

@@ -420,8 +420,10 @@ impl App {
     /// calm teal when Done ("finished, waiting for the next prompt") — a steady
     /// hollow `○` when Waiting on background work that will wake it, a quiet
     /// `·` when Idle, and `None` for a non-agent tab. Circle = live, square =
-    /// stopped, hollow = not working this moment, so shape (not just colour)
-    /// tells them apart.
+    /// stopped, hollow = not working this moment, and in mono Done is a `◊`, so
+    /// shape (not just colour) tells them apart. All but Idle's and Error's are
+    /// [`glyph`](crate::ui::project_chips::glyph)'s, as a project's chip and the
+    /// agent board have them.
     /// The glyph is TIGHT (no leading
     /// space) — the caller renders it right against the `[N*]` bracket so it's
     /// unambiguously that tab's, replacing the redundant `+`. PURE — reads the
@@ -433,57 +435,32 @@ impl App {
         phase_offset: u64,
     ) -> Option<ratatui::text::Span<'static>> {
         use crate::pane::AgentActivity;
+        use crate::ui::project_chips::{BLOCKED_RED, ProjectAttention, glyph};
         use ratatui::style::{Modifier, Style};
         use ratatui::text::Span;
-        match activity {
-            AgentActivity::Unknown => None,
-            AgentActivity::Idle => Some(Span::styled(
-                "·",
-                Style::default().fg(self.view.theme.status_suffix),
-            )),
-            AgentActivity::Working => Some(Span::styled(
-                "\u{25cf}", // ●
-                Style::default()
-                    .fg(self
-                        .spicy_pulse_color(self.view.agent_anim_frame.wrapping_add(phase_offset)))
-                    .add_modifier(Modifier::BOLD),
-            )),
-            // Blocked = "needs me": a STEADY hot-red SQUARE `■` (not the pulse,
-            // not a circle) so it reads as a stopped, attention-grabbing state.
-            AgentActivity::Blocked => Some(Span::styled(
-                "\u{25a0}", // ■
-                Style::default()
-                    .fg(crate::ui::project_chips::BLOCKED_RED)
-                    .add_modifier(Modifier::BOLD),
-            )),
+        let theme = &self.view.theme;
+        let shown = match activity {
+            AgentActivity::Unknown => return None,
+            AgentActivity::Idle => {
+                let style = Style::default().fg(theme.status_suffix);
+                return Some(Span::styled("·", style));
+            }
             // Error = a program reported it failed (OSC 7501): a STEADY hot-red
             // `✕`, as urgent as Blocked but a different shape, so "it broke"
             // and "it asks" read apart.
-            AgentActivity::Error => Some(Span::styled(
-                "\u{2715}", // ✕
-                Style::default()
-                    .fg(crate::ui::project_chips::BLOCKED_RED)
-                    .add_modifier(Modifier::BOLD),
-            )),
-            // Done = finished a turn, waiting for the next prompt: a calm teal
-            // SQUARE `■` — settled (square, not the live circle).
-            AgentActivity::Done => Some(Span::styled(
-                "\u{25a0}", // ■
-                Style::default()
-                    .fg(self.view.theme.take)
-                    .add_modifier(Modifier::BOLD),
-            )),
-            // Waiting = not the user's turn: a steady HOLLOW circle `○`, in the
-            // calm directory blue. Mono drops the colour; the shape carries it.
-            AgentActivity::Waiting => Some(Span::styled(
-                "\u{25cb}", // ○
-                if self.view.theme.mono {
-                    Style::default()
-                } else {
-                    Style::default().fg(self.view.theme.dir)
-                },
-            )),
-        }
+            AgentActivity::Error => {
+                let style = Style::default()
+                    .fg(BLOCKED_RED)
+                    .add_modifier(Modifier::BOLD);
+                return Some(Span::styled("\u{2715}", style)); // ✕
+            }
+            AgentActivity::Working => ProjectAttention::Working,
+            AgentActivity::Blocked => ProjectAttention::Blocked,
+            AgentActivity::Done => ProjectAttention::UnseenDone,
+            AgentActivity::Waiting => ProjectAttention::Waiting,
+        };
+        let frame = self.view.agent_anim_frame.wrapping_add(phase_offset);
+        Some(glyph(shown, self.spicy_pulse_color(frame), theme))
     }
 
     /// Map a "spicy pulse" frame to a warm pepper-heat colour, so the Working dot
@@ -520,17 +497,22 @@ impl App {
     /// Status-bar header: the left (path / view name) and right
     /// (status tags) halves of the top line, per current view.
     pub(super) fn header_parts(&self) -> (String, status_flags::Suffix) {
-        self.header_parts_with(true)
+        self.header_parts_with(true, true)
     }
 
     /// [`Self::header_parts`], the background tasks' tag left out of the
-    /// suffix unless `tasks`.
-    pub(super) fn header_parts_with(&self, tasks: bool) -> (String, status_flags::Suffix) {
+    /// suffix unless `tasks`, and who claimed the cursor's file unless
+    /// `claimed`.
+    pub(super) fn header_parts_with(
+        &self,
+        tasks: bool,
+        claimed: bool,
+    ) -> (String, status_flags::Suffix) {
         match self.state.cur().view {
             View::Dir => (
                 crate::paths::display_tilde(&self.state.cur().listing.dir),
                 {
-                    let mut suffix = self.flags_suffix(tasks);
+                    let mut suffix = self.flags_suffix(tasks, claimed);
                     // `TopList` zoom collapses the pane (no divider), so its
                     // zoom cue can't ride the pane divider like `BottomPane`'s
                     // does — surface it here, the same fallback the bg-task tag
@@ -573,8 +555,9 @@ impl App {
     }
 
     /// The focused column's state as the status bar's suffix words it in a
-    /// directory, before the zoom cue; the tasks' tag only with `tasks`.
-    fn flags_suffix(&self, tasks: bool) -> status_flags::Suffix {
+    /// directory, before the zoom cue; the tasks' tag only with `tasks`,
+    /// and who claimed the cursor's file only with `claimed`.
+    fn flags_suffix(&self, tasks: bool, claimed: bool) -> status_flags::Suffix {
         let col = self.state.cur();
         // A deleted file's row is no entry of the directory.
         let shown = col.rows.iter().filter(|row| !row.deleted).count();
@@ -600,6 +583,7 @@ impl App {
                 };
                 format!("{}{ro}{pending}", mount.format().label())
             });
+        let claimed = self.claimed_field().filter(|_| claimed);
         let ignore = &self.state.active_project().config.ignore_masks;
         let mask = |on, group| status_flags::MaskFlag {
             on,
@@ -618,6 +602,7 @@ impl App {
                 sort: col.sort_order,
                 sort_reversed: col.sort_reversed,
                 archive: archive_tag.as_deref(),
+                claimed: claimed.as_ref(),
                 bg: bg_tag.as_deref(),
             },
             self.state.status_flags(),
@@ -666,13 +651,14 @@ impl App {
     }
 
     /// Record where the status bar drew the tasks' tag, given where the bar
-    /// drew its suffix. The tag is the suffix's last field, right before the
+    /// drew its suffix, and whether that says who `claimed` the cursor's file. The tag is the suffix's last field, right before the
     /// bracket that closes its flags (`[… bg:1●]`), in either form; anything
     /// after that bracket was added later.
     pub(super) fn record_status_bar_tasks(
         &self,
         rect: ratatui::layout::Rect,
         drawn: Option<crate::ui::status::SuffixAt>,
+        claimed: bool,
     ) {
         let (Some(drawn), Some(tag)) = (drawn, self.status_bar_tasks_tag()) else {
             return;
@@ -680,7 +666,7 @@ impl App {
         if self.state.cur().view != View::Dir {
             return;
         }
-        let suffix = self.flags_suffix(true);
+        let suffix = self.flags_suffix(true, claimed);
         let form = if drawn.short {
             suffix.short.as_deref()
         } else {

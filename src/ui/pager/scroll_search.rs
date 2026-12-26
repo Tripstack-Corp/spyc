@@ -2,6 +2,8 @@
 //! clamping + jumps, position indicator, incremental `/` search, and the
 //! whitespace/wrap/markdown toggles. Split from `pager` verbatim.
 
+use ratatui::text::Line;
+
 use super::{PagerView, Search, VisualKind};
 
 use super::layout::{partition_lines_static, visual_rows_capped};
@@ -20,6 +22,35 @@ struct ContentEnd {
 /// The footer prompt sigil for a search's direction: `?` backward, `/` forward.
 const fn search_sigil(backward: bool) -> char {
     if backward { '?' } else { '/' }
+}
+
+/// The indices of the `lines` a search for `query` finds, in order.
+pub(super) fn matching_lines<'a>(
+    lines: impl IntoIterator<Item = &'a Line<'static>>,
+    query: &str,
+) -> Vec<usize> {
+    let needle = query.to_lowercase();
+    // Reuse one plain-text scratch buffer across the whole buffer rather
+    // than allocating a fresh `line_plain_text` String per line. (The
+    // lowercase still allocates once per line — `to_lowercase` is kept
+    // for its exact, full-string casing semantics — so this is 1 alloc
+    // per line instead of 2, which matters on a large file pager where a
+    // single search commit scans every line.)
+    let mut plain = String::new();
+    lines
+        .into_iter()
+        .enumerate()
+        .filter(|(_, line)| {
+            #[cfg(test)]
+            super::layout::text_read::copied(line);
+            plain.clear();
+            for span in &line.spans {
+                plain.push_str(&span.content);
+            }
+            plain.to_lowercase().contains(&needle)
+        })
+        .map(|(i, _)| i)
+        .collect()
 }
 
 impl PagerView {
@@ -51,8 +82,8 @@ impl PagerView {
         let old_scroll = self.scroll;
         let old_total = self.lines.len();
         let new_total = alt.len();
-        let current = std::mem::replace(&mut self.lines, alt);
-        self.alt_lines = Some(current);
+        let current = std::mem::replace(&mut self.lines, alt.into());
+        self.alt_lines = Some(current.into());
         self.markdown_rendered = !self.markdown_rendered;
 
         let restored = self.saved_alt_scroll.take().unwrap_or_else(|| {
@@ -75,7 +106,7 @@ impl PagerView {
         true
     }
 
-    pub const fn line_count(&self) -> usize {
+    pub fn line_count(&self) -> usize {
         self.lines.len()
     }
 
@@ -347,27 +378,7 @@ impl PagerView {
         if query.is_empty() {
             return true;
         }
-        let needle = query.to_lowercase();
-        // Reuse one plain-text scratch buffer across the whole buffer rather
-        // than allocating a fresh `line_plain_text` String per line. (The
-        // lowercase still allocates once per line — `to_lowercase` is kept
-        // for its exact, full-string casing semantics — so this is 1 alloc
-        // per line instead of 2, which matters on a large file pager where a
-        // single search commit scans every line.)
-        let mut plain = String::new();
-        let matches: Vec<usize> = self
-            .lines
-            .iter()
-            .enumerate()
-            .filter(|(_, line)| {
-                plain.clear();
-                for span in &line.spans {
-                    plain.push_str(&span.content);
-                }
-                plain.to_lowercase().contains(&needle)
-            })
-            .map(|(i, _)| i)
-            .collect();
+        let matches = matching_lines(&self.lines, &query);
         if matches.is_empty() {
             return false;
         }
@@ -382,6 +393,41 @@ impl PagerView {
             backward,
         };
         true
+    }
+
+    /// Search the lines again after they were replaced, so `n` and `N` go to
+    /// lines that match now. The search goes on from the picker's cursor, or
+    /// the top of the view: from its line if that matches, else `n` goes to
+    /// the nearest match in the search's direction. With no match left the
+    /// search ends.
+    pub fn find_matches_again(&mut self) {
+        let Search::Active {
+            query, backward, ..
+        } = &self.search
+        else {
+            return;
+        };
+        let backward = *backward;
+        let found = matching_lines(&self.lines, query);
+        if found.is_empty() {
+            self.search = Search::Off;
+            return;
+        }
+        let from = self.picker_cursor.unwrap_or(self.scroll);
+        let at = found.binary_search(&from).unwrap_or_else(|next| {
+            if backward {
+                next % found.len()
+            } else {
+                next.checked_sub(1).unwrap_or(found.len() - 1)
+            }
+        });
+        if let Search::Active {
+            matches, cursor, ..
+        } = &mut self.search
+        {
+            *matches = found;
+            *cursor = at;
+        }
     }
 
     /// Pick the match-list cursor for a freshly committed search, relative to
@@ -521,6 +567,11 @@ impl PagerView {
             ),
             _ => (false, false),
         }
+    }
+
+    /// Whether a search has marked the lines it hit.
+    pub(super) const fn is_searched(&self) -> bool {
+        matches!(self.search, Search::Active { .. })
     }
 
     /// Current search status for the footer line (e.g. `/foo 3/17`).

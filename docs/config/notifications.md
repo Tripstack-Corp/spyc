@@ -44,8 +44,8 @@ own, names the form it shows:
 
 Claude's "needs your permission" notice names no tool, so the wait keeps the
 label of the request before it. The same label ends the agent HUD's activity
-row, and `Space !` flashes it where it lands: `tab 2: Bash`. It goes when you
-answer.
+row, and `Space !` flashes it with its kind where it lands: `tab 2: permission:
+Bash`. It goes when you answer.
 
 The label comes from the hook's metadata or the form's kind alone: never what
 the tool would act on, and never the agent's own note, since a desktop

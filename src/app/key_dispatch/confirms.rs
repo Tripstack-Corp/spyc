@@ -92,7 +92,7 @@ impl App {
             | PromptKind::PaneNewTabCwd
             | PromptKind::PaneRenameTab
             | PromptKind::WorktreeNewBranch
-            | PromptKind::WorktreeDeleteConfirm
+            | PromptKind::WorktreeDeleteConfirm(_)
             | PromptKind::Limit
             | PromptKind::Command
             | PromptKind::ProjectOpen => return None,

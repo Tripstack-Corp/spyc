@@ -20,7 +20,9 @@ quick-select and `y` in the pager are the mouse-free yank paths.
   rest, as `.` opens it from the keyboard. A Makefile's menu (`GNUmakefile`,
   `makefile` or `Makefile`) starts with `make target …`, which opens the make
   menu of its targets; a click on a target runs it ([Make
-  targets](shell.md#make-targets)). Inside a mounted archive the menu ends
+  targets](shell.md#make-targets)). A file an agent [has
+  claimed](../AGENT_ORCHESTRATION.md#inspecting-it) starts with a row that
+  goes to that agent's tab. Inside a mounted archive the menu ends
   with `:archive write` and `:archive discard`, while it has changes, and
   `:archive unmount` ([Archives](archives.md)).
 - **On the pane**, while its program runs, the pane takes the keyboard and
@@ -137,10 +139,11 @@ a click on a pager menu's "close the pager" no longer names `q`. What you have
 learned is yours, kept across runs and projects: `:hints` lists the actions
 and pager rows whose hint has faded, and `:hints reset` brings every hint
 back. The menus themselves never fade; each row keeps
-its key. Until you first open an object's menu, the status bar ends with
-`. menu`, the key that opens one. `[ui] menu_hints` sets how many presses it
-takes, or keeps the hints for good, or turns them off
-([configuration](../../CONFIGURATION.md)).
+its key. The key that opens one is among those the idle prompt row shows; where
+the row is too narrow to show it, or a zoomed pane has the row, the status bar
+ends with `. menu` until you first open an object's menu. `[ui] menu_hints` sets how many presses it
+takes, or keeps the hints for good, or turns them off, and `:hints off` turns
+them off for this run ([configuration](../../CONFIGURATION.md)).
 
 ## Selecting and copying
 

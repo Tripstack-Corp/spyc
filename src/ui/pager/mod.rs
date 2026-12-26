@@ -5,8 +5,11 @@
 //! info. Arbitrary terminal-output viewing lives here too, with ANSI
 //! colours preserved via `ansi-to-tui`.
 
+use std::collections::VecDeque;
+
 use ratatui::text::Line;
 
+mod above;
 mod construct;
 mod display_only;
 mod layout;
@@ -50,6 +53,7 @@ pub enum PickerKind {
     Sessions,
     History,
     JumpHistory,
+    Agents,
 }
 
 /// Where to render the pager. v1.5 introduces this so the same
@@ -195,7 +199,8 @@ pub struct PagerView {
     pub title: String,
     /// Pre-styled lines. ANSI escapes in source are already converted to
     /// styled spans; plain text becomes a single unstyled span per line.
-    pub lines: Vec<Line<'static>>,
+    /// Double-ended, so that lines can go above these at their own cost.
+    pub lines: VecDeque<Line<'static>>,
     /// Top line currently shown in the viewport (0-indexed). `usize`, not
     /// `u16`: a `u16` silently capped every pager at 65 535 lines, so content
     /// in a longer file (a big log, a generated source file) was unreachable
@@ -270,11 +275,16 @@ pub struct PagerView {
     /// while its own pager is the one in view, never on a pager opened over
     /// it: the help, an older buffer, a worker's late pager.
     pub picker: Option<PickerKind>,
+    /// The agent board's rows, on the pager that shows them: `lines` is drawn
+    /// from these and the two change together.
+    pub agent_board: Option<crate::ui::agent_board::Board>,
     /// When set, render a vi cursor on the picker line at this column offset.
     /// Used by the history editor to show the editing cursor inline.
     pub picker_edit_cursor: Option<(usize, crate::ui::line_edit::Mode)>,
     /// When true, suppress [EOF] and tilde markers (content is still arriving).
     pub streaming: bool,
+    /// Lines are still to come above the first one ([`Self::set_more_above`]).
+    pub more_above: bool,
     /// True when the last line of `lines` is already an EOF marker
     /// (appended by the capture-finish / task-viewer paths). When
     /// set, the render-time `[EOF]` push is suppressed so it doesn't

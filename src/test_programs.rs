@@ -238,6 +238,16 @@ pub fn waits_then_prints_and_copies_to(go: &Path, n: u64, out: &Path) -> String 
     ))
 }
 
+/// A pane's command that waits for `go` to exist, runs what it says and reads
+/// its input until that ends: what it paints comes once its pane has its size.
+pub fn runs_once_written(go: &Path) -> String {
+    sh_c(&capped(&format!(
+        "{}; . {} || exit 1; exec cat >/dev/null",
+        held_until(go),
+        go.display()
+    )))
+}
+
 /// Prints `READY` and reads 500 bytes at most every 20 ms, as a program
 /// that works on what it reads does, adding them to `out`, the terminal raw
 /// and silent.
@@ -822,6 +832,7 @@ fn waiting_for_go(dir: &Path) -> Vec<Program> {
     let copies = waits_then_prints_and_copies_to(&go, 1000, &dir.join("file"));
     vec![
         p("marks_then_waits_for", marks_then_waits_for(&go), Term),
+        p("runs_once_written", runs_once_written(&go), Term),
         p("waits_then_prints_and_copies_to", copies, Term),
     ]
 }
