@@ -341,13 +341,16 @@ mod tests {
     #[test]
     fn a_long_fork_still_shows_what_it_inherited() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let before = meta(PARENT, None) + &user("inherited");
+        let noise = |n| {
+            format!(
+                "{{\"type\":\"turn_context\",\"n\":\"{}\"}}\n",
+                "x".repeat(1000)
+            )
+            .repeat(n)
+        };
+        let before = meta(PARENT, None) + &user("inherited") + &noise(10);
         rollout(tmp.path(), PARENT, &before);
-        let noise = format!(
-            r#"{{"type":"turn_context","payload":{{"summary":"{}"}}}}"#,
-            "x".repeat(5 << 20)
-        ) + "\n";
-        let own = meta(FORK, Some((PARENT, before.len()))) + &noise + &user("the fork's own");
+        let own = meta(FORK, Some((PARENT, before.len()))) + &noise(5000) + &user("the fork's own");
         let fork = rollout(tmp.path(), FORK, &own);
         let lines = super::super::codex_transcript::render_transcript_doc(
             &fork,

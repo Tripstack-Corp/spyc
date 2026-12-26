@@ -372,6 +372,26 @@ fn a_command_that_ends_much_later_shows_once() {
     assert_eq!(shown, ["c1", "m0", "m2", "o1"]);
 }
 
+/// A result too long to read leaves a line that says so while calls show, and
+/// none while they are hidden.
+#[test]
+fn a_result_too_long_to_read_is_only_mentioned_while_calls_show() {
+    let home = tempfile::tempdir().unwrap();
+    let result = json!({"type": "function_call_output", "call_id": "call-1",
+                        "output": "x".repeat(17 << 20)});
+    let jsonl = [
+        prompt(0, "before"),
+        line(2, Some(1), "response_item", &result),
+        prompt(2, "after"),
+    ];
+    let path = rollout(home.path(), PARENT, &jsonl.concat());
+    for tools in [true, false] {
+        let doc = joined(parts_of(&path, Sizes::VIEW, tools, || ()));
+        let said = text_of(&doc).iter().any(|l| l.contains("too long to show"));
+        assert_eq!(said, tools);
+    }
+}
+
 /// A rollout cut short or written over while it is read leaves what came, and
 /// the view says so; the parent of a fork, the same.
 #[test]
