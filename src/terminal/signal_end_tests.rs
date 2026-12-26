@@ -16,10 +16,11 @@ use rustix::io::Errno;
 use rustix::termios::{LocalModes, OutputModes, tcgetattr};
 use spyc_jar::last_word;
 
-use super::super::{own_terminal, restore_on_signal, set_raw, stash_restore, terminal_restore_seq};
+use super::super::{
+    own_terminal, restore_on_signal, set_modes, set_raw, stash_restore, terminal_restore_seq,
+};
 use super::LastWords;
 use crate::fork_lock::Fork as _;
-use crate::signals_elsewhere::SignalsElsewhere;
 use crate::term_out::TermOut;
 
 /// What the process on the terminal does.
@@ -54,12 +55,19 @@ fn a_process_on_a_terminal() {
         super::install_signal_handlers();
     }
     set_raw(std::io::stdin()).unwrap();
-    // A thread that waits for the writer, but the writer itself, takes the signal.
-    let elsewhere = (case == "a frame under way, no one else").then(SignalsElsewhere::now);
     let mut out = TermOut::default();
     out.write_all(BEGIN).unwrap();
+    out.flush().unwrap();
+    crate::term_out::drain();
     match case.as_str() {
-        "a frame under way" | "a frame under way, no one else" => {
+        "a frame, then the writer asked" => {
+            out.write_all(&vec![b'x'; FRAME]).unwrap();
+            out.flush().unwrap();
+            let asked = at.join("asked");
+            let asks = move || std::fs::write(asked, keeps_them_off().to_string()).unwrap();
+            assert!(crate::term_out::frame_waits(asks));
+        }
+        "a frame under way" => {
             out.write_all(&vec![b'x'; FRAME]).unwrap();
             out.flush().unwrap();
             // The next one waits behind it.
@@ -67,13 +75,10 @@ fn a_process_on_a_terminal() {
             out.flush().unwrap();
         }
         "full" => {
-            out.flush().unwrap();
-            crate::term_out::drain();
             let mut terminal = File::from(own_terminal().unwrap());
             while terminal.write(b"xxxxxxx").is_ok() {}
         }
         "drawing" => {
-            out.flush().unwrap();
             std::thread::spawn(move || {
                 last_word::keep_the_signals_off();
                 loop {
@@ -83,10 +88,38 @@ fn a_process_on_a_terminal() {
                 }
             });
         }
-        _ => {
-            out.flush().unwrap();
-            crate::term_out::drain();
+        "full, and a thread beside it" => {
+            let mut terminal = File::from(own_terminal().unwrap());
+            while terminal.write(b"xxxxxxx").is_ok() {}
+            std::thread::spawn(|| std::thread::sleep(crate::patience::HANG_GUARD));
         }
+        "its modes being set" => {
+            let (setting, at_it) = std::sync::mpsc::channel();
+            let go = at.join("go");
+            std::thread::spawn(move || {
+                set_modes(|| {
+                    setting.send(()).unwrap();
+                    let looked = || go.exists();
+                    crate::patience::until("go", Duration::from_millis(5), looked);
+                    set_raw(std::io::stdin()).unwrap();
+                });
+            });
+            at_it.recv().unwrap();
+        }
+        "a program about to start" => {
+            use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
+            let mut program = Command::new("true");
+            // SAFETY: `raise` is async-signal-safe.
+            unsafe {
+                program.pre_exec(|| {
+                    libc::raise(SIGTERM);
+                    Ok(())
+                });
+            }
+            let ended = program.fork_spawn().unwrap().wait().unwrap();
+            assert_eq!(ended.into_raw() >> 8, 128 + SIGTERM);
+        }
+        _ => {}
     }
     let cut = at.join("cut");
     std::thread::spawn(move || {
@@ -95,12 +128,19 @@ fn a_process_on_a_terminal() {
         std::fs::write(cut, "").unwrap();
     });
     std::fs::write(at.join("ready"), "").unwrap();
-    crate::patience::until("the test looked", Duration::from_millis(5), || {
-        elsewhere.is_none() || at.join("go").exists()
-    });
-    drop(elsewhere);
     std::thread::sleep(crate::patience::HANG_GUARD);
     panic!("nothing ended it");
+}
+
+/// Whether neither signal comes to this thread.
+fn keeps_them_off() -> bool {
+    // SAFETY: `sigset_t` is plain data, for which zeroes are a value, and each call is
+    // handed a set that lives across it.
+    unsafe {
+        let mut off: libc::sigset_t = std::mem::zeroed();
+        libc::pthread_sigmask(libc::SIG_BLOCK, std::ptr::null(), &raw mut off);
+        [SIGTERM, SIGHUP].map(|signal| libc::sigismember(&raw const off, signal)) == [1, 1]
+    }
 }
 
 /// A process on a terminal that reads only when the test does.
@@ -187,6 +227,16 @@ impl OnATerminal {
         true
     }
 
+    /// How it ends, its terminal not read.
+    fn ended(&mut self) -> Option<i32> {
+        let mut status = None;
+        crate::patience::until("it ends", Duration::from_millis(5), || {
+            status = self.child.try_wait().unwrap();
+            status.is_some()
+        });
+        status.unwrap().code()
+    }
+
     /// Read until the process has gone and the terminal has shown `end` last, or
     /// nothing more for a while: how it ended, and what it drew before `end`.
     fn read_out(&mut self, end: &str) -> (Option<i32>, Vec<u8>) {
@@ -266,13 +316,13 @@ fn a_signal_gives_a_terminal_being_drawn_on_back() {
 /// Its handler would wait there for the thread it stopped.
 #[test]
 fn a_signal_never_comes_to_the_writer() {
-    let mut it = OnATerminal::at("a frame under way, no one else", true);
-    it.signal(SIGTERM);
-    std::thread::sleep(A_WHILE);
-    std::fs::write(it.at.path().join("go"), "").unwrap();
-    let (status, drawn) = it.read_out(&terminal_restore_seq());
-    assert_eq!(status, Some(128 + SIGTERM));
-    assert!(drawn.iter().all(|b| *b == b'x'));
+    let mut it = OnATerminal::at("a frame, then the writer asked", true);
+    let asked = it.at.path().join("asked");
+    crate::patience::until("the writer says", Duration::ZERO, || {
+        it.read();
+        std::fs::read_to_string(&asked).is_ok_and(|said| !said.is_empty())
+    });
+    assert_eq!(std::fs::read_to_string(&asked).unwrap(), "true");
 }
 
 /// A frame that the terminal is long over ends where it is, so that the rest of the
@@ -338,6 +388,55 @@ fn a_signal_gives_a_full_terminal_back_once_it_reads() {
     }
 }
 
+/// The second comes to another thread, the first at it: it doesn't begin on it too.
+#[test]
+fn two_signals_give_a_full_terminal_back_once() {
+    let mut it = OnATerminal::at("full, and a thread beside it", true);
+    for signal in [SIGTERM, SIGHUP] {
+        it.signal(signal);
+        std::thread::sleep(A_WHILE);
+    }
+    let (status, drawn) = it.read_out(&terminal_restore_seq());
+    assert_eq!(status, Some(128 + SIGTERM));
+    assert!(drawn.iter().all(|b| *b == b'x'));
+}
+
+/// Nor does it take over how spyc ends, or start its second again.
+#[test]
+fn a_second_signal_changes_nothing_of_the_first() {
+    let mut it = OnATerminal::at("full, and a thread beside it", false);
+    for signal in [SIGTERM, SIGHUP] {
+        it.signal(signal);
+        std::thread::sleep(A_WHILE);
+    }
+    assert_eq!(it.ended(), Some(128 + SIGTERM));
+}
+
+/// Raw mode that another thread is setting is set before the terminal is given back,
+/// never after.
+#[test]
+fn a_signal_waits_for_the_modes_being_set() {
+    let mut it = OnATerminal::at("its modes being set", true);
+    it.signal(SIGTERM);
+    std::thread::sleep(A_WHILE);
+    assert!(it.child.try_wait().unwrap().is_none(), "it didn't wait");
+    std::fs::write(it.at.path().join("go"), "").unwrap();
+    let (status, _) = it.read_out(&terminal_restore_seq());
+    assert_eq!(status, Some(128 + SIGTERM));
+    assert!(!it.is_raw(), "it is left raw");
+}
+
+/// It is a copy of spyc until its own program begins, with spyc's handler: the terminal
+/// is spyc's still.
+#[test]
+fn a_signal_to_a_program_about_to_start_leaves_the_terminal_as_it_is() {
+    let mut it = OnATerminal::at("a program about to start", true);
+    while it.read() {}
+    assert!(it.seen.ends_with(BEGIN) && it.is_raw());
+    it.signal(SIGTERM);
+    assert_eq!(it.read_out(&terminal_restore_seq()).0, Some(128 + SIGTERM));
+}
+
 /// `spyc attach`'s, which a takeover ends with `SIGTERM`.
 #[test]
 fn a_client_ended_says_why_on_the_terminal_given_back() {
@@ -354,12 +453,14 @@ fn a_terminal_that_never_reads_lets_spyc_end() {
     for case in ["a frame under way", "full"] {
         let mut it = OnATerminal::at(case, false);
         it.signal(SIGTERM);
-        let mut status = None;
-        crate::patience::until("it ends", Duration::from_millis(5), || {
-            status = it.child.try_wait().unwrap();
-            status.is_some()
-        });
-        assert_eq!(status.unwrap().code(), Some(128 + SIGTERM), "{case}");
+        assert_eq!(it.ended(), Some(128 + SIGTERM), "{case}");
         assert!(!it.is_raw(), "{case}: it is left raw");
     }
+}
+
+/// A title or an image that the end cut in the middle would take the restore for more of
+/// its text.
+#[test]
+fn the_restore_ends_a_string_cut_short_first() {
+    assert!(terminal_restore_seq().starts_with("\x1b\\"));
 }
