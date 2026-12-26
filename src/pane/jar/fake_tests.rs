@@ -2,10 +2,9 @@
 
 use std::time::Duration;
 
-use spyc_jar::client::Client;
-use spyc_jar::proto::{self, JarSignal, Msg, Role};
+use spyc_jar::proto::{self, JarSignal, Msg};
 
-use super::fake::{WAIT, fake_jar_with, host_at, host_in_fake_jar};
+use super::fake::{fake_jar_with, host_at, host_in_fake_jar, welcomed_at};
 
 /// How long the bare outbox waits with nothing to send before it pings:
 /// past the test's run, so it writes only what the test sends.
@@ -23,8 +22,7 @@ const HELD_UP: Duration = Duration::from_secs(6);
 #[test]
 fn a_fake_jar_waits_for_an_owner_that_is_held_up() {
     let (_jar, asked) = fake_jar_with(std::process::id(), 0, |socket| {
-        let (client, _welcome) =
-            Client::connect(socket, Role::Owner, WAIT, b"token").expect("the fake jar answers");
+        let (client, _welcome) = welcomed_at(socket);
         let (rx, out) = client
             .split_queued(NO_PING, STALL)
             .expect("the connection's outbox");
@@ -73,8 +71,7 @@ fn a_host_waits_for_a_fake_jar_that_is_held_up() {
 #[test]
 fn a_vanished_fake_jar_takes_no_frame_sent_after() {
     let (jar, (_rx, out)) = fake_jar_with(std::process::id(), 0, |socket| {
-        let (client, _welcome) =
-            Client::connect(socket, Role::Owner, WAIT, b"token").expect("the fake jar answers");
+        let (client, _welcome) = welcomed_at(socket);
         let (rx, out) = client
             .split_queued(NO_PING, STALL)
             .expect("the connection's outbox");
