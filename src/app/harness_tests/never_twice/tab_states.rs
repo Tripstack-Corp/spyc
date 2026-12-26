@@ -175,7 +175,6 @@ fn a_stopped_tab_whose_program_is_killed_isnt_shown_asleep() {
 /// it, and the program ended since: a handover starts nothing for it, as for
 /// any ended one (SPYC-TRAP `handover-starts-no-ended-tab`).
 #[test]
-#[ignore = "red until a handover brings back ended a told tab whose program has ended"]
 fn a_handover_starts_no_tab_told_to_end_that_has_ended() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {

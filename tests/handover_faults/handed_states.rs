@@ -11,7 +11,6 @@ use super::saved_tabs;
 /// shows it ended and starts nothing, as for any program that has ended
 /// (SPYC-TRAP `handover-starts-no-ended-tab`).
 #[test]
-#[ignore = "red until a handover brings back ended a told tab whose program has ended"]
 fn a_handover_starts_no_tab_whose_failed_start_was_told_to_end() {
     let _turn = Turn::take();
     let world = World::new();
