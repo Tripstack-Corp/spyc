@@ -1,9 +1,9 @@
 //! A save in two halves. The [`Draft`] is taken on the loop, and has all that
 //! spyc itself knows, at one moment. What only the disk or another process
 //! says ([`TabReads`]: which conversation a tab is in and its name, where a
-//! shell is now) is read into it by [`Draft::read`]: on a worker for the
-//! debounced autosave, whose reads and write the loop then never waits for,
-//! and in place for a save that is waited for.
+//! shell is now) is read into it by [`Draft::read`], which sorts the columns'
+//! picks too: on a worker for the debounced autosave, whose reads and write
+//! the loop then never waits for, and in place for a save that is waited for.
 //!
 //! The reads come after the moment of the draft, so a tab may have closed by
 //! then: its shell is saved where it started, as one that has ended is.
@@ -15,6 +15,7 @@ use crate::agent::AgentProfile;
 use crate::agent::claude_home::Lookup;
 use crate::pane::TabInfo;
 use crate::pane::tabs::{AsGiven, TabEntry};
+use crate::state::Picks;
 use crate::state::sessions::{AgentKind, Manifest, SavedProject, SavedTab};
 
 /// Conversations already saved for an earlier tab, by the codex home they live
@@ -27,11 +28,19 @@ const BANNER_LINES: usize = 200;
 /// A session as a save records it, but for what its tabs' reads say.
 pub(super) struct Draft {
     pub(super) manifest: Manifest,
-    /// Each project's live tabs' reads, in the order of its tabs.
-    pub(super) reads: Vec<Vec<TabReads>>,
+    /// Each project's, in their order.
+    pub(super) reads: Vec<ProjectReads>,
 }
 
 impl Draft {
+    /// [`Manifest::holds_more_than_tasks`], of the save this becomes: its
+    /// picks aren't in the manifest yet. The right column's come with a split,
+    /// which is more by itself.
+    pub(super) fn holds_more_than_tasks(&self) -> bool {
+        let mut picks = self.reads.iter().filter_map(|p| p.left_picks.as_ref());
+        self.manifest.holds_more_than_tasks() || picks.any(|picks| !picks.is_empty())
+    }
+
     /// Make the reads. They ask the disk and other processes, so off spyc's
     /// first thread where nothing waits for the save.
     pub(super) fn read(self) -> Manifest {
@@ -41,23 +50,40 @@ impl Draft {
         } = self;
         let mut claims = ConversationClaims::new();
         for (project, reads) in manifest.projects.iter_mut().zip(reads) {
-            read_tabs(project, reads, &mut claims);
+            reads.read_into(project, &mut claims);
         }
         manifest
     }
 }
 
-/// Fill in the live tabs of `project`, given none of the conversations `claims`
-/// holds and claiming theirs. Those a restore left unopened are saved as they
-/// were.
-pub(super) fn read_tabs(
-    project: &mut SavedProject,
-    reads: Vec<TabReads>,
-    claims: &mut ConversationClaims,
-) {
-    let live = project.tabs.iter_mut().filter(|tab| !tab.unopened);
-    for (tab, reads) in live.zip(reads) {
-        reads.claim_into(tab, claims);
+/// What a save still has to gather for one project.
+pub(super) struct ProjectReads {
+    /// Its live tabs', in their order.
+    pub(super) tabs: Vec<TabReads>,
+    /// Each column's picks, to be sorted.
+    pub(super) left_picks: Option<Picks>,
+    pub(super) right_picks: Option<Picks>,
+}
+
+impl ProjectReads {
+    /// Fill in `project`: its columns' picks, and its live tabs, given none of
+    /// the conversations `claims` holds and claiming theirs. Those a restore
+    /// left unopened are saved as they were.
+    pub(super) fn read_into(self, project: &mut SavedProject, claims: &mut ConversationClaims) {
+        let right = project.vsplit.as_mut().map(|v| &mut v.right_column);
+        let columns = [
+            (Some(&mut project.left_column), self.left_picks),
+            (right, self.right_picks),
+        ];
+        for (column, picks) in columns {
+            if let (Some(Some(column)), Some(picks)) = (column, picks) {
+                column.picks = picks.sorted();
+            }
+        }
+        let live = project.tabs.iter_mut().filter(|tab| !tab.unopened);
+        for (tab, reads) in live.zip(self.tabs) {
+            reads.claim_into(tab, claims);
+        }
     }
 }
 

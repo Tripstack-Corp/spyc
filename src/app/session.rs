@@ -15,8 +15,8 @@
 //! `pane_tabs.rs`.
 
 use crate::pane::PaneTabs;
-use crate::state::History;
 use crate::state::sessions::{ClosedProject, Manifest, SavedProject, SavedTab, SavedVsplit};
+use crate::state::{History, Picks};
 use crate::ui::line_edit::LineEditor;
 use crate::ui::pager::{self, PagerView};
 
@@ -171,8 +171,9 @@ impl App {
             closed_projects: self.state.closed_projects.clone(),
             tasks: self.saved_tasks(),
         };
-        self.state.keeps_session |= manifest.holds_more_than_tasks();
-        draft::Draft { manifest, reads }
+        let draft = draft::Draft { manifest, reads };
+        self.state.keeps_session |= draft.holds_more_than_tasks();
+        draft
     }
 
     /// Project `id` as closing it keeps it, saved as [`Self::build_manifest`]
@@ -188,10 +189,10 @@ impl App {
         for other in ids {
             let (mut project, reads) =
                 self.in_project(other, |app| app.draft_project(&mut earlier));
-            draft::read_tabs(&mut project, reads, &mut claims);
+            reads.read_into(&mut project, &mut claims);
         }
         let (mut project, reads) = self.in_project(id, |app| app.draft_project(&mut earlier));
-        draft::read_tabs(&mut project, reads, &mut claims);
+        reads.read_into(&mut project, &mut claims);
         ClosedProject {
             closed_secs: crate::sysinfo::epoch_secs(),
             project,
@@ -211,10 +212,10 @@ impl App {
     /// `agent_session_id` even when several tabs share a cwd. Without this, the
     /// resolver's "most-recent JSONL for cwd" fallback handed every Claude pane
     /// the same ID and they all collapsed onto one conversation at restore.
-    fn draft_project(&self, earlier: &mut draft::Earlier) -> (SavedProject, Vec<draft::TabReads>) {
+    fn draft_project(&self, earlier: &mut draft::Earlier) -> (SavedProject, draft::ProjectReads) {
         let own_claude_home = self.own_claude_home();
         let tabs = self.runtime.project().pane_tabs.as_ref();
-        let (tabs, reads) = tabs.map_or_default(|tabs| {
+        let (tabs, tab_reads) = tabs.map_or_default(|tabs| {
             (tabs.tabs().iter())
                 .map(|t| draft::draft_tab(t, own_claude_home.as_deref(), earlier))
                 .unzip()
@@ -232,10 +233,10 @@ impl App {
             live_active,
             &self.state.active_project().deferred_tabs,
         );
-        let vsplit = self.saved_vsplit();
+        let (vsplit, right_picks) = self.draft_vsplit().unzip();
         let pane_focused = self.state.pane_focused();
         let left_cwd = self.state.col(Side::Left).listing.dir.clone();
-        let left_column = self.state.saved_column(Side::Left);
+        let (left_column, left_picks) = self.state.draft_column(Side::Left).unzip();
         let project = self.state.active_project();
         let project = SavedProject {
             id: project.id,
@@ -252,15 +253,23 @@ impl App {
             agent_hud: project.pane.agent_hud.choice,
             env: project.env.saved(),
         };
+        let reads = draft::ProjectReads {
+            tabs: tab_reads,
+            left_picks,
+            right_picks: right_picks.flatten(),
+        };
         (project, reads)
     }
 
     /// Persist the open vertical split's shape + its content key: a second
     /// *commander*'s cwd (`right_cwd`, reopened on restore) or a *preview* file
     /// (`preview_path`). The two are mutually exclusive (a commander clears
-    /// `right_pager`).
-    fn saved_vsplit(&self) -> Option<SavedVsplit> {
-        self.state.active_project().vsplit.map(|v| SavedVsplit {
+    /// `right_pager`). Beside it, the commander's picks, as
+    /// `AppState::draft_column` gives them.
+    fn draft_vsplit(&self) -> Option<(SavedVsplit, Option<Picks>)> {
+        let v = self.state.active_project().vsplit?;
+        let (right_column, picks) = self.state.draft_column(Side::Right).unzip();
+        let vsplit = SavedVsplit {
             width_pct: v.width_pct,
             full_height: matches!(v.mode, VsplitMode::FullHeight),
             focus_right: matches!(v.focus, Side::Right),
@@ -274,8 +283,9 @@ impl App {
                 .state
                 .get_col(Side::Right)
                 .map(|c| c.listing.dir.clone()),
-            right_column: self.state.saved_column(Side::Right),
-        })
+            right_column,
+        };
+        Some((vsplit, picks))
     }
 
     /// Post-TUI exit summary line (`self.exit_summary`) from a just-saved

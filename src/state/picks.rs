@@ -2,7 +2,9 @@
 //! doesn't lose them.
 
 use std::collections::HashSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 #[cfg(test)]
 thread_local! {
@@ -19,9 +21,20 @@ pub fn walks_of(step: impl FnOnce()) -> usize {
 
 /// Per-directory multi-select. Path-keyed so it is resilient to the listing
 /// being re-read (new/removed entries do not desynchronize the selection).
+///
+/// A clone shares the set until either changes, so a save takes 100,000 picks
+/// to its worker for nothing.
 #[derive(Debug, Default, Clone)]
 pub struct Picks {
-    set: HashSet<PathBuf>,
+    set: Arc<HashSet<PathBuf>>,
+    /// Each pick's hash, summed: a set has no order.
+    sum: u64,
+}
+
+fn hash_of(path: &Path) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    path.hash(&mut hasher);
+    hasher.finish()
 }
 
 impl Picks {
@@ -30,17 +43,35 @@ impl Picks {
     }
 
     pub fn clear(&mut self) {
-        self.set.clear();
+        *self = Self::default();
     }
 
     pub fn toggle(&mut self, path: &Path) {
-        if !self.set.remove(path) {
-            self.set.insert(path.to_path_buf());
+        if Arc::make_mut(&mut self.set).remove(path) {
+            self.sum = self.sum.wrapping_sub(hash_of(path));
+        } else {
+            self.insert(path);
         }
     }
 
     pub fn insert(&mut self, path: &Path) {
-        self.set.insert(path.to_path_buf());
+        if !self.set.contains(path) {
+            Arc::make_mut(&mut self.set).insert(path.to_path_buf());
+            self.sum = self.sum.wrapping_add(hash_of(path));
+        }
+    }
+
+    /// What differs once the picks do, kept as they change: the loop asks on
+    /// every pass.
+    pub fn fingerprint(&self) -> (usize, u64) {
+        (self.set.len(), self.sum)
+    }
+
+    /// The picks in order, as a save keeps them.
+    pub fn sorted(&self) -> Vec<PathBuf> {
+        let mut picks: Vec<_> = self.iter().cloned().collect();
+        picks.sort();
+        picks
     }
 
     pub fn contains(&self, path: &Path) -> bool {
@@ -93,6 +124,29 @@ mod tests {
         p.insert(path);
         p.insert(path);
         assert_eq!(p.len(), 1);
+    }
+
+    /// However the same picks came about, and only for the same ones.
+    #[test]
+    fn the_fingerprint_is_the_picks_own() {
+        let of = |paths: &[&str]| {
+            let mut p = Picks::new();
+            for path in paths {
+                p.insert(Path::new(path));
+            }
+            p
+        };
+        let two = of(&["/a", "/b"]).fingerprint();
+        assert_eq!(of(&["/b", "/a", "/b"]).fingerprint(), two);
+        assert_ne!(of(&["/a", "/c"]).fingerprint(), two);
+        let mut p = of(&["/a", "/c"]);
+        let shared = p.clone();
+        p.toggle(Path::new("/c"));
+        p.toggle(Path::new("/b"));
+        assert_eq!(p.fingerprint(), two);
+        assert_eq!(shared.sorted(), ["/a", "/c"].map(PathBuf::from));
+        p.clear();
+        assert_eq!(p.fingerprint(), Picks::new().fingerprint());
     }
 
     #[test]
