@@ -8,16 +8,19 @@
 //! names what a restore started in its place.
 
 use crate::pane::earlier::Earlier;
-use crate::pane::jar::start_mark::{Start, mid_start};
+use crate::pane::jar::start_mark::{Marks, Start, mid_start};
 use crate::state::sessions::{Manifest, SavedProgramState, SavedTab};
 
-/// `manifest` with each tab `starts` says was started since it was saved
-/// named as that start left it.
-pub(super) fn follow(manifest: &mut Manifest, starts: &[Start]) {
+/// `manifest` with each tab `marks` say was started since it was saved named
+/// as that start left it. One saved as its start had begun nothing says so only
+/// while no mark may be of a start in its place (`not_begun`).
+pub(super) fn follow(manifest: &mut Manifest, marks: &Marks) {
     let closed = manifest.closed_projects.iter_mut().map(|c| &mut c.project);
     for tab in (manifest.projects.iter_mut().chain(closed)).flat_map(|p| &mut p.tabs) {
-        if let Some(start) = since(tab, starts) {
+        if let Some(start) = since(tab, &marks.starts) {
             name(tab, start);
+        } else if tab.not_begun && !marks.silent_on(&tab.pane_id) {
+            tab.not_begun = false;
         }
     }
 }
@@ -66,6 +69,7 @@ fn since_its_end(tab: &SavedTab, start: &Start) -> bool {
 
 /// `tab` as a save made once `start` had got so far would have it.
 fn name(tab: &mut SavedTab, start: &Start) {
+    tab.not_begun = false;
     if start.got_no_further() {
         // It began once the program before it was found ended.
         tab.program_state = SavedProgramState::Ended;
@@ -130,13 +134,20 @@ mod tests {
         }
     }
 
+    /// Marks that say `starts`.
+    fn marks(starts: &[Start]) -> Marks {
+        let mut marks = Marks::default();
+        marks.starts = starts.to_vec();
+        marks
+    }
+
     /// The tab `tab` as read with `starts`: its id, jar, program and state.
     fn read(
         tab: serde_json::Value,
         starts: &[Start],
     ) -> (String, Option<String>, Option<u32>, SavedProgramState) {
         let mut session = session(tab);
-        follow(&mut session, starts);
+        follow(&mut session, &marks(starts));
         let tab = session.projects[0].tabs.remove(0);
         let jar = tab.jar_socket.map(|s| s.display().to_string());
         let program = tab.jar_program.map(|p| p.pid);
@@ -450,6 +461,132 @@ mod tests {
         );
     }
 
+    /// #2563: a tab saved before its start had begun anything stays so only
+    /// while no mark may be of a start in its place, whatever that mark says and
+    /// whether it can be read. A mark that says what the start began is followed.
+    #[test]
+    fn a_start_not_begun_is_said_while_no_mark_may_be_of_it() {
+        use SavedProgramState::{Ended, Running, Starting};
+        let here = serde_json::to_value(crate::proc_group::table::here()).unwrap();
+        let gone = crate::pane::jar::test_dir::gone_jar();
+        let runs = crate::pane::jar::process_of(std::process::id()).unwrap();
+        let mark = |starter: JarProcess, start: Start| {
+            let mut mark = here.clone();
+            let starter = serde_json::to_value(starter).unwrap();
+            for (key, said) in starter.as_object().unwrap() {
+                mark[key] = said.clone();
+            }
+            mark["start"] = serde_json::to_value(start).unwrap();
+            mark.to_string()
+        };
+        let marked = |tab: &str, replaces: &[&str]| Start {
+            unasked: true,
+            ..start(tab, replaces, None)
+        };
+        let own = format!(".{}.starting", crate::pane::jar::place::short_name("a"));
+        let another = ".0123456789abcdef.starting".to_string();
+        let nameless = |start: Start| Start {
+            tab: String::new(),
+            ..start
+        };
+        for (what, marks, state, says) in [
+            ("no mark", vec![], Starting, true),
+            (
+                "another tab's",
+                vec![(&another, mark(runs, marked("z", &["y"])))],
+                Starting,
+                true,
+            ),
+            (
+                "its start's, begun nothing",
+                vec![(&own, mark(gone, marked("a", &[])))],
+                Ended,
+                false,
+            ),
+            (
+                "its restart's, begun nothing",
+                vec![(&another, mark(gone, marked("b", &["a"])))],
+                Starting,
+                true,
+            ),
+            (
+                "its start's, in flight",
+                vec![(&own, mark(runs, marked("a", &[])))],
+                Starting,
+                false,
+            ),
+            (
+                "its restart's, in flight",
+                vec![(&another, mark(runs, marked("b", &["a"])))],
+                Starting,
+                false,
+            ),
+            (
+                "its start's, asked",
+                vec![(&own, mark(gone, start("a", &[], None)))],
+                Starting,
+                false,
+            ),
+            (
+                "its start's, its program",
+                vec![(&own, mark(gone, start("a", &[], Some(20))))],
+                Running,
+                false,
+            ),
+            (
+                "its own, naming no tab",
+                vec![(&own, mark(gone, nameless(marked("", &[]))))],
+                Starting,
+                false,
+            ),
+            (
+                "one that doesn't read",
+                vec![(&another, "{".to_string())],
+                Starting,
+                false,
+            ),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let write = |path: &str, said: &str| {
+                let path = tmp.path().join(path);
+                crate::state::private::make_dir(path.parent().unwrap()).unwrap();
+                crate::state::private::write(&path, said.as_bytes()).unwrap();
+            };
+            let saved = serde_json::json!({
+                "pane_id": "a", "program_state": "starting", "not_begun": true,
+            });
+            let saved = serde_json::to_value(session(saved)).unwrap();
+            write("sessions/7.json", &saved.to_string());
+            for (name, said) in marks {
+                write(&format!("jar-tokens/{name}"), &said);
+            }
+            let read = crate::state::sessions::load_manifests_in(&tmp.path().join("sessions"));
+            let tab = &read[0].projects[0].tabs[0];
+            assert_eq!(
+                (tab.program_state, tab.says_not_begun()),
+                (state, says),
+                "{what}"
+            );
+        }
+    }
+
+    /// The marks' directory can't be listed: any mark may be there.
+    #[test]
+    fn a_start_not_begun_isnt_said_where_the_marks_cant_be_listed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let saved = serde_json::json!({
+            "pane_id": "a", "program_state": "starting", "not_begun": true,
+        });
+        let sessions = tmp.path().join("sessions");
+        crate::state::private::make_dir(&sessions).unwrap();
+        let saved = serde_json::to_value(session(saved)).unwrap().to_string();
+        crate::state::private::write(&sessions.join("7.json"), saved.as_bytes()).unwrap();
+        let says = || crate::state::sessions::load_manifests_in(&sessions)[0].says_not_begun();
+        assert!(says(), "premise: no directory, no mark");
+        std::fs::write(tmp.path().join("jar-tokens"), "").unwrap();
+        assert!(!says());
+    }
+
     /// A jar whose path the mark couldn't write is beside the one it replaced.
     #[test]
     fn a_jar_whose_path_isnt_text_is_beside_the_one_before() {
@@ -534,7 +671,7 @@ mod tests {
                 closed_secs: 100,
                 project,
             });
-        follow(&mut session, &[start("b", &["a"], Some(20))]);
+        follow(&mut session, &marks(&[start("b", &["a"], Some(20))]));
         let tab = &session.closed_projects[0].project.tabs[0];
         assert_eq!(
             (tab.pane_id.as_str(), tab.jar_program.map(|p| p.pid)),

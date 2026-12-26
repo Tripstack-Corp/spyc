@@ -410,6 +410,7 @@ fn a_restored_tab_whose_jar_is_stopped_is_taken_back_once_it_answers() {
             program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
             copy_of: None,
             built_by_spyc: false,
+            not_begun: false,
         };
         assert!(app.spawn_pane_tab(
             &program,
@@ -1040,6 +1041,7 @@ fn review_c_a_restored_tab_whose_jar_runs_is_not_started_again_with_jars_off() {
             program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
             copy_of: None,
             built_by_spyc: false,
+            not_begun: false,
         };
         app.spawn_pane_tab(
             &program,

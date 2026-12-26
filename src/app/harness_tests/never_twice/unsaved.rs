@@ -8,7 +8,7 @@ use crate::pane::jar::start_mark::{Start, left_in};
 
 /// The starts marked in the app's tokens directory.
 fn marked(dir: &Path) -> Vec<Start> {
-    left_in(&dir.join("tokens"))
+    left_in(&dir.join("tokens")).starts
 }
 
 /// The active tab's id, and its program's pid.

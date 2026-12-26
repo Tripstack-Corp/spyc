@@ -919,7 +919,10 @@ const AT_3: &[(&str, &[(&str, Loss)])] = &[
 /// came with. One whose loss [`Runs`] other programs came with a version past
 /// 3, so an older reader skips the file, as #1349 did for `jar_socket` and
 /// `tasks`.
-const ADDED_SINCE_3: &[(&str, Loss, u32)] = &[];
+const ADDED_SINCE_3: &[(&str, Loss, u32)] = &[
+    // Lost, the tab reads as one saved as it started, and is refused.
+    ("SavedTab.not_begun", Same, 3),
+];
 
 /// An unknown field is dropped (#1438, #1449), so each field of each struct a
 /// manifest holds, found by the walk from `Manifest`, is listed with whether

@@ -35,7 +35,8 @@
 //! told to end and the kill not yet queued (#2050);
 //! and `restore.asking`, the `-r` picker with its sessions read, before it
 //! asks their jars, `restore.read`, a restore with its session read, before
-//! it acts on it, and `restore.saved`, one that left some of its session
+//! it acts on it, `restore.started`, one whose tabs have started and not yet
+//! been saved, and `restore.saved`, one that left some of its session
 //! with its copy saved, before it takes what it has out of that session's
 //! record (#2481) and gives its claim up (#1882);
 //! `archive.written`, an archive's write run and its outcome not yet landed,

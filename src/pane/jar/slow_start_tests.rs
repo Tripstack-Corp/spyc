@@ -326,6 +326,48 @@ mod checks {
         assert!(ended.is_err(), "a closed tab's jar landed: {ended:?}");
     }
 
+    /// #2563: a start says that it has begun nothing no longer once it goes to
+    /// its jar, even one that gets no further than its place.
+    #[test]
+    fn a_start_that_goes_to_its_jar_has_begun() {
+        let dir = short_dir();
+        let mut place = place_in(dir.path(), built_jar());
+        let in_the_way = dir.path().join("in-the-way");
+        std::fs::write(&in_the_way, "").unwrap();
+        place.dirs = vec![in_the_way];
+        let spec = Spec {
+            place,
+            name: TAB.into(),
+            adopt: None,
+            adopt_process: None,
+            retake: false,
+            only_back: false,
+            after_quit: None,
+            replay_from: None,
+            exit_linger: None,
+            watch: None,
+            info: Vec::new(),
+        };
+        let earlier = crate::pane::earlier::Earlier::None;
+        let forget = crate::pane::earlier::Forget::default();
+        forget.asks(dir.path().join("j.sock"));
+        forget.goes_by(earlier);
+        assert!(forget.begun_nothing(), "premise");
+        let argv = ["/bin/cat".to_string()];
+        let started = super::super::super::spawn(
+            &spec,
+            "cat",
+            &argv,
+            dir.path(),
+            (24, 80),
+            &[],
+            (earlier, &forget),
+        );
+        let e = started.map(|_| ()).expect_err("no place for a jar");
+        assert!(format!("{e:#}").contains("no place"), "premise: {e:#}");
+        assert!(!forget.begun_nothing());
+    }
+
     /// #1473: a jar that dies while its program is slow to start ends the
     /// tab's wait: the start fails, and nothing ran.
     #[test]

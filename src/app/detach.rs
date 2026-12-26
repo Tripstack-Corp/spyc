@@ -616,7 +616,7 @@ impl App {
     /// fault point just after it (`handover_fault`).
     pub(super) fn save_released(&mut self, saved: Point) -> std::io::Result<SavedReleased> {
         let _step = crate::handover_fault::step();
-        let mut manifest = self.build_manifest();
+        let mut manifest = self.build_manifest().without_not_begun();
         manifest.pid = None;
         manifest.process_started = None;
         manifest.process_exact = crate::state::sessions::ProcessExact::default();

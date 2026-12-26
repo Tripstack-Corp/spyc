@@ -107,6 +107,12 @@ impl App {
             TabSlot::Append => Vec::new(),
         };
         forget.replacing(replaced.iter().cloned());
+        if let TabSlot::Replace(idx) = slot
+            && let Some(tabs) = self.runtime.project().pane_tabs.as_ref()
+            && (tabs.tabs().get(idx)).is_some_and(|e| e.pane.host.forget.saved_not_begun())
+        {
+            forget.says_not_begun();
+        }
         (forget, replaced)
     }
 

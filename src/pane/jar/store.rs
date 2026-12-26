@@ -321,6 +321,15 @@ pub fn touch(dir: &Path) {
     let _ = crate::state::private::touch(dir);
 }
 
+/// [`touch`] the entry that holds the jar `binary`, when a store does.
+pub fn touch_entry_of(binary: &Path) {
+    if let Some(entry) = binary.parent()
+        && spyc_jar::store::store_of(binary).is_some()
+    {
+        touch(entry);
+    }
+}
+
 /// Remove the entries of the store at `root` that no live jar in `sockets`
 /// reports, that aren't `ours`, that no running spyc holds, that no jar
 /// holds, and that have gone `untouched` long; touch the ones a live jar

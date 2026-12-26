@@ -111,6 +111,7 @@ impl App {
                 continue;
             };
             changed = true;
+            tab.not_begun = false;
             tab.jar_socket.clone_from(&left.socket);
             tab.jar_process = left.process;
             tab.jar_program = left.program;

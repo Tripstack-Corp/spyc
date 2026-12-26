@@ -442,7 +442,10 @@ pub(in crate::pane) fn mark_native(forget: &Forget) -> anyhow::Result<Option<Mar
         &mut replaces,
         said.map_or_else(Vec::new, |s| s.start.replaces),
     );
-    if replaces.is_empty() && before.is_none() {
+    // A save may say of the tab before it that nothing had begun, which only
+    // this mark would overrule.
+    let overrules = before.is_some() || forget.saved_not_begun();
+    if replaces.is_empty() && !overrules {
         return Ok(None);
     }
     let start = Start {
@@ -450,10 +453,9 @@ pub(in crate::pane) fn mark_native(forget: &Forget) -> anyhow::Result<Option<Mar
         replaces,
         ..Start::default()
     };
-    let replacing = before.is_some();
     let mut marked = Marked::new(Some(path), start, before);
     if let Err(e) = marked.written()
-        && replacing
+        && overrules
     {
         // The mark there now is the earlier start's still.
         marked.before = None;
@@ -497,26 +499,74 @@ fn starter_in(said: &[u8]) -> Option<Starter> {
     serde_json::from_slice(said).ok()
 }
 
-/// Every start the marks beside the saved sessions in `sessions` say, those
-/// of a spyc that crashed before a save named them among them: each that may
-/// have started something, and each that shows it started nothing.
-pub fn left_beside(sessions: &Path) -> Vec<Start> {
+/// What the start marks beside the saved sessions say.
+#[derive(Debug, Default)]
+pub struct Marks {
+    /// Every start they say, those of a spyc that crashed before a save named
+    /// them among them: each that may have started something, and each that
+    /// shows it started nothing.
+    pub starts: Vec<Start>,
+    /// The starts of the marks that show neither, each with its mark's file.
+    unclear: Vec<(PathBuf, Start)>,
+    /// A mark, or their directory, is there and can't be read.
+    unread: bool,
+}
+
+impl Marks {
+    /// Whether no mark may be of a start that began something in the tab
+    /// `tab`'s place. One that can't be read may be any tab's.
+    pub fn silent_on(&self, tab: &str) -> bool {
+        let of_it = |s: &Start| s.tab == tab || s.replaces.iter().any(|id| id == tab);
+        let own = path_of_tab(Path::new(""), tab);
+        let may_have_begun = |s: &&Start| !s.got_no_further();
+        !self.unread
+            && !(self.starts.iter().filter(may_have_begun)).any(of_it)
+            && !(self.unclear.iter())
+                .any(|(path, s)| of_it(s) || path.file_name() == own.file_name())
+    }
+}
+
+/// What the marks beside the saved sessions in `sessions` say.
+pub fn left_beside(sessions: &Path) -> Marks {
     left_in(&sessions.with_file_name("jar-tokens"))
 }
 
 /// [`left_beside`], in the tokens directory `dir`.
-pub fn left_in(dir: &Path) -> Vec<Start> {
-    (marks_in(dir).iter())
-        .filter_map(|path| read(path))
-        .filter(|said| !said.start.tab.is_empty())
-        .filter(|said| said.start.began() || (said.start.got_no_further() && said.starter_gone()))
-        .map(|said| said.start)
-        .collect()
+pub fn left_in(dir: &Path) -> Marks {
+    let mut marks = Marks::default();
+    let paths = match crate::state::private::list(dir) {
+        Ok(entries) => marks_among(entries),
+        Err(e) => {
+            marks.unread = e.kind() != std::io::ErrorKind::NotFound;
+            return marks;
+        }
+    };
+    for path in paths {
+        let Some(said) = read(&path) else {
+            // One gone since the listing says nothing now: what its start began
+            // is named by a save, or doesn't run.
+            let look = path.symlink_metadata();
+            marks.unread |= !look.is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+            continue;
+        };
+        let clear = !said.start.tab.is_empty()
+            && (said.start.began() || (said.start.got_no_further() && said.starter_gone()));
+        if clear {
+            marks.starts.push(said.start);
+        } else {
+            marks.unclear.push((path, said.start));
+        }
+    }
+    marks
 }
 
 /// Every mark's path in the tokens directory `dir`.
 fn marks_in(dir: &Path) -> Vec<PathBuf> {
-    (crate::state::private::list(dir).into_iter().flatten())
+    marks_among(crate::state::private::list(dir).unwrap_or_default())
+}
+
+fn marks_among(entries: Vec<crate::state::private::Listed>) -> Vec<PathBuf> {
+    (entries.into_iter())
         .filter(|e| e.name.to_str().is_some_and(is_mark))
         .map(|e| e.path)
         .collect()
@@ -1148,7 +1198,7 @@ mod tests {
         let place = place_in(tmp.path());
         let socket = place.socket("tab");
         super::super::tokens::save(&place, &socket, b"t").unwrap();
-        let left = || super::left_in(&place.tokens);
+        let left = || super::left_in(&place.tokens).starts;
         let mut marked = super::mark_start(&place, &socket, "tab", vec!["old".into()]).unwrap();
         assert_eq!(left(), [], "a start that began nothing is one to follow");
         marked.jar_started(crate::pane::jar::process_of(std::process::id()));
@@ -1188,6 +1238,33 @@ mod tests {
         assert_eq!(left().len(), 1, "the mark went with the token");
         assert!(super::super::tokens::load(&place, &socket).is_none());
         assert!(!forget.ran_nothing());
+    }
+
+    /// #2563: a restart with jars off goes on where it can't be marked, but not
+    /// in the place of a tab whose save says that nothing had begun: only its
+    /// mark would say otherwise.
+    #[test]
+    fn a_restart_with_jars_off_is_marked_where_a_save_says_nothing_began() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let restart = |said: bool| {
+                let forget = crate::pane::earlier::Forget::default();
+                forget.of_tab("new");
+                forget.replacing(["old".to_string()]);
+                if said {
+                    forget.says_not_begun();
+                }
+                super::mark_native(&forget)
+            };
+            let dir = super::super::place::tokens_dir().unwrap();
+            assert!(restart(true).is_ok(), "one that can be marked");
+            assert_eq!(super::left_in(&dir).starts, []);
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::write(&dir, "in the way").unwrap();
+            assert!(restart(false).is_ok(), "one nothing on disk speaks for");
+            let e = restart(true).err().expect("a start nothing says");
+            assert!(format!("{e:#}").contains("can't note that it is"), "{e:#}");
+        });
     }
 
     /// A failed start's mark, `starter`'s, beside its jar's token.

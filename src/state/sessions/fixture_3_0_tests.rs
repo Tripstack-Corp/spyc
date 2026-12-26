@@ -126,6 +126,37 @@ fn a_3_0_spyc_reads_this_builds_save_of_a_3_0_session_as_its_own() {
     }
 }
 
+/// #2563: a tab this build saves as one whose start had begun nothing reads to
+/// a 3.0 spyc as any it saved as its start was in flight, with no program named,
+/// which it refuses to start, and whose start's mark it follows and keeps. A
+/// 3.0 file, which says nothing of it, never reads so here.
+#[test]
+fn a_3_0_spyc_reads_a_start_not_begun_as_one_in_flight() {
+    let mut m = read("saved", SAVED);
+    assert!(!m.says_not_begun(), "3.0's own file says so");
+    let tab = &mut m.projects[0].tabs[0];
+    tab.program_state = SavedProgramState::Starting;
+    tab.jar_program = None;
+    let by_3_0 = |m: &Manifest| {
+        let written = serde_json::to_string(m).expect("JSON");
+        serde_json::from_str::<v3::Manifest>(&written).expect("a 3.0 spyc reads it")
+    };
+    let in_flight = by_3_0(&m);
+    m.projects[0].tabs[0].not_begun = true;
+    assert!(m.says_not_begun(), "premise");
+    let not_begun = by_3_0(&m);
+    let json = |m: &v3::Manifest| serde_json::to_value(m).expect("JSON");
+    assert_eq!(
+        differ(&json(&in_flight), &json(&not_begun)),
+        Vec::<String>::new()
+    );
+    let tab = &json(&not_begun)["projects"][0]["tabs"][0];
+    assert_eq!(
+        (&tab["program_state"], &tab["jar_program"]),
+        (&Value::from("starting"), &Value::Null)
+    );
+}
+
 /// The fixture's root, where the run that made it kept everything.
 const ROOT: &str = "/tmp/spyc-3.0-fixture";
 
@@ -666,7 +697,10 @@ fn a_3_0_session_saved_on_macos_keeps_each_exact_start() {
 
 /// Fields of the manifest's types added since 3.0, as `Type.field`, each with
 /// what this build reads in its place from a 3.0 file, which lacks it.
-const ADDED_SINCE_3_0: &[(&str, &str)] = &[];
+const ADDED_SINCE_3_0: &[(&str, &str)] = &[(
+    "SavedTab.not_begun",
+    "false, nothing known of the start: a tab saved as it started is refused, as 3.0 refuses it",
+)];
 
 /// Fields 3.0 writes that the run which made the fixture could not, each
 /// with why, and the test that holds it where one does. The others' shapes

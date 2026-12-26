@@ -21,6 +21,7 @@ mod landed;
 mod left_to_end;
 mod let_go;
 mod looks_first;
+mod not_begun;
 mod nothing_left;
 mod refused_token;
 mod refuted;
@@ -149,6 +150,7 @@ fn saved_tab(app: &mut App, dir: &Path, socket: &Path) -> crate::state::sessions
         program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
         copy_of: None,
         built_by_spyc: false,
+        not_begun: false,
     }
 }
 
@@ -2092,6 +2094,7 @@ fn a_tab_whose_jar_cant_be_told_about_says_so_and_restart_refuses() {
             program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
             copy_of: None,
             built_by_spyc: false,
+            not_begun: false,
         };
         assert!(app.spawn_pane_tab(
             &command,
