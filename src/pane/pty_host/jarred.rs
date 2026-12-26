@@ -118,6 +118,12 @@ impl PtyHost {
             .is_some_and(crate::pane::jar::Signals::let_go_in_a_stall)
     }
 
+    /// Whether the link to its jar, on another host, dropped.
+    pub(crate) fn link_dropped(&self) -> bool {
+        let jar = self.jar.as_ref();
+        jar.is_some_and(crate::pane::jar::Signals::link_dropped)
+    }
+
     /// What was typed once the jar's connection had ended and never went, in
     /// order, for the host that takes the jar back to send (#2535).
     pub(crate) fn take_unsent_input(&self) -> Vec<Vec<u8>> {

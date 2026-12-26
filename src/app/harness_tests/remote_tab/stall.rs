@@ -145,6 +145,8 @@ fn a_program_taken_while_the_link_stood_still_is_left_to_its_owner() {
             shown(&mut app).contains("has this tab's program on rt-stall-taken")
         });
         assert!(!tabs(&mut app).active().jarred());
+        let asks = app.unseen_everywhere().unwrap_or_default();
+        assert!(!asks.contains("unavailable"), "its host answers: {asks}");
         let input = b"theirs\r".to_vec();
         other
             .send(&spyc_jar::proto::Msg::Input { bytes: input })

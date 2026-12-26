@@ -89,6 +89,21 @@ fn says(app: &mut App, words: &str) {
     }
 }
 
+/// `:q` says that `host` was unavailable, and doesn't say it ends what it
+/// can't reach.
+fn asks_as_out_of_reach(app: &mut App, host: &str) {
+    app.dispatch_command("q");
+    let Mode::Prompting(asked) = std::mem::replace(&mut app.state.mode, Mode::Normal) else {
+        panic!(":q doesn't ask");
+    };
+    let words = format!(
+        "remote host {host} was unavailable and likely still has running jars: 'echo@{host}'"
+    );
+    let asked = asked.prefix;
+    assert!(asked.contains(&words), "{asked}");
+    assert!(!asked.contains("this ends"), "{asked}");
+}
+
 /// `^d` and `:upgrade` ask, naming the tab, and `:detach project` says so
 /// before it goes ahead at a second try.
 fn asked_about(app: &mut App) {
@@ -221,6 +236,7 @@ fn a_link_that_drops_as_its_tab_is_taken_back_loses_no_key_unsaid() {
         scene.ssh.drop_link();
         says_dropped(&mut app);
         says(&mut app, "5 bytes");
+        asks_as_out_of_reach(&mut app, "rt-back-drop");
         asked_about(&mut app);
         had_only(scene, app, program, &["before"]);
     });
@@ -318,7 +334,7 @@ fn closing_a_dropped_tab_asks_as_its_program_may_run() {
         assert!(matches!(app.state.mode, Mode::Normal), "`n` didn't answer");
         assert!(alive(pid));
         assert!(app.unseen_in_view().is_some(), "Space x doesn't ask");
-        assert!(app.unseen_everywhere().is_some(), ":q doesn't ask");
+        asks_as_out_of_reach(&mut app, "rt-drop-close");
         app.close_active_tab_now();
         app.see_closes_out("test");
         assert_eq!(app.unseen_everywhere(), None);

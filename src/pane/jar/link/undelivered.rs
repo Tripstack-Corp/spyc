@@ -68,6 +68,11 @@ impl Link {
 }
 
 impl Signals {
+    /// Whether the link to another host was found to have dropped.
+    pub fn link_dropped(&self) -> bool {
+        self.0.dropped()
+    }
+
     /// How many bytes of input a jar on another host never answered for, its
     /// connection failed: none once the program itself ended.
     pub fn undelivered(&self) -> usize {
