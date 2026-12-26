@@ -155,6 +155,8 @@ pub(in crate::app) struct Folders {
     pub relist: bool,
     /// What the prompt being answered was opened on.
     pub answering: Option<Box<AskedOn>>,
+    /// What a `dd` half typed removes, as its first `d` was typed.
+    pub removing: Option<Vec<PathBuf>>,
 }
 
 /// What was typed for a folder that is now open, until the list takes it.

@@ -175,6 +175,13 @@ impl Resolver {
         action
     }
 
+    /// The count of a `dd` whose first `d` is typed, `None` with none typed
+    /// before it.
+    #[allow(clippy::option_option)]
+    pub fn removal_begun(&self) -> Option<Option<usize>> {
+        (self.pending == PendingSeq::D).then(|| self.count.map(|n| n as usize))
+    }
+
     /// Abandon a pending sequence and its count, as a key that continues
     /// nothing does: the end of a chord that comes from no key, such as a
     /// click beside its menu.

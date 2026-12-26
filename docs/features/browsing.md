@@ -13,7 +13,8 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
 - **e / v** descend into a directory, or open a file in `$EDITOR` (suspends TUI)
 - **dd / Ndd** remove the cursor entry (+ N-1 below) to the graveyard,
   confirming with `y` (bare `d` arms the chord, vim-style; any other key
-  cancels)
+  cancels). If what they would remove changes after the first `d`, nothing is
+  removed
 - **V** open `$EDITOR` in the top pane — bottom pane stays visible.
   Focus nav still works while it's open: `^a-j`/`^a-k` to/from the bottom
   pane, `^a-h`/`^a-l` between split columns (same workflow as `D` below);

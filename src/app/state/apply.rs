@@ -262,24 +262,7 @@ impl AppState {
                 // `count.is_some()` = explicit `Ndd` from the user.
                 // None = bare `R` or bare `dd` → picks-or-cursor
                 // semantics (existing `R` behaviour).
-                let paths: Vec<PathBuf> = if let Some(n) = count {
-                    // Cursor + (n-1) entries below, clamped at end
-                    // of list. No wrap. Ignores picks — the count
-                    // is the user being explicit.
-                    let start = self.cur().cursor.index;
-                    self.cur()
-                        .rows
-                        .iter()
-                        .skip(start)
-                        .take(*n)
-                        .map(|r| r.path.clone())
-                        .collect()
-                } else {
-                    self.selection_paths()
-                        .into_iter()
-                        .map(Path::to_path_buf)
-                        .collect()
-                };
+                let paths = self.removal_of(*count);
                 if paths.is_empty() {
                     return ApplyResult::Handled;
                 }
