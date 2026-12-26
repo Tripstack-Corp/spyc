@@ -662,6 +662,46 @@ mod tests {
         });
     }
 
+    /// A name that is under both the checkout's root and the agent's directory
+    /// may be meant from either, so both are covered. One under only one of
+    /// them is there alone.
+    #[test]
+    fn a_name_in_two_folders_is_claimed_in_both() {
+        repo(|main| {
+            let web = main.join("web");
+            std::fs::create_dir_all(web.join("src")).unwrap();
+            let files = ["main.c", "web/main.c", "src/x.c", "web/src/x.c"];
+            for file in files.iter().chain(&["top.c", "web/own.c"]) {
+                std::fs::write(main.join(file), "x\n").unwrap();
+            }
+            for (path, file, is) in [
+                ("main.c", "main.c", true),
+                ("main.c", "web/main.c", true),
+                ("main.c", "web/src/main.c", false),
+                ("src/x.c", "src/x.c", true),
+                ("src/x.c", "web/src/x.c", true),
+                ("src", "src/x.c", true),
+                ("src", "web/src/x.c", true),
+                ("src/?.c", "src/x.c", true),
+                ("src/?.c", "web/src/x.c", true),
+                ("main.[ch]", "main.c", true),
+                ("main.[ch]", "web/main.c", true),
+                ("top.c", "top.c", true),
+                ("top.c", "web/top.c", false),
+                ("own.c", "web/own.c", true),
+                ("own.c", "own.c", false),
+            ] {
+                assert_eq!(covered(path, &web, &main.join(file)), is, "{path} {file}");
+            }
+            // The root's is the whole checkout, which holds the folder's.
+            let there = main.join("trees/feat/web/main.c");
+            for whole in [".", "*", "**"] {
+                assert!(covered(whole, &web, &main.join("web/main.c")), "{whole}");
+                assert!(!covered(whole, &web, &there), "{whole}");
+            }
+        });
+    }
+
     /// Each agent is named with its tab, and the short form counts those it
     /// has no room for.
     #[test]

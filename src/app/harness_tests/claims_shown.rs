@@ -159,6 +159,25 @@ fn a_new_file_claimed_from_a_subdirectory_is_found() {
     });
 }
 
+/// An agent in a directory claims a file there by its name alone, and the
+/// checkout's root has one of that name too: the bar names the agent on both.
+#[test]
+fn a_name_in_two_folders_is_shown_on_both() {
+    files(|t| {
+        let (id, home) = (t.ids[0], t.home(0));
+        let src = home.join("src");
+        std::fs::write(home.join("a.rs"), "x\n").unwrap();
+        super::project_tabs::agent_tab_in(&mut t.app, id, &src, "claude");
+        claims(t, 0, 0, &["a.rs"]);
+        assert!(said(t).is_some(), "in the agent's directory");
+        on(t, "b.rs");
+        assert_eq!(said(t), None, "on another file");
+        t.app.state.chdir(&home).unwrap();
+        on(t, "a.rs");
+        assert!(said(t).is_some(), "in the root");
+    });
+}
+
 /// Text no path has, and globs made to be slow, match nothing.
 #[test]
 fn a_hostile_claim_matches_nothing() {
