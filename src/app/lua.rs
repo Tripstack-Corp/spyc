@@ -517,8 +517,16 @@ impl App {
     }
 
     /// Run an MCP-vocabulary mutation, surfacing an error response as a flash.
+    ///
+    /// An agent's picks are refused while a folder opens. A script's are not:
+    /// what it asks for next counts on them.
     fn run_lua_mcp(&mut self, cmd: McpCommand) {
-        if let McpResponse::Error { message } = self.execute_mcp_command(cmd) {
+        let openings = self.state.hide_openings();
+        let done = self.execute_mcp_command(cmd);
+        for (side, opening) in openings {
+            self.state.col_mut(side).opening = Some(opening);
+        }
+        if let McpResponse::Error { message } = done {
             // It names what the script passed: a path, a pattern.
             let why = spyc_jar::clean::shown_joined(&message, spyc_jar::client::SHOWN_AT_MOST);
             self.state.flash_error(format!("lua: {why}"));

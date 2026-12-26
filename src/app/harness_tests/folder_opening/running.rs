@@ -400,3 +400,34 @@ fn a_script_puts_what_was_in_the_inventory_as_it_started() {
         assert_eq!(on.app.state.inventory.picks.len(), 1);
     });
 }
+
+/// So too in a folder it opened, an agent opening another in `b`.
+#[test]
+fn a_script_picks_in_the_folder_it_opened_though_b_is_opening() {
+    use crate::app::state::folder::{Seek, Want};
+    let init = "spyc.command('mine', function() spyc.navigate(spyc.cwd() .. '/sub') \
+                spyc.pick('*.tmp') spyc.action('remove_prompt') end)";
+    with_script(init, |on| {
+        for name in ["a.txt", "x.tmp"] {
+            std::fs::write(on.sub.join(name), "work\n").unwrap();
+        }
+        let other = on.other();
+        open_b(on, &other);
+        land_all(on);
+        on.ctrl('a');
+        on.keys("a");
+        // Never read, so it goes on opening.
+        let mut want = Want::new(on.here.clone(), Seek::Folder, "");
+        want.agents = true;
+        let state = &mut on.app.state;
+        let _read = state.begin_opening(Side::Right, want, std::time::Instant::now(), false);
+        on.keys(":mine\n");
+        let mut effects = ended(on);
+        crate::patience::until("the folder", Duration::from_millis(1), || {
+            effects.extend(on.app.apply_file_outcomes().1);
+            on.app.state.col(Side::Left).opening.is_none()
+        });
+        assert_eq!(on.dir(), on.sub, "premise: {:?}", on.said());
+        assert_eq!(acts_on(&effects).0, [on.sub.join("x.tmp")]);
+    });
+}

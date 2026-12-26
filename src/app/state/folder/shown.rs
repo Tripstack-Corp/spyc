@@ -253,15 +253,9 @@ impl AppState {
             focus: then.focus,
             keys: self.active_project().focus,
             tagged: then.inventory.picks.clone(),
-            openings: Vec::new(),
+            openings: self.hide_openings(),
             then,
         };
-        for side in self.active_sides() {
-            let opening = self.col_mut(side).opening.take();
-            shown
-                .openings
-                .extend(opening.map(|opening| (side, opening)));
-        }
         if matches!(shown.then.keys, Focus::FileList | Focus::Pane) {
             self.active_project_mut().focus = shown.then.keys;
         }
@@ -271,6 +265,16 @@ impl AppState {
         }
         self.trade_focus(&mut shown);
         shown
+    }
+
+    /// Take out the folders the columns are opening.
+    pub(in crate::app) fn hide_openings(&mut self) -> Vec<(Side, Opening)> {
+        let mut openings = Vec::new();
+        for side in self.active_sides() {
+            let opening = self.col_mut(side).opening.take();
+            openings.extend(opening.map(|opening| (side, opening)));
+        }
+        openings
     }
 
     fn trade_column(&mut self, shown: &mut ShownAgain, n: usize) {
