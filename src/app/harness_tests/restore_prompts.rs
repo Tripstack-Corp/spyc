@@ -15,14 +15,14 @@ use std::path::Path;
 mod handed_over;
 
 /// The active project's tab at `i`, as a session saves it.
-fn saved_at(app: &mut App, i: usize) -> SavedTab {
+pub(super) fn saved_at(app: &mut App, i: usize) -> SavedTab {
     let mut claims = std::collections::HashMap::default();
     crate::app::session::claimed_saved_tab(&tabs(app).tabs()[i], &mut claims, None)
 }
 
 /// A session of `saved`, the crate's directory its own (see
 /// `session_restore::saved_session`), as a spyc that has quit saved it.
-fn session_of(saved: &[SavedTab]) -> Manifest {
+pub(super) fn session_of(saved: &[SavedTab]) -> Manifest {
     let mut manifest = parsed(serde_json::json!({
         "id": 2478, "name": "PROMPTS", "saved_at": "", "epoch_secs": 0,
         "cwd": env!("CARGO_MANIFEST_DIR"), "tabs": saved,
@@ -33,7 +33,7 @@ fn session_of(saved: &[SavedTab]) -> Manifest {
 }
 
 /// A tab in `dir` running `command`, an agent of `kind`, its conversation unknown.
-fn agent_tab(dir: &Path, kind: &str, command: &str) -> SavedTab {
+pub(super) fn agent_tab(dir: &Path, kind: &str, command: &str) -> SavedTab {
     serde_json::from_value(serde_json::json!({
         "command": command, "label": kind, "cwd": dir, "agent_kind": kind
     }))
@@ -683,7 +683,8 @@ fn a_command_with_options_and_no_prompt_starts_at_every_restore() {
                     argv.starts_with(&args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>())
                 );
                 std::fs::remove_file(dir.join(format!("{agent}.argv"))).unwrap();
-                assert_eq!(app.flash_text(), Some("session restored"));
+                let flash = app.flash_text().unwrap_or_default();
+                assert!(!flash.contains("prompt"), "{agent} {args:?}: {flash}");
                 saved = saved_at(&mut app, 0);
             }
         });

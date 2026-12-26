@@ -113,12 +113,25 @@ fn selectors_of(tab: &crate::state::sessions::SavedTab) -> Option<&'static Agent
     }
 }
 
+/// Whether zot, started by `cmd`, keeps a conversation that `cmd` doesn't
+/// name: neither a session of its own, nor one of its commands, nor
+/// `--no-session`.
+pub fn zot_session_is_unknown(cmd: &str) -> bool {
+    let line = Line::read(cmd, &FRESH_ZOT);
+    let kept = !has_word(cmd, "--no-session");
+    kept && !line.unclear && !line.to_a_session && !line.to_a_command && line.found.is_empty()
+}
+
+/// Whether `word` is one of `cmd`'s, however it is quoted.
+pub fn has_word(cmd: &str, word: &str) -> bool {
+    (shell_pieces(cmd).into_iter()).any(|(_, span)| unquoted(&cmd[span]) == word)
+}
+
 /// Whether `plan` goes back to the conversation spyc knows to be `tab`'s.
-/// Zot's `--continue`, the newest in its directory, is none.
 pub fn resumes_its_own(tab: &crate::state::sessions::SavedTab, plan: &super::RestorePlan) -> bool {
     match plan.resume {
         super::ResumeAction::ClaudeStdin { .. } => true,
-        super::ResumeAction::Refuse { .. } => false,
+        super::ResumeAction::Refuse { .. } | super::ResumeAction::Unlearned => false,
         super::ResumeAction::None => {
             tab.agent_session_id.is_some() && plan.command != fresh_command(tab)
         }
@@ -328,6 +341,8 @@ struct Line<'a> {
     gives: Gives,
     /// Whether it goes to a session that runs already.
     to_a_session: bool,
+    /// Whether it runs a command of the agent's own.
+    to_a_command: bool,
     next: Next,
     open: Option<Open>,
     /// Options to be written after the prompt they would take, and where the
@@ -350,6 +365,7 @@ impl<'a> Line<'a> {
             prompt: Vec::new(),
             gives: Gives::Nothing,
             to_a_session: false,
+            to_a_command: false,
             next: Next::Own,
             open: None,
             moving: None,
@@ -413,6 +429,7 @@ impl<'a> Line<'a> {
             {
                 subcommand = line.word(from, span, &word);
                 ours = !subcommand;
+                line.to_a_command |= subcommand;
                 // An option after a subcommand is the subcommand's.
                 line.unclear |= subcommand && line.moving.is_some();
             } else {
@@ -835,9 +852,8 @@ pub fn command_without_agy_resume(cmd: &str) -> String {
 }
 
 /// Strip zot's resume flags so a saved baseline restores cleanly:
-/// `-c`/`--continue` and `-r`/`--resume` (no-arg) plus `--session <path>` /
-/// `--session=<path>` (a specific session file). Restore re-decorates with
-/// `--continue`.
+/// `-c`/`--continue` and `-r`/`--resume`, neither of which names a session.
+/// `-s NAME` and `--session PATH` do, and stay.
 pub fn command_without_zot_resume(cmd: &str) -> String {
     without_resume(cmd, &ZOT)
 }

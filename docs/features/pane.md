@@ -342,13 +342,12 @@ Multiple tabs, each running an independent pty:
   agent's tab comes back in its conversation, the one a session save records
   for it and `spyc -r` would resume, so `^a R` is also how a running agent
   picks up an update: claude is handed it with `/resume`, and codex, agy and
-  zot by their own resume. A conversation an earlier tab runs is never taken,
-  except by zot, which picks up its newest in the directory as `spyc -r`
-  does. The tab keeps its scope claims while it resumes. A tab with no
-  conversation yet starts fresh and says so, as does a codex tab whose
-  conversation spyc never learned, since codex's last one may be another
-  tab's. A shell running an agent restarts as its shell. Scrollback starts
-  fresh
+  zot by their own resume. A conversation an earlier tab runs is never taken.
+  The tab keeps its scope claims while it resumes. A tab with no
+  conversation yet starts fresh and says so, as does a codex or zot tab whose
+  conversation spyc never learned, since the last one in the directory may be
+  another tab's: `/resume` in codex or `/sessions` in zot goes back to one. A
+  shell running an agent restarts as its shell. Scrollback starts fresh
 - **^a F** fork the active tab — its conversation carries on in a new tab as a
   branch, and the original stays where it was. claude branches with
   `--resume <id> --fork-session` and codex with `codex fork <id>`: a new

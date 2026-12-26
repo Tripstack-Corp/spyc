@@ -322,9 +322,16 @@ conversation started inside a shell isn't the shell's to resume.
 | agent | resume mechanism |
 |---|---|
 | **claude** | spyc spawns fresh, then **types `/resume <id>` into stdin** once the banner settles. The `--resume` CLI flag has a mount-crash regression, so the stdin route is deliberate, not a workaround for convenience. |
-| **codex** | baked into the spawn command — `codex resume <uuid>`, or `resume --last`. The uuid comes from the tab's *pinned* rollout claim, not from codex's exit banner, so a tab that was still running at quit resumes exactly too. With no uuid a restore uses `--last`, the directory's last conversation, and `^a R` starts fresh, since that one may be another tab's. |
+| **codex** | baked into the spawn command — `codex resume <uuid>`. The uuid comes from the tab's *pinned* rollout claim, not from codex's exit banner, so a tab that was still running at quit resumes exactly too. With no uuid it starts fresh and says so: `--last`, the directory's last conversation, may be another tab's. `/resume` in codex, or `codex resume`, picks one. |
 | **agy** | baked into the spawn command — `--conversation <uuid>` for the conversation pinned to the tab: the one its status hook reported, or the one a `--conversation` launch named. With no pin, or a conversation agy never wrote, the tab restores as a fresh `agy`: `--continue` would resume the workspace's newest conversation, which another tab may own. |
-| **zot** | `--continue`. spyc doesn't capture a specific session path yet, so restore always continues the most recent. |
+| **zot** | the session its command names, by `-s NAME` or `--session PATH`. zot tells spyc no session of its own, so any other tab starts fresh and says so: `--continue`, the directory's last session, may be another tab's. `/sessions` in zot, or `zot --resume`, picks one. |
+
+A command you write with `codex resume --last` or `zot --continue` runs as
+written the first time. A later restore or `^a R` leaves that out: codex goes
+back to the conversation spyc has matched to its tab since, if it has, and zot
+starts fresh. When spyc can't rebuild a line with `--last`, one with an option it
+doesn't know say, a restore keeps the tab unopened and `^a R` starts nothing. A
+wrapper's command (`[[pane.tab]] agent`) always runs as you wrote it.
 
 A claude, agy or zot tab whose command gives it a prompt or runs it once, with
 no conversation spyc knows to be its own, isn't started: `^a R` starts it

@@ -36,6 +36,7 @@ mod options;
 pub mod resume;
 pub mod status_hook;
 pub mod tail;
+pub mod unlearned;
 pub mod waiting;
 
 use std::borrow::Cow;
@@ -58,6 +59,8 @@ pub enum ResumeAction {
     /// the banner settles (the `--resume` CLI flag has a mount-crash
     /// regression). The event loop arms `pending_resume_send`.
     ClaudeStdin { session_id: String },
+    /// Start fresh, the tab's conversation never learned ([`unlearned`]).
+    Unlearned,
     /// Refuse an ambiguous reconstruction without launching a different command.
     Refuse { reason: String },
 }
@@ -607,8 +610,8 @@ impl AgentProfile for CodexProfile {
     /// file's *name*, so there is no separate history to check it against — the
     /// claim already was the observation. If that file has since gone,
     /// `codex resume <uuid>` fails where the user can see it, which beats
-    /// `--last` silently attaching to whichever rollout in the cwd was written
-    /// last (the #230 shape). Claude's pin is taken as-is too, and its restore
+    /// silently attaching to whichever rollout in the cwd was written last
+    /// (the #230 shape). Claude's pin is taken as-is too, and its restore
     /// skips a conversation with no transcript.
     fn validate_live_session_id(
         &self,
@@ -631,7 +634,10 @@ impl AgentProfile for CodexProfile {
         match codex_command::restore(cmd, sid) {
             Ok(command) => RestorePlan {
                 command,
-                resume: ResumeAction::None,
+                resume: match sid {
+                    Some(_) => ResumeAction::None,
+                    None => ResumeAction::Unlearned,
+                },
             },
             Err(error) => RestorePlan {
                 command: cmd.to_string(),
@@ -887,15 +893,13 @@ impl AgentProfile for ZotProfile {
         _cwd: &Path,
         _claude_home: Option<&Path>,
     ) -> RestorePlan {
-        // zot sessions are files under `$ZOT_HOME/sessions/<cwd-hash>/`;
-        // `--continue` resumes the most recent one for this cwd (zot's
-        // own resume-latest). We don't capture a specific session path
-        // at save time yet, so restore always continues-most-recent —
-        // same shape as codex `resume --last` / agy `--continue`.
-        RestorePlan {
-            command: format!("{} --continue", resume::command_without_zot_resume(cmd)),
-            resume: ResumeAction::None,
-        }
+        let command = resume::command_without_zot_resume(cmd);
+        let resume = if resume::zot_session_is_unknown(&command) {
+            ResumeAction::Unlearned
+        } else {
+            ResumeAction::None
+        };
+        RestorePlan { command, resume }
     }
     fn gives_a_prompt(&self, cmd: &str) -> bool {
         resume::gives_a_prompt(cmd, &options::ZOT)
@@ -1245,14 +1249,6 @@ mod tests {
         assert_eq!(command_without_zot_resume("zot --continue"), "zot");
         assert_eq!(command_without_zot_resume("zot -r"), "zot");
         assert_eq!(command_without_zot_resume("zot --resume"), "zot");
-        assert_eq!(
-            command_without_zot_resume("zot --session /tmp/a/s.jsonl"),
-            "zot"
-        );
-        assert_eq!(
-            command_without_zot_resume("zot --session=/tmp/s.jsonl"),
-            "zot"
-        );
         assert_eq!(command_without_zot_resume(""), "zot");
     }
 
@@ -1261,8 +1257,11 @@ mod tests {
     fn zot_strips_what_the_shell_reads_as_a_resume() {
         let wrong: Vec<String> = [
             ("zot \"what does -r  do\"", "zot \"what does -r  do\""),
-            ("zot --session 'a b.jsonl' --model x", "zot --model x"),
-            ("zot '--session=a b.jsonl'", "zot"),
+            (
+                "zot --session 'a b.jsonl' -c --model x",
+                "zot --session 'a b.jsonl' --model x",
+            ),
+            ("zot '--session=a b.jsonl'", "zot '--session=a b.jsonl'"),
             ("zot --resume=true --continue=true", "zot"),
             ("zot --model -c", "zot --model -c"),
             ("zot --model x \\\n  -c", "zot --model x"),
@@ -1283,15 +1282,16 @@ mod tests {
     }
 
     #[test]
-    fn zot_restore_continues_most_recent() {
-        let plan = ZotProfile.reconstruct_restore(
-            "zot --session /tmp/x.jsonl",
-            None,
-            Path::new("/tmp"),
-            None,
-        );
-        assert_eq!(plan.command, "zot --continue");
-        assert!(matches!(plan.resume, ResumeAction::None));
+    fn zot_restore_goes_on_in_a_named_session_and_no_other() {
+        for (saved, restored) in [
+            ("zot", "zot"),
+            ("zot --continue", "zot"),
+            ("zot --session /tmp/x.jsonl", "zot --session /tmp/x.jsonl"),
+            ("zot -s chatty-lake", "zot -s chatty-lake"),
+        ] {
+            let plan = ZotProfile.reconstruct_restore(saved, None, Path::new("/tmp"), None);
+            assert_eq!(plan.command, restored, "{saved}");
+        }
     }
 
     // ── reconstruct_restore per agent (session restore) ───────────────
@@ -1356,7 +1356,7 @@ mod tests {
     }
 
     /// Codex bakes resume into the command: `resume <UUID>` with an id,
-    /// `resume --last` without one.
+    /// none without one.
     #[test]
     fn codex_restore_bakes_resume_into_command() {
         let cwd = Path::new("/tmp");
@@ -1366,7 +1366,7 @@ mod tests {
 
         // A stale baked `resume <old>` is stripped before re-baking.
         let none = CodexProfile.reconstruct_restore("codex resume old-uuid", None, cwd, None);
-        assert_eq!(none.command, "codex resume --last");
+        assert_eq!(none.command, "codex");
     }
 
     #[test]

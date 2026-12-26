@@ -273,17 +273,17 @@ pub fn baseline(command: &str) -> Result<String> {
 
 fn rebuild(command: &str, operation: &str, session_id: Option<&str>) -> Result<String> {
     let base = baseline(command)?;
-    let selector = match session_id {
+    match session_id {
         Some(id) if !id.is_empty() && !id.starts_with('-') && !id.contains('\0') => {
-            crate::shell::shell_quote(id)
+            let selector = crate::shell::shell_quote(id);
+            Ok(format!("{base} {operation} {selector}"))
         }
         Some(_) => bail!("invalid conversation selector"),
-        None => "--last".to_string(),
-    };
-    Ok(format!("{base} {operation} {selector}"))
+        None => Ok(base),
+    }
 }
 
-/// Resume the captured conversation, or use the last-session fallback.
+/// Resume the captured conversation, or start fresh with none known.
 pub fn restore(command: &str, session_id: Option<&str>) -> Result<String> {
     rebuild(command, "resume", session_id)
 }

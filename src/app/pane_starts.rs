@@ -755,6 +755,7 @@ impl App {
             }
         }
         self.remake_links(&tabs);
+        self.say_landed_fresh();
         for note in crate::pane::jar::take_token_notes() {
             self.state.flash_info(note);
         }
@@ -831,6 +832,8 @@ impl App {
         // What the tab's start says once it has started the program.
         let ran = started && !pane.detached() && !pane.adopted();
         let notes = std::mem::take(&mut entry.info.when_started);
+        let counts = ran && std::mem::take(&mut entry.info.counts_if_started);
+        let kind = entry.info.launched_agent().kind();
         let adopted = pane.adopted();
         if adopted {
             self.state.note_event(&format!(
@@ -851,6 +854,9 @@ impl App {
         stand_in.shutdown_detached(END_WAIT, A_CLOSED_TAB.into(), self.closes());
         self.runtime.jar_takes += u64::from(adopted);
         self.view.needs_full_repaint = true;
+        if counts {
+            self.landed_fresh(kind);
+        }
         for (note, flash) in notes.into_iter().filter(|_| ran) {
             if flash {
                 self.state.flash_info(note);

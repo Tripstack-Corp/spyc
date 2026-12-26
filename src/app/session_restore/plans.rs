@@ -27,7 +27,7 @@ pub(super) struct TabPlans {
 ///
 /// SPYC-TRAP(restore-skips-held-conversations): a resumed tab whose
 /// conversation another spyc runs splits it silently, so the check reads the
-/// plan, not the id alone: an id-less codex or zot resumes the newest.
+/// plan, not the id alone: a zot's command may name its session.
 /// `claude_home` is spyc's own, where a claude tab's conversation is looked for.
 pub(super) fn restore_plans(
     project: &SavedProject,
@@ -82,7 +82,7 @@ fn resumes(plan: &crate::agent::RestorePlan, tab: &SavedTab) -> bool {
     match &plan.resume {
         ResumeAction::ClaudeStdin { .. } => true,
         ResumeAction::None => plan.command != crate::agent::resume::fresh_command(tab),
-        ResumeAction::Refuse { .. } => false,
+        ResumeAction::Refuse { .. } | ResumeAction::Unlearned => false,
     }
 }
 
@@ -147,7 +147,7 @@ mod tests {
         let tabs = vec![
             in_jar(&live, None),
             in_jar(&live, Some(UUID)),
-            in_jar(&gone, None),
+            in_jar(&gone, Some(UUID)),
         ];
         let mut held = Held::default();
         let home = std::path::Path::new("/tmp/codex-home");
@@ -189,6 +189,7 @@ mod tests {
     fn an_ended_tab_handed_over_is_not_started_fresh() {
         let ended = SavedTab {
             program_state: crate::state::sessions::SavedProgramState::Ended,
+            agent_session_id: Some(UUID.into()),
             ..tab("codex --model o3", None)
         };
         let mut held = Held::default();
@@ -207,15 +208,20 @@ mod tests {
         }
     }
 
-    /// A plan resumes when it adds a resume to the fresh start, even one an
-    /// older save kept in its command, and a wrapper's never does.
+    /// A plan resumes when it adds a resume to the fresh start, never one an
+    /// older save kept in its command, nor a wrapper's.
     #[test]
     fn a_plan_resumes_when_it_adds_a_resume_to_the_fresh_start() {
         let at = std::path::Path::new("/tmp");
-        for command in ["codex", &format!("codex resume {UUID}")] {
-            let saved = tab(command, None);
-            let plan = crate::agent::resume::reconstruct_saved_tab(&saved, at, None);
-            assert!(resumes(&plan, &saved), "{command}: {}", plan.command);
+        for command in ["codex", "codex resume --last"] {
+            for id in [Some(UUID.to_owned()), None] {
+                let saved = SavedTab {
+                    agent_session_id: id.clone(),
+                    ..tab(command, None)
+                };
+                let plan = crate::agent::resume::reconstruct_saved_tab(&saved, at, None);
+                assert_eq!(resumes(&plan, &saved), id.is_some(), "{}", plan.command);
+            }
         }
         let wrapper = tab("my-codex", Some("codex"));
         let plan = crate::agent::resume::reconstruct_saved_tab(&wrapper, at, None);

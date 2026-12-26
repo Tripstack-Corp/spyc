@@ -584,14 +584,16 @@ impl App {
         handover_fault::reached(Point::TakeRemoved);
         let labels: Vec<&str> = opened.iter().map(|(_, l)| l.as_str()).collect();
         if stayed.is_empty() {
-            self.state
-                .flash_info(format!("attached {name}'s projects: {}", labels.join(", ")));
+            let line = format!("attached {name}'s projects: {}", labels.join(", "));
+            let line = self.with_fresh_starts(line);
+            self.state.flash_info(line);
         } else {
-            self.state.flash_error(format!(
+            let line = self.with_fresh_starts(format!(
                 "attached {name}'s projects but {}, which stayed in its saved session: \
                  `spyc -r` takes them back",
                 stayed.join(", ")
             ));
+            self.state.flash_error(line);
         }
     }
 
@@ -633,13 +635,15 @@ impl App {
         }
         handover_fault::reached(Point::TakeTabsRemoved);
         if unopened.is_empty() {
-            self.state
-                .flash_info(format!("attached {name}'s tabs: {}", opened.join(", ")));
+            let line = format!("attached {name}'s tabs: {}", opened.join(", "));
+            let line = self.with_fresh_starts(line);
+            self.state.flash_info(line);
         } else {
-            self.state.flash_error(format!(
+            let line = self.with_fresh_starts(format!(
                 "attached {name}'s tabs but {}, kept unopened in this project",
                 unopened.join(", ")
             ));
+            self.state.flash_error(line);
         }
     }
 

@@ -730,9 +730,19 @@ resume into something one of them holds, in whichever file the tab was saved:
 
 - its saved conversation: by uuid anywhere, or by claude's name for it within
   the directory the name is claude's in, since a name is unique only there;
-- with no conversation saved, its agent's newest in the directory it spawns
-  in, where a running spyc has that agent with the same codex home: codex's
-  `resume --last` and zot's `--continue` pick that one.
+- with no conversation saved, a session only its command names (`zot -s NAME`),
+  where a running spyc has zot in the directory the tab spawns in, since that
+  zot's session isn't known.
+
+A codex or zot tab whose conversation spyc never learned resumes nothing, held
+or not (`ResumeAction::Unlearned`, #2680). `codex resume --last` and `zot
+--continue` go on in the last conversation written in the directory, which any
+other tab, another spyc or a terminal beside it may have written, and nothing
+spyc can look at rules that out. So neither is ever built by spyc, by any way
+in: each profile's `reconstruct_restore` is the one place that says so. The tab
+keeps its record, like any that isn't held, and a program of it that still runs
+is taken back first. One line counts all the tabs of a restore, with any that
+start later because their jars were still on their way out.
 
 A tab whose jar runs isn't started at all, so none of this holds it back
 (#2482): after a crash its agent is still in its own conversation, saved or
@@ -755,8 +765,8 @@ tabs do. A record its spyc couldn't open is saved `unopened` and holds nothing.
 A holder's tab names its conversation once spyc has pinned it: codex's and
 agy's to the id in their resume command, claude's to the id it typed, a new
 codex's once its rollout is matched. Until then, and for zot, which saves no
-id, the holder is known only by its directory, which holds only a tab saved
-with no conversation. An agent started inside a shell tab is saved as the
+id, the holder is known only by its directory, which holds only a zot tab whose
+command names its session. An agent started inside a shell tab is saved as the
 shell and holds nothing. A file is only as fresh as its last autosave, a
 couple of seconds behind, so two restores at the same moment can still miss
 each other.

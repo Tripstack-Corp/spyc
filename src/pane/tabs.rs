@@ -329,6 +329,9 @@ pub struct TabInfo {
     /// program, each flashed too when its flag is set: a stand-in's start may
     /// start nothing (`app::pane_starts`).
     pub when_started: Vec<(String, bool)>,
+    /// A restore counts its agent among those started fresh if this start
+    /// starts its program (`app::session_restore::unlearned`). Never saved.
+    pub counts_if_started: bool,
 }
 
 impl TabInfo {
@@ -453,6 +456,7 @@ impl TabInfo {
             fg_unread: 0,
             fg_job: false,
             when_started: Vec::new(),
+            counts_if_started: false,
         }
     }
 

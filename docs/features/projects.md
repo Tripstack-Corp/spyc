@@ -403,9 +403,7 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   in starts its agent fresh instead, leaving that spyc its scope claims,
   and the restore's message counts those tabs. So restoring a session
   twice, once as a copy and then again, doesn't put two spycs in one
-  conversation. A codex tab that never learned its conversation, and a
-  zot tab, resume the newest one in their directory, so each starts fresh
-  where another spyc runs that agent there. A tab whose agent still runs in
+  conversation. A tab whose agent still runs in
   its jar, as after a crash, comes back with that agent instead, whatever is
   known of its conversation. The other spyc's save is a couple of seconds
   behind it, and names an agent's conversation only once spyc has matched it,
@@ -505,14 +503,15 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   `/resume <id>` into a fresh `claude`); one saved before its first
   message restores as a fresh `claude`, since there is nothing to resume
   yet. A codex tab resumes its own session (`codex resume <id>`) even if
-  it was still working at quit, or, when spyc never learned which session
-  it was, falls back to `codex resume --last`, codex's own picker for the
-  directory. An agy tab resumes its conversation (`agy --conversation
-  <id>`); one with none restores as a fresh `agy`, since agy's
+  it was still working at quit. An agy tab resumes its conversation
+  (`agy --conversation <id>`); one with none restores as a fresh `agy`, since agy's
   `--continue` would take whichever conversation was newest, possibly
-  another tab's. A `zot` tab restores with `zot --continue`, zot's most
-  recent session for the directory. How each agent is resumed:
-  [`docs/HARNESS.md`](../HARNESS.md).
+  another tab's. A `zot` tab goes back to the session its command names
+  (`zot -s NAME`, `zot --session PATH`). A codex tab whose session spyc
+  never learned, and any other zot tab, start fresh, since the last session
+  in their directory may be another tab's: the restore's message counts them,
+  and `/resume` in codex or `/sessions` in zot goes back to one. How each agent
+  is resumed: [`docs/HARNESS.md`](../HARNESS.md).
 
 ## Detaching and attaching
 

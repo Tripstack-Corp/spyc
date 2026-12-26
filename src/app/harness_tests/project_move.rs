@@ -781,3 +781,41 @@ fn taken_tabs_join_the_project_in_view_and_their_file_goes() {
         assert!(!names.contains(&"GIVEN_TABS".to_string()), "{names:?}");
     });
 }
+
+/// `:attach project` and `:attach tab` start an agent whose conversation isn't
+/// known fresh, its program having ended before its save could see it, and
+/// their one message says so (#2680).
+#[test]
+fn a_taken_tab_whose_conversation_isnt_known_starts_fresh_and_says_so() {
+    use super::restore_prompts::agent_tab;
+    for tabs_only in [true, false] {
+        with_two(|app, [x, _], homes, _| {
+            let elsewhere = homes[0].parent().unwrap().join("zproj");
+            std::fs::create_dir_all(&elsewhere).unwrap();
+            let z = app.add_test_project(&elsewhere);
+            let mut project = app.closed_snapshot(z).project;
+            app.make_active(x);
+            app.forget_project(z, "moved");
+            project.tabs = ["codex", "zot"]
+                .map(|agent| {
+                    let program = fake_agent(&elsewhere, agent).display().to_string();
+                    agent_tab(&elsewhere, agent, &program)
+                })
+                .to_vec();
+            let given = app.session_of(project, &std::collections::HashSet::new(), "GIVEN");
+            crate::state::sessions::save_session_durably(&given).unwrap();
+            if tabs_only {
+                app.take_tabs("GIVEN", &given);
+            } else {
+                app.take_session("GIVEN", &given);
+            }
+            let flash = app.flash_text().unwrap_or_default().to_owned();
+            assert!(
+                flash.contains("attached GIVEN's") && flash.contains("2 tab(s) start fresh"),
+                "{flash}"
+            );
+            assert_eq!(agent_argv(&elsewhere, "codex"), ["--no-daemon"]);
+            assert_eq!(agent_argv(&elsewhere, "zot"), Vec::<String>::new());
+        });
+    }
+}

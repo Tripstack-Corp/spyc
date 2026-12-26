@@ -1274,8 +1274,8 @@ fn restore_left_behind(app: &mut App) {
 /// scope claims of the holder's tab, and the flash says why. A session
 /// restored as a copy leaves its file's pid behind, so restoring that file
 /// again would otherwise put two spycs in one conversation. A codex with no
-/// saved conversation would resume the newest in its directory
-/// (`resume --last`), so it starts fresh where another spyc runs a codex.
+/// saved conversation starts fresh too, whoever runs a codex there, and is
+/// said apart.
 /// Conversations the holder isn't running still resume: one it has never
 /// had, and one it only keeps saved as a tab it couldn't open.
 #[test]
@@ -1313,15 +1313,16 @@ fn a_conversation_another_running_spyc_holds_starts_fresh() {
         assert_eq!(claim_owners(&app), ["my-owner"], "no claim of theirs");
         let flash = app.flash_text().unwrap_or_default().to_owned();
         assert!(
-            flash.contains("3 tab(s) start fresh: another spyc has their conversations"),
+            flash.contains("2 tab(s) start fresh: another spyc has their conversations")
+                && flash.contains("1 tab(s) start fresh: spyc can't tell"),
             "{flash}"
         );
     });
 }
 
 /// The control: once the spyc that held them has gone, the same conversations
-/// resume, the id-less codex its newest, every scope claim comes back, and
-/// the flash says nothing of starting fresh.
+/// resume, every scope claim comes back, and the flash says nothing of another
+/// spyc. The id-less codex starts fresh still.
 #[test]
 fn a_conversation_held_by_a_spyc_that_has_gone_resumes() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1334,7 +1335,6 @@ fn a_conversation_held_by_a_spyc_that_has_gone_resumes() {
 
         for (sub, selector) in [
             ("in_view", UUID),
-            ("idless", "--last"),
             ("unheld", UUID4),
             ("out_of_view", UUID2),
             ("unopened", UUID5),
@@ -1346,8 +1346,10 @@ fn a_conversation_held_by_a_spyc_that_has_gone_resumes() {
                 "{sub}: the agent resumes: {argv:?}"
             );
         }
+        let idless = agent_argv(&dir.join("idless"), "codex");
+        assert!(!idless.iter().any(|arg| arg == "resume"), "{idless:?}");
         let flash = app.flash_text().unwrap_or_default().to_owned();
-        assert!(!flash.contains("start fresh"), "{flash}");
+        assert!(!flash.contains("another spyc"), "{flash}");
         assert_eq!(claim_owners(&app), ["their-owner", "my-owner"]);
     });
 }

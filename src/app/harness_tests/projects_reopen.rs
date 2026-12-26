@@ -529,9 +529,54 @@ fn a_reopened_tab_whose_conversation_another_spyc_is_in_starts_fresh() {
     });
 }
 
-/// A reopened codex tab that never learned its conversation would resume the
-/// newest in its directory (`resume --last`), so it starts fresh where a
-/// codex tab here runs in that directory under the same home.
+/// Reopened codex and zot tabs whose conversations spyc never learned start
+/// fresh with no other agent about, and the one message says so (#2680).
+#[test]
+fn reopened_tabs_whose_conversations_arent_known_start_fresh() {
+    with_three(|t| {
+        let state_root = state_root(t);
+        let base = t.home.parent().expect("the fixture's base").to_path_buf();
+        let w_home = sibling(t, "wproj", true);
+        let idless = |agent: &str| {
+            json!({
+                "command": fake_agent(&base.join("idless"), agent), "label": agent,
+                "cwd": w_home, "agent_kind": agent
+            })
+        };
+        let then = crate::sysinfo::epoch_secs() - 600;
+        let tabs = vec![idless("codex"), idless("zot")];
+        let projects = vec![project(P1, &w_home, &w_home, tabs)];
+        write_manifest(
+            &state_root,
+            7,
+            &quit(manifest(7, "EARLIER", then, P1, projects)),
+        );
+        let app = &mut t.app;
+        leader(app, 'j');
+        assert!(closed_row(app, "wproj").is_some(), "{:#?}", rows(app));
+        app.handle_key(key('3')).unwrap();
+        app.land_open_folders();
+        assert_eq!(
+            agent_argv(&base.join("idless"), "codex"),
+            ["--no-daemon"],
+            "codex"
+        );
+        assert_eq!(
+            agent_argv(&base.join("idless"), "zot"),
+            Vec::<String>::new(),
+            "zot"
+        );
+        let flash = app.flash_text().unwrap_or_default();
+        assert!(
+            flash.contains("reopened project") && flash.contains("2 tab(s) start fresh"),
+            "{flash}"
+        );
+        assert!(!flash.contains("another agent"), "{flash}");
+    });
+}
+
+/// So does one where a codex tab here runs in that directory under the same
+/// home.
 #[test]
 fn a_reopened_idless_codex_where_a_codex_here_runs_starts_fresh() {
     with_three(|t| {

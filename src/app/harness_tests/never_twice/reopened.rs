@@ -83,6 +83,29 @@ fn a_project_opened_again_as_its_tabs_jar_goes_starts_the_program_again() {
     });
 }
 
+/// An agent whose conversation isn't known is said to start fresh once its
+/// jar has gone and it does, not while its program may yet be taken back.
+#[test]
+fn an_unknown_conversation_is_said_once_its_agent_starts_again() {
+    reopened_as_its_jar_goes(
+        |dir| agent_in(dir, "zot"),
+        |app, dir, _, going| {
+            runs_until(app, "the tab to wait for its jar", waits_or_gives_up);
+            let said = |app: &App| app.flash_text().unwrap_or_default().to_owned();
+            assert!(!said(app).contains("start fresh"), "{}", said(app));
+            drop(going);
+            let landed = |app: &mut App| !tabs(app).active().starting();
+            runs_until(app, "its pane to land", landed);
+            eventually("it started again", || starts(dir).len() == 2);
+            assert!(said(app).contains("1 tab(s) start fresh"), "{}", said(app));
+            let noted = app.state.events.take_pending();
+            let one = |e: &str| e.contains(": started fresh: ");
+            assert_eq!(noted.iter().filter(|e| one(&e.text)).count(), 1);
+            end(app);
+        },
+    );
+}
+
 /// An agent's tab whose command gives it a prompt is never started by the
 /// reopening, which would send the prompt again; `^a R` can start it.
 #[test]

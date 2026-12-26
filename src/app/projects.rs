@@ -343,6 +343,7 @@ impl App {
                 opened.held.len()
             ));
         }
+        parts.extend(self.fresh_starts());
         let unopened = self.state.active_project().deferred_tabs.len();
         if unopened > 0 {
             parts.push(format!(
@@ -361,7 +362,7 @@ impl App {
     /// What a reopened project's tabs mustn't resume into: the conversations
     /// every other running spyc's agents are in (`Held::by_running`), and
     /// those this spyc's own live tabs are in, each by the conversation it is
-    /// pinned to and, for an agent that resumes its newest, by its directory.
+    /// pinned to and by its directory, for a zot whose command names its session.
     fn held_conversations(&self) -> Held {
         let mut held = Held::by_running(&crate::state::sessions::load_manifests());
         let live = self

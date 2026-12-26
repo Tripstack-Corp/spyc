@@ -2,11 +2,9 @@
 //! picks its conversation back up, so updating an agent in a running tab is one
 //! key. The conversation is the one a session save records for the tab, and the
 //! command the one `spyc -r` rebuilds from that record, so a restart and a
-//! restore agree on both, but for a codex tab whose conversation spyc never
-//! learned (#2680): a restore has `codex resume --last` go on in the last one
-//! written, and a restart, beside the tabs that may have written it, starts
-//! fresh. A shell running an agent restarts as its shell: the agent's
-//! conversation isn't the shell's to resume.
+//! restore agree on both: a codex or zot tab whose conversation spyc never
+//! learned starts fresh by either (#2680). A shell running an agent restarts as
+//! its shell: the agent's conversation isn't the shell's to resume.
 
 use super::pane_starts::Record;
 use super::pane_tabs::{TabSlot, between_read_and_start};
@@ -45,6 +43,23 @@ impl Restart {
             (false, ..) => format!("pane: restarted {cmd}"),
         }
     }
+}
+
+/// `command`, a codex tab's that spyc can't rebuild whole, without the
+/// `resume --last` a person typed for its first start: by now the last
+/// conversation may be another tab's (#2680). `Err` when it can't go.
+fn not_the_last(command: String) -> Result<String, String> {
+    use crate::agent::resume::{command_without_codex_resume, has_word};
+    if !has_word(&command, "--last") {
+        return Ok(command);
+    }
+    let fresh = command_without_codex_resume(&command);
+    if has_word(&fresh, "--last") {
+        let why = "its command goes on in codex's last conversation, which may be \
+                   another tab's by now; start codex in a new tab";
+        return Err(why.into());
+    }
+    Ok(fresh)
 }
 
 impl App {
@@ -212,15 +227,13 @@ impl App {
         }
         let saved = self.saved_as_a_save_would(idx).ok_or("that tab is gone")?;
         let own_home = self.own_claude_home();
-        // `--last` is whichever tab's was written last (#2680).
-        let unlearned = kind == AgentKind::Codex && saved.agent_session_id.is_none();
         let plan =
             crate::agent::resume::reconstruct_saved_tab(&saved, &saved.cwd, own_home.as_deref());
         Ok(match plan.resume {
-            // What a restore keeps unopened, a restart starts as it always has:
-            // its own command, fresh.
+            // What a restore keeps unopened, a restart starts by its own
+            // command, fresh.
             ResumeAction::Refuse { reason } => Restart {
-                command,
+                command: not_the_last(command)?,
                 claude_resume: None,
                 agent: true,
                 resumes: false,
@@ -239,16 +252,18 @@ impl App {
                 resumes: true,
                 fresh_because: None,
             },
+            ResumeAction::Unlearned => Restart {
+                command: plan.command,
+                claude_resume: None,
+                agent: true,
+                resumes: false,
+                fresh_because: Some(crate::agent::unlearned::why(kind)),
+            },
             ResumeAction::None => {
                 let fresh = crate::agent::resume::fresh_command(&saved);
-                let resumes = plan.command != fresh && !unlearned;
-                let fresh_because = if resumes {
-                    None
-                } else if wraps {
-                    Some("it runs through its own command, which spyc adds no resume to")
-                } else {
-                    unlearned.then_some("spyc can't tell which conversation was its own")
-                };
+                let resumes = plan.command != fresh;
+                let fresh_because = (!resumes && wraps)
+                    .then_some("it runs through its own command, which spyc adds no resume to");
                 Restart {
                     command: if resumes { plan.command } else { fresh },
                     claude_resume: None,
