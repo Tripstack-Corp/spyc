@@ -6,15 +6,18 @@ use super::jumps::{land_all, navigate, open_b, serve};
 use super::meanwhile::{lists, refresh_until};
 use super::ninth::worktree;
 use super::*;
+use crate::app::file_ops::FileOutcome;
 use crate::app::state::Side;
 
-/// Wait for `reads` workers' results without taking them.
+/// Wait for `reads` folder reads to have ended, without taking them. The look
+/// an `Esc` starts isn't one.
 fn until_read(on: &mut Loop, reads: usize) {
     let landed = &mut on.app.runtime.file_results;
     crate::patience::until("the reads", Duration::from_millis(1), || {
         let count = std::cell::Cell::new(0);
-        landed.any(|_| {
-            count.set(count.get() + 1);
+        landed.any(|(_, outcome)| {
+            let read = matches!(outcome, FileOutcome::FolderOpened { .. });
+            count.set(count.get() + usize::from(read));
             false
         });
         count.get() >= reads
