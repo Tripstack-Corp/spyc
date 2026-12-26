@@ -2,15 +2,15 @@
 
 spyc is a vi-keyboard-driven terminal file manager written in Rust. It's
 built for developers who live in the terminal and want a fast, modal
-interface for navigating files, running commands, and — critically —
-working alongside AI coding assistants like Claude Code.
+interface for navigating files, running commands and working
+alongside AI coding assistants like Claude Code.
 
 In the lineage of keyboard-driven terminal file commanders like `spy`, spyc
-brings an "always-open workspace" philosophy to modern terminal workflows. The split-pane design lets you browse your
+brings an "always-open workspace" philosophy to terminal workflows. The split-pane design lets you browse your
 project in the top half while Claude runs in the bottom half, so file
 context and AI conversation stay in the same window.
 
-This page is the overview. Each area below says what it covers and links to its full reference; the short ones are here in full. Every key is in [`docs/KEYBINDINGS.md`](docs/KEYBINDINGS.md), and `?` lists them inside spyc.
+Each area below says what it covers and links to its full reference; the short ones are here in full. Every key is in [`docs/KEYBINDINGS.md`](docs/KEYBINDINGS.md), and `?` lists them inside spyc. The [glossary](docs/GLOSSARY.md) has spyc's words.
 
 ## Vi-style navigation
 

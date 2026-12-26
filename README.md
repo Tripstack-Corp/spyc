@@ -61,6 +61,7 @@ Then, in a git repository:
 
 - [A tour of spyc](docs/TOUR.md): the pager, the preview column, reviewing diffs, Lua, running several agents, the keys you'll use most.
 - [FEATURES.md](FEATURES.md): everything spyc does. [docs/KEYBINDINGS.md](docs/KEYBINDINGS.md): every key.
+- [docs/GLOSSARY.md](docs/GLOSSARY.md): the words spyc uses in its own sense, such as jar, pick and harpoon.
 - [CONFIGURATION.md](CONFIGURATION.md): `.spycrc.toml`, key bindings, notifications, Lua.
 - [docs/HARNESS.md](docs/HARNESS.md): each agent in spyc, and how spyc treats your agent login.
 - [CONTRIBUTING.md](CONTRIBUTING.md), [ARCHITECTURE.md](ARCHITECTURE.md), [CHANGELOG.md](CHANGELOG.md), [the issues](https://github.com/Tripstack-Corp/spyc/issues).
