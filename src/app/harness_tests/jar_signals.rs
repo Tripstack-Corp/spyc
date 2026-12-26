@@ -138,7 +138,7 @@ fn capture_host(app: &mut App) -> &mut PtyHost {
 }
 
 /// Carry `fx` out as the loop does.
-fn run(app: &mut App, fx: Vec<Effect>) {
+pub(super) fn run(app: &mut App, fx: Vec<Effect>) {
     use ratatui::backend::CrosstermBackend;
     use ratatui::layout::Rect;
     use ratatui::{Terminal, TerminalOptions, Viewport};

@@ -520,7 +520,7 @@ pub fn ran_on_unowned(world: &World, poked: &mut Vec<i32>) -> Option<String> {
 /// run in a jar it doesn't, adding each program seen to `seen`. A program
 /// of an [`answering_home`] that runs on after its jar let its owner go
 /// fails it at once ([`ran_on_unowned`]).
-fn runs_only_its_own(world: &World, owner: i32, tabs: usize, seen: &mut Vec<i32>) {
+pub fn runs_only_its_own(world: &World, owner: i32, tabs: usize, seen: &mut Vec<i32>) {
     let mut poked = Vec::new();
     eventually(
         &format!("spyc {owner} runs {tabs} programs, and no other runs"),
@@ -565,7 +565,7 @@ fn quit_ends_all(world: &World, a: &mut Spyc, seen: &[i32]) {
 }
 
 /// Whether spyc `pid` has noted that a tab's start stopped at `tui.start`.
-fn start_stopped(world: &World, pid: i32) -> bool {
+pub fn start_stopped(world: &World, pid: i32) -> bool {
     noted_by(world, pid)
         .iter()
         .any(|l| l.contains("didn't start") && l.contains("a panic at tui.start"))

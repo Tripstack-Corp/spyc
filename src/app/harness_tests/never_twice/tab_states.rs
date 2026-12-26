@@ -1,0 +1,320 @@
+//! What a tab says of its program held against what the program does, once the
+//! tab has gone from one spyc to another or its program has ended: a stopped
+//! program, one told to end, a conversation not handed back yet and input held
+//! for a tab being taken back.
+
+use super::super::jar_signals::run;
+use super::super::jar_start::{gated_jar, shows, type_into};
+use super::*;
+use crate::state::sessions::{Manifest, SavedProgramState};
+
+const CLAUDES: &str = "c1a0de00-0000-4000-8000-000000002672";
+
+fn ctrl_z(app: &mut App) {
+    let z = KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL);
+    let fx = app.handle_key(z).unwrap();
+    run(app, fx);
+}
+
+/// A program of its own, no shell `^z` would go to, that adds its pid to
+/// `dir/pid`, then echoes what's typed.
+fn marks(dir: &Path) -> String {
+    let body = format!("echo $$ >> {}\nexec cat\n", dir.join("pid").display());
+    let path = super::super::jar_start::script(dir, "marks", &body);
+    path.display().to_string()
+}
+
+/// The session as a handover saves it, or as a spyc that has gone left it.
+fn session(app: &mut App, handover: bool) -> Manifest {
+    let mut saved = app.build_manifest();
+    left_by_a_gone_spyc(&mut saved);
+    if handover {
+        saved.pid = None;
+        saved.process_started = None;
+    }
+    assert_eq!(saved.handed_over(), handover);
+    saved
+}
+
+fn program(pid: i32) -> rustix::process::Pid {
+    rustix::process::Pid::from_raw(pid).unwrap()
+}
+
+/// A tab `^z` stopped, taken back by the next spyc: its program is still
+/// stopped, and the tab must say so.
+fn a_stopped_program_taken_back(handover: bool) {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let program_run = marks(dir.path());
+        let (first, socket) = tab_noting_its_pid(&mut app, dir.path(), &program_run);
+        let _ends = Ends(vec![first]);
+        ctrl_z(&mut app);
+        eventually("the program to stop", || stopped(program(first)));
+        assert!(
+            tabs(&mut app).active_info().suspended,
+            "premise: it says so"
+        );
+        let saved = session(&mut app, handover);
+        crash_away(&mut app, &socket);
+        app.restore_session(&saved);
+        land(&mut app);
+        assert!(tabs(&mut app).active().adopted(), "premise: taken back");
+        assert_eq!(starts(dir.path()), vec![first], "premise: nothing started");
+        assert_eq!(
+            tabs(&mut app).active_info().suspended,
+            stopped(program(first)),
+            "whether the tab says its program is stopped, and whether it is"
+        );
+    });
+}
+
+#[test]
+#[ignore = "red until a tab taken back says that its program is stopped"]
+fn a_stopped_tab_handed_over_says_it_is_stopped() {
+    a_stopped_program_taken_back(true);
+}
+
+#[test]
+#[ignore = "red until a tab taken back says that its program is stopped"]
+fn a_stopped_tab_restored_after_a_crash_says_it_is_stopped() {
+    a_stopped_program_taken_back(false);
+}
+
+/// `^z` whose signal can't be sent leaves the program running, and the tab
+/// says it runs.
+#[test]
+#[ignore = "red until a ^z whose signal failed leaves its tab as it was"]
+fn a_tab_whose_stop_never_went_says_it_runs() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let program_run = marks(dir.path());
+        let (first, socket) = tab_noting_its_pid(&mut app, dir.path(), &program_run);
+        let _ends = Ends(vec![first]);
+        tabs(&mut app).active().host.sever_jar();
+        eventually("the jar let spyc go", || owner_none(&socket));
+        ctrl_z(&mut app);
+        let said = app.flash_text().unwrap_or_default().to_owned();
+        assert!(said.contains("signal failed"), "premise: ^z said {said:?}");
+        eventually("the tab's lease lapsed", || {
+            app.drain_pane_output();
+            tabs(&mut app).active().lease_lapsed()
+        });
+        assert!(app.retake_lapsed_tabs());
+        land(&mut app);
+        assert!(tabs(&mut app).active().adopted(), "premise: taken back");
+        assert_eq!(
+            tabs(&mut app).active_info().suspended,
+            stopped(program(first)),
+            "whether the tab says its program is stopped, and whether it is; ^z said {said:?}"
+        );
+    });
+}
+
+/// `^z` in a tab whose jar is still starting: there is no program to stop yet,
+/// and once one runs the tab says so.
+#[test]
+fn a_tab_told_to_stop_as_it_starts_says_what_its_program_does() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let jar_bin = gated_jar(dir.path());
+        let mut app = jar_app(dir.path(), jar_bin, crate::pane::jar::place::HOLD);
+        assert!(app.open_pane_tab_in(&marks(dir.path()), dir.path()));
+        eventually("the jar began", || dir.path().join("began").exists());
+        ctrl_z(&mut app);
+        let said = app.flash_text().unwrap_or_default().to_owned();
+        std::fs::write(dir.path().join("go"), "").unwrap();
+        land(&mut app);
+        eventually("its program started", || starts(dir.path()).len() == 1);
+        let first = starts(dir.path())[0];
+        let _ends = Ends(vec![first]);
+        assert_eq!(
+            tabs(&mut app).active_info().suspended,
+            stopped(program(first)),
+            "whether the tab says its program is stopped, and whether it is; ^z said {said:?}"
+        );
+    });
+}
+
+/// A stopped program that is killed: its tab says it ended, not that it sleeps.
+#[test]
+#[ignore = "red until a tab that ended is no longer drawn asleep"]
+fn a_stopped_tab_whose_program_is_killed_isnt_shown_asleep() {
+    use ratatui::{Terminal, backend::TestBackend};
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let program_run = marks(dir.path());
+        let (first, _) = tab_noting_its_pid(&mut app, dir.path(), &program_run);
+        ctrl_z(&mut app);
+        eventually("the program to stop", || stopped(program(first)));
+        rustix::process::kill_process(program(first), rustix::process::Signal::KILL).unwrap();
+        eventually("its end to be seen", || {
+            app.drain_pane_output();
+            tabs(&mut app).mark_exited();
+            tabs(&mut app).active().is_closed()
+                && tabs(&mut app).active_info().shown_label().contains('[')
+        });
+        app.view.term_size = (120, 40);
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        let drawn: String = (terminal.backend().buffer().content().iter())
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+        let label = tabs(&mut app).active_info().shown_label();
+        assert!(
+            drawn.contains("[kill") || drawn.contains("[exit"),
+            "premise: {label}"
+        );
+        assert!(!drawn.contains('\u{1f4a4}'), "{label} is drawn asleep");
+    });
+}
+
+/// A tab whose program was told to end and outlived its jar, restored beside
+/// it, and the program ended since: a handover starts nothing for it, as for
+/// any ended one (SPYC-TRAP `handover-starts-no-ended-tab`).
+#[test]
+#[ignore = "red until a handover brings back ended a told tab whose program has ended"]
+fn a_handover_starts_no_tab_told_to_end_that_has_ended() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let program = hup_ignoring(dir.path());
+        let (first, mut saved) =
+            super::survivors::outlived_its_spyc_and_jar(&mut app, dir.path(), &program);
+        let _ends = Ends(vec![first]);
+        // As the mark of a start that failed has it (`started_since`).
+        saved.program_state = SavedProgramState::ToldToEnd;
+        super::saved::restored(&mut app, dir.path(), &saved, 1);
+        super::survivors::end_it(first);
+        assert_eq!(app.unjarred(), None, "premise: ^d goes ahead");
+        let handed = session(&mut app, true);
+        std::mem::forget(app.runtime.project_mut().pane_tabs.take());
+        app.restore_session(&handed);
+        eventually("the restore to start or settle", || {
+            super::saved::started_or_settled(&mut app, dir.path(), 1)
+        });
+        let all = starts(dir.path());
+        let _started = Ends(all.clone());
+        assert_eq!(all, vec![first], "the handover started it again");
+    });
+}
+
+/// claude restarted, its conversation to be handed back once it has drawn,
+/// and the session handed over before that: the next spyc hands it back, or
+/// doesn't say the tab is in it.
+#[test]
+#[ignore = "red until a handover keeps a conversation still to be handed back"]
+fn a_conversation_not_handed_back_yet_survives_a_handover() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let home = root.join("claude-home");
+        super::super::claude_home::conversation(&home, &root, CLAUDES, "hello", false);
+        let claude = fake_agent(&root, "claude").display().to_string();
+        let mut app = jar_app(&root, built_jar(), crate::pane::jar::place::HOLD);
+        assert!(app.open_pane_tab_in(&claude, &root));
+        land(&mut app);
+        let info = tabs(&mut app).active_info_mut();
+        info.claude_home = Some(home);
+        info.live_session_id = Some(CLAUDES.into());
+        app.restart_tab_now(0);
+        land(&mut app);
+        let tab = tabs(&mut app);
+        assert!(!tab.active().adopted(), "premise: claude started again");
+        assert!(
+            tab.active_info().pending_resume_send.is_some(),
+            "premise: /resume waits"
+        );
+        let socket = tab.active().jar_socket().unwrap().to_path_buf();
+        let saved = session(&mut app, true);
+        let named = saved.projects[0].tabs[0].agent_session_id.clone();
+        assert_eq!(
+            named.as_deref(),
+            Some(CLAUDES),
+            "premise: the save names it"
+        );
+        crash_away(&mut app, &socket);
+        app.restore_session(&saved);
+        land(&mut app);
+        assert!(tabs(&mut app).active().adopted(), "premise: taken back");
+        let info = tabs(&mut app).active_info();
+        let (waits, says) = (
+            info.pending_resume_send.is_some(),
+            info.live_session_id.clone(),
+        );
+        end(&mut app);
+        assert!(
+            waits || says.is_none(),
+            "the tab says it is in {says:?}, which claude was never given"
+        );
+    });
+}
+
+/// What is typed into a tab being taken back after its jar ended spyc's lease
+/// waits in spyc for the program (#2535): an upgrade in place, which nothing
+/// else holds up there, says that it would be lost.
+#[test]
+#[ignore = "red until an upgrade names the input spyc holds for a tab"]
+fn an_upgrade_names_the_input_held_for_a_tab_being_taken_back() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        super::super::jar_start::live_tab(&mut app, dir.path());
+        super::super::jar_start::lapse(&mut app);
+        assert!(app.retake_lapsed_tabs(), "premise: the tab is taken back");
+        assert!(tabs(&mut app).active().starting(), "premise: not yet back");
+        type_into(&mut app, b"held\r");
+        assert!(
+            app.still_taken_back().is_none(),
+            "premise: nothing to wait for"
+        );
+        let (ends, unread) = (app.ends_in_place(), app.unread_input());
+        land(&mut app);
+        shows(&mut app, "held");
+        end(&mut app);
+        assert!(
+            ends.is_some() || unread.is_some(),
+            "nothing says that what was typed would be lost"
+        );
+    });
+}
+
+/// A paused task handed over says that it is paused, so `:resume` can wake it.
+#[test]
+#[ignore = "red until a task taken back says that its program is stopped"]
+fn a_paused_task_handed_over_says_it_is_paused() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let pid = dir.path().join("pid");
+        app.start_capture(&format!("echo $$ >> {}; exec cat", pid.display()), "x", "x");
+        super::super::jar_captures::land(&mut app);
+        eventually("its program noted its pid", || {
+            starts(dir.path()).len() == 1
+        });
+        let first = starts(dir.path())[0];
+        let _ends = Ends(vec![first]);
+        app.background_capture();
+        let fx = app.pause_task(None);
+        run(&mut app, fx);
+        eventually("the program to stop", || stopped(program(first)));
+        assert!(
+            app.runtime.background_tasks.tasks[0].paused,
+            "premise: it says so"
+        );
+        let saved = session(&mut app, true);
+        let task = app.runtime.background_tasks.tasks.remove(0);
+        task.host.sever_jar();
+        std::mem::forget(task);
+        app.restore_tasks(&saved.tasks);
+        super::super::jar_captures::land(&mut app);
+        assert_eq!(starts(dir.path()), vec![first], "premise: nothing started");
+        assert_eq!(
+            app.runtime.background_tasks.tasks[0].paused,
+            stopped(program(first)),
+            "whether the task says its program is stopped, and whether it is"
+        );
+    });
+}
