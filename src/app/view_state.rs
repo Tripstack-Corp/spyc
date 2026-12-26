@@ -231,21 +231,9 @@ pub(super) struct ProjectView {
     /// What the right column held, while the `b` opened over it hasn't opened.
     pub(super) before_b: Option<super::navigate::BeforeB>,
     pub(super) pager_history: PagerHistory,
-    /// Stash for the pager that was active when `?` opened the
-    /// pager-help overlay. Restored verbatim on Esc/q dismissal so
-    /// the user lands back in the same view. Separate from
-    /// `pager_history` because the latter silently drops
-    /// `no_history=true` views — going through history would lose them.
-    pub(super) pager_help_stash: Option<PagerView>,
     /// The view `?` was opened from, whose keys lead it: a resize builds it
     /// again while the help itself has the keyboard.
     pub(super) help_from: Option<crate::keymap::view_keys::KeyView>,
-    /// Stash for the real scrollback (`scroll_pager`) while its dedicated help
-    /// (`H` in `^a v`) is shown in that same bottom slot. `H` toggles the help
-    /// between scrollback- and pager-keys variants; `Esc`/`q` restores this.
-    /// Kept apart from `pager_help_stash` (the top-overlay help) so the two
-    /// regions' help flows never clobber each other.
-    pub(super) scroll_pager_help_stash: Option<PagerView>,
     /// Cached `build_rows()` output; invalidated by `list_generation`.
     pub(super) cached_rows: Vec<Row>,
     pub(super) cached_rows_gen: u64,
@@ -298,9 +286,7 @@ impl ProjectView {
             displaced_preview: None,
             before_b: None,
             pager_history: PagerHistory::new(),
-            pager_help_stash: None,
             help_from: None,
-            scroll_pager_help_stash: None,
             cached_rows: Vec::new(),
             cached_rows_gen: u64::MAX, // force first build
             cached_grid_key: (u64::MAX, 0, 0, 0, 0),

@@ -213,10 +213,14 @@ clipboard writes. How it answers:
     what you read. A Claude Code session is read from its end, so its
     newest messages show at once however long it is, and the view goes back
     to the first one; past 100,000 lines the oldest are left out, and the top
-    of the view says so. While older lines are still loading, the bottom row
+    of the view says so. A message of more than 16 MiB leaves a line in its
+    place that says how big it is, and a file that is cut short or written
+    over while it loads leaves what was read, with a line at the top that says
+    so. While older lines are still loading, the bottom row
     says so when you are at the top, a search that finds nothing says "so
     far", lines show no number, and `:N`, `y`, `Y`, `s` and `v`, which need
-    the whole view, ask you to wait. `g` goes to the oldest line there is,
+    the whole view, ask you to wait, as they do before the first line is
+    there. `g` goes to the oldest line there is,
     then on to the first message once it is there, unless you move
     meanwhile. **`r`** reloads
     it, since the agent keeps appending while you read. If no transcript
@@ -253,8 +257,7 @@ clipboard writes. How it answers:
     its own help (the keys above + a blurb on the transcript engine),
     shown in the bottom pane; pressing `H` again toggles to the full
     pager-keys help (separate but linked), and `Esc`/`q` returns to the
-    scrollback. (`H` is a no-op in the *generic* overlay pager only when
-    it's a bottom scrollback — there it's this transcript help.)
+    scrollback. Like the scrollback, the help stays with its tab.
 - **^a t** open the active `agy` tab's thinking history in the
   **in-app pager**, in the bottom pane: each turn's prompt (`❯ …`), then
   the reasoning agy recorded for it, oldest first, without its replies or

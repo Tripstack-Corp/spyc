@@ -12,7 +12,7 @@ use serde_json::json;
 use super::{Page, render_parts, send_parts};
 use crate::state::TranscriptDoc;
 use crate::state::transcript_parts::{
-    MAX_LINES, RecordsFromEnd, Sizes, TranscriptLook, TranscriptPart,
+    MAX_LINES, Record, RecordsFromEnd, Sizes, TranscriptLook, TranscriptPart,
 };
 use crate::ui::theme::Theme;
 
@@ -77,22 +77,26 @@ fn text_of(parts: &[TranscriptPart]) -> Vec<String> {
 }
 
 /// The newest part comes before the start of the file has been read: a prompt
-/// written over there as that part comes shows its new text.
+/// written over near it as that part comes shows its new text.
 #[test]
 fn the_newest_part_comes_before_the_oldest_records_are_read() {
-    let file = file_of(&prompts(20_000));
+    let jsonl = prompts(20_000);
+    let file = file_of(&jsonl);
+    // Past the file's opening bytes, which tell whether it is still the same.
+    let over = prompt(20, "PROMPT 000060");
+    let at = 60 * over.len() as u64;
+    assert_eq!(at, 60 * (jsonl.len() / 20_000) as u64);
     let first = Cell::new(true);
     let parts = parts_of(file.path(), &|| true, |part| {
         if first.replace(false) {
             assert!(part.doc.lines.len() >= 500 && part.above != Some(0));
-            let over = prompt(0, "PROMPT 000000");
-            file.as_file().write_all_at(over.as_bytes(), 0).unwrap();
+            file.as_file().write_all_at(over.as_bytes(), at).unwrap();
         }
     });
     let text = text_of(&parts);
     assert!(text.iter().any(|l| l == "❯ prompt 019999"));
     assert!(
-        text.iter().any(|l| l == "❯ PROMPT 000000"),
+        text.iter().any(|l| l == "❯ PROMPT 000060"),
         "the start was read before the newest part came: {:?}",
         &text[..5.min(text.len())]
     );
@@ -137,6 +141,38 @@ fn a_view_with_all_the_lines_it_holds_says_older_ones_are_left_out() {
         assert_eq!(oldest.display_only.text(i, &oldest.lines[i]), None);
     }
     assert_eq!(text.len(), MAX_LINES + 2);
+}
+
+/// A record too long to read leaves a line in its place that says so and that no
+/// copy takes, unless it is one that the view wouldn't render.
+#[test]
+fn a_record_too_long_to_read_says_so_in_its_place() {
+    let long = "x".repeat(17 << 20);
+    let log = json!({"type": "api-request", "body": long});
+    let jsonl = [
+        prompt(0, "before"),
+        prompt(1, &long),
+        prompt(2, "between"),
+        format!("{log}\n"),
+        prompt(3, "after"),
+    ];
+    let file = file_of(&jsonl.concat());
+    let parts = parts_of(file.path(), &|| true, |_| ());
+    let mut whole = TranscriptDoc::default();
+    for part in parts {
+        let newer = std::mem::replace(&mut whole, part.doc);
+        whole.append_doc(newer);
+    }
+    let text: Vec<String> = whole.lines.iter().map(ToString::to_string).collect();
+    let shown: Vec<&str> = text
+        .iter()
+        .map(String::as_str)
+        .filter(|l| l.starts_with(['❯', '[']))
+        .collect();
+    let said = "[… a message of 17M left out: it is too long to show …]";
+    assert_eq!(shown, ["❯ before", said, "❯ between", "❯ after"]);
+    let at = text.iter().position(|l| l == said).unwrap();
+    assert_eq!(whole.display_only.text(at, &whole.lines[at]), None);
 }
 
 /// Once the view is gone nothing more is read for it.
@@ -413,15 +449,23 @@ fn a_full_view_holds_the_newest_lines() {
 }
 
 /// Every line comes whole, the last first, however the blocks cut it and the
-/// characters in it; a blank one, one too long and one to skip are passed over.
+/// characters in it; a blank one and one to skip are passed over, and of one too
+/// long there is the length.
 #[test]
 fn records_come_whole_from_the_end() {
     let long = "x".repeat(65);
     let text = format!(
-        "un é\n\nskip this\n漢字 🌶️ deux\n{long}\r\n\n{}\ntrois",
+        "un é\n\nskip this\nskip {long}\n漢字 🌶️ deux\n{long}\r\n\n{}\ntrois",
         &long[..64]
     );
-    let want = ["trois", &long[..64], "漢字 🌶️ deux", "un é"];
+    let text_of = |text: &str| Record::Text(text.to_owned());
+    let want = [
+        text_of("trois"),
+        text_of(&long[..64]),
+        Record::TooLong(66),
+        text_of("漢字 🌶️ deux"),
+        text_of("un é"),
+    ];
     let file = file_of(&text);
     for block in 1..=text.len() + 1 {
         let skip: fn(&[u8]) -> bool = |line| line.starts_with(b"skip");
@@ -431,7 +475,7 @@ fn records_come_whole_from_the_end() {
             got.push(record);
         }
         assert_eq!(got, want, "blocks of {block}");
-        assert!(!records.cut_short());
+        assert_eq!(records.stopped(), None);
     }
     assert!(RecordsFromEnd::open(Path::new("/nonexistent/x.jsonl"), 1, 1, |_| false).is_none());
 }
@@ -466,7 +510,8 @@ fn a_part_comes_after_so_much_is_read_though_it_shows_little() {
             } else {
                 prompt(9, last) + &wordless(1)
             };
-            let file = file_of(&[prompt(0, "at the start"), filler.clone(), end].concat());
+            let start = [&log, &*prompt(0, "at the start")].concat();
+            let file = file_of(&[start, filler.clone(), end].concat());
             let (theme, tz) = (Theme::default(), jiff::tz::TimeZone::UTC);
             let mut parts = Vec::new();
             render_parts(
@@ -479,7 +524,8 @@ fn a_part_comes_after_so_much_is_read_though_it_shows_little() {
                         assert_eq!(part.doc.is_empty(), last.is_empty(), "{name}");
                         assert_eq!(part.doc.display_only.has_times(), !last.is_empty());
                         let over = prompt(0, "AT THE START");
-                        file.as_file().write_all_at(over.as_bytes(), 0).unwrap();
+                        let at = log.len() as u64;
+                        file.as_file().write_all_at(over.as_bytes(), at).unwrap();
                     }
                     parts.push(part);
                 },

@@ -7,14 +7,13 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::shell;
 
-use super::PagerAction;
+use super::{PagerAction, PagerSlot};
 use crate::app::{App, Effect, PagerReturn, TaskStatus, sh_c};
+use crate::ui::pager::PagerView;
 
 /// The pager's text, for an editor, in a `0600` file in the viewer's private
 /// scratch directory.
-fn pager_text_for_the_editor(
-    view: &crate::ui::pager::PagerView,
-) -> std::io::Result<std::path::PathBuf> {
+fn pager_text_for_the_editor(view: &PagerView) -> std::io::Result<std::path::PathBuf> {
     let name = format!("spyc_pager_{}.txt", std::process::id());
     let tmp = crate::app::image_ops::viewer_scratch_path(&name).map_err(std::io::Error::other)?;
     view.write_to_temp(&tmp)?;
@@ -350,28 +349,29 @@ impl App {
     /// covered where it covered something (a split's preview closes the
     /// split, a help view gives back what it was opened over).
     pub(super) fn close_pager_by_key(&mut self) {
+        // A help, in the bottom slot over a scrollback or in the shared one
+        // over a pager: close just the help, and what it covers comes back
+        // with its mount, its place and its `pane_scroll` flag. Going through
+        // `pager_history` would lose the views it leaves out (`no_history`)
+        // and pop a stale file viewer instead. First, so that a preview's help
+        // doesn't close its split nor a transcript's its scroll mode.
+        if self.active_pager_ref().is_some_and(PagerView::is_help) {
+            let scrollback = self.active_pager_slot() == PagerSlot::Scrollback;
+            let project = self.view.project_mut();
+            let slot = if scrollback {
+                &mut project.scroll_pager
+            } else {
+                &mut project.pager
+            };
+            *slot = slot.take().and_then(|help| help.covered).map(|view| *view);
+            self.view.pager_pending_bracket = None;
+            self.view.needs_full_repaint = true;
+            return;
+        }
         // A focused right-split preview: q/Esc closes the whole split
         // (drop the preview + clear the shape), not just the pager.
         if self.right_column_focused() {
             self.close_vsplit();
-            return;
-        }
-        // Scrollback / transcript help (shown in the bottom scroll_pager
-        // slot over the stashed scrollback): Esc/q restores the
-        // scrollback rather than snapping the pty to live. `H` toggles
-        // the help variant; this is the way back to the transcript.
-        // Checked before the pane-scroll snap below because the help view
-        // intentionally carries `pane_scroll = false`.
-        if self.view.project().scroll_pager_help_stash.is_some()
-            && self.active_pager_ref().is_some_and(|v| {
-                v.title == crate::ui::pager::SCROLLBACK_HELP_TITLE
-                    || v.title == crate::ui::pager::PAGER_HELP_TITLE
-            })
-        {
-            self.view.project_mut().scroll_pager =
-                self.view.project_mut().scroll_pager_help_stash.take();
-            self.view.pager_pending_bracket = None;
-            self.view.needs_full_repaint = true;
             return;
         }
         // v1.5 pane-scroll pager: snap the underlying pty
@@ -382,26 +382,6 @@ impl App {
         // not the top pager.)
         if self.active_pager_ref().is_some_and(|v| v.pane_scroll) {
             self.close_pane_scroll_pager();
-            return;
-        }
-        // Pager-help overlay: dismiss just the help, restore
-        // whatever pager was active when help was opened.
-        // Restore from the dedicated `pager_help_stash` slot
-        // so the original mount (Overlay / TopPane /
-        // LowerPane) and `pane_scroll` flag come back intact
-        // — going through `pager_history` here would lose
-        // the v1.5 mount mounts (filtered by `no_history`)
-        // and pop a stale file-viewer instead.
-        if self
-            .view
-            .project()
-            .pager
-            .as_ref()
-            .is_some_and(|v| v.title == crate::ui::pager::PAGER_HELP_TITLE)
-        {
-            self.view.project_mut().pager = self.view.project_mut().pager_help_stash.take();
-            self.view.pager_pending_bracket = None;
-            self.view.needs_full_repaint = true;
             return;
         }
         // Task viewer special close: if the viewed task has
@@ -476,64 +456,40 @@ impl App {
         self.view.needs_full_repaint = true;
     }
 
-    /// `H` / F1: the help for the focused pager, stashing what it covers so
-    /// Esc/q restores it.
+    /// `H` / F1: the help for the focused pager, over what it covers so that
+    /// Esc/q gives that back.
     fn show_pager_help(&mut self) {
         use crate::ui::pager::{
-            PAGER_HELP_TITLE, SCROLLBACK_HELP_TITLE, build_pager_help, build_scrollback_help,
+            Mount, SCROLLBACK_HELP_TITLE, build_pager_help, build_scrollback_help,
         };
-        if self.state.pane_focused() && self.view.project().scroll_pager.is_some() {
-            // Scrollback / transcript view: its OWN help, shown in the
-            // bottom `scroll_pager` slot so it keeps the slot's focus +
-            // routing (no "help overlay over a focused scrollback from
-            // underneath" — the reason this used to be a no-op). The
-            // first `H` stashes the real scrollback and shows the
-            // transcript help; `H` again toggles to the full pager-keys
-            // help (separate-but-linked); Esc/q restores the scrollback.
-            let cur = self
-                .view
-                .project()
-                .scroll_pager
-                .as_ref()
-                .map(|v| v.title.as_str());
-            let next = match cur {
-                Some(SCROLLBACK_HELP_TITLE) => build_pager_help(&self.view.theme),
-                Some(PAGER_HELP_TITLE) => build_scrollback_help(&self.view.theme),
-                _ => {
-                    // Real scrollback showing — stash it before swapping
-                    // in the help (Esc/q restores from this slot).
-                    self.view.project_mut().scroll_pager_help_stash =
-                        self.view.project_mut().scroll_pager.take();
-                    build_scrollback_help(&self.view.theme)
-                }
-            };
-            // Both help variants render in the bottom pane region where
-            // the scrollback was (`build_scrollback_help` sets LowerPane;
-            // force it on the pager-keys variant too).
-            let mut help = next;
-            help.mount = crate::ui::pager::Mount::LowerPane;
-            self.view.project_mut().scroll_pager = Some(help);
-            self.view.needs_full_repaint = true;
-        } else {
-            // Top/overlay pager help. Stash the current pager so
-            // dismissing (Esc/q) restores it verbatim — same content,
-            // same mount. Going through `pager_history.push` here was the
-            // v1.5 regression: it filters out `no_history=true` views
-            // (both `Mount::LowerPane` `^a-v` and `Mount::TopPane` `D`),
-            // so the help would dismiss to nothing or a stale file-viewer.
-            // `H` in the help keeps what is stashed under it.
-            let in_help = self
-                .view
-                .project()
-                .pager
-                .as_ref()
-                .is_some_and(|v| v.title == PAGER_HELP_TITLE);
-            if !in_help && let Some(current) = self.view.project_mut().pager.take() {
-                self.view.project_mut().pager_help_stash = Some(current);
+        // What the new page goes over: what a help covers stays covered.
+        let covered = |slot: &mut Option<PagerView>| {
+            let view = slot.take()?;
+            if view.is_help() {
+                view.covered
+            } else {
+                Some(Box::new(view))
             }
-            self.view.project_mut().pager = Some(build_pager_help(&self.view.theme));
-            self.view.needs_full_repaint = true;
+        };
+        let theme = &self.view.theme;
+        if self.active_pager_slot() == PagerSlot::Scrollback {
+            // A scrollback has its own help, in its slot so that it keeps the
+            // slot's focus and routing. `H` again turns to the pager's keys
+            // and back.
+            let slot = &self.view.project().scroll_pager;
+            let mut help = match slot.as_ref().map(|v| v.title.as_str()) {
+                Some(SCROLLBACK_HELP_TITLE) => build_pager_help(theme),
+                _ => build_scrollback_help(theme),
+            };
+            help.mount = Mount::LowerPane;
+            let slot = &mut self.view.project_mut().scroll_pager;
+            *slot = Some(help.over(covered(slot)));
+        } else {
+            let help = build_pager_help(theme);
+            let slot = &mut self.view.project_mut().pager;
+            *slot = Some(help.over(covered(slot)));
         }
+        self.view.needs_full_repaint = true;
     }
 
     /// `c` in a scrollback: show or hide its times, and keep the choice for
@@ -556,11 +512,7 @@ impl App {
 /// `scroll_by` already clamps against `scroll_max`, and a second derivation of
 /// where the bottom is would be free to disagree with the first — which is how a
 /// view ends up either refusing to exit or exiting one line early.
-pub(super) fn scrolled_down(
-    view: &mut crate::ui::pager::PagerView,
-    delta: i32,
-    viewport: u16,
-) -> bool {
+pub(super) fn scrolled_down(view: &mut PagerView, delta: i32, viewport: u16) -> bool {
     let before = view.scroll;
     view.scroll_by(delta, viewport);
     view.scroll != before

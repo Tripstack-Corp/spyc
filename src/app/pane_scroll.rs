@@ -173,7 +173,7 @@ impl App {
         // `pager_stream`, which is for overlay grep / git-view). (The stream
         // lives here, not on the `pane::TabEntry`, per the one-way `app → pane`
         // rule.)
-        if let Some(id) = view.stream_id
+        if let Some(id) = view.stream_under()
             && self
                 .runtime
                 .project()
@@ -210,7 +210,7 @@ impl App {
         // Pull the parked stream (if any) back into the live slot by id so it
         // resumes draining (`tabs` borrow ends at the `take` above). Scroll
         // pagers always use `scroll_stream`.
-        if let Some(id) = view.stream_id
+        if let Some(id) = view.stream_under()
             && let Some(stream) = self.runtime.project_mut().stashed_pager_streams.remove(&id)
         {
             self.runtime.project_mut().scroll_stream = Some(stream);
@@ -231,7 +231,7 @@ impl App {
                     .filter_map(|e| {
                         e.stashed_scrollback_pager
                             .as_ref()
-                            .and_then(|v| v.stream_id)
+                            .and_then(PagerView::stream_under)
                     })
                     .collect()
             })
@@ -1738,6 +1738,37 @@ mod transcript_parts_tests {
                 assert!(matches!(drain(&mut view), DrainOutcome::CloseInfo(_)));
             }
         }
+    }
+
+    /// A checker's probe: the same lines there from the start, as the view is
+    /// parked then, beside those that came in two parts. Without line numbers,
+    /// as `^a v` opens: their gutter keeps the width it was given for the most
+    /// lines that could come.
+    #[test]
+    fn check_view_2_a_short_first_part_ends_where_the_whole_would() {
+        let older: Vec<String> = (0..50).map(|i| format!("older {i}")).collect();
+        let older: Vec<&str> = older.iter().map(String::as_str).collect();
+        let ends = |parts: Vec<TranscriptPart>| {
+            let (mut view, tx, mut drain) = mounted();
+            view.show_line_numbers = false;
+            for part in parts {
+                tx.send(part).unwrap();
+                drain(&mut view);
+                screen(&view);
+                if std::mem::take(view.pending_scroll_to_bottom.get_mut()) {
+                    view.scroll_to_bottom_auto();
+                }
+                screen(&view);
+            }
+            screen(&view)
+        };
+        let mut all = older.clone();
+        all.push("the newest");
+        let whole = ends(vec![part(&all, Some(0))]);
+        let parts = ends(vec![part(&["the newest"], None), part(&older, Some(0))]);
+        println!("PROBE whole ends {:?}", &whole[17..]);
+        println!("PROBE parts end {:?}", &parts[17..]);
+        assert_eq!(parts, whole);
     }
 
     /// A first part shorter than the screen leaves rows free, which the lines

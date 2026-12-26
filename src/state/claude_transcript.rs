@@ -39,7 +39,8 @@ use ratatui::{
 };
 
 use crate::state::transcript_parts::{
-    LEFT_OUT, NOT_READ, RecordsFromEnd, Sizes, TranscriptLook, TranscriptPart, say_at_the_top,
+    LEFT_OUT, Record, RecordsFromEnd, Sizes, TranscriptLook, TranscriptPart, say_at_the_top,
+    too_long,
 };
 use crate::ui::theme::Theme;
 
@@ -190,8 +191,8 @@ fn send_parts(
         room -= doc.lines.len();
         if full {
             say_at_the_top(&mut doc, LEFT_OUT, look.theme);
-        } else if batches.records.cut_short() {
-            say_at_the_top(&mut doc, NOT_READ, look.theme);
+        } else if let Some(why) = batches.records.stopped() {
+            say_at_the_top(&mut doc, why, look.theme);
         }
         let above = (full || !more).then_some(0);
         send(TranscriptPart { doc, above });
@@ -208,7 +209,7 @@ struct Batches<'a> {
     look: &'a TranscriptLook<'a>,
     sizes: Sizes,
     /// The records read and not rendered yet, the newest first, and their size.
-    held: Vec<String>,
+    held: Vec<Record>,
     held_bytes: usize,
     /// The lines handed on last have a blank line above them once there is
     /// something above it.
@@ -229,15 +230,15 @@ impl Batches<'_> {
         while let Some(record) = self.records.next(open) {
             if self.held_bytes >= self.sizes.batch {
                 let mut before = Page::new(self.look);
-                before.push_record(&record);
+                before.push(&record);
                 if before.times.any_shown() || self.held_bytes >= self.sizes.batch_most {
                     let doc = self.render_after(before);
-                    self.held_bytes = record.len();
+                    self.held_bytes = record.held_bytes();
                     self.held.push(record);
                     return Some(doc);
                 }
             }
-            self.held_bytes += record.len();
+            self.held_bytes += record.held_bytes();
             self.held.push(record);
         }
         if self.records.paused() {
@@ -267,7 +268,7 @@ impl Batches<'_> {
     fn render_after(&mut self, mut page: Page<'_>) -> crate::state::TranscriptDoc {
         let before = page.out.lines.len();
         for record in self.held.drain(..).rev() {
-            page.push_record(&record);
+            page.push(&record);
         }
         self.held_bytes = 0;
         page.out.drop_oldest(before);
@@ -334,6 +335,20 @@ impl<'a> Page<'a> {
             out: crate::state::TranscriptDoc::default(),
             last_was_blank: true,
             times: crate::state::transcript_times::TranscriptTimes::new(look.tz, theme),
+        }
+    }
+
+    /// One record, or a line in its place that says it is too long, which
+    /// copies leave out.
+    fn push(&mut self, record: &Record) {
+        match record {
+            Record::Text(text) => self.push_record(text),
+            Record::TooLong(bytes) => {
+                self.out.display_only.add_line(self.out.lines.len());
+                let said = Span::styled(too_long(*bytes), self.dim_style);
+                self.out.lines.push(Line::from(said));
+                self.last_was_blank = false;
+            }
         }
     }
 
@@ -843,3 +858,7 @@ mod tests {
 #[cfg(test)]
 #[path = "claude_transcript_parts_tests.rs"]
 mod parts_tests;
+
+#[cfg(test)]
+#[path = "check_view_2_tests.rs"]
+mod check_view_2;

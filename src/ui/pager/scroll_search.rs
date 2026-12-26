@@ -4,7 +4,7 @@
 
 use ratatui::text::Line;
 
-use super::{PagerView, Search, VisualKind};
+use super::{Mount, PagerView, Search, VisualKind};
 
 use super::layout::{partition_lines_static, visual_rows_capped};
 
@@ -581,6 +581,21 @@ impl PagerView {
     /// Whether a search has marked the lines it hit.
     pub(super) const fn is_searched(&self) -> bool {
         matches!(self.search, Search::Active { .. })
+    }
+
+    /// Whether the view is drawn with no box around it: over the full width, or
+    /// in the lower pane, whose program has none either.
+    pub(super) const fn is_borderless(&self) -> bool {
+        self.full_width || matches!(self.mount, Mount::LowerPane)
+    }
+
+    /// Whether the bottom row is a footer: for a status, for a flash with no
+    /// title row to go in, and always in several columns, whose layout would
+    /// change with the height.
+    pub(super) fn has_footer(&self) -> bool {
+        self.columns > 1
+            || (self.is_borderless() && self.flash.is_some())
+            || self.status_text().is_some()
     }
 
     /// Current search status for the footer line (e.g. `/foo 3/17`).
