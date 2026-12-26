@@ -311,7 +311,9 @@ fn a_paused_task_handed_over_says_it_is_paused() {
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         let pid = dir.path().join("pid");
-        app.start_capture(&format!("echo $$ >> {}; exec cat", pid.display()), "x", "x");
+        // The shell itself reads: macOS can lose a SIGSTOP sent in an `exec`.
+        let reads = format!("echo $$ >> {}; while read -r l; do :; done", pid.display());
+        app.start_capture(&reads, "x", "x");
         super::super::jar_captures::land(&mut app);
         eventually("its program noted its pid", || {
             starts(dir.path()).len() == 1
