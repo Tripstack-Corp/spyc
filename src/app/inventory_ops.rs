@@ -183,7 +183,14 @@ impl App {
             .runtime
             .inventory_results
             .sender(self.runtime.pane_wake_tx.clone(), Wake::Inventory);
-        let cooking = self.start_cooking();
+        let cooking = self.start_file_work(match &op {
+            InventoryOp::Yank { .. } => "the yank".to_string(),
+            InventoryOp::Remove { .. } => "the removal from the inventory".to_string(),
+            InventoryOp::Clear => "the clearing of the inventory".to_string(),
+            InventoryOp::Put { dest_dir, .. } => {
+                format!("the put to {}", self.named_dest(dest_dir))
+            }
+        });
         let work = self.inventory_work(op);
         std::thread::spawn(move || {
             let _cooking = cooking;

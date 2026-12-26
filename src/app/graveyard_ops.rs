@@ -120,6 +120,10 @@ pub fn run_graveyard_op(op: GraveyardOp) -> GraveyardOutcome {
     }
 }
 
+fn items(count: usize) -> String {
+    format!("{count} item{}", if count == 1 { "" } else { "s" })
+}
+
 impl App {
     /// Run `op` on a detached worker. Its outcome lands on `graveyard_results`
     /// and wakes the loop; `apply_graveyard_outcomes` (pre-recv scan) does the
@@ -130,7 +134,19 @@ impl App {
             .runtime
             .graveyard_results
             .sender(self.runtime.pane_wake_tx.clone(), Wake::Graveyard);
-        let cooking = self.start_cooking();
+        let what = match &op {
+            GraveyardOp::Archive { paths } => {
+                Some(format!("the removal of {}", items(paths.len())))
+            }
+            GraveyardOp::Restore { entry, .. } => {
+                let name = spyc_jar::clean::shown_name(&entry.filename);
+                Some(format!("the restore of {name}"))
+            }
+            GraveyardOp::PurgeAll { .. } => Some("the emptying of the graveyard".to_string()),
+            // spyc's own, at its start: the next one goes on with it.
+            GraveyardOp::CascadeToCap { .. } => None,
+        };
+        let cooking = what.map_or_else(|| self.start_cooking(), |what| self.start_file_work(what));
         std::thread::spawn(move || {
             let _cooking = cooking;
             let _ = results.send((origin, run_graveyard_op(op)));

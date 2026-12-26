@@ -55,6 +55,7 @@ mod project_id;
 pub mod remote;
 mod running;
 mod shell;
+mod signals_elsewhere;
 mod skill;
 mod state;
 mod stderr_capture;

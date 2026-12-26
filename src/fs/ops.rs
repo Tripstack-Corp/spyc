@@ -463,6 +463,7 @@ fn dispatch_selection(
     if sources.is_empty() {
         return Ok(());
     }
+    apart.spare(sources);
     let dest_exists = dest.exists();
     if dest_exists && dest.is_dir() {
         for src in sources {
@@ -630,6 +631,8 @@ pub fn read_hex_window(path: &Path, cap: usize) -> io::Result<(Vec<u8>, bool)> {
 
 #[cfg(test)]
 mod apart_tests;
+#[cfg(test)]
+mod ending_tests;
 
 #[cfg(test)]
 mod tests {

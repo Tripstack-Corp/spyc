@@ -74,7 +74,9 @@
 //! `copy.begun`, a `c` on its worker with nothing copied yet, or a put with its
 //! file made and still empty, once the test has made its FIFO; `copy.made`, a
 //! file copied beside its place and not yet renamed there, once the test has made
-//! its FIFO; `git.look`, a look at a repository's own files (its lock, index,
+//! its FIFO; `copy.folder-made`, a copy that has just made its folder and not yet
+//! said so, `copy.mark-held`, one whose mark there is locked and empty, and
+//! `copy.folder-going`, one about to remove it, once the test has made theirs; `git.look`, a look at a repository's own files (its lock, index,
 //! `HEAD` and config), once the test has made its FIFO; `process.cwd`, the
 //! process about to follow the focused column to its folder, once the test has
 //! made its FIFO; `folder.list`, a folder about to be listed, as on a disk

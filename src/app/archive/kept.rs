@@ -58,11 +58,15 @@ pub struct Unwritten {
     named: Vec<UnwrittenArchive>,
     /// Those a yes let go, for the spyc that ends now.
     agreed: Vec<UnwrittenArchive>,
-    /// Each changed archive's staging tree, and the changes its list has.
-    noted: HashMap<PathBuf, (PathBuf, Vec<Change>)>,
+    /// Each changed archive's staging tree, and what its list has.
+    noted: HashMap<PathBuf, (PathBuf, Listed)>,
     /// The archives whose list can't be written, each said once.
     unnoted: HashSet<PathBuf>,
 }
+
+/// The changes in an archive's list, and the files that were still being copied in
+/// as it was written.
+type Listed = (Vec<Change>, Vec<PathBuf>);
 
 /// What an editor's copy of a member held when spyc last had all of it: as
 /// spyc wrote it, or as it last put a save back in the staged copy. Kept in
@@ -224,6 +228,7 @@ impl App {
         use crate::state::private;
         let Unwritten { noted, unnoted, .. } = &mut self.runtime.handover_state.unwritten;
         let mounts = &self.state.mounts;
+        let copies = &self.runtime.archive_shared.copies;
         noted.retain(|archive, (root, _)| {
             let still = mounts.get(archive).is_some_and(ArchiveMount::is_dirty);
             if !still {
@@ -235,11 +240,13 @@ impl App {
         let mut failed = None;
         for mount in mounts.iter().filter(|m| m.is_dirty()) {
             let (archive, changes) = (mount.archive(), mount.journal.changes());
-            if noted.get(archive).is_some_and(|(_, had)| had == changes) {
+            let coming = copies.coming_to(&mount.staging_root);
+            let had = noted.get(archive).map(|(_, had)| had);
+            if had.is_some_and(|(had, were)| had == changes && *were == coming) {
                 continue;
             }
             let root = mount.staging_root.clone();
-            let note = note_in(mount);
+            let note = note_in(mount, &coming);
             if let Err(e) = private::write(&note_beside(&root), note.as_bytes()) {
                 if unnoted.insert(archive.to_path_buf()) {
                     failed = Some(format!(
@@ -252,7 +259,7 @@ impl App {
                 continue;
             }
             unnoted.remove(archive);
-            noted.insert(archive.to_path_buf(), (root, changes.to_vec()));
+            noted.insert(archive.to_path_buf(), (root, (changes.to_vec(), coming)));
         }
         // After the lists: a save spyc took is then in one of the two.
         for copy in &mut self.runtime.editor_copies {
@@ -346,7 +353,8 @@ impl App {
                 continue;
             }
             let root = mount.staging_root.clone();
-            let said = match keep(&root, &note_of(&archive, mount.journal.changes())) {
+            let coming = self.runtime.archive_shared.copies.coming_to(&root);
+            let said = match keep(&root, &note_in(mount, &coming)) {
                 Ok(kept) => format!("are kept in {}", shown(&kept)),
                 Err(e) => {
                     stay.push(root.clone());
@@ -427,15 +435,20 @@ impl Unwritten {
 /// state ([`file_state`]), and a change with no file to show by what it says.
 fn unwritten_now(mount: &ArchiveMount) -> Vec<String> {
     let change_state = |change: &Change| {
-        let at = match change {
-            Change::Added { inner } => Some(mount.staging_root.join(inner)),
-            Change::Replaced { inner } => mount.index.get(inner).map(|e| mount.staging_path(e)),
-            Change::Deleted { .. } | Change::Renamed { .. } => None,
-        };
+        let at = changed_file(mount, change);
         at.and_then(|at| file_state(&at))
             .unwrap_or_else(|| hashed(&said_change(change)))
     };
     mount.journal.changes().iter().map(change_state).collect()
+}
+
+/// Where the staging tree has the file of `change`, for one that has a file.
+fn changed_file(mount: &ArchiveMount, change: &Change) -> Option<PathBuf> {
+    match change {
+        Change::Added { inner } => Some(mount.staging_root.join(inner)),
+        Change::Replaced { inner } => mount.index.get(inner).map(|e| mount.staging_path(e)),
+        Change::Deleted { .. } | Change::Renamed { .. } => None,
+    }
 }
 
 /// The state of the changed file `at`: its identity, size and time, so that
@@ -502,8 +515,10 @@ pub(super) fn note_of(archive: &Path, changes: &[Change]) -> String {
 }
 
 /// The same of `mount`'s changes. One to a member extracted somewhere other than
-/// at its own name says where.
-fn note_in(mount: &ArchiveMount) -> String {
+/// at its own name says where, and one whose file is among `coming`, still being
+/// copied in, says that. It is listed all the same: the list is what keeps the
+/// tree, and the file may arrive before the next one is written.
+fn note_in(mount: &ArchiveMount, coming: &[PathBuf]) -> String {
     let mut lines = vec![mount.archive().display().to_string(), String::new()];
     lines.extend(mount.journal.changes().iter().map(|change| {
         let said = said_change(change);
@@ -511,6 +526,10 @@ fn note_in(mount: &ArchiveMount) -> String {
             Change::Replaced { inner } => Some(mount.place_of(inner)).filter(|at| at != inner),
             _ => None,
         };
+        let at = changed_file(mount, change);
+        if at.is_some_and(|at| coming.iter().any(|coming| at.starts_with(coming))) {
+            return format!("{said} (its copy hadn't finished when this was written)");
+        }
         place.map_or(said.clone(), |at| format!("{said} (in {})", at.display()))
     }));
     lines.join("\n") + "\n"

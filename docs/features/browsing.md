@@ -274,7 +274,8 @@ Inside the **inventory view** (`i`):
 - **ESC** return to directory view
 
 A `p` that fails part-way, as on a full disk, leaves no part of the file and keeps
-the item. On a disk that refuses the file's mode, the file is put without it, no
+the item. One that is cut short, as when the terminal closes, keeps the item too, and
+leaves what had arrived of the file, under its name. On a disk that refuses the file's mode, the file is put without it, no
 more open to others than the item was, and spyc says so. A `p` of several items
 goes on past one that fails. It says how many weren't put, how many lost their
 mode and why the first one did: `1 of 3 not put, 2 lost their mode: a.txt already
@@ -294,10 +295,16 @@ Picks feed into file operations and shell commands, where they become
   replaced, and spyc says why. The file's other hard links keep the old text.
   Until it is whole, the new file is in a hidden `.spyc-copy-` folder beside
   its place, which the list leaves out as it does every dotfile (`a`
-  shows them). A copy still running when you quit, or when the terminal
-  closes, ends there and its folder goes. A spyc killed with `kill -9` leaves
-  the folder, and the next `c` of a file into the folder it is in removes it;
-  one that another spyc is still copying into stays
+  shows them). A copy runs in spyc itself, so it ends when you quit, when `^d`
+  or `:upgrade` hands the session to another spyc, and when the terminal closes:
+  the files that had arrived stay, and the one on its way goes with its folder.
+  Where spyc can ask, it does first, for a move, a put, a removal, an undo and a
+  worktree being made or removed too; a `^d` in a session that has its own jar
+  only frees the terminal, and the copy goes on. A spyc killed with `kill -9`, or
+  ended while the disk doesn't answer, leaves the folder, and the next `c` of a
+  file into the folder it is in removes it, but not one spyc was killed in the
+  middle of making, which is yours to delete. One that another spyc is still
+  copying into stays, and so does one you copy a file out of
 - **M** move selection to a destination
 - **R** remove selection (with confirmation). The prompt counts
   files inside any selected directory and surfaces the total

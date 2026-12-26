@@ -379,6 +379,8 @@ pub fn run_file_op(op: FileOp) -> FileOutcome {
             let count = pairs.len();
             let mut result = Ok(());
             let mut apart = crate::fs::ops::Apart::default();
+            let sources: Vec<&Path> = pairs.iter().map(|(src, _)| src.as_path()).collect();
+            apart.spare(&sources);
             for (src, dest) in &pairs {
                 // `dispatch_selection` with a single source + non-existent dest
                 // renames; with an existing dir it moves into it — either is a
@@ -809,6 +811,30 @@ impl App {
         });
     }
 
+    /// What `op` does to the user's files, in words; `None` when it only reads.
+    fn named_file_op(&self, op: &FileOp) -> Option<String> {
+        let work = |is_move: bool| if is_move { "move" } else { "copy" };
+        match op {
+            FileOp::Copy { dest, .. } => Some(format!("the copy to {}", self.named_dest(dest))),
+            FileOp::Move { dest, .. } => Some(format!("the move to {}", self.named_dest(dest))),
+            FileOp::RenameEach { pairs, is_move } => {
+                Some(format!("the {} of {} files", work(*is_move), pairs.len()))
+            }
+            FileOp::GitRestore { rela_path, .. } => {
+                let name = spyc_jar::clean::shown_path(rela_path, 40);
+                Some(format!("the restore of {name}"))
+            }
+            FileOp::PipeContent { .. }
+            | FileOp::LongList { .. }
+            | FileOp::FileType { .. }
+            | FileOp::OpenSpecialFile { .. }
+            | FileOp::RefreshListing { .. }
+            | FileOp::Relist { .. }
+            | FileOp::OpenFolder(_)
+            | FileOp::FindGone { .. } => None,
+        }
+    }
+
     /// Spawn the detached file-op worker: run `op`, land its outcome on
     /// `runtime.file_results`, and wake the loop. The single spawn site shared
     /// by the [`Effect::FileOp`] executor arm and the executor-layer `gF` open
@@ -839,7 +865,10 @@ impl App {
             op,
             FileOp::OpenFolder(_) | FileOp::FindGone { .. } | FileOp::Relist { .. }
         );
-        let cooking = cooks.then(|| self.start_cooking());
+        let cooking = match self.named_file_op(&op) {
+            Some(what) => Some(self.start_file_work(what)),
+            None => cooks.then(|| self.start_cooking()),
+        };
         let places = || copied(&op).into_iter().map(|(_, at)| at).collect();
         let copy_in = copies_to(&op).and_then(|dest| self.copy_in(dest, places));
         super::landing::spawn_worker(

@@ -1254,6 +1254,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/fs/ops/apart.rs",
+        "made_in",
+        "the folder a copy makes its files in, beside the user's",
+    ),
+    (
+        "src/fs/ops/apart.rs",
         "remove",
         "the folder a copy makes its files in, beside the user's",
     ),
