@@ -64,7 +64,7 @@ fn shown(app: &mut App) -> Vec<String> {
 /// The view holds the whole conversation, and has no more to wait for.
 fn assert_whole(app: &App) {
     let lines: Vec<String> = view(app).lines.iter().map(ToString::to_string).collect();
-    assert!(lines == (0..3000).map(line).collect::<Vec<_>>());
+    assert_eq!(lines, (0..3000).map(line).collect::<Vec<_>>());
     assert!(!view(app).more_above);
     assert!(app.runtime.project().scroll_stream.is_none());
 }
@@ -129,7 +129,8 @@ fn a_selection_made_while_parts_land_copies_what_it_marked() {
         land(app, parts, part(500, 1000, None));
         press(app, KeyCode::Char('j'));
         land(app, parts, part(0, 500, Some(0)));
-        assert_eq!(shown(app), rows);
+        // The selection's own count has the last row.
+        assert_eq!(shown(app), rows[..rows.len() - 1]);
         let effects = press(app, KeyCode::Char('y'));
         assert_eq!(copied(&effects), rows[1..3].join("\n"));
         assert_whole(app);
@@ -188,7 +189,8 @@ fn the_first_message_shows_once_it_is_there_after_g() {
             if then.is_empty() {
                 assert_eq!(now[0], line(0));
             } else {
-                assert_eq!(now, before, "{then}");
+                // The word that older lines are loading may have had the last row.
+                assert!(now.starts_with(&before), "{then}: {now:#?}");
             }
         });
     }

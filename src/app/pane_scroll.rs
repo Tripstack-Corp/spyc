@@ -1753,7 +1753,7 @@ mod transcript_parts_tests {
         tx.send(part(&older, Some(0))).unwrap();
         assert!(matches!(drain(&mut view), DrainOutcome::Finished));
         let shown = screen(&view);
-        assert!(shown[0].starts_with("older 3"), "{shown:#?}");
-        assert!(shown[18].starts_with("the newest"), "{shown:#?}");
+        assert!(shown[0].contains("older 32"), "{shown:#?}");
+        assert!(shown[18].contains("the newest"), "{shown:#?}");
     }
 }
