@@ -53,6 +53,32 @@ impl AppState {
         col.rows.get(col.cursor.index).map(AskedRow::from)
     }
 
+    /// What the user works on now, or in the prompt being answered.
+    pub(in crate::app) fn list_now(&self) -> AskedOn {
+        AskedOn {
+            dir: self.asked_dir().to_path_buf(),
+            selection: self.selection_pane_paths(),
+            row: self.asked_row(),
+            repo_root: self.asked_repo_root(),
+        }
+    }
+
+    /// Whether the list shows another folder than `on`, or has other files
+    /// under the cursor or picked.
+    pub(in crate::app) fn is_not_the_list(&self, on: &AskedOn) -> bool {
+        let now = self.row_now();
+        on.dir != self.cur().listing.dir
+            || on.row.as_ref().map(|row| &row.path) != now.as_ref().map(|row| &row.path)
+            || !(on.selection.iter().map(|p| p.path.as_path())).eq(self.selection_now())
+    }
+
+    /// [`Self::is_not_the_list`], of what the prompt being answered was opened
+    /// on.
+    pub(in crate::app) fn list_has_changed(&self) -> bool {
+        let on = self.folders.answering.as_ref();
+        on.is_some_and(|on| self.is_not_the_list(on))
+    }
+
     /// Have the prompt on screen keep what it was opened on, if it is new. One
     /// that another's answer opened is on what the first was.
     pub(in crate::app) fn note_asked_on(&mut self) {
@@ -60,14 +86,7 @@ impl AppState {
             return;
         }
         let answering = self.folders.answering.clone();
-        let on = answering.unwrap_or_else(|| {
-            Box::new(AskedOn {
-                dir: self.cur().listing.dir.clone(),
-                selection: self.selection_pane_paths(),
-                row: self.row_now(),
-                repo_root: self.cur().git_cache.current_repo_root.clone(),
-            })
-        });
+        let on = answering.unwrap_or_else(|| Box::new(self.list_now()));
         if let Mode::Prompting(prompt) = &mut self.mode {
             prompt.asked_on = Some(on);
         }

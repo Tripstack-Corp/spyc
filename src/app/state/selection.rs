@@ -16,7 +16,14 @@ impl AppState {
     pub fn selection_paths(&self) -> Vec<&Path> {
         if let Some(asked) = self.asked_selection() {
             asked.iter().map(|p| p.path.as_path()).collect()
-        } else if self.cur().view == View::Dir && !self.cur().picks.is_empty() {
+        } else {
+            self.selection_now()
+        }
+    }
+
+    /// The picks, else the entry under the cursor, prompt or no prompt.
+    pub(super) fn selection_now(&self) -> Vec<&Path> {
+        if self.cur().view == View::Dir && !self.cur().picks.is_empty() {
             self.cur().picks.iter().map(PathBuf::as_path).collect()
         } else if let Some(row) = self.cur().rows.get(self.cur().cursor.index) {
             vec![row.path.as_path()]

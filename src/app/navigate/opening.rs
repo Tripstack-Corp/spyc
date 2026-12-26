@@ -372,7 +372,8 @@ impl App {
             return then;
         }
         then.extend(opening.effects);
-        then.extend(self.apply_lua_requests(opening.requests));
+        // What the script asked for after the folder is for the folder.
+        then.extend(self.answering(None, |app| app.apply_lua_requests(opening.requests)));
         if !typed.is_empty() {
             self.state.folders.typed_ahead = Some(TypedAhead {
                 project: self.state.active,
