@@ -63,8 +63,8 @@ impl Counts {
         Begun::Counts
     }
 
-    /// The count begun for the `ask`th question has landed: the question it is
-    /// for now.
+    /// The count begun for the `ask`th question has landed: the question
+    /// that is told what it found.
     pub(super) fn landed(&mut self, ask: u64) -> u64 {
         let at = self.0.iter().position(|count| count.begun_for == ask);
         at.map_or(ask, |at| self.0.remove(at).serves)

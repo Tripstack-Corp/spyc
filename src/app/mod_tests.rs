@@ -916,6 +916,7 @@ mod guard_tests {
             "pager_handler",
             "harness_tests",
             "git_view_session",
+            "graveyard_ops",
             "pane_starts",
             "capture_starts",
             "orphan_jars",
