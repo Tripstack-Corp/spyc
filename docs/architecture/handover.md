@@ -30,9 +30,7 @@ binary, and every such terminal is close-on-exec. So `:upgrade` refuses for it
 in spyc's own jar as in a plain spyc, before anything is saved or let go
 (`App::ends_in_place`).
 
-## A handover starts nothing for a tab whose program has ended
-
-## A session never detached is taken over, or asked for
+## A session another terminal has stays there, or is asked for
 
 `spyc attach` finds a session whose spyc ran straight in its terminal by its
 save and its tabs' jars. Its terminal has gone when its spyc's process has and
@@ -49,11 +47,31 @@ its editor is closed. A spyc in no session jar has no jar to check a token, so
 it makes one of its own, compares with its copy in memory and refuses the four
 requests above as before.
 
+A session in a jar of its own follows the same rule (`attach/takeover.rs`), as
+`screen -r` does: a client its jar names keeps it, and `-d` takes it over. The
+jar is asked before anything is waited for, since the wait could end with
+nothing attached, and again after each wait, as a terminal may attach during
+one; the tabs' SSH agent moves only after the last look, so a refused attach
+takes nothing from the terminal it leaves. A client the jar dropped for silence
+(`owner_left` is `silent`) has the session still: one stopped, or asleep,
+attaches again by itself. A client whose process has ended has not, and the
+jar lets it go in a moment. One just detached is named until it has been sent
+the last frame, so a client seen once is looked at once more before the
+refusal. The jar itself refuses a second owner, so of two attaches at once the
+later is told by it. An older spyc in the new terminal still takes a session
+with no flag: only the jar could stop it, and its protocol has no word for that.
+
+What `-d` would end is told to who asks, since they can't see the terminal it
+leaves: an archive's unwritten changes, a copy still running, input a program
+hasn't read (`App::keeps_its_terminal`).
+
 The terminal it leaves may be the one that hangs, so nothing waits for it to
 read (`terminal::taken`): after a second the writer thread's queue is dropped,
 and what the terminal holds is flushed until the write in hand ends. On Linux
 that write holds every other off, and only a change of the terminal's modes
 wakes it.
+
+## A handover starts nothing for a tab whose program has ended
 
 <!-- SPYC-TRAP: handover-starts-no-ended-tab -->
 A saved tab whose program had ended has nothing to look for, so a restore
@@ -141,8 +159,8 @@ hand under a session's spyc inherits that session's `SPYC_JAR_SOCKET` and is
 refused as well; its parent is a shell, and it runs as a plain spyc.
 
 <!-- SPYC-TRAP: takeover-signals-the-client-now -->
-`spyc attach` takes a session over from the terminal attached to it by
-sending that terminal's client SIGTERM (`src/pane/jar/attach.rs`). The pid is
+`spyc attach -d` takes a session over from the terminal attached to it by
+sending that terminal's client SIGTERM (`src/pane/jar/attach/takeover.rs`). The pid is
 the one the session's jar names as its owner, and it is read after any
 question `spyc attach` asks, not when it lists the sessions: a question can
 wait for minutes, the client it listed can leave meanwhile, and its pid can

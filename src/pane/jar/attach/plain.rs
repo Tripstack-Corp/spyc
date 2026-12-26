@@ -21,7 +21,7 @@ use anyhow::Context as _;
 
 use super::super::place::{SocketState, socket_state, this_users_sessions};
 use super::super::session::{self, NameTaken, Program, StartNotes};
-use super::{NEEDS_A_TERMINAL, Running, TAKEOVER_POLL, client_of, named_elsewhere, restorable};
+use super::{Running, TAKEOVER_POLL, client_of, named_elsewhere, restorable};
 use crate::mcp::{By, Kept, Moved};
 use crate::state::sessions::{Manifest, load_manifests};
 
@@ -35,37 +35,40 @@ const MOVED_WAIT: Duration = Duration::from_secs(10);
 
 /// Where a session never detached is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum At {
+pub(super) enum At {
     /// Its terminal has gone, and a program of it runs on.
     NoTerminal,
     /// Its spyc runs in a terminal.
     ATerminal,
 }
 
-/// The session `name` means, never detached, or with none the one there is, in
-/// a jar of its own now: `None` when there is none this may take.
-pub(super) fn taken(name: Option<&str>, detach: bool) -> anyhow::Result<Option<Running>> {
+/// The session `name` means, never detached, in a jar of its own now: `None`
+/// when there is none this may take, as with no terminal to take it to, where
+/// what `spyc -r` does for it is said instead.
+pub(super) fn taken(name: &str, detach: bool) -> anyhow::Result<Option<Running>> {
+    match placed(Some(name)).pop() {
+        Some((session, at))
+            if (detach || at == At::NoTerminal) && std::io::stdin().is_terminal() =>
+        {
+            taken_from(&session, at).map(Some)
+        }
+        _ => Ok(None),
+    }
+}
+
+/// The sessions never detached, newest first, and where each is: the one `name`
+/// means, or with none each.
+pub(super) fn placed(name: Option<&str>) -> Vec<(Manifest, At)> {
     let until = Instant::now() + ENDING_WAIT;
-    let found = found(load_manifests(), name, |m| at(m, until));
-    let may: Vec<(Manifest, At)> = {
-        let gone = found.iter().any(|(_, at)| *at == At::NoTerminal);
-        let wanted = |at| at == At::NoTerminal || (detach && !gone);
-        found.into_iter().filter(|(_, at)| wanted(*at)).collect()
-    };
-    if may.is_empty() {
-        return Ok(None);
-    }
-    if !std::io::stdin().is_terminal() {
-        // With no flag, what `spyc -r` does for it is said instead.
-        anyhow::ensure!(!detach, "{NEEDS_A_TERMINAL}");
-        return Ok(None);
-    }
-    let (session, at) = one_of(may)?;
+    found(load_manifests(), name, |m| at(m, until))
+}
+
+/// `session`, which was `at`, in a jar of its own now.
+pub(super) fn taken_from(session: &Manifest, at: At) -> anyhow::Result<Running> {
     match at {
-        At::NoTerminal => in_its_own_jar(&session),
-        At::ATerminal => handed_over(&session),
+        At::NoTerminal => in_its_own_jar(session),
+        At::ATerminal => handed_over(session),
     }
-    .map(Some)
 }
 
 /// The sessions of `saved`, newest first, that `name` means and `at` places: the
@@ -114,29 +117,6 @@ fn ends_by(session: &Manifest, until: Instant) -> bool {
     true
 }
 
-/// The one of `sessions`, or the one the user picks.
-fn one_of(mut sessions: Vec<(Manifest, At)>) -> anyhow::Result<(Manifest, At)> {
-    if sessions.len() == 1 {
-        return Ok(sessions.remove(0));
-    }
-    let listed: Vec<Running> = (sessions.iter())
-        .map(|(m, _)| Running {
-            name: m.name.clone(),
-            address: m.name.clone(),
-            socket: std::path::PathBuf::new(),
-            client: None,
-        })
-        .collect();
-    let picked = super::ask(
-        &listed,
-        "Attach to which? ",
-        &mut std::io::stdin().lock(),
-        &mut std::io::stderr(),
-    )?;
-    let at = listed.iter().position(|one| std::ptr::eq(one, picked));
-    Ok(sessions.swap_remove(at.context("no such session")?))
-}
-
 /// What the start of a session's jar tells the user as it waits.
 struct Told;
 
@@ -169,7 +149,8 @@ fn in_its_own_jar(session: &Manifest) -> anyhow::Result<Running> {
     let socket = session::start_noting(None, name, program, &cwd, size, Told).map_err(|e| {
         if e.is::<NameTaken>() {
             return anyhow::anyhow!(
-                "another terminal attached to {shown} meanwhile; `spyc attach {shown}` takes it over"
+                "another terminal attached to {shown} meanwhile; `spyc attach -d {shown}` takes it \
+                 from there"
             );
         }
         e.context(format!("start {shown} in a jar of its own"))
@@ -241,10 +222,10 @@ fn moved_to(session: &Manifest, sessions: &Path) -> Option<Running> {
 }
 
 /// Why the session `shown` wasn't taken from its spyc `pid`, and the way on.
-fn why_kept(kept: &Kept, shown: &str, pid: u32) -> String {
+pub(super) fn why_kept(kept: &Kept, shown: &str, pid: u32) -> String {
     let again = format!("`spyc attach -d {shown}` again");
     match kept {
-        Kept::Said(why) => format!("{shown} stays in the terminal it is open in: {why}"),
+        Kept::Said(why) => format!("{shown} wasn't taken from the terminal it is open in: {why}"),
         Kept::Older => format!(
             "{shown} is open in another terminal, in an older spyc that can't be asked to let it \
              go: `^d` there leaves it running for `spyc attach`. From here, `kill {pid}` ends \

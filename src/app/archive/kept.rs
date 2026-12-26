@@ -40,6 +40,9 @@ use crate::mcp_cmd::UnwrittenArchive;
 /// of dead processes takes it.
 const KEPT: &str = "unwritten-";
 
+/// The most columns of the archives' names in a refusal.
+const NAMED_COLS: usize = 80;
+
 /// The extracted files in a kept folder, the changed ones among them.
 pub(super) const FILES: &str = "files";
 
@@ -145,6 +148,20 @@ impl App {
     pub(in crate::app) fn unwritten_archives(&mut self) -> Option<String> {
         self.scan_archive_edits();
         self.said_unwritten()
+    }
+
+    /// [`Self::unwritten_archives`], for someone who can't see this screen: the
+    /// archives named.
+    pub(in crate::app) fn unwritten_by_name(&mut self) -> Option<String> {
+        let said = self.unwritten_archives()?;
+        let named: Vec<String> = (self.dirty_mounts().iter())
+            .map(|archive| super::display_name(archive))
+            .collect();
+        if named.is_empty() {
+            return Some(said);
+        }
+        let named = spyc_jar::clean::shown(&named.join(", "), NAMED_COLS);
+        Some(format!("{said}: {named}"))
     }
 
     /// [`Self::unwritten_archives`], for a question whose yes drops them.

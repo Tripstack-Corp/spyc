@@ -251,7 +251,7 @@ forgery [the MCP section](#mcp-is-not-a-privilege-boundary-against-the-connected
 already allows, since a pane id is never proof of who is asking.
 
 spyc acts on what a jar says: `spyc attach` ends the client named by
-`owner_pid` before it takes a session over; `spyc attach` and
+`owner_pid` before it takes a session over (`-d`); `spyc attach` and
 `spyc shutdown` reach the session's spyc at `program_pid`'s MCP socket; an
 agent's MCP connection follows `owner_mcp` to the spyc that owns its tab;
 and the store keeps the `build` each running jar names. It believes a jar
@@ -280,7 +280,7 @@ file of their choosing, as you.
 
 `spyc attach` reads the session's token from the state directory and
 attaches your terminal to the session's jar. A session attached in another
-terminal moves to yours: `spyc attach` ends the client attached there.
+terminal moves to yours with `-d`, which ends the client attached there.
 
 That file is `spyc attach`'s only copy of the token. A process running as
 you that rewrites it gains nothing by it, since the jar checks its own copy,

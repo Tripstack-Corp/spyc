@@ -58,7 +58,8 @@ impl App {
             return Some("it has another session now".into());
         }
         (self.handover_refusal())
-            .or_else(|| self.unwritten_archives())
+            .or_else(|| self.unwritten_by_name())
+            .or_else(|| self.files_cut_short())
             .or_else(|| self.unread_input())
     }
 
@@ -87,7 +88,7 @@ impl App {
         let taken = handover.taken.as_ref()?;
         let name = spyc_jar::clean::shown_name(&handover.name);
         let said = format!(
-            "spyc: {name} was taken to another terminal by {}; `spyc attach {name}` takes it back",
+            "spyc: {name} was taken to another terminal by {}; `spyc attach -d {name}` takes it back",
             taken.by
         );
         // Read as the loop ended, and never come to.

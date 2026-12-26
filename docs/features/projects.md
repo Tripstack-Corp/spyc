@@ -512,7 +512,7 @@ detaching from `screen` or `tmux` does. From the agent pane `^d` goes to the tab
 there it's `^a Space d`. Your agents keep working, spyc keeps answering their tools, and notifications
 still arrive. `spyc attach` brings the same spyc back, in this terminal or another, over SSH
 or at another size: `spyc attach NAME` takes a session by the name spyc shows (such as
-`CORIANDER_CLOVE`), and with no name it takes the one running, or lists them and asks which.
+`CORIANDER_CLOVE`), and with no name it takes the one no other terminal has, or lists them and asks which.
 With none running, it says so and what to do. It names `spyc -r` when a saved session's programs
 still run in their jars, as they do after you quit the terminal a spyc not in a jar of its own ran
 in, and when a saved session can start its programs again, as after a reboot; with
@@ -521,22 +521,28 @@ that `spyc -r` restores it, also while other sessions run.
 
 You needn't have detached first. When the terminal spyc ran in has gone, a window closed or an SSH
 connection dropped, `spyc attach` takes the session over: its tabs' programs run on untouched, and one
-that ended meanwhile isn't started again. When that terminal is still open, `spyc attach` says so and
-changes nothing, and `spyc attach -d` (`--detach`) takes the session from it, as `^d` there
-would. That terminal goes back to its shell and says who took the session and that `spyc attach NAME`
-takes it back, and that anything being typed there as it went wasn't kept. A terminal whose SSH
-connection hangs, or whose computer sleeps, still looks open from the machine spyc runs on, so there
-too it takes `-d`. `-d` changes nothing, and says why, when a tab runs outside a jar, an archive
-has changes you haven't written, a program hasn't read all of a paste, an editor or a `$` shell has
-that terminal, that spyc is suspended (`fg` it first) or it is an older one that can't be asked.
+that ended meanwhile isn't started again.
+
+A session that another terminal has, whether spyc was started there or attached there, stays there:
+`spyc attach` says so and changes nothing, and `spyc attach -d` (`--detach`) takes it, as `^d` there
+would. That terminal goes back to its shell and says that the session went and that
+`spyc attach -d NAME` takes it back. A terminal whose SSH connection hangs, or whose computer sleeps,
+still has its session as far as the machine spyc runs on can tell, so there too it takes `-d`. With no
+name, a session no terminal has comes first; with `-d` and several, it lists them all and asks. Two of
+one name are listed with their folders and when they were saved.
+
+From a terminal spyc was started in and never detached from, `-d` changes nothing, and says why, when a
+tab runs outside a jar, an archive has changes you haven't written, a copy or other work on files is
+still running, a program hasn't read all of a paste, an editor or a `$` shell has that terminal, that
+spyc is suspended (`fg` it first) or it is an older one that can't be asked. Anything being typed there
+as the session goes isn't kept, and that terminal says so.
 
 Keys you type as it attaches reach spyc once it is ready.
 If an attached session's spyc crashes, or its jar is killed, `spyc attach` gives your terminal
 back, says the session ended and names `spyc -r`, which brings it back with its tabs' programs still
 running.
 For a session that last ran on another machine sharing your home, it says which.
-A session you detached once and attached somewhere else moves to the terminal you attach from with no
-`-d`, and the terminal it left says so. `spyc attach` needs a terminal: `ssh HOST spyc attach` gives it none, so use
+`spyc attach` needs a terminal: `ssh HOST spyc attach` gives it none, so use
 `ssh -t HOST spyc attach`. Over SSH, `ServerAliveInterval 30` for that host in your `~/.ssh/config` keeps an idle connection from
 being dropped. From inside spyc,
 a pane or a shell spyc started, `spyc attach` refuses, since the session would show inside
@@ -625,9 +631,9 @@ busy machine too, saying after 20 s that it still does, and `^C` stops the wait.
 leaves without attaching and asks nothing, and `spyc attach NAME` a moment later tries again. The
 same goes once you've said yes and the upgraded spyc hasn't come up. It looks
 again just before it attaches, so a session that starts restarting while you answer its question,
-or while `spyc attach` takes it over from another terminal, is waited for the same way. A
+or while `spyc attach -d` takes it from another terminal, is waited for the same way. A
 session whose spyc is busy in a `$` subshell or your editor still answers, so you can attach
-to it, or take it over, and end the subshell or the editor there. If the
+to it, with `-d` when another terminal has it, and end the subshell or the editor there. If the
 session's spyc ends instead, its new spyc failing to start, `spyc attach` says that `spyc -r`
 brings its tabs back.
 
@@ -713,17 +719,22 @@ afresh.
 ### Attaching over SSH
 
 `ssh -t host spyc attach` reaches a session from another machine: `-t` gives the
-command a terminal. To give a key that can do nothing else, add it to
+command a terminal. When your last connection dropped and the host hasn't noticed yet, its terminal
+still has the session: `ssh -t host spyc attach -d` takes it.
+
+To give a key that can do nothing else, add it to
 `~/.ssh/authorized_keys` on the machine spyc runs on with a forced command, naming spyc by
 its full path, since a forced command may not see the `PATH` your interactive shell sets:
 
 ```
-command="/home/you/.local/bin/spyc attach",restrict,pty,agent-forwarding ssh-ed25519 AAAA… spyc-attach
+command="/home/you/.local/bin/spyc attach -d",restrict,pty,agent-forwarding ssh-ed25519 AAAA… spyc-attach
 ```
 
 `restrict` turns everything off, and `pty` and `agent-forwarding` turn back on what an
 attach needs: a terminal, and your SSH agent for your tabs' `git push`. A login with that
-key attaches to the one session running, or asks which.
+key attaches to the one session running, or asks which. It can add no flag of its own, so the
+command has the `-d`: without it, that login is refused whenever another terminal has the session,
+as one whose connection dropped and hasn't been missed yet does.
 
 On macOS, access to devices on your local network belongs to the app a program was started
 from. A session started from a terminal app keeps that app's permission, so once the app

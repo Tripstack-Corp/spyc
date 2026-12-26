@@ -1,0 +1,227 @@
+//! Which session `spyc attach` takes when none is named, of those in a jar of
+//! their own and those never detached, and the question that picks one, which
+//! `spyc shutdown` asks too. With no `-d` one that needs none comes first:
+//! detached, or its terminal gone. With `-d` each is offered, since who types it
+//! may mean any of them.
+
+use std::io::{BufRead, IsTerminal as _, Write};
+
+use anyhow::Context;
+
+use super::plain::{self, At};
+use super::{Running, takeover, way_on};
+use crate::state::sessions::{Manifest, format_relative_time, load_manifests, project_list_label};
+
+/// The most columns of a session's folders in the question.
+const FOLDERS_COLS: usize = 60;
+
+/// A session there is.
+enum Session<'a> {
+    /// In a jar of its own; whether it was seen to need no `-d`.
+    Jarred(&'a Running, bool),
+    /// Never detached.
+    Plain(Box<Manifest>, At),
+}
+
+impl Session<'_> {
+    fn name(&self) -> &str {
+        match self {
+            Self::Jarred(running, _) => &running.name,
+            Self::Plain(saved, _) => &saved.name,
+        }
+    }
+
+    fn is_free(&self) -> bool {
+        match self {
+            Self::Jarred(_, free) => *free,
+            Self::Plain(_, at) => *at == At::NoTerminal,
+        }
+    }
+}
+
+/// The session to attach to, of those `running` and those never detached: the
+/// one there is, or the one the user picks. `None` when there is none this may
+/// take.
+pub(super) fn taken(running: &[Running], detach: bool) -> anyhow::Result<Option<Running>> {
+    let jarred = running.iter().map(|r| (r, takeover::is_free(&r.socket)));
+    let mut sessions: Vec<Session> = jarred.map(|(r, free)| Session::Jarred(r, free)).collect();
+    // With no terminal to take one to, what `spyc -r` does for it is said.
+    if std::io::stdin().is_terminal() {
+        let placed = plain::placed(None).into_iter();
+        sessions.extend(placed.map(|(saved, at)| Session::Plain(Box::new(saved), at)));
+    }
+    if !detach && sessions.iter().any(Session::is_free) {
+        sessions.retain(Session::is_free);
+    } else if !detach && sessions.len() > 1 {
+        let names: Vec<String> = (sessions.iter())
+            .map(|s| spyc_jar::clean::shown_name(s.name()))
+            .collect();
+        anyhow::bail!(way_on::all_attached(&names));
+    }
+    let picked = match sessions.len() {
+        0 => return Ok(None),
+        1 => 0,
+        _ => ask_which(
+            &rows(&sessions, &load_manifests()),
+            "Attach to which? ",
+            &mut std::io::stdin().lock(),
+            &mut std::io::stderr(),
+        )?,
+    };
+    match sessions.swap_remove(picked) {
+        // One attached elsewhere is refused with no `-d` before it is attached to.
+        Session::Jarred(running, _) => Ok(Some(running.clone())),
+        Session::Plain(_, At::ATerminal) if !detach => Ok(None),
+        Session::Plain(saved, at) => plain::taken_from(&saved, at).map(Some),
+    }
+}
+
+/// A line of the question.
+struct Row {
+    name: String,
+    /// The name it started as.
+    address: String,
+    elsewhere: bool,
+    /// Its age and folders, when another goes by its name.
+    whereabouts: Option<String>,
+}
+
+/// A line for each of `sessions`, `saved` telling two of one name apart.
+fn rows(sessions: &[Session], saved: &[Manifest]) -> Vec<Row> {
+    let row = |session: &Session| {
+        let name = session.name();
+        let of_its_name = sessions.iter().filter(|s| s.name() == name).count();
+        let (address, record) = match session {
+            Session::Jarred(running, _) => {
+                let record = saved.iter().find(|m| m.name == name && m.running());
+                (running.address.clone(), record)
+            }
+            Session::Plain(saved, _) => (saved.name.clone(), Some(saved.as_ref())),
+        };
+        Row {
+            name: name.to_owned(),
+            address,
+            elsewhere: !session.is_free(),
+            whereabouts: record.filter(|_| of_its_name > 1).map(whereabouts),
+        }
+    };
+    sessions.iter().map(row).collect()
+}
+
+/// When `session` was saved and the folders of its projects, as `spyc -r` lists
+/// them.
+fn whereabouts(session: &Manifest) -> String {
+    use spyc_jar::clean::{shown, shown_path};
+    let folders = match session.projects.as_slice() {
+        [one] => shown_path(&one.anchor().display().to_string(), FOLDERS_COLS),
+        several => shown(&project_list_label(several), FOLDERS_COLS),
+    };
+    format!("{}  {folders}", format_relative_time(session.epoch_secs))
+}
+
+/// List `running` on `output`, ask `question`, and read which one from
+/// `input`: its number or its name.
+pub fn ask<'a>(
+    running: &'a [Running],
+    question: &str,
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+) -> anyhow::Result<&'a Running> {
+    let row = |r: &Running| Row {
+        name: r.name.clone(),
+        address: r.address.clone(),
+        elsewhere: r.client.is_some(),
+        whereabouts: None,
+    };
+    let rows: Vec<Row> = running.iter().map(row).collect();
+    Ok(&running[ask_which(&rows, question, input, output)?])
+}
+
+/// [`ask`], of `rows`: the picked one's place.
+fn ask_which(
+    rows: &[Row],
+    question: &str,
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+) -> anyhow::Result<usize> {
+    for (i, row) in rows.iter().enumerate() {
+        let name = spyc_jar::clean::shown_name(&row.name);
+        let was = if row.name == row.address {
+            String::new()
+        } else {
+            format!(" ({})", spyc_jar::clean::shown_name(&row.address))
+        };
+        let attached = if row.elsewhere {
+            "  (attached elsewhere)"
+        } else {
+            ""
+        };
+        let whereabouts = (row.whereabouts.as_ref()).map_or_else(String::new, |w| format!("  {w}"));
+        writeln!(output, "{:>3}  {name}{was}{attached}{whereabouts}", i + 1)?;
+    }
+    write!(output, "{question}")?;
+    output.flush()?;
+    let mut line = String::new();
+    input.read_line(&mut line)?;
+    let answer = line.trim();
+    let numbered = answer.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
+    if let Some(i) = numbered.filter(|i| *i < rows.len()) {
+        return Ok(i);
+    }
+    let named = |row: &Row| super::goes_by(&row.name, &row.address, answer);
+    let mut named = (0..rows.len()).filter(|i| named(&rows[*i]));
+    let one = named
+        .next()
+        .with_context(|| format!("{answer:?} is none of them"))?;
+    anyhow::ensure!(
+        named.next().is_none(),
+        "{answer:?} is the name of more than one: answer with its number"
+    );
+    Ok(one)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn saved(id: u64, name: &str, dir: &str) -> Box<Manifest> {
+        let at = crate::sysinfo::epoch_secs() - 300 * id;
+        Box::new(Manifest::one_project(id, at, name, dir, Vec::new()))
+    }
+
+    /// Two sessions of one name are told apart by their folders and ages, and
+    /// taken by their numbers; one alone in its name shows neither.
+    #[test]
+    fn two_sessions_of_one_name_show_their_folders_and_ages() {
+        let sessions = [
+            Session::Plain(saved(1, "ANISE", "/w/one"), At::NoTerminal),
+            Session::Plain(saved(2, "ANISE", "/w/two"), At::ATerminal),
+            Session::Plain(saved(3, "CLOVE", "/w/three"), At::NoTerminal),
+        ];
+        let rows = rows(&sessions, &[]);
+        let mut shown = Vec::new();
+        let picked = ask_which(&rows, "?", &mut &b"2\n"[..], &mut shown).unwrap();
+        assert_eq!(picked, 1);
+        assert_eq!(
+            String::from_utf8(shown).unwrap(),
+            "  1  ANISE  5 minutes ago  /w/one\n  \
+             2  ANISE  (attached elsewhere)  10 minutes ago  /w/two\n  \
+             3  CLOVE\n?"
+        );
+        let answer = |line: &[u8]| ask_which(&rows, "?", &mut &line[..], &mut Vec::new());
+        assert_eq!(answer(b"clove\n").unwrap(), 2);
+        let why = answer(b"ANISE\n").unwrap_err().to_string();
+        assert!(why.contains("its number"), "{why}");
+        assert!(answer(b"4\n").is_err() && answer(b"\n").is_err());
+    }
+
+    /// A name and a folder off disk can't draw on the terminal that asks.
+    #[test]
+    fn what_the_question_shows_is_cleaned() {
+        let odd = |id| saved(id, "AN\u{1b}[2JISE", "/w/\u{1b}[2J");
+        let sessions = [1, 2].map(|id| Session::Plain(odd(id), At::NoTerminal));
+        let mut shown = Vec::new();
+        ask_which(&rows(&sessions, &[]), "?", &mut &b"1\n"[..], &mut shown).unwrap();
+        assert!(!shown.contains(&0x1b), "{shown:?}");
+    }
+}

@@ -262,16 +262,15 @@ struct Cli {
 
 #[derive(clap::Subcommand, Debug)]
 enum Sub {
-    /// Attach this terminal to a session. With no name, the one running in
-    /// the background, or a choice of several; with none there, the one whose
-    /// terminal has closed. A session attached in another terminal moves to
-    /// this one. One never detached moves only with `-d`.
+    /// Attach this terminal to a session. With no name, the one that is
+    /// detached or whose terminal has closed, or a choice of several. One that
+    /// another terminal has moves here only with `-d`.
     Attach {
         /// The session's name, as spyc shows it (e.g. `CORIANDER_CLOVE`).
         name: Option<String>,
-        /// Take a session that was never detached from the terminal it is open
-        /// in, as `^d` there would, and say so there. A terminal whose SSH
-        /// link hangs, or whose computer sleeps, still counts as open.
+        /// Take the session from the terminal it is attached or open in, as
+        /// `^d` there would, and say so there. A terminal whose SSH link hangs,
+        /// or whose computer sleeps, still has it.
         #[arg(short, long)]
         detach: bool,
         /// Attach from inside spyc too: a pane, or a shell a spyc started,

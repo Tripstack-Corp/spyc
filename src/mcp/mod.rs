@@ -477,7 +477,7 @@ pub use hooks::{
     codex_hooks_json_without_spyc, find_on_path, merged_agy_status_hooks_json,
     merged_status_hooks_json, spyc_binary,
 };
-pub use let_go::{By, DetachAsk, Kept, Moved, Taker, ask as ask_detach, listens};
+pub use let_go::{By, DetachAsk, Kept, Moved, Taker, ask as ask_detach, is_older, listens};
 pub use moved::{panes_moved, panes_returned};
 pub use server::{cleanup_socket, record_roots, start_socket_server, sweep_orphan_root_markers};
 

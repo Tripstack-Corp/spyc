@@ -649,12 +649,11 @@ directory is yours again.
 
 A spyc can also run in a jar of its own, so it outlives the terminal it was started in.
 `spyc attach NAME` attaches your terminal to such a session by its name (the one spyc shows,
-such as `CORIANDER_CLOVE`). With no name it attaches to the one session running, or lists them
+such as `CORIANDER_CLOVE`). With no name it attaches to the one no other terminal has, or lists them
 and asks which. With none running it says so, and names `spyc -r` when a saved session's programs
 still run in their jars, as after you quit the terminal a spyc not in a jar of its own ran in.
-A session already attached in another terminal moves to yours, and that terminal is left as
-it was before spyc. One never detached is taken when its terminal has gone, and with `spyc attach -d`
-when it is still open. `^d` detaches (see [Projects and sessions](projects.md)).
+A session attached or open in another terminal stays there; `spyc attach -d` moves it to yours, and
+that terminal is left as it was before spyc. One whose terminal has gone needs no `-d`. `^d` detaches (see [Projects and sessions](projects.md)).
 
 A terminal stays attached while the computer sleeps. If the session drops it because `spyc
 attach` couldn't run for a while, as can happen when the computer briefly wakes in the

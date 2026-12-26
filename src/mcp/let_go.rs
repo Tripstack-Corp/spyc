@@ -203,7 +203,10 @@ type Refused = (i32, String);
 
 /// Put the ask to the loop: `Ok` once it has begun the handover.
 fn put(tx: &Sender<McpRequest>, ask: DetachAsk, mine: &Withdraw) -> Result<(), Refused> {
-    let gone = || (-32000, "its loop has gone".to_string());
+    let gone = || {
+        let why = "it is ending; `spyc attach` again in a moment";
+        (-32000, why.to_string())
+    };
     let (reply, answer) = channel();
     tx.send(McpRequest {
         command: McpCommand::Detach { ask },
@@ -301,6 +304,13 @@ pub enum Kept {
 /// Whether the spyc `pid` takes connections at its MCP socket.
 pub fn listens(pid: u32) -> bool {
     super::socket_path_for(pid).is_some_and(|sock| super::reach(&sock).is_ok())
+}
+
+/// Whether the spyc `pid` listens and keeps no token to ask it by, as one from
+/// before it could be asked.
+pub fn is_older(pid: u32) -> bool {
+    let kept = |state: PathBuf| token_path(&state, pid).exists();
+    listens(pid) && !super::state_dir().is_some_and(kept)
 }
 
 /// Ask the spyc `pid` to hand the saved session `session` to a jar of its own,

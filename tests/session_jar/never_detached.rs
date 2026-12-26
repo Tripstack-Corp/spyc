@@ -9,12 +9,12 @@ use rustix::process::Signal;
 use super::*;
 
 /// A plain spyc in a terminal of its own, a tab running in its jar.
-struct Plain {
-    term: Attached,
+pub struct Plain {
+    pub term: Attached,
     /// Its process.
     spyc: u32,
-    name: String,
-    tab: EndTabJar,
+    pub name: String,
+    pub tab: EndTabJar,
     /// The tab's program.
     program: u32,
 }
@@ -28,7 +28,7 @@ fn counted(dirs: &Dirs, then: &str) -> String {
     format!("sh -c 'echo start >> {}; {then}'", starts.display())
 }
 
-fn starts(dirs: &Dirs) -> usize {
+pub fn starts(dirs: &Dirs) -> usize {
     std::fs::read_to_string(dirs.root.path().join(STARTS))
         .unwrap_or_default()
         .lines()
@@ -43,7 +43,7 @@ fn opens(dirs: &Dirs, more: &str, tabs: &[String]) {
 }
 
 /// A session of one tab that counts its starts, saved with the tab's jar.
-fn plain(dirs: &Dirs, extra: &[(&str, &Path)]) -> Plain {
+pub fn plain(dirs: &Dirs, extra: &[(&str, &Path)]) -> Plain {
     plain_running(dirs, "exec cat", extra)
 }
 
@@ -75,7 +75,7 @@ fn plain_running(dirs: &Dirs, then: &str, extra: &[(&str, &Path)]) -> Plain {
 
 impl Plain {
     /// End its spyc as the kernel does when its terminal closes.
-    fn lose_its_terminal(&mut self) {
+    pub fn lose_its_terminal(&mut self) {
         send_signal(self.spyc, Signal::HUP);
         let _ = self.term.exit();
         assert!(runs(self.program), "premise: its tab's program runs on");
@@ -97,7 +97,7 @@ impl Plain {
     }
 
     /// Its spyc runs on where it was, in no jar of its own.
-    fn assert_stayed(&self, dirs: &Dirs) {
+    pub fn assert_stayed(&self, dirs: &Dirs) {
         assert!(runs(self.spyc), "its spyc ended: {:?}", self.term.text());
         assert_eq!(session_jars(dirs), Vec::<PathBuf>::new());
         self.assert_kept(dirs);
@@ -121,7 +121,7 @@ fn after_spyc(term: &Attached) -> String {
 }
 
 /// `spyc ARGS` on a terminal, refused: what it says.
-fn refused_there(dirs: &Dirs, args: &[&str]) -> String {
+pub fn refused_there(dirs: &Dirs, args: &[&str]) -> String {
     let mut asks = Attached::start(dirs, args);
     let status = asks.exit();
     let said = asks.text();
@@ -130,8 +130,8 @@ fn refused_there(dirs: &Dirs, args: &[&str]) -> String {
     said
 }
 
-/// Wait until one of two attaches has ended, and give the other.
-fn the_one_left(mut one: Attached, mut other: Attached) -> Attached {
+/// Wait until one of two attaches has ended, and give the other, then it.
+pub fn left_and_ended(mut one: Attached, mut other: Attached) -> (Attached, Attached) {
     let mut first_ended = None;
     eventually("one of the two attaches to end", || {
         for (first, attach) in [(true, &mut one), (false, &mut other)] {
@@ -142,9 +142,9 @@ fn the_one_left(mut one: Attached, mut other: Attached) -> Attached {
         first_ended.is_some()
     });
     if first_ended == Some(true) {
-        other
+        (other, one)
     } else {
-        one
+        (one, other)
     }
 }
 
@@ -227,7 +227,7 @@ fn two_attaches_at_once_to_a_session_with_no_terminal_leave_one_owner() {
     old.lose_its_terminal();
     let one = Attached::start(&dirs, &["attach", &old.name]);
     let other = Attached::start(&dirs, &["attach", &old.name]);
-    let mut left = the_one_left(one, other);
+    let (mut left, _) = left_and_ended(one, other);
     left.wait_drawn(&dirs.mark());
     old.assert_kept(&dirs);
     assert_eq!(session_jars(&dirs).len(), 1);
@@ -269,13 +269,13 @@ fn the_flag_takes_a_session_from_a_live_terminal_which_is_told() {
     assert!(
         left.contains(&format!("{} was taken", old.name))
             && left.contains(&format!("pid {pid}"))
-            && left.contains(&format!("`spyc attach {}` takes it back", old.name))
+            && left.contains(&format!("`spyc attach -d {}` takes it back", old.name))
             && !left.contains("wasn't kept"),
         "the terminal it left isn't told: {left:?}"
     );
     old.assert_kept(&dirs);
 
-    let mut back = Attached::start(&dirs, &["attach", &old.name]);
+    let mut back = Attached::start(&dirs, &["attach", "-d", &old.name]);
     back.wait_drawn(&dirs.mark());
     let _ = taker.exit();
     old.assert_kept(&dirs);
@@ -330,7 +330,7 @@ fn the_flag_takes_a_session_from_a_terminal_that_stopped_reading() {
     let _ = old.term.exit();
     let left = after_spyc(&old.term);
     assert!(
-        left.contains(&format!("`spyc attach {}` takes it back", old.name)),
+        left.contains(&format!("`spyc attach -d {}` takes it back", old.name)),
         "the terminal that hung isn't told: {left:?}"
     );
     taker.quit_spyc();
@@ -344,7 +344,7 @@ fn two_takeovers_at_once_leave_one_owner() {
     let mut old = plain(&dirs, &[]);
     let one = Attached::start(&dirs, &["attach", "-d", &old.name]);
     let other = Attached::start(&dirs, &["attach", "-d", &old.name]);
-    let mut left = the_one_left(one, other);
+    let (mut left, _) = left_and_ended(one, other);
     left.wait_drawn(&dirs.mark());
     let _ = old.term.exit();
     old.assert_kept(&dirs);
