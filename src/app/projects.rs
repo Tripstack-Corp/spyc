@@ -140,17 +140,15 @@ impl App {
 
     /// Add `closed` to the open switcher, after the projects already listed,
     /// and draw every row again, padded to the widest label of them all. The
-    /// switcher is the pager in view, or the one stashed under the help, which
+    /// switcher is the pager in view, or the one the help covers, which
     /// `q` brings back; rows read for a switcher any other pager has covered
     /// land nowhere ([`Self::picker_in_view`]). Returns whether the pager in
     /// view changed.
     pub(super) fn show_closed_rows(&mut self, closed: Vec<ClosedProject>) -> bool {
         let in_view = self.picker_in_view(pager::PickerKind::Projects);
-        let under_help = self
-            .view
-            .project()
-            .pager_help_stash
-            .as_ref()
+        let shown = self.view.project().pager.as_ref();
+        let under_help = shown
+            .and_then(|help| help.covered.as_ref())
             .is_some_and(|view| view.picker == Some(pager::PickerKind::Projects));
         if !in_view && !under_help {
             return false;
@@ -161,11 +159,11 @@ impl App {
         rows.extend(closed.into_iter().map(|c| SwitcherRow::Closed(Box::new(c))));
         let lines = self.switcher_lines(&rows);
         self.state.pending_projects = Some(rows);
-        let project = self.view.project_mut();
+        let shown = self.view.project_mut().pager.as_mut();
         let switcher = if in_view {
-            project.pager.as_mut()
+            shown
         } else {
-            project.pager_help_stash.as_mut()
+            shown.and_then(|help| help.covered.as_deref_mut())
         };
         if let Some(view) = switcher {
             view.lines = lines.into();
@@ -394,7 +392,7 @@ impl App {
         let path = if path.is_absolute() {
             path
         } else {
-            self.state.cur().listing.dir.join(path)
+            self.state.asked_dir().join(path)
         };
         self.ask_for_project(path, None, "project".into());
     }

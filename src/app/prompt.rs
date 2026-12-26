@@ -13,6 +13,7 @@
 use crate::shell;
 use crate::ui::line_edit::LineEditor;
 
+use super::state::folder::AskedOn;
 use super::unseen_ends::AnsweredBy;
 use super::worktree_ops::WorktreeAnswer;
 use super::{App, Effect, Mode, state};
@@ -29,6 +30,9 @@ pub struct Prompt {
     pub suggestion: Option<String>,
     /// Which input answers it, for a single-key confirm.
     pub answered_by: AnsweredBy,
+    /// The folder and selection its answer is for, once the input that opened
+    /// it is dealt with.
+    pub asked_on: Option<Box<AskedOn>>,
 }
 
 impl Prompt {
@@ -41,6 +45,7 @@ impl Prompt {
             editor: None,
             suggestion: None,
             answered_by: AnsweredBy::Any,
+            asked_on: None,
         }
     }
 
@@ -72,6 +77,7 @@ impl Prompt {
             editor: Some(LineEditor::new()),
             suggestion: None,
             answered_by: AnsweredBy::Any,
+            asked_on: None,
         }
     }
 
@@ -111,8 +117,9 @@ pub enum PromptKind {
     /// Confirm purge-all from the graveyard view (cascade
     /// everything to system trash). Same single-key shape as
     /// RemoveConfirm; routed separately because the verb and
-    /// destination are different.
-    GraveyardPurgeAllConfirm,
+    /// destination are different. Holds the entries there were as it asked:
+    /// one buried since is kept.
+    GraveyardPurgeAllConfirm(Vec<crate::state::graveyard::Entry>),
     SetEnv,
     /// `!` — capture command output with ANSI colours, show in in-app pager.
     ShellCmdCaptured,
@@ -166,9 +173,10 @@ pub enum PromptKind {
     },
     /// `^a x` on a tab whose child is still running — confirm before killing it
     /// (closing a live claude loses the session). Single-key: `y`/`Y` closes,
-    /// anything else keeps it. Always targets the active tab (the modal prompt
-    /// blocks tab switching), so it needs no index. An exited tab skips this,
-    /// unless its program's end wasn't seen and it may run (`unseen_ends`).
+    /// anything else keeps it. Closes the tab it asked about
+    /// (`AskedOn::of_tab`) or none, since that one may go before the answer. An
+    /// exited tab skips this, unless its program's end wasn't seen and it may run
+    /// (`unseen_ends`).
     ClosePane,
     /// `:q` while quitting would end a running process, or one that may still
     /// run (`unseen_ends`), or drop unwritten archive changes. Single-key: `y`/`Y` quits, anything else stays.
@@ -184,7 +192,7 @@ pub enum PromptKind {
     PipeConfirm {
         payload: Vec<u8>,
         tab_id: String,
-        on_ok: String,
+        on_ok: Box<str>,
     },
     /// `^a R` on a tab whose child is still running — a restart kills it, so it
     /// loses the session exactly as `^a x` does. Same single-key shape as
@@ -307,13 +315,36 @@ impl App {
         };
         if let PromptKind::Search { saved_cursor } = p.kind {
             // Restore the FOCUSED column's cursor (search ran on `cur()`).
-            self.state.cur_mut().cursor.index = saved_cursor;
+            let at = self.state.row_of(p.asked_on.as_deref(), saved_cursor);
+            self.state.cur_mut().cursor.index = at;
             let len = self.state.cur().rows.len();
             self.state.cur_mut().cursor.clamp(len);
         }
         self.clear_tab_preview();
+        // The history it may open instead runs a line as this prompt would.
+        self.view.history_asked_on = p.asked_on;
         // Clear any stashed state from the two-step new-tab prompt.
         self.state.pending_new_tab_cmd = None;
+    }
+
+    /// Carry out a submitted prompt on what it was opened on, wherever the
+    /// column has gone since. A prompt it opens in turn is on the same.
+    pub(super) fn answer_prompt(&mut self, mut prompt: Prompt) -> Vec<Effect> {
+        let on = prompt.asked_on.take();
+        self.answering(on, |app| app.dispatch_prompt(prompt))
+    }
+
+    /// Do `what` as the answer to a prompt opened on `on`.
+    pub(super) fn answering<T>(
+        &mut self,
+        on: Option<Box<AskedOn>>,
+        what: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let outer = std::mem::replace(&mut self.state.folders.answering, on);
+        let done = what(self);
+        self.state.note_asked_on();
+        self.state.folders.answering = outer;
+        done
     }
 
     /// Dispatch a submitted prompt.
@@ -396,7 +427,7 @@ impl App {
                 let resolved = if target.is_absolute() {
                     target
                 } else {
-                    self.state.cur().listing.dir.join(&target)
+                    self.state.asked_dir().join(&target)
                 };
                 // Create parent dirs if needed, then touch the file.
                 if let Some(parent) = resolved.parent() {
@@ -414,7 +445,7 @@ impl App {
                 argv.push(resolved.to_string_lossy().into_owned());
                 super::spawn_foreground(program, argv, false)
             }
-            PromptKind::Command => self.dispatch_command(&prompt.buffer),
+            PromptKind::Command => self.run_typed_command(&prompt.buffer),
             // MakeDir / Worktree do unbounded blocking IO (`create_dir_all`,
             // in-process gix worktree ops — repo opens +
             // checkout writes), so the pure-domain
@@ -430,7 +461,7 @@ impl App {
                     let resolved = if target.is_absolute() {
                         target
                     } else {
-                        self.state.cur().listing.dir.join(&target)
+                        self.state.asked_dir().join(&target)
                     };
                     match std::fs::create_dir_all(&resolved) {
                         Ok(()) => self
@@ -449,7 +480,7 @@ impl App {
                     return Vec::new();
                 }
                 vec![Effect::Worktree(WorktreeAnswer::New {
-                    dir: self.state.cur().listing.dir.clone(),
+                    dir: self.state.asked_dir().to_path_buf(),
                     branch: branch.to_string(),
                     home: self.state.active_project().home.clone(),
                 })]

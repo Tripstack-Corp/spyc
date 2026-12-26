@@ -84,6 +84,7 @@ impl App {
         // A question would go unanswered: no terminal need be attached.
         let refused = (self.upgrade_refusal())
             .or_else(|| self.unwritten_archives())
+            .or_else(|| self.files_cut_short())
             .or_else(|| self.unread_input());
         if let Some(why) = refused {
             let said = format!("upgrade: {why}");

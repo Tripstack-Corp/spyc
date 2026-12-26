@@ -69,6 +69,12 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
         "`update` is the value published, not `App::update`",
     ),
     (
+        "src/app/agent_hud/collector.rs",
+        "take",
+        "update",
+        "`update` is the reading a tail folded, not `App::update`",
+    ),
+    (
         "src/app/archive/edits.rs",
         "stat_staged",
         "update",
@@ -102,6 +108,12 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "src/archive/read/print.rs",
+        "is_print_of",
+        "update",
+        "`PRINTS` is a test's `Cell` counter: `Cell::update`",
+    ),
+    (
+        "src/archive/read/print.rs",
         "digest_more",
         "update",
         "`sum` is a SHA-256 taken on: `Digest::update`, not `App::update`",
@@ -111,6 +123,18 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
         "walk",
         "run",
         "the `ignore` crate's parallel walker: `WalkParallel::run`",
+    ),
+    (
+        "src/git/excludes.rs",
+        "with_checker",
+        "update",
+        "`CHECKER_BUILDS` is a test's `Cell` counter: `Cell::update`",
+    ),
+    (
+        "src/state/graveyard.rs",
+        "read_entries",
+        "update",
+        "`DIR_SCANS` is a test's `Cell` counter: `Cell::update`",
     ),
     (
         "src/app/pane_starts.rs",
@@ -307,10 +331,16 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "reads git for a pager",
     ),
     (
-        "src/app/git_view_session.rs",
-        "highlight_parallel",
+        "src/app/git_view_session/colouring.rs",
+        "drop_off_loop",
         false,
-        "highlights a pager's lines, in memory",
+        "frees a pager's rows or a git view's model, in memory",
+    ),
+    (
+        "src/app/git_view_session/colouring.rs",
+        "colour",
+        false,
+        "colours a pager's lines, in memory",
     ),
     (
         "src/app/graveyard_ops.rs",
@@ -1256,6 +1286,51 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "src/fs/ops/apart.rs",
         "remove",
         "the folder a copy makes its files in, beside the user's",
+    ),
+    (
+        "src/fs/ops/apart.rs",
+        "for_a_tree",
+        "the folder a copy makes its files in, beside the user's",
+    ),
+    (
+        "src/fs/ops/apart.rs",
+        "made_in",
+        "the folder a copy makes its files in, beside the user's",
+    ),
+    (
+        "src/fs/ops/apart.rs",
+        "remove_file",
+        "the folder a copy makes its files in, beside the user's",
+    ),
+    (
+        "src/fs/ops/apart.rs",
+        "remove_tree",
+        "the folder a copy makes its files in, beside the user's",
+    ),
+    (
+        "src/fs/ops/arrive.rs",
+        "new_file",
+        "a file put from the inventory, or what the graveyard restores, among the user's files",
+    ),
+    (
+        "src/fs/ops/arrive.rs",
+        "unpack_new",
+        "a file put from the inventory, or what the graveyard restores, among the user's files",
+    ),
+    (
+        "src/fs/ops/arrive.rs",
+        "what_goes_where",
+        "a file put from the inventory, or what the graveyard restores, among the user's files",
+    ),
+    (
+        "src/fs/ops/arrive.rs",
+        "move_new",
+        "a file put from the inventory, or what the graveyard restores, among the user's files",
+    ),
+    (
+        "src/fs/ops/arrive.rs",
+        "rename_new",
+        "a file put from the inventory, or what the graveyard restores, among the user's files",
     ),
     (
         "src/fs/ops.rs",

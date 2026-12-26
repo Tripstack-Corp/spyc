@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use super::jar_start::short_dir;
 use super::*;
 use crate::app::View;
 
@@ -23,7 +24,7 @@ struct Two {
 /// `x` is active and lists `xproj/`, which holds `one.txt` and an empty
 /// `dest/`; `y` lists `yproj/`, which holds `two.txt`.
 fn with_two(test: impl FnOnce(&mut Two)) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let base = std::fs::canonicalize(tmp.path()).unwrap();
     let (state_dir, x_home, y_home) = (base.join("state"), base.join("xproj"), base.join("yproj"));
     for d in [&state_dir, &x_home.join("dest"), &y_home] {
@@ -32,7 +33,7 @@ fn with_two(test: impl FnOnce(&mut Two)) {
     std::fs::write(x_home.join("one.txt"), "one\n").unwrap();
     std::fs::write(y_home.join("two.txt"), "two\n").unwrap();
     crate::state::with_state_root(&state_dir, || {
-        let mut app = App::test_app(x_home.clone());
+        let mut app = App::test_app_in_jars(x_home.clone(), &tmp);
         let x = app.state.active;
         app.ready_test_project(x, &x_home);
         let y = app.add_test_project(&y_home);

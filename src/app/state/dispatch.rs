@@ -82,13 +82,13 @@ impl AppState {
         // `=git` / `=h` (the git-changes / harpoon filters), not literal globs.
         if input == "limit" || input == "limit " {
             if self.apply_limit_token("") {
-                self.rebuild_rows();
+                self.rebuild_rows_keeping_cursor();
             }
             return CommandResult::Handled;
         }
         if let Some(pat) = input.strip_prefix("limit ") {
             if self.apply_limit_token(pat.trim()) {
-                self.rebuild_rows();
+                self.rebuild_rows_keeping_cursor();
             }
             return CommandResult::Handled;
         }
@@ -115,7 +115,7 @@ impl AppState {
                 return CommandResult::Handled;
             }
             return CommandResult::Post(vec![Effect::ChangeDir {
-                path: crate::paths::expand(raw),
+                path: self.as_typed(crate::paths::expand(raw)),
                 focus: None,
                 on_ok: None,
                 err_prefix: "cd",
@@ -287,6 +287,10 @@ impl AppState {
     /// `PromptResult::NotHandled` when the caller must handle it (terminal I/O).
     pub fn dispatch_prompt(&mut self, kind: &PromptKind, buffer: &str) -> PromptResult {
         match kind {
+            PromptKind::PatternPick if self.list_has_moved() => {
+                self.flash_info("nothing picked: the list has gone to another folder since");
+                PromptResult::Handled
+            }
             PromptKind::PatternPick => {
                 match glob::Pattern::new(buffer) {
                     Ok(pat) => {
@@ -323,7 +327,7 @@ impl AppState {
             }
             PromptKind::Limit => {
                 if self.apply_limit_token(buffer.trim()) {
-                    self.rebuild_rows();
+                    self.rebuild_rows_keeping_cursor();
                 }
                 PromptResult::Handled
             }
@@ -369,7 +373,7 @@ impl AppState {
             | PromptKind::OrphanJarsDiscard { .. }
             | PromptKind::ArchiveMountConfirm { .. }
             | PromptKind::ArchiveWriteConfirm { .. }
-            | PromptKind::GraveyardPurgeAllConfirm => PromptResult::Handled,
+            | PromptKind::GraveyardPurgeAllConfirm(_) => PromptResult::Handled,
             // These need terminal/overlay/pager — caller handles them.
             // Terminal-touching — handled by `App::dispatch_prompt`.
             // Jump / MakeDir / Worktree* do unbounded blocking IO (chdir,

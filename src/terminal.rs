@@ -426,12 +426,15 @@ extern "C" fn signal_terminate(sig: libc::c_int) {
         if let Some(termios) = ORIGINAL_TERMIOS.get() {
             libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, termios);
         }
-        // The one step here that waits, on the disk a copy goes to: last, and
-        // ended after a second.
+        // The one step here that waits, on a copy and the disk it goes to: last, and
+        // ended after a second, which another signal doesn't begin again.
         ENDED_BY.store(sig, Ordering::SeqCst);
-        let late = signal_late as *const () as libc::sighandler_t;
-        libc::signal(libc::SIGALRM, late);
-        libc::alarm(1);
+        if !ENDED_IN_TIME.load(Ordering::SeqCst) {
+            let late = signal_late as *const () as libc::sighandler_t;
+            libc::signal(libc::SIGALRM, late);
+            libc::alarm(1);
+            ENDED_IN_TIME.store(true, Ordering::SeqCst);
+        }
         crate::fs::ops::take_away_running();
         // 128 + signum is the shell's own convention for death by signal.
         libc::_exit(128 + sig);
@@ -440,6 +443,9 @@ extern "C" fn signal_terminate(sig: libc::c_int) {
 
 /// The signal [`signal_terminate`] ends spyc for.
 static ENDED_BY: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+/// Set once the alarm that bounds [`signal_terminate`]'s wait is, and from the start
+/// when a test asks for none (`fs::ops::untimed`).
+static ENDED_IN_TIME: AtomicBool = AtomicBool::new(false);
 
 /// `SIGALRM` once [`signal_terminate`] has waited long enough: die without the rest.
 extern "C" fn signal_late(_: libc::c_int) {
@@ -490,6 +496,10 @@ extern "C" fn signal_late(_: libc::c_int) {
 /// jarred program's by its jar (SPYC-TRAP `jar-program-ttou-default`). A tab
 /// without a jar runs with it ignored.
 pub fn install_signal_handlers() {
+    // Here, since the handler can't ask.
+    if crate::fs::ops::untimed() {
+        ENDED_IN_TIME.store(true, Ordering::SeqCst);
+    }
     // Signal handler installation is not exposed safely through `rustix` /
     // `signal-hook` for our exact need (SIG_IGN inheritance for SIGTTOU) — see
     // the function-level doc above.

@@ -5,11 +5,13 @@
 //! `handle_key`, with the mode landed as `spyc --statusline` forwards it.
 
 use super::agent_readiness::agent_app;
+use super::jar_start::short_dir;
 use super::*;
 use crate::agent::claude_statusline::{Statusline, project_bytes};
 use crate::app::effect::PaneTarget;
 use crate::mcp_cmd::McpCommand;
 use crate::pane::AgentActivity;
+use crate::pane::jar::test_dir::TestDir;
 use serde_json::{Value, json};
 
 fn esc() -> KeyEvent {
@@ -35,8 +37,8 @@ fn active(app: &App) -> &crate::pane::tabs::TabInfo {
 
 /// A tab running `agent` with the keyboard, its `status` reported and
 /// settled. `cat` is no agent: it takes no report.
-fn agent_tab(dir: &std::path::Path, agent: &str, status: &str) -> App {
-    let mut app = agent_app(dir, agent);
+fn agent_tab(jars: &TestDir, dir: &std::path::Path, agent: &str, status: &str) -> App {
+    let mut app = agent_app(jars, dir, agent);
     app.set_pane_focus(true);
     app.execute_mcp_command(McpCommand::ReportStatus {
         pane_id: None,
@@ -60,8 +62,8 @@ fn agent_tab(dir: &std::path::Path, agent: &str, status: &str) -> App {
 }
 
 /// A Claude tab with the keyboard, its `status` reported and settled.
-fn claude(dir: &std::path::Path, status: &str) -> App {
-    agent_tab(dir, "claude", status)
+fn claude(jars: &TestDir, dir: &std::path::Path, status: &str) -> App {
+    agent_tab(jars, dir, "claude", status)
 }
 
 /// Claude Code's statusline `input` on the active tab, as `spyc --statusline`
@@ -96,9 +98,9 @@ fn blocked_flash(mode: &str, through: &str) -> String {
 #[test]
 fn a_bare_esc_to_a_working_claude_outside_insert_mode_is_dropped_and_flashed() {
     for mode in ["NORMAL", "VISUAL", "VISUAL LINE"] {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = short_dir();
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = claude(tmp.path(), "working");
+            let mut app = claude(&tmp, tmp.path(), "working");
             statusline(&mut app, &vim(mode));
             let fx = app.handle_key(esc()).unwrap();
             assert_eq!(fx.pane_bytes(), None, "{mode}: {fx:?}");
@@ -114,9 +116,9 @@ fn a_bare_esc_to_a_working_claude_outside_insert_mode_is_dropped_and_flashed() {
 /// On a terminal that reports Shift, the flash names `Shift-Esc`.
 #[test]
 fn the_flash_names_shift_esc_where_the_terminal_reports_shift() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = claude(tmp.path(), "working");
+        let mut app = claude(&tmp, tmp.path(), "working");
         app.set_shift_esc(true);
         statusline(&mut app, &vim("NORMAL"));
         assert!(app.handle_key(esc()).unwrap().is_empty());
@@ -144,9 +146,9 @@ fn esc_goes_through_wherever_it_cannot_interrupt_a_vim_normal_turn() {
         ("cat", "working", Some("NORMAL")),
     ];
     for case @ (agent, status, mode) in cases {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = short_dir();
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = agent_tab(tmp.path(), agent, status);
+            let mut app = agent_tab(&tmp, tmp.path(), agent, status);
             if let Some(mode) = mode {
                 statusline(&mut app, &vim(mode));
             }
@@ -161,9 +163,9 @@ fn esc_goes_through_wherever_it_cannot_interrupt_a_vim_normal_turn() {
 /// clears it.
 #[test]
 fn the_newest_statusline_report_decides_the_mode() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = claude(tmp.path(), "working");
+        let mut app = claude(&tmp, tmp.path(), "working");
         for (input, passes) in [
             (vim("NORMAL"), false),
             (vim("INSERT"), true),
@@ -180,12 +182,12 @@ fn the_newest_statusline_report_decides_the_mode() {
 /// `[pane] claude_esc_guard = false` turns the guard off.
 #[test]
 fn claude_esc_guard_false_lets_esc_through() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let rc = tmp.path().join("spycrc.toml");
         for (on, passes) in [(false, true), (true, false)] {
             std::fs::write(&rc, format!("[pane]\nclaude_esc_guard = {on}\n")).unwrap();
-            let mut app = claude(tmp.path(), "working");
+            let mut app = claude(&tmp, tmp.path(), "working");
             app.state.active_project_mut().config =
                 crate::config::Config::load_from(&[Some(&rc)]).unwrap();
             statusline(&mut app, &vim("NORMAL"));
@@ -213,9 +215,9 @@ fn execute(app: &mut App, fx: Vec<Effect>) {
 /// interrupt it is: the tab's `working` report is retired.
 #[test]
 fn shift_esc_sends_a_plain_esc_that_interrupts_the_turn() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = claude(tmp.path(), "working");
+        let mut app = claude(&tmp, tmp.path(), "working");
         statusline(&mut app, &vim("NORMAL"));
         let fx = app.handle_key(shift_esc()).unwrap();
         assert_eq!(fx.pane_bytes(), Some(vec![0x1b]), "{fx:?}");
@@ -233,9 +235,9 @@ fn shift_esc_sends_a_plain_esc_that_interrupts_the_turn() {
 #[test]
 fn ctrl_a_esc_sends_a_plain_esc_to_any_tab() {
     for agent in ["claude", "cat"] {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = short_dir();
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = agent_tab(tmp.path(), agent, "working");
+            let mut app = agent_tab(&tmp, tmp.path(), agent, "working");
             statusline(&mut app, &vim("NORMAL"));
             assert!(app.handle_key(ctrl_a()).unwrap().is_empty(), "the prefix");
             let fx = app.handle_key(esc()).unwrap();

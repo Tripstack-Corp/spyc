@@ -7,6 +7,7 @@
 
 use crate::fork_lock::Fork;
 
+use super::jar_start::short_dir;
 use super::*;
 use crate::app::ForegroundExec;
 use crate::pane::jar::fake::{FakeJar, Heard, WAIT, host_in_fake_jar};
@@ -85,15 +86,15 @@ impl Drop for Bystander {
     }
 }
 
-fn app_in(tmp: &std::path::Path) -> App {
+fn app_in(tmp: &crate::pane::jar::test_dir::TestDir) -> App {
     let dir = tmp.join("w");
     std::fs::create_dir_all(&dir).unwrap();
-    App::test_app(dir)
+    App::test_app_in_jars(dir, tmp)
 }
 
 /// A live `!` capture whose program runs in a fake jar that reports `pid`.
 fn jarred_capture(app: &mut App, pid: u32) -> FakeJar {
-    app.start_capture("cat", "cat", "cat");
+    app.start_landed_capture("cat", "cat", "cat");
     let capture = app
         .runtime
         .pending_capture
@@ -187,10 +188,10 @@ fn ctrl(c: char) -> KeyEvent {
 /// `:pause` on a task in a jar asks the jar to stop it.
 #[test]
 fn pausing_a_jarred_task_asks_its_jar() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let mut other = Bystander::new();
-        let mut app = app_in(tmp.path());
+        let mut app = app_in(&tmp);
         let (jar, id) = jarred_task(&mut app, other.pid());
 
         let fx = app.pause_task(Some(id));
@@ -206,10 +207,10 @@ fn pausing_a_jarred_task_asks_its_jar() {
 /// `:resume` on a paused task in a jar asks the jar to continue it.
 #[test]
 fn resuming_a_jarred_task_asks_its_jar() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let mut other = Bystander::new();
-        let mut app = app_in(tmp.path());
+        let mut app = app_in(&tmp);
         let (jar, id) = jarred_task(&mut app, other.pid());
         task(&mut app, id).paused = true;
 
@@ -226,10 +227,10 @@ fn resuming_a_jarred_task_asks_its_jar() {
 /// `^C` in the task viewer interrupts a task in a jar through its jar.
 #[test]
 fn interrupting_a_jarred_task_asks_its_jar() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let mut other = Bystander::new();
-        let mut app = app_in(tmp.path());
+        let mut app = app_in(&tmp);
         let (jar, id) = jarred_task(&mut app, other.pid());
 
         let said = app.interrupt_task(Some(id));
@@ -244,10 +245,10 @@ fn interrupting_a_jarred_task_asks_its_jar() {
 /// A paused task in a jar moved to a tab is continued by its jar.
 #[test]
 fn a_paused_jarred_task_moved_to_a_tab_is_continued_by_its_jar() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let mut other = Bystander::new();
-        let mut app = app_in(tmp.path());
+        let mut app = app_in(&tmp);
         let (jar, id) = jarred_task(&mut app, other.pid());
         task(&mut app, id).paused = true;
 
@@ -268,10 +269,10 @@ fn a_paused_jarred_task_moved_to_a_tab_is_continued_by_its_jar() {
 /// `:fg` on a paused task in a jar continues it through its jar.
 #[test]
 fn a_paused_jarred_task_brought_to_the_foreground_is_continued_by_its_jar() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let mut other = Bystander::new();
-        let mut app = app_in(tmp.path());
+        let mut app = app_in(&tmp);
         let (jar, id) = jarred_task(&mut app, other.pid());
         task(&mut app, id).paused = true;
 
@@ -286,10 +287,10 @@ fn a_paused_jarred_task_brought_to_the_foreground_is_continued_by_its_jar() {
 /// `^C` in a live capture in a jar interrupts it through its jar.
 #[test]
 fn ctrl_c_in_a_jarred_capture_asks_its_jar() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let mut other = Bystander::new();
-        let mut app = app_in(tmp.path());
+        let mut app = app_in(&tmp);
         let jar = jarred_capture(&mut app, other.pid());
 
         let fx = app.handle_key(ctrl('c')).unwrap();
@@ -308,11 +309,11 @@ fn ctrl_c_in_a_jarred_capture_asks_its_jar() {
 /// byte is typed for it, and no number is signalled.
 #[test]
 fn ctrl_c_with_another_job_in_the_foreground_asks_the_jar_alone() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let mut program = Bystander::new();
         let mut job = Bystander::new();
-        let mut app = app_in(tmp.path());
+        let mut app = app_in(&tmp);
         let mut jar = jarred_capture(&mut app, program.pid());
         jar.send(&Msg::Foreground { pgid: job.pid() });
         let mut patience = crate::patience::Patience::new(
@@ -343,11 +344,11 @@ fn ctrl_c_with_another_job_in_the_foreground_asks_the_jar_alone() {
 /// signalled.
 #[test]
 fn ctrl_backslash_in_a_jarred_capture_kills_through_its_jar() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let mut program = Bystander::new();
         let mut job = Bystander::new();
-        let mut app = app_in(tmp.path());
+        let mut app = app_in(&tmp);
         let mut jar = jarred_capture(&mut app, program.pid());
         jar.send(&Msg::Foreground { pgid: job.pid() });
         let mut patience = crate::patience::Patience::new(
@@ -378,10 +379,10 @@ fn ctrl_backslash_in_a_jarred_capture_kills_through_its_jar() {
 /// what nobody will read is dropped, so spyc gets there.
 #[test]
 fn a_killed_captures_exit_is_taken_past_output_nobody_read() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let program = Bystander::new();
-        let mut app = app_in(tmp.path());
+        let mut app = app_in(&tmp);
         let mut jar = jarred_capture(&mut app, program.pid());
         // More than the reader's two channels hold (512 and 64), so it can't
         // reach the exit; the rest fits in macOS's socket.

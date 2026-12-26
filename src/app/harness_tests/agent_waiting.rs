@@ -2,6 +2,7 @@
 //! shows `○` until that work wakes it, without the `done` ping in between.
 
 use super::agent_readiness::{agent_app, dump, why_status};
+use super::jar_start::short_dir;
 use super::*;
 use crate::agent::status_hook::StatusHookEvent;
 use crate::app::effect::{PaneInput, PaneTarget};
@@ -72,9 +73,9 @@ fn settle(app: &mut App, at: Instant) -> (AgentActivity, bool) {
 /// dot goes `blocked`, which pings, and its note names the error.
 #[test]
 fn a_turn_that_ends_on_an_api_error_needs_the_user_and_says_why() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "claude");
+        let mut app = agent_app(&tmp, tmp.path(), "claude");
         hook(
             &mut app,
             "working",
@@ -104,9 +105,9 @@ fn a_turn_that_ends_on_an_api_error_needs_the_user_and_says_why() {
 /// and the report is recorded but not applied.
 #[test]
 fn an_api_error_outside_a_turn_leaves_an_idle_tab_done() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "claude");
+        let mut app = agent_app(&tmp, tmp.path(), "claude");
         hook(
             &mut app,
             "working",
@@ -150,9 +151,9 @@ fn an_api_error_outside_a_turn_leaves_an_idle_tab_done() {
 /// the error isn't one outside a turn: the tab goes `blocked` and says why.
 #[test]
 fn a_woken_turn_that_fails_at_once_needs_the_user_rather_than_waiting_on() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "claude");
+        let mut app = agent_app(&tmp, tmp.path(), "claude");
         for (status, event, shows) in [
             (
                 "working",
@@ -192,9 +193,9 @@ fn a_woken_turn_that_fails_at_once_needs_the_user_rather_than_waiting_on() {
 /// prompt: a `StopFailure` on a tab with no report yet still needs the user.
 #[test]
 fn an_api_error_before_any_report_still_needs_the_user() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "claude");
+        let mut app = agent_app(&tmp, tmp.path(), "claude");
         hook(
             &mut app,
             "blocked",
@@ -216,9 +217,9 @@ fn an_api_error_before_any_report_still_needs_the_user() {
 /// turn the finished work starts, and pings only when the agent is done.
 #[test]
 fn a_turn_ending_with_background_work_waits_without_a_ping_until_the_work_wakes_it() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "claude");
+        let mut app = agent_app(&tmp, tmp.path(), "claude");
         hook(
             &mut app,
             "working",
@@ -280,9 +281,9 @@ fn a_turn_ending_with_background_work_waits_without_a_ping_until_the_work_wakes_
 /// the turn as `done`.
 #[test]
 fn an_agy_turn_ending_with_background_work_waits_until_the_next_invocation_finishes() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut agy = agent_app(tmp.path(), "agy");
+        let mut agy = agent_app(&tmp, tmp.path(), "agy");
         hook(
             &mut agy,
             "working",
@@ -344,7 +345,7 @@ fn an_agy_turn_ending_with_background_work_waits_until_the_next_invocation_finis
 /// without reporting again.
 #[test]
 fn a_self_reported_wait_outlasts_its_own_turn_end_but_not_the_next() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         for (name, stop) in [
             (
@@ -353,7 +354,7 @@ fn a_self_reported_wait_outlasts_its_own_turn_end_but_not_the_next() {
             ),
             ("agy", json!({})),
         ] {
-            let mut app = agent_app(tmp.path(), name);
+            let mut app = agent_app(&tmp, tmp.path(), name);
             agent(&mut app, "waiting", Some("CI on #641"), None);
             assert_eq!(
                 settle(&mut app, Instant::now()),
@@ -394,7 +395,7 @@ fn a_self_reported_wait_outlasts_its_own_turn_end_but_not_the_next() {
 /// words. Claude Code's and agy's `Stop` name the pending work; codex's can't.
 #[test]
 fn a_wait_reported_mid_turn_shows_working_until_the_turn_ends() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         for (name, turn_start, turn_end_state, turn_end) in [
             (
@@ -416,7 +417,7 @@ fn a_wait_reported_mid_turn_shows_working_until_the_turn_ends() {
                 json!({"hook_event_name":"Stop", "turn_id":"turn-1"}),
             ),
         ] {
-            let mut app = agent_app(tmp.path(), name);
+            let mut app = agent_app(&tmp, tmp.path(), name);
             hook(&mut app, "working", &json!({"hook_event_name":turn_start}));
             agent(&mut app, "waiting", Some("release run"), None);
             assert_eq!(
@@ -456,7 +457,7 @@ fn a_wait_reported_mid_turn_shows_working_until_the_turn_ends() {
 /// newer report, or a new prompt from the user.
 #[test]
 fn a_held_wait_gives_way_to_anything_newer() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let open = |app: &mut App, turn_start: &str| {
             hook(app, "working", &json!({"hook_event_name":turn_start}));
@@ -474,7 +475,7 @@ fn a_held_wait_gives_way_to_anything_newer() {
                 json!({"hook_event_name":"Stop", "termination_reason":"NO_TOOL_CALL", "fully_idle":true}),
             ),
         ] {
-            let mut app = agent_app(tmp.path(), name);
+            let mut app = agent_app(&tmp, tmp.path(), name);
             open(&mut app, turn_start);
             hook(&mut app, "done", &stop_nothing_pending);
             assert_eq!(
@@ -484,7 +485,7 @@ fn a_held_wait_gives_way_to_anything_newer() {
             );
         }
 
-        let mut app = agent_app(tmp.path(), "codex");
+        let mut app = agent_app(&tmp, tmp.path(), "codex");
         open(&mut app, "UserPromptSubmit");
         agent(&mut app, "working", None, None);
         hook(
@@ -498,7 +499,7 @@ fn a_held_wait_gives_way_to_anything_newer() {
             "the agent took its wait back before the turn ended"
         );
 
-        let mut app = agent_app(tmp.path(), "codex");
+        let mut app = agent_app(&tmp, tmp.path(), "codex");
         open(&mut app, "UserPromptSubmit");
         app.execute_pane_input(
             PaneTarget::Active,
@@ -536,9 +537,9 @@ fn cancel(app: &mut App, status: &str, event: &serde_json::Value) -> McpResponse
 /// ping, as it does at Codex's `Stop`.
 #[test]
 fn a_codex_cancel_ends_the_turn_on_the_wait_it_held() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "codex");
+        let mut app = agent_app(&tmp, tmp.path(), "codex");
         hook(
             &mut app,
             "working",
@@ -583,7 +584,7 @@ fn a_codex_cancel_ends_the_turn_on_the_wait_it_held() {
 /// `waiting`, in the agent's words.
 #[test]
 fn an_agy_cancel_shows_what_its_stop_says_is_pending() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         for (fully_idle, state, shown, note) in [
             (true, "idle", AgentActivity::Idle, None),
@@ -594,7 +595,7 @@ fn an_agy_cancel_shows_what_its_stop_says_is_pending() {
                 Some("release run"),
             ),
         ] {
-            let mut app = agent_app(tmp.path(), "agy");
+            let mut app = agent_app(&tmp, tmp.path(), "agy");
             hook(
                 &mut app,
                 "working",
@@ -629,7 +630,7 @@ fn an_agy_cancel_shows_what_its_stop_says_is_pending() {
 /// own end says.
 #[test]
 fn a_wait_held_by_a_cancelled_turn_never_outlives_it() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         for (name, turn_start, interrupt, end_state, end, shown, note) in [
             (
@@ -651,7 +652,7 @@ fn a_wait_held_by_a_cancelled_turn_never_outlives_it() {
                 Some("background work"),
             ),
         ] {
-            let mut app = agent_app(tmp.path(), name);
+            let mut app = agent_app(&tmp, tmp.path(), name);
             hook(&mut app, "working", &turn_start);
             agent(&mut app, "waiting", Some("release run"), None);
             cancel(&mut app, "idle", &interrupt);
@@ -678,9 +679,9 @@ fn a_wait_held_by_a_cancelled_turn_never_outlives_it() {
 /// dot doesn't hide that the agent said it will wait.
 #[test]
 fn diagnostics_name_a_wait_held_for_its_turn_end() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "claude");
+        let mut app = agent_app(&tmp, tmp.path(), "claude");
         hook(
             &mut app,
             "working",
@@ -702,9 +703,9 @@ fn diagnostics_name_a_wait_held_for_its_turn_end() {
 /// over. A larger request is clamped to the hour, and the others keep theirs.
 #[test]
 fn waiting_holds_for_an_hour() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "claude");
+        let mut app = agent_app(&tmp, tmp.path(), "claude");
         let lifetime = |app: &App| {
             let r = reported(app).unwrap();
             r.expiry.duration_since(r.at)
@@ -732,9 +733,9 @@ fn waiting_holds_for_an_hour() {
 /// `^c` interrupt the agent, which stops nothing running in the background.
 #[test]
 fn a_new_prompt_retires_waiting_and_an_interrupt_does_not() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "claude");
+        let mut app = agent_app(&tmp, tmp.path(), "claude");
         agent(&mut app, "waiting", None, None);
         for key in [
             KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
@@ -759,9 +760,9 @@ fn a_new_prompt_retires_waiting_and_an_interrupt_does_not() {
 
 #[test]
 fn diagnostics_say_what_a_waiting_agent_waits_on() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "claude");
+        let mut app = agent_app(&tmp, tmp.path(), "claude");
         agent(&mut app, "waiting", Some("CI on #641"), None);
         settle(&mut app, Instant::now());
         let why = why_status(&mut app);
@@ -784,7 +785,7 @@ fn diagnostics_say_what_a_waiting_agent_waits_on() {
 #[test]
 fn an_agents_changes_far_down_a_large_tree_are_marked_as_its_turn_ends() {
     use crate::git::test_support::run_git;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let root = std::fs::canonicalize(tmp.path()).unwrap().join("repo");
         let deep = root.join("src/a/deep.txt");
@@ -795,7 +796,7 @@ fn an_agents_changes_far_down_a_large_tree_are_marked_as_its_turn_ends() {
         run_git(&root, &["commit", "-q", "-m", "c1"]);
         for (whole, status) in [(false, "done"), (false, "blocked"), (true, "done")] {
             std::fs::write(&deep, "one\n").unwrap();
-            let mut app = agent_app(&root, "claude");
+            let mut app = agent_app(&tmp, &root, "claude");
             app.state.chdir(&root).unwrap();
             let reach = state::WatchReach(vec![(root.clone(), whole)]);
             let reach = crate::app::watch::WatchNote::Reach(reach);

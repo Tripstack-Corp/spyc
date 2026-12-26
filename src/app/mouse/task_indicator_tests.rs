@@ -9,18 +9,18 @@ use super::pager_menu_tests::viewed_task;
 use super::status_menu_tests::on_bar;
 use super::tests::{click, drawn, drawn_row, press};
 use crate::app::App;
-use std::path::Path;
+use crate::pane::jar::test_dir::TestDir;
 
 const TASKS_MENU: &str = "tasks";
 
 /// Run `body` over a fresh state root, with mouse reporting on, as a click
 /// needs it.
-fn with_mouse(body: impl FnOnce(&Path)) {
+fn with_mouse(body: impl FnOnce(&TestDir)) {
     let _lock = crate::mouse_test_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = TestDir::new("js");
     crate::state::with_state_root(tmp.path(), || {
         crate::set_mouse_capture_for_test(true);
-        body(tmp.path());
+        body(&tmp);
         crate::set_mouse_capture_for_test(false);
     });
 }
@@ -28,16 +28,18 @@ fn with_mouse(body: impl FnOnce(&Path)) {
 /// An App over `work/` with `count` `cat` captures sent to the background
 /// (tasks #1 to #`count`), and a pane tab running `cat` when `pane`, the
 /// keyboard in the file list.
-fn app_with_tasks(tmp: &Path, count: usize, pane: bool) -> App {
+fn app_with_tasks(tmp: &TestDir, count: usize, pane: bool) -> App {
     let mut app = if pane {
         let mut app = app_with_tab(tmp, "cat");
         app.set_pane_focus(false);
         app
     } else {
-        app_over_entries(tmp)
+        let mut app = app_over_entries(tmp);
+        app.take_stand_in_jars(tmp);
+        app
     };
     for _ in 0..count {
-        app.start_capture("cat", "cat", "cat");
+        app.start_landed_capture("cat", "cat", "cat");
         app.background_capture();
     }
     assert_eq!(

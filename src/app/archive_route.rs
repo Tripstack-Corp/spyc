@@ -771,7 +771,9 @@ fn graveyard_paths(op: &super::graveyard_ops::GraveyardOp) -> Vec<PathBuf> {
         // Restoring, purging, or enforcing the cap targets the graveyard's own
         // store, never a mount.
         super::graveyard_ops::GraveyardOp::Restore { dest, .. } => vec![dest.clone()],
+        // Nor does a count change one.
         super::graveyard_ops::GraveyardOp::PurgeAll { .. }
+        | super::graveyard_ops::GraveyardOp::Count { .. }
         | super::graveyard_ops::GraveyardOp::CascadeToCap { .. } => Vec::new(),
     }
 }

@@ -296,24 +296,35 @@ fn a_restore_takes_a_captures_jar_back_as_a_task() {
     });
 }
 
-/// An interactive shell, which runs its command as a job of its own as a
-/// capture's `$SHELL -i -c` does, and the flags that keep its startup files
-/// out: zsh where it's installed, else bash (GitHub's Ubuntu runners have no
-/// zsh). The tests that need one say so when there's neither.
-fn job_shell() -> (&'static str, &'static str) {
+/// A `$SHELL` for a capture, in `dir`, that runs its command as a job of its
+/// own and reads no startup file, the machine's or the user's, which may ask
+/// something and wait: zsh where it's installed, else bash. The tests that
+/// need one say so when there's neither.
+fn job_shell(dir: &std::path::Path) -> String {
     let found =
         |paths: [&'static str; 2]| paths.into_iter().find(|p| std::path::Path::new(p).exists());
-    found(["/bin/zsh", "/usr/bin/zsh"])
-        .map(|zsh| (zsh, "-f"))
-        .or_else(|| found(["/bin/bash", "/usr/bin/bash"]).map(|bash| (bash, "--norc --noprofile")))
-        .expect("these tests need zsh or bash: an interactive shell that runs its command as a job")
+    let (name, run) = found(["/bin/zsh", "/usr/bin/zsh"])
+        .map(|zsh| ("zsh", format!("{zsh} -f")))
+        .or_else(|| {
+            found(["/bin/bash", "/usr/bin/bash"])
+                .map(|bash| ("bash", format!("{bash} --norc --noprofile")))
+        })
+        .expect(
+            "these tests need zsh or bash: an interactive shell that runs its command as a job",
+        );
+    // By its own name: spyc gives `-i` to a shell it knows.
+    let shell = dir.join("shell").join(name);
+    std::fs::create_dir(dir.join("shell")).unwrap();
+    crate::fork_lock::write_program(&shell, format!("#!/bin/sh\nexec {run} \"$@\"\n")).unwrap();
+    shell.to_str().unwrap().to_string()
 }
 
-/// A raw-mode program in its own job, as a capture's `$SHELL -i -c` runs a
-/// command: it prints its pid and process group. It ignores a hangup, as
-/// `nohup` or a daemon would. Without `hold` it reads its terminal, printing
-/// each byte, and says when an interrupt reaches it; with `hold` it ignores
-/// an interrupt too and only waits, so its terminal going ends nothing.
+/// A raw-mode program for [`job_shell`] to run in its own job, as a capture's
+/// `$SHELL -i -c` runs a command: it prints its pid and process group. It
+/// ignores a hangup, as `nohup` or a daemon would. Without `hold` it reads its
+/// terminal, printing each byte, and says when an interrupt reaches it; with
+/// `hold` it ignores an interrupt too and only waits, so its terminal going
+/// ends nothing.
 fn raw_job(dir: &std::path::Path, hold: bool) -> String {
     let script = dir.join(if hold { "held.py" } else { "raw.py" });
     let ignore_int = if hold {
@@ -339,11 +350,7 @@ fn raw_job(dir: &std::path::Path, hold: bool) -> String {
         ),
     )
     .unwrap();
-    let (shell, quiet) = job_shell();
-    format!(
-        "{shell} {quiet} -i -c 'python3 -I {}; echo AFTER'",
-        script.display()
-    )
+    format!("python3 -I {}; echo AFTER", script.display())
 }
 
 /// The job's pid and group, as it printed them.
@@ -381,14 +388,57 @@ fn run_capture_effects(app: &mut App, fx: Vec<Effect>) {
     app.run_effects(fx, &mut terminal, &fg);
 }
 
+/// Have the capture's shell find startup files that ask and wait, as
+/// `compinit` does in Ubuntu's `/etc/zsh/zshrc` where others can write a
+/// directory on its `fpath`.
+fn plant_asking_startup_files(app: &mut App, dir: &std::path::Path) {
+    let home = dir.join("home");
+    std::fs::create_dir(&home).unwrap();
+    for rc in [".zshrc", ".bashrc"] {
+        std::fs::write(home.join(rc), "printf 'STARTUP_ASKS '; read -r answer\n").unwrap();
+    }
+    let env = &mut app.state.active_project_mut().env;
+    for name in ["HOME", "ZDOTDIR"] {
+        env.set(name, home.to_str().unwrap(), false);
+    }
+}
+
+/// What the capture shows and how its shell and its job are, for a wait that
+/// ends without them.
+fn capture_state(app: &mut App) -> String {
+    use crate::proc_group::{any_stopped, members};
+    let shown = shown(app);
+    let Some(capture) = app.runtime.pending_capture.as_ref() else {
+        return format!("the capture has ended; it shows {shown:?}");
+    };
+    let group = |id: Option<u32>| id.map(|id| (id, any_stopped(id), members(id)));
+    format!(
+        "the capture shows {shown:?}; group, stopped, members: its shell's {:?}, the foreground's {:?}",
+        group(capture.host.process_id()),
+        group(capture.host.foreground_pgrp()),
+    )
+}
+
+/// [`eventually`], whose hang guard says how the capture is.
+fn eventually_in(app: &mut App, what: &str, mut done: impl FnMut(&mut App) -> bool) {
+    let mut patience = crate::patience::Patience::new(what);
+    while !done(app) {
+        patience.tick(|| capture_state(app));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 /// A capture of `hold`'s raw job, in a real jar, its job in the PTY's
 /// foreground; its pid and group.
 fn capture_of_a_raw_job(app: &mut App, dir: &std::path::Path, hold: bool) -> (u32, u32) {
+    plant_asking_startup_files(app, dir);
     app.start_capture(&raw_job(dir, hold), "x", "x");
     land(app);
-    eventually("the job in raw mode", || printed(app).contains("RAW_READY"));
+    eventually_in(app, "the job in raw mode", |app| {
+        printed(app).contains("RAW_READY")
+    });
     let (pid, group) = job_ids(app);
-    eventually("the jar reports the job in the foreground", || {
+    eventually_in(app, "the jar reports the job in the foreground", |app| {
         app.drain_pending_capture();
         app.runtime
             .pending_capture
@@ -396,6 +446,12 @@ fn capture_of_a_raw_job(app: &mut App, dir: &std::path::Path, hold: bool) -> (u3
             .and_then(|c| c.host.foreground_pgrp())
             == Some(group)
     });
+    let shell = app.runtime.pending_capture.as_ref().unwrap();
+    assert_ne!(
+        shell.host.process_id(),
+        Some(group),
+        "premise: the job has a group of its own"
+    );
     (pid, group)
 }
 
@@ -427,7 +483,7 @@ impl Drop for EndIfOutlived {
 fn ctrl_c_interrupts_a_raw_reader_its_shell_runs_as_a_job() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
-        crate::shell::with_test_shell(job_shell().0, || {
+        crate::shell::with_test_shell(&job_shell(dir.path()), || {
             let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
             capture_of_a_raw_job(&mut app, dir.path(), false);
             let fx = app
@@ -437,8 +493,8 @@ fn ctrl_c_interrupts_a_raw_reader_its_shell_runs_as_a_job() {
             let mut seen = String::new();
             // The pager: the capture may finish between two looks, its output
             // leaving the live buffer.
-            eventually("the job answers ^C", || {
-                seen = shown(&mut app);
+            eventually_in(&mut app, "the job answers ^C", |app| {
+                seen = shown(app);
                 seen.contains("INTERRUPTED") || seen.contains("GOT3")
             });
             assert!(
@@ -456,7 +512,7 @@ fn ctrl_c_interrupts_a_raw_reader_its_shell_runs_as_a_job() {
 fn ctrl_backslash_kills_a_job_that_ignores_hangup() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
-        crate::shell::with_test_shell(job_shell().0, || {
+        crate::shell::with_test_shell(&job_shell(dir.path()), || {
             let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
             let (pid, _) = capture_of_a_raw_job(&mut app, dir.path(), true);
             let fx = app

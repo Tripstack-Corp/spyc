@@ -221,6 +221,7 @@ pub(super) fn mouse_report(
 mod tests {
     use super::super::super::{App, Effect, PaneInput, PaneTarget};
     use super::super::tests::make_pane_speak_mouse;
+    use crate::pane::jar::test_dir::TestDir;
     use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
     fn at(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
@@ -247,10 +248,10 @@ mod tests {
     }
 
     /// An App with a mouse-aware pane and a point the layout says is inside it.
-    fn app_with_a_mouse_pane(dir: &std::path::Path) -> (App, (u16, u16)) {
-        let mut app = App::test_app(dir.to_path_buf());
+    fn app_with_a_mouse_pane(dir: &TestDir) -> (App, (u16, u16)) {
+        let mut app = App::test_app_in_jars(dir.to_path_buf(), dir);
         app.view.term_size = (120, 24);
-        app.open_pane_tab("cat");
+        app.open_landed_tab("cat");
         make_pane_speak_mouse(&mut app);
         let layout = app.frame_layout(ratatui::layout::Rect::new(0, 0, 120, 24));
         let pane = layout.pane.expect("a pane is open");
@@ -263,10 +264,10 @@ mod tests {
     #[test]
     fn a_release_goes_only_to_the_tab_that_took_the_press() {
         let _lock = crate::mouse_test_lock();
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
-            let (mut app, (col, row)) = app_with_a_mouse_pane(tmp.path());
-            app.open_pane_tab("cat");
+            let (mut app, (col, row)) = app_with_a_mouse_pane(&tmp);
+            app.open_landed_tab("cat");
             make_pane_speak_mouse(&mut app);
             let frame = ratatui::layout::Rect::new(0, 0, 120, 24);
             let press = at(MouseEventKind::Down(MouseButton::Left), col, row);
@@ -329,9 +330,9 @@ mod tests {
     #[test]
     fn a_forwarded_press_is_followed_by_its_release() {
         let _lock = crate::mouse_test_lock();
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
-            let (mut app, (col, row)) = app_with_a_mouse_pane(tmp.path());
+            let (mut app, (col, row)) = app_with_a_mouse_pane(&tmp);
             let frame = ratatui::layout::Rect::new(0, 0, 120, 24);
             let layout = app.frame_layout(frame);
 
@@ -383,9 +384,9 @@ mod tests {
     #[test]
     fn a_release_whose_press_went_elsewhere_is_not_forwarded() {
         let _lock = crate::mouse_test_lock();
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
-            let (mut app, (col, row)) = app_with_a_mouse_pane(tmp.path());
+            let (mut app, (col, row)) = app_with_a_mouse_pane(&tmp);
             let frame = ratatui::layout::Rect::new(0, 0, 120, 24);
             // Nothing armed the flag — the press landed on the file list.
             assert!(app.view.mouse_press_forwarded.is_none());
@@ -403,9 +404,9 @@ mod tests {
     #[test]
     fn a_drag_rides_the_pairing_without_consuming_it() {
         let _lock = crate::mouse_test_lock();
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
-            let (mut app, (col, row)) = app_with_a_mouse_pane(tmp.path());
+            let (mut app, (col, row)) = app_with_a_mouse_pane(&tmp);
             let frame = ratatui::layout::Rect::new(0, 0, 120, 24);
             let drag = at(MouseEventKind::Drag(MouseButton::Left), col, row);
 
@@ -437,9 +438,9 @@ mod tests {
     #[test]
     fn a_forwarded_wheel_tick_arms_no_release() {
         let _lock = crate::mouse_test_lock();
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
-            let (mut app, (col, row)) = app_with_a_mouse_pane(tmp.path());
+            let (mut app, (col, row)) = app_with_a_mouse_pane(&tmp);
             let layout = app.frame_layout(ratatui::layout::Rect::new(0, 0, 120, 24));
             let fx = app.forward_to_child(at(MouseEventKind::ScrollDown, col, row), &layout);
             assert!(
@@ -467,10 +468,10 @@ mod tests {
     #[test]
     fn inverting_the_wheel_inverts_what_the_child_receives() {
         let _lock = crate::mouse_test_lock();
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
             crate::set_mouse_capture_for_test(true);
-            let (mut app, (col, row)) = app_with_a_mouse_pane(tmp.path());
+            let (mut app, (col, row)) = app_with_a_mouse_pane(&tmp);
             let mut bytes_for = |invert: bool, kind| {
                 app.state.active_project_mut().config.mouse.invert_scroll = invert;
                 let fx = app.handle_mouse(at(kind, col, row));

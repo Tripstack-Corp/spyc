@@ -90,6 +90,11 @@ impl TranscriptTimes {
         self.shown = Some(minute);
     }
 
+    /// Whether a time has been shown, so that the next is shown by it.
+    pub const fn any_shown(&self) -> bool {
+        self.shown.is_some()
+    }
+
     /// The minute `at` falls in.
     fn minute(&self, at: &str) -> Option<Minute> {
         let secs = crate::state::sessions::parse_iso8601_to_epoch_secs(at)?;

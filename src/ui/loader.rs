@@ -17,7 +17,7 @@ pub struct Loader<'a> {
     pub frame: u64,
     /// What is being built, e.g. `building the diff`.
     pub heading: &'a str,
-    /// What the build is doing now, e.g. `highlighting 312 / 1,204 files`.
+    /// What the build is doing now, e.g. `laying out 312 / 1,204 files`.
     pub detail: &'a str,
     /// How much of the build is done, 0 to 1, when it can tell.
     pub done: Option<f64>,

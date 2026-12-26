@@ -611,7 +611,9 @@ mod kitty_answer_tests {
     use spyc_jar::proto::Msg;
 
     use crate::pane::engine::{Engine, TerminalScreen};
-    use crate::pane::jar::fake::{FakeJar, Heard, host_in_fake_jar, host_in_fake_jar_at};
+    use crate::pane::jar::fake::{
+        FakeJar, Heard, fake_jar_with, host_from, host_in_fake_jar, host_in_fake_jar_at,
+    };
 
     /// The length of the replay `awaiting` sends: the push and its marker.
     const PUSHED_LEN: u64 = 11;
@@ -667,6 +669,31 @@ mod kitty_answer_tests {
             "\x1b[13;2u",
             "the program that pushed the flags got Shift+Enter the legacy way"
         );
+    }
+
+    /// A pane that starts from a snapshot of all its program printed gets no
+    /// byte from its jar, and that output counts all the same: the loop reads
+    /// the screen for an agent's question. Of a program that printed nothing
+    /// there is none to count.
+    #[test]
+    fn a_take_back_with_nothing_to_replay_counts_only_what_was_printed() {
+        for printed in [5, 0] {
+            let (jar, host) = fake_jar_with(std::process::id(), printed, |socket| {
+                host_from(socket, printed, printed)
+            });
+            let (tx, woken) = std::sync::mpsc::channel();
+            let wake: PaneWake = std::sync::Arc::new(move || {
+                let _ = tx.send(());
+            });
+            let engine = <PaneEngine as Engine>::new(24, 80, 100);
+            let mut pane = Pane::adopt(host, engine, wake);
+            crate::patience::until("the pane wakes the loop", Duration::from_millis(10), || {
+                woken.try_recv().is_ok()
+            });
+            assert!(pane.host.replay_ended(), "premise: woken by its end");
+            assert_eq!(pane.drain_output(), printed > 0, "{printed} bytes printed");
+            jar.vanish();
+        }
     }
 
     /// The replay's end noted late (#2029): the parser worker shows the

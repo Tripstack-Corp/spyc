@@ -948,6 +948,9 @@ impl super::App {
     pub(super) fn fire_chord_row(&mut self, index: usize) -> Vec<Effect> {
         use super::HintEntry;
         use crate::keymap::ChordEntry;
+        if self.closed_a_menu_of_elsewhere() {
+            return Vec::new();
+        }
         // The entry, and the key that does the same, named once the row has
         // fired, so it can be typed next time.
         let Some((entry, key, label)) = self.view.chord_hint.as_ref().and_then(|hint| {
@@ -979,8 +982,12 @@ impl super::App {
             ChordEntry::Act(_, action) => {
                 let label = action.describe();
                 let name = action.canonical_name();
+                let may = self.state.may_click(&action);
                 let action = self.state.resolver.take_menu_action(action);
                 self.clear_chord_hint();
+                if !may {
+                    return Vec::new();
+                }
                 let fx = self
                     .update(super::update::UiMsg::Action(action))
                     .unwrap_or_else(|e| {
@@ -1011,6 +1018,7 @@ impl super::App {
 mod tests {
     use super::*;
     use crate::app::App;
+    use crate::pane::jar::test_dir::TestDir;
 
     /// The default (uninverted): a downward tick is positive, an upward tick is
     /// negative — "scroll down = toward the end", matching the pager and an
@@ -1767,13 +1775,13 @@ mod tests {
     #[test]
     fn a_click_on_the_open_menu_is_never_forwarded_to_the_pane_beneath() {
         let _lock = crate::mouse_test_lock();
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
             let dir = tmp.path().join("work");
             std::fs::create_dir(&dir).unwrap();
-            let mut app = App::test_app(dir);
+            let mut app = App::test_app_in_jars(dir, &tmp);
             app.view.term_size = (FRAME.width, FRAME.height);
-            app.open_pane_tab("cat");
+            app.open_landed_tab("cat");
             make_pane_speak_mouse(&mut app);
             crate::set_mouse_capture_for_test(true);
             let layout = app.frame_layout(FRAME);

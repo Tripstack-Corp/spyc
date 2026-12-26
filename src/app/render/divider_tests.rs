@@ -9,6 +9,7 @@ use ratatui::style::{Color, Modifier};
 use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
 
 use crate::app::{App, TaskStatus, state};
+use crate::pane::jar::test_dir::TestDir;
 use crate::pane::{
     AgentActivity, Pane,
     jar::Lost,
@@ -21,9 +22,9 @@ const ALARM: Color = Color::Rgb(0xF7, 0x76, 0x8E);
 
 /// An `App` with a tab per label, all at `/`, the first one active.
 fn with_tabs(labels: &[&str], test: impl FnOnce(&mut App)) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = TestDir::new("js");
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         for label in labels {
             let wake = app.make_pane_wake();
             let root = Path::new("/");
@@ -81,7 +82,7 @@ fn style_at(app: &App, width: u16, needle: &str) -> ratatui::style::Style {
 /// `count` background tasks, `cat`s sent to the background with `^Z`.
 fn add_tasks(app: &mut App, count: usize) {
     for _ in 0..count {
-        app.start_capture("cat", "cat", "cat");
+        app.start_landed_capture("cat", "cat", "cat");
         app.background_capture();
     }
 }

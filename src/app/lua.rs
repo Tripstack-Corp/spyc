@@ -19,6 +19,8 @@ use crate::mcp_cmd::{McpCommand, McpResponse};
 use super::lua_events::{EV_STARTUP, LuaEventState};
 use super::{App, Deadline, Effect, Message, Mode, Prompt, PromptKind, RunCtx, Wake};
 
+mod as_started;
+
 /// Cap on how many times `spyc.action(name, count)` re-applies an action — the
 /// requests run on the main thread, so an enormous count would block the loop.
 const MAX_ACTION_REPEAT: u32 = 1_000;
@@ -97,6 +99,26 @@ impl LuaRegistry {
         self.commands.clear();
         self.events.clear();
     }
+}
+
+/// The built-in action a script names:
+///
+/// 1. [`crate::keymap::action::action_from_name`], the **full** `Action`
+///    vocabulary (`git_blame`, `worktree_list`, `goto_first`, …), so the entire
+///    keymap is scriptable, not just the curated DSL verbs.
+/// 2. Failing that [`crate::config::dsl::parse_action`], for the DSL-only
+///    aliases whose spelling differs from the canonical name (`enter`/`edit`
+///    → `enter_or_edit`, `nextfile` → `down`, `keys` → `help`, …). Only
+///    `Plain` actions count: DSL verbs needing inline args
+///    (`unix`/`jump`/`command`/`lua`) are refused, and `spyc.cmd(":…")` is the
+///    escape hatch for those.
+fn action_named(name: &str) -> Option<crate::keymap::action::Action> {
+    crate::keymap::action::action_from_name(name).or_else(
+        || match crate::config::dsl::parse_action(name, "") {
+            Ok(BoundAction::Plain(action)) => Some(action),
+            _ => None,
+        },
+    )
 }
 
 impl App {
@@ -187,6 +209,12 @@ impl App {
                 .flash_error("lua is disabled (--no-lua / :lua off)");
             return Some(Vec::new());
         }
+        // The script reads the column as it is now.
+        if self.state.list_has_changed() {
+            self.state
+                .flash_info(format!(":{name} not run: the list has changed since"));
+            return Some(Vec::new());
+        }
         if self.lua_busy_flash() {
             return Some(Vec::new());
         }
@@ -217,13 +245,15 @@ impl App {
     /// successful submit, record `lua_inflight` (the `name` is the runaway
     /// modal's display label) so the watchdog can raise the "keep waiting?"
     /// prompt if the job runs past `LUA_RUNAWAY_SOFT`. With nothing in flight,
-    /// also record the project it was started in (`lua_origin`).
+    /// also record the project it was started in (`lua_origin`) and what the
+    /// columns show (`lua_events.asked_on`).
     pub(super) fn submit_lua_job(&mut self, name: String, job: LuaJob) {
         if let Some(worker) = self.runtime.lua.as_ref() {
             match worker.submit(job) {
                 Ok(()) => {
                     if self.runtime.lua_inflight.is_none() {
                         self.runtime.lua_origin = self.state.active;
+                        self.runtime.lua_events.asked_on = Some(Box::new(self.state.lists_now()));
                     }
                     self.runtime.lua_inflight = Some(LuaInflight {
                         name,
@@ -248,6 +278,9 @@ impl App {
     /// a run that lands while `^d`'s session jar starts, as keys are then
     /// (`App::input_held_for_handover`): the spyc there restores the session
     /// as saved.
+    ///
+    /// They are for the files and folder there were as the run was started
+    /// ([`Self::apply_as_started`]).
     pub(super) fn handle_lua_done(&mut self) -> (bool, Vec<Effect>) {
         let Some(worker) = self.runtime.lua.as_ref() else {
             return (false, Vec::new());
@@ -299,7 +332,7 @@ impl App {
                 dropped |= !outcome.requests.is_empty();
                 continue;
             }
-            effects.extend(self.apply_lua_requests(outcome.requests));
+            effects.extend(self.apply_as_started(outcome.requests));
         }
         if dropped && held {
             self.state.flash_info(format!(
@@ -381,6 +414,9 @@ impl App {
         while let Some(request) = requests.next() {
             let asked = self.state.folders.asked;
             effects.extend(self.apply_lua_request(request));
+            // A prompt it opened is on what is selected here, not where the next
+            // request goes.
+            self.state.note_asked_on();
             if self.state.folders.asked != asked
                 && let Some(opening) = self.state.cur_mut().opening.as_mut()
             {
@@ -445,25 +481,9 @@ impl App {
     }
 
     /// Run a built-in action named by its canonical snake_case name, `count`
-    /// times (clamped). Resolution order:
-    ///
-    /// 1. [`crate::keymap::action::action_from_name`] — the **full** `Action`
-    ///    vocabulary (`git_blame`, `worktree_list`, `goto_first`, …), so the
-    ///    entire keymap is scriptable, not just the curated DSL verbs.
-    /// 2. Fallback to [`crate::config::dsl::parse_action`] for the DSL-only
-    ///    aliases whose spelling differs from the canonical name (`enter`/`edit`
-    ///    → `enter_or_edit`, `nextfile` → `down`, `keys` → `help`, …). Only
-    ///    `Plain` actions are honoured here; DSL verbs needing inline args
-    ///    (`unix`/`jump`/`command`/`lua`) are rejected — `spyc.cmd(":…")` is the
-    ///    escape hatch for those.
+    /// times (clamped).
     fn run_lua_action(&mut self, name: &str, count: Option<u32>) -> Vec<Effect> {
-        let action = crate::keymap::action::action_from_name(name).or_else(|| {
-            match crate::config::dsl::parse_action(name, "") {
-                Ok(BoundAction::Plain(action)) => Some(action),
-                _ => None,
-            }
-        });
-        let Some(action) = action else {
+        let Some(action) = action_named(name) else {
             self.state
                 .flash_error(format!("lua: unknown action '{name}'"));
             return Vec::new();
@@ -497,8 +517,16 @@ impl App {
     }
 
     /// Run an MCP-vocabulary mutation, surfacing an error response as a flash.
+    ///
+    /// An agent's picks are refused while a folder opens. A script's are not:
+    /// what it asks for next counts on them.
     fn run_lua_mcp(&mut self, cmd: McpCommand) {
-        if let McpResponse::Error { message } = self.execute_mcp_command(cmd) {
+        let openings = self.state.hide_openings();
+        let done = self.execute_mcp_command(cmd);
+        for (side, opening) in openings {
+            self.state.col_mut(side).opening = Some(opening);
+        }
+        if let McpResponse::Error { message } = done {
             // It names what the script passed: a path, a pattern.
             let why = spyc_jar::clean::shown_joined(&message, spyc_jar::client::SHOWN_AT_MOST);
             self.state.flash_error(format!("lua: {why}"));

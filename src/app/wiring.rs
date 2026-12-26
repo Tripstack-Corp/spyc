@@ -7,6 +7,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
+use super::landing::Landing;
 use super::message::Wake;
 use super::{App, Mode, Prompt, PromptKind};
 use crate::state::sessions::AgentKind;
@@ -25,12 +26,24 @@ pub(super) enum WiringOp {
     Remove,
 }
 
-/// A worker's result, landed on `runtime.wiring_results`.
+/// A worker's result, landed on `runtime.wiring`.
 pub(super) struct WiringOutcome {
     kind: AgentKind,
     op: WiringOp,
     before: Option<Status>,
     after: Option<Status>,
+}
+
+/// What wiring agents leaves for the loop.
+#[derive(Default)]
+pub(super) struct WiringWork {
+    /// Where a worker ([`App::start_wiring`]) lands its outcome before waking
+    /// the loop with `Wake::Wiring`; `apply_wiring_outcomes` drains it every
+    /// pre-recv scan.
+    results: Landing<WiringOutcome>,
+    /// The agents that started while something was being asked, oldest first,
+    /// each to be offered once nothing is.
+    to_offer: Vec<AgentKind>,
 }
 
 /// Whether `kind`'s status hooks are in place for an agent starting now: in
@@ -118,7 +131,16 @@ fn summary() -> String {
 
 impl App {
     /// After an agent starts in a tab: ask, once per agent, whether to wire it.
+    /// A prompt that is up keeps its place, and the offer waits for it to
+    /// close ([`Self::offer_waiting_wiring`]).
     pub(super) fn offer_wiring(&mut self, kind: AgentKind) {
+        if !matches!(self.state.mode, Mode::Normal) {
+            let waiting = &mut self.runtime.wiring.to_offer;
+            if !waiting.contains(&kind) {
+                waiting.push(kind);
+            }
+            return;
+        }
         if !self.view.mcp_running
             || !wiring::KINDS.contains(&kind)
             || wiring_consent::answer(kind).is_some()
@@ -144,6 +166,22 @@ impl App {
         ));
     }
 
+    /// Make the next offer that waited, when nothing else is being asked.
+    /// Whether it asked.
+    pub(super) fn offer_waiting_wiring(&mut self) -> bool {
+        while matches!(self.state.mode, Mode::Normal) {
+            if self.runtime.wiring.to_offer.is_empty() {
+                return false;
+            }
+            let kind = self.runtime.wiring.to_offer.remove(0);
+            self.offer_wiring(kind);
+            if !matches!(self.state.mode, Mode::Normal) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Install or remove `kind`'s wiring on a worker: claude's MCP entry goes
     /// through its CLI, which can take a second. Without a loop to wake (the
     /// test harness), it runs in place.
@@ -151,7 +189,7 @@ impl App {
         // A test pins its wiring env to its own thread, where the work must run.
         let wake = self.runtime.pane_wake_tx.clone().filter(|_| !cfg!(test));
         let in_place = wake.is_none();
-        let results = self.runtime.wiring_results.sender(wake, Wake::Wiring);
+        let results = self.runtime.wiring.results.sender(wake, Wake::Wiring);
         let work = move || {
             let env = Env::for_spyc();
             let before = env.as_ref().and_then(|env| wiring::status(kind, env));
@@ -176,7 +214,7 @@ impl App {
     /// Report what wiring workers did, and flag the tabs that must restart to
     /// load hooks they read only at startup. Returns whether anything landed.
     pub(super) fn apply_wiring_outcomes(&mut self) -> bool {
-        let landed = self.runtime.wiring_results.drain();
+        let landed = self.runtime.wiring.results.drain();
         let any = !landed.is_empty();
         for outcome in landed {
             self.apply_wiring_outcome(outcome);
@@ -368,7 +406,7 @@ impl App {
         if before == after {
             return;
         }
-        self.runtime.wiring_results.land(WiringOutcome {
+        self.runtime.wiring.results.land(WiringOutcome {
             kind: AgentKind::Codex,
             op: WiringOp::Install { restart: None },
             before,
