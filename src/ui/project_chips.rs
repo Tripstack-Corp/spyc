@@ -305,7 +305,7 @@ fn label(chip: &ProjectChip, cap: usize) -> Span<'static> {
 /// `label` in at most `columns`, its middle given up for an ellipsis when it
 /// doesn't fit: a third for the head and the rest for the tail, since a
 /// project's siblings often share its start (`web-api`, `web-app`).
-fn cut(label: &str, columns: usize) -> String {
+pub(super) fn cut(label: &str, columns: usize) -> String {
     if super::display_width(label) <= columns {
         return label.to_owned();
     }

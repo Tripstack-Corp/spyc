@@ -9,7 +9,8 @@
 //! pager from `pager_handler::pager_menu`; this module gathers the facts they
 //! decide from and opens the menu as a which-key popup that no chord armed.
 //! The git segment's adds a `:diff` row, run as typing `:diff` runs it;
-//! an entry's, inside a mounted archive, the archive's `:archive write`,
+//! an entry's a row that goes to each agent that claimed it
+//! (`claimed_files.rs`) and, inside a mounted archive, the archive's `:archive write`,
 //! `discard` and `unmount`; and the session segment's a `:name` row, which
 //! opens the `:` line holding `name` and the session's name, for editing.
 //!
@@ -68,7 +69,9 @@ impl App {
     }
 
     /// The active pane tab as a menu target, with its label for the title as
-    /// `TabLabel::shown()` gives it, cleaned and cut.
+    /// `TabLabel::shown()` gives it, cleaned and cut, then why its agent needs
+    /// the user. Its tab is the one in view, so a finished turn has been seen,
+    /// unless the pane is hidden.
     fn tab_target(&self) -> Option<(Target, String)> {
         let tabs = self.runtime.project().pane_tabs.as_ref()?;
         let info = tabs.active_info();
@@ -78,14 +81,22 @@ impl App {
             fork_source: super::pane_fork::fork_source_known(info),
             exited: tabs.active().is_closed(),
         };
-        Some((Target::PaneTab(facts), info.shown_label()))
+        let seen = self.in_view_tab().is_some();
+        let mut title = info.shown_label();
+        if super::attention::wants(info, seen).is_some() {
+            title = format!("{title} · {}", super::attention::reason(info));
+        }
+        Some((Target::PaneTab(facts), title))
     }
 
-    /// Open `target`'s menu, titled `title`. An entry's ends with the
+    /// Open `target`'s menu, titled `title`. An entry's starts with a row for
+    /// each agent that claimed it (`claimed_files`), and ends with the
     /// archive's rows inside a mounted archive.
     fn open_menu(&mut self, target: Target, title: String) -> Option<Effect> {
         let mut rows = self.menu_rows(target);
         if matches!(target, Target::Entry(_)) {
+            // First: a short terminal draws no more than its rows.
+            rows.splice(0..0, self.claimer_rows());
             // What the staging watches saw since the loop last looked counts.
             self.note_staging_edits();
             rows.extend(self.archive_rows());

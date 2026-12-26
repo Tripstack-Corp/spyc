@@ -448,12 +448,18 @@ impl App {
             .build(rect)
         };
         let mut line = bar(&suffix);
+        // Claims with no room for even their short form give way, so they
+        // never take the column's other flags off the bar with them.
+        let claimed = line.suffix_at.is_some() || self.claimed_field().is_none();
+        if !claimed {
+            line = bar(&self.header_parts_with(true, claimed).1);
+        }
         // The `A` overlay drawn over this row shows the tasks' tag whole or
         // hides it; where it would cut it, the bar leaves it out (#1934).
         if self.overlay_cuts_tasks_tag(frame.area(), rect, &line.line) {
-            line = bar(&self.header_parts_with(false).1);
+            line = bar(&self.header_parts_with(false, claimed).1);
         } else {
-            self.record_status_bar_tasks(rect, line.suffix_at);
+            self.record_status_bar_tasks(rect, line.suffix_at, claimed);
         }
         *self.view.status_row.borrow_mut() = Some(crate::app::mouse::StatusRow {
             y: rect.y,

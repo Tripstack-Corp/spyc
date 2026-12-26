@@ -87,6 +87,15 @@ pub(super) struct PendingScopeWait {
     pub(super) reply: std::sync::mpsc::Sender<crate::mcp_cmd::McpResponse>,
 }
 
+/// The requests of which only the newest counts, each numbered as it is made.
+#[derive(Default)]
+pub(super) struct Latest {
+    /// The newest `J` default request; an answer to any other is stale.
+    pub(super) jump_default: u64,
+    /// The switcher opened last; rows read for any other are stale.
+    pub(super) closed_rows: u64,
+}
+
 /// One `^d`'s handover, from its ask to the handover once its session jar
 /// is bound: what it carries across the names it tries and the starts it
 /// waits on; whether a `:detach`'s session jar starts; which archives'
@@ -379,6 +388,13 @@ pub(super) struct Runtime {
     /// Recaps of tabs seen again after finishing out of view (`Effect::AwayRecap`),
     /// woken by `Message::Wake(Wake::AwayRecap)` and drained by `apply_away_recaps`.
     pub(super) away_recaps: super::away_recap::AwayRecaps,
+    /// The branch and worktree of each agent on the board in view, landed with
+    /// `Wake::BoardPlaces`; `settle_agent_board` drains it.
+    pub(super) board_places: super::agent_board::places::Places,
+    /// What each scope claim covers and where each open column is
+    /// (`app::claimed_files`), woken by `Wake::ClaimLooks` and drained by
+    /// `apply_claim_looks`.
+    pub(super) claim_looks: Landing<super::claimed_files::Looked>,
     /// Where off-thread archive ops (`Effect::Archive`) land: mount,
     /// materialize, clean. Same shape as `graveyard_results` — the worker lands
     /// and wakes with `Message::Wake(Wake::Archive)`, `apply_archive_outcomes` drains.
@@ -426,7 +442,7 @@ pub(super) struct Runtime {
     pub(super) clipboard_paste_results: Landing<std::io::Result<String>>,
     /// Where `J`'s off-thread default lands (`spawn_jump_default`).
     /// Drained by `apply_jump_defaults`, which keeps only the answer to
-    /// `jump_default_seq`.
+    /// `latest.jump_default`.
     pub(super) jump_default_results: Landing<super::jump_default::JumpDefaultAnswer>,
     /// Where a jarred tab's pane lands once a worker launched it
     /// (`start_jarred_pane`); `apply_pane_starts` puts it in its tab.
@@ -467,22 +483,17 @@ pub(super) struct Runtime {
     /// Whether this session runs tabs without jars, there being no usable
     /// one, and the tabs waiting on the user's answer (`app::jarless`).
     pub(super) jarless: super::jarless::Jarless,
-    /// The newest `J` default request; an answer to any other is stale.
-    pub(super) jump_default_seq: u64,
+    /// The newest of each kind of request only the newest of which counts.
+    pub(super) latest: Latest,
     /// The watcher's events a worker judges by the exclude files, and those
     /// it kept. Drained by `drop_gitignored_fs_events`.
     pub(super) ignored_events: super::sources::IgnoredEvents,
     /// Where the switcher's closed rows land (`spawn_closed_rows`).
     /// Drained by `apply_closed_rows`, which keeps only the rows for
-    /// `closed_rows_seq`, the switcher opened last.
+    /// `latest.closed_rows`, the switcher opened last.
     pub(super) closed_rows_results: Landing<super::recently_closed::ClosedRows>,
-    /// The switcher opened last; rows read for any other are stale.
-    pub(super) closed_rows_seq: u64,
-    /// Where `W l`'s dated worktrees land (`worktree_list`). Drained by
-    /// `apply_worktree_rows`, which keeps only `worktree_rows_seq`'s.
-    pub(super) worktree_rows_results: Landing<super::worktree_picker::WorktreeRows>,
-    /// The `W l` pressed last; rows read for any other are stale.
-    pub(super) worktree_rows_seq: u64,
+    /// `W l`'s worktrees, read and dated off the loop (`worktree_list`).
+    pub(super) worktree_rows: super::worktree_picker::RowReads,
     /// The make menu's Makefile reads.
     pub(super) makefile_reads: super::make_menu::MakefileReads,
     /// Where off-thread clipboard *writes* land. One value per dispatched
@@ -631,6 +642,8 @@ impl Runtime {
             git_looks: Landing::default(),
             cwd_moves: super::process_cwd::Moves::default(),
             away_recaps: super::away_recap::AwayRecaps::default(),
+            board_places: super::agent_board::places::Places::default(),
+            claim_looks: Landing::default(),
             archive_results: Landing::default(),
             archive_shared: super::archive::Shared::default(),
             archive_mount_then: None,
@@ -657,13 +670,11 @@ impl Runtime {
             release_on_quit: None,
             jar_place: None,
             jarless: super::jarless::Jarless::default(),
-            jump_default_seq: 0,
+            latest: Latest::default(),
             ignored_events: super::sources::IgnoredEvents::default(),
             closed_rows_results: Landing::default(),
             makefile_reads: super::make_menu::MakefileReads::default(),
-            closed_rows_seq: 0,
-            worktree_rows_results: Landing::default(),
-            worktree_rows_seq: 0,
+            worktree_rows: super::worktree_picker::RowReads::default(),
             clipboard_copy_results: Landing::default(),
             listing_refresh: ListingRefresh::default(),
             inventory_results: Landing::default(),
@@ -759,6 +770,12 @@ impl Runtime {
                 .any(|t| t.info.id == pane_id)
                 .then_some(*id)
         })
+    }
+
+    /// Where the tab `pane_id` is: its project, and its index there.
+    pub(super) fn place_of_pane(&self, pane_id: &str) -> Option<(super::state::ProjectId, usize)> {
+        let (number, _) = self.tab_of_pane(pane_id)?;
+        Some((self.project_of_pane(pane_id)?, number - 1))
     }
 
     /// The tab `pane_id` in whichever project holds it, with its 1-based

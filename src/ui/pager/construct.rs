@@ -40,6 +40,7 @@ impl PagerView {
             not_utf8: false,
             picker_cursor: None,
             picker: None,
+            agent_board: None,
             picker_edit_cursor: None,
             streaming: false,
             eof_in_content: false,

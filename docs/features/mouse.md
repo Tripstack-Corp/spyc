@@ -20,7 +20,9 @@ quick-select and `y` in the pager are the mouse-free yank paths.
   rest, as `.` opens it from the keyboard. A Makefile's menu (`GNUmakefile`,
   `makefile` or `Makefile`) starts with `make target …`, which opens the make
   menu of its targets; a click on a target runs it ([Make
-  targets](shell.md#make-targets)). Inside a mounted archive the menu ends
+  targets](shell.md#make-targets)). A file an agent [has
+  claimed](../AGENT_ORCHESTRATION.md#inspecting-it) starts with a row that
+  goes to that agent's tab. Inside a mounted archive the menu ends
   with `:archive write` and `:archive discard`, while it has changes, and
   `:archive unmount` ([Archives](archives.md)).
 - **On the pane**, while its program runs, the pane takes the keyboard and

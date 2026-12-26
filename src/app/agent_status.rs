@@ -176,6 +176,10 @@ impl ActivityScan<'_> {
     /// meanwhile. In view, the tab's unseen done and its `+` are seen, and the
     /// turns it finished out of view are recapped (`Effect::AwayRecap`).
     fn settle_attention(&mut self, info: &mut TabInfo, new: AgentActivity, in_view: bool) {
+        let guessed = info.reported.is_none()
+            && info.program.activity().is_none()
+            && info.scrape_status.is_none();
+        let began = info.settle_state(new, guessed, self.now);
         if new == AgentActivity::Blocked {
             info.blocked_since.get_or_insert(self.now);
         } else {
@@ -200,7 +204,10 @@ impl ActivityScan<'_> {
                 turns: 0,
                 last_done: None,
             });
-            if new == AgentActivity::Done && info.notified != AgentActivity::Done {
+            // A finish after one the user has seen counts, though no walk saw
+            // the agent leave `Done` between them.
+            let another = began && info.unseen_done.is_none();
+            if new == AgentActivity::Done && (info.notified != AgentActivity::Done || another) {
                 away.turns = away.turns.saturating_add(1);
                 away.last_done = Some(now);
                 info.unseen_done.get_or_insert(now);
@@ -653,8 +660,11 @@ impl App {
                     let scanned = crate::agent::detect_rules::scan(&lines, rules);
                     let waits_on =
                         scanned.and_then(|_| crate::agent::detect_rules::waits_on(&lines, rules));
-                    changed |= entry.info.scrape_status != scanned
-                        || entry.info.scrape_waits_on != waits_on;
+                    let other_wait = entry.info.scrape_waits_on != waits_on;
+                    changed |= entry.info.scrape_status != scanned || other_wait;
+                    if other_wait && waits_on.is_some() && entry.info.blocked_by_its_screen() {
+                        entry.info.later.heard();
+                    }
                     entry.info.scrape_status = scanned;
                     entry.info.scrape_waits_on = waits_on;
                 }

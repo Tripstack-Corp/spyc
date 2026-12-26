@@ -472,7 +472,7 @@ impl App {
                     let events = entry.pane.take_program_events();
                     shown |= mark.is_some_and(|mark| mark.printed_in(&events));
                     for event in &events {
-                        entry.info.program.apply(event);
+                        entry.info.program_said(event);
                     }
                     if crate::shell::command_is_shell(&entry.info.command) {
                         if !events.is_empty() {

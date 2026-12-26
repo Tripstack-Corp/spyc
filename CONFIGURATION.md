@@ -177,6 +177,7 @@ differs from rest:
 | `m1:off` / `m2:on` | the same | a mask differs from its configured default |
 | `limit:*.rs` | `l:*.rs` | a `=` / `:limit` filter is active (`limit:picks` for `=!`) |
 | `hidden:14` | `h:14` | the masks or the filter hide entries |
+| `claimed:claude@2` | `c:claude@2` | an agent, here tab 2's, [claimed](docs/AGENT_ORCHESTRATION.md#inspecting-it) the file under the cursor |
 | `sort:mtime↑` | `s:t↑` | the sort isn't by name, ascending (`n` name, `s` size, `t` time, `e` ext) |
 
 An archive mount's badge, background tasks (when there's no pane divider to

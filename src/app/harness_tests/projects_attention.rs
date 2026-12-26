@@ -6,76 +6,27 @@
 //! user in `y`. Each case gives the others agents and reports, then draws the
 //! real frame.
 
-use std::path::PathBuf;
 use std::time::Instant;
 
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier};
 
+use super::many_agents::{Many, SESSION, with_projects};
 use super::project_tabs::{agent_tab_in, now, program_says, report_at};
 use super::projects_open::leader;
 use super::*;
 use crate::pane::AgentActivity;
 
-const SESSION: &str = "SAFFRON_CUMIN";
 const BLOCKED_RED: Color = Color::Rgb(0xF7, 0x76, 0x8E);
-
-struct Four {
-    app: App,
-    ids: [state::ProjectId; 4],
-    homes: [PathBuf; 4],
-}
-
-impl Four {
-    /// Give project `i` an agent tab, and return its tab index.
-    fn agent(&mut self, i: usize) -> usize {
-        agent_tab_in(&mut self.app, self.ids[i], &self.homes[i], "claude");
-        self.app.as_project(self.ids[i], |app| {
-            app.runtime
-                .project()
-                .pane_tabs
-                .as_ref()
-                .map_or(0, |tabs| tabs.tabs().len() - 1)
-        })
-    }
-
-    /// Project `i`'s new agent reports `status`, and the walk sees it.
-    fn reports(&mut self, i: usize, status: AgentActivity) {
-        let tab = self.agent(i);
-        report_at(&mut self.app, self.ids[i], tab, status, Instant::now());
-    }
-}
 
 /// `xproj`, `yproj`, `zproj` and `vproj` open in that order, the user in `y`,
 /// the session named.
-fn with_four(test: impl FnOnce(&mut Four)) {
-    let tmp = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(tmp.path()).unwrap();
-    let [state_dir, rc_home] = ["state", "home"].map(|d| base.join(d));
-    let homes = ["xproj", "yproj", "zproj", "vproj"].map(|d| base.join(d));
-    for d in [&state_dir, &rc_home].into_iter().chain(&homes) {
-        std::fs::create_dir_all(d).unwrap();
-    }
-    crate::state::with_state_root(&state_dir, || {
-        crate::config::with_home_root(&rc_home, || {
-            let mut app = App::test_app(homes[0].clone());
-            let x = app.state.active;
-            app.ready_test_project(x, &homes[0]);
-            let ids = [
-                x,
-                app.add_test_project(&homes[1]),
-                app.add_test_project(&homes[2]),
-                app.add_test_project(&homes[3]),
-            ];
-            app.make_active(ids[1]);
-            app.state.session_name = Some(SESSION.to_string());
-            test(&mut Four { app, ids, homes });
-        });
-    });
+fn with_four(test: impl FnOnce(&mut Many)) {
+    with_projects(&["xproj", "yproj", "zproj", "vproj"], 1, test);
 }
 
 /// The frame drawn `w` columns wide.
-fn draw(app: &mut App, w: u16) -> Buffer {
+pub(super) fn draw(app: &mut App, w: u16) -> Buffer {
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, 30)).unwrap();
     terminal.draw(|f| app.render(f)).unwrap();
     terminal.backend().buffer().clone()
@@ -94,7 +45,7 @@ fn bar(app: &mut App, w: u16) -> String {
 }
 
 /// The first row of `buf` holding every one of `needles`.
-fn row_with(buf: &Buffer, needles: &[&str]) -> Option<u16> {
+pub(super) fn row_with(buf: &Buffer, needles: &[&str]) -> Option<u16> {
     (0..buf.area.height).find(|&y| {
         let text = row(buf, y);
         needles.iter().all(|n| text.contains(n))
@@ -263,7 +214,7 @@ fn an_unseen_done_is_seen_from_the_first_frame_in_view() {
 
 /// The four of the narrowing cases: `x` blocked, `z` working, `v` with nothing
 /// to say.
-fn narrowing(t: &mut Four) {
+fn narrowing(t: &mut Many) {
     t.reports(0, AgentActivity::Blocked);
     t.reports(2, AgentActivity::Working);
     t.agent(3);

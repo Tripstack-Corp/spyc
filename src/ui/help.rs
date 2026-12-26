@@ -60,6 +60,10 @@ const SECTIONS: &[Section] = &[
                 "Space !",
                 "go to the agent that needs you (^a ! from the pane)",
             ),
+            (
+                "Space b",
+                "list every agent and what it needs, to go to one",
+            ),
             ("Space m", "make: a Makefile's targets, to run one"),
             ("Space s", "session info"),
             ("Space d", "detach (^a Space d from the pane)"),

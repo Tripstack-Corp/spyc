@@ -50,6 +50,7 @@ pub enum PickerKind {
     Sessions,
     History,
     JumpHistory,
+    Agents,
 }
 
 /// Where to render the pager. v1.5 introduces this so the same
@@ -270,6 +271,9 @@ pub struct PagerView {
     /// while its own pager is the one in view, never on a pager opened over
     /// it: the help, an older buffer, a worker's late pager.
     pub picker: Option<PickerKind>,
+    /// The agent board's rows, on the pager that shows them: `lines` is drawn
+    /// from these and the two change together.
+    pub agent_board: Option<crate::ui::agent_board::Board>,
     /// When set, render a vi cursor on the picker line at this column offset.
     /// Used by the history editor to show the editing cursor inline.
     pub picker_edit_cursor: Option<(usize, crate::ui::line_edit::Mode)>,

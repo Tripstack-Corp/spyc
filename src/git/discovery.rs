@@ -30,6 +30,13 @@ pub fn gitdir(repo_root: &Path) -> Option<PathBuf> {
     Some(repo.git_dir().to_path_buf())
 }
 
+/// The git directory every worktree of the repository at `repo_root` shares,
+/// links followed: the same path from each of them.
+pub fn common_dir(repo_root: &Path) -> Option<PathBuf> {
+    let repo = gix::open(repo_root).ok()?;
+    std::fs::canonicalize(repo.common_dir()).ok()
+}
+
 /// Path of the repo's **shared** git config. A linked worktree's gitdir has
 /// no `config` of its own — the real one lives in the common dir named by its
 /// `commondir` file, and worktrees share it. Resolved from the gitdir alone so

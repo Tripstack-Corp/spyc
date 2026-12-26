@@ -27,9 +27,20 @@ const REOPEN_TITLE: &str =
     "projects — j/k+Enter or 1-9 to go or reopen, K/J to move, / to search, q to close";
 
 impl App {
+    /// The project actions that need more than the model.
+    pub(super) fn project_action(&mut self, action: ProjectAction) {
+        match action {
+            ProjectAction::Close => self.close_project(),
+            ProjectAction::List => self.open_project_switcher(),
+            ProjectAction::Attention => self.go_to_attention(),
+            ProjectAction::Board => self.open_agent_board(),
+            other => self.move_between_projects(other),
+        }
+    }
+
     /// Go to another open project. With one project open these do nothing,
     /// and say nothing, so a user who never opens a second sees no change.
-    pub(super) fn move_between_projects(&mut self, action: ProjectAction) {
+    fn move_between_projects(&mut self, action: ProjectAction) {
         let ids: Vec<ProjectId> = self.state.open_projects().map(|p| p.id).collect();
         if ids.len() < 2 {
             return;
@@ -58,7 +69,8 @@ impl App {
             | ProjectAction::Open
             | ProjectAction::Close
             | ProjectAction::List
-            | ProjectAction::Attention => None,
+            | ProjectAction::Attention
+            | ProjectAction::Board => None,
         };
         if let Some(id) = to {
             self.switch_project(id);

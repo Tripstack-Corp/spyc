@@ -162,6 +162,8 @@ pub enum CommandRow {
     /// `name SAFFRON_CUMIN`. `Enter` runs it and `Esc` cancels, as on any
     /// `:` line.
     Edit(String),
+    /// Go to the tab with this pane id: the agent that claimed a file.
+    Agent(String),
 }
 
 /// What an object's menu holds beside a chord popup's rows.
@@ -333,6 +335,8 @@ pub struct ViewState {
     /// once so the FINAL save is the one rendered. Main-thread-only — set in the
     /// fs ingest, read+cleared in `apply_preview_reloads` — so a plain `bool`.
     pub(super) preview_dirty: bool,
+    /// Who claimed which file, and the cursor's (`app::claimed_files`).
+    pub(super) claimed_files: super::claimed_files::ClaimedFiles,
     /// Full-screen image overlay (the pager `i` key): a rendered diagram/image
     /// blitted over everything until dismissed (q/Esc), with its own verbs
     /// (`s`/`Y`/`o`/…). `None` when nothing is being viewed. Set by
@@ -625,6 +629,7 @@ impl ViewState {
             active,
             dim_inactive: true,
             preview_dirty: false,
+            claimed_files: super::claimed_files::ClaimedFiles::default(),
             image_view: None,
             image_gallery: None,
             image_gallery_epoch: 0,

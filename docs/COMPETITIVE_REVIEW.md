@@ -261,14 +261,14 @@ has settled on. A herdr user says herdr has one ([§1f](competitive/session-laye
 Session Status tool are one ([§1j](competitive/iterm2.md)), Orca has a bell that holds unread
 notifications across worktrees ([§1h](competitive/orca.md)), tuios ([§1g](competitive/tuios.md)) and novadeck ([§1k](competitive/novadeck.md)) have
 inboxes that answer, and Rex users build their own ([§1f](competitive/session-layer.md)). spyc already orders
-agents for `Space !` and rolls them up per project; what it lacks is the board.
+agents for `Space !`, rolls them up per project, and in 3.1 lists them on a
+board, grouped by what each needs and why (`Space b`, #2424, #2425), which
+`Space !` and the tab's menu say too, and with each agent's branch and
+worktree.
+On the board a turn can be marked seen, or an agent put off until its state
+changes, without a visit (#2426). A row counts the shells and helpers its agent
+has in the background, never saying what they are (#2427).
 Filed for 3.1:
-- a board of every agent in every project, grouped by what it needs (#2424);
-- why an agent needs you: a permission, a question, an error or a finished turn
-  (#2425);
-- seen and later keys, so a turn can be dismissed or put off without visiting
-  it (#2426);
-- an agent's background work while it waits, from `background_tasks` (#2427);
 - a timeline of agent turns from the events log (#2428);
 - the progress of a run of worktrees, such as 2 of 3 merged, which needs a
   design first (#2429);

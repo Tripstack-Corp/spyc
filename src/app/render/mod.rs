@@ -357,6 +357,7 @@ impl App {
         if layout.pane.is_some() {
             self.fit_tabs(area);
         }
+        self.prepare_claimers();
         self.prepare_panes(&layout);
         layout
     }

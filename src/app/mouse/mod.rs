@@ -833,8 +833,9 @@ impl super::App {
     /// does, a make target as `:make <target>` and a task as `:fg N`, then
     /// name that command over the pager it opened. A row to edit opens the
     /// `:` line as `:` opens it, holding its command with the cursor after
-    /// it, unrun; the line shows the command, so no key is named. A row with
-    /// nothing to run leaves the menu open.
+    /// it, unrun; the line shows the command, so no key is named, and nor is
+    /// one for a row that goes to an agent. A row with nothing to run leaves
+    /// the menu open.
     fn fire_command_row(
         &mut self,
         run: Option<super::view_state::CommandRow>,
@@ -858,6 +859,7 @@ impl super::App {
                 (self.dispatch_command(&line), name, "command")
             }
             CommandRow::Edit(line) => return self.open_command_line_holding(line),
+            CommandRow::Agent(pane) => return self.go_to_claimer(&pane),
         };
         let label = if label.is_empty() { unlabelled } else { label };
         self.name_the_key(key, label, &name, None);

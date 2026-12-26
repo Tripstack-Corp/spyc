@@ -514,6 +514,7 @@ fn the_harness_prelude_names_what_it_imports() {
 }
 
 mod agent_approval;
+mod agent_board;
 mod agent_hint;
 mod agent_readiness;
 mod agent_spawn;
@@ -524,7 +525,15 @@ mod autosave;
 mod autosave_worker;
 mod away_recap;
 mod blocked_label;
+mod board_background;
+mod board_checkouts;
+mod board_later;
+mod board_news;
+mod board_places;
 mod branch_diff;
+mod claimed_files;
+mod claims_pressed;
+mod claims_shown;
 mod claude_home;
 mod clicks;
 mod codex_home;
@@ -567,6 +576,7 @@ mod jump_default;
 mod kitty_keys;
 mod list_double_click;
 mod manifest_v2;
+mod many_agents;
 mod mcp;
 mod mcp_answers;
 mod mcp_bind;

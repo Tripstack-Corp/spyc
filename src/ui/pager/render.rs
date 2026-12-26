@@ -9,6 +9,7 @@ use ratatui::{
     widgets::{Block, Borders, Clear, Paragraph},
 };
 
+use crate::ui::display_width;
 use crate::ui::theme::Theme;
 
 use super::{Mount, PagerView, VisualKind};
@@ -89,26 +90,10 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
             Some(chunks) => view.position_indicator_multi(chunks, content_h),
             None => view.position_indicator(content_h),
         };
-        let title = shown_title(view, inner_area.width.saturating_sub(2));
-        let title_style = Style::default()
-            .fg(theme.prompt_prefix)
-            .add_modifier(Modifier::BOLD);
-        let title_line: Line<'static> = if let Some(ref msg) = view.flash {
-            Line::from(vec![
-                Span::styled(format!("  {title}  "), title_style),
-                Span::styled(format!(" {msg} "), flash_style),
-                Span::styled("  ", title_style),
-            ])
-        } else {
-            Line::from(Span::styled(
-                format!("  {title}   ({} lines)  ", view.lines.len()),
-                title_style,
-            ))
-        };
         let title_right = format!("  {pos}  ");
         Block::default()
             .borders(Borders::ALL)
-            .title(title_line)
+            .title(title_line(view, inner_area.width, flash_style, theme))
             .title_bottom(
                 Line::from(Span::styled(
                     title_right,
@@ -160,6 +145,34 @@ pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
         && let Some((text, style)) = footer
     {
         frame.render_widget(Paragraph::new(Line::from(Span::styled(text, style))), rect);
+    }
+}
+
+/// The title row of a bordered pager `width` cells wide: its title, with a
+/// flash beside it or how many lines it has.
+fn title_line(view: &PagerView, width: u16, flash_style: Style, theme: &Theme) -> Line<'static> {
+    let room = width.saturating_sub(2);
+    let title = shown_title(view, room);
+    let title_style = Style::default()
+        .fg(theme.prompt_prefix)
+        .add_modifier(Modifier::BOLD);
+    // A flash with no room beside the title takes its place: the next key
+    // brings the title back. A file that isn't all UTF-8 keeps its title,
+    // which `shown_title` has cut to leave the flash room.
+    let fits = |msg: &str| {
+        view.not_utf8 || display_width(&title) + display_width(msg) + 6 <= usize::from(room)
+    };
+    match &view.flash {
+        Some(msg) if fits(msg) => Line::from(vec![
+            Span::styled(format!("  {title}  "), title_style),
+            Span::styled(format!(" {msg} "), flash_style),
+            Span::styled("  ", title_style),
+        ]),
+        Some(msg) => Line::from(Span::styled(format!("  {msg}  "), flash_style)),
+        None => Line::from(Span::styled(
+            format!("  {title}   ({} lines)  ", view.lines.len()),
+            title_style,
+        )),
     }
 }
 
