@@ -18,6 +18,7 @@ use crate::state::sessions::{Held, Manifest, SavedProject, SavedTab};
 mod flash;
 mod plans;
 pub(super) mod shell_tab;
+pub(super) mod start_held;
 mod take;
 mod unsent;
 

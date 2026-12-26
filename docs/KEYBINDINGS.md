@@ -167,6 +167,7 @@ file view.
 | `^s x` | Close the second file-commander (quitting keeps `b` open for `-r`) |
 | `^a u` | Quick Select — labeled picker for URL/path/SHA/IP |
 | `^a .` | Menu for the active pane tab, titled with its name and why its agent needs you: restart, suspend, fork, rename, close, info and the rest, each with its key (keys as in `.`'s menu) |
+| `:start-held` | Start every tab of this project that a copy of a session left unstarted, after one question naming each command; also in such a tab's menu |
 | `:pane-info` | What the active pane tab runs, in the pager: the command spyc started, its jar, and the process in front of its terminal now (pid, command line, working directory) |
 | `^a v` | Pane scrollback in the in-app pager (search, jump, visual yank) |
 | `^a t` | Open the active `agy` tab's thinking history in the in-app pager (`r` reloads) |

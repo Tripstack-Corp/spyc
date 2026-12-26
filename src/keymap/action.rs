@@ -156,6 +156,7 @@ pub enum Action {
     PaneToggleSuspend,  // ^z on a non-shell tab — suspend or resume it
     PaneToTask,         // :pane-to-task — the active tab becomes a background task
     PaneInfo,           // :pane-info — what the active tab runs, in the pager
+    PaneStartHeld,      // :start-held — start the tabs a copy of a session held
     PanePipeContent,    // ^W p — send file contents of selection to pane
     PanePipeInventory,  // ^W i — send file contents of inventory to pane
 
@@ -341,6 +342,7 @@ impl Action {
             | Self::PaneToggleSuspend
             | Self::PaneToTask
             | Self::PaneInfo
+            | Self::PaneStartHeld
             | Self::PaneContextMenu
             | Self::PanePipeContent
             | Self::PanePipeInventory
@@ -449,7 +451,9 @@ impl Action {
             Self::PaneRenameTab => "rename pane tab",
             Self::PaneRestartTab => "restart pane tab command",
             Self::PaneForkTab => "fork pane tab's conversation",
-            Self::PaneToggleSuspend | Self::PaneToTask | Self::PaneInfo => self.describe_aside(),
+            Self::PaneToggleSuspend | Self::PaneToTask | Self::PaneInfo | Self::PaneStartHeld => {
+                self.describe_aside()
+            }
             Self::PanePipeContent => "pipe file contents to pane",
             Self::PanePipeInventory => "pipe inventory contents to pane",
             Self::VsplitToggle => "vertical split: open / close",
@@ -615,7 +619,9 @@ impl Action {
             Self::PaneRenameTab => "pane_rename_tab",
             Self::PaneRestartTab => "pane_restart_tab",
             Self::PaneForkTab => "pane_fork_tab",
-            Self::PaneToggleSuspend | Self::PaneToTask | Self::PaneInfo => self.tab_aside_name(),
+            Self::PaneToggleSuspend | Self::PaneToTask | Self::PaneInfo | Self::PaneStartHeld => {
+                self.tab_aside_name()
+            }
             Self::PanePipeContent => "pane_pipe_content",
             Self::PanePipeInventory => "pane_pipe_inventory",
             // Vertical split.
@@ -725,6 +731,7 @@ impl Action {
         match self {
             Self::PaneToggleSuspend => "suspend / resume pane tab",
             Self::PaneInfo => "info: what this tab runs",
+            Self::PaneStartHeld => "start this project's held tabs",
             _ => "move pane tab to a background task",
         }
     }
@@ -818,6 +825,7 @@ impl Action {
         match self {
             Self::PaneToggleSuspend => "pane_toggle_suspend",
             Self::PaneInfo => "pane_info",
+            Self::PaneStartHeld => "pane_start_held",
             _ => "pane_to_task",
         }
     }

@@ -286,6 +286,21 @@ impl App {
         ))
     }
 
+    /// Whether the program of the active project's tab at `idx`, of which
+    /// nothing runs here, may still run: its jar may hold it, or was lost with
+    /// the program left. `^a R` asks about such a tab, or refuses it. A jar on
+    /// its way out counts, since this waits for none.
+    pub(in crate::app) fn may_run_without_spyc(&self, idx: usize) -> bool {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let Some(pane) = tabs.and_then(|t| t.tabs().get(idx)).map(|e| &e.pane) else {
+            return false;
+        };
+        self.left_by_a_lost_jar(idx).is_some()
+            || (pane.detached() || pane.is_closed())
+                && !self.saw_its_program_exit(idx)
+                && jar::held(pane.jar_socket(), pane.host.jar_facts().process).is_some()
+    }
+
     /// Whether a restart nobody confirmed leaves the tab at `idx` alone: its
     /// jar may still hold its program, and nothing of it runs here.
     pub(in crate::app) fn refuses_restart_beside_its_jar(&mut self, idx: usize) -> bool {

@@ -80,6 +80,7 @@ impl App {
             can_fork: super::pane_fork::forks(info),
             fork_source: super::pane_fork::fork_source_known(info),
             exited: tabs.active().is_closed(),
+            held: info.copy_of.is_some(),
         };
         let seen = self.in_view_tab().is_some();
         let mut title = info.shown_label();

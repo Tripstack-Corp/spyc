@@ -537,6 +537,10 @@ const SECTIONS: &[Section] = &[
                 "demote a pane tab (active or numbered) to a background task",
             ),
             (
+                ":start-held",
+                "start the tabs a copy of a session left unstarted (asks first)",
+            ),
+            (
                 ":pane-info",
                 "what the active tab runs: its command, jar and foreground process",
             ),

@@ -450,7 +450,7 @@ spyc auto-saves your workspace on quit and can restore it on startup.
     holds every other tab, whatever its command, `zsh -l`, another shell and
     `claude --model opus` included, since it may still run there:
     it says this is a copy and where the original may still run, and `^a R`
-    starts it. Only `^a R` starts it: `^a F` on it says to press `^a R`
+    starts it. Only `^a R`, or `:start-held` below, starts it: `^a F` on it says to press `^a R`
     first, and `:hooks on!` leaves it as it is. `^a R` starts the saved
     command exactly, argument for argument, with every variable the project
     saved there, its `$SHELL` included: for an agent that continues its conversation, which the
@@ -458,6 +458,10 @@ spyc auto-saves your workspace on quit and can restore it on startup.
     stays so, saying the same, wherever the copy comes back: `-r` after
     it quit or crashed, its own session jar, `Space j` or `:attach`.
     Once `^a R` has started it, it is saved like any other tab.
+    `:start-held`, also in such a tab's menu (`^a .`), starts every held tab of the project in view
+    at once, as `^a R` would each. It asks first, naming each command, since each may do again what
+    the original did: `y` starts them, any other key none. A tab whose jar may still hold its
+    program is left to its own `^a R`, and counted. Other projects' held tabs stay held.
   - `Enter` or any other key starts a new session.
 
   Such a session is never dropped to keep the list at 20. A session

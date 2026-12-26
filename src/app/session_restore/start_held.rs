@@ -1,0 +1,163 @@
+//! `:start-held`, and its row in a held tab's menu (#2018): start every tab a
+//! copy of a session held (`TabInfo::copy_of`) in the project in view, as
+//! `^a R` starts one.
+//!
+//! It asks once, naming each command, since each may do again what the
+//! original did or still does; nothing here can tell which. A tab spyc has
+//! reason to think still runs without it (its jar holds the program, or was
+//! lost with the program left) is never among them: `^a R` asks about, or
+//! refuses, that one itself, and it is counted in what this says. Nor is a
+//! tab held only for its prompt (`TabInfo::held_for_its_prompt`), which no
+//! copy held. The answer starts the tabs the question named, each looked at
+//! again first: one started, closed or changed since is left as it is.
+
+use crossterm::event::{KeyCode, KeyEvent};
+
+use super::super::state::ProjectId;
+use super::super::{App, Effect, Mode, Prompt, PromptKind};
+use crate::pane::TabInfo;
+
+/// A held tab the question names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldTab {
+    /// The tab's id, by which the answer finds it.
+    id: String,
+    /// The command it starts.
+    command: String,
+    /// Its row in the question, cleaned for the screen.
+    pub row: String,
+}
+
+/// `:start-held`.
+pub(in crate::app) fn cmd_start_held(app: &mut App, _: &str) -> Vec<Effect> {
+    app.ask_to_start_held()
+}
+
+/// `n` things called `what`, in words.
+fn counted(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+impl App {
+    /// Ask whether to start the held tabs of the project in view, or say that
+    /// there are none to start.
+    pub(in crate::app) fn ask_to_start_held(&mut self) -> Vec<Effect> {
+        let tabs = self.held_to_start();
+        if tabs.is_empty() {
+            let left = self.left_running();
+            self.state
+                .flash_info(format!("start-held: no held tab to start here{left}"));
+            return Vec::new();
+        }
+        let question = format!(
+            "Start {}? This is a copy of a session, and each may do again what its original did, \
+             or still does.",
+            counted(tabs.len(), "held tab")
+        );
+        let project = self.state.active;
+        self.state.mode = Mode::Prompting(Prompt::simple(
+            PromptKind::StartHeld { project, tabs },
+            question,
+        ));
+        self.view.needs_full_repaint = true;
+        Vec::new()
+    }
+
+    /// The answer: `y` starts the tabs the question named, and any other key
+    /// none.
+    pub(in crate::app) fn handle_start_held_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let asked = std::mem::replace(&mut self.state.mode, Mode::Normal);
+        self.view.needs_full_repaint = true;
+        let Mode::Prompting(Prompt {
+            kind: PromptKind::StartHeld { project, tabs },
+            ..
+        }) = asked
+        else {
+            return Vec::new();
+        };
+        if !matches!(key.code, KeyCode::Char('y' | 'Y')) || project != self.state.active {
+            self.state.flash_info("start-held: nothing was started");
+            return Vec::new();
+        }
+        let started = self.start_held(&tabs);
+        let left = self.left_running();
+        let said = format!("starting {}{left}", counted(started, "held tab"));
+        if started < tabs.len() {
+            let not = tabs.len() - started;
+            self.state.flash_error(format!(
+                "start-held: {said}; {not} not started: ^a R on it says why"
+            ));
+        } else {
+            self.state.flash_info(format!("start-held: {said}"));
+        }
+        Vec::new()
+    }
+
+    /// Start each of `asked` that is still held as it was, in its own slot,
+    /// the tab in view and the focus staying; how many it started.
+    fn start_held(&mut self, asked: &[HeldTab]) -> usize {
+        let focus = self.state.active_project().focus;
+        let mut started = 0;
+        for tab in asked {
+            // Looked at one by one: a start may take a while to answer.
+            let now = self.held_to_start();
+            if !(now.iter()).any(|t| t.id == tab.id && t.command == tab.command) {
+                continue;
+            }
+            let Some(idx) = self.tab_position(&tab.id) else {
+                continue;
+            };
+            if self.codex_home_unknown(idx) {
+                continue;
+            }
+            self.restart_tab_now(idx);
+            started += usize::from(self.tab_position(&tab.id).is_none());
+        }
+        self.state.active_project_mut().focus = focus;
+        started
+    }
+
+    /// Where the tab `id` is in the project in view; `None` once a start
+    /// has replaced it.
+    fn tab_position(&self, id: &str) -> Option<usize> {
+        let tabs = self.runtime.project().pane_tabs.as_ref()?;
+        tabs.tabs().iter().position(|e| e.info.id == id)
+    }
+
+    /// The held tabs of the project in view that may be started together.
+    fn held_to_start(&self) -> Vec<HeldTab> {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        (tabs.into_iter().flat_map(|t| t.tabs().iter().enumerate()))
+            .filter(|(idx, _)| !self.may_run_without_spyc(*idx))
+            .filter_map(|(idx, entry)| held_tab(idx, &entry.info))
+            .collect()
+    }
+
+    /// What follows on the tabs of the project in view whose programs may
+    /// still run without this spyc, when there are some.
+    fn left_running(&self) -> String {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let all = tabs.map_or(0, |t| t.tabs().len());
+        match (0..all).filter(|i| self.may_run_without_spyc(*i)).count() {
+            0 => String::new(),
+            1 => "; 1 tab's program may still run: ^a R there asks first".into(),
+            n => format!("; {n} tabs' programs may still run: ^a R there asks first"),
+        }
+    }
+}
+
+/// The tab at `idx`, `info`, as the question names it, when a copy held it.
+fn held_tab(idx: usize, info: &TabInfo) -> Option<HeldTab> {
+    let host = info.copy_of.as_deref()?;
+    let command = crate::shell::assignments::without_values(&info.command);
+    Some(HeldTab {
+        id: info.id.clone(),
+        command: info.command.clone(),
+        row: format!(
+            "tab {}: {}   (may still run on {})",
+            idx + 1,
+            crate::app::startup_tabs::shown(&command),
+            spyc_jar::clean::shown_name(host)
+        ),
+    })
+}

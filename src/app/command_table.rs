@@ -143,6 +143,10 @@ pub const COMMAND_TABLE: &[CommandSpec] = &[
     app("setenv", commands::cmd_setenv),
     app("skill", App::cmd_skill),
     pure("sort"),
+    app(
+        "start-held",
+        super::session_restore::start_held::cmd_start_held,
+    ),
     pure("startdir"),
     app("startup-tabs", App::cmd_startup_tabs),
     app("stderr", stderr_log::cmd_stderr),
