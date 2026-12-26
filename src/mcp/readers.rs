@@ -850,7 +850,8 @@ mod tests {
     /// lists, and a last line with no newline is followed by git's own words.
     #[test]
     fn line_ends_differ_as_in_gits_own_diff() {
-        let long: String = (0..20).map(|i| format!("line {i}\n")).collect();
+        let long: Vec<_> = (0..20).map(|i| format!("line {i}\n")).collect();
+        let long = long.concat();
         let cases: &[(&str, &str)] = &[
             ("a\r\nb\r\n", "a\nb\n"),
             ("a\nb\n", "a\r\nb\n"),
