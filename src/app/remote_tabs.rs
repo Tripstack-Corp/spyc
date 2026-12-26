@@ -102,10 +102,7 @@ impl App {
         if self.state.active_project().pane.zoom == state::ZoomTarget::TopList {
             self.state.active_project_mut().pane.zoom = state::ZoomTarget::None;
         }
-        let size = Self::pane_spawn_size(
-            self.effective_pane_pct(),
-            self.state.active_project().config.layout.status_position,
-        );
+        let size = self.tab_start_size(info.agent().kind());
         let pane = match self.start_far_pane(&far, why, &info.command, size) {
             Ok(pane) => pane,
             Err(e) => {
@@ -388,10 +385,7 @@ impl App {
         why: &str,
         lost: crate::pane::jar::Lost,
     ) -> bool {
-        let size = Self::pane_spawn_size(
-            self.effective_pane_pct(),
-            self.state.active_project().config.layout.status_position,
-        );
+        let size = self.tab_start_size(crate::state::sessions::AgentKind::Other);
         if let Some(far) = &info.far {
             info.cwd = PathBuf::from(&far.cwd);
         }

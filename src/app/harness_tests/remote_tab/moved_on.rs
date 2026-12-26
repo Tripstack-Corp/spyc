@@ -62,7 +62,10 @@ fn a_remote_tab_of_a_project_moved_out_runs_on() {
         let id = app.state.active;
         let there = scene.dir.path().join("another-project");
         std::fs::create_dir_all(&there).expect("another project");
-        app.create_project(&there, &there);
+        let places = crate::config::ConfigPlaces::here();
+        app.add_project(crate::app::state::folder::NewProject::read(
+            &there, &there, &places,
+        ));
         let manifest = app.moved_manifest(id, "MOVED");
         app.let_project_go(id, "MOVED");
         app.see_closes_out("test");
