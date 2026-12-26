@@ -682,8 +682,10 @@ fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
         mcp::stop_status_trace();
         let _ = stderr_capture::finish();
         fs::ops::end_running();
-        put_back(restore)?;
-        return app.hand_over(&handover);
+        // Whatever the terminal answered: a session not handed over ends its
+        // tabs as they drop.
+        let restore = put_back(restore);
+        return app.hand_over(&handover).and(restore);
     }
     app.end_loop(&result);
     fs::ops::end_running();
