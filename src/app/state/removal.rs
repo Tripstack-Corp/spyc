@@ -7,9 +7,10 @@
 //! `y` deletes the paths the question was asked about, counted or not
 //! (`pending_delete_preview`), and those are the paths counted. An answer
 //! that lands after its question has closed, or under a newer one, changes
-//! nothing.
+//! nothing. How many counts may be out is bounded (`graveyard_ops::counts`).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::{AppState, ApplyResult};
 use crate::app::graveyard_ops::GraveyardOp;
@@ -20,6 +21,11 @@ use crate::fs::EntryKind;
 /// says how much a delete takes, so past an "obviously huge" tree the exact
 /// number stops mattering: at the cap the question shows `N+`.
 const COUNT_CAP: u64 = 50_000;
+
+/// What the question says in place of a number of files: until the count lands,
+/// and if there is to be none.
+const COUNTING: &str = "counting its files…";
+const NOT_COUNTED: &str = "its files not counted";
 
 /// What a delete takes: the files and folders asked about, and the files
 /// `inside` those folders, `None` while they are being counted.
@@ -57,7 +63,7 @@ impl Removal {
     fn question(self) -> String {
         let Self { files, dirs, .. } = self;
         let inside = match self.inside {
-            None => "counting its files…".to_owned(),
+            None => COUNTING.to_owned(),
             Some(COUNT_CAP..) => format!("{COUNT_CAP}+ file(s)"),
             Some(n) => format!("{n} file(s)"),
         };
@@ -101,7 +107,8 @@ impl AppState {
         };
         self.mode = Mode::Prompting(Prompt::simple(PromptKind::RemoveConfirm, known.question()));
         // The list view marks these rows while the question is up.
-        self.pending_delete_preview = Some(paths.clone());
+        let paths = Arc::new(paths);
+        self.pending_delete_preview = Some(paths.to_vec());
         self.removals_asked += 1;
         if !on_disk {
             return ApplyResult::Handled;
@@ -130,13 +137,23 @@ impl AppState {
     /// The count the `ask`th question asked for has landed: say it, if that
     /// question is still up. Whether what it says changed.
     pub fn show_removal(&mut self, ask: u64, counted: Removal) -> bool {
+        self.reword_removal(ask, |_| counted.question())
+    }
+
+    /// The `ask`th question's files won't be counted: say so, as
+    /// [`Self::show_removal`] says a count.
+    pub fn show_uncounted(&mut self, ask: u64) -> bool {
+        self.reword_removal(ask, |asked| asked.replace(COUNTING, NOT_COUNTED))
+    }
+
+    fn reword_removal(&mut self, ask: u64, reworded: impl FnOnce(&str) -> String) -> bool {
         let Mode::Prompting(prompt) = &mut self.mode else {
             return false;
         };
         if !matches!(prompt.kind, PromptKind::RemoveConfirm) || ask != self.removals_asked {
             return false;
         }
-        let question = counted.question();
+        let question = reworded(&prompt.prefix);
         let changed = prompt.prefix != question;
         prompt.prefix = question;
         changed
@@ -233,7 +250,7 @@ mod tests {
             panic!("nothing counts it");
         };
         match effects.into_iter().next() {
-            Some(Effect::Graveyard(GraveyardOp::Count { ask, paths })) => (ask, paths),
+            Some(Effect::Graveyard(GraveyardOp::Count { ask, paths })) => (ask, paths.to_vec()),
             other => panic!("{other:?}"),
         }
     }
@@ -311,6 +328,18 @@ mod tests {
             assert_eq!(
                 question(state),
                 "remove DIR (recursive, 0 file(s))? (y/N): "
+            );
+        });
+    }
+
+    #[test]
+    fn a_question_whose_files_go_uncounted_says_so() {
+        asked(|state, _, ask, _| {
+            assert!(!state.show_uncounted(ask + 1), "another question's");
+            assert!(state.show_uncounted(ask));
+            assert_eq!(
+                question(state),
+                "remove DIR (recursive, its files not counted)? (y/N): "
             );
         });
     }

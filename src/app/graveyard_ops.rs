@@ -14,12 +14,29 @@
 //! refresh — re-deriving the current view, since it may have changed since the
 //! op was kicked.
 
-use std::path::PathBuf;
+mod counts;
 
-use super::state::Side;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use self::counts::{Begun, Counts};
+use super::landing::{Landing, spawn_worker};
 use super::state::removal::Removal;
+use super::state::{ProjectId, Side};
 use super::{App, View, Wake};
 use crate::state::graveyard::{Entry, Graveyard};
+
+/// The graveyard's work off the loop.
+#[derive(Default)]
+pub(super) struct GraveyardWork {
+    /// Where each `Effect::Graveyard` worker lands its outcome, tagged with the
+    /// project that started it, before it wakes the loop with
+    /// `Message::Wake(Wake::Graveyard)`; `apply_graveyard_outcomes` drains it
+    /// every pre-recv scan. Concurrent ops each land their own.
+    pub(super) results: Landing<(ProjectId, GraveyardOutcome)>,
+    /// The counts for a delete's question that haven't landed.
+    counts: Counts,
+}
 
 /// A graveyard mutation to run off-thread, or the count its question names. The cheap parts (picking the latest
 /// entry to restore, cloning the in-memory entry list) happen on the main
@@ -29,7 +46,7 @@ use crate::state::graveyard::{Entry, Graveyard};
 pub enum GraveyardOp {
     /// `R`'s question, the `ask`th: count what deleting `paths` takes
     /// (`state::removal`).
-    Count { ask: u64, paths: Vec<PathBuf> },
+    Count { ask: u64, paths: Arc<Vec<PathBuf>> },
     /// `R` delete: archive each path into `<uuid>.tar.zst`, then unlink it. A
     /// per-path archive failure leaves that file in place (the user expects
     /// undo); per-path failures don't stop the batch.
@@ -52,9 +69,10 @@ pub enum GraveyardOp {
 /// The result of a [`GraveyardOp`], applied by [`App::apply_graveyard_outcomes`].
 #[derive(Debug)]
 pub enum GraveyardOutcome {
+    /// `None` when the count stopped on a panic.
     Counted {
         ask: u64,
-        removal: Removal,
+        removal: Option<Removal>,
     },
     Archived {
         archived: usize,
@@ -83,7 +101,7 @@ pub fn run_graveyard_op(op: GraveyardOp) -> GraveyardOutcome {
     match op {
         GraveyardOp::Count { ask, paths } => GraveyardOutcome::Counted {
             ask,
-            removal: Removal::count(&paths),
+            removal: Some(Removal::count(&paths)),
         },
         GraveyardOp::Archive { paths } => {
             let mut archived = 0usize;
@@ -133,20 +151,44 @@ pub fn run_graveyard_op(op: GraveyardOp) -> GraveyardOutcome {
 }
 
 impl App {
-    /// Run `op` on a detached worker. Its outcome lands on `graveyard_results`
+    /// Run `op` on a detached worker. Its outcome lands on `graveyard.results`
     /// and wakes the loop; `apply_graveyard_outcomes` (pre-recv scan) does the
-    /// flash + refresh.
-    pub(crate) fn spawn_graveyard_op(&self, op: GraveyardOp) {
+    /// flash + refresh. A count may be another's to make, or not be made
+    /// ([`Counts::begin`]).
+    pub(crate) fn spawn_graveyard_op(&mut self, op: GraveyardOp) {
+        let counts = match &op {
+            GraveyardOp::Count { ask, paths } => {
+                match self.runtime.graveyard.counts.begin(*ask, paths) {
+                    Begun::Counts => Some(*ask),
+                    Begun::Shares => return,
+                    Begun::Refused => {
+                        self.state.show_uncounted(*ask);
+                        return;
+                    }
+                }
+            }
+            _ => None,
+        };
         let origin = self.state.active;
         let results = self
             .runtime
-            .graveyard_results
+            .graveyard
+            .results
             .sender(self.runtime.pane_wake_tx.clone(), Wake::Graveyard);
         let cooking = self.start_cooking();
-        std::thread::spawn(move || {
+        let work = move || {
             let _cooking = cooking;
-            let _ = results.send((origin, run_graveyard_op(op)));
-        });
+            (origin, run_graveyard_op(op))
+        };
+        if let Some(ask) = counts {
+            // One that panics lands too, or it would keep its place.
+            let stopped = GraveyardOutcome::Counted { ask, removal: None };
+            spawn_worker(results, work, move |_| (origin, stopped));
+        } else {
+            std::thread::spawn(move || {
+                let _ = results.send(work());
+            });
+        }
     }
 
     /// Drain + apply every landed graveyard outcome (flash + listing / graveyard
@@ -157,10 +199,14 @@ impl App {
     /// was kicked.
     pub(crate) fn apply_graveyard_outcomes(&mut self) -> bool {
         let mut applied = false;
-        for (origin, outcome) in self.runtime.graveyard_results.drain() {
+        for (origin, outcome) in self.runtime.graveyard.results.drain() {
             // The question is the user's, whichever project is in view.
             if let GraveyardOutcome::Counted { ask, removal } = outcome {
-                applied |= self.state.show_removal(ask, removal);
+                let ask = self.runtime.graveyard.counts.landed(ask);
+                applied |= match removal {
+                    Some(removal) => self.state.show_removal(ask, removal),
+                    None => self.state.show_uncounted(ask),
+                };
                 continue;
             }
             applied = true;

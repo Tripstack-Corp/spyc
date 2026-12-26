@@ -148,7 +148,7 @@ pub enum Wake {
     AgentStatus,
     /// An off-thread graveyard op (archive / restore / purge-all,
     /// `Effect::Graveyard`) finished and landed its outcome on
-    /// `runtime.graveyard_results`. Payloadless wake — the outcome rides the
+    /// `runtime.graveyard.results`. Payloadless wake — the outcome rides the
     /// landing, drained unconditionally by `apply_graveyard_outcomes` in the
     /// pre-recv scan. Collapses to a Timeout like the other re-scan wakes
     /// (drop-safe in coalesce); the redraw is driven by the drain, not by this

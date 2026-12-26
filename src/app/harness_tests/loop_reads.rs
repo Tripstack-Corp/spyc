@@ -59,7 +59,7 @@ fn what_is_removed_is_what_was_counted() {
         let removed = app.handle_remove_confirm_key(key('y'));
         assert!(
             matches!(&removed[..], [Effect::Graveyard(GraveyardOp::Archive { paths: gone })]
-                if *gone == paths),
+                if *gone == *paths),
             "{removed:?}"
         );
         let said = app.flash_text().map(str::to_owned);

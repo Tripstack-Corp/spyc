@@ -290,14 +290,8 @@ pub(super) struct Runtime {
     /// assigns session uuids to unpinned codex tabs.
     pub(super) codex_pin_pending: Landing<Vec<super::codex_pin::HomeSnapshot>>,
     pub(super) codex_scan_in_flight: bool,
-    /// Where off-thread graveyard ops (archive / restore / purge-all) land.
-    /// Each `Effect::Graveyard` worker lands its `GraveyardOutcome` here,
-    /// tagged with the project that started it, and wakes the loop with
-    /// `Message::Wake(Wake::Graveyard)`; `apply_graveyard_outcomes` drains it
-    /// every pre-recv scan. Concurrent ops each land their own outcome, so no
-    /// in-flight guard is needed.
-    pub(super) graveyard_results:
-        Landing<(super::state::ProjectId, graveyard_ops::GraveyardOutcome)>,
+    /// The graveyard's work off the loop: where it lands, and the counts out.
+    pub(super) graveyard: graveyard_ops::GraveyardWork,
     /// Where each `-r` picker session's worker lands what its jars said
     /// (`App::judge_sessions`), before waking the loop with
     /// `Wake::SessionsJudged`; `apply_sessions_judged` drains it every
@@ -316,7 +310,7 @@ pub(super) struct Runtime {
     /// (`Effect::RenderMermaid`) and an image file (`Effect::OpenImage`) share
     /// it. The worker lands an `ImageOutcome` here and wakes with
     /// `Message::Wake(Wake::Image)`; `apply_image_outcomes` drains it each pre-recv scan
-    /// and installs or flashes the result. Same shape as `graveyard_results`.
+    /// and installs or flashes the result. Same shape as `graveyard.results`.
     /// Each outcome is tagged with the project that started it
     /// (`App::spawn_image_work`).
     pub(super) image_results: Landing<(super::state::ProjectId, image_ops::ImageOutcome)>,
@@ -328,7 +322,7 @@ pub(super) struct Runtime {
     /// woken by `Message::Wake(Wake::AwayRecap)` and drained by `apply_away_recaps`.
     pub(super) away_recaps: super::away_recap::AwayRecaps,
     /// Where off-thread archive ops (`Effect::Archive`) land: mount,
-    /// materialize, clean. Same shape as `graveyard_results` — the worker lands
+    /// materialize, clean. Same shape as `graveyard.results` — the worker lands
     /// and wakes with `Message::Wake(Wake::Archive)`, `apply_archive_outcomes` drains.
     /// Each outcome is tagged with the project that started it
     /// (`App::spawn_archive_op`).
@@ -572,7 +566,7 @@ impl Runtime {
             agent_status_refreshing: false,
             codex_pin_pending: Landing::default(),
             codex_scan_in_flight: false,
-            graveyard_results: Landing::default(),
+            graveyard: graveyard_ops::GraveyardWork::default(),
             wiring: super::wiring::WiringWork::default(),
             skill_work: Landing::default(),
             sessions_judged: super::session_picker::Judging::default(),

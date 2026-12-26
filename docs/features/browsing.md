@@ -225,8 +225,10 @@ Picks feed into file operations and shell commands, where they become
   (`remove 2 file(s) + 1 dir(s) (recursive, 40 file(s))? (y/N):`) so the blast
   radius is visible before you press `y`. A large folder is counted while the
   prompt is up, which says `counting its files…` until the total is in; `y`
-  then removes the same files, counted or not. Removed items go to the
-  **graveyard** (see below) — recover with `:graveyard` or `:undo`.
+  then removes the same files, counted or not. While many earlier counts still
+  wait on a disk that doesn't answer, it says `its files not counted`. Removed
+  items go to the **graveyard** (see below) — recover with `:graveyard` or
+  `:undo`.
 - **+** create a new directory
 - **L** long listing -- aligned table, name first (symlinks as
   `name -> target`), then mode, size, mtime, owner, group, links, octal,

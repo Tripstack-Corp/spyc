@@ -255,7 +255,7 @@ pub enum Effect {
     /// Run a graveyard mutation (archive / restore / purge-all) on a detached
     /// worker thread — its tar+zstd / trash IO is proportional to the tree size
     /// and must never block the event loop. The worker lands a
-    /// `GraveyardOutcome` on `runtime.graveyard_results` and wakes the loop
+    /// `GraveyardOutcome` on `runtime.graveyard.results` and wakes the loop
     /// with `Message::Wake(Wake::Graveyard)`; `apply_graveyard_outcomes`
     /// (pre-recv scan) does the flash + listing/graveyard refresh. The cheap
     /// prep (which paths, which entry, the in-memory entry list) is done by the
