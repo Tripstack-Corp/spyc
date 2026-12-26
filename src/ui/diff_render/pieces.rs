@@ -590,6 +590,23 @@ mod tests {
         assert!(word.changed.iter().all(Option::is_none));
     }
 
+    /// Added lines have no changed words to wait for, but their syntax counts.
+    #[test]
+    fn a_piece_of_added_lines_waits_for_its_syntax() {
+        let added = vec!["+let a = 1;"; PIECE_UNITS * 2];
+        let file = file("added.rs", vec![hunk(&added)]);
+        let look = looks_at(Intraline::Char);
+        let lay_out = |colours: &FileColours| {
+            let plan = lay_out_file(&file, Some(colours), &look, || false, &mut Vec::new());
+            plan.unwrap()
+        };
+        let mut colours = FileColours::new(&file, Intraline::Char);
+        let plan = lay_out(&colours);
+        assert!(colour_piece(&file, &plan, 0, &mut colours, &look).is_some());
+        let coloured = lay_out(&colours).pieces.into_iter().map(|p| p.coloured);
+        assert_eq!(coloured.collect::<Vec<_>>(), [true, false, false]);
+    }
+
     fn looks_at(intraline: Intraline) -> Look {
         let mut look = looks().next().unwrap();
         look.opts.intraline = intraline;

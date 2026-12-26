@@ -399,6 +399,17 @@ mod tests {
         }
     }
 
+    /// A grammar can match the line feed on its own, which leaves an empty span
+    /// after the carriage return: the line is cut as its plain text is.
+    #[test]
+    fn a_carriage_return_goes_whatever_span_ends_the_line() {
+        for ends in [vec!["a", "b\r"], vec!["a", "b\r", ""]] {
+            let spans = without_cr(ends.into_iter().map(Span::raw).collect());
+            let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
+            assert_eq!(text, "ab");
+        }
+    }
+
     /// Colouring can part a letter from the joiner it is spelt with, which is
     /// then no mark, and the cell is padded for what is drawn.
     #[test]
