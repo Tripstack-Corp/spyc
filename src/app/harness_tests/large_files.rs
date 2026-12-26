@@ -73,9 +73,10 @@ fn flash(app: &App) -> &str {
 
 /// `n` lines of 30 bytes, each its own number.
 fn numbered(n: usize) -> String {
-    (1..=n)
+    let lines: Vec<_> = (1..=n)
         .map(|i| format!("line {i:08} of a long file\n"))
-        .collect()
+        .collect();
+    lines.concat()
 }
 
 fn text_of(view: &PagerView, line: usize) -> String {
@@ -109,10 +110,10 @@ fn a_one_line_file_of_6_mb_is_shown_whole() {
         assert_eq!(pager(app).lines.len(), 1);
         assert_eq!(text_of(pager(app), 0).len(), text.len());
         press(app, "/needle\n");
-        assert!(draw(app).contains("needle\""), "the hit is on the screen");
+        assert!(draw(app).contains(";needle"), "the hit is on the screen");
         press(app, "g");
         press(app, "G");
-        assert!(draw(app).contains("needle"), "the end is on the screen");
+        assert!(draw(app).contains(";needle"), "the end is on the screen");
     });
 }
 
@@ -120,13 +121,14 @@ fn a_one_line_file_of_6_mb_is_shown_whole() {
 #[test]
 fn the_loop_never_reads_a_large_file() {
     for name in ["big.log", "big.rs", "big.md", "big.json"] {
-        with_file(name, numbered(20_000).as_bytes(), |app, path| {
+        with_file(name, numbered(10_000).as_bytes(), |app, path| {
             let watch = ReadWatch::counting(path);
             open(app, path);
             land(app);
             assert!(watch.reads() > 0, "{name} is read");
             assert_eq!(watch.reads_on_this_thread(), 0, "{name}");
-            assert_eq!(pager(app).lines.len(), 20_000, "{name}");
+            let source = pager(app).source_yank_text(false);
+            assert_eq!(source.lines().count(), 10_000, "{name}");
         });
     }
 }
@@ -188,21 +190,21 @@ fn a_log_that_is_being_written_to_shows_what_it_held() {
 /// Where the reader was, or the line `gF` names, is gone on to once it is in.
 #[test]
 fn a_large_file_opens_where_the_reader_was() {
-    with_file("big.log", numbered(100_000).as_bytes(), |app, path| {
+    with_file("big.log", numbered(30_000).as_bytes(), |app, path| {
         open(app, path);
         land(app);
-        press(app, ":90000\n");
+        press(app, ":25000\n");
         press(app, "q");
         open(app, path);
         land(app);
-        assert_eq!(pager(app).scroll, 89_999);
+        assert_eq!(pager(app).scroll, 24_999);
         press(app, "q");
         let dest = PagerDest::Overlay {
-            scroll: Some(49_999),
+            scroll: Some(14_999),
         };
         assert!(app.plan_pager_open(path, None, dest).is_none());
         land(app);
-        assert_eq!(pager(app).scroll, 49_999);
+        assert_eq!(pager(app).scroll, 14_999);
     });
 }
 
@@ -225,9 +227,8 @@ fn a_large_markdown_and_json_file_have_both_their_views() {
                 "{name}: {}",
                 text_of(view, 0)
             );
-            assert!(
-                view.save_content() == text.clone() + if name.ends_with("md") { "" } else { "\n" }
-            );
+            let ends = if name.ends_with("md") { "" } else { "\n" };
+            assert_eq!(view.save_content(), text.clone() + ends);
             press(app, "m");
             assert!(text_of(pager(app), 0).starts_with(other), "{name}");
         });
@@ -243,7 +244,25 @@ fn a_large_source_file_gets_its_colours() {
         land(app);
         let view = pager(app);
         assert!(view.lines.iter().all(|line| line.spans.len() > 1));
-        assert!(view.save_content() == text);
+        assert_eq!(view.save_content(), text);
+    });
+}
+
+/// A file closed while it loads is in the pager's history, and all there.
+#[test]
+fn a_file_closed_while_it_loads_is_whole_when_it_is_shown_again() {
+    with_file("slow.log", numbered(20_000).as_bytes(), |app, path| {
+        let watch = ReadWatch::holding(path);
+        open(app, path);
+        watch.until_held();
+        press(app, "q");
+        assert!(app.view.project().pager.is_none());
+        watch.let_go();
+        land(app);
+        let view = app.view.project_mut().pager_history.iter_mut().next();
+        let view = view.expect("it is among the closed ones");
+        assert_eq!(view.lines.len(), 20_000);
+        assert!(view.loading.is_none() && !view.streaming);
     });
 }
 

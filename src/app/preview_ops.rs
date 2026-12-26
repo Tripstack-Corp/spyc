@@ -137,8 +137,7 @@ impl App {
                     // Preserve the reader's scroll across the reload (clamped to
                     // the new last line — the file may have shrunk).
                     if let Some(old) = self.view.project().right_pager.as_ref() {
-                        let last = view.lines.len().saturating_sub(1);
-                        view.scroll = old.scroll.min(last);
+                        view.go_on_from(old);
                     }
                     self.view.project_mut().right_pager = Some(view);
                     redraw = true;

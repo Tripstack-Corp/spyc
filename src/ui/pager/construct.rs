@@ -44,6 +44,7 @@ impl PagerView {
             agent_board: None,
             picker_edit_cursor: None,
             streaming: false,
+            loading: None,
             more_above: false,
             eof_in_content: false,
             wrap: true,
@@ -161,6 +162,7 @@ impl PagerView {
     /// picker's cursor to the first row, the view with it; any other pager to
     /// its top. It says so when more is still to come above.
     pub fn go_top(&mut self, viewport_height: u16) {
+        self.stop_wanting();
         if self.is_placement() {
             self.placement_jump_to(0, viewport_height);
         } else if self.is_visual() {
@@ -180,6 +182,7 @@ impl PagerView {
             self.picker_move(isize::MAX / 2, viewport_height);
         } else {
             self.scroll_to_bottom(viewport_height);
+            self.say_if_more_below();
         }
     }
 

@@ -119,21 +119,9 @@ impl App {
                 // the `view` use above ends.
                 self.dispatch_pager_command(crate::app::pager_stream::PagerStreamCmd::Rerender);
             }
-            KeyCode::Char('y') => {
+            KeyCode::Char(c @ ('y' | 'Y')) => {
                 let include_title = self.state.active_project().config.yank.include_pager_title;
-                let text = view.source_yank_text(include_title);
-                return vec![Effect::CopyToPagerClipboard {
-                    ok_msg: view.copied(&text, "yanked source to clipboard"),
-                    text,
-                }];
-            }
-            KeyCode::Char('Y') => {
-                let include_title = self.state.active_project().config.yank.include_pager_title;
-                let text = view.visible_yank_text(include_title);
-                return vec![Effect::CopyToPagerClipboard {
-                    ok_msg: view.copied(&text, "yanked visible to clipboard"),
-                    text,
-                }];
+                return yank_all(view, c, include_title);
             }
             KeyCode::Char('V') => {
                 // Double-tap `V` to select. The first `V` arms a line
@@ -193,7 +181,8 @@ impl App {
                 // editor round-trip so a `v` from the lower-pane
                 // scrollback pager doesn't return as a centred
                 // overlay (reported as a regression).
-                let (scroll, mount, pane_scroll) = (view.scroll, view.mount, view.pane_scroll);
+                let (scroll, mount, pane_scroll) =
+                    (view.reading_line(), view.mount, view.pane_scroll);
 
                 // Top-pane pager (D) with a real source path: route
                 // the editor through the same top-overlay path as `V`
@@ -439,9 +428,10 @@ impl App {
             // on the ACTIVE pager (the focused column's slot), so closing
             // `b`'s pager doesn't evict `a`'s — a hardcoded
             // `view.pager.take()` here closed both columns at once.
-            let eligible = self
-                .active_pager_ref()
-                .is_some_and(|v| v.picker.is_none() && v.picker_cursor.is_none() && !v.streaming);
+            let eligible = self.active_pager_ref().is_some_and(|v| {
+                let done = !v.streaming || v.loading.is_some();
+                v.picker.is_none() && v.picker_cursor.is_none() && done
+            });
             if eligible {
                 // Persist scroll BEFORE the take — otherwise the take
                 // leaves the slot None and `remember_pager_position`'s
@@ -540,6 +530,24 @@ impl App {
             }
         }
     }
+}
+
+/// `y`, the view's source, or `Y`, the view as it is shown, for the clipboard.
+fn yank_all(view: &mut crate::ui::pager::PagerView, key: char, include_title: bool) -> Vec<Effect> {
+    if view.waits_for_the_rest(key.encode_utf8(&mut [0; 4])) {
+        return Vec::new();
+    }
+    let (text, done) = if key == 'y' {
+        let text = view.source_yank_text(include_title);
+        (text, "yanked source to clipboard")
+    } else {
+        let text = view.visible_yank_text(include_title);
+        (text, "yanked visible to clipboard")
+    };
+    vec![Effect::CopyToPagerClipboard {
+        ok_msg: view.copied(&text, done),
+        text,
+    }]
 }
 
 /// Scroll `view` down by `delta` and report whether it actually moved.

@@ -13,7 +13,6 @@ use assignments::program_word;
 
 pub use expand::{PanePath, expand_percent, pane_path, pane_path_payload, shell_quote};
 
-use std::io::Read;
 use std::path::Path;
 
 /// $EDITOR, fall back to $VISUAL, fall back to `vi`.
@@ -223,19 +222,6 @@ fn user_shell_invocation_for(
     args.push("-c".to_string());
     args.push(cmd.to_string());
     (shell, args)
-}
-
-/// Heuristic text/binary detection: look for a NUL byte in the first 8 KiB.
-/// Matches what `grep` and `file` effectively do.
-pub fn looks_like_text(path: &Path) -> bool {
-    let Ok(mut f) = std::fs::File::open(path) else {
-        return false;
-    };
-    let mut buf = [0u8; 8192];
-    let Ok(read) = f.read(&mut buf) else {
-        return false;
-    };
-    !buf[..read].contains(&0u8)
 }
 
 #[cfg(test)]

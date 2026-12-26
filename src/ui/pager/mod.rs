@@ -10,6 +10,7 @@ use std::collections::VecDeque;
 use ratatui::text::Line;
 
 mod above;
+pub mod below;
 mod construct;
 mod display_only;
 mod layout;
@@ -295,6 +296,8 @@ pub struct PagerView {
     pub picker_edit_cursor: Option<(usize, crate::ui::line_edit::Mode)>,
     /// When true, suppress [EOF] and tilde markers (content is still arriving).
     pub streaming: bool,
+    /// The load that fills this view from a large file, while it runs.
+    pub loading: Option<below::Loading>,
     /// Lines are still to come above the first one ([`Self::set_more_above`]).
     pub more_above: bool,
     /// True when the last line of `lines` is already an EOF marker

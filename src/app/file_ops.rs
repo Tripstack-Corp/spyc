@@ -76,8 +76,8 @@ pub enum FileOp {
         paths: Vec<PathBuf>,
     },
     /// Read + render a **non-regular** file (char/block device, etc.) into a
-    /// `PagerView` on the worker. The read this performs (`looks_like_text` +
-    /// `read_truncated`/`read_hex_window`) is byte-capped, but on an exotic
+    /// `PagerView` on the worker. The read this performs (`FileParts`,
+    /// `read_hex_window`) is byte-capped, but on an exotic
     /// blocking-read device (`/dev/input/*`) it can block forever — so it must
     /// not run on the input thread. A *readable* device (`/dev/zero`,
     /// `/dev/urandom`) samples and lands a pager; a truly-blocking one parks

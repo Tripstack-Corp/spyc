@@ -3,6 +3,7 @@
 pub mod atomic;
 pub mod disk_tree;
 pub mod entry;
+pub mod file_parts;
 pub mod finder;
 pub mod grep;
 pub mod listing;

@@ -79,6 +79,11 @@ impl PagerHistory {
         self.forward.retain(|view| view.picker.is_none());
     }
 
+    /// Every view kept, to be changed where it is.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut PagerView> {
+        self.back.iter_mut().chain(&mut self.forward)
+    }
+
     pub const fn back_len(&self) -> usize {
         self.back.len()
     }

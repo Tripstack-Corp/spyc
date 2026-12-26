@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::app::View;
+use crate::app::pager_handler::with_limits;
 
 struct Two {
     app: App,
@@ -848,14 +849,15 @@ fn a_big_member_paged_with_d_from_x_starts_no_pager_overlay() {
         let app = &mut t.app;
         let x = t.x;
         let big = t.x_home.join("big.log");
-        let rows = usize::try_from(crate::fs::ops::MAX_PAGER_BYTES).unwrap() / 8 + 1;
-        std::fs::write(&big, "xxxxxxx\n".repeat(rows)).unwrap();
+        std::fs::write(&big, "xxxxxxx\n".repeat(200)).unwrap();
         app.file_archive_outcome(ArchiveOutcome::Materialized {
             real: big,
             then: MaterializeThen::OpenPager(PagerDest::TopPane),
         });
         app.make_active(t.y);
-        crate::shell::with_pager("tail -f", || settle_archive(app));
+        with_limits(1000, 1000, || {
+            crate::shell::with_pager("tail -f", || settle_archive(app));
+        });
         assert!(
             app.runtime.project().top_overlay.is_none(),
             "no `$PAGER` opens over Y"

@@ -56,6 +56,7 @@ impl PagerView {
     }
 
     fn enter_placement_with_kind(&mut self, kind: VisualKind) {
+        self.stop_wanting();
         if self.lines.is_empty() {
             return;
         }
@@ -242,6 +243,7 @@ impl PagerView {
     }
 
     fn enter_visual_with_kind(&mut self, kind: VisualKind) {
+        self.stop_wanting();
         if self.lines.is_empty() {
             return;
         }

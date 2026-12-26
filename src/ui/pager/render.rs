@@ -163,6 +163,7 @@ fn title_line(view: &PagerView, width: u16, flash_style: Style, theme: &Theme) -
     let fits = |msg: &str| {
         view.not_utf8 || display_width(&title) + display_width(msg) + 6 <= usize::from(room)
     };
+    let so_far = if view.more_below() { " so far" } else { "" };
     match view.flash.as_deref().map(hidden::title) {
         Some(msg) if fits(&msg) => Line::from(vec![
             Span::styled(format!("  {title}  "), title_style),
@@ -171,7 +172,7 @@ fn title_line(view: &PagerView, width: u16, flash_style: Style, theme: &Theme) -
         ]),
         Some(msg) => Line::from(Span::styled(format!("  {msg}  "), flash_style)),
         None => Line::from(Span::styled(
-            format!("  {title}   ({} lines)  ", view.lines.len()),
+            format!("  {title}   ({} lines{so_far})  ", view.lines.len()),
             title_style,
         )),
     }

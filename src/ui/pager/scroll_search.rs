@@ -211,6 +211,7 @@ impl PagerView {
     }
 
     pub fn scroll_by(&mut self, delta: i32, viewport_height: u16) {
+        self.stop_wanting();
         self.step(delta, viewport_height);
         self.clamp_scroll(viewport_height);
     }
@@ -412,6 +413,7 @@ impl PagerView {
         if matches.is_empty() {
             return false;
         }
+        self.stop_wanting();
         // Land relative to the current scroll, honouring the search direction
         // (rather than always snapping to the top of the file).
         let places: Vec<_> = matches.iter().map(Hit::place).collect();

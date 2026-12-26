@@ -8,8 +8,16 @@ A built-in pager for viewing files and command output without leaving
 spyc.
 
 - **Syntax highlighting** — source files are highlighted with
-  language-aware colouring (hundreds of languages supported). A line of
-  more than 8 KB, as a minified file has, stays plain
+  language-aware colouring (hundreds of languages supported), up to 5 MB. A
+  line of more than 8 KB, as a minified file has, stays plain
+- **Large files open at once** — the first screen shows while the rest is
+  read behind it, and the title counts the lines `so far`. What takes the
+  whole file says so and goes on by itself where it can: `G` goes to the
+  end so far and then to the end, `:N` goes to its line once that is in, a
+  search says `no matches so far` and finds more as they come, and `y` and
+  `Y` say that they wait. Colours, rendered Markdown and laid-out
+  JSON follow. A file is shown up to 64 MB or a million lines; past that its
+  title says `truncated`, its last line where, and `p` has all of it
 - **A line taller than the screen** — a minified file's only one, say — is
   read like any other text: `j`, `k`, the page keys, `G` and the wheel go
   through it, and a search goes to each match in it

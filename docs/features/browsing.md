@@ -27,7 +27,7 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
   binaries, truncation banner for big files) but mounted in the
   top slot instead of as a centred overlay. Workflow: `D` on a
   doc, `^a-j` into the bottom pane to do work, `^a-k` back to
-  scroll the doc. Files past 5 MB fall back to `$PAGER` as a top
+  scroll the doc. Files past 64 MB fall back to `$PAGER` as a top
   overlay (streaming from disk wins for multi-GB logs)
 - **u / -** climb to the parent directory (cursor returns to the dir you came from)
 - **A window too small to lay out**, under 3 rows or 10 columns, shows one

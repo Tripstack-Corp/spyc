@@ -1,0 +1,658 @@
+//! A large file, read into its pager behind the user's back: the first screen
+//! of it comes at once and the rest lands under it, then its colours and its
+//! other side (`m`). A worker reads it, so the loop never waits for the disk,
+//! and each thing it sends costs the loop the lines in it and not the file.
+//!
+//! [`load`] is the worker's half and [`take_in`] the loop's. Off the loop
+//! [`load_whole`] runs both, so a reload shows what an open does.
+//!
+//! The view says which load is its own ([`PagerView::loading`]). Wherever it is
+//! kept, in a column, under the help or among the closed ones, the load goes on;
+//! once it is dropped, the worker ends at its next send.
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, TryRecvError};
+
+use ratatui::text::Line;
+
+use super::file_view::{hex_view, json_laid_out, markdown_side, plain_lines};
+use crate::app::App;
+use crate::fs::WakingSender;
+use crate::fs::file_parts::FileParts;
+use crate::ui::pager::PagerView;
+use crate::ui::pager::below::OtherSide;
+use crate::ui::syntax::Highlighter;
+use crate::ui::theme::Theme;
+
+/// A file larger than this is read behind its pager. A smaller one is read as
+/// it opens: that takes a millisecond or two and shows no half-filled view.
+pub(super) const READ_BEHIND: u64 = 256 * 1024;
+
+/// The largest file that gets colours, or its markdown or JSON laid out. Each
+/// coloured word takes some fifty bytes beside its text.
+const LAID_OUT: usize = 5 * 1024 * 1024;
+
+/// What the first part and each later one read, in bytes.
+const FIRST: usize = 64 * 1024;
+const NEXT: usize = 1024 * 1024;
+
+/// The most lines, and bytes of text, coloured at a time: what the loop takes
+/// in at once, and what a closed view's worker may still do.
+const COLOURED_AT_ONCE: (usize, usize) = (500, 64 * 1024);
+
+/// The most of a file that is shown.
+#[derive(Clone, Copy)]
+pub(super) struct Limits {
+    pub bytes: u64,
+    pub lines: usize,
+}
+
+impl Limits {
+    /// The pager's own, or what a test put in their place on this thread.
+    #[cfg_attr(
+        not(test),
+        expect(clippy::missing_const_for_fn, reason = "a test's isn't")
+    )]
+    pub(super) fn current() -> Self {
+        #[cfg(test)]
+        if let Some(limits) = TEST_LIMITS.get() {
+            return limits;
+        }
+        Self {
+            bytes: crate::fs::ops::MAX_PAGER_BYTES,
+            lines: crate::fs::ops::MAX_PAGER_LINES,
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_LIMITS: std::cell::Cell<Option<Limits>> = const { std::cell::Cell::new(None) };
+}
+
+/// Run `body` with pagers that show no more than `bytes` and `lines` of a
+/// file, so that a test needs no file of that size.
+#[cfg(test)]
+pub(in crate::app) fn with_limits<T>(bytes: u64, lines: usize, body: impl FnOnce() -> T) -> T {
+    let before = TEST_LIMITS.replace(Some(Limits { bytes, lines }));
+    let done = body();
+    TEST_LIMITS.set(before);
+    done
+}
+
+/// The file to read and how to show it.
+pub(super) struct Request {
+    pub path: PathBuf,
+    pub theme: Theme,
+    /// Whether markdown opens on its rendered side.
+    pub open_as_rendered: bool,
+    /// The columns markdown is wrapped to.
+    pub width: u16,
+    pub limits: Limits,
+}
+
+/// What a worker sends, in this order, but for what it leaves out.
+pub enum Piece {
+    /// More of the file. `first_again` when the last line sent was only the
+    /// start of the first of these. `expected` is a guess at all the lines the
+    /// file has.
+    Text {
+        lines: Vec<Line<'static>>,
+        first_again: bool,
+        expected: usize,
+    },
+    /// All of the text is sent.
+    End {
+        not_utf8: bool,
+        cut: Option<Line<'static>>,
+    },
+    /// The file is binary after all.
+    Instead(Box<PagerView>),
+    Side(Option<Box<OtherSide>>),
+    Colours {
+        other: bool,
+        from: usize,
+        lines: Vec<Line<'static>>,
+    },
+    /// The worker is done.
+    Done,
+    /// It couldn't read the file, or the rest of it.
+    Failed(String),
+}
+
+/// A load whose view is open, on the project whose view it is.
+pub struct FileLoad {
+    id: u32,
+    pieces: Receiver<Piece>,
+}
+
+/// Whether the file at `path` has another side that is the one to open on.
+fn opens_on_its_other_side(path: &Path, open_as_rendered: bool) -> bool {
+    crate::ui::json::is_json_path(path)
+        || (open_as_rendered && crate::ui::markdown::is_markdown_path(path))
+}
+
+fn name_of(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
+}
+
+/// An empty view of the file at `path` that load `id` is to fill.
+pub(super) fn empty_view(path: &Path, id: u32, open_as_rendered: bool) -> PagerView {
+    let mut view = PagerView::new_styled(name_of(path), Vec::new());
+    view.source_path = Some(path.to_path_buf());
+    view.start_loading(id, opens_on_its_other_side(path, open_as_rendered));
+    view
+}
+
+/// The view of a large file, read on this thread.
+pub(super) fn load_whole(request: &Request) -> Result<PagerView, String> {
+    let mut view = empty_view(&request.path, 0, request.open_as_rendered);
+    let taken = load(request, NEXT, &mut |piece| {
+        take_in(&mut view, piece);
+        true
+    });
+    taken?;
+    view.loading = None;
+    Ok(view)
+}
+
+/// The lines of a file, made of its text as it comes.
+struct Lines {
+    /// The start of a line whose end isn't in yet, its tabs expanded.
+    open: String,
+    /// The characters of `open`, for its tab stops.
+    column: usize,
+    /// How much of `open` was sent, when it was.
+    sent: Option<usize>,
+    /// The `\r` of a Windows line break stays, as it does in coloured lines.
+    keep_cr: bool,
+    /// The lines sent, `open` not counted.
+    count: usize,
+    /// All of the text while it is short enough to lay out and colour.
+    whole: Option<String>,
+}
+
+impl Lines {
+    /// Take in `text`: the lines to send, and whether the first of them starts
+    /// with the last one sent before.
+    fn feed(&mut self, text: &str) -> Option<(Vec<Line<'static>>, bool)> {
+        let first_again = self.sent.is_some();
+        let mut lines = Vec::new();
+        for piece in text.split_inclusive('\n') {
+            let start = self.open.len();
+            expand_tabs_into(&mut self.open, &mut self.column, piece);
+            if let Some(whole) = &mut self.whole {
+                whole.push_str(&self.open[start..]);
+            }
+            if piece.ends_with('\n') {
+                self.open.pop();
+                if !self.keep_cr && self.open.ends_with('\r') {
+                    self.open.pop();
+                }
+                lines.push(self.take_open());
+                self.count += 1;
+            }
+        }
+        if self
+            .whole
+            .as_ref()
+            .is_some_and(|text| text.len() > LAID_OUT)
+        {
+            self.whole = None;
+        }
+        // The start of a long line is sent again only once it is twice as
+        // long, or a line of 20 MB would be copied twenty times.
+        let grown = self.open.len() >= 2 * self.sent.unwrap_or(0);
+        if !self.open.is_empty() && (!lines.is_empty() || grown) {
+            lines.push(Line::from(self.open.clone()));
+            self.sent = Some(self.open.len());
+        }
+        (!lines.is_empty()).then_some((lines, first_again))
+    }
+
+    /// The last line, if the file doesn't end in a line break and not all of
+    /// it was sent.
+    fn finish(&mut self) -> Option<(Vec<Line<'static>>, bool)> {
+        let sent = self.sent;
+        if self.open.is_empty() {
+            return None;
+        }
+        self.count += 1;
+        if sent == Some(self.open.len()) {
+            return None;
+        }
+        Some((vec![self.take_open()], sent.is_some()))
+    }
+
+    fn take_open(&mut self) -> Line<'static> {
+        self.column = 0;
+        self.sent = None;
+        // A line's own copy holds no room to grow in.
+        let line = Line::from(self.open.as_str().to_owned());
+        self.open.clear();
+        line
+    }
+}
+
+/// Add `text` to `out` with its tabs as spaces, to stops every 8 columns.
+fn expand_tabs_into(out: &mut String, column: &mut usize, text: &str) {
+    for (i, part) in text.split('\t').enumerate() {
+        if i > 0 {
+            let spaces = 8 - *column % 8;
+            out.extend(std::iter::repeat_n(' ', spaces));
+            *column += spaces;
+        }
+        out.push_str(part);
+        *column += part.chars().count();
+    }
+}
+
+/// Read the file and `send` what the view is made of, `part` bytes at a time
+/// after the first. It ends early, and quietly, once `send` says that no one
+/// is there.
+pub(super) fn load(
+    request: &Request,
+    part: usize,
+    send: &mut dyn FnMut(Piece) -> bool,
+) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("read {}: {e}", request.path.display());
+    let read = crate::state::private::member_path(&request.path)
+        .map_err(|e| format!("{}: {e:#}", request.path.display()))?;
+    #[cfg(test)]
+    crate::fs::read_watch::on_read(&read);
+    let name = name_of(&request.path);
+    let binary = || {
+        let view = hex_view(&read, &name, &request.theme)?;
+        Ok::<_, String>(Piece::Instead(Box::new(view)))
+    };
+    let size = std::fs::metadata(&read).map_or(0, |m| m.len());
+    let mut parts = FileParts::open(&read, request.limits.bytes).map_err(failed)?;
+    let mut colours = None;
+    let mut lines = Lines {
+        open: String::new(),
+        column: 0,
+        sent: None,
+        keep_cr: false,
+        count: 0,
+        whole: Some(String::new()),
+    };
+    let (mut taken, mut expected, mut too_many) = (0, 0, false);
+    while let Some(text) = parts
+        .next(if taken == 0 { FIRST.min(part) } else { part })
+        .map_err(failed)?
+    {
+        if parts.is_binary() {
+            send(binary()?);
+            return Ok(());
+        }
+        if taken == 0 && size <= LAID_OUT as u64 {
+            colours = Highlighter::for_file(&name, &text);
+            lines.keep_cr = colours.is_some();
+        }
+        taken += text.len();
+        let Some((mut new, first_again)) = lines.feed(&text) else {
+            continue;
+        };
+        if expected == 0 {
+            let whole = size.min(request.limits.bytes) as usize;
+            let lines = (whole / taken.max(1) + 1).saturating_mul(new.len());
+            expected = lines.min(request.limits.lines);
+        }
+        let over = lines.count.saturating_sub(request.limits.lines);
+        too_many = over > 0;
+        if too_many {
+            let open = usize::from(lines.sent.is_some());
+            new.truncate(new.len() - open - over);
+        }
+        let text = Piece::Text {
+            lines: new,
+            first_again,
+            expected,
+        };
+        if !send(text) {
+            return Ok(());
+        }
+        if too_many {
+            break;
+        }
+    }
+    if !too_many
+        && let Some((new, first_again)) = lines.finish()
+        && !send(Piece::Text {
+            lines: new,
+            first_again,
+            expected,
+        })
+    {
+        return Ok(());
+    }
+    let cut = too_many || parts.cut;
+    let shown = lines.count.min(request.limits.lines);
+    let end = Piece::End {
+        not_utf8: parts.not_utf8,
+        cut: cut.then(|| cut_line(shown, size, &request.theme)),
+    };
+    if !send(end) {
+        return Ok(());
+    }
+    match lines.whole.filter(|_| !cut) {
+        Some(text) => lay_out(request, &name, &text, colours, send),
+        None => {
+            send(Piece::Side(None));
+        }
+    }
+    Ok(())
+}
+
+/// What a view that doesn't hold the whole file says at its end.
+fn cut_line(lines: usize, size: u64, theme: &Theme) -> Line<'static> {
+    let style = ratatui::style::Style::default()
+        .fg(theme.pick)
+        .add_modifier(ratatui::style::Modifier::BOLD);
+    let said = format!(
+        "[truncated at {lines} lines · {} MB total · press p to open in $PAGER]",
+        size / (1024 * 1024)
+    );
+    Line::styled(said, style)
+}
+
+/// Send the file's other side if it has one, then the colours of both, those
+/// of the one shown first before the other's.
+fn lay_out(
+    request: &Request,
+    name: &str,
+    text: &str,
+    colours: Option<Highlighter>,
+    send: &mut dyn FnMut(Piece) -> bool,
+) {
+    let laid_out = json_laid_out(&request.path, text).filter(|laid_out| laid_out != text);
+    let side = if let Some(laid_out) = &laid_out {
+        Some(OtherSide {
+            lines: plain_lines(laid_out),
+            mermaid_blocks: Vec::new(),
+            fold: None,
+        })
+    } else if crate::ui::markdown::is_markdown_path(&request.path) {
+        Some(markdown_side(text, &request.theme, request.width))
+    } else {
+        None
+    };
+    if !send(Piece::Side(side.map(Box::new))) {
+        return;
+    }
+    if let Some(laid_out) = laid_out
+        && let Some(colours) = Highlighter::for_file(name, &laid_out)
+        && !colour(&laid_out, colours, true, send)
+    {
+        return;
+    }
+    if let Some(colours) = colours {
+        colour(text, colours, false, send);
+    }
+}
+
+/// Send `text`'s lines in colour, a piece at a time. `false` once no one is
+/// there to take them.
+fn colour(
+    text: &str,
+    mut colours: Highlighter,
+    other: bool,
+    send: &mut dyn FnMut(Piece) -> bool,
+) -> bool {
+    let (most_lines, most_bytes) = COLOURED_AT_ONCE;
+    let (mut rest, mut from) = (text, 0);
+    while !rest.is_empty() {
+        let (mut end, mut count) = (0, 0);
+        for line in rest.split_inclusive('\n').take(most_lines) {
+            end += line.len();
+            count += 1;
+            if end > most_bytes {
+                break;
+            }
+        }
+        let Some(lines) = colours.lines(&rest[..end]) else {
+            return true;
+        };
+        if !send(Piece::Colours { other, from, lines }) {
+            return false;
+        }
+        rest = &rest[end..];
+        from += count;
+    }
+    true
+}
+
+/// Take `piece` into its `view`. Whether the screen may show it.
+fn take_in(view: &mut PagerView, piece: Piece) -> bool {
+    match piece {
+        Piece::Text {
+            lines,
+            first_again,
+            expected,
+        } => {
+            // Room for all of them once, since growing it moves every line.
+            if expected > view.lines.capacity() {
+                view.lines
+                    .reserve(expected - view.lines.len().min(expected));
+            }
+            view.line_count_hint = Some(expected);
+            view.append(lines, first_again);
+        }
+        Piece::End { not_utf8, cut } => {
+            if let Some(line) = cut {
+                view.title.push_str(" \u{26a0} truncated");
+                view.flash = Some("truncated · press p for the full file in $PAGER".into());
+                view.say_it_ends_here(line);
+            }
+            if not_utf8 {
+                view.title.push_str(crate::ui::pager::NOT_UTF8);
+                view.not_utf8 = true;
+            }
+            view.line_count_hint = None;
+            view.no_more_below();
+        }
+        Piece::Instead(other) => {
+            view.line_count_hint = None;
+            view.show_instead(*other);
+        }
+        Piece::Side(Some(side)) => view.add_other_side(*side),
+        Piece::Side(None) => view.no_other_side(),
+        Piece::Colours { other, from, lines } => return view.colour(other, from, lines),
+        Piece::Done => {
+            view.loading = None;
+            return false;
+        }
+        Piece::Failed(why) => {
+            view.say_it_ends_here(Line::from(format!("[the rest is missing: {why}]")));
+            view.flash = Some(why);
+            view.line_count_hint = None;
+            view.no_other_side();
+            view.no_more_below();
+            view.loading = None;
+        }
+    }
+    true
+}
+
+impl App {
+    /// An empty view of the large file at `path`, and a worker that fills it
+    /// wherever it is then shown.
+    pub(super) fn view_loading(&mut self, path: &Path, wrap_width: Option<u16>) -> PagerView {
+        let id = self.runtime.next_stream_id;
+        self.runtime.next_stream_id = id.wrapping_add(1);
+        let open_as_rendered = self.state.active_project().config.markdown.open_as_rendered;
+        let request = Request {
+            path: path.to_path_buf(),
+            theme: self.view.theme.clone(),
+            open_as_rendered,
+            width: wrap_width
+                .unwrap_or_else(|| crate::ui::pager::centered_body_width(self.view.term_size.0)),
+            limits: Limits::current(),
+        };
+        let (tx, pieces) = std::sync::mpsc::channel();
+        let sender = || WakingSender::new(tx.clone(), self.make_pager_stream_wake());
+        let (to_view, at_the_end) = (sender(), sender());
+        let cooking = self.start_cooking();
+        crate::app::landing::spawn_worker(
+            at_the_end,
+            move || {
+                let _cooking = cooking;
+                match load(&request, NEXT, &mut |piece| to_view.send(piece).is_ok()) {
+                    Ok(()) => Piece::Done,
+                    Err(why) => Piece::Failed(why),
+                }
+            },
+            |message| Piece::Failed(format!("the read stopped: {message}")),
+        );
+        self.runtime
+            .project_mut()
+            .file_loads
+            .push(FileLoad { id, pieces });
+        empty_view(path, id, open_as_rendered)
+    }
+
+    /// Take what the project's loads have sent into their views. A load whose
+    /// view is gone is dropped, which ends its worker. Whether the screen
+    /// changed.
+    pub(crate) fn drain_file_loads(&mut self) -> bool {
+        let mut changed = false;
+        for load in std::mem::take(&mut self.runtime.project_mut().file_loads) {
+            let Some(view) = self.view.project_mut().view_of_load(load.id) else {
+                continue;
+            };
+            let over = loop {
+                match load.pieces.try_recv() {
+                    Ok(Piece::Failed(why)) if view.lines.is_empty() => {
+                        self.close_unread_view(load.id, why);
+                        changed = true;
+                        break true;
+                    }
+                    Ok(piece) => changed |= take_in(view, piece),
+                    Err(TryRecvError::Empty) => break false,
+                    Err(TryRecvError::Disconnected) => break true,
+                }
+            };
+            if !over {
+                self.runtime.project_mut().file_loads.push(load);
+            }
+        }
+        changed
+    }
+
+    /// Close the view of load `id`, none of whose file could be read, and say
+    /// `why`.
+    fn close_unread_view(&mut self, id: u32, why: String) {
+        let is_it = |view: &Option<PagerView>| {
+            let loading = view.as_ref().and_then(|view| view.loading.as_ref());
+            loading.is_some_and(|loading| loading.id == id)
+        };
+        let project = self.view.project_mut();
+        if is_it(&project.pager) {
+            project.pager = None;
+            self.unpin_overlay_column();
+        } else if is_it(&project.pager_right) {
+            project.pager_right = None;
+        } else if let Some(view) = project.view_of_load(id) {
+            take_in(view, Piece::Failed(why));
+            return;
+        }
+        self.recompute_focus();
+        self.view.needs_full_repaint = true;
+        self.state.flash_error(why);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `text` in a file called `name`, read `part` bytes at a time.
+    fn view_in_parts(name: &str, text: &[u8], part: usize, limits: Limits) -> PagerView {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        let mut view = empty_view(&path, 0, true);
+        let request = Request {
+            path,
+            theme: Theme::default(),
+            open_as_rendered: true,
+            width: 80,
+            limits,
+        };
+        let send = &mut |piece| {
+            take_in(&mut view, piece);
+            true
+        };
+        load(&request, part, send).unwrap();
+        view
+    }
+
+    fn rows(view: &PagerView) -> Vec<String> {
+        view.lines.iter().map(ToString::to_string).collect()
+    }
+
+    /// Wherever the parts end, the view has the file's lines: tabs to the same
+    /// stops, a Windows line break as one, wide and odd characters whole, and
+    /// a last line without a break.
+    #[test]
+    fn a_file_read_in_parts_of_any_size_has_the_same_lines() {
+        let text = b"a\tbc\t\xe6\xbc\xa2\tx\r\n\r\n\n1234567\t8\tcaf\xe9 \rmid\nlast\t\xf0\x9f\x98\x80 one";
+        let lines = [
+            "a       bc      漢       x",
+            "",
+            "",
+            "1234567 8       caf\u{fffd} \rmid",
+            "last    😀 one",
+        ];
+        for part in 1..=text.len() + 1 {
+            let view = view_in_parts("notes.unknown", text, part, Limits::current());
+            assert_eq!(rows(&view), lines, "in parts of {part}");
+            assert!(view.not_utf8 && !view.streaming && !view.more_below());
+        }
+    }
+
+    /// So does one cut at either limit, and it says where it ends.
+    #[test]
+    fn a_file_cut_at_a_limit_is_cut_there_in_parts_of_any_size() {
+        let text = b"one\ntwo\nthree\nfour\n";
+        for (bytes, lines, shown, said) in [
+            (100, 2, &["one", "two"][..], "truncated at 2 lines"),
+            (10, 100, &["one", "two", "th"][..], "truncated at 3 lines"),
+            (19, 4, &["one", "two", "three", "four"][..], ""),
+        ] {
+            for part in 1..=text.len() + 1 {
+                let view = view_in_parts("a.unknown", text, part, Limits { bytes, lines });
+                let mut rows = rows(&view);
+                if !said.is_empty() {
+                    let last = rows.pop().unwrap();
+                    assert!(last.contains(said), "{last}, in parts of {part}");
+                    assert_eq!(rows.pop().as_deref(), Some(""));
+                }
+                assert_eq!(rows, shown, "in parts of {part}");
+                assert_eq!(view.title.contains("truncated"), !said.is_empty());
+            }
+        }
+    }
+
+    /// The colours, and both sides of a file that has two, come out the same.
+    #[test]
+    fn the_parts_change_no_colour_and_neither_side() {
+        for (name, text) in [
+            ("a.rs", "fn a() {\r\n\t/* one\n two */ 1\n}\n"),
+            ("a.json", "{\"a\":[1,2],\"b\":\"\u{e9}\"}\n"),
+            ("a.md", "# A\n\ntwo *words*\n\n- one\n- two\n"),
+        ] {
+            let whole = view_in_parts(name, text.as_bytes(), NEXT, Limits::current());
+            assert!(
+                whole.lines.iter().any(|line| line.spans.len() > 1),
+                "{name}"
+            );
+            for part in 1..=text.len() {
+                let view = view_in_parts(name, text.as_bytes(), part, Limits::current());
+                assert_eq!(view.lines, whole.lines, "{name} in parts of {part}");
+                assert_eq!(view.alt_lines, whole.alt_lines, "{name} in parts of {part}");
+            }
+        }
+    }
+}
