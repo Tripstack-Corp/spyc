@@ -138,7 +138,6 @@ fn a_tab_told_to_stop_as_it_starts_says_what_its_program_does() {
 
 /// A stopped program that is killed: its tab says it ended, not that it sleeps.
 #[test]
-#[ignore = "red until a tab that ended is no longer drawn asleep"]
 fn a_stopped_tab_whose_program_is_killed_isnt_shown_asleep() {
     use ratatui::{Terminal, backend::TestBackend};
     let dir = short_dir();

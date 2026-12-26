@@ -168,7 +168,8 @@ pub struct TabInfo {
     /// process group (the child is stopped, not exited) and the divider shows
     /// 💤 instead of the activity dot. Set/cleared by the `^z` toggle
     /// (`App::toggle_pane_suspend`); a `SIGCONT` resumes it. App-controlled, so
-    /// it stays accurate without probing process state. Every tab but a shell
+    /// it stays accurate without probing process state; its program's end
+    /// clears it ([`PaneTabs::mark_exited`]). Every tab but a shell
     /// one reaches this (a shell's `^z` is forwarded for its own job control).
     ///
     /// **Not persisted.** `SavedTab` has no counterpart, so a suspended tab
@@ -780,6 +781,10 @@ impl PaneTabs {
             if entry.pane.is_closed() && (late || strip_exit_suffix(given) == given) {
                 // Retry exit status harvest if drain_output missed it.
                 entry.pane.try_harvest_exit_status();
+                // One its jar let go is still stopped, and may be taken back.
+                if entry.pane.host.saw_program_end() {
+                    entry.info.suspended = false;
+                }
                 let suffix = exit_suffix(entry.pane.exit_status());
                 let shown = format!("{} [{suffix}]", entry.info.shown_label());
                 let marked_label = format!(
