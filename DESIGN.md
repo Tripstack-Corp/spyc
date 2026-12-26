@@ -56,9 +56,9 @@ These are the names. Use them in code and when writing.
   deeper brown than one project's segment) and the tab dots' glyph for
   its most urgent agent, parted by powerline's thin chevron
   (`U+E0B1`; `|` in mono: `spyc ■ | web ● | api`). It uses all
-  the room the bar has, and gives way last, after the session name, the
-  suffix's long form and the path's middle, never to under a third of the
-  bar. It narrows in steps (the other projects' longer labels cut to one
+  the room the bar has, and gives way last, after the suffix's long form, the
+  path's middle and the session name (mono keeps the name), never to under a
+  third of the bar. It narrows in steps (the other projects' longer labels cut to one
   length in the middle, then the label in view's,
   `w…ud ■ | tripstack_platform | fika ●`; then `spyc 2/4 ■`; then
   `spyc ■`), none of which drops a block in another project: the last

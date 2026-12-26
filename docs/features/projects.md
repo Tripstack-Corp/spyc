@@ -103,12 +103,12 @@ and a blank while they're idle, parted by powerline's thin chevron (`U+E0B1`;
 a `|` in mono: `spyc ■ | web ● | api`). The session name comes first,
 before the chips, as the session holds them; in a narrow terminal it gives
 way to the path, and stays in the terminal title and `Space s`. The chips
-use all the room the bar has: no label is cut while the bar fits, and as it
-narrows the session name goes first, then the long form of the counts, then the
-path's middle, and only then the labels. The segment keeps its width whatever the agents are doing, so the
-rest of the bar never shifts as they work and finish: each glyph has its
-place, blank while there's nothing to show. Once the bar is
-full, the other projects' longer labels are cut to one length, in the middle, so
+use all the room the bar has: no label is cut while the bar fits. As it
+narrows the counts take their short form, the path loses its middle, the session
+name goes once the path would have under 16 columns beside it, and only then are
+the labels cut. The segment keeps its width whatever the agents are doing, so
+the rest of the bar never shifts as they work and finish: each glyph has its
+place, blank while there's nothing to show. Once the bar is full, the other projects' longer labels are cut to one length, in the middle, so
 every project keeps its chip, and the label of the project you're in is cut last
 (`w…ud ■ | tripstack_platform | fika ●`); narrower, the chips collapse to where you
 are among them and the others' most urgent glyph (`spyc 2/4 ■`, project 2 of
