@@ -537,7 +537,9 @@ paste while a tab is taken back reaches its program once the tab is back. If spy
 it sent some, and can't tell whether the program read it, it doesn't send it twice, and says how much may be missing. A session restored
 in the moment after its quit, its jars still ending, starts again each tab whose program the
 quit's signal ended, once its jar has gone, an agent in its conversation. So it does each tab whose
-program was killed or terminated after spyc itself stopped, as in a crash. A program that handles
+program was killed or terminated after spyc itself stopped, as in a crash. A tab restored just as
+another spyc ends its jar (`d`, then `Y`, at the pop-up) says that its program has ended, waits for
+that jar to go, then starts again. A program that handles
 that signal and exits by itself comes back as a tab showing its end (`[exited 143]`, say), where
 `^a R` starts it again. When one spyc hands its tabs to another (`^d`, `:upgrade`, `:detach`,
 `:attach`), a tab whose program has ended, however it did, is started only by `^a R`. A tab left

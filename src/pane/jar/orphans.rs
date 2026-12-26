@@ -338,7 +338,9 @@ pub(super) fn own_for_its_exit(
 
 /// End the jar at `socket` in `place` (this user's when `None`), and its
 /// program: a hangup, then a kill if it hasn't ended, its exit collected so
-/// the jar ends. Blocks: never on the loop.
+/// the jar ends. Its token and its start's mark go once the jar is known gone
+/// (#2522): a restore that meets it meanwhile waits for it by them. Blocks:
+/// never on the loop.
 pub fn discard(place: Option<Place>, socket: &Path) -> anyhow::Result<()> {
     let place = match place {
         Some(place) => place,
@@ -379,8 +381,31 @@ pub fn discard(place: Option<Place>, socket: &Path) -> anyhow::Result<()> {
             _ => {}
         }
     }
-    super::tokens::forget(&place, socket);
+    drop(jar);
+    if seen_gone(socket, DISCARD_WAIT) {
+        super::tokens::forget(&place, socket);
+    } else {
+        crate::spyc_debug!(
+            "orphans: {} hasn't gone though its program ended: its token stays",
+            socket.display()
+        );
+    }
     Ok(())
+}
+
+/// Whether the jar at `socket`, ending, is seen to have gone, on its lock's
+/// evidence, within `wait`, which only bounds the looking.
+fn seen_gone(socket: &Path, wait: Duration) -> bool {
+    let until = Instant::now() + wait;
+    loop {
+        if super::place::gone(socket) {
+            return true;
+        }
+        if Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(super::ENDING_POLL);
+    }
 }
 
 #[cfg(test)]

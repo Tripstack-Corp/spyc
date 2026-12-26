@@ -152,12 +152,10 @@ fn a_tab_restored_during_the_discard_waits_for_the_jars_process_too() {
             !token_of(&app, &socket).exists(),
             "the token of a jar known gone stays"
         );
-        // Time for the restore to look again, which it does each 100 ms.
-        let until = std::time::Instant::now() + Duration::from_secs(1);
-        while std::time::Instant::now() < until {
+        eventually("the restore to look at the jar's process", || {
             app.apply_pane_starts();
-            std::thread::sleep(Duration::from_millis(20));
-        }
+            !tabs(&mut app).active().starting() || held_text(&mut app).contains("process to end")
+        });
         let shown = all_shown(&mut app);
         assert!(
             tabs(&mut app).active().starting() && !says_it_may_still_run(&shown),
