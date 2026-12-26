@@ -97,6 +97,18 @@ fn set_up(on: &mut Loop, b: bool, picks: bool, filter: bool) -> PathBuf {
         }
     }
     let m = dir.join("m.txt");
+    let col = on.app.state.cur();
+    assert!(
+        col.rows.iter().any(|row| row.path == m),
+        "premise: b={b} picks={picks} filter={filter}, {} in {}, unread {}, view {:?}, limit {:?}, {} on disk, {:?}",
+        col.rows.len(),
+        col.listing.dir.display(),
+        col.unread,
+        col.view,
+        col.temp_filter,
+        std::fs::read_dir(&dir).unwrap().count(),
+        on.said()
+    );
     on.on(&m);
     m
 }
