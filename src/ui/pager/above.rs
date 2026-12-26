@@ -19,7 +19,7 @@ use crate::ui::markdown::MermaidBlock;
 const MORE_ABOVE: &str = "the top so far: older lines are still loading";
 
 /// What a view with nothing in it yet says while lines are still to come.
-const NOTHING_YET: &str = "nothing to show yet: older lines are still loading";
+const NOTHING_YET: &str = "nothing yet: still loading older lines";
 
 /// Where the user is in a view: the line on the top row, both ends of a
 /// selection or the cursor placed for one, and the search hit they are at.

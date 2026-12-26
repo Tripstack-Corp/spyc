@@ -194,7 +194,9 @@ impl PagerView {
     /// first one.
     pub(super) fn leaves_rows_free(&self) -> bool {
         let rows = self.last_viewport_h.get();
-        self.columns <= 1 && rows > 0 && !self.content_end(rows).fills
+        // A line takes a row at least, so a long view isn't measured.
+        let few = self.lines.len() < usize::from(rows);
+        self.columns <= 1 && few && !self.content_end(rows).fills
     }
 
     fn clamp_scroll(&mut self, viewport_height: u16) {
