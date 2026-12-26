@@ -710,7 +710,7 @@ fn activate(app: &mut App, id: state::ProjectId, index: usize) {
 
 /// The cell after `[n]` in the tab bar of the project in view: its dot, `+`,
 /// or blank.
-fn tab_glyph(app: &mut App, n: usize) -> Option<char> {
+pub(super) fn tab_glyph(app: &mut App, n: usize) -> Option<char> {
     let (w, h) = (100, 30);
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
     terminal.draw(|f| app.render(f)).unwrap();

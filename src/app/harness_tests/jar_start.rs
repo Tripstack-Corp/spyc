@@ -249,44 +249,110 @@ fn a_tab_whose_jar_is_slow_to_start_shows_it_starting_then_goes_live() {
     });
 }
 
-/// A tab whose program printed nothing has no output to see: neither what spyc
-/// says while its jar starts nor the jar's connection starting is the program's
-/// word, so a tab out of view gets no `+` for it, and no tab reads as just
-/// active.
+/// Who looks at the tabs' output: a frame, or the loop and then a frame. Each
+/// marks a tab by itself.
+#[derive(Clone, Copy, Debug)]
+enum Look {
+    Frame,
+    LoopThenFrame,
+}
+
+/// What the tab bar shows of each of `count` tabs after `look`: its dot, `+`
+/// or a blank.
+fn drawn_marks(app: &mut App, look: Look, count: usize) -> String {
+    if matches!(look, Look::LoopThenFrame) {
+        app.drain_pane_output();
+    }
+    (1..=count)
+        .map(|n| super::project_tabs::tab_glyph(app, n).expect("the tab is drawn"))
+        .collect()
+}
+
+/// Whether each of the first `count` tabs has gone live and shown all its jar
+/// had for it.
+fn live_and_read(app: &mut App, count: usize) -> bool {
+    app.apply_pane_starts();
+    (tabs(app).tabs().iter().take(count)).all(|t| !t.pane.starting() && t.pane.host.replay_ended())
+}
+
+/// Of the tabs out of view, only one whose program has printed is drawn with a
+/// `+`: neither what spyc says there while its jar starts nor the end of an
+/// empty replay is output, whoever looks.
 #[test]
-fn a_tab_whose_program_prints_nothing_counts_no_output() {
+fn only_a_tab_whose_program_printed_is_drawn_with_a_plus() {
+    for look in [Look::Frame, Look::LoopThenFrame] {
+        let dir = short_dir();
+        crate::state::with_state_root(dir.path(), || {
+            let gate = gated_jar(dir.path());
+            let mut app = jar_app(dir.path(), gate, crate::pane::jar::place::HOLD);
+            for command in ["cat", "cat", "sh -c 'printf x; exec cat'", "cat"] {
+                assert!(app.open_pane_tab_in(command, dir.path()));
+            }
+            eventually("what each starting tab says is looked at", || {
+                drawn_marks(&mut app, look, 4);
+                (tabs(&mut app).tabs().iter().take(3))
+                    .all(|t| t.pane.starting() && t.pane.output_dirty)
+            });
+            let starting = drawn_marks(&mut app, look, 4);
+
+            std::fs::write(dir.path().join("go"), "").unwrap();
+            eventually("the tab that printed is marked", || {
+                live_and_read(&mut app, 4) && drawn_marks(&mut app, look, 4).ends_with("+ ")
+            });
+            let live = drawn_marks(&mut app, look, 4);
+            (tabs(&mut app).tabs_mut()[0].pane)
+                .send_bytes(b"x")
+                .unwrap();
+            eventually("one byte marks a silent tab", || {
+                drawn_marks(&mut app, look, 4).starts_with('+')
+            });
+            let printed = drawn_marks(&mut app, look, 4);
+            for tab in tabs(&mut app).tabs_mut() {
+                tab.pane.shutdown_reporting(END, || {});
+            }
+            assert_eq!(
+                [starting.as_str(), &live, &printed],
+                ["    ", "  + ", "+ + "],
+                "{look:?}"
+            );
+        });
+    }
+}
+
+/// An agent that has printed nothing is drawn idle, not working, while its jar
+/// starts and once it runs, and working once it prints.
+#[test]
+fn an_agent_that_printed_nothing_is_drawn_idle() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
-        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
-        let (tx, rx) = std::sync::mpsc::channel();
-        app.runtime.pane_wake_tx = Some(tx);
-        for _ in 0..2 {
-            assert!(app.open_pane_tab_in("cat", dir.path()));
-        }
-        land(&mut app);
-        // Each pane wakes the loop once it has read all its jar had.
-        let mut woken = 0;
-        eventually("both panes wake the loop", || {
+        let gate = gated_jar(dir.path());
+        let mut app = jar_app(dir.path(), gate, crate::pane::jar::place::HOLD);
+        let agent = script(dir.path(), "claude", "exec cat\n");
+        assert!(app.open_pane_tab_in(&agent.display().to_string(), dir.path()));
+        assert!(app.open_pane_tab_in("cat", dir.path()));
+        let drawn = |app: &mut App| {
             app.drain_pane_output();
-            let pane = |m: &Message| matches!(m, Message::Wake(Wake::Pane { .. }));
-            woken += rx.try_iter().filter(pane).count();
-            woken >= 2 && (tabs(&mut app).tabs().iter()).all(|t| t.pane.host.replay_ended())
+            app.settle_agent_activity(Instant::now(), &mut RunCtx::for_test());
+            super::project_tabs::tab_glyph(app, 1)
+        };
+        eventually("what the starting tab says is looked at", || {
+            drawn(&mut app);
+            tabs(&mut app).tabs()[0].pane.output_dirty
         });
-        app.drain_pane_output();
-        for tab in tabs(&mut app).tabs() {
-            assert!(!tab.info.has_activity, "a silent program's tab got a `+`");
-            assert!(tab.info.last_output_at.is_none(), "it reads as active");
-        }
+        let starting = drawn(&mut app);
+        std::fs::write(dir.path().join("go"), "").unwrap();
+        eventually("both tabs are live", || live_and_read(&mut app, 2));
+        let live = drawn(&mut app);
         (tabs(&mut app).tabs_mut()[0].pane)
-            .send_bytes(b"typed\r")
+            .send_bytes(b"x")
             .unwrap();
-        eventually("the first tab's output gives it a `+`", || {
-            app.drain_pane_output();
-            tabs(&mut app).tabs()[0].info.has_activity
+        eventually("its output is drawn as work", || {
+            drawn(&mut app) == Some('●')
         });
         for tab in tabs(&mut app).tabs_mut() {
             tab.pane.shutdown_reporting(END, || {});
         }
+        assert_eq!([starting, live], [Some('·'), Some('·')]);
     });
 }
 
