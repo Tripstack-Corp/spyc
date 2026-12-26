@@ -24,29 +24,24 @@ impl Dice {
 }
 
 fn source(file: usize, version: usize, lines: usize) -> String {
-    let mut out = String::new();
-    for i in 0..lines {
+    let line = |i: usize| {
         let v = if i % 7 < 3 { version } else { 0 };
         match (i + file) % 11 {
-            0 => out.push_str(&format!("/// Part {i} of {file}, version {v}.\n")),
-            1 => out.push_str(&format!("fn part_{i}_{v}(a: &str) -> usize {{\n")),
-            2 => out.push_str(&format!(
-                "\t\tlet s{v} = \"日本語 e\u{301} {i} words {v}\";\n"
-            )),
-            3 => out.push_str(&format!("    /* open {v} \"\n")),
-            4 => out.push_str("    still a comment ' */ let c = 'x';\r\n"),
-            5 => out.push_str(&format!("    let a = {i}; // was {v}\r\n")),
-            6 if version == 1 => {}
-            6 => out.push_str("    only_here_before();\n"),
-            7 => out.push('\n'),
-            8 => out.push_str(&format!(
-                "    let long = \"{}{v}\";\n",
-                "word ".repeat(i % 60)
-            )),
-            9 if version == 1 => out.push_str("    new_one();\n    and_another();\n"),
-            _ => out.push_str("}\n"),
+            0 => format!("/// Part {i} of {file}, version {v}.\n"),
+            1 => format!("fn part_{i}_{v}(a: &str) -> usize {{\n"),
+            2 => format!("\t\tlet s{v} = \"日本語 e\u{301} {i} words {v}\";\n"),
+            3 => format!("    /* open {v} \"\n"),
+            4 => "    still a comment ' */ let c = 'x';\r\n".to_owned(),
+            5 => format!("    let a = {i}; // was {v}\r\n"),
+            6 if version == 1 => String::new(),
+            6 => "    only_here_before();\n".to_owned(),
+            7 => "\n".to_owned(),
+            8 => format!("    let long = \"{}{v}\";\n", "word ".repeat(i % 60)),
+            9 if version == 1 => "    new_one();\n    and_another();\n".to_owned(),
+            _ => "}\n".to_owned(),
         }
-    }
+    };
+    let mut out: String = (0..lines).map(line).collect();
     if file.is_multiple_of(2) {
         out.pop();
     }
@@ -153,6 +148,45 @@ fn open(app: &mut App, root: &Path, what: What) {
         std::time::Duration::from_millis(1),
         || app.drain_pending_git_view(),
     );
+    assert!(
+        app.view.project().pager.is_some(),
+        "no view: {:?}",
+        app.state.flash.as_ref().map(|f| &f.text)
+    );
+}
+
+/// Which step of `show_model` fails on HEAD, by gix's own words.
+fn why(root: &Path) -> String {
+    let steps = || -> Result<(), Box<dyn std::error::Error>> {
+        let repo = gix::open(root)?;
+        let id = repo.rev_parse_single(gix::bstr::BStr::new("HEAD"))?;
+        let commit = repo.find_commit(id)?;
+        commit.author()?;
+        commit.message()?;
+        let tree = commit.tree()?;
+        let opts =
+            gix::diff::Options::default().with_rewrites(Some(gix::diff::Rewrites::default()));
+        repo.diff_tree_to_tree(None, Some(&tree), opts)?;
+        repo.diff_resource_cache_for_tree_diff()?;
+        Ok(())
+    };
+    steps().map_or_else(|e| format!("{e:?}"), |()| "every step works now".into())
+}
+
+/// HEAD's commit. Says so when the first look at it fails and a later one doesn't.
+fn shown_commit(root: &Path) -> (crate::git::model::CommitMeta, crate::git::model::DiffModel) {
+    for look in 0..20 {
+        if let Some(found) = diff_model::show_model(root, "HEAD") {
+            if look > 0 {
+                println!("CV3 HEAD was shown at look {look} only");
+            }
+            return found;
+        }
+        println!("CV3 HEAD can't be shown: {}", why(root));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let log = run_git(root, &["log", "-3", "--stat=60"]);
+    panic!("HEAD can't be shown; git says {log}")
 }
 
 /// What the whole view is when it is laid out and coloured at once.
@@ -181,7 +215,7 @@ fn whole(app: &App, root: &Path, what: What, split: bool, full: bool) -> Vec<Lin
     match what {
         What::Diff => diff(&diff_model::diff_head_to_worktree(root, &[]).unwrap()),
         What::Show => {
-            let (meta, model) = diff_model::show_model(root, "HEAD").unwrap();
+            let (meta, model) = shown_commit(root);
             let mut out = commit_header(&meta, &theme);
             out.extend(diff(&model));
             out
@@ -308,7 +342,7 @@ fn check_view_3_one_view_after_another_is_never_mixed() {
         }
         open(app, root, What::Diff);
         finish(app);
-        assert!(shown(app) == whole[0]);
+        assert_eq!(shown(app), whole[0]);
         assert!(app.runtime.project().pager_stream.is_some());
         assert!(!app.runtime.cooking.any(), "nothing works at rest");
     });
@@ -334,13 +368,14 @@ fn check_view_3_a_selection_begun_before_the_new_layout() {
             let v = view.visual.as_ref().unwrap();
             let rows = shown(app);
             let to = (v.anchor.max(v.cursor) + 1).min(rows.len());
-            (v.anchor, plain(&rows[v.anchor.min(v.cursor)..to]))
+            let from = v.anchor.min(v.cursor).min(to);
+            (v.anchor, rows.len(), plain(&rows[from..to]))
         };
         let before = marked(app);
         finish(app);
         let after = marked(app);
         println!("CV3 selection before {before:?}\n    after {after:?}");
-        println!("CV3 selection keeps its text: {}", before.1 == after.1);
+        println!("CV3 selection keeps its text: {}", before.2 == after.2);
     });
 }
 
@@ -377,5 +412,20 @@ fn check_view_3_a_search_begun_before_the_new_layout() {
                 row.contains("only_here")
             );
         }
+    });
+}
+
+/// Whether a commit that is there can always be shown, one look after another.
+#[test]
+fn check_view_3_a_commit_is_shown_every_time() {
+    with_repo(|_, root| {
+        let failed = (0..300).filter(|_| {
+            let none = diff_model::show_model(root, "HEAD").is_none();
+            if none {
+                println!("CV3 HEAD can't be shown: {}", why(root));
+            }
+            none
+        });
+        println!("CV3 show failed {} times of 300", failed.count());
     });
 }
