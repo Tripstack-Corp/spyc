@@ -65,7 +65,11 @@ fn program(app: &mut App, bytes: &str) {
         dir.display()
     ));
     drawn(app);
-    std::fs::write(dir.join("ready"), format!("printf '{bytes}\\033[99;1Hdone'")).unwrap();
+    std::fs::write(
+        dir.join("ready"),
+        format!("printf '{bytes}\\033[99;1Hdone'"),
+    )
+    .unwrap();
     std::fs::rename(dir.join("ready"), dir.join("go")).unwrap();
     let mut patience = crate::patience::Patience::new("the program to paint");
     loop {
@@ -101,7 +105,11 @@ fn list(app: &mut App) {
 
 fn list_cursor(app: &mut App) -> Vec<Pair> {
     list(app);
-    vec![(at(app, "bbb"), at(app, "ccc"), "the cursor's row and another")]
+    vec![(
+        at(app, "bbb"),
+        at(app, "ccc"),
+        "the cursor's row and another",
+    )]
 }
 
 fn list_drag(app: &mut App) -> Vec<Pair> {
@@ -178,7 +186,13 @@ fn prompt(app: &mut App) -> Vec<Pair> {
     vec![(cursor, right(cursor, 1), "the cursor and the next cell")]
 }
 
-const TEXT: [&str; 5] = ["plain one", "hit two", "hit three", "plain four", "hit five"];
+const TEXT: [&str; 5] = [
+    "plain one",
+    "hit two",
+    "hit three",
+    "plain four",
+    "hit five",
+];
 
 fn hits(app: &mut App) -> Vec<Pair> {
     paged(app, &TEXT, "hit");
@@ -234,7 +248,11 @@ fn placed_line(app: &mut App) -> Vec<Pair> {
     let row = at(app, "hit three");
     vec![
         (row, at(app, "hit two"), "the first `V`'s row and a hit"),
-        (row, at(app, "plain four"), "the first `V`'s row and another"),
+        (
+            row,
+            at(app, "plain four"),
+            "the first `V`'s row and another",
+        ),
     ]
 }
 
