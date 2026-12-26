@@ -1152,55 +1152,92 @@ fn a_window_resized_back_as_the_client_attaches_again_reaches_the_jar() {
     a_resize_as_the_client_attaches_again_reaches_the_jar((30, 90), (24, 80));
 }
 
-/// A window that goes to another size and back between two of the client's
-/// looks has lost cells (#1885): the program is told to draw again, though it
-/// has the size it had, and never hears the size in between. One that comes
-/// back later is told each size.
-#[test]
-fn a_window_back_at_its_size_between_two_looks_is_told_to_the_program() {
-    let pauses = Pauses::new(&[]);
-    let sizes = pauses.dir.path().join("sizes");
-    let jar = Jar::start_running(&[], &test_programs::notes_each_size_in(&sizes));
-    // Printed before the client attaches, so it is never shown: the program
-    // hears of a change from here on.
-    let mut patience = patience::Patience::new("the program to be ready");
-    while jar
-        .described("log")
-        .is_none_or(|log| log.contains(" 0 printed"))
-    {
-        patience.tick(|| format!("the jar's log: {:?}", jar.described("log")));
-        std::thread::sleep(Duration::from_millis(20));
+/// A jar whose program notes its terminal, and each size it is told of.
+struct NotesSizes {
+    jar: Jar,
+    sizes: PathBuf,
+    tty: PathBuf,
+}
+
+impl NotesSizes {
+    /// Its program, ready to hear of a change, with its files in `dir`.
+    fn ready_in(dir: &std::path::Path) -> Self {
+        let (sizes, tty) = (dir.join("sizes"), dir.join("tty"));
+        let notes = test_programs::notes_each_size_in(&sizes);
+        let jar = Jar::start_running(&[], &format!("tty > {}; {notes}", tty.display()));
+        // Printed before a client attaches, so it is never shown: the program
+        // hears of a change from here on.
+        let mut patience = patience::Patience::new("the program to be ready");
+        while jar
+            .described("log")
+            .is_none_or(|log| log.contains(" 0 printed"))
+        {
+            patience.tick(|| format!("the jar's log: {:?}", jar.described("log")));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Self { jar, sizes, tty }
     }
-    let term = Attached::owning(&jar, &pauses.env("attach-size-look"));
-    // Each size it heard: one heard again is a signal the client took late.
-    let told = || {
-        let read = std::fs::read_to_string(&sizes).unwrap_or_default();
+
+    /// Each size it heard: one heard again is a signal the client took late,
+    /// or the second of the two a window that came back is told by.
+    fn told(&self) -> Vec<String> {
+        let read = std::fs::read_to_string(&self.sizes).unwrap_or_default();
         let mut told: Vec<String> = read.lines().map(String::from).collect();
         told.dedup();
         told
-    };
-    let mut want = Vec::new();
-    let wait_told = |want: &[String]| {
+    }
+
+    fn wait_told(&self, want: &[&str]) {
         patience::until_seen(
             "the program to hear of the window",
             Duration::from_millis(20),
-            || told().len() >= want.len(),
-            || format!("it heard {:?}, not {want:?}", told()),
+            || self.told().len() >= want.len(),
+            || format!("it heard {:?}, not {want:?}", self.told()),
         );
-        assert_eq!(told(), want);
-    };
+        assert_eq!(self.told(), want);
+    }
+
+    /// The size in pixels its terminal reads as.
+    fn pixels(&self) -> (u16, u16) {
+        use std::os::unix::fs::OpenOptionsExt;
+        let tty = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(rustix::fs::OFlags::NOCTTY.bits().cast_signed())
+            .open(std::fs::read_to_string(&self.tty).unwrap().trim())
+            .unwrap();
+        let size = rustix::termios::tcgetwinsize(&tty).unwrap();
+        (size.ws_xpixel, size.ws_ypixel)
+    }
+}
+
+/// A window that goes to another size and back between two of the client's
+/// looks has lost cells (#1885): the program is told to draw again, though it
+/// has the size it had, and never hears the size in between. One that comes
+/// back later is told each size. Either way its terminal has no size in
+/// pixels, as before: a program that takes a width of 1 for one draws its
+/// images by it.
+#[test]
+fn a_window_back_at_its_size_between_two_looks_is_told_to_the_program() {
+    let pauses = Pauses::new(&[]);
+    let program = NotesSizes::ready_in(pauses.dir.path());
+    let mut term = Attached::owning(&program.jar, &pauses.env("attach-size-look"));
+    assert_eq!(program.pixels(), (0, 0), "premise: it starts with none");
     pauses.make("attach-size-look");
     let look = pauses.reached("attach-size-look");
     term.resize(24, 40);
     term.resize(24, 80);
     drop(look);
-    want.push("24 80".to_string());
-    wait_told(&want);
-    for (rows, cols) in [(30, 100), (24, 80)] {
-        term.resize(rows, cols);
-        want.push(format!("{rows} {cols}"));
-        wait_told(&want);
-    }
+    program.wait_told(&["24 80"]);
+    // Its terminal echoes a key once the jar has acted on all the client sent
+    // before it.
+    term.type_keys(b"typed-after");
+    term.wait_shown("typed-after");
+    assert_eq!(program.pixels(), (0, 0), "after it came back");
+    term.resize(30, 100);
+    program.wait_told(&["24 80", "30 100"]);
+    term.resize(24, 80);
+    program.wait_told(&["24 80", "30 100", "24 80"]);
+    assert_eq!(program.pixels(), (0, 0), "after each new size");
 }
 
 /// A terminal that has never been given a size (a serial console, a
