@@ -76,6 +76,7 @@ pub fn render_blame_highlighted(
 
     let mut out = Vec::with_capacity(model.lines.len());
     for (i, bl) in model.lines.iter().enumerate() {
+        super::diff_render::count_row();
         let mut spans = vec![blame_gutter(bl, theme)];
         match hl.and_then(|lines| lines.get(i)) {
             Some(line) => spans.extend(line.spans.iter().cloned()),

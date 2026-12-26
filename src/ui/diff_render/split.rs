@@ -6,7 +6,7 @@ use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
 use super::{
-    DiffOpts, FileHighlight, apply_bg, compute_intra, hunk_header_line, pick, prepare_file,
+    DiffOpts, FileHighlight, apply_bg, compute_intra, count_row, hunk_header_line, pick, prepare_file,
     styled_content, word_hl,
 };
 use crate::git::model::{FileDiff, Hunk, LineOrigin};
@@ -300,6 +300,7 @@ fn washed_blank_row(col_w: usize, bg: Option<Color>) -> Vec<Span<'static>> {
 
 /// Join a left + right cell with the column separator into one row.
 fn split_row(left: Vec<Span<'static>>, right: Vec<Span<'static>>, theme: &Theme) -> Line<'static> {
+    count_row();
     let mut spans = left;
     spans.push(Span::styled(SEP.to_string(), theme.diff_meta_style()));
     spans.extend(right);

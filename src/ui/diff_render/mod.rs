@@ -33,6 +33,19 @@ use crate::ui::theme::Theme;
 mod intraline;
 mod split;
 
+#[cfg(test)]
+thread_local! {
+    /// Diff and blame rows this thread has laid out: a test's proof of which
+    /// thread did.
+    pub static ROWS_LAID: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Count one row laid out by this thread, for a test.
+pub fn count_row() {
+    #[cfg(test)]
+    ROWS_LAID.with(|n| n.set(n.get() + 1));
+}
+
 /// How a diff is laid out in the pager.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiffLayout {
@@ -362,6 +375,7 @@ fn unified_row(
     row_bg: Option<Color>,
     content: Vec<Span<'static>>,
 ) -> Line<'static> {
+    count_row();
     let mut spans = Vec::with_capacity(content.len() + 1);
     spans.push(Span::styled(
         marker.to_string(),
