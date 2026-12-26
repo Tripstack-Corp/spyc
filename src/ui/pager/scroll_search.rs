@@ -570,7 +570,7 @@ impl PagerView {
     }
 
     /// Whether a search has marked the lines it hit.
-    pub(super) const fn is_searched(&self) -> bool {
+    pub(crate) const fn is_searched(&self) -> bool {
         matches!(self.search, Search::Active { .. })
     }
 
