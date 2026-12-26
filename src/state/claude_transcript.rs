@@ -843,3 +843,7 @@ mod tests {
 #[cfg(test)]
 #[path = "claude_transcript_parts_tests.rs"]
 mod parts_tests;
+
+#[cfg(test)]
+#[path = "check_view_2_tests.rs"]
+mod check_view_2;

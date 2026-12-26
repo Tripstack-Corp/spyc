@@ -195,3 +195,6 @@ fn the_first_message_shows_once_it_is_there_after_g() {
         });
     }
 }
+
+#[path = "check_view_2.rs"]
+mod check_view_2;
