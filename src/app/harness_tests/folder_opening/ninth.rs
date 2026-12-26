@@ -13,13 +13,13 @@ use crate::app::watch::WatchNote;
 use crate::git::test_support::run_git;
 use crate::mcp_cmd::{McpCommand, McpResponse};
 
-fn worktree(path: &Path) -> McpCommand {
+pub(super) fn worktree(path: &Path) -> McpCommand {
     let path = path.display().to_string();
     McpCommand::OpenWorktree { path }
 }
 
 /// `root/wa` and `root/wb`, clean worktrees of one repository.
-fn two_worktrees(root: &Path) -> [PathBuf; 2] {
+pub(super) fn two_worktrees(root: &Path) -> [PathBuf; 2] {
     let repo = root.join("repo");
     std::fs::create_dir(&repo).unwrap();
     run_git(&repo, &["init", "-q", "--initial-branch=main"]);
@@ -202,7 +202,7 @@ fn an_agent_on_a_dead_disk_leaves_the_user_their_folders() {
 }
 
 /// The watcher says it listens to every column in view.
-fn all_watched(on: &mut Loop) {
+pub(super) fn all_watched(on: &mut Loop) {
     let state = &on.app.state;
     let sides = state.active_sides();
     let listed = sides.map(|side| state.col(side).listing.dir.clone());
