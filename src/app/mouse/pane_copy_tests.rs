@@ -323,9 +323,9 @@ fn a_plain_click_in_an_agent_tab_reaches_the_child_on_release() {
 fn a_held_drag_keeps_its_program_from_hearing_a_new_size() {
     let _lock = crate::mouse_test_lock();
     let _capture = Capture::new();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = TestDir::new("js");
     crate::state::with_state_root(dir.path(), || {
-        let mut app = agent_fixture(dir.path());
+        let mut app = agent_fixture(&dir);
         let project = app.state.active_project_mut();
         project.config.pane.agent_hud = AgentHudMode::Off;
         // Tall enough for a strip.
