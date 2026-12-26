@@ -5,8 +5,9 @@
 //! relay, each through [`write`], and one sets its modes, through [`set_modes`]. The
 //! handler, spyc's (`terminal::signal_end`), asks with [`is_ours`] whether it may give
 //! the terminal back: from its first ask on neither begins anything more, and each
-//! stops for good, and the handler is told yes once what was begun has ended. Atomics alone, so the handler may ask, and nothing here waits for a lock
-//! that a thread stopped by the signal could hold.
+//! stops for good, and the handler is told yes once what was begun has ended. Atomics
+//! alone, so the handler may ask, and nothing here waits for a lock that a thread
+//! stopped by the signal could hold.
 
 use std::io;
 use std::os::fd::AsFd;
@@ -48,8 +49,8 @@ impl Drop for Begun {
     }
 }
 
-/// The process is about to end.
-fn stop_for_good() -> ! {
+/// The process is about to end, and this thread goes no further.
+pub fn stop_for_good() -> ! {
     loop {
         std::thread::park();
     }

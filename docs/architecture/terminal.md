@@ -374,8 +374,8 @@ it, and `$`'s subshell puts its own jobs aside itself.
 
 <!-- SPYC-TRAP: signal-teardown-precomputed -->
 `signal_terminate` (SIGTERM / SIGHUP, `src/terminal/signal_end.rs`) restores the
-terminal from a string built in `setup_terminal` — `RESTORE_SEQ` — and from a `termios` captured there before
-`enable_raw_mode`. Neither may be produced inside the handler.
+terminal from a string built in `setup_terminal` — `RESTORE_SEQ` — and from a
+`termios` captured there before `enable_raw_mode`. Neither may be produced inside the handler.
 
 A signal handler may only call async-signal-safe functions. Building the restore
 string runs crossterm's formatting (allocates) and reads `$TMUX` via `getenv`
@@ -384,21 +384,26 @@ and `exit` runs atexit handlers and flushes stdio. Any of those in a handler is
 a latent deadlock or corruption that shows up only when a signal lands at the
 wrong instant — the hardest possible thing to reproduce. So the handler is
 `write`, `poll` of nothing between two, `tcsetattr`, the folder of each `c` or `p`
-still running removed (`unlink`, `rmdir`), then `_exit`, and everything it needs is computed before
-the signal can arrive: a copy puts its folder's paths in a fixed array of
-atomic pointers before it makes the folder, and takes them out once the folder
-has gone (`fs/ops/apart.rs`). The handler sets a flag, after which no copy makes
+still running removed (`unlink`, `rmdir`), then `_exit`, and everything it needs is
+computed before the signal can arrive: a copy puts its folder's paths in a fixed
+array of atomic pointers before it makes the folder, and takes them out once the
+folder has gone (`fs/ops/apart.rs`). The handler sets a flag, after which no copy makes
 a folder, and tries each folder there until it is gone, waiting for one that is
 being made. Three things make that safe. A copy keeps SIGTERM and SIGHUP off its
 own thread while it makes the folder, or the handler could wait there for the
-thread it stopped. The handler keeps both off its own from its start, and one that
-comes to another thread meanwhile returns there: the first alone ends spyc. And what the handler may be reading is never freed
-once the flag is set. A restore from the graveyard has a whole tree in its
-folder, which a handler can't list: the handler waits for the restore's own
-thread, which sees the flag at its next read and removes the tree itself, and
-which keeps both signals off itself for as long as it has the folder. That
-removal waits on a copy and its disk, as the restore waits on the terminal (above),
-and one `alarm` ends spyc after a second of both: the folder may stay then, as a
+thread it stopped. The handler keeps both off its own from its start, and one
+that comes to another thread meanwhile returns there: the first alone ends spyc.
+And what the handler may be reading is never freed once the flag is set. A
+restore from the graveyard has a whole tree in its folder, which a handler can't
+list: the restore's own thread sees the flag at its next read and removes the
+tree itself, and keeps both signals off itself for as long as it has the folder.
+The handler doesn't wait there for that. Removing a tree takes memory, and the
+thread that the signal stopped may have the lock for it, or any other: that was
+the whole second gone and the folder left, in 13 of 255 loaded runs. It returns,
+that thread goes on, the loop as far as its next message
+(`terminal::stop_if_ending`), and the last restore to go ends spyc. All of that
+waits on a disk, as giving the terminal back waits on the terminal (above), and
+one `alarm` ends spyc after a second of both: the folder may stay then, as a
 killed spyc's does. A program that spyc starts is a copy of it until its `exec`,
 and a signal to that one ends it alone.
 

@@ -278,6 +278,7 @@ impl App {
         read_err: &std::sync::mpsc::Receiver<std::io::Error>,
         ctx: &mut RunCtx,
     ) -> Result<DispatchFlow> {
+        crate::terminal::stop_if_ending();
         if matches!(effective, Ok(Message::Input(_))) {
             self.runtime.inputs_handled += 1;
         }

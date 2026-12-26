@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 
 use spyc_jar::last_word;
 
+use crate::fs::ops::{Left, end_with_the_last, take_away_now};
+
 /// Set while spyc waits for its own jar at start (`pane::jar::session`): a
 /// SIGTERM then stops that wait, which says where the jar is, and doesn't
 /// end spyc in [`signal_terminate`].
@@ -42,13 +44,15 @@ extern "C" fn signal_noop(_: libc::c_int) {}
 /// The remote hosts' ssh masters end with it, first: each is in a session of
 /// its own, which no hangup of the terminal reaches (one still being started is
 /// waited for, two seconds at most). Then the terminal is given back, and the
-/// folder of each copy still running removed, for a second at most.
+/// folder of each copy still running removed, for a second at most. A folder with a
+/// tree in it is for its own thread to remove, which may want a lock of the thread
+/// that this stopped: the handler returns then, and that thread ends spyc.
 ///
 /// Async-signal-safe by construction: `write` of strings built at startup to a
 /// descriptor that never waits (`RESTORE_OUT`), `poll` of nothing, `tcsetattr`,
-/// `alarm`, `pthread_sigmask`, `getpid`, atomics, the calls of
-/// `fs::ops::take_away_now`, then `_exit`. No allocation, no locks, no stdio
-/// (`exit` would run atexit handlers and flush buffers — neither is safe here).
+/// `alarm`, `pthread_sigmask`, `getpid`, atomics, the calls of [`take_away_now`],
+/// then `_exit`. No allocation, no locks, no stdio (`exit` would run atexit
+/// handlers and flush buffers — neither is safe here).
 extern "C" fn signal_terminate(sig: libc::c_int) {
     // A stop of spyc's wait for its own jar: signal-hook's handler calls this
     // one first, then hands the signal to that wait.
@@ -79,22 +83,32 @@ extern "C" fn signal_terminate(sig: libc::c_int) {
         }
     }
     let mut words = LastWords::of(sig);
-    let (mut given, mut folders) = (false, true);
+    // 128 + signum is the shell's own convention for death by signal.
+    let status = 128 + sig;
+    let mut given = false;
     for looks in 0_u32.. {
         if !given && last_word::is_ours(looks >= CUT_AFTER) && words.said() {
             put_the_settings_back();
             given = true;
         }
-        folders = folders && crate::fs::ops::take_away_now();
-        if given && !folders {
-            break;
+        match take_away_now() {
+            Left::Nothing if given => break,
+            Left::Trees if given && end_with_the_last(status) => return,
+            _ => {}
         }
         // SAFETY: `poll` of nothing, a wait that a signal handler may make.
         unsafe { libc::poll(std::ptr::null_mut(), 0, 1) };
     }
-    // 128 + signum is the shell's own convention for death by signal.
     // SAFETY: as above.
-    unsafe { libc::_exit(128 + sig) }
+    unsafe { libc::_exit(status) }
+}
+
+/// Once a signal is ending spyc, its loop goes no further: a key, or an agent's call,
+/// has nothing more to start.
+pub fn stop_if_ending() {
+    if ENDING.load(Ordering::SeqCst) {
+        last_word::stop_for_good();
+    }
 }
 
 /// The process the handlers were installed in.

@@ -36,7 +36,7 @@ use crate::term_title;
 
 pub use ask::ask_at_start;
 pub use named::Named;
-pub use signal_end::{install_signal_handlers, leave_terminate_to_a_wait};
+pub use signal_end::{install_signal_handlers, leave_terminate_to_a_wait, stop_if_ending};
 
 pub type Tui = Terminal<CrosstermBackend<crate::term_out::TermOut>>;
 
