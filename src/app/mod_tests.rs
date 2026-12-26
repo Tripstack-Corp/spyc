@@ -908,6 +908,7 @@ mod guard_tests {
             "activity_diagnostics",
             "commands",
             "detach",
+            "lua",
             "mcp",
             "project_move",
             "render",

@@ -237,7 +237,7 @@ impl App {
     /// effect moves. Anchored before the archive screen looks it up, so neither
     /// reads the process cwd, which a navigation earlier in this tick hasn't
     /// moved yet.
-    fn anchor_change_dir(&self, effect: Effect) -> Effect {
+    pub(in crate::app) fn anchor_change_dir(&self, effect: Effect) -> Effect {
         match effect {
             Effect::ChangeDir {
                 path,

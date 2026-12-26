@@ -67,10 +67,17 @@ reports how many maps and commands it registered.
   e.g. `git_blame`), with an optional count (`spyc.action("down", 3)`), and
   `spyc.cmd("<:command>")`. What a script asks for after `spyc.navigate`, or
   after an action that opens a folder (`enter_or_display`, `enter_or_edit`),
-  waits until the folder is open. If the list changes while the script runs, as when
-  an agent opens a folder, what it asks for is for the files that were selected
-  as it started. `set_mark` and `jump_mark` need a mark letter, so reach them
-  through `spyc.cmd`.
+  waits until the folder is open. `set_mark` and `jump_mark` need a mark letter,
+  so reach them through `spyc.cmd`.
+- **Which files that is for:** what a script asks for is done in order, once it
+  has ended. Until it moves the cursor, picks or filters itself, each is for the
+  files that were selected as it started, and after that for what its own moves
+  made. If you or an agent move the cursor, pick, filter or open a folder while
+  it runs, that decides none of it, and what the script didn't move stays as
+  you left it. A column that is in another folder by then stays there, and shows
+  none of the script's picks. A folder the script opens is opened in the column
+  you are in, if you have gone to the other one. If the column it started in has
+  closed, the rest is dropped and spyc says so.
 - **Talk to the user:** `spyc.notify(msg)`, `spyc.warn(msg)`.
 
 ## Safety
