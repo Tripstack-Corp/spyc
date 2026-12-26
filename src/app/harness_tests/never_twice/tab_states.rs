@@ -84,7 +84,6 @@ fn a_stopped_tab_restored_after_a_crash_says_it_is_stopped() {
 /// `^z` whose signal can't be sent leaves the program running, and the tab
 /// says it runs.
 #[test]
-#[ignore = "red until a ^z whose signal failed leaves its tab as it was"]
 fn a_tab_whose_stop_never_went_says_it_runs() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {

@@ -440,7 +440,8 @@ impl App {
     /// `^z`/SIGTSTP, has a handler that trips the macOS false-exit), so the tab
     /// tracks the state deterministically and the divider shows 💤. The
     /// `suspended` flip + flash are pure state here; only the signal is the
-    /// `Effect` (`SignalPane`, which uses the uncatchable `SIGSTOP`). A shell
+    /// `Effect` (`SignalPane`, which uses the uncatchable `SIGSTOP`, and
+    /// undoes the flip if it can't be sent). A shell
     /// tab's `^z` is forwarded for its own job control and never reaches this.
     /// No-op (flash) on a non-unix build.
     pub(super) fn toggle_pane_suspend(&mut self) -> Vec<Effect> {
