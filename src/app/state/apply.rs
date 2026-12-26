@@ -437,9 +437,7 @@ impl AppState {
                 // to the main checkout on success); only the non-focused one
                 // needs guarding. Mirrors the MCP `resolve_worktree_arg` check
                 // so the in-app key is no less safe than `remove_worktree`.
-                let dir = self.cur().listing.dir.clone();
-                let root = self.cur().git_cache.current_repo_root.clone();
-                let target = root.filter(|root| dir.starts_with(root)).unwrap_or(dir);
+                let target = self.focused_worktree();
                 let other_inside = self
                     .get_col(self.focused_side().other())
                     .is_some_and(|c| c.listing.dir.starts_with(&target));
@@ -480,6 +478,15 @@ impl AppState {
 }
 
 impl AppState {
+    /// The worktree the focused column is in: its root, or with none known
+    /// the folder shown.
+    fn focused_worktree(&self) -> std::path::PathBuf {
+        let col = self.cur();
+        let root = col.git_cache.current_repo_root.clone();
+        root.filter(|root| col.listing.dir.starts_with(root))
+            .unwrap_or_else(|| col.listing.dir.clone())
+    }
+
     /// `L`: one directory on its own opens the tree of sizes beneath it
     /// (`Effect::OpenDiskTree`); anything else, or anything inside a mount,
     /// the long-listing table, read off-thread by `FileOp::LongList`, since
