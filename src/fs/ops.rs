@@ -435,6 +435,7 @@ fn canonical_target(path: &Path) -> Option<PathBuf> {
 ///   makes `B` a copy of `A`).
 /// - Otherwise — multi-source into a non-existing or non-directory dest —
 ///   returns `InvalidInput`.
+#[cfg(test)]
 pub fn copy_selection_to(sources: &[&Path], dest: &Path) -> io::Result<()> {
     copy_selection_by(sources, dest, &mut Apart::default())
 }

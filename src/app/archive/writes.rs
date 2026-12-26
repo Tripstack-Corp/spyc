@@ -112,8 +112,13 @@ impl CopiesIn {
 
 impl CopyIn {
     /// Copy each file to its place in the staging tree. It is made apart and
-    /// moved there whole, so a copy that fails leaves what was there.
-    pub(in crate::app) fn copy(&self, files: &[(PathBuf, PathBuf)]) -> Result<(), String> {
+    /// moved there whole, so a copy that fails leaves what was there. Each that is
+    /// there is added to `arrived`.
+    pub(in crate::app) fn copy(
+        &self,
+        files: &[(PathBuf, PathBuf)],
+        arrived: &mut Vec<PathBuf>,
+    ) -> Result<(), String> {
         let mut apart = Apart::unlocked();
         for (i, (from, at)) in files.iter().enumerate() {
             let name = at.file_name().unwrap_or_default();
@@ -126,6 +131,7 @@ impl CopyIn {
                     let (name, archive) = (name.to_string_lossy(), &self.archive);
                     format!("{name}{more} not copied into {archive}: {e}")
                 })?;
+            arrived.push(from.clone());
         }
         Ok(())
     }

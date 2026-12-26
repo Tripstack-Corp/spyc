@@ -171,6 +171,8 @@ pub enum FileOutcome {
     Copied {
         count: usize,
         dest: PathBuf,
+        /// The sources that are there whole.
+        arrived: Vec<PathBuf>,
         result: Result<(), String>,
     },
     Moved {
@@ -184,6 +186,8 @@ pub enum FileOutcome {
     RenamedEach {
         count: usize,
         is_move: bool,
+        /// The sources that are there whole.
+        arrived: Vec<PathBuf>,
         result: Result<(), String>,
     },
     PipedContent {
@@ -254,20 +258,24 @@ impl FileOutcome {
         }
     }
 
-    /// With `picks`, what it was of, if it is a copy or move that failed. Asks
-    /// the disk which are left.
+    /// With `picks`, what of them is still to do, if it is a copy or move that
+    /// failed. Asks the disk which are left.
     fn of(self, picks: Option<WorkedOn>) -> Self {
-        let failed = match &self {
-            Self::Copied { result, .. }
-            | Self::Moved { result, .. }
-            | Self::RenamedEach { result, .. } => result.is_err(),
-            Self::Stopped(_) => true,
-            _ => false,
+        let (failed, arrived) = match &self {
+            Self::Copied {
+                result, arrived, ..
+            }
+            | Self::RenamedEach {
+                result, arrived, ..
+            } => (result.is_err(), &arrived[..]),
+            Self::Moved { result, .. } => (result.is_err(), &[][..]),
+            Self::Stopped(_) => (true, &[][..]),
+            _ => (false, &[][..]),
         };
         match picks {
             Some(picks) if failed => Self::OfPicks {
+                picks: picks.still_there().without(arrived),
                 failed: Box::new(self),
-                picks: picks.still_there(),
             },
             _ => self,
         }
@@ -577,6 +585,7 @@ impl App {
                 count,
                 dest,
                 result,
+                ..
             } => {
                 match result {
                     Ok(()) => {
@@ -609,6 +618,7 @@ impl App {
                 count,
                 is_move,
                 result,
+                ..
             } => {
                 let verb = if is_move { "renamed" } else { "copied" };
                 match result {
@@ -961,6 +971,7 @@ mod tests {
             count,
             is_move,
             result,
+            ..
         } = out
         else {
             panic!("expected RenamedEach");

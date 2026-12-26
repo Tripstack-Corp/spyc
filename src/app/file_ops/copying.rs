@@ -6,19 +6,38 @@ use super::{FileOp, FileOutcome};
 use crate::app::archive::CopyIn;
 use crate::fs::ops;
 
-/// Copy `paths` to `dest`.
+/// Copy `paths` to `dest`, up to the first that fails.
 pub(super) fn copy(paths: &[PathBuf], dest: PathBuf) -> FileOutcome {
+    let mut apart = ops::Apart::default();
     let sources: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+    apart.spare(&sources);
+    // Several go into a folder that is there, or nowhere.
+    let at_once = if dest.is_dir() {
+        1
+    } else {
+        sources.len().max(1)
+    };
+    let mut arrived = Vec::new();
+    let mut result = Ok(());
+    for some in sources.chunks(at_once) {
+        if let Err(e) = ops::copy_selection_by(some, &dest, &mut apart) {
+            result = Err(e.to_string());
+            break;
+        }
+        arrived.extend(some.iter().map(|path| path.to_path_buf()));
+    }
     FileOutcome::Copied {
         count: paths.len(),
-        result: ops::copy_selection_to(&sources, &dest).map_err(|e| e.to_string()),
         dest,
+        arrived,
+        result,
     }
 }
 
 /// Copy or move each of `pairs` to its own place, up to the first that fails.
 pub(super) fn rename_each(pairs: &[(PathBuf, PathBuf)], is_move: bool) -> FileOutcome {
     let mut result = Ok(());
+    let mut arrived = Vec::new();
     let mut apart = ops::Apart::default();
     let sources: Vec<&Path> = pairs.iter().map(|(src, _)| src.as_path()).collect();
     apart.spare(&sources);
@@ -36,10 +55,12 @@ pub(super) fn rename_each(pairs: &[(PathBuf, PathBuf)], is_move: bool) -> FileOu
             result = Err(format!("{}: {e}", src.display()));
             break;
         }
+        arrived.push(src.clone());
     }
     FileOutcome::RenamedEach {
         count: pairs.len(),
         is_move,
+        arrived,
         result,
     }
 }
@@ -74,9 +95,12 @@ pub(super) fn copied(op: &FileOp) -> Vec<(PathBuf, PathBuf)> {
 pub(super) fn run_copy_in(op: &FileOp, copy_in: &CopyIn) -> FileOutcome {
     let files = copied(op);
     crate::pause::at_once_made("copy.begun");
+    let mut arrived = Vec::new();
+    let result = copy_in.copy(&files, &mut arrived);
     FileOutcome::Copied {
         count: files.len(),
         dest: copies_to(op).map_or_default(Path::to_path_buf),
-        result: copy_in.copy(&files),
+        arrived,
+        result,
     }
 }

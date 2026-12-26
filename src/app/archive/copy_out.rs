@@ -118,9 +118,14 @@ impl CopyOut {
         }
         let rows: Vec<&Row> = from.iter().flat_map(|from| &from.rows).collect();
         let mut outcome = run_file_op(of_what_was_made(op, &made, &rows));
-        if let FileOutcome::Copied { result, .. } | FileOutcome::RenamedEach { result, .. } =
-            &mut outcome
+        if let FileOutcome::Copied {
+            result, arrived, ..
+        }
+        | FileOutcome::RenamedEach {
+            result, arrived, ..
+        } = &mut outcome
         {
+            *arrived = as_they_were_named(std::mem::take(arrived), &made, &rows);
             let failed = std::mem::replace(result, Ok(())).err().map(|e| {
                 // It names the files made: they are the archive's.
                 from.iter().fold(e, |e, from| {
@@ -169,17 +174,35 @@ fn of_what_was_made(op: FileOp, made: &HashMap<PathBuf, PathBuf>, rows: &[&Row])
     }
 }
 
+/// `arrived`, by the paths the user copied, without a folder that isn't whole.
+fn as_they_were_named(
+    arrived: Vec<PathBuf>,
+    made: &HashMap<PathBuf, PathBuf>,
+    rows: &[&Row],
+) -> Vec<PathBuf> {
+    let is_whole = |row: &Row| row.taking.left.is_empty() && row.taking.unsure.is_none();
+    let of_row = |at: &PathBuf| rows.iter().find(|row| made.get(&row.source) == Some(at));
+    (arrived.into_iter())
+        .filter_map(|at| match of_row(&at) {
+            Some(row) => is_whole(row).then(|| row.source.clone()),
+            None => Some(at),
+        })
+        .collect()
+}
+
 /// `op`, of which nothing was copied.
 fn not_done(op: FileOp, why: String) -> FileOutcome {
     match op {
         FileOp::Copy { paths, dest } => FileOutcome::Copied {
             count: paths.len(),
             dest,
+            arrived: Vec::new(),
             result: Err(why),
         },
         FileOp::RenameEach { pairs, is_move } => FileOutcome::RenamedEach {
             count: pairs.len(),
             is_move,
+            arrived: Vec::new(),
             result: Err(why),
         },
         _ => FileOutcome::Stopped(why),
