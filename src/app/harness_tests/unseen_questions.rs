@@ -224,3 +224,43 @@ fn keys_typed_to_an_agent_before_its_question_is_drawn_are_the_agents() {
         });
     });
 }
+
+/// An agent found in a shell tab while a delete is asked about leaves that
+/// question up, for the user's next key to answer. The offer to wire the agent
+/// comes once nothing is asked, and waits to be drawn as any does.
+#[test]
+fn the_offer_to_wire_an_agent_waits_until_no_question_stands() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    crate::state::with_state_root(&root.join("state"), || {
+        crate::wiring::with_env(super::shell_agents::wiring_env(&root), || {
+            let mut app = App::test_app(crate_dir());
+            app.view.mcp_running = true;
+            let mut asked = None;
+            let found = super::shell_agents::looked_as(&mut app, &root, |app| {
+                app.apply(&Action::RemovePrompt(None)).unwrap();
+                asked = question(app);
+            });
+            assert!(found, "premise: the agent was found");
+            assert!(
+                asked.as_ref().is_some_and(|q| q.starts_with("remove ")),
+                "premise: the delete asks: {asked:?}"
+            );
+            assert_eq!(question(&app), asked, "the offer took its place");
+            let mut ctx = RunCtx::for_test();
+            tick(&mut app, &mut ctx);
+            assert_eq!(question(&app), asked, "the next pass put it up");
+            typed(&mut app, KeyCode::Char('n'));
+            assert_eq!(question(&app), None);
+
+            tick(&mut app, &mut ctx);
+            let offer = question(&app);
+            assert!(
+                offer.as_ref().is_some_and(|q| q.contains("live status")),
+                "the offer never came: {offer:?}"
+            );
+            typed(&mut app, KeyCode::Char('n'));
+            assert_eq!(question(&app), offer, "answered before it was drawn");
+        });
+    });
+}
