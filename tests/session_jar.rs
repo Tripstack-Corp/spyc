@@ -54,8 +54,9 @@ fn connect_jar(socket: &Path, role: Role, token: &[u8]) -> (Client, Msg) {
 }
 
 const TOKEN: &[u8] = b"session-jar-test-token-0123";
-/// What `:q` asks while quitting would end something.
-const QUIT_ASKS: &str = "quit anyway? [y/N]";
+/// What `:q` asks while quitting would end something: the one word of it that no
+/// width of the question's line wraps.
+const QUIT_ASKS: &str = "anyway?";
 const NAME: &str = "PAPRIKA_TEST";
 
 /// The queries spyc makes of its terminal: what a terminal with the kitty
