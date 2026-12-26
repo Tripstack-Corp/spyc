@@ -515,7 +515,7 @@ impl Widget for ListView<'_> {
                     .bg(cursor_bg.unwrap_or_default())
                     .add_modifier(cursor_bold)
             } else {
-                name_style.add_modifier(dim)
+                apply_row_style(name_style)
             };
 
             let name_w = cell_w.saturating_sub(MARKER_W) as usize;
