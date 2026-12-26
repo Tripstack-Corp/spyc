@@ -3,13 +3,13 @@
 //! that spyc knew and its save says. `spyc -r` starts the tab, once, whatever
 //! stops the `-r` spyc in its turn.
 
-use super::began_nothing::started_since_and_killed;
+use super::began_nothing::{none_starts_beside, started_since_and_killed};
 use super::*;
 use crate::test_programs;
 
 /// A spyc whose one tab, `home`'s, waits for a `spyc-jar` that says nothing
-/// of its build, a save made meanwhile, and is then killed. The session's name.
-fn killed_waiting(world: &World, home: &Path) -> String {
+/// of its build until the file this returns is there, a save made meanwhile.
+fn waiting(world: &World, home: &Path) -> (Spyc, PathBuf) {
     let bin = world.root.join("bin");
     std::fs::create_dir(&bin).unwrap();
     let spyc = bin.join("spyc");
@@ -18,7 +18,7 @@ fn killed_waiting(world: &World, home: &Path) -> String {
     let jar = Path::new(env!("CARGO_BIN_EXE_spyc-jar"));
     let slow = test_programs::gated_jar(Some(&asked), &go, jar);
     write_program(bin.join("spyc-jar"), slow).unwrap();
-    let mut a = Spyc::start(world, &spyc, (home, &world.project("alpha")), &[], None);
+    let a = Spyc::start(world, &spyc, (home, &world.project("alpha")), &[], None);
     eventually(
         "spyc asks the slow spyc-jar its build",
         || asked.exists(),
@@ -33,6 +33,12 @@ fn killed_waiting(world: &World, home: &Path) -> String {
         !marks.into_iter().flatten().flatten().any(marked),
         "premise: no start is marked"
     );
+    (a, go)
+}
+
+/// That spyc killed as its tab waits. The session's name.
+fn killed_waiting(world: &World, home: &Path) -> String {
+    let (mut a, go) = waiting(world, home);
     let name = session_name(world);
     crash(&mut a);
     std::fs::write(&go, "").unwrap();
@@ -61,4 +67,30 @@ fn a_restore_killed_before_its_save_leaves_no_second_start() {
 #[test]
 fn a_restore_with_jars_off_killed_before_its_save_leaves_no_second_start() {
     started_since_and_killed(false, "restore.started", killed_waiting);
+}
+
+/// The start goes on, and that spyc is killed with the tab's program running,
+/// before a save that names it: the save says that nothing had begun, the mark
+/// says what did, and none starts beside it.
+#[test]
+fn a_start_that_went_on_since_the_save_leaves_no_second_start() {
+    let _turn = Turn::take();
+    let world = world_pausing_at("autosave");
+    let (mut a, go) = waiting(&world, &home_running(&world, STUBBORN, true));
+    let name = session_name(&world);
+    let save = fifo(&world, "autosave");
+    std::fs::write(&go, "").unwrap();
+    let held = hold(&save, "the save of the tab's running program stands");
+    started(&world, 1, &a);
+    let first = world.starts()[0].0;
+    marked_as_running(&world, first, &a);
+    let jar = jar_of_program(&world, first);
+    crash(&mut a);
+    kill_now(jar);
+    drop(held);
+    std::fs::remove_file(&save).unwrap();
+    assert!(alive(first), "premise: the program runs on");
+    let tab = saved_tabs(&world).remove(0);
+    assert_eq!(tab["not_begun"], true, "premise: no save since: {tab}");
+    none_starts_beside(&world, &name, first);
 }

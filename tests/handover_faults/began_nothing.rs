@@ -90,7 +90,13 @@ pub fn started_since_and_killed(jars: bool, point: &str, killed: fn(&World, &Pat
         "premise: no save since: {:?}",
         saved_tabs(&world)
     );
-    let r = restored_as(&world, &name);
+    none_starts_beside(&world, &name, first);
+}
+
+/// `spyc -r` of the session `name` starts nothing beside `first`, the program
+/// of its one tab, which runs on and is ended here.
+pub fn none_starts_beside(world: &World, name: &str, first: i32) {
+    let r = restored_as(world, name);
     eventually(
         "the last -r spyc refuses beside it, or starts another",
         || {
@@ -101,7 +107,7 @@ pub fn started_since_and_killed(jars: bool, point: &str, killed: fn(&World, &Pat
         },
         || format!("starts {:?}\n{}", world.starts(), r.tail()),
     );
-    let running = running_programs(&world);
+    let running = running_programs(world);
     for pid in &running {
         kill_now(*pid);
     }
