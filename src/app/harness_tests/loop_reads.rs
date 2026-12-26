@@ -98,6 +98,67 @@ fn a_count_that_lands_leaves_the_question_to_what_was_typed_ahead() {
     });
 }
 
+/// `R` and `n` over and over on a folder whose disk doesn't answer: a count
+/// that has begun can't be stopped, so each would leave a thread. The question
+/// asked last is still told, once the disk answers.
+#[test]
+fn a_folder_that_never_answers_leaves_a_bounded_number_of_counts() {
+    in_a_folder(|app, dir| {
+        let dead = dir.join("dead");
+        std::fs::create_dir(&dead).unwrap();
+        std::fs::write(dead.join("a"), "").unwrap();
+        app.state.refresh_listing();
+        let held = crate::app::state::removal::held::hold(&dead);
+        let ask = |app: &mut App| {
+            let mut asked = app.apply(&Action::RemovePrompt(None)).unwrap();
+            let Some(Effect::Graveyard(count)) = asked.pop() else {
+                panic!("nothing counts it");
+            };
+            app.spawn_graveyard_op(count);
+        };
+        let before = app.runtime.cooking.count();
+        for _ in 0..40 {
+            ask(app);
+            app.handle_key(key('n')).unwrap();
+        }
+        ask(app);
+        let out = app.runtime.cooking.count() - before;
+        assert!((1..=4).contains(&out), "{out} counts wait on the disk");
+        drop(held);
+        let says = |app: &App| match &app.state.mode {
+            Mode::Prompting(asked) => asked.prefix.clone(),
+            Mode::Normal => String::new(),
+        };
+        let mut patience = crate::patience::Patience::new("the count of the question up");
+        while !says(app).contains("1 file(s)") {
+            patience.tick(|| says(app));
+            app.apply_graveyard_outcomes();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    });
+}
+
+/// `R` again on the same folder, the first question never answered: the same
+/// words, but another question, which a pass of the loop raised here and no
+/// frame has shown.
+#[test]
+fn another_delete_in_the_same_words_is_another_question() {
+    in_a_folder(|app, dir| {
+        std::fs::create_dir(dir.join("deep")).unwrap();
+        app.state.refresh_listing();
+        app.runtime.inputs_handled = 1;
+        app.apply(&Action::RemovePrompt(None)).unwrap();
+        let before = app.question_up();
+        app.apply(&Action::RemovePrompt(None)).unwrap();
+        app.hold_raised_question(before.as_ref());
+        app.handle_key(key('y')).unwrap();
+        assert!(
+            matches!(app.state.mode, Mode::Prompting(_)),
+            "a key typed before it was drawn answered it"
+        );
+    });
+}
+
 #[test]
 fn a_look_for_an_agent_reads_nothing_on_the_loop() {
     in_a_folder(|app, dir| {

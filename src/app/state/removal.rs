@@ -37,6 +37,8 @@ impl Removal {
         let (mut files, mut dirs, mut inside) = (0, 0, 0);
         for path in paths {
             crate::reads_here::reading();
+            #[cfg(test)]
+            held::pass(path);
             match std::fs::symlink_metadata(path) {
                 Ok(found) if found.is_dir() => {
                     dirs += 1;
@@ -171,6 +173,38 @@ fn count_files_in_dir_capped(dir: &Path, cap: u64) -> u64 {
         }
     }
     n
+}
+
+/// Files and folders whose count waits until a test lets it go, as it does on
+/// a disk that doesn't answer.
+#[cfg(test)]
+pub mod held {
+    use std::path::{Path, PathBuf};
+    use std::sync::{Condvar, Mutex};
+
+    static HELD: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    static LET_GO: Condvar = Condvar::new();
+
+    #[must_use = "the counts go on once it drops"]
+    pub struct Held(PathBuf);
+
+    /// Hold each count of `path` from now on, until what this returns drops.
+    pub fn hold(path: &Path) -> Held {
+        HELD.lock().unwrap().push(path.to_path_buf());
+        Held(path.to_path_buf())
+    }
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            HELD.lock().unwrap().retain(|path| *path != self.0);
+            LET_GO.notify_all();
+        }
+    }
+
+    pub(super) fn pass(path: &Path) {
+        let held = HELD.lock().unwrap();
+        drop(LET_GO.wait_while(held, |held| held.iter().any(|h| h == path)));
+    }
 }
 
 #[cfg(test)]
