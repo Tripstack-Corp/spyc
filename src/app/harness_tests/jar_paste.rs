@@ -599,7 +599,8 @@ fn lines_held_for_a_shell_are_named_at_a_detach_and_said_once_it_ends() {
         assert_eq!(app.unread_input(), None, "premise: nothing is held");
         paste(&mut app, "one\ntwo\n");
         let unread = app.unread_input().unwrap_or_default();
-        assert!(unread.starts_with("sh hasn't read"), "{unread:?}");
+        let named = format!("{} hasn't read", tabs(&mut app).active_info().shown_label());
+        assert!(unread.starts_with(&named), "{unread:?}, not {named:?}");
         let pid = tabs(&mut app).active().process_id().unwrap();
         let pid = rustix::process::Pid::from_raw(pid.cast_signed()).unwrap();
         rustix::process::kill_process(pid, rustix::process::Signal::KILL).unwrap();
