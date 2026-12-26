@@ -682,7 +682,7 @@ fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
         mcp::stop_status_trace();
         let _ = stderr_capture::finish();
         fs::ops::end_running();
-        restore?;
+        put_back(restore)?;
         return app.hand_over(&handover);
     }
     app.end_loop(&result);
@@ -701,8 +701,17 @@ fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
     if let Some(summary) = &app.exit_summary {
         let _ = writeln!(std::io::stdout(), "\u{1f336}\u{fe0f} {summary}");
     }
-    restore?;
+    put_back(restore)?;
     result
+}
+
+/// What came of putting the terminal back. One that has gone gets no more
+/// prints: ratatui's own, as the `Tui` drops, would panic.
+fn put_back(restore: Result<()>) -> Result<()> {
+    if restore.is_err() {
+        stderr_capture::without_terminal();
+    }
+    restore
 }
 
 /// The end of a run whose terminal was lost, a closed window or a dropped SSH
