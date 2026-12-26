@@ -10,6 +10,14 @@ keys drive the file view (letters / `g` / `H` / `[`/`]`); **pane** keys use the
 `^a` prefix; **global** workspace ops are on the `Space` leader. The mouse is
 bound too, and on by default — see [Mouse](#mouse).
 
+## Keys of the view you are in
+
+While the prompt row is idle, it shows a few keys of the view you are in: the
+file list, the inventory, the graveyard, the pane, or a pager beside them. A key
+you have rebound shows as you bound it, and `?` opens on the same keys, above the
+full reference. `:hints off` clears the row for the rest of the run, and
+`[ui] menu_hints = "off"` for good.
+
 ## Navigation
 
 | Key | Action |
@@ -392,7 +400,7 @@ at the focused column's worktree/repo root (`gw`'s target) instead, or
 | `:dump-scrollback` | Write the active pane's scrollback to `spyc-scrollback.txt` in the state directory |
 | `:set KEY=VALUE` | Change a setting for this run: `sort` or `flags` |
 | `:hooks` | Each agent's wiring into spyc: `on` / `on!` / `off` / `ask` `[agent]`; bare lists the answers |
-| `:hints` | The menu hints that have faded, in the pager; `:hints reset` brings them all back |
+| `:hints` | The menu hints that have faded, in the pager; `:hints reset` brings them all back. `:hints off` / `:hints on`: hide or show every key hint for this run, the prompt row's keys included |
 | `:startup-tabs` | Where launch's pane tabs come from; `forget` re-asks about a project `.spycrc.toml`'s list |
 | `:skill` | Agent skill: `status` / `update` / `remove` / `ask` |
 | `:lua` | Lua engine: `status` / `on` / `off` / `reload` |

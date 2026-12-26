@@ -424,6 +424,8 @@ pub struct AppState {
     /// fades a menu's hint and retires the status bar's `. menu`. Written by
     /// `Effect::SaveLearned` whenever it changes.
     pub learned: crate::state::Learned,
+    /// `:hints off`: this run names no key, whatever `[ui] menu_hints` says.
+    pub hints_off: bool,
     /// Every open project, in switcher order; looked up by `active` via
     /// [`Self::active_project`] / [`Self::active_project_mut`]
     /// (`docs/archive/PROJECTS_PLAN.md`, #99). Action handlers reach the active
@@ -935,6 +937,7 @@ impl AppState {
             startup_commands: Vec::new(),
             frecency: Frecency::default(),
             learned: crate::state::Learned::load(),
+            hints_off: false,
         }
     }
 }
