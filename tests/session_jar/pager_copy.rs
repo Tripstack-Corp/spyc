@@ -61,6 +61,9 @@ fn a_makefiles_recipe_is_copied_with_its_tabs() {
         format!("\x1b[<0;{from};{row}M\x1b[<32;{to};{row}M\x1b[<0;{to};{row}m").as_bytes(),
     );
     assert_eq!(copied("the drag is copied"), "\tgo build\t");
-    spyc.type_keys(b"\x1bq");
+    // The drag stays selected: `y` copies it again and ends it, `q` closes.
+    spyc.type_keys(b"y");
+    assert_eq!(copied("the selection is copied"), "\tgo build\t");
+    spyc.type_keys(b"q");
     spyc.quit_spyc();
 }

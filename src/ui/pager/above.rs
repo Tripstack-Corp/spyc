@@ -39,6 +39,7 @@ impl PagerView {
         debug_assert!(self.picker_cursor.is_none());
         let n = lines.len();
         let top = self.top_line();
+        let tabs = self.tab_rule();
         if let Search::Active {
             query,
             matches,
@@ -46,7 +47,7 @@ impl PagerView {
             ..
         } = &mut self.search
         {
-            let mut all = matching_lines(&lines, query);
+            let mut all = matching_lines(&lines, query, tabs);
             *cursor += all.len();
             all.extend(matches.iter().map(|line| line + n));
             *matches = all;

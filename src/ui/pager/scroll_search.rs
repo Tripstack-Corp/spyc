@@ -7,6 +7,7 @@ use ratatui::text::Line;
 use super::{PagerView, Search, VisualKind};
 
 use super::layout::{partition_lines_static, visual_rows_capped};
+use super::tabs::TabRule;
 
 /// The document's bottom in a viewport ([`PagerView::content_end`]).
 #[derive(Clone, Copy)]
@@ -24,12 +25,15 @@ const fn search_sigil(backward: bool) -> char {
     if backward { '?' } else { '/' }
 }
 
-/// The indices of the `lines` a search for `query` finds, in order.
+/// The indices of the `lines` a search for `query` finds, in order. Where tabs
+/// reach to a stop, as in a file, the spaces drawn for one are found too.
 pub(super) fn matching_lines<'a>(
     lines: impl IntoIterator<Item = &'a Line<'static>>,
     query: &str,
+    rule: TabRule,
 ) -> Vec<usize> {
     let needle = query.to_lowercase();
+    let spaces_too = rule.stops.is_some() && needle.contains(' ');
     // Reuse one plain-text scratch buffer across the whole buffer rather
     // than allocating a fresh `line_plain_text` String per line. (The
     // lowercase still allocates once per line — `to_lowercase` is kept
@@ -47,7 +51,9 @@ pub(super) fn matching_lines<'a>(
             for span in &line.spans {
                 plain.push_str(&span.content);
             }
-            plain.to_lowercase().contains(&needle)
+            let found = |text: &str| text.to_lowercase().contains(&needle);
+            found(&plain)
+                || (spaces_too && plain.contains('\t') && found(&rule.of(line).laid_out(&plain)))
         })
         .map(|(i, _)| i)
         .collect()
@@ -176,7 +182,7 @@ impl PagerView {
         // last line: drawn from there, the viewport ends at the document's end.
         let mut acc = 0usize;
         for (i, line) in self.lines.iter().enumerate().rev() {
-            acc += visual_rows_capped(line, body_w, self.tab_width, vh - acc);
+            acc += visual_rows_capped(line, body_w, self.tabs(line), vh - acc);
             if acc >= vh {
                 return ContentEnd {
                     scroll: i,
@@ -378,7 +384,7 @@ impl PagerView {
         if query.is_empty() {
             return true;
         }
-        let matches = matching_lines(&self.lines, &query);
+        let matches = matching_lines(&self.lines, &query, self.tab_rule());
         if matches.is_empty() {
             return false;
         }
@@ -408,7 +414,7 @@ impl PagerView {
             return;
         };
         let backward = *backward;
-        let found = matching_lines(&self.lines, query);
+        let found = matching_lines(&self.lines, query, self.tab_rule());
         if found.is_empty() {
             self.search = Search::Off;
             return;

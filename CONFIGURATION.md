@@ -100,7 +100,7 @@ jars = true                   # run each tab's program in a spyc-jar, which outl
 include_pager_title = true     # prepend a source header to pager yanks (y/Y)
 
 [pager]
-tab_width = 4                  # columns a tab expands to (min 1)
+tab_width = 4                  # columns a tab takes in diffs and output (min 1); a file's go to stops of 8
 scrollback_line_numbers = false # ^a v scrollback opens with line numbers (l toggles)
 
 [markdown]

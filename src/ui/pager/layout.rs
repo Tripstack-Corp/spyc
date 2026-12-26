@@ -13,6 +13,7 @@ use ratatui::{
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+use super::tabs::Tabs;
 use super::{Mount, NOT_UTF8, PagerView};
 use crate::ui::{display_width, hidden, status::truncate_middle};
 
@@ -177,22 +178,23 @@ pub(super) fn prev_word_start(chars: &[char], col: usize) -> Option<usize> {
 pub(super) fn visual_rows_capped(
     line: &Line<'static>,
     width: usize,
-    tab_width: usize,
+    tabs: Tabs,
     cap: usize,
 ) -> usize {
     if width == 0 {
         return 1;
     }
-    let (rows, stopped) = drawn_rows(line, width, tab_width, cap, hidden::suspect);
+    let (rows, stopped) = drawn_rows(line, width, tabs, cap, hidden::suspect);
     if !stopped {
         return rows;
     }
     // Few lines come here, and of one that does only what `cap` rows can show
     // is copied: a mark makes a line longer, never shorter.
-    let part = shown_part(line, width, cap, tab_width, false);
+    let part = shown_part(line, width, cap, tabs, false);
+    let (part, _) = tabs.draw(&part, None);
     let marks = hidden::in_line(&part);
     let marked = hidden::mark_line(&part, &marks, Color::Reset);
-    drawn_rows(&marked, width, tab_width, cap, |_| false).0
+    drawn_rows(&marked, width, tabs, cap, |_| false).0
 }
 
 /// The rows of a line whose clusters are drawn as they are, up to `cap`, and
@@ -200,12 +202,14 @@ pub(super) fn visual_rows_capped(
 fn drawn_rows(
     line: &Line<'_>,
     width: usize,
-    tab_width: usize,
+    tabs: Tabs,
     cap: usize,
     suspect: fn(&str) -> bool,
 ) -> (usize, bool) {
     let mut rows = 1usize;
     let mut col = 0usize;
+    // The column a tab's stops are counted in, which no row starts again.
+    let mut at = 0usize;
     // Per grapheme cluster, matching `wrap_line_capped`'s advance exactly — a
     // char-by-char count here would disagree with the renderer on clusters whose
     // width isn't their chars' sum (a U+FE0F pair, a ZWJ emoji), which is the
@@ -220,11 +224,13 @@ fn drawn_rows(
         if suspect(g) {
             return (rows, true);
         }
-        // A tab expands to `tab_width` width-1 cells (see `expand_tabs`), and
-        // those cells can break across rows like any spaces — count it that way
-        // so the scroll-clamp math matches the rendered (expanded) line.
+        // A tab is drawn as width-1 cells (`Tabs::draw`), which can break
+        // across rows like any spaces — count it that way so the scroll-clamp
+        // math matches the rendered line.
         if g == "\t" {
-            for _ in 0..tab_width.max(1) {
+            let cells = tabs.cells(at);
+            at += cells;
+            for _ in 0..cells {
                 if col > 0 && col + 1 > width {
                     rows += 1;
                     col = 1;
@@ -234,6 +240,7 @@ fn drawn_rows(
             }
             continue;
         }
+        at += g.chars().count();
         let w = g.width();
         if w == 0 {
             continue; // zero-width (combining marks, controls): no advance
@@ -254,18 +261,19 @@ fn drawn_rows(
 /// [`visual_rows_capped`] of the whole line.
 #[cfg(test)]
 pub(super) fn visual_rows(line: &Line<'static>, width: usize, tab_width: usize) -> usize {
-    visual_rows_capped(line, width, tab_width, usize::MAX)
+    visual_rows_capped(line, width, tab_width.into(), usize::MAX)
 }
 
-/// The character of `line` drawn at column `col` of its visual row `row`, by
-/// index, with rows cut at `width` as [`wrap_line_capped`] cuts them, or never
-/// when it is `None`. A tab and a hidden character's mark are each the one
-/// character all their columns stand for. Past the end of the row it is the
-/// row's last. It reads the line up to there, and little more.
+/// The character of `line`, its tabs laid out ([`super::tabs`]), drawn at
+/// column `col` of its visual row `row`, by index, with rows cut at `width` as
+/// [`wrap_line_capped`] cuts them, or never when it is `None`. A hidden
+/// character's mark is the one character all its columns stand for. Past the
+/// end of the row it is the row's last. It reads the line up to there, and
+/// little more.
 pub(super) fn char_at(
     line: &Line<'_>,
     width: Option<usize>,
-    tab_width: usize,
+    tabs: Tabs,
     (row, col): (usize, usize),
 ) -> usize {
     // Bytes to look at first: a character of one for each cell on the way, and
@@ -276,7 +284,7 @@ pub(super) fn char_at(
         let (text, whole) = joined_start(line, look);
         #[cfg(test)]
         text_read::add(text.len());
-        if let Some(at) = char_in(&text, whole, width, tab_width, (row, col)) {
+        if let Some(at) = char_in(&text, whole, width, tabs, (row, col)) {
             return at;
         }
         look = look.saturating_mul(4);
@@ -289,7 +297,7 @@ fn char_in(
     text: &str,
     whole: bool,
     width: Option<usize>,
-    tab_width: usize,
+    tabs: Tabs,
     (row, col): (usize, usize),
 ) -> Option<usize> {
     let (mut at_row, mut at_col) = (0usize, 0usize);
@@ -300,9 +308,14 @@ fn char_in(
             return None;
         }
         let cells = if cluster == "\t" {
-            vec![(0, 1); tab_width.max(1)]
+            (0..tabs.cells(first)).map(|cell| (cell, 1)).collect()
         } else {
             hidden::cells(cluster)
+        };
+        let chars = if cluster == "\t" {
+            cells.len()
+        } else {
+            cluster.chars().count()
         };
         for (i, w) in cells.into_iter().filter(|(_, w)| *w > 0) {
             if at_col > 0 && width.is_some_and(|width| at_col + w > width) {
@@ -318,7 +331,7 @@ fn char_in(
             }
             at_col += w;
         }
-        first += cluster.chars().count();
+        first += chars;
     }
     whole.then_some(first.saturating_sub(1))
 }
@@ -429,7 +442,7 @@ pub(super) fn shown_part<'a>(
     line: &'a Line<'static>,
     width: usize,
     rows: usize,
-    tab_width: usize,
+    tabs: Tabs,
     ends_in_text: bool,
 ) -> Cow<'a, Line<'static>> {
     let cells = width.saturating_mul(rows);
@@ -448,13 +461,16 @@ pub(super) fn shown_part<'a>(
         let ascii = text.bytes().take_while(|b| (b' '..=b'~').contains(b));
         let ascii = ascii.count().saturating_sub(1).min(cells);
         let mut filled = ascii;
+        let mut col = ascii;
         let mut in_text = !text[..ascii].ends_with(' ') && ascii > 0;
         for (at, g) in text[ascii..].grapheme_indices(true) {
-            let takes = cells_at_least(g, width, tab_width);
+            let tab = (g == "\t").then(|| tabs.cells(col));
+            let takes = tab.unwrap_or_else(|| cells_at_least(g, width));
             if takes > 0 && filled >= cells && (in_text || !ends_in_text) {
                 return Cow::Owned(line_start(line, ascii + at));
             }
             filled += takes;
+            col += tab.unwrap_or_else(|| g.chars().count());
             in_text = !g.ends_with(char::is_whitespace);
         }
         if whole {
@@ -482,11 +498,9 @@ fn joined_start(line: &Line<'_>, max: usize) -> (String, bool) {
 /// The fewest cells cluster `g` takes on a row of `width`, however restyling
 /// splits it: a wide one or a sequence of several characters counts one, and
 /// one that ratatui may leave out counts none. That is a control character,
-/// and a part of `g` wider than the row; a character is at most three cells.
-fn cells_at_least(g: &str, width: usize, tab_width: usize) -> usize {
-    if g == "\t" {
-        return tab_width.max(1);
-    }
+/// and a part of `g` wider than the row; a character is at most three cells. A
+/// tab has a count of its own.
+fn cells_at_least(g: &str, width: usize) -> usize {
     let left_out = g.contains(char::is_control) || (g.len() > 1 && 3 * g.chars().count() > width);
     usize::from(!left_out && g.width() > 0)
 }
@@ -509,7 +523,7 @@ fn line_start(line: &Line<'static>, end: usize) -> Line<'static> {
         }
     }
     let plain = line.style == Style::default() && line.alignment.is_none();
-    // Expanding a tab anywhere in a line drops the line's own style.
+    // Drawing a tab anywhere in a line drops the line's own style.
     if plain || tab_after || rest.any(|s| s.content.contains('\t')) {
         return Line::from(spans);
     }
@@ -686,7 +700,7 @@ fn fit_content_rows(box_w: u16, cap: u16, view: &PagerView) -> u16 {
     let cap = cap as usize;
     let mut rows = 0usize;
     for line in &view.lines {
-        rows += visual_rows_capped(line, body_w, view.tab_width, cap.saturating_sub(rows));
+        rows += visual_rows_capped(line, body_w, view.tabs(line), cap.saturating_sub(rows));
         if rows >= cap {
             break;
         }

@@ -57,11 +57,12 @@ pub struct GrepMatch {
 /// What a match's `text` is of its line, by who reads it.
 #[derive(Debug, Clone, Copy)]
 pub enum Lines {
-    /// For a screen: its tabs widened and its control characters drawn
+    /// For a script: its tabs widened and its control characters drawn
     /// ([`sanitize_line`]).
     Drawn,
-    /// For an agent: as the file has it, tabs included (#2003). Whoever
-    /// answers with it escapes its control characters (`mcp::answer`).
+    /// For an agent and the pager: as the file has it, tabs included (#2003).
+    /// Whoever shows it escapes or marks its control characters
+    /// (`mcp::answer`, `ui::hidden`).
     AsFiled,
 }
 
@@ -75,11 +76,11 @@ impl Lines {
 }
 
 impl GrepMatch {
-    /// Render as `path:line:col: text` -- the canonical form
+    /// `path:line:col: `, shown before the text: the canonical form
     /// recognized by spyc's `gf`/`gF` pane-reference jump.
-    pub fn render(&self) -> String {
+    pub fn place(&self) -> String {
         let path = self.path.display();
-        format!("{path}:{}:{}: {}", self.line, self.col, self.text)
+        format!("{path}:{}:{}: ", self.line, self.col)
     }
 }
 
@@ -544,7 +545,7 @@ mod tests {
             text: "fn main() {".to_string(),
             cut: false,
         };
-        assert_eq!(m.render(), "src/main.rs:42:1: fn main() {");
+        assert_eq!(m.place() + &m.text, "src/main.rs:42:1: fn main() {");
     }
 
     #[test]
