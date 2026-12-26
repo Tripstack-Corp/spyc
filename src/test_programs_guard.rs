@@ -34,7 +34,10 @@
 //!   them, only a `#!` string an `fs::write(…)`, `write!`, `writeln!` or
 //!   `.write_all(…)` writes is refused, and `fs::copy` isn't read.
 //!
-//! In spyc's own code, under `src/`, each `fork_lock::forking` is handed
+//! In spyc's own code, under `src/`, std's `spawn()` and `output()` stand
+//! only in the lock: an integration test calls that code in its own process
+//! (`spyc::remote::connect`), where its forks hold a test's program open as a
+//! test's do. Each `fork_lock::forking` is handed
 //! `|| x.spawn()`, a built command and nothing more, and a
 //! `fork_lock::writing` stands only in a file [`PRODUCTION_WRITES`] names,
 //! calling only what it lists. Neither is imported, so every call names the
@@ -45,6 +48,8 @@
 //!
 //! What it doesn't see:
 //!
+//! - a `status()` in spyc's own code, a name its own types use too, and
+//!   spyc-jar's starts;
 //! - a bare name a variable or a constant holds, and one the library's own
 //!   tests start;
 //! - a program written as bytes with no `#!` line and then made executable,
@@ -112,6 +117,8 @@ struct Checker<'a> {
     in_test: usize,
     /// Inside the arguments of a write.
     in_write: bool,
+    /// Inside what the lock is handed.
+    in_lock: bool,
     refused: Vec<String>,
     /// Starts and writes seen in test code, so a reading that finds nothing
     /// fails.
@@ -329,6 +336,15 @@ impl<'ast> Visit<'ast> for Checker<'_> {
         let name = call.method.to_string();
         let at = call.method.span();
         match name.as_str() {
+            "spawn" | "output" if call.args.is_empty() && !self.active() && !self.in_lock => {
+                self.refuse(
+                    at,
+                    &format!(
+                        "`.{name}()` in spyc's own code forks without the lock, in a test's process \
+                         too: `fork_lock::forking(|| command.spawn())`"
+                    ),
+                );
+            }
             "spawn" | "status" | "output" if call.args.is_empty() => {
                 self.refuse_in_test(
                     at,
@@ -360,6 +376,10 @@ impl<'ast> Visit<'ast> for Checker<'_> {
             Some(which @ ("forking" | "writing")) if parent("fork_lock") => {
                 let which = which.to_string();
                 self.lock(&which, at, &call.args);
+                let was = std::mem::replace(&mut self.in_lock, true);
+                syn::visit::visit_expr_call(self, call);
+                self.in_lock = was;
+                return;
             }
             Some(name) if WRITERS.contains(&name) => {
                 self.count();
@@ -434,6 +454,7 @@ fn check(path: &str, src: &str, reading: Reading) -> (Vec<String>, usize, usize)
         in_writer: false,
         in_test: 0,
         in_write: false,
+        in_lock: false,
         refused: Vec::new(),
         seen: 0,
         production: 0,
