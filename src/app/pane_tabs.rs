@@ -110,13 +110,19 @@ impl App {
 
     /// What a key typed to the active tab, which has exited, flashes. A restart
     /// is refused beside a program whose end wasn't seen while it may run
-    /// (#1851), so it is promised outright only once that end was (#2571).
+    /// (#1851), so it is promised outright only once that end was, and not at
+    /// all when neither a program nor a jar is there to look for (#2571).
     pub(super) fn exited_hint(&self) -> &'static str {
         use crate::pane::earlier::Earlier;
         let tabs = self.runtime.project().pane_tabs.as_ref();
         match tabs.map(|t| t.active().earlier()) {
             None | Some(Earlier::None | Earlier::Ended) => {
                 "pane exited — `^a R` to restart, `^a x` to close"
+            }
+            Some(Earlier::Unknown { .. } | Earlier::Starting { .. })
+                if tabs.is_some_and(|t| self.held_jar_of(t.active_index()).is_none()) =>
+            {
+                "pane exited — it can't be restarted: nothing names the program it had; `^a x` closes it"
             }
             Some(_) => {
                 "pane exited — `^a R` restarts it once its program has ended, `^a x` closes it"
