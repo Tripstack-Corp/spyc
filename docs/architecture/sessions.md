@@ -611,8 +611,10 @@ took the session. A claim that can't be written makes a copy too
 (`Taken::Unclaimed`, #2476), with nobody known to have the session: its
 programs may run in jars no spyc owns, so each tab of that copy keeps what the
 record says of its program, and neither the copy's own start of it nor `^a R`
-starts one beside a program that still runs (`beside_its_original`,
-SPYC-TRAP `jar-never-twice`). A claim stays while its spyc lives, so a restore
+starts one beside a program that still runs, or may (`CopyOf::holds_beside_the_original`,
+`beside_its_original`, SPYC-TRAP `jar-never-twice`). Those refuse for the copy
+before a start of its own would, since that one's refusal names a `kill`, and
+the program is the original's. A claim stays while its spyc lives, so a restore
 that read the record before that spyc's first save of it is refused too; a
 restore that stops before it acts gives its claim up, and a claim whose spyc
 has gone is passed. A spyc's own claim never refuses it. A restore that leaves

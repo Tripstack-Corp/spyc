@@ -120,15 +120,16 @@ fn copy_headline(name: &str, taken: Taken, pid: Option<u32>, by: Option<&str>) -
         (Taken::Unclaimed, _) => "as no claim on it could be made".to_owned(),
     };
     // Nobody is known to have it, so what brings it back is said (#2476).
-    let back = if taken == Taken::Unclaimed {
+    let here = if taken == Taken::Unclaimed {
         format!(
-            "; once spyc can write to its state folder, quit and `spyc -r` takes it back ({})",
+            "nothing the original may still run was started; once spyc can write to its state \
+             folder, quit and `spyc -r` takes it back ({})",
             by.unwrap_or("its claim failed")
         )
     } else {
-        String::new()
+        "its agents start fresh here".to_owned()
     };
-    format!("restored a copy of {name}, {whose} — its agents start fresh here{back}")
+    format!("restored a copy of {name}, {whose} — {here}")
 }
 
 impl App {

@@ -261,22 +261,25 @@ impl App {
     }
 
     /// Why a restart of the tab at `idx` starts nothing: it is one a copy
-    /// holds, and the original's program still runs (#2476). Its start would
-    /// refuse too, and leave the tab saying nothing of the copy.
+    /// holds, and the original's program, or what that left, still runs, or
+    /// may (#2476). Its start would refuse too, but offer a `kill` for what is
+    /// the original's.
     pub(super) fn beside_its_original(&self, idx: usize) -> Option<String> {
-        use crate::pane::earlier::Earlier;
         let tabs = self.runtime.project().pane_tabs.as_ref()?;
         tabs.tabs().get(idx)?.info.copy_of.as_ref()?;
-        let Earlier::Ran { program, .. } = self.earlier_of(idx) else {
-            return None;
+        let beside = self.earlier_of(idx).shown_ended().err()?;
+        let what = match beside.program {
+            Some(program) if crate::pane::jar::runs(program) => {
+                format!("the original's program still runs (pid {})", program.pid)
+            }
+            // Its pid may be another's by now, so nothing is named.
+            Some(_) => "something the original's program left may still run".to_owned(),
+            None => "nothing shows whether the original's program has ended".to_owned(),
         };
-        crate::pane::jar::runs(program).then(|| {
-            format!(
-                "restart: nothing was started; this tab is a copy, and the original's program \
-                 still runs (pid {}): quit, then `spyc -r` takes the original session back",
-                program.pid
-            )
-        })
+        Some(format!(
+            "restart: nothing was started; this tab is a copy, and {what}: quit, then `spyc -r` \
+             takes the original session back"
+        ))
     }
 
     /// The tab at `idx` as a session save would record it now: the save gives

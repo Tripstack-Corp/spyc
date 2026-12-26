@@ -22,7 +22,9 @@ mod take;
 mod unsent;
 
 use plans::{TabPlans, restore_plans};
-use shell_tab::{CopyOf, copy_of, unstarted_agent, unstarted_in_a_copy, unstarted_unclaimed};
+use shell_tab::{
+    CopyOf, copy_of, may_run_on, unstarted_agent, unstarted_in_a_copy, unstarted_unclaimed,
+};
 use unsent::{BackFrom, ComesBack};
 
 impl App {
@@ -173,11 +175,13 @@ impl App {
         let here = shell.as_deref().unwrap_or_default();
         // Held as the copy would start it, fresh, so `^a R` sends the prompt
         // and continues no conversation.
-        if let Some(copy) = copy_of
-            .filter(|copy| tab.copy_of.is_none() && copy.holds_an_agent(tab, shell.as_deref()))
-        {
+        if let Some(copy) = copy_of.filter(|copy| {
+            tab.copy_of.is_none()
+                && (copy.holds_an_agent(tab, shell.as_deref())
+                    || copy.holds_beside_the_original(tab))
+        }) {
             let why = if copy.unclaimed {
-                unstarted_unclaimed(&copy.host, true)
+                unstarted_unclaimed(&copy.host, tab)
             } else {
                 unstarted_agent(&copy.host, tab)
             };
@@ -200,11 +204,12 @@ impl App {
         let (command, start) = match start {
             Ok(start) => start,
             Err(host) => {
-                let agent = tab.is_an_agents();
-                let why = if copy_of.is_some_and(|copy| copy.unclaimed) {
-                    unstarted_unclaimed(host, agent)
+                // Only a copy made without a claim keeps what the original ran.
+                let unclaimed = copy_of.is_some_and(|copy| copy.unclaimed) || may_run_on(tab);
+                let why = if unclaimed {
+                    unstarted_unclaimed(host, tab)
                 } else {
-                    unstarted_in_a_copy(host, agent)
+                    unstarted_in_a_copy(host, tab.is_an_agents())
                 };
                 return self.open_unstarted_tab(tab, &tab.command, cwd, Some(host), &why);
             }
