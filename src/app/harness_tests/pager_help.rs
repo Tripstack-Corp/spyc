@@ -147,3 +147,24 @@ fn a_columns_help_gives_back_no_older_view() {
         assert_eq!(now, Some("b's page"));
     });
 }
+
+/// `Esc` in the help over a split's preview closes the help alone.
+#[test]
+fn a_previews_help_leaves_its_split_open() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let project = app.state.active_project_mut();
+        project.vsplit = Some(state::VSplit {
+            mode: state::VsplitMode::TopOnly,
+            focus: state::Side::Right,
+            width_pct: 50,
+        });
+        app.view.project_mut().right_pager = Some(doc("a preview"));
+        press(&mut app, KeyCode::Char('H'));
+        assert_eq!(app.active_pager_ref().unwrap().title, PAGER_HELP_TITLE);
+        press(&mut app, KeyCode::Esc);
+        assert!(app.view.project().pager.is_none());
+        assert_eq!(app.active_pager_ref().unwrap().title, "a preview");
+    });
+}

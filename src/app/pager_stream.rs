@@ -244,9 +244,9 @@ impl App {
     ///
     /// id-gate: if the view slot whose `stream_id` matches this stream is gone
     /// (closed / replaced), the stream is dropped and its worker exits on its
-    /// next send. Exception: if the stream pager is temporarily stashed behind
-    /// the help (`pager_help_stash`, `scroll_pager_help_stash`), the worker is
-    /// left running — its buffered output drains when help closes.
+    /// next send. Exception: while the help covers the stream's pager
+    /// ([`PagerView::covered`](crate::ui::pager::PagerView::covered)), the worker
+    /// is left running — its buffered output drains when help closes.
     fn drain_one_pager_stream(&mut self, is_scroll: bool) -> bool {
         let stream_id = if is_scroll {
             self.runtime
@@ -262,16 +262,16 @@ impl App {
         // Find which view slot holds the pager for this stream.
         let Some(in_scroll) = self.stream_slot(id) else {
             // No slot holds this stream's pager: it was closed or replaced.
-            // Exception: it may be stashed behind its slot's help. If so, leave
+            // Exception: its slot's help may cover it. If so, leave
             // the stream alive — the worker keeps buffering and drains when the
             // help is dismissed and the pager returns.
             let project = self.view.project();
-            let stash = if is_scroll {
-                &project.scroll_pager_help_stash
+            let slot = if is_scroll {
+                &project.scroll_pager
             } else {
-                &project.pager_help_stash
+                &project.pager
             };
-            if stash.as_ref().is_some_and(|p| p.stream_id == Some(id)) {
+            if slot.as_ref().is_some_and(|p| p.stream_under() == Some(id)) {
                 return false;
             }
             if is_scroll {
@@ -488,6 +488,10 @@ mod tests {
         v
     }
 
+    fn help_over(view: PagerView) -> PagerView {
+        PagerView::new_plain("help", Vec::<String>::new()).over(Some(Box::new(view)))
+    }
+
     fn with_app(f: impl FnOnce(&mut App)) {
         let tmp = tempfile::tempdir().unwrap();
         crate::state::with_state_root(tmp.path(), || {
@@ -579,16 +583,15 @@ mod tests {
     }
 
     /// Regression: pressing `?` (help) while a grep or git-view is scanning must
-    /// not kill the worker. The motion handler stashes the streaming pager in
-    /// `view.pager_help_stash` and replaces `view.pager` with the help view
-    /// (no `stream_id`). `drain_pager_stream` must recognise the stash and
-    /// leave the stream alive so buffered output drains when help is dismissed.
+    /// not kill the worker. The help view that replaces the streaming pager
+    /// covers it and has no `stream_id` of its own. `drain_pager_stream` must
+    /// see what it covers and leave the stream alive so buffered output drains
+    /// when help is dismissed.
     #[test]
     fn help_overlay_preserves_in_flight_overlay_stream() {
         with_app(|app| {
             // Stream pager hidden behind the help overlay.
-            app.view.project_mut().pager_help_stash = Some(pager_with_stream_id(1));
-            app.view.project_mut().pager = Some(PagerView::new_plain("help", Vec::<String>::new()));
+            app.view.project_mut().pager = Some(help_over(pager_with_stream_id(1)));
             app.runtime.project_mut().pager_stream = Some(Box::new(FakeStream {
                 id: 1,
                 outcome: Some(DrainOutcome::Changed),
@@ -606,14 +609,12 @@ mod tests {
         });
     }
 
-    /// The same under a scrollback's help (`H`), which has a stash of its own:
-    /// a transcript that lands while it shows is there when it closes.
+    /// The same under a scrollback's help (`H`), in a slot of its own: a
+    /// transcript that lands while it shows is there when it closes.
     #[test]
     fn a_scrollbacks_help_preserves_its_stream() {
         with_app(|app| {
-            let project = app.view.project_mut();
-            project.scroll_pager_help_stash = Some(pager_with_stream_id(1));
-            project.scroll_pager = Some(PagerView::new_plain("help", Vec::<String>::new()));
+            app.view.project_mut().scroll_pager = Some(help_over(pager_with_stream_id(1)));
             app.runtime.project_mut().scroll_stream = Some(Box::new(FakeStream {
                 id: 1,
                 outcome: Some(DrainOutcome::Changed),
@@ -622,7 +623,8 @@ mod tests {
             assert!(!app.drain_pager_stream(), "it is behind the help");
 
             let project = app.view.project_mut();
-            project.scroll_pager = project.scroll_pager_help_stash.take();
+            let help = project.scroll_pager.take().unwrap();
+            project.scroll_pager = help.covered.map(|view| *view);
             assert!(app.drain_pager_stream());
             let view = app.view.project().scroll_pager.as_ref().unwrap();
             assert_eq!(view.lines.len(), 1);

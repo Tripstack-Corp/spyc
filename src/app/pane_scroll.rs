@@ -173,7 +173,7 @@ impl App {
         // `pager_stream`, which is for overlay grep / git-view). (The stream
         // lives here, not on the `pane::TabEntry`, per the one-way `app → pane`
         // rule.)
-        if let Some(id) = view.stream_id
+        if let Some(id) = view.stream_under()
             && self
                 .runtime
                 .project()
@@ -210,7 +210,7 @@ impl App {
         // Pull the parked stream (if any) back into the live slot by id so it
         // resumes draining (`tabs` borrow ends at the `take` above). Scroll
         // pagers always use `scroll_stream`.
-        if let Some(id) = view.stream_id
+        if let Some(id) = view.stream_under()
             && let Some(stream) = self.runtime.project_mut().stashed_pager_streams.remove(&id)
         {
             self.runtime.project_mut().scroll_stream = Some(stream);
@@ -231,7 +231,7 @@ impl App {
                     .filter_map(|e| {
                         e.stashed_scrollback_pager
                             .as_ref()
-                            .and_then(|v| v.stream_id)
+                            .and_then(PagerView::stream_under)
                     })
                     .collect()
             })

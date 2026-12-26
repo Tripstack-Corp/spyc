@@ -43,22 +43,16 @@ impl App {
         // overlay does, so the bottom pane (claude / zsh) keeps running visibly
         // below. The pager's own title bar provides the visual identity; status
         // / prompt rows aren't drawn behind it. While the pager-help overlay is
-        // open, the underlying pager (stashed for restore on dismiss) still
-        // owns its slot — peek into the stash so the user doesn't see the pane
+        // open, the pager it covers (given back on dismiss) still owns its
+        // slot — draw that under it so the user doesn't see the pane
         // "jump" back to live-pty / file-list rendering for the lifetime of the
         // help overlay.
-        let in_help = self.pager_help_is_open();
         if self.top_pane_pager_is_open() {
             // Same spyc-unit region as the `;cmd` overlay above (see the
             // `top_unit` note); anchoring at `status.y` panics under
             // `status_position = "bottom"`.
             let top_area = layout.top_unit;
-            let underlying = if in_help {
-                self.view.project().pager_help_stash.as_ref()
-            } else {
-                self.view.project().pager.as_ref()
-            };
-            if let Some(view) = underlying {
+            if let Some(view) = self.top_pager_under_help() {
                 crate::ui::pager::render(frame, top_area, view, &self.view.theme);
                 // The pager lives in the left (or only) column (`overlay_column`)
                 // and fades whenever that column lacks the keys, as the list it
@@ -96,7 +90,8 @@ impl App {
             // top of the just-drawn slot before returning. The
             // standard branch's centred-overlay tail (further down)
             // never runs in this path.
-            if in_help && let Some(help) = self.view.project().pager.as_ref() {
+            let top = self.view.project().pager.as_ref();
+            if let Some(help) = top.filter(|view| view.is_help()) {
                 crate::ui::pager::render(frame, frame.area(), help, &self.view.theme);
             }
             return;
@@ -240,24 +235,21 @@ impl App {
         }
     }
 
-    /// The pager-help overlay is up; the pager it covers is stashed.
-    fn pager_help_is_open(&self) -> bool {
-        self.view
-            .project()
-            .pager
-            .as_ref()
-            .is_some_and(|v| v.title == crate::ui::pager::PAGER_HELP_TITLE)
+    /// The top pager, or the one its help covers.
+    fn top_pager_under_help(&self) -> Option<&crate::ui::pager::PagerView> {
+        let view = self.view.project().pager.as_ref()?;
+        if view.is_help() {
+            view.covered.as_deref()
+        } else {
+            Some(view)
+        }
     }
 
-    /// A `TopPane` pager (`D`) owns the spyc unit, counting one the pager-help
-    /// overlay has stashed.
+    /// A `TopPane` pager (`D`) owns the spyc unit, counting one that the
+    /// pager-help overlay covers.
     fn top_pane_pager_is_open(&self) -> bool {
-        if self.pager_help_is_open() {
-            self.view.project().pager_help_stash.as_ref()
-        } else {
-            self.view.project().pager.as_ref()
-        }
-        .is_some_and(|v| matches!(v.mount, crate::ui::pager::Mount::TopPane))
+        self.top_pager_under_help()
+            .is_some_and(|v| matches!(v.mount, crate::ui::pager::Mount::TopPane))
     }
 
     /// What the prompt row has to show, if anything. A prompt that draws as a

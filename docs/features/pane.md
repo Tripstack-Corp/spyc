@@ -251,7 +251,7 @@ clipboard writes. How it answers:
     its own help (the keys above + a blurb on the transcript engine),
     shown in the bottom pane; pressing `H` again toggles to the full
     pager-keys help (separate but linked), and `Esc`/`q` returns to the
-    scrollback. (`H` is a no-op in the *generic* overlay pager only when
+    scrollback. Like the scrollback, the help stays with its tab. (`H` is a no-op in the *generic* overlay pager only when
     it's a bottom scrollback — there it's this transcript help.)
 - **^a t** open the active `agy` tab's thinking history in the
   **in-app pager**, in the bottom pane: each turn's prompt (`❯ …`), then

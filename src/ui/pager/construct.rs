@@ -61,6 +61,7 @@ impl PagerView {
             last_content_area: std::cell::Cell::new(ratatui::layout::Rect::ZERO),
             visual: None,
             placement: None,
+            covered: None,
             mount: Mount::Overlay,
             pane_scroll: false,
             pending_scroll_to_bottom: std::cell::Cell::new(false),
@@ -69,6 +70,23 @@ impl PagerView {
             md_fold: None,
             md_kept: Vec::new(),
         }
+    }
+
+    /// This help, opened over `covered` or turned to from another of its pages.
+    #[must_use]
+    pub fn over(mut self, covered: Option<Box<Self>>) -> Self {
+        self.covered = covered;
+        self
+    }
+
+    /// Whether this is the pager's own help, or the scrollback's.
+    pub fn is_help(&self) -> bool {
+        self.title == PAGER_HELP_TITLE || self.title == SCROLLBACK_HELP_TITLE
+    }
+
+    /// The stream that fills this view, or the one under this help.
+    pub fn stream_under(&self) -> Option<u32> {
+        self.covered.as_deref().unwrap_or(self).stream_id
     }
 
     /// Build a pager from plain strings. Each string becomes one
