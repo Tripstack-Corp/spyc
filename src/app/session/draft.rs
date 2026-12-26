@@ -355,4 +355,30 @@ mod tests {
         .map(|info| earlier.leaves_a_doubt(&info));
         assert_eq!(doubts, [false, false, false, true, true, true]);
     }
+
+    /// A tab a restore left unopened has no reads: each of the others' still
+    /// goes to its own tab.
+    #[test]
+    fn an_unopened_tab_takes_no_other_tabs_reads() {
+        let gone = Path::new("/gone");
+        let tab = |id| crate::state::sessions::elsewhere::tab("sh", gone, id, gone);
+        let mut unopened = tab("pane-0");
+        unopened.unopened = true;
+        let tabs = vec![unopened, tab("pane-1")];
+        let mut saved = Manifest::one_project(1, 1, "S", gone.to_path_buf(), tabs);
+        let reads = ProjectReads {
+            tabs: vec![TabReads {
+                conversation: None,
+                claude_home: None,
+                own_claude_home: None,
+                shell: Some(std::process::id()),
+            }],
+            left_picks: None,
+            right_picks: None,
+        };
+        reads.read_into(&mut saved.projects[0], &mut ConversationClaims::new());
+        let here = std::env::current_dir().unwrap();
+        let cwds = saved.projects[0].tabs.iter().map(|tab| tab.cwd.as_path());
+        assert_eq!(cwds.collect::<Vec<_>>(), [gone, here.as_path()]);
+    }
 }
