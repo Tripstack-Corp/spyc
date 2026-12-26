@@ -22,6 +22,27 @@ fn pager_text_for_the_editor(
 }
 
 impl App {
+    /// `y` copies the source of the pager's text and `Y` the text it shows,
+    /// once all of it has come.
+    fn yank_the_whole_view(&mut self, key: char) -> Vec<Effect> {
+        let include_title = self.state.active_project().config.yank.include_pager_title;
+        let Some(view) = active_pager_mut!(self) else {
+            return Vec::new();
+        };
+        if view.waits_for_the_rest(key.encode_utf8(&mut [0; 4])) {
+            return Vec::new();
+        }
+        let (text, what) = if key == 'y' {
+            (view.source_yank_text(include_title), "source")
+        } else {
+            (view.visible_yank_text(include_title), "visible")
+        };
+        vec![Effect::CopyToPagerClipboard {
+            text,
+            ok_msg: format!("yanked {what} to clipboard"),
+        }]
+    }
+
     /// Fall-through: scroll / vi-motion / toggles / close / editor handoff.
     /// A down-scroll in a `^a v` scrollback that had nowhere left to go: leave
     /// scroll mode and snap back to the live pane.
@@ -119,22 +140,7 @@ impl App {
                 // the `view` use above ends.
                 self.dispatch_pager_command(crate::app::pager_stream::PagerStreamCmd::Rerender);
             }
-            KeyCode::Char('y') => {
-                let include_title = self.state.active_project().config.yank.include_pager_title;
-                let text = view.source_yank_text(include_title);
-                return vec![Effect::CopyToPagerClipboard {
-                    text,
-                    ok_msg: "yanked source to clipboard".to_string(),
-                }];
-            }
-            KeyCode::Char('Y') => {
-                let include_title = self.state.active_project().config.yank.include_pager_title;
-                let text = view.visible_yank_text(include_title);
-                return vec![Effect::CopyToPagerClipboard {
-                    text,
-                    ok_msg: "yanked visible to clipboard".to_string(),
-                }];
-            }
+            KeyCode::Char(c @ ('y' | 'Y')) => return self.yank_the_whole_view(c),
             KeyCode::Char('V') => {
                 // Double-tap `V` to select. The first `V` arms a line
                 // placement cursor at the top visible line; the user
@@ -182,6 +188,7 @@ impl App {
                 self.view.needs_full_repaint = true;
                 return sh_c(&format!("{pager_cmd} {path_quoted}"), false);
             }
+            KeyCode::Char('v') if view.waits_for_the_rest("v") => {}
             KeyCode::Char('v') => {
                 let argv = shell::resolve_editor();
                 if argv.is_empty() {

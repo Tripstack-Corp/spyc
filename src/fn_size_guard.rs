@@ -44,7 +44,7 @@ const FUNCTION: Rule = Rule {
         ("src/app/pager_handler/file_view.rs::build_view_of", 151),
         (
             "src/app/pager_handler/motion.rs::App::handle_pager_motion",
-            211,
+            196,
         ),
         ("src/app/prompt.rs::App::dispatch_prompt", 151),
         ("src/app/render/overlays.rs::App::render_image_gallery", 129),

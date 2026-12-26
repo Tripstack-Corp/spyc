@@ -274,10 +274,12 @@ fn render_single_column(frame: &mut Frame, content_area: Rect, view: &PagerView,
                     Some(time) if time_w > 0 && piece_idx == 0 => format!("{time:<time_w$}"),
                     _ => " ".repeat(time_w),
                 };
-                let number = if number_w > 0 && piece_idx == 0 {
+                // No number while lines are still to come above: they count
+                // from the first.
+                let number = if number_w > 0 && piece_idx == 0 && !view.more_above {
                     format!("{:>width$} ", abs_idx + 1, width = number_w - 1)
                 } else {
-                    // Continuation row: blank gutter so wrap pieces
+                    // Continuation row too: blank gutter so wrap pieces
                     // visually align with the source line's indent.
                     " ".repeat(number_w)
                 };

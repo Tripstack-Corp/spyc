@@ -578,7 +578,7 @@ impl PagerView {
             });
         }
         match &self.search {
-            Search::Off => None,
+            Search::Off => self.top_so_far().map(str::to_owned),
             Search::Typing { query, backward } => {
                 Some(format!("{}{query}_", search_sigil(*backward)))
             }

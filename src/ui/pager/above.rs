@@ -105,6 +105,21 @@ impl PagerView {
         }
     }
 
+    /// What the footer says with the first line there is on the top row, while
+    /// more is to come above it.
+    pub(super) fn top_so_far(&self) -> Option<&'static str> {
+        (self.more_above && self.scroll == 0).then_some(MORE_ABOVE)
+    }
+
+    /// Whether what `key` does has to wait for the lines still to come, which
+    /// it then says: it takes the whole view, or counts from its first line.
+    pub fn waits_for_the_rest(&mut self, key: &str) -> bool {
+        if self.more_above {
+            self.flash = Some(format!("{key} waits: older lines are still loading"));
+        }
+        self.more_above
+    }
+
     /// Say, after going to the top, that it isn't the last of it.
     pub(super) fn say_if_more_above(&mut self) {
         if self.more_above {
