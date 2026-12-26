@@ -173,6 +173,8 @@ pub struct MenuState {
     /// A make menu's targets and the filter typed over them, which its rows
     /// are rebuilt from; `None` in any other menu.
     pub(super) make: Option<super::make_menu::MakeMenu>,
+    /// What its rows act on in the list; `None` in a menu of anything else.
+    pub(super) about: Option<super::menus::About>,
 }
 
 /// A brief spice-heat border-pulse flash, the visual bell. `start` times the

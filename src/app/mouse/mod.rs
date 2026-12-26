@@ -946,6 +946,9 @@ impl super::App {
     pub(super) fn fire_chord_row(&mut self, index: usize) -> Vec<Effect> {
         use super::HintEntry;
         use crate::keymap::ChordEntry;
+        if self.closed_a_menu_of_elsewhere() {
+            return Vec::new();
+        }
         // The entry, and the key that does the same, named once the row has
         // fired, so it can be typed next time.
         let Some((entry, key, label)) = self.view.chord_hint.as_ref().and_then(|hint| {
