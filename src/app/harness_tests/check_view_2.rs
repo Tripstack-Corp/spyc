@@ -55,7 +55,7 @@ fn a_part_moves_nothing_whatever_was_pressed() {
     for seed in 1..=70_u64 {
         loading(|app, parts, _| {
             let mut dice = Dice(seed * 0x9e37_79b9);
-            let mut from = 2400;
+            let mut from: usize = 2400;
             let mut pressed = String::new();
             while from > 0 {
                 let mut to_the_top = false;
