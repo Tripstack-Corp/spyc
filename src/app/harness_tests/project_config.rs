@@ -75,7 +75,9 @@ fn a_project_file_configures_the_project_it_names() {
                 "keymap = [\"map j unix make %\"]\n[pane]\ntabs = [\"cat\"]\n",
             );
             std::fs::write(t.z_home.join(".spycrc.toml"), "[pane]\ntabs = [\"sh\"]\n").unwrap();
+            std::fs::write(t.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
             open(&mut t.app, &t.z_home);
+            t.app.land_started_pane();
             let app = &t.app;
             assert!(!asks_consent(app), "the user's own file asked for consent");
             assert_eq!(

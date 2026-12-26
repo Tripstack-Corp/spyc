@@ -1,4 +1,5 @@
 //! Pane-scoped home and session binding at the actual App call sites.
+use super::jar_start::short_dir;
 use super::*;
 use std::path::{Path, PathBuf};
 
@@ -7,7 +8,7 @@ pub(super) const SID: &str = "019e8b21-9e7c-7553-a118-d1cdada725fd";
 pub(super) fn launch(app: &mut App, cwd: &Path, home: &Path) {
     std::fs::create_dir_all(home).unwrap();
     let command = fake_agent(cwd, "codex").display().to_string();
-    assert!(app.open_pane_tab_in_home(&command, cwd, Some(home)));
+    assert!(app.open_landed_tab_in_home(&command, cwd, Some(home)));
     agent_argv(cwd, "codex");
     let child_home = std::fs::read_to_string(cwd.join("codex.argv.home")).unwrap();
     assert_eq!(
@@ -39,11 +40,11 @@ fn wait_for_scan(app: &mut App) {
 
 #[test]
 fn codex_home_is_captured_and_preserved_by_fork_restore_and_both_restarts() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let cwd = tmp.path().canonicalize().unwrap();
         let home = cwd.join("custom");
-        let mut app = App::test_app(cwd.clone());
+        let mut app = App::test_app_in_jars(cwd.clone(), &tmp);
         launch(&mut app, &cwd, &home);
         app.runtime
             .project_mut()
@@ -54,6 +55,7 @@ fn codex_home_is_captured_and_preserved_by_fork_restore_and_both_restarts() {
             .codex_session_id = Some(SID.into());
 
         app.fork_active_tab();
+        app.land_started_pane();
         assert_eq!(agent_argv(&cwd, "codex"), ["--no-daemon", "fork", SID]);
         assert_eq!(
             std::fs::read_to_string(cwd.join("codex.argv.home"))
@@ -64,6 +66,7 @@ fn codex_home_is_captured_and_preserved_by_fork_restore_and_both_restarts() {
         std::fs::remove_file(cwd.join("codex.argv")).unwrap();
 
         app.restart_active_tab_now();
+        app.land_started_pane();
         agent_argv(&cwd, "codex");
         assert_eq!(
             app.runtime
@@ -97,6 +100,7 @@ fn codex_home_is_captured_and_preserved_by_fork_restore_and_both_restarts() {
             .pane
             .end_for_restart();
         assert!(app.spawn_agent_into_tab(1, &command, &cwd, None));
+        app.land_started_pane();
         agent_argv(&cwd, "codex");
         assert_eq!(
             std::fs::read_to_string(cwd.join("codex.argv.home"))
@@ -112,6 +116,7 @@ fn codex_home_is_captured_and_preserved_by_fork_restore_and_both_restarts() {
             "active_tab":0,"pane_height_pct":50,"pane_focused":true
         }));
         app.restore_session(&session);
+        app.land_started_pane();
         assert_eq!(agent_argv(&cwd, "codex"), ["--no-daemon", "resume", SID]);
         assert_eq!(
             std::fs::read_to_string(cwd.join("codex.argv.home"))
@@ -135,12 +140,12 @@ fn codex_home_is_captured_and_preserved_by_fork_restore_and_both_restarts() {
 
 #[test]
 fn codex_scan_keeps_claims_separate_for_two_homes_in_one_cwd() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let cwd = tmp.path().canonicalize().unwrap();
         let first = cwd.join("first");
         let second = cwd.join("second");
-        let mut app = App::test_app(cwd.clone());
+        let mut app = App::test_app_in_jars(cwd.clone(), &tmp);
         launch(&mut app, &cwd, &first);
         launch(&mut app, &cwd, &second);
         app.runtime
@@ -165,11 +170,11 @@ fn codex_scan_keeps_claims_separate_for_two_homes_in_one_cwd() {
 
 #[test]
 fn codex_scan_cannot_pin_a_replacement_pane_from_an_old_snapshot() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let cwd = tmp.path().canonicalize().unwrap();
         let home = cwd.join("custom");
-        let mut app = App::test_app(cwd.clone());
+        let mut app = App::test_app_in_jars(cwd.clone(), &tmp);
         launch(&mut app, &cwd, &home);
         rollout(&home, "old pane");
         app.kick_codex_session_scan();
@@ -197,11 +202,11 @@ fn codex_scan_cannot_pin_a_replacement_pane_from_an_old_snapshot() {
 
 #[test]
 fn codex_scrollback_reads_only_the_active_panes_home() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let cwd = tmp.path().canonicalize().unwrap();
         let home = cwd.join("custom");
-        let mut app = App::test_app(cwd.clone());
+        let mut app = App::test_app_in_jars(cwd.clone(), &tmp);
         launch(&mut app, &cwd, &home);
         rollout(&home, "this pane's custom history");
         app.runtime
@@ -244,7 +249,7 @@ fn codex_scrollback_reads_only_the_active_panes_home() {
 #[test]
 fn codex_home_is_the_environment_after_shell_rc() {
     use std::os::unix::fs::PermissionsExt;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let cwd = tmp.path().canonicalize().unwrap();
         let after_rc = cwd.join("after-rc");
@@ -261,9 +266,9 @@ fn codex_home_is_the_environment_after_shell_rc() {
         .unwrap();
         std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
         crate::shell::with_test_shell(shell.to_str().unwrap(), || {
-            let mut app = App::test_app(cwd.clone());
+            let mut app = App::test_app_in_jars(cwd.clone(), &tmp);
             let command = format!("{} resume {SID}", fake_agent(&cwd, "codex").display());
-            assert!(app.open_pane_tab_in(&command, &cwd));
+            assert!(app.open_landed_tab_in(&command, &cwd));
             agent_argv(&cwd, "codex");
             if app
                 .runtime
@@ -303,6 +308,7 @@ fn codex_home_is_the_environment_after_shell_rc() {
             .unwrap();
             std::fs::remove_file(cwd.join("codex.argv")).unwrap();
             app.fork_active_tab();
+            app.land_started_pane();
             agent_argv(&cwd, "codex");
             assert_eq!(
                 std::fs::read_to_string(cwd.join("codex.argv.home"))
@@ -312,6 +318,7 @@ fn codex_home_is_the_environment_after_shell_rc() {
             );
             std::fs::remove_file(cwd.join("codex.argv")).unwrap();
             app.restart_active_tab_now();
+            app.land_started_pane();
             agent_argv(&cwd, "codex");
             assert_eq!(
                 std::fs::read_to_string(cwd.join("codex.argv.home"))
@@ -325,10 +332,10 @@ fn codex_home_is_the_environment_after_shell_rc() {
 
 #[test]
 fn codex_without_a_known_home_cannot_fork_or_restart_into_another_home() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let cwd = tmp.path().canonicalize().unwrap();
-        let mut app = App::test_app(cwd.clone());
+        let mut app = App::test_app_in_jars(cwd.clone(), &tmp);
         launch(&mut app, &cwd, &cwd.join("custom"));
         let info = app
             .runtime

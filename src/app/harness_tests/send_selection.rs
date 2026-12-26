@@ -1,6 +1,7 @@
 //! `^a s` (`send_selection_to_pane`) against a real pane child: what the
 //! agent actually receives, not what the effect claims to carry.
 
+use super::jar_start::short_dir;
 use super::*;
 
 /// #9: a path under the pane's own cwd goes out relative to THAT cwd, and
@@ -10,7 +11,7 @@ use super::*;
 /// wrong directory from inside the worktree.
 #[test]
 fn send_selection_anchors_on_the_panes_cwd_not_project_home() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let root = std::fs::canonicalize(tmp.path()).unwrap();
         let home = root.join("proj");
@@ -22,14 +23,14 @@ fn send_selection_anchors_on_the_panes_cwd_not_project_home() {
         std::fs::write(&outside, "y").unwrap();
         let got = root.join("got.txt");
 
-        let mut app = App::test_app(home.clone());
+        let mut app = App::test_app_in_jars(home.clone(), &tmp);
         app.state.active_project_mut().home = Some(home);
         let cmd = format!(
             "cat > {}",
             crate::shell::shell_quote(&got.to_string_lossy())
         );
         assert!(
-            app.open_pane_tab_in(&cmd, &wt),
+            app.open_landed_tab_in(&cmd, &wt),
             "pane spawned in the worktree"
         );
         app.state.active_project_mut().left.picks.insert(&inside);
@@ -63,7 +64,7 @@ fn send_selection_anchors_on_the_panes_cwd_not_project_home() {
 /// and `sub/f.txt` would resolve to `sub/sub/f.txt`.
 #[test]
 fn a_pane_that_changed_directory_gets_paths_from_where_it_is_now() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let root = std::fs::canonicalize(tmp.path()).unwrap();
         let wt = root.join("wt");
@@ -72,14 +73,14 @@ fn a_pane_that_changed_directory_gets_paths_from_where_it_is_now() {
         std::fs::write(&inside, "x").unwrap();
         let got = root.join("got.txt");
 
-        let mut app = App::test_app(wt.clone());
+        let mut app = App::test_app_in_jars(wt.clone(), &tmp);
         app.state.active_project_mut().home = Some(wt.clone());
         let child = format!(
             "cd sub && exec cat > {}",
             crate::shell::shell_quote(&got.to_string_lossy())
         );
         let cmd = format!("sh -c {}", crate::shell::shell_quote(&child));
-        assert!(app.open_pane_tab_in(&cmd, &wt));
+        assert!(app.open_landed_tab_in(&cmd, &wt));
         app.state.active_project_mut().left.picks.insert(&inside);
 
         // Wait until the child has actually moved before sending.
@@ -110,7 +111,7 @@ fn a_pane_that_changed_directory_gets_paths_from_where_it_is_now() {
 #[cfg(unix)]
 #[test]
 fn a_directory_gets_a_trailing_slash_and_a_symlink_to_one_does_not() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let root = std::fs::canonicalize(tmp.path()).unwrap();
         let wt = root.join("wt");
@@ -119,14 +120,14 @@ fn a_directory_gets_a_trailing_slash_and_a_symlink_to_one_does_not() {
         std::fs::write(wt.join("f.txt"), "x").unwrap();
         let got = root.join("got.txt");
 
-        let mut app = App::test_app(wt.clone());
+        let mut app = App::test_app_in_jars(wt.clone(), &tmp);
         app.state.active_project_mut().left.listing = crate::fs::Listing::read(&wt).unwrap();
         app.state.rebuild_rows();
         let cmd = format!(
             "cat > {}",
             crate::shell::shell_quote(&got.to_string_lossy())
         );
-        assert!(app.open_pane_tab_in(&cmd, &wt));
+        assert!(app.open_landed_tab_in(&cmd, &wt));
         for name in ["sub", "link", "f.txt"] {
             app.state
                 .active_project_mut()
@@ -148,13 +149,13 @@ fn a_directory_gets_a_trailing_slash_and_a_symlink_to_one_does_not() {
 /// rather than that they were sent.
 #[test]
 fn a_selection_sent_to_a_tab_whose_program_ended_says_so() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let root = std::fs::canonicalize(tmp.path()).unwrap();
         let picked = root.join("f.txt");
         std::fs::write(&picked, "x").unwrap();
-        let mut app = App::test_app(root.clone());
-        assert!(app.open_pane_tab_in("true", &root), "pane spawned");
+        let mut app = App::test_app_in_jars(root.clone(), &tmp);
+        assert!(app.open_landed_tab_in("true", &root), "pane spawned");
         crate::patience::until(
             "the tab's program to end",
             std::time::Duration::from_millis(10),

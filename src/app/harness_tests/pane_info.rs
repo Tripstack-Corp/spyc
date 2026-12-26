@@ -233,14 +233,14 @@ struct TwoShells {
 }
 
 fn two_shells(app: &mut App, dir: &std::path::Path) -> TwoShells {
-    assert!(app.open_pane_tab_in("sh", dir));
+    assert!(app.open_landed_tab_in("sh", dir));
     let busy = tabs(app).active().process_id().expect("the shell runs");
     tabs(app)
         .active_mut()
         .send_bytes(format!("{FRONT}\n").as_bytes())
         .unwrap();
     let front = in_front_of_the_pty(app, busy);
-    assert!(app.open_pane_tab_in("sh", dir));
+    assert!(app.open_landed_tab_in("sh", dir));
     let idle = tabs(app).active().process_id().expect("the shell runs");
     let ids = {
         let all = tabs(app).tabs();
@@ -264,10 +264,10 @@ fn two_shells(app: &mut App, dir: &std::path::Path) -> TwoShells {
 /// the foreground; `pane_id` describes another tab; `all` lists both.
 #[test]
 fn get_pane_info_tells_an_agent_what_its_own_and_another_tab_run() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         let shells = two_shells(&mut app, &dir);
         let (own, other) = (shells.ids[0].clone(), shells.ids[1].clone());
         let ask_other = other.clone();
@@ -320,10 +320,10 @@ fn get_pane_info_tells_an_agent_what_its_own_and_another_tab_run() {
 /// why: never answered for the tab the user has focused (#2190).
 #[test]
 fn get_pane_info_from_a_connection_with_no_tab_is_refused() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         two_shells(&mut app, &dir);
         let (error, text) = over_mcp(&mut app, |c| {
             c.initialize(None);

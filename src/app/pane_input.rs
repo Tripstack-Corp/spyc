@@ -278,11 +278,12 @@ mod tests {
         }
     }
     use crate::app::file_ops::FileOutcome;
+    use crate::pane::jar::test_dir::TestDir;
     use std::time::{Duration, Instant};
 
-    fn test_pane(dir: &std::path::Path) -> App {
-        let mut app = App::test_app(dir.to_path_buf());
-        assert!(app.open_pane_tab_in("cat", dir));
+    fn test_pane(dir: &TestDir) -> App {
+        let mut app = App::test_app_in_jars(dir.to_path_buf(), dir);
+        assert!(app.open_landed_tab_in("cat", dir));
         app
     }
 
@@ -315,9 +316,9 @@ mod tests {
 
     #[test]
     fn large_file_pipes_require_confirmation_and_cancel_sends_nothing() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = test_pane(tmp.path());
+            let mut app = test_pane(&tmp);
             for key in [KeyCode::Enter, KeyCode::Esc, KeyCode::Char('n')] {
                 assert!(
                     apply_pipe(
@@ -340,9 +341,9 @@ mod tests {
 
     #[test]
     fn confirmed_pipe_refuses_a_changed_recipient() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = test_pane(tmp.path());
+            let mut app = test_pane(&tmp);
             assert!(
                 apply_pipe(
                     &mut app,
@@ -354,7 +355,7 @@ mod tests {
                 .handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE))
                 .unwrap();
             // Another MCP caller can change the active recipient despite a modal prompt.
-            assert!(app.open_pane_tab_in("cat", tmp.path()));
+            assert!(app.open_landed_tab_in("cat", tmp.path()));
             execute(&mut app, effects);
             assert!(app.flash_text().unwrap().contains("recipient changed"));
         });
@@ -363,10 +364,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_non_reading_real_pty_keeps_input_responsive_and_rejection_keeps_attention() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = crate::app::App::test_app(tmp.path().to_path_buf());
-            assert!(app.open_pane_tab_in(
+            let mut app = crate::app::App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
+            assert!(app.open_landed_tab_in(
                 "/bin/sh -c 'stty raw -echo; printf NON_READING_READY; exec tail -f /dev/null'",
                 tmp.path()
             ));
@@ -519,7 +520,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_confirmed_file_over_the_limit_arrives_complete_with_its_paste_envelope() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
             let source = tmp.path().join("large.txt");
             let received = tmp.path().join("received.txt");
@@ -537,8 +538,8 @@ mod tests {
                 ),
             )
             .unwrap();
-            let mut app = App::test_app(tmp.path().to_path_buf());
-            assert!(app.open_pane_tab_in(&format!("/bin/sh '{}'", script.display()), tmp.path()));
+            let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
+            assert!(app.open_landed_tab_in(&format!("/bin/sh '{}'", script.display()), tmp.path()));
             let deadline = Instant::now() + Duration::from_secs(10);
             loop {
                 let pane = app
@@ -602,9 +603,9 @@ mod tests {
 
     #[test]
     fn accepted_input_commits_prompt_replay_only_after_delivery() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = test_pane(tmp.path());
+            let mut app = test_pane(&tmp);
             app.set_pane_focus(true);
             let paste = app.handle_paste("hello".into());
             assert_eq!(app.state.active_project().pane.pane_prompt_buf, "");

@@ -5,6 +5,7 @@
 //! Every test starts in [`tree`] and moves only its column: nothing here moves
 //! the process cwd.
 
+use super::jar_start::short_dir;
 use super::*;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -81,10 +82,11 @@ fn here(p: &Path) -> bool {
 /// `spyc -c 'cd sub' -c '!touch here'`: the capture runs where the `cd` went.
 #[test]
 fn a_capture_runs_where_an_earlier_cd_went() {
-    let state = tempfile::tempdir().unwrap();
+    let state = short_dir();
     let tree = tree();
     crate::state::with_state_root(state.path(), || {
         let mut app = app_with(tree.path(), &["cd sub", "!touch here"]);
+        app.take_stand_in_jars(&state);
 
         settle_startup(&mut app);
 
@@ -94,6 +96,7 @@ fn a_capture_runs_where_an_earlier_cd_went() {
             "{:?}",
             app.flash_text()
         );
+        app.land_unlanded_capture();
     });
 }
 
@@ -120,10 +123,11 @@ fn a_foreground_command_runs_where_an_earlier_cd_went() {
 /// directory the `cd` went to.
 #[test]
 fn percent_names_the_row_an_earlier_cd_left_the_cursor_on() {
-    let state = tempfile::tempdir().unwrap();
+    let state = short_dir();
     let tree = tree();
     crate::state::with_state_root(state.path(), || {
         let mut app = app_with(tree.path(), &["cd sub", "!touch %.seen"]);
+        app.take_stand_in_jars(&state);
 
         settle_startup(&mut app);
 
@@ -134,6 +138,7 @@ fn percent_names_the_row_an_earlier_cd_left_the_cursor_on() {
             "{:?}",
             app.flash_text()
         );
+        app.land_unlanded_capture();
     });
 }
 
@@ -179,7 +184,7 @@ fn a_grep_searches_from_where_an_earlier_cd_went() {
 fn a_command_after_a_lua_command_waits_for_it_to_land() {
     use crate::lua::LuaWorker;
 
-    let state = tempfile::tempdir().unwrap();
+    let state = short_dir();
     let config = tempfile::tempdir().unwrap();
     let tree = tree();
     std::fs::write(
@@ -192,6 +197,7 @@ fn a_command_after_a_lua_command_waits_for_it_to_land() {
     .unwrap();
     crate::state::with_state_root(state.path(), || {
         let mut app = app_with(tree.path(), &["there", "!touch here"]);
+        app.take_stand_in_jars(&state);
         let (tx, rx) = std::sync::mpsc::channel::<Message>();
         app.runtime.pane_wake_tx = Some(tx.clone());
         app.runtime.lua = Some(LuaWorker::spawn(move || {
@@ -216,6 +222,7 @@ fn a_command_after_a_lua_command_waits_for_it_to_land() {
             "{:?}",
             app.flash_text()
         );
+        app.land_unlanded_capture();
     });
 }
 

@@ -647,15 +647,16 @@ mod drain_tests {
     use super::{CAPTURE_SPILL_MAX, TASK_BUFFER_CAP};
     use crate::app::capture::CaptureSpill;
     use crate::app::{App, TaskStatus};
+    use crate::pane::jar::test_dir::TestDir;
     use crate::pane::pty_host::PtyHost;
     use crate::patience::Patience;
 
     fn with_app(test: impl FnOnce(&mut App)) {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
             let dir = tmp.path().join("w");
             std::fs::create_dir(&dir).unwrap();
-            test(&mut App::test_app(dir));
+            test(&mut App::test_app_in_jars(dir, &tmp));
         });
     }
 
@@ -773,7 +774,7 @@ mod drain_tests {
     #[test]
     fn output_reaches_the_pager_while_the_command_is_still_running() {
         with_app(|app| {
-            app.start_capture("cat", "cat", "cat");
+            app.start_landed_capture("cat", "cat", "cat");
             write_to_capture(app, b"hello\n");
             let answers = drain_capture_until(app, "the output", |a| {
                 pager_rows(a).iter().any(|l| l == "hello")
@@ -791,7 +792,7 @@ mod drain_tests {
     #[test]
     fn a_quiet_capture_draws_only_when_its_clock_changes() {
         with_app(|app| {
-            app.start_capture("cat", "cat", "cat");
+            app.start_landed_capture("cat", "cat", "cat");
             app.runtime.pending_capture.as_mut().unwrap().started = Instant::now();
             assert!(!app.drain_pending_capture(), "nothing new to show");
             assert!(!app.drain_pending_capture(), "still nothing new to show");
@@ -810,7 +811,7 @@ mod drain_tests {
     #[test]
     fn a_clean_exit_closes_the_pager_with_a_tick_and_an_eof_line() {
         with_app(|app| {
-            app.start_capture("printf 'one\\ntwo\\n'", "printf", "printf");
+            app.start_landed_capture("printf 'one\\ntwo\\n'", "printf", "printf");
             let answers = drain_capture_to_exit(app);
             assert_eq!(answers.last(), Some(&true), "the exit frame must draw");
             let view = app.view.project().pager.as_ref().unwrap();
@@ -826,7 +827,7 @@ mod drain_tests {
     #[test]
     fn a_failing_exit_closes_the_pager_with_a_cross_and_its_code() {
         with_app(|app| {
-            app.start_capture("printf 'x\\n'; sleep 0.2; exit 3", "fails", "fails");
+            app.start_landed_capture("printf 'x\\n'; sleep 0.2; exit 3", "fails", "fails");
             drain_capture_until(app, "the output", |a| {
                 pager_rows(a).iter().any(|l| l == "x")
             });
@@ -854,7 +855,7 @@ mod drain_tests {
             );
             let dir = app.state.cur().listing.dir.clone();
             std::fs::write(dir.join("numbers"), numbers).unwrap();
-            app.start_capture("cat numbers", "cat numbers", "cat numbers");
+            app.start_landed_capture("cat numbers", "cat numbers", "cat numbers");
             let mut patience = Patience::new("the capture to finish");
             while app.runtime.pending_capture.is_some() {
                 patience.tick(|| format!("{}; {expected}", seen(app)));
@@ -880,7 +881,7 @@ mod drain_tests {
     #[test]
     fn an_unwritable_spill_falls_back_to_the_live_buffer() {
         with_app(|app| {
-            app.start_capture("printf 'kept\\n'", "kept", "kept");
+            app.start_landed_capture("printf 'kept\\n'", "kept", "kept");
             let capture = app.runtime.pending_capture.as_mut().unwrap();
             let path = capture
                 .full_log
@@ -904,7 +905,7 @@ mod drain_tests {
     #[test]
     fn a_spill_at_its_backstop_stops_growing_and_says_so() {
         with_app(|app| {
-            app.start_capture("printf 'TAIL\\n'", "big", "big");
+            app.start_landed_capture("printf 'TAIL\\n'", "big", "big");
             let capture = app.runtime.pending_capture.as_mut().unwrap();
             let spill = capture.full_log.as_mut().expect("a spill file");
             std::io::Write::write_all(&mut spill.file, b"HEAD\n").unwrap();
@@ -926,7 +927,7 @@ mod drain_tests {
     #[test]
     fn the_pager_follows_output_only_for_a_reader_at_the_bottom() {
         with_app(|app| {
-            app.start_capture("cat", "cat", "cat");
+            app.start_landed_capture("cat", "cat", "cat");
             app.view
                 .project()
                 .pager
@@ -966,7 +967,7 @@ mod drain_tests {
     #[test]
     fn a_backgrounded_capture_flags_new_output_once_and_reports_its_exit() {
         with_app(|app| {
-            app.start_capture("cat; exit 3", "cat", "cat");
+            app.start_landed_capture("cat; exit 3", "cat", "cat");
             app.background_capture();
             assert!(!app.drain_pending_capture(), "no capture is live");
 
@@ -1005,7 +1006,7 @@ mod drain_tests {
     #[test]
     fn a_background_task_that_succeeds_is_marked_exited_zero() {
         with_app(|app| {
-            app.start_capture("true", "true", "true");
+            app.start_landed_capture("true", "true", "true");
             app.background_capture();
             drain_tasks_until(app, "the task to exit", |a| {
                 !matches!(

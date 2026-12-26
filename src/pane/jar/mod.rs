@@ -122,6 +122,8 @@ mod session_start_tests;
 #[cfg(test)]
 mod socket_path_tests;
 #[cfg(test)]
+pub mod stand_in_tests;
+#[cfg(test)]
 mod start_tests;
 #[cfg(test)]
 mod start_token_tests;
@@ -697,6 +699,11 @@ pub fn spawn(
     };
     let _asking = spec.watch.as_ref().map(Watch::reads_while_wanted);
     let socket = place.bindable_socket(&spec.name)?;
+    #[cfg(test)]
+    if stand_in_tests::is_at(place) {
+        let (program, size) = ((argv, env), (rows, cols));
+        return stand_in_tests::spawn(spec, &socket, program, cwd, size, (earlier, forget));
+    }
     // SPYC-TRAP(jar-refused-start-writes-no-token): what `start_program` would
     // refuse is refused here, before the last jar's token is touched.
     let look = || earlier.shown_ended().map_err(anyhow::Error::from);

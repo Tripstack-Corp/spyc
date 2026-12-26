@@ -1,6 +1,7 @@
 //! A startup tab's `agent` hint (#610): a command that wraps an agent is that
 //! agent's tab, run exactly as written.
 
+use super::jar_start::short_dir;
 use super::*;
 use crate::state::sessions::AgentKind;
 
@@ -32,13 +33,14 @@ fn info(app: &App) -> &crate::pane::TabInfo {
 /// nothing to its command, and save keeps it as written.
 #[test]
 fn a_wrapper_tab_is_its_agents_and_runs_as_written() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let state_root = tmp.path().join("state");
     crate::state::with_state_root(&state_root, || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let (cmd, args, pane) = recording_wrapper(&dir);
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         assert!(app.open_pane_tab_as(&cmd, &dir, Some(AgentKind::Codex)));
+        app.land_started_pane();
         let mut patience = crate::patience::Patience::new(
             "the wait in a_wrapper_tab_is_its_agents_and_runs_as_written",
         );
@@ -60,6 +62,7 @@ fn a_wrapper_tab_is_its_agents_and_runs_as_written() {
         // A claude wrapper too: claude's own flag-stripping would take the `-c`.
         let claude = "env sh -c 'exec tail -f /dev/null' claude-wrap";
         assert!(app.open_pane_tab_as(claude, &dir, Some(AgentKind::Claude)));
+        app.land_started_pane();
 
         app.save_session();
         let file = std::fs::read_dir(state_root.join("sessions"))
@@ -80,15 +83,16 @@ fn a_wrapper_tab_is_its_agents_and_runs_as_written() {
 /// Forking would mean adding flags to the wrapper, so it is refused.
 #[test]
 fn a_wrapper_tab_is_not_forked() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         assert!(app.open_pane_tab_as(
             "env sh -c 'exec tail -f /dev/null' claude-wrap",
             &dir,
             Some(AgentKind::Claude)
         ));
+        app.land_started_pane();
         app.runtime
             .project_mut()
             .pane_tabs
@@ -122,14 +126,16 @@ fn a_wrapper_tab_is_not_forked() {
 /// from it, here the `-c` that belongs to `sh`.
 #[test]
 fn a_wrapper_tab_keeps_its_hint_and_command_through_a_respawn() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let cmd = "env sh -c 'exec tail -f /dev/null' claude-wrap";
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         assert!(app.open_pane_tab_as(cmd, &dir, Some(AgentKind::Claude)));
+        app.land_started_pane();
 
         app.restart_active_tab_now();
+        app.land_started_pane();
         assert_eq!(info(&app).agent_hint, Some(AgentKind::Claude), "^a R");
         assert_eq!(info(&app).command, cmd);
 

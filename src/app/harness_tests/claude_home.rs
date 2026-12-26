@@ -4,6 +4,7 @@
 //! and spyc's own home is the default. Every tab here is started by a shell
 //! that sets `CLAUDE_CONFIG_DIR`, so none inherits the developer's.
 
+use super::jar_start::short_dir;
 use super::*;
 use crate::agent::tail::Availability;
 use crate::app::state::agent_hud::Binding;
@@ -79,7 +80,7 @@ pub(super) fn app_with_default(cwd: &Path, default: &Path) -> App {
 /// written. Returns its pane id.
 pub(super) fn claude_tab(app: &mut App, dir: &Path) -> String {
     let command = fake_agent(dir, "claude").display().to_string();
-    assert!(app.open_pane_tab_in(&command, dir));
+    assert!(app.open_landed_tab_in(&command, dir));
     agent_argv(dir, "claude");
     app.runtime
         .project()
@@ -162,6 +163,9 @@ pub(super) fn tick(app: &mut App, ctx: &mut RunCtx) {
     };
     app.drain_landed_work(ctx, &mut terminal, &fg);
     app.settle_before_recv(ctx, &mut terminal, &fg);
+    // A tab that landed has the session saved at once, on a worker, which
+    // would otherwise write it after the test's directory has gone.
+    app.finish_autosave();
 }
 
 /// Settle the loop until the agent HUD reads the reported session's transcript
@@ -194,7 +198,7 @@ fn wait_hud_reads(app: &mut App, home: &Path) {
 fn a_claude_tab_reads_the_home_its_hook_reports_not_the_default() {
     // The loop's settle sets the process-wide mouse mode.
     let _lock = crate::mouse_test_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let (default, profile_b) = (dir.join("default-claude"), dir.join("profile-b"));
@@ -204,6 +208,7 @@ fn a_claude_tab_reads_the_home_its_hook_reports_not_the_default() {
             // The loop's settle moves the process into the focused column, so
             // the app stays where the test process already is.
             let mut app = app_with_default(&std::env::current_dir().unwrap(), &default);
+            app.take_stand_in_jars(&tmp);
             app.view.term_size = (100, 32);
             app.state.active_project_mut().config.mouse.capture = false;
             app.state.active_project_mut().pane.pane_height_pct = 50;
@@ -227,7 +232,7 @@ fn a_claude_tab_reads_the_home_its_hook_reports_not_the_default() {
 /// hook reports names no place and changes nothing, and an absolute one wins.
 #[test]
 fn a_claude_tab_reads_its_launch_home_until_its_hook_reports_one() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let default = dir.join("default-claude");
@@ -237,6 +242,7 @@ fn a_claude_tab_reads_its_launch_home_until_its_hook_reports_one() {
         conversation(&profile_b, &dir, SID, "profile b's conversation", false);
         with_rc_home(&dir, launched.to_str().unwrap(), || {
             let mut app = app_with_default(&dir, &default);
+            app.take_stand_in_jars(&tmp);
             let pane = claude_tab(&mut app, &dir);
             let text = scrollback(&mut app);
             assert!(text.contains("launched conversation"), "{text}");
@@ -265,13 +271,14 @@ fn a_claude_tab_reads_its_launch_home_until_its_hook_reports_one() {
 /// none of its own: its `^a v`, and the conversation a save records.
 #[test]
 fn a_claude_tab_that_names_no_home_reads_spycs_own() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let own = dir.join("spyc-claude-config");
         conversation(&own, &dir, SID, "spyc's own home's conversation", true);
         with_rc_home(&dir, "", || {
             let mut app = app_with_default(&dir, &own);
+            app.take_stand_in_jars(&tmp);
             claude_tab(&mut app, &dir);
             let text = scrollback(&mut app);
             assert!(text.contains("spyc's own home's conversation"), "{text}");
@@ -336,7 +343,7 @@ fn a_restored_claude_tab_resumes_from_the_home_it_was_saved_with() {
 /// default's decoy.
 #[test]
 fn a_restarted_or_forked_claude_tab_keeps_its_reported_home() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let (default, profile_b) = (dir.join("default-claude"), dir.join("profile-b"));
@@ -344,6 +351,7 @@ fn a_restarted_or_forked_claude_tab_keeps_its_reported_home() {
         conversation(&profile_b, &dir, SID, "profile b's conversation", true);
         with_rc_home(&dir, "", || {
             let mut app = app_with_default(&dir, &default);
+            app.take_stand_in_jars(&tmp);
             let pane = claude_tab(&mut app, &dir);
             hook_reports(
                 &mut app,
@@ -353,6 +361,7 @@ fn a_restarted_or_forked_claude_tab_keeps_its_reported_home() {
 
             std::fs::remove_file(dir.join("claude.argv")).unwrap();
             app.restart_active_tab_now();
+            app.land_started_pane();
             agent_argv(&dir, "claude");
             let text = scrollback(&mut app);
             assert!(text.contains("profile b's conversation"), "^a R: {text}");
@@ -373,6 +382,7 @@ fn a_restarted_or_forked_claude_tab_keeps_its_reported_home() {
             );
             std::fs::remove_file(dir.join("claude.argv")).unwrap();
             app.fork_active_tab();
+            app.land_started_pane();
             agent_argv(&dir, "claude");
             let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
             assert_eq!((tabs.tabs().len(), tabs.active_index()), (2, 1));

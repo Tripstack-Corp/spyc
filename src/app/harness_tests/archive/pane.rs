@@ -4,6 +4,7 @@
 //! and outside the archive each still starts where it did.
 
 use super::*;
+use crate::app::harness_tests::jar_start::short_dir;
 
 use crate::app::harness_tests::process_cwd::wait_until_in;
 use crate::config::NewTabCwd;
@@ -48,6 +49,7 @@ fn new_tab(app: &mut App, cmd: &str) {
         "`^a c` asked for more: {:?}",
         app.flash_text()
     );
+    app.land_started_pane();
 }
 
 /// `^a C` with `cmd`, then `Enter` on the cwd it offers, which it hands back.
@@ -58,6 +60,7 @@ fn new_tab_where_offered(app: &mut App, cmd: &str) -> String {
         _ => panic!("`^a C` asked for no cwd: {:?}", app.flash_text()),
     };
     press(app, KeyCode::Enter);
+    app.land_started_pane();
     offered
 }
 
@@ -90,14 +93,14 @@ fn overlay_pid(app: &App) -> u32 {
 /// A canonical temp root holding `pkg.zip` and `work/notes.txt`, with the
 /// state dir isolated inside it, and an app whose column is in `pkg.zip/src/`.
 fn inside_a_mount(test: impl FnOnce(&Path, &mut App)) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let root = std::fs::canonicalize(tmp.path()).unwrap();
     std::fs::create_dir(root.join("work")).unwrap();
     std::fs::write(root.join("work/notes.txt"), "notes\n").unwrap();
     crate::state::with_state_root(&root.join("state"), || {
         let archive = root.join("pkg.zip");
         build_zip(&archive);
-        let mut app = App::test_app(root.clone());
+        let mut app = App::test_app_in_jars(root.clone(), &tmp);
         app.state.active_project_mut().home = None;
         mount_inline(&mut app, &archive, &root.join("staging"));
         app.state.focus_on_path(&archive.join("src"));
@@ -175,6 +178,7 @@ fn a_new_tab_given_no_cwd_inside_an_archive_starts_beside_it() {
     inside_a_mount(|root, app| {
         ask_for_a_tab(app, TAB);
         submit(app, "");
+        app.land_started_pane();
 
         let (pid, recorded) = newest_tab(app);
         wait_until_in(pid, root);
@@ -186,12 +190,12 @@ fn a_new_tab_given_no_cwd_inside_an_archive_starts_beside_it() {
 /// inner one's path is inside the outer.
 #[test]
 fn a_new_tab_inside_a_nested_archive_starts_beside_the_outer_one() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let root = std::fs::canonicalize(tmp.path()).unwrap();
     crate::state::with_state_root(&root.join("state"), || {
         let outer = root.join("outer.zip");
         super::navigation::build_nested_zip(&outer);
-        let mut app = App::test_app(root.clone());
+        let mut app = App::test_app_in_jars(root.clone(), &tmp);
         mount_inline(&mut app, &outer, &root.join("staging"));
         let inner = outer.join("bundle.zip");
         app.state.focus_on_path(&inner);
@@ -286,6 +290,7 @@ fn background_a_task(app: &mut App) {
         "no capture started: {:?}",
         app.flash_text()
     );
+    app.land_started_capture();
     app.handle_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL))
         .unwrap();
     assert_eq!(app.runtime.background_tasks.running_count(), 1);
@@ -298,6 +303,7 @@ fn restart_the_tab(app: &mut App) {
         .unwrap();
     press(app, KeyCode::Char('R'));
     press(app, KeyCode::Char('y'));
+    app.land_started_pane();
 }
 
 /// A `!` task started beside an archive and promoted to a tab from inside it
