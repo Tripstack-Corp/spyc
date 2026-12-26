@@ -1240,6 +1240,46 @@ mod tests {
         }
     }
 
+    /// A path shorter than the columns kept beside a suffix needs no more than
+    /// its own: the short suffix is there at every width, and no label is cut
+    /// beside blank columns.
+    #[test]
+    fn a_short_path_leaves_no_blank_beside_a_cut_label() {
+        let labels = ["water_cooler_cloud", "tripstack_platform", "fika"];
+        let chips = three_chips(labels);
+        let mut cut = 0;
+        for mono in [false, true] {
+            let theme = Theme {
+                mono,
+                ..Theme::default()
+            };
+            for width in 70..=130u16 {
+                let bar = StatusBar {
+                    project_home: Some("spyc"),
+                    session_name: None,
+                    projects: Some(&chips),
+                    path: "/tmp",
+                    suffix: "[picks:1]",
+                    suffix_short: Some("[p:1]"),
+                    git_info: Some("main*"),
+                    agent_info: None,
+                    theme: &theme,
+                    plain_logo: true,
+                    stderr_notice: None,
+                    cooking: None,
+                    teach_menu: false,
+                }
+                .build(Rect::new(0, 0, width, 1));
+                let text = line_text(&bar.line);
+                let at = format!("mono={mono} width={width}: {text}");
+                assert!(text.contains("[p:1]") || text.contains("[picks:1]"), "{at}");
+                assert!(text.contains("/tmp"), "{at}");
+                cut += usize::from(!labels.iter().all(|l| text.contains(l)));
+            }
+        }
+        assert!(cut > 0, "no width cut a label");
+    }
+
     /// At every width each chip's click area holds that chip's label and no
     /// other, and a label of wide characters is cut between two of them.
     #[test]
