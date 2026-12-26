@@ -77,8 +77,9 @@
 //! its FIFO; `git.look`, a look at a repository's own files (its lock, index,
 //! `HEAD` and config), once the test has made its FIFO; `process.cwd`, the
 //! process about to follow the focused column to its folder, once the test has
-//! made its FIFO; and `folder.list`, a folder about to be listed, as on a disk
-//! that doesn't answer (#60). They are the jar's mechanism (`spyc_jar::pause`),
+//! made its FIFO; `folder.list`, a folder about to be listed, as on a disk
+//! that doesn't answer (#60); and `remote.master-started`, a remote host's
+//! master `ssh` started and its pid not yet noted. They are the jar's mechanism (`spyc_jar::pause`),
 //! asked for by spyc's own variables: spyc stops at a
 //! point named in `SPYC_PAUSE` (comma-separated), once per process, when the
 //! test has made a FIFO named after it in `SPYC_PAUSE_DIR`, until the test

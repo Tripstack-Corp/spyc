@@ -8,8 +8,10 @@
 //!
 //! In tests one lock is held for writing while a program is written, and for
 //! reading while a process is started, at every start spyc makes and every
-//! one its tests make, so no fork holds a program open for writing. Outside
-//! tests nothing is held.
+//! one its tests make, so no fork holds a program open for writing. The lock
+//! itself is `spyc_jar::fork_gate`, one for a test's process: an integration
+//! test calls the library in its own process, and spyc's `ssh` started there
+//! forks as a test's program does. Outside a test's process nothing is held.
 //!
 //! A start returns with its processes gone or running their program, except
 //! one by a bare name on macOS, so an integration test finds a program's full
@@ -54,57 +56,18 @@ use std::io;
 #[cfg(test)]
 use std::path::Path;
 
-/// Held for writing while a test's program is open for writing, and for
-/// reading while a process is started; on macOS for writing then too.
-#[cfg(test)]
-static PROGRAMS: std::sync::RwLock<()> = std::sync::RwLock::new(());
-
-#[cfg(test)]
-thread_local! {
-    /// Whether this thread holds [`PROGRAMS`].
-    static HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Run `f` holding [`PROGRAMS`] as `take` takes it.
-#[cfg(test)]
-fn held<G, T>(take: impl FnOnce() -> G, f: impl FnOnce() -> T) -> T {
-    struct Mark;
-    impl Drop for Mark {
-        fn drop(&mut self) {
-            HELD.with(|h| h.set(false));
-        }
-    }
-    assert!(
-        !HELD.with(std::cell::Cell::get),
-        "the fork lock taken again by the thread that holds it: it would wait for ever (#1891)"
-    );
-    let guard = take();
-    HELD.with(|h| h.set(true));
-    let mark = Mark;
-    let out = f();
-    drop(mark);
-    drop(guard);
-    out
-}
-
 /// Run `write`, which writes a program that is started later and does
 /// nothing else: in tests, while no process forks. spyc's own code only.
 #[cfg(test)]
 pub fn writing<T>(write: impl FnOnce() -> T) -> T {
-    held(
-        || {
-            PROGRAMS
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-        },
-        write,
-    )
+    spyc_jar::fork_gate::writing(write)
 }
 
-/// [`writing`] outside tests: `write`, and nothing else.
+/// [`writing`] outside this crate's tests: under the same lock in an
+/// integration test's process, else `write` and nothing else.
 #[cfg(not(test))]
 pub fn writing<T>(write: impl FnOnce() -> T) -> T {
-    write()
+    spyc_jar::fork_gate::writing_in_spyc(write)
 }
 
 /// Run `start`, which starts a process and does nothing else: in tests,
@@ -112,23 +75,14 @@ pub fn writing<T>(write: impl FnOnce() -> T) -> T {
 /// is started. spyc's own code only.
 #[cfg(test)]
 pub fn forking<T>(start: impl FnOnce() -> T) -> T {
-    if cfg!(target_os = "macos") {
-        return writing(start);
-    }
-    held(
-        || {
-            PROGRAMS
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-        },
-        start,
-    )
+    spyc_jar::fork_gate::forking(start)
 }
 
-/// [`forking`] outside tests: `start`, and nothing else.
+/// [`forking`] outside this crate's tests: under the same lock in an
+/// integration test's process, else `start` and nothing else.
 #[cfg(not(test))]
 pub fn forking<T>(start: impl FnOnce() -> T) -> T {
-    start()
+    spyc_jar::fork_gate::forking_in_spyc(start)
 }
 
 /// Write `contents` to `path`, a program or a file a program is made from,
@@ -240,7 +194,7 @@ pub fn accept_unforked(
 /// missing `SHELL`, and starting one for a missing `SHELL` or `HOME`. It calls
 /// `getpwuid`, whose answer lies in a buffer every caller shares, and on musl
 /// two test threads there at once crash the test binary (#1325). Taken before
-/// [`PROGRAMS`] and never while that is held, so the two can't invert.
+/// the fork lock and never while that is held, so the two can't invert.
 #[cfg(test)]
 static LOOKUPS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 

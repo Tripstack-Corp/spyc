@@ -395,7 +395,8 @@ extern "C" fn signal_noop(_: libc::c_int) {}
 /// The remote hosts' ssh masters end with it, first: each is in a session of
 /// its own, which no hangup of the terminal reaches.
 ///
-/// Async-signal-safe by construction: a signal to each master, two atomic reads, a `write` each of at most two strings built at startup
+/// Async-signal-safe by construction: a signal to each master (one still being
+/// started waited for, two seconds at most), two atomic reads, a `write` each of at most two strings built at startup
 /// to a descriptor that never waits (`RESTORE_OUT`), one `tcsetattr`, the folder of each copy still running
 /// removed (`fs::ops::take_away_running`), then `_exit`. No allocation, no locks, no stdio (`exit`
 /// would run atexit handlers and flush buffers — neither is safe here).

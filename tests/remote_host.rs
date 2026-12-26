@@ -52,6 +52,9 @@ mod forwards;
 #[path = "remote_host/old_tools.rs"]
 mod old_tools;
 
+#[path = "remote_host/own_starts.rs"]
+mod own_starts;
+
 use patience::Patience;
 
 /// The name the tests give the host, as `[remote.hosts]` would.
@@ -59,8 +62,7 @@ const NAME: &str = "far";
 
 /// A remote host, spyc's registry of masters, and how spyc's `ssh` reaches
 /// the host: the harness's configuration, its control sockets in a directory
-/// of the test's, and a keepalive that gives up on a stalled link in about
-/// two seconds.
+/// of the test's, and spyc's own keepalive, which a busy machine doesn't reach.
 struct Far {
     host: SshHost,
     hosts: Arc<Hosts>,
@@ -85,16 +87,22 @@ impl Far {
             args: client.args,
             env: client.env,
             control_dir: control,
-            alive: Alive {
-                interval_secs: 1,
-                count: 2,
-            },
+            alive: Alive::default(),
         };
         Some(Self {
             host,
             hosts: Arc::new(Hosts::default()),
             ssh,
         })
+    }
+
+    /// Have the keepalive give up on a stalled link in about two seconds: for
+    /// a test that stalls one and connects no more.
+    fn give_up_soon(&mut self) {
+        self.ssh.alive = Alive {
+            interval_secs: 1,
+            count: 2,
+        };
     }
 
     /// Connect and bootstrap, as `:remote connect` does.
@@ -398,6 +406,7 @@ fn a_link_killed_during_the_bootstrap_is_lost_and_the_next_connect_finishes() {
 #[test]
 fn a_link_stalled_during_the_bootstrap_is_lost() {
     let Some(mut far) = Far::start() else { return };
+    far.give_up_soon();
     let held = far.host.hold_far("uname", ":");
     let mut stall = None;
     let got = connect_through(&mut far, &held, |host| stall = Some(host.stall_link()));
@@ -468,6 +477,7 @@ fn a_link_killed_during_a_push_leaves_nothing_half_written() {
 #[test]
 fn a_link_stalled_during_a_push_leaves_nothing_half_written() {
     let Some(mut far) = Far::start() else { return };
+    far.give_up_soon();
     let held = far.host.hold_far("cat", "head -c 65536 || exit 1");
     let mut stall = None;
     let got = connect_through(&mut far, &held, |host| stall = Some(host.stall_link()));
