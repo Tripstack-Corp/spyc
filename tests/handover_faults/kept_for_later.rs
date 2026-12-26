@@ -25,8 +25,6 @@ use super::detach_window::{
 };
 use super::*;
 
-mod about_to_keep;
-
 /// The point the `-r` spyc's look stands at before it reads any jar.
 const BEFORE_READS: &str = "orphans-before-reads";
 
@@ -69,7 +67,7 @@ fn spyc_r_looking_late(world: &World, home: &str, exe: &Path) -> Spyc {
 
 /// A spyc in a project of its own, `project`, its home `home` with no
 /// tabs, logging its look.
-fn another_spyc(world: &World, home: &str, project: &str) -> Spyc {
+pub fn another_spyc(world: &World, home: &str, project: &str) -> Spyc {
     let home = world.home(home, 0);
     let dir = world.project(project);
     Spyc::start_with(
@@ -99,7 +97,7 @@ fn looks(world: &World) -> Vec<String> {
 }
 
 /// The look lines once there are `n`.
-fn looks_landed(world: &World, n: usize, at: &Spyc) -> Vec<String> {
+pub fn looks_landed(world: &World, n: usize, at: &Spyc) -> Vec<String> {
     looks_landed_while(world, n, || at.tail())
 }
 
@@ -566,7 +564,7 @@ const DROPPED: &str = "orphan jars: key dropped: read before the pop-up was draw
 /// Type `key` at `at`'s pop-up about jars no spyc owns until `done` holds,
 /// typing it again once for each key the pop-up logs it dropped
 /// ([`DROPPED`]), so one key is in flight at a time.
-fn answer(world: &World, at: &Spyc, key: &[u8], what: &str, done: impl Fn() -> bool) {
+pub fn answer(world: &World, at: &Spyc, key: &[u8], what: &str, done: impl Fn() -> bool) {
     assert!(
         include_str!("../../src/app/orphan_jars.rs")
             .contains(&format!("spyc_debug!(\"{DROPPED}\")")),

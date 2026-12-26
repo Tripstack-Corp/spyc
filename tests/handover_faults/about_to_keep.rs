@@ -3,8 +3,11 @@
 //! for before the pick ends them. The restore is held between the two, its
 //! jars asked (`restore.read`). A spyc killed there hides no jar.
 
-use super::super::detach_window::judged_row;
-use super::super::two_restores::read_fifo;
+use super::detach_window::{
+    LOOKED, Stopped, crashed_plain, hold, judged_row, listed, ownerless, signal,
+};
+use super::kept_for_later::{another_spyc, answer, looks_landed};
+use super::two_restores::read_fifo;
 use super::*;
 
 /// A `-r` spyc, its home `hd`, whose restore stands at `restore.read` while
