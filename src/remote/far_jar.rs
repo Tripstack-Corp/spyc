@@ -139,21 +139,22 @@ fn start_script(at: &Ready, name: &str) -> Result<String, Failure> {
     Ok(format!(
         "{entry} {WHERE}{STARTED}{FATE}g=\"{state}/{STARTS}\"; n=\"$g/{name}\"; \
          (umask 077; mkdir -p \"$g\") && chmod go-w \"$g\" || {{ echo \"failed $g can not be written\"; exit 0; }}; \
-         ck \"$g\"; {SWEEP}; \
+         ck \"$g\"; \
          mkdir \"$n\" 2>/dev/null || {{ echo \"failed its host was told to run it no more\"; exit 0; }}; \
          mc > \"$n/machine\"; bt > \"$n/boot\" && test -s \"$n/boot\" || \
          {{ true > \"$n/off\"; echo \"failed $n can not be written\"; exit 0; }}; \
          r=$(\"./$j\" --wire 1 --detach --env); set -- $r; test \"$1\" = ready && st \"$2\" > \"$n/jar\"; \
-         echo \"$r\" > \"$n/said\"; echo \"$r\""
+         echo \"$r\" > \"$n/said\"; echo \"$r\"; {SWEEP}"
     ))
 }
 
-/// Records a month old or more of a start that never came, or whose jar and
-/// program have gone. A start cut before it wrote what its jar said is kept,
-/// and another machine's.
-const SWEEP: &str = "for d in \"$g\"/*; do test -d \"$d\" && test -n \"$(find \"$d\" -prune -mtime +30)\" || continue; \
+/// Removes the records a month old or more of a start that never came, or whose
+/// jar and program have gone. A start cut before it wrote what its jar said is
+/// kept, and another machine's. The start has been answered by then, and its
+/// `ssh` waits for nothing that holds none of its output.
+const SWEEP: &str = "(cd \"$g\" && for d in $(find . -name . -o -type d -prune -mtime +30 -print); do d=\"$g/${d#./}\"; \
      if test -e \"$d/off\"; then rm -rf \"$d\"; continue; fi; \
-     test \"$(fate \"$d\")\" = gone && rm -rf \"$d\"; done";
+     test \"$(fate \"$d\")\" = gone && rm -rf \"$d\"; done) < /dev/null > /dev/null 2>&1 &";
 
 /// The script that asks what became of the start `name`, whose jar's socket
 /// is `socket`. A program found left is looked for once more, a second later:

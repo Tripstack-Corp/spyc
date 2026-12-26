@@ -101,6 +101,91 @@ fn a_start_the_host_never_had_is_called_off() {
     assert!(!PathBuf::from(&socket).exists(), "no jar at {socket}");
 }
 
+/// A far-side `find` that notes each time it runs, with POSIX's primaries alone:
+/// how often it has.
+fn counting_find(far: &Far) -> impl Fn() -> usize {
+    let ran = far.host.local_dir().join("finds");
+    super::old_tools::put_find(far, &format!("echo ran >> '{}'", ran.display()));
+    move || {
+        let text = std::fs::read_to_string(&ran).unwrap_or_default();
+        text.lines().count()
+    }
+}
+
+/// The record of an earlier start, `name`, last written `days` ago, holding
+/// `files`.
+fn record(starts: &std::path::Path, name: &str, days: u64, files: &[(&str, &str)]) {
+    let dir = starts.join(name);
+    std::fs::create_dir_all(&dir).expect("a record");
+    for (file, said) in files {
+        std::fs::write(dir.join(file), format!("{said}\n")).expect("its file");
+    }
+    let then = std::time::SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60);
+    std::fs::File::open(&dir)
+        .and_then(|d| d.set_modified(then))
+        .expect("its age");
+}
+
+/// A start looks through the last ones' records once, however many there are,
+/// and sweeps those of a month ago whose program has gone.
+#[test]
+fn a_start_looks_once_through_the_records_and_sweeps_the_old() {
+    let Some(far) = Far::start() else { return };
+    let (link, at) = readied(&far);
+    let starts = PathBuf::from(&at.state).join("jar-starts");
+    let elsewhere = [("boot", "00000000-another-boot pid:[1]")];
+    for n in 0..30 {
+        record(
+            &starts,
+            &format!("00000000000001{n:02}"),
+            2,
+            &[("said", "failed so")],
+        );
+    }
+    record(&starts, "0000000000000200", 40, &[("off", "")]);
+    record(&starts, "0000000000000201", 40, &[("said", "failed so")]);
+    record(&starts, "0000000000000202", 40, &elsewhere);
+    let finds = counting_find(&far);
+    let name = "00000000000000ee";
+    let socket = format!("{}/{name}.sock", at.sockets);
+    let made = far.host.remote_dir().join("made");
+    let input = start_of(&socket, &made, Duration::from_secs(1));
+    let began = start(&link, &at, name, &input);
+    assert!(matches!(began, Began::Ready(_)), "{began:?}");
+    until("the old records to go", Duration::from_millis(20), || {
+        !starts.join("0000000000000200").exists() && !starts.join("0000000000000201").exists()
+    });
+    assert!(
+        starts.join("0000000000000202").exists(),
+        "another machine's is kept"
+    );
+    assert_eq!(super::names_in(&starts).len(), 32, "a recent one went");
+    assert_eq!(finds(), 1, "a look for each record");
+}
+
+/// No start waits for that look.
+#[test]
+fn no_start_waits_for_the_records_to_be_swept() {
+    let Some(far) = Far::start() else { return };
+    let (link, at) = readied(&far);
+    let starts = PathBuf::from(&at.state).join("jar-starts");
+    record(&starts, "0000000000000200", 40, &[("off", "")]);
+    let held = far.host.hold_far("find", "");
+    let name = "00000000000000ff";
+    let socket = format!("{}/{name}.sock", at.sockets);
+    let made = far.host.remote_dir().join("made");
+    let input = start_of(&socket, &made, Duration::from_secs(1));
+    let sent = std::thread::spawn(move || start(&link, &at, name, &input));
+    until(
+        "the start to be answered",
+        Duration::from_millis(20),
+        || sent.is_finished(),
+    );
+    let began = sent.join().expect("the start's thread");
+    assert!(matches!(began, Began::Ready(_)), "{began:?}");
+    held.go();
+}
+
 /// The link cut with a start on its way, held there before it ran anything:
 /// the start may have been one, the host asked over a new connection says it
 /// never was, and once let go it runs nothing.
@@ -111,10 +196,9 @@ fn a_start_cut_on_its_way_is_called_off_and_never_runs_late() {
     let name = "00000000000000cc";
     let socket = format!("{}/{name}.sock", at.sockets);
     let made = far.host.remote_dir().join("made");
-    // The start looks through the last ones' records before it makes its own.
-    let starts = PathBuf::from(&at.state).join("jar-starts");
-    std::fs::create_dir_all(starts.join("00000000000000dd")).expect("an older start's record");
-    let held = far.host.hold_far("find", "");
+    // The start sees to the records' directory before it makes its own, and
+    // goes on once let go.
+    let held = far.host.hold_far("chmod", "trap 'exit 0' EXIT");
     let sent = {
         let input = start_of(&socket, &made, Duration::from_secs(60));
         std::thread::spawn(move || start(&link, &at, name, &input))
