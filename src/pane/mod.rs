@@ -584,47 +584,6 @@ impl Pane {
         f(engine::Engine::screen_mut(&mut *guard))
     }
 
-    /// True when the child has switched to the xterm alternate screen
-    /// (`\e[?1049h` or `\e[?47h`). Full-screen TUIs (codex, claude
-    /// post-startup, vim, htop, lazygit) live there. Content drawn in
-    /// alt-screen never enters main-screen scrollback, so spyc's
-    /// `^a v` scroll-back has nothing to show in that mode — callers
-    /// can flash a hint pointing the user at the app's own history
-    /// viewer instead.
-    pub fn is_alternate_screen(&self) -> bool {
-        self.modes.get().alternate_screen
-    }
-
-    /// Has the child enabled bracketed-paste mode (DECSET 2004)? Gates paste
-    /// wrapping: claude/codex/a shell with the mode on want the `\e[200~`…`\e[201~`
-    /// markers; a plain shell that never turned it on (e.g. a remote `/bin/sh`
-    /// over ssh) would take those bytes as literal input.
-    pub fn bracketed_paste_enabled(&self) -> bool {
-        self.modes.get().bracketed_paste
-    }
-
-    /// Has the child asked for mouse reporting, and in which protocol/encoding?
-    ///
-    /// The gate on forwarding: when the mode is `None` the child never opted in,
-    /// and the escape bytes would land as literal input at its prompt — the same
-    /// failure [`Self::bracketed_paste_enabled`] exists to prevent (#170).
-    pub fn mouse_protocol(&self) -> (engine::MouseMode, engine::MouseEncoding) {
-        self.modes.get().mouse
-    }
-
-    /// True when the child requested any mouse reporting.
-    pub fn wants_mouse(&self) -> bool {
-        self.mouse_protocol().0 != engine::MouseMode::None
-    }
-
-    /// Has the child switched its cursor keys to application mode (DECCKM,
-    /// `\e[?1h`)? Selects the SS3 arrow form in [`input::encode_key`] — a strict
-    /// child in this mode drops the CSI form, which presents as a pane whose
-    /// arrows do nothing while bare control bytes (`^C`) still land.
-    pub fn application_cursor(&self) -> bool {
-        self.modes.get().application_cursor
-    }
-
     /// Return visible screen content as individual lines (plain text,
     /// no ANSI escapes). When the pane is in scroll mode, this is
     /// exactly the viewport the user is looking at — *not* the live
