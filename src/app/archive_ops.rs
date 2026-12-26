@@ -185,6 +185,8 @@ pub enum ArchiveOutcome {
     MaterializedMany {
         staged: Vec<(PathBuf, PathBuf)>,
         then: MaterializeThen,
+        /// Counts as work on the user's files until `then` is done with them.
+        work: Option<super::cooking::CookingGuard>,
     },
     /// `staged` is what of the selection was extracted before the failure:
     /// spyc's own, though nothing is done with it.
@@ -415,7 +417,11 @@ fn materialize_many(
             staged: Vec::new(),
         }
     } else {
-        ArchiveOutcome::MaterializedMany { staged, then }
+        ArchiveOutcome::MaterializedMany {
+            staged,
+            then,
+            work: None,
+        }
     }
 }
 

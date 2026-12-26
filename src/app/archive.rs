@@ -411,11 +411,32 @@ impl App {
             .runtime
             .archive_results
             .sender(self.runtime.pane_wake_tx.clone(), super::Wake::Archive);
-        let cooking = self.start_cooking();
-        std::thread::spawn(move || {
-            let _cooking = cooking;
-            let _ = results.send((origin, super::archive_ops::run_archive_op(op)));
+        let mut cooking = Some(match self.named_wait(&op) {
+            Some(what) => self.start_file_work(what),
+            None => self.start_cooking(),
         });
+        std::thread::spawn(move || {
+            let mut outcome = super::archive_ops::run_archive_op(op);
+            if let ArchiveOutcome::MaterializedMany { work, .. } = &mut outcome {
+                *work = cooking.take();
+            }
+            let _ = results.send((origin, outcome));
+            drop(cooking);
+        });
+    }
+
+    /// The work on the user's files that waits for `op`, in words.
+    fn named_wait(&self, op: &ArchiveOp) -> Option<String> {
+        let ArchiveOp::MaterializeMany { then, .. } = op else {
+            return None;
+        };
+        match then {
+            MaterializeThen::Retry(effect) => match &**effect {
+                Effect::Inventory(op) => Some(self.named_inventory_op(op)),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     fn apply_one_archive_outcome(&mut self, outcome: ArchiveOutcome) -> Vec<Effect> {
@@ -481,7 +502,7 @@ impl App {
                 self.record_staged(&real);
                 self.do_after_materialize(then, &real)
             }
-            ArchiveOutcome::MaterializedMany { staged, then } => {
+            ArchiveOutcome::MaterializedMany { staged, then, .. } => {
                 self.do_after_extraction(staged, then)
             }
             ArchiveOutcome::MaterializeFailed { error, staged } => {
