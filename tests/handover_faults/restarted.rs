@@ -13,6 +13,8 @@ use super::*;
 mod began_nothing;
 #[path = "mid_start.rs"]
 mod mid_start;
+#[path = "not_begun.rs"]
+mod not_begun;
 
 #[cfg(target_os = "linux")]
 #[path = "mark_kept.rs"]
