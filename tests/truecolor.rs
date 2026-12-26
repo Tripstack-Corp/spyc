@@ -236,6 +236,26 @@ impl Spyc {
         frame(&self.text()).unwrap()
     }
 
+    /// What spyc draws until `row` of the list is on the screen: the frames
+    /// before it, where the folder is still being read, and the one it is in.
+    fn frames_until(&self, row: &str) -> String {
+        const BEGIN: &str = "\x1b[?2026h";
+        const END: &str = "\x1b[?2026l";
+        let frames = |text: &str| {
+            let from = text.find(BEGIN)?;
+            let at = from + text[from..].find(row)?;
+            let len = text[at..].find(END)?;
+            Some(text[from..at + len].to_string())
+        };
+        patience::until_seen(
+            "spyc to draw the list",
+            Duration::from_millis(50),
+            || frames(&self.text()).is_some(),
+            || format!("{:?}", self.text()),
+        );
+        frames(&self.text()).unwrap()
+    }
+
     /// The colours of spyc's first frame: whether it drew them in 24-bit.
     fn first_frame_in_truecolor(&self) -> bool {
         let frame = self.first_frame();
@@ -440,7 +460,7 @@ fn no_color_draws_a_frame_with_no_colour_and_a_cursor_that_shows() {
     let (_dir, root) = scratch();
     let vars = [("NO_COLOR", "1"), ("COLORTERM", "truecolor")];
     let spyc = Spyc::start(&root, Kind::KeepsRgb, &vars);
-    let frame = spyc.first_frame();
+    let frame = spyc.frames_until("config");
     assert!(colours_set(&frame).is_empty(), "a colour: {frame:?}");
     assert!(frame.contains("\x1b[7m"), "no reverse video: {frame:?}");
     assert!(!frame.contains("\x1b[;m"), "an empty SGR: {frame:?}");
