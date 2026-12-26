@@ -29,8 +29,8 @@ pub(super) enum Owner {
     None,
     /// The client of this pid.
     Client(i32),
-    /// No one now: the jar dropped the last for its silence.
-    Silent,
+    /// One the jar gives no pid of: attached, or dropped for its silence.
+    Unnamed,
 }
 
 /// Who has the session whose jar is at `socket`.
@@ -39,11 +39,11 @@ pub(super) fn owner_of(socket: &Path) -> anyhow::Result<Owner> {
     let field = |key: &str| (fields.iter().find(|(k, _)| k == key)).map(|(_, v)| v.as_str());
     if field("owner") == Some("connected") {
         let pid = field("owner_pid").and_then(|pid| pid.parse().ok());
-        return Ok(pid.map_or(Owner::None, Owner::Client));
+        return Ok(pid.map_or(Owner::Unnamed, Owner::Client));
     }
     let left = field(OWNER_LEFT).and_then(OwnerLeft::from_word);
     Ok(match left {
-        Some(OwnerLeft::Silent) => Owner::Silent,
+        Some(OwnerLeft::Silent) => Owner::Unnamed,
         Some(OwnerLeft::Detached | OwnerLeft::Closed) | None => Owner::None,
     })
 }
@@ -52,7 +52,7 @@ pub(super) fn owner_of(socket: &Path) -> anyhow::Result<Owner> {
 pub(super) fn client_of(socket: &Path) -> anyhow::Result<Option<i32>> {
     Ok(match owner_of(socket)? {
         Owner::Client(pid) => Some(pid),
-        Owner::None | Owner::Silent => None,
+        Owner::None | Owner::Unnamed => None,
     })
 }
 
@@ -61,7 +61,7 @@ pub(super) fn is_free(socket: &Path) -> bool {
     match owner_of(socket) {
         Ok(Owner::None) => true,
         Ok(Owner::Client(pid)) => no_process(pid),
-        Ok(Owner::Silent) | Err(_) => false,
+        Ok(Owner::Unnamed) | Err(_) => false,
     }
 }
 
@@ -102,11 +102,11 @@ fn unless_attached(session: &Running) -> anyhow::Result<()> {
             Some(Owner::Client(pid)) if no_process(pid) => {
                 ending = "its terminal has gone and its jar names it still";
             }
-            Some(Owner::Client(_)) if !looked => {
+            Some(Owner::Client(_) | Owner::Unnamed) if !looked => {
                 looked = true;
                 wait = LOOK_AGAIN;
             }
-            Some(Owner::Client(_) | Owner::Silent) => {
+            Some(Owner::Client(_) | Owner::Unnamed) => {
                 anyhow::bail!(way_on::is_attached(&session.name));
             }
             None => ending = "can't tell which terminal is attached to it",

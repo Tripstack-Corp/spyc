@@ -1146,14 +1146,17 @@ mod tests {
         take_or_leave(&jar.running, false).map_err(|e| format!("{e:#}"))
     }
 
-    /// A session is left to a terminal the jar names twice, and to one it dropped
-    /// for its silence, and the words give the command that takes it.
+    /// A session is left to a terminal the jar names twice, one it has no pid of
+    /// as well, and to one it dropped for its silence, and the words give the
+    /// command that takes it.
     #[test]
     fn a_session_another_terminal_has_is_left_to_it() {
         let me = std::process::id().to_string();
         let attached = [("owner", "connected"), ("owner_pid", me.as_str())];
         let silent = [("owner", "none"), ("owner_left", "silent")];
-        for answers in [&[&attached[..], &attached][..], &[&silent]] {
+        let no_pid = [("owner", "connected"), ("owner_pid", "")];
+        for has in [&attached[..], &no_pid, &silent] {
+            let answers = &[has, has];
             let why = looked_at(answers).expect_err("it wasn't left");
             assert!(why.contains("`spyc attach -d LATER`"), "{why}");
         }

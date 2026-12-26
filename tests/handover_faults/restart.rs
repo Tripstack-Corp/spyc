@@ -789,6 +789,11 @@ fn an_attach_whose_wait_runs_out_leaves_the_attached_client_be() {
         String::new,
     );
     std::fs::remove_file(u.mcp()).expect("the live spyc's MCP socket");
+    // With no `-d` it is told who has the session, not that a wait ran out.
+    let mut at = u.attach_from(&other);
+    assert_eq!(watch(&u.socket, &mut at, &[]), Seen::Ended, "{}", said(&at));
+    let left = squeezed("is attached in another terminal");
+    assert!(said(&at).contains(&left), "{}", said(&at));
     for exe in [&other, &u.installed] {
         let mut at = u.take_from(exe);
         let seen = watch(&u.socket, &mut at, &[ASKED]);
