@@ -29,6 +29,7 @@ use crate::app::state::folder::{
 use crate::app::state::{Focus, Side};
 use crate::app::{ActivateIntent, App, Effect, ForegroundExec, RunCtx};
 use crate::mcp_cmd::McpResponse;
+use crate::pane::pathref::PathRef;
 
 /// How long a folder may take before the prompt row says it is opening
 /// (DESIGN.md → "No spinners on the hot path").
@@ -303,7 +304,7 @@ impl App {
             self.runtime.lua_events.applying_requests = true;
         }
         let Found {
-            row, line, said, ..
+            row, printed, said, ..
         } = found;
         let Opening {
             want, mut typed, ..
@@ -324,8 +325,8 @@ impl App {
                 self.open_landed(&path, intent, here, from_lua)
             }
             After::Printed { open } => {
-                to_pager = open && row.is_some();
-                self.printed_opened(row.as_deref(), line, open, here)
+                to_pager = open && printed.is_some();
+                self.printed_opened(printed, open, here)
             }
             After::Remember(typed) => {
                 self.state.jump_history.push(&typed);
@@ -398,21 +399,16 @@ impl App {
     }
 
     /// `gf` and `gF` have landed: the pane leaves its scrollback, and the file
-    /// opens at `line` or the line is said.
-    fn printed_opened(
-        &mut self,
-        row: Option<&Path>,
-        line: Option<usize>,
-        open: bool,
-        here: bool,
-    ) -> Vec<Effect> {
+    /// `printed` opens at its line or the line is said. None is printed when it
+    /// was a folder.
+    fn printed_opened(&mut self, printed: Option<PathRef>, open: bool, here: bool) -> Vec<Effect> {
         if here
             && let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut()
             && tabs.active().is_scrolling()
         {
             tabs.active_mut().exit_scroll_mode();
         }
-        let Some(path) = row else {
+        let Some(PathRef { path, line }) = printed else {
             return Vec::new();
         };
         if !open {
@@ -424,7 +420,7 @@ impl App {
             return Vec::new();
         }
         if !here || self.keys_go_to() != InputSink::Resolver {
-            self.say_not_opened(path);
+            self.say_not_opened(&path);
             return Vec::new();
         }
         // Not `activate_file`: an archive or an image the pane names is shown
@@ -432,7 +428,7 @@ impl App {
         let dest = PagerDest::Overlay {
             scroll: line.map(|line| line.saturating_sub(1)),
         };
-        self.plan_pager_open(path, None, dest)
+        self.plan_pager_open(&path, None, dest)
             .map(Effect::FileOp)
             .into_iter()
             .collect()
