@@ -207,6 +207,20 @@ impl App {
         }))
     }
 
+    /// The work on the user's files that waits for `op`, in words.
+    pub(super) fn named_wait(&self, op: &ArchiveOp) -> Option<String> {
+        let ArchiveOp::MaterializeMany { then, .. } = op else {
+            return None;
+        };
+        match then {
+            MaterializeThen::Retry(effect) => match &**effect {
+                Effect::Inventory(op) => Some(self.named_inventory_op(op)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// Do `then` with the members that were extracted.
     pub(super) fn do_after_extraction(
         &mut self,

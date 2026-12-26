@@ -425,20 +425,6 @@ impl App {
         });
     }
 
-    /// The work on the user's files that waits for `op`, in words.
-    fn named_wait(&self, op: &ArchiveOp) -> Option<String> {
-        let ArchiveOp::MaterializeMany { then, .. } = op else {
-            return None;
-        };
-        match then {
-            MaterializeThen::Retry(effect) => match &**effect {
-                Effect::Inventory(op) => Some(self.named_inventory_op(op)),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
     fn apply_one_archive_outcome(&mut self, outcome: ArchiveOutcome) -> Vec<Effect> {
         // An outcome means the op it was announcing is over, so the in-flight
         // message goes now — before the arms below get their say. Done here rather
