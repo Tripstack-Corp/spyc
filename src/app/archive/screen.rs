@@ -10,6 +10,7 @@ use super::{archive_ancestor_of, display_name};
 use crate::app::archive_ops::{ArchiveOp, MaterializeThen};
 use crate::app::archive_route::PendingChange;
 use crate::app::file_ops::FileOp;
+use crate::app::state::worked_on::WorkedOn;
 use crate::app::{App, Effect};
 use crate::archive::read::print::Origin;
 
@@ -25,18 +26,30 @@ impl App {
             effect,
             Effect::FileOp(FileOp::Copy { .. } | FileOp::Move { .. } | FileOp::RenameEach { .. })
         );
-        let screened = self.mount_and_retry(effect);
+        let mut screened = self.mount_and_retry(effect);
         if works_on_picks {
-            match &screened {
+            match &mut screened {
                 // Its picks go as it starts (`App::spawn_file_op`).
                 Some(Effect::FileOp(_)) => {}
                 // It has begun, with what it needs out of the archive.
-                Some(_) => self.state.unpick_worked_on(),
+                Some(Effect::Archive(ArchiveOp::MaterializeMany { picks, .. })) => {
+                    *picks = self.state.unpick_worked_on().map(Box::new);
+                }
+                Some(_) => {
+                    self.state.unpick_worked_on();
+                }
                 // Refused, so they stay, and are no later operation's.
-                None => self.state.folders.worked_on = None,
+                None => self.drop_worked_on(),
             }
         }
         screened
+    }
+
+    /// The copy or move asked for won't run: its picks are as before.
+    pub(super) fn drop_worked_on(&mut self) {
+        if let Some(on) = self.state.folders.worked_on.take() {
+            self.pick_again(&on);
+        }
     }
 
     /// The archive nobody has mounted that `path` is, or is a place in.
@@ -182,8 +195,35 @@ impl App {
             entries,
             staging_root,
             then,
+            picks: None,
             placed: self.runtime.archive_shared.placed.clone(),
         }))
+    }
+
+    /// Do `then` with the members that were extracted, `picks` being what a copy
+    /// or move among it was of.
+    pub(super) fn do_after_extraction(
+        &mut self,
+        staged: Vec<(PathBuf, PathBuf)>,
+        then: MaterializeThen,
+        picks: Option<Box<WorkedOn>>,
+    ) -> Vec<Effect> {
+        self.state.folders.worked_on = picks.map(|picks| *picks);
+        for (_, real) in &staged {
+            self.record_staged(real);
+        }
+        match then {
+            MaterializeThen::Retry(effect) => {
+                let map = staged.into_iter().collect();
+                vec![crate::app::archive_route::rewrite_paths(*effect, &map)]
+            }
+            // Opening and editing act on one member, so a batch acts on the
+            // first: the paths that produce these carry exactly one.
+            then => match staged.first() {
+                Some((_, real)) => self.do_after_materialize(then, real),
+                None => Vec::new(),
+            },
+        }
     }
 
     /// The directories the additions and replacements among `changes` are

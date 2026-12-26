@@ -54,6 +54,7 @@ mod roots;
 pub(super) use roots::find_repo_root;
 mod selection;
 mod stderr;
+pub mod worked_on;
 pub use stderr::{StderrLog, StderrSnapshot};
 
 /// Result of `AppState::dispatch_command` — tells the `App` caller what to do.

@@ -189,8 +189,7 @@ impl App {
             self.state.flash_error("nothing selected");
             return Vec::new();
         }
-        let worked_on = (self.state.active, self.state.asked_side(), paths.clone());
-        self.state.folders.worked_on = Some(worked_on);
+        self.state.will_work_on(paths.clone());
         let base_dir = self.state.asked_dir().to_path_buf();
 
         // Per-file `%` expansion: each source resolves the destination against

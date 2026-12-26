@@ -9,6 +9,7 @@ use std::time::SystemTime;
 
 use super::navigate::Reread;
 use super::state::folder::{FolderOpen, Found};
+use super::state::worked_on::WorkedOn;
 use super::state::{PagerRequest, ProjectId, Side};
 use super::{App, Effect, PaneInput, PaneTarget, Wake, pager_handler};
 use crate::fs::listing::Listing;
@@ -212,6 +213,11 @@ pub enum FileOutcome {
     },
     /// What a [`FileOp::FindGone`] found, for `App::land_look`.
     FoundGone(Look),
+    /// A copy or a move that failed, and the picks it was of.
+    OfPicks {
+        failed: Box<Self>,
+        picks: WorkedOn,
+    },
     /// The operation's worker stopped before it finished (it panicked), with
     /// the panic's message: what it had done is on disk, the rest isn't.
     Stopped(String),
@@ -225,6 +231,25 @@ impl FileOutcome {
             Self::FoundGone(look) => look.found_nothing(),
             Self::Relisted { read, .. } => read.is_none(),
             _ => false,
+        }
+    }
+
+    /// With `picks`, what it was of, if it is a copy or move that failed. Asks
+    /// the disk which are left.
+    fn of(self, picks: Option<WorkedOn>) -> Self {
+        let failed = match &self {
+            Self::Copied { result, .. }
+            | Self::Moved { result, .. }
+            | Self::RenamedEach { result, .. } => result.is_err(),
+            Self::Stopped(_) => true,
+            _ => false,
+        };
+        match picks {
+            Some(picks) if failed => Self::OfPicks {
+                failed: Box::new(self),
+                picks: picks.still_there(),
+            },
+            _ => self,
         }
     }
 }
@@ -647,9 +672,21 @@ impl App {
             }
             FileOutcome::Relisted { side, dir, read } => self.land_relist(side, &dir, read),
             FileOutcome::FoundGone(look) => self.land_look(look),
+            FileOutcome::OfPicks { failed, picks } => {
+                self.apply_one_file_outcome(*failed, effects);
+                self.pick_again(&picks);
+            }
             FileOutcome::Stopped(message) => self
                 .state
                 .flash_error(format!("a file operation stopped unexpectedly: {message}")),
+        }
+    }
+
+    /// [`super::state::AppState::pick_again`]. A chord half typed ends, as by an
+    /// agent's picks.
+    pub(super) fn pick_again(&mut self, picks: &WorkedOn) {
+        if self.state.pick_again(picks) {
+            self.end_chord_of(picks.side());
         }
     }
 
@@ -798,12 +835,15 @@ impl App {
                 Some(op) => op,
                 None => return,
             },
-            op @ (FileOp::Copy { .. } | FileOp::Move { .. } | FileOp::RenameEach { .. }) => {
-                self.state.unpick_worked_on();
-                op
-            }
             op => op,
         };
+        let picks = match op {
+            FileOp::Copy { .. } | FileOp::Move { .. } | FileOp::RenameEach { .. } => {
+                self.state.unpick_worked_on()
+            }
+            _ => None,
+        };
+        let at_a_stop = picks.clone();
         let origin = self.state.active;
         let results = self
             .runtime
@@ -820,9 +860,9 @@ impl App {
             results,
             move || {
                 let _cooking = cooking;
-                (origin, run_file_op(op))
+                (origin, run_file_op(op).of(picks))
             },
-            move |message| (origin, stopped(message)),
+            move |message| (origin, stopped(message).of(at_a_stop)),
         );
     }
 }
