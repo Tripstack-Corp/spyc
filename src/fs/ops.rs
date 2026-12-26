@@ -635,6 +635,8 @@ pub fn read_hex_window(path: &Path, cap: usize) -> io::Result<(Vec<u8>, bool)> {
 mod apart_tests;
 #[cfg(test)]
 mod ending_tests;
+#[cfg(test)]
+mod given_tests;
 
 #[cfg(test)]
 mod tests {
