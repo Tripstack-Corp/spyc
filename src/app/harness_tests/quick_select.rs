@@ -75,24 +75,39 @@ fn ctrl_a_u_labels_the_live_pane() {
 }
 
 /// Under `^a v` the live pane isn't drawn, so nothing opens, and the keys stay
-/// the scrollback's.
+/// the scrollback's. What it says to press leaves the scrollback, from the pane
+/// and from the list, where `Esc` alone does nothing to it (#2687).
 #[test]
-fn over_the_scrollback_ctrl_a_u_says_to_leave_it_first() {
-    over_a_url(|app| {
-        app.install_lower_pane_scroll_view("scrollback".into(), vec!["an old line".into()], None);
-        quick_select(app);
-        assert!(app.view.quick_select.is_none(), "an unseen picker opened");
-        let flash = app.flash_text().unwrap_or_default();
-        assert!(
-            flash.contains("Esc") && flash.contains("scrollback"),
-            "{flash}"
-        );
-        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
-            .unwrap();
-        assert!(app.view.project().scroll_pager.is_none(), "Esc leaves it");
-        quick_select(app);
-        assert!(label_drawn(app), "and then ^a u labels the pane");
-    });
+fn over_the_scrollback_ctrl_a_u_says_how_to_leave_it() {
+    let ctrl_a_j = [
+        KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL),
+        KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE),
+    ];
+    for (focus, first) in [
+        (state::Focus::Pane, &[][..]),
+        (state::Focus::FileList, &ctrl_a_j[..]),
+    ] {
+        over_a_url(|app| {
+            let lines = vec!["an old line".into()];
+            app.install_lower_pane_scroll_view("scrollback".into(), lines, None);
+            app.state.active_project_mut().focus = focus;
+            quick_select(app);
+            assert!(app.view.quick_select.is_none(), "an unseen picker opened");
+            let flash = app.flash_text().unwrap_or_default().to_owned();
+            assert!(flash.contains("scrollback"), "{flash}");
+            assert!(flash.contains("Esc"), "{flash}");
+            assert_eq!(flash.contains("^a j"), !first.is_empty(), "{flash}");
+            for key in first {
+                app.handle_key(*key).unwrap();
+            }
+            app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+                .unwrap();
+            let left = app.view.project().scroll_pager.is_none();
+            assert!(left, "what it said doesn't leave the scrollback: {flash}");
+            quick_select(app);
+            assert!(label_drawn(app), "and then ^a u labels the pane");
+        });
+    }
 }
 
 /// The same with the pane off the screen: hidden, or behind a zoomed column.
@@ -106,6 +121,20 @@ fn with_the_pane_not_shown_ctrl_a_u_opens_nothing() {
         app.state.active_project_mut().pane.zoom = state::ZoomTarget::TopList;
         quick_select(app);
         assert!(app.view.quick_select.is_none(), "opened behind a zoom");
+    });
+}
+
+/// A pane that isn't shown is said to be so with its scrollback open too,
+/// which no `Esc` would leave from there.
+#[test]
+fn a_hidden_pane_is_said_to_be_so_over_its_scrollback() {
+    over_a_url(|app| {
+        app.install_lower_pane_scroll_view("scrollback".into(), vec!["an old line".into()], None);
+        app.state.active_project_mut().focus = state::Focus::FileList;
+        app.state.active_project_mut().pane.pane_hidden = true;
+        quick_select(app);
+        let flash = app.flash_text().unwrap_or_default();
+        assert!(flash.contains("the pane isn't shown"), "{flash}");
     });
 }
 

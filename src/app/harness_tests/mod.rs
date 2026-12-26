@@ -635,6 +635,7 @@ mod view_keys;
 mod view_own_keys;
 mod vsplit;
 mod why_status;
+mod worktree_delete;
 mod writes_to_pane;
 mod yank_dir;
 mod yank_lines;
