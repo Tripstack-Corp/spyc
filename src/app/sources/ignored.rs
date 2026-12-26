@@ -150,6 +150,15 @@ impl Judge {
             && listings.any(|listing| path.starts_with(listing))
     }
 
+    /// The repository whose exclude files decide on `path`: of those shown in
+    /// the columns above it, the innermost. A worktree in an ignored folder of
+    /// another repository has files of its own, and so has a submodule.
+    fn root_of(&self, path: &Path) -> Option<&Path> {
+        let above = (self.columns.iter()).filter(|(_, listing)| path.starts_with(listing));
+        let roots = above.map(|(root, _)| root.as_path());
+        roots.max_by_key(|root| root.components().count())
+    }
+
     /// Whether `dir` may wait in place of what is in it: below a listing, and
     /// neither one nor above one, whose column would miss the change.
     fn may_wait(&self, dir: &Path) -> bool {
@@ -159,8 +168,7 @@ impl Judge {
     }
 
     /// What of `waiting` isn't ignored. Fails open: with no matcher,
-    /// everything stays. Each column's checker judges only paths under its own
-    /// tree.
+    /// everything stays. One checker judges each path ([`Self::root_of`]).
     ///
     /// Reads the exclude files, so off spyc's first thread.
     fn keep(&self, waiting: Waiting, kept: &mut Kept) {
@@ -169,10 +177,14 @@ impl Judge {
         // A folder's paths side by side, so one look at it serves them all.
         paths.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
         folders.sort_unstable();
-        for (root, listing) in &self.columns {
+        let is_listing = |dir: &Path| self.columns.iter().any(|(_, listing)| listing == dir);
+        let mut roots: Vec<_> = self.columns.iter().map(|(root, _)| root).collect();
+        roots.dedup();
+        for root in roots {
+            let its = |path: &Path| self.root_of(path) == Some(root.as_path());
             // Building a checker reopens the repo and SHA-1s the whole index.
-            if paths.is_empty() && folders.is_empty() {
-                return;
+            if !paths.iter().any(|(path, _)| its(path)) && !folders.iter().any(|dir| its(dir)) {
+                continue;
             }
             crate::git::excludes::with_checker(root, |is_excluded| {
                 let mut ignored_folder: Option<PathBuf> = None;
@@ -184,21 +196,16 @@ impl Judge {
                         return false;
                     }
                     for up in path.ancestors().skip(1) {
-                        if up == listing || !is_excluded(up) {
+                        if is_listing(up) || !is_excluded(up) {
                             break;
                         }
                         ignored_folder = Some(up.to_path_buf());
                     }
                     true
                 };
-                paths.retain(|(path, _)| {
-                    !path.starts_with(listing)
-                        || is_cwd_level(path, listing)
-                        || self.preview.as_ref() == Some(path)
-                        || !is_ignored(path)
-                });
-                folders
-                    .retain(|dir| dir == listing || !dir.starts_with(listing) || !is_ignored(dir));
+                // Those that need no look never got here ([`Self::must_look`]).
+                paths.retain(|(path, _)| !its(path) || !is_ignored(path));
+                folders.retain(|dir| !its(dir) || is_listing(dir) || !is_ignored(dir));
             });
         }
         kept.paths.append(&mut paths);
