@@ -11,8 +11,8 @@
 //! - A path the member had before a write renamed or removed it. A save there is
 //!   copied to the member's place, or is a file to add, under a name no other
 //!   has. A member with the old name is extracted elsewhere
-//!   (`crate::archive::given::Places`), but a file the user brings in under it has
-//!   the path from then on.
+//!   (`crate::archive::given::Places`), but a file the user brings in under that
+//!   very name has the path from then on.
 //!
 //! The last two are in `ArchiveMount::given`.
 
@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use super::display_name;
 use super::edits::{AUTO_SCAN_MAX, stat_file};
 use crate::app::App;
-use crate::archive::given::Owner;
+use crate::archive::given::{Owner, folded};
 use crate::archive::index::ArchiveEntryKind;
 use crate::archive::journal::StagedStat;
 use crate::archive::mount::ArchiveMount;
@@ -240,7 +240,7 @@ fn take_save(
         return Ok(None);
     }
     // One brought in under the member's old name is itself, and no save of it.
-    if rel.to_str().is_some_and(|at| mount.journal.is_addition(at)) {
+    if mount.journal.addition_at(rel).is_some() {
         return Ok(None);
     }
     let owner = given.owner.clone();
@@ -277,16 +277,17 @@ fn take_save(
 }
 
 /// The archive's own file that the one found at `rel`, of inode `ino`, is, under
-/// a name that differs only in case: a disk that ignores case has one file for
-/// both names.
+/// a name that differs only in case or in how an accent is composed: some disks
+/// have one file for both names.
 pub(super) fn named_in_another_case(mount: &ArchiveMount, rel: &Path, ino: u64) -> Option<String> {
-    let name = rel.to_str()?.to_lowercase();
+    let name = folded(rel);
     let members = mount.index.entries.iter();
     let members = members.map(|entry| (entry.staging_rel(), entry.inner.as_str()));
-    let brought = mount.journal.additions().map(|a| (PathBuf::from(a), a));
+    let brought = mount.journal.additions();
+    let brought = brought.map(|a| (mount.journal.place_of(a), a));
     members
         .chain(brought)
-        .filter(|(own, _)| own != rel && own.to_str().is_some_and(|o| o.to_lowercase() == name))
+        .filter(|(own, _)| own != rel && folded(own) == name)
         .find(|(own, _)| private::look(&mount.staging_root.join(own)).is_ok_and(|f| f.ino() == ino))
         .map(|(_, inner)| inner.to_string())
 }

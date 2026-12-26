@@ -71,10 +71,9 @@ impl App {
             self.state.flash_error("inventory is empty");
             return Vec::new();
         }
-        vec![Effect::Inventory(super::inventory_ops::InventoryOp::Put {
-            dest_dir: dest,
-            ids,
-        })]
+        vec![Effect::Inventory(super::inventory_ops::InventoryOp::put(
+            dest, ids,
+        ))]
     }
 
     /// ^W s — write the current selection as shell-quoted paths to the

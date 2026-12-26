@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::ArchiveFormat;
-use super::given::{GivenOut, Places};
+use super::given::{GivenOut, Places, fold};
 use super::scan::IndexFacts;
 
 /// What an entry is. Narrower than `fs::EntryKind` — an archive member is a
@@ -268,7 +268,7 @@ pub struct IndexBuilder {
     entries: Vec<IndexEntry>,
     /// Inner path → position in `entries`, for last-wins duplicate handling.
     positions: HashMap<String, usize>,
-    /// Case-folded inner path → how many members have claimed it, which is the
+    /// [`fold`]ed inner path → how many members have claimed it, which is the
     /// next [`IndexEntry::case_rank`].
     ///
     /// Ranked **on arrival** rather than over the finished table, because a
@@ -311,7 +311,7 @@ impl IndexBuilder {
         if let Some(&pos) = self.positions.get(inner) {
             return self.entries[pos].case_rank;
         }
-        let slot = match self.case_seen.entry(inner.to_lowercase()) {
+        let slot = match self.case_seen.entry(fold(inner)) {
             Entry::Occupied(slot) => {
                 self.facts.case_collisions += 1;
                 slot.into_mut()

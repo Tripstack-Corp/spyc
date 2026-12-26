@@ -348,10 +348,7 @@ fn putting_an_inventory_item_into_an_archive_adds_it() {
         settle(
             &mut app,
             vec![Effect::Inventory(
-                crate::app::inventory_ops::InventoryOp::Put {
-                    dest_dir: archive.clone(),
-                    ids,
-                },
+                crate::app::inventory_ops::InventoryOp::put(archive.clone(), ids),
             )],
         );
         let fx = app.cmd_archive("write");

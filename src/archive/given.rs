@@ -8,6 +8,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use unicode_normalization::UnicodeNormalization as _;
+
+use super::index::{inner_of_staged, staging_rel_for};
 use super::journal::StagedStat;
 
 /// Paths under a staging root that another program may know a member by, though
@@ -61,8 +64,8 @@ impl Owner {
     }
 }
 
-/// The places in a staging tree that paths given out hold, by their case-folded
-/// path: some disks have one file for both spellings.
+/// The places in a staging tree that files hold, by their [`folded`] path: some
+/// disks have one file for both spellings.
 #[derive(Debug, Default)]
 pub struct Places {
     /// Each such path, and the one member that may be there; `None` for no one.
@@ -75,20 +78,49 @@ impl Places {
     pub fn of(given: &GivenOut) -> Self {
         let mut places = Self::default();
         for (rel, Given { owner, .. }) in given {
-            let owner = (!owner.is_gone()).then(|| owner.name().to_string());
-            places
-                .files
-                .entry(folded(rel))
-                .and_modify(|had| *had = had.take().filter(|had| Some(had) == owner.as_ref()))
-                .or_insert(owner);
-            places.folders.extend(
-                rel.ancestors()
-                    .skip(1)
-                    .map(folded)
-                    .filter(|at| !at.is_empty()),
-            );
+            places.hold(rel, (!owner.is_gone()).then(|| owner.name()));
         }
         places
+    }
+
+    /// The file at `rel` is `owner`'s, or no one's to use.
+    pub fn hold(&mut self, rel: &Path, owner: Option<&str>) {
+        self.files
+            .entry(folded(rel))
+            .and_modify(|had| *had = had.take().filter(|had| Some(&**had) == owner))
+            .or_insert_with(|| owner.map(str::to_string));
+        self.hold_folders(rel.ancestors().skip(1));
+    }
+
+    /// The path given out at `rel` is only for a file of that name again.
+    pub fn hold_for_its_name(&mut self, rel: &Path) {
+        self.hold(rel, inner_of_staged(rel).to_str());
+    }
+
+    pub fn hold_folder(&mut self, inner: &str) {
+        self.hold_folders(Path::new(inner).ancestors());
+    }
+
+    /// Hold each of `folders`, from the innermost: above one held, all are.
+    fn hold_folders<'a>(&mut self, folders: impl Iterator<Item = &'a Path>) {
+        for at in folders.map(folded).take_while(|at| !at.is_empty()) {
+            if !self.folders.insert(at) {
+                break;
+            }
+        }
+    }
+
+    /// Where the bytes of `inner`, a file being brought in, go under the staging
+    /// root: a place no disk takes for another's. It is held from then on.
+    pub fn place(&mut self, inner: &str) -> PathBuf {
+        let mut rank = 0;
+        let mut rel = staging_rel_for(inner, rank);
+        while !self.have_room(&rel, inner) {
+            rank += 1;
+            rel = staging_rel_for(inner, rank);
+        }
+        self.hold(&rel, Some(inner));
+        rel
     }
 
     /// Whether the file `inner` can be extracted to `rel`: no program knows
@@ -96,16 +128,32 @@ impl Places {
     pub fn have_room(&self, rel: &Path, inner: &str) -> bool {
         let at = folded(rel);
         let its = |owner: &Option<String>| owner.as_deref() == Some(inner);
-        self.files.is_empty()
+        (self.files.is_empty() && self.folders.is_empty())
             || self.files.get(&at).is_none_or(its)
                 && !self.folders.contains(&at)
                 && !(rel.ancestors().skip(1)).any(|above| self.files.contains_key(&folded(above)))
     }
 }
 
-/// `path` with its case folded.
+/// [`fold`] of a path.
 pub fn folded(path: &Path) -> String {
-    path.to_string_lossy().to_lowercase()
+    fold(&path.to_string_lossy())
+}
+
+/// `name` as a disk compares it that ignores case and how an accent is composed,
+/// as most Macs' do.
+///
+/// Two names some disk takes for one come out the same; so do a
+/// few that no disk does (`ß` and `ss`), which only costs a place apart.
+pub fn fold(name: &str) -> String {
+    if name.is_ascii() {
+        return name.to_ascii_lowercase();
+    }
+    // Each character by itself: a final sigma is lower-cased by its neighbours.
+    let one_case = (name.nfd())
+        .flat_map(char::to_uppercase)
+        .flat_map(char::to_lowercase);
+    one_case.nfd().collect()
 }
 
 #[cfg(test)]

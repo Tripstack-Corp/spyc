@@ -133,6 +133,7 @@ fn a_member_opened_after_a_file_was_copied_in_has_its_own_bytes() {
 fn a_file_copied_to_a_new_name_leaves_the_one_a_disk_takes_it_for() {
     each(|app, archive, how| {
         let _ = opened(app, archive, "a.txt");
+        app.view.project_mut().pager = None;
         let from = outside(archive, "from", "other.txt", SAVED);
         app.state
             .change_dir(from.parent().unwrap(), None, None, "cd");

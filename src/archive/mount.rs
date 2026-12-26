@@ -12,7 +12,7 @@ use crate::fs::listing::Listing;
 use crate::state::private;
 
 pub use super::given::GivenOut;
-use super::given::{Given, Owner, folded};
+use super::given::{Given, Owner, Places, fold, folded};
 use super::index::{ArchiveEntryKind, ArchiveIndex, IndexEntry};
 use super::journal::{Change, Journal, StagedStats};
 use super::scan::Capability;
@@ -146,15 +146,15 @@ impl ArchiveMount {
             return Some(MemberRef::Archived(entry));
         }
         // The name of a removed member can be that of a file brought in since. An
-        // addition's bytes were staged under the path it was added at, and a
-        // later rename moves no bytes — the same path `plan_repack` reads from.
+        // addition's bytes stay where they were staged, and a later rename moves
+        // none — the same place `plan_repack` reads from.
         let mut added = self.journal.additions();
         let added = added.find(|added| self.journal.effective(added) == shown);
         added.map_or_else(
             || stored.map(MemberRef::Archived),
             |added| {
                 Some(MemberRef::Added {
-                    rel: PathBuf::from(added),
+                    rel: self.journal.place_of(added),
                     inner: added.to_string(),
                 })
             },
@@ -184,7 +184,38 @@ impl ArchiveMount {
     /// archive's or one to add.
     pub fn place_of(&self, inner: &str) -> PathBuf {
         let entry = self.index.get(inner);
-        entry.map_or_else(|| PathBuf::from(inner), IndexEntry::staging_rel)
+        entry.map_or_else(|| self.journal.place_of(inner), IndexEntry::staging_rel)
+    }
+
+    /// The places in the staging tree that are taken, for files being brought in to
+    /// get their own ([`Places::place`]): a member's, extracted or not, an
+    /// addition's, and any a program may still save another member at.
+    pub fn places(&self) -> Places {
+        let mut places = Places::default();
+        for entry in &self.index.entries {
+            if entry.kind == ArchiveEntryKind::Dir {
+                places.hold_folder(&entry.inner);
+            } else {
+                places.hold(&entry.staging_rel(), Some(&entry.inner));
+            }
+        }
+        for added in self.journal.additions() {
+            places.hold(&self.journal.place_of(added), Some(added));
+        }
+        for rel in self.given.keys() {
+            places.hold_for_its_name(rel);
+        }
+        places
+    }
+
+    /// Each file whose bytes aren't at its own name under the staging root, and
+    /// where they are.
+    pub fn apart(&self) -> Vec<(String, PathBuf)> {
+        let added = self.journal.added_apart();
+        let added = added.map(|(inner, at)| (inner.to_string(), at.to_path_buf()));
+        let mut added: Vec<_> = added.collect();
+        added.sort_unstable();
+        self.index.apart.iter().cloned().chain(added).collect()
     }
 
     /// The archived member whose bytes go at `rel` under the staging root.
@@ -256,6 +287,7 @@ impl ArchiveMount {
     /// may still save it at its path in the staging tree.
     pub fn forget_addition(&mut self, inner: &str) {
         let owner = Owner::gone(self.journal.effective(inner));
+        let at = self.journal.place_of(inner);
         self.journal.forget_addition(inner);
         self.staged.remove(inner);
         for given in self.given.values_mut() {
@@ -263,7 +295,6 @@ impl ArchiveMount {
                 given.owner = owner.clone();
             }
         }
-        let at = PathBuf::from(inner);
         let taken = self.given.get(&at).and_then(|given| given.taken);
         self.given.insert(at, Given { owner, taken });
     }
@@ -294,14 +325,14 @@ impl ArchiveMount {
         let mut taken: HashSet<String> = HashSet::new();
         let members = self.index.entries.iter().map(|e| e.inner.as_str());
         for inner in members.chain(journal.additions()) {
-            taken.insert(inner.to_lowercase());
-            taken.insert(journal.effective(inner).to_lowercase());
+            taken.insert(fold(inner));
+            taken.insert(fold(&journal.effective(inner)));
         }
         for (rel, given) in &self.given {
             if Some(&given.owner) != owner {
                 taken.insert(folded(rel));
                 if !given.owner.is_gone() {
-                    taken.insert(given.owner.name().to_lowercase());
+                    taken.insert(fold(given.owner.name()));
                 }
             }
         }
@@ -324,7 +355,7 @@ impl ArchiveMount {
         let is_free = |name: &String| {
             let at = Path::new(name);
             let own = self.given.get(at).is_some_and(|g| Some(&g.owner) == owner);
-            !taken.contains(&name.to_lowercase())
+            !taken.contains(&fold(name))
                 && !journal.is_deleted(name)
                 && (own || private::look(&self.staging_root.join(at)).is_err())
         };

@@ -1,7 +1,7 @@
 //! Inventory operations that touch the disk (yank into the cache, remove,
 //! clear, put back out), run on a detached worker the way `file_ops` runs.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::{App, Wake};
 use crate::state::inventory::{Inventory, Refused};
@@ -38,10 +38,38 @@ impl YankSource {
 
 #[derive(Debug)]
 pub enum InventoryOp {
-    Yank { sources: Vec<YankSource> },
-    Remove { id: String, show_flash: bool },
+    Yank {
+        sources: Vec<YankSource>,
+    },
+    Remove {
+        id: String,
+        show_flash: bool,
+    },
     Clear,
-    Put { dest_dir: PathBuf, ids: Vec<String> },
+    Put {
+        dest_dir: PathBuf,
+        ids: Vec<String>,
+        /// Of an item put into an archive whose place there isn't at its own name
+        /// (`crate::archive::given::Places`): its name, and the folder it goes in.
+        apart: Vec<(String, PathBuf)>,
+    },
+}
+
+impl InventoryOp {
+    /// Put the items `ids` in `dest_dir`, each under its own name.
+    pub const fn put(dest_dir: PathBuf, ids: Vec<String>) -> Self {
+        Self::Put {
+            dest_dir,
+            ids,
+            apart: Vec::new(),
+        }
+    }
+}
+
+/// The folder an item named `name` is put in.
+fn folder_of<'a>(dest_dir: &'a Path, apart: &'a [(String, PathBuf)], name: &str) -> &'a Path {
+    let own = apart.iter().find(|(of, _)| of == name);
+    own.map_or(dest_dir, |(_, folder)| folder)
 }
 
 #[derive(Debug)]
@@ -136,14 +164,20 @@ pub fn run_inventory_op(op: InventoryOp) -> InventoryOutcome {
             inv.clear();
             InventoryOutcome::Cleared
         }
-        InventoryOp::Put { dest_dir, ids } => {
+        InventoryOp::Put {
+            dest_dir,
+            ids,
+            apart,
+        } => {
             let mut put = Vec::new();
             let mut removed = Vec::new();
             let mut first_err = None;
             let mut lost = 0;
             let mut refused = None;
             for id in &ids {
-                match inv.put_item(id, &dest_dir) {
+                let item = inv.items().find(|item| item.id == *id);
+                let name = item.map_or("", |item| &item.filename);
+                match inv.put_item(id, folder_of(&dest_dir, &apart, name)) {
                     Ok(file) => {
                         lost += usize::from(file.refused.is_some());
                         refused = refused.or(file.refused);
@@ -198,10 +232,16 @@ impl App {
         op: InventoryOp,
     ) -> impl FnOnce() -> InventoryOutcome + Send + use<> {
         let copy_in = match &op {
-            InventoryOp::Put { dest_dir, ids } => self.copy_in(dest_dir, || {
+            InventoryOp::Put {
+                dest_dir,
+                ids,
+                apart,
+            } => self.copy_in(dest_dir, || {
                 let items = self.state.inventory.items();
                 let put = items.filter(|item| ids.contains(&item.id));
-                put.map(|item| dest_dir.join(&item.filename)).collect()
+                let names = put.map(|item| &item.filename);
+                let at = |name| folder_of(dest_dir, apart, name).join(name);
+                names.map(|name| at(name)).collect()
             }),
             _ => None,
         };
@@ -420,10 +460,7 @@ mod tests {
             let id = inv.items().next().unwrap().id.clone();
             let dest = work.path().join("dest");
             std::fs::create_dir(&dest).unwrap();
-            let out = run_inventory_op(InventoryOp::Put {
-                dest_dir: dest.clone(),
-                ids: vec![id],
-            });
+            let out = run_inventory_op(InventoryOp::put(dest.clone(), vec![id]));
             let InventoryOutcome::Put { count, err, .. } = out else {
                 panic!("expected Put");
             };
@@ -453,10 +490,7 @@ mod tests {
             inv.yank(&a).unwrap();
             let dest_dir = work.path().join("dest");
             std::fs::create_dir(&dest_dir).unwrap();
-            let put = InventoryOp::Put {
-                dest_dir: dest_dir.clone(),
-                ids: inv.selected_ids(),
-            };
+            let put = InventoryOp::put(dest_dir.clone(), inv.selected_ids());
             let mut app = App::test_app(root.path().to_path_buf());
             let work = app.inventory_work(put);
             app.file_inventory_outcome(crate::state::inventory::refusing_modes(work));
@@ -491,7 +525,7 @@ mod tests {
             }
             let ids = inv.selected_ids();
             let mut app = App::test_app(root.path().to_path_buf());
-            let work = app.inventory_work(InventoryOp::Put { dest_dir, ids });
+            let work = app.inventory_work(InventoryOp::put(dest_dir, ids));
             app.file_inventory_outcome(if refused {
                 crate::state::inventory::refusing_modes(work)
             } else {

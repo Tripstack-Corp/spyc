@@ -27,7 +27,7 @@ pub struct IndexFacts {
     pub duplicates: usize,
     /// Directories the archive omitted and we synthesized.
     pub implied_dirs: usize,
-    /// Members that differ from another only by case.
+    /// Members that differ from another only by case or by how an accent is composed.
     pub case_collisions: usize,
     /// zip members we can't decrypt.
     pub encrypted: usize,
@@ -191,7 +191,7 @@ pub fn warnings(facts: &IndexFacts, index: &ArchiveIndex) -> Vec<String> {
     }
     if facts.case_collisions > 0 {
         out.push(format!(
-            "{} member(s) differ only by case",
+            "{} member(s) differ only by case or an accent's form",
             facts.case_collisions
         ));
     }
