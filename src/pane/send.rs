@@ -121,6 +121,12 @@ impl Pane {
         self.host.undelivered_input() + held
     }
 
+    /// Whether something typed waits here for the jar, or for the pane that
+    /// takes this one's place, and would go with this spyc.
+    pub(crate) const fn holds_input(&self) -> bool {
+        !self.held_input.0.is_empty()
+    }
+
     /// The bytes [`Self::undelivered_input`] counts, when the user wasn't told
     /// of that many as the tab was to move; told by this.
     pub(crate) fn undelivered_unsaid(&self) -> Option<usize> {

@@ -1,4 +1,5 @@
-//! A session handed over with a tab whose program was told to end, and has.
+//! A session handed over with a tab part way: its program told to end, and
+//! ended; or its jar not back yet, and input held for it.
 
 use super::super::panics::{
     answering_home, plain_in, restart_tab, runs_only_its_own, start_stopped,
@@ -39,4 +40,68 @@ fn a_handover_starts_no_tab_whose_failed_start_was_told_to_end() {
         "the handover started the ended tab again: {:?}",
         states()
     );
+}
+
+/// A session in its own jar whose first tab is being taken back, its jar let
+/// go by a stall and silent since, typed into, with a newer spyc installed and
+/// the keys in the files: the session's spyc, its socket, a terminal, the
+/// tab's jar and what keeps that silent.
+fn typed_as_taken_back(world: &World) -> (i32, PathBuf, Terminal, PathBuf, detach_window::Stopped) {
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (installed, socket, _) = upgrade::moved_into_its_jar(world);
+    let own = answered_pid(&socket, "program_pid");
+    let saved = world.saved().into_iter().find(|s| s.pid == Some(own));
+    let jar = saved.expect("the session saved").tabs[0].clone();
+    let stalled = detach_window::Stopped::pids(vec![own]);
+    eventually(
+        "the tab's jar lets the stalled spyc go",
+        || described(&jar, "owner").is_some_and(|o| o.starts_with("none")),
+        || format!("{:?}", described(&jar, "owner")),
+    );
+    let silent = detach_window::Stopped::jars(std::slice::from_ref(&jar));
+    drop(stalled);
+    eventually(
+        "spyc takes the tab back",
+        || saved_tabs(world)[0]["program_state"] == "starting",
+        || format!("{:?}", saved_tabs(world)),
+    );
+    let terminal = Terminal::attach(world, &socket);
+    terminal.type_keys(b"\x011");
+    eventually(
+        "the tab says that it is being taken back",
+        || squeezed(&terminal.text()).contains("Takingthistab'sprogramback"),
+        || terminal.text(),
+    );
+    terminal.type_keys(b"typed-early\r");
+    upgrade::newer_install(&installed);
+    ended_tab::to_files(&terminal.seen, |keys| terminal.type_keys(keys));
+    (own, socket, terminal, jar, silent)
+}
+
+/// What is typed into a tab being taken back waits in spyc, which an upgrade
+/// in place replaces: `:upgrade` asks first. Kept, it reaches the program
+/// once the tab is back.
+#[test]
+fn an_upgrade_asks_about_what_was_typed_into_a_tab_being_taken_back() {
+    let _turn = Turn::take();
+    let world = World::new();
+    let (own, _, terminal, _, silent) = typed_as_taken_back(&world);
+    let from = terminal.text().len();
+    terminal.type_keys(b":upgrade\r");
+    let asks = || squeezed(&terminal.text()[from..]).contains("mayloseit—upgradeanyway?");
+    eventually(
+        "spyc asks before it upgrades, or upgrades",
+        || asks() || upgrade::images(&world, own) >= 2,
+        || terminal.text()[from..].to_string(),
+    );
+    assert!(asks(), "the upgrade dropped what was typed, unasked");
+    terminal.type_keys(b"n");
+    drop(silent);
+    eventually(
+        "what was typed reaches its program",
+        || terminal.text().contains("typed-early"),
+        || terminal.text(),
+    );
+    assert_eq!(upgrade::images(&world, own), 1, "it upgraded all the same");
+    no_check_fired(&world, "after the upgrade was put off");
 }

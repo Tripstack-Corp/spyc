@@ -584,7 +584,8 @@ or a package update), and says so when there's none. In a session that runs in i
 spyc restarts in place: your terminal stays attached, with a line saying so until the new spyc
 draws, your tabs come back with their programs untouched, and what `spyc -r` doesn't keep starts
 afresh. In a plain spyc, `:upgrade` is a `^d` whose jar runs the new spyc. Either way it asks
-first when an archive has unwritten changes, or a program input it hasn't read, which it would drop.
+first when an archive has unwritten changes, or a program input it hasn't read, what you typed into a
+tab still being taken back included, which it would drop.
 
 If the spyc installed is older than the one running, as after you put an earlier release back,
 `:upgrade` says so and asks before it moves the session to it. Only `y` moves it; any other key

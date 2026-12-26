@@ -297,6 +297,13 @@ impl super::tabs::TabEntry {
         (self.info.far.as_ref()).map_or(0, |_| self.pane.undelivered_input())
     }
 
+    /// Whether some of its input is still on its way to its program: queued for
+    /// its jar, or held here for the jar's answer. One not landed yet holds it
+    /// for its start to send.
+    pub(crate) fn input_waits(&self) -> bool {
+        self.pane.host.input_on_its_way() || (!self.pane.starting() && self.pane.holds_input())
+    }
+
     /// [`Self::undelivered_input`], when the user wasn't told of that many as
     /// the tab was to move; told by this.
     pub(crate) fn undelivered_unsaid(&self) -> Option<usize> {

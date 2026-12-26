@@ -426,3 +426,33 @@ fn a_pane_that_read_the_asking_says_so_before_its_replay_ends() {
         jar.vanish();
     });
 }
+
+/// A paste waits in spyc for the replay of the tab just taken back: `^d` and
+/// `:upgrade` name it, and neither the tab nor its project moves, until it has
+/// gone.
+#[test]
+fn a_paste_waiting_for_the_replay_is_asked_about() {
+    const REPLAY: &[u8] = b"ready";
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut jar = taken_back(&mut app, REPLAY.len());
+        assert_eq!(app.unread_input(), None, "premise: nothing was typed");
+        paste(&mut app, "one\n");
+        let says = "hasn't read all its input and may lose it";
+        let asks = app.unread_input().unwrap_or_default();
+        assert!(asks.contains(says), "^d and :upgrade say {asks:?}");
+        assert_eq!(app.tab_to_move(""), None, "the tab moved without it");
+        let all = crate::app::detach::unread_tab(tabs(&mut app).tabs());
+        assert!(all.is_some_and(|all| all.contains(says)), "its project did");
+        jar.send(&Msg::Output {
+            offset: 0,
+            bytes: REPLAY.to_vec(),
+        });
+        eventually("the paste goes, and nothing is asked", || {
+            app.drain_pane_output();
+            app.unread_input().is_none()
+        });
+        jar.vanish();
+    });
+}

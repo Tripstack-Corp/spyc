@@ -104,7 +104,7 @@ impl App {
             "its program has ended"
         } else if !entry.pane.host.jarred() {
             "it runs outside a jar and would end"
-        } else if entry.pane.host.input_on_its_way() {
+        } else if entry.input_waits() {
             "its program hasn't read all its input and may lose it"
         } else {
             return Some(index);

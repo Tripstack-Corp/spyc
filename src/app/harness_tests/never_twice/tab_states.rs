@@ -255,7 +255,6 @@ fn a_conversation_not_handed_back_yet_survives_a_handover() {
 /// waits in spyc for the program (#2535): an upgrade in place, which nothing
 /// else holds up there, says that it would be lost.
 #[test]
-#[ignore = "red until an upgrade names the input spyc holds for a tab"]
 fn an_upgrade_names_the_input_held_for_a_tab_being_taken_back() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
