@@ -16,7 +16,7 @@
 //! is there and in no place. Whoever ends spyc sets [`ENDING`], then looks at the
 //! places; a copy takes a place, then looks at [`ENDING`]. One of the two sees the
 //! other, so a folder is not made, or is waited for and goes. To remove one that has
-//! gone does nothing, so the copy, a handler and a second signal's may each do it.
+//! gone does nothing, so the copy and a handler may each do it.
 //!
 //! A put from the inventory makes its file here too, and a restore from the graveyard
 //! the tree it unpacks ([`super::arrive`]). No handler can list a tree to remove it, so
@@ -321,7 +321,7 @@ fn unless_ending() -> io::Result<()> {
     Ok(())
 }
 
-/// The folders of this process's copies, for [`take_away_running`], which may run in
+/// The folders of this process's copies, for [`take_away_now`], which may run in
 /// a signal handler: no lock, and each path ready to hand to the system. A copy has
 /// one at a time, so there is room for more than ever run; a folder there is none for
 /// is left as a killed spyc's is.
@@ -436,30 +436,32 @@ impl Going {
 }
 
 /// Remove the folder of every copy this process runs, as it ends: each copy fails,
-/// and what it was to replace stays.
-///
-/// `terminal::signal_terminate` calls this (SPYC-TRAP `signal-teardown-precomputed`), so
-/// it allocates nothing, frees nothing and takes no lock. It waits on the disk, and
-/// for a folder that is being made, for as long as it takes: the caller has the clock.
-pub fn take_away_running() {
-    ENDING.store(true, Ordering::SeqCst);
-    if std::process::id() != OURS.load(Ordering::SeqCst) {
-        return;
-    }
-    loop {
-        let mut again = false;
-        for slot in &GOING {
-            // SAFETY: null, or from `Box::into_raw` in `Place::take`, and, there with
-            // `ENDING` set, never freed.
-            let going = unsafe { slot.load(Ordering::SeqCst).as_ref() };
-            again |= going.is_some_and(Going::take_away);
-        }
-        if !again {
-            return;
-        }
-        // SAFETY: `poll` of nothing, a wait that a signal handler may make.
+/// and what it was to replace stays. It waits on the disk, and for a folder that is
+/// being made, for as long as it takes: the caller has the clock.
+fn take_away_running() {
+    while take_away_now() {
+        // SAFETY: `poll` of nothing, which reads and writes no memory.
         unsafe { libc::poll(std::ptr::null_mut(), 0, 1) };
     }
+}
+
+/// [`take_away_running`] without the wait: whether any is left, to be asked again.
+///
+/// `terminal`'s signal handler calls this (SPYC-TRAP `signal-teardown-precomputed`), so
+/// it allocates nothing, frees nothing and takes no lock.
+pub fn take_away_now() -> bool {
+    ENDING.store(true, Ordering::SeqCst);
+    if std::process::id() != OURS.load(Ordering::SeqCst) {
+        return false;
+    }
+    let mut again = false;
+    for slot in &GOING {
+        // SAFETY: null, or from `Box::into_raw` in `Place::take`, and, there with
+        // `ENDING` set, never freed.
+        let going = unsafe { slot.load(Ordering::SeqCst).as_ref() };
+        again |= going.is_some_and(Going::take_away);
+    }
+    again
 }
 
 /// Whether spyc, as it ends, waits for its copies' folders for as long as it takes, with
