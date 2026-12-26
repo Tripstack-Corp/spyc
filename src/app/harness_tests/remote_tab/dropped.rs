@@ -7,7 +7,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 
 use spyc_jar::proto::{self, Msg, Role};
 
-use super::stall::{keeping, let_go, lines_in, turn};
+use super::stall::{far_socket, jar_says, keeping, let_go, lines_in, taken_by_a_terminal, turn};
 use super::*;
 
 /// What a gate does with the owner's hellos.
@@ -101,9 +101,29 @@ fn asked_about(app: &mut App) {
     assert!(app.unread_input().is_some(), "^d no longer asks");
 }
 
-/// The next spyc has the program, which had none of what was typed meanwhile
-/// and never has it.
-fn had_only(scene: &Scene, mut app: App, (pid, typed): (i32, PathBuf), had: &[&str]) {
+/// What the program has had once the jar let the dropped link go, nothing of
+/// `counted` a second time: the host may still have passed on some of it.
+/// Typed by a terminal there, so that whatever the next spyc sends shows.
+fn had_once_at_most(app: &mut App, typed: &std::path::Path, counted: &str) -> Vec<String> {
+    let socket = far_socket(app);
+    eventually("the jar to let the dropped link go", || {
+        jar_says(&socket, spyc_jar::state::OWNER_LEFT).is_some()
+    });
+    let (_reads, terminal) = taken_by_a_terminal(app, &socket);
+    let bytes = b"\rthere\r".to_vec();
+    terminal.send(&Msg::Input { bytes }).expect("typed there");
+    eventually("the program to have what was typed there", || {
+        lines_in(typed).last().is_some_and(|l| l == "there")
+    });
+    let had = lines_in(typed);
+    let of_counted = had[1..had.len() - 1].concat();
+    assert!(counted.starts_with(&of_counted), "sent twice: {had:?}");
+    had
+}
+
+/// The next spyc has the program, which had `had`, and never has more of what
+/// was typed meanwhile.
+fn had_only(scene: &Scene, mut app: App, (pid, typed): (i32, PathBuf), had: &[impl AsRef<str>]) {
     let (manifest, _) = saved(&mut app);
     std::mem::forget(app);
     let mut next = scene.app();
@@ -111,11 +131,13 @@ fn had_only(scene: &Scene, mut app: App, (pid, typed): (i32, PathBuf), had: &[&s
     lands_jarred(&mut next);
     type_into(&mut next, b"after\r");
     eventually("the program to have what was typed after", || {
-        lines_in(&typed).last().is_some_and(|l| l == "after")
+        lines_in(&typed)
+            .last()
+            .is_some_and(|l| l.ends_with("after"))
     });
-    let mut lines = lines_in(&typed);
-    lines.pop();
-    assert_eq!(lines, had);
+    let had = had.iter().map(AsRef::as_ref);
+    let had: Vec<&str> = had.chain(["after"]).collect();
+    assert_eq!(lines_in(&typed), had);
     assert_eq!(scene.start(1), pid, "another copy was started");
     scene.close(&mut next);
 }
@@ -150,7 +172,8 @@ fn keys_typed_as_the_link_drops_are_counted_and_asked_about() {
 }
 
 /// A link that stands still until ssh gives it up drops: each byte typed
-/// meanwhile is counted, not only the first.
+/// meanwhile is counted, not only the first. As the host runs again it may pass
+/// them on, once: what is counted may not have come, and never goes again.
 #[test]
 fn keys_typed_in_a_stall_that_ends_in_a_drop_are_counted() {
     let Some(scene) = Scene::new("rt-stall-drop") else {
@@ -167,7 +190,8 @@ fn keys_typed_in_a_stall_that_ends_in_a_drop_are_counted() {
         says(&mut app, "4 bytes of input may not have reached");
         asked_about(&mut app);
         drop(link);
-        had_only(scene, app, program, &["before"]);
+        let had = had_once_at_most(&mut app, &program.1, "one");
+        had_only(scene, app, program, &had);
     });
 }
 
