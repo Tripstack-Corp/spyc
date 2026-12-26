@@ -189,7 +189,8 @@ impl App {
             self.state.flash_error("nothing selected");
             return Vec::new();
         }
-        self.state.will_work_on(paths.clone());
+        let picked: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
+        self.state.will_work_on(&picked);
         let base_dir = self.state.asked_dir().to_path_buf();
 
         // Per-file `%` expansion: each source resolves the destination against

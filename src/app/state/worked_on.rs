@@ -1,7 +1,7 @@
 //! The picks a copy or a move works on. They go as it starts, so that what the
 //! user picks meanwhile is for what they do next, and come back if it fails.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::{AppState, ProjectId, Side};
 
@@ -11,9 +11,10 @@ pub struct WorkedOn {
     side: Side,
     /// The folder the column was in.
     dir: PathBuf,
-    /// What it works on, and once `unpicked` those of it that were picked.
+    /// What it works on, and once `since` is set those of it that were picked.
     paths: Vec<PathBuf>,
-    unpicked: bool,
+    /// The column's [`crate::state::Picks::changes`] once these had gone.
+    since: Option<u64>,
 }
 
 impl WorkedOn {
@@ -32,23 +33,44 @@ impl WorkedOn {
     }
 }
 
+/// The copies and moves asked for and not yet begun, each by the files it
+/// reads: those out of an archive read other copies than were picked.
+#[derive(Debug, Default)]
+pub struct Work(Vec<(Vec<PathBuf>, WorkedOn)>);
+
+impl Work {
+    pub fn expect(&mut self, reads: &[&Path], on: WorkedOn) {
+        let reads = reads.iter().map(|path| path.to_path_buf()).collect();
+        self.0.push((reads, on));
+    }
+
+    /// What the one that reads `reads` works on.
+    pub fn take(&mut self, reads: &[&Path]) -> Option<WorkedOn> {
+        let is_it = |(of, _): &(Vec<PathBuf>, WorkedOn)| of == reads;
+        let n = self.0.iter().position(is_it)?;
+        Some(self.0.remove(n).1)
+    }
+}
+
 impl AppState {
     /// The copy or move asked for next is of `paths`, in the column asked in.
-    pub(in crate::app) fn will_work_on(&mut self, paths: Vec<PathBuf>) {
-        self.folders.worked_on = Some(WorkedOn {
+    pub(in crate::app) fn will_work_on(&mut self, paths: &[&Path]) {
+        let on = WorkedOn {
             project: self.active,
             side: self.asked_side(),
             dir: self.asked_dir().to_path_buf(),
-            paths,
-            unpicked: false,
-        });
+            paths: paths.iter().map(|path| path.to_path_buf()).collect(),
+            since: None,
+        };
+        // One left over from a copy that never ran is not this one's.
+        self.folders.work.take(paths);
+        self.folders.work.expect(paths, on);
     }
 
     /// End the picks the copy or move that starts works on: what to give
     /// [`Self::pick_again`] if it fails.
-    pub(in crate::app) fn unpick_worked_on(&mut self) -> Option<WorkedOn> {
-        let mut on = self.folders.worked_on.take()?;
-        if on.unpicked {
+    pub(in crate::app) fn unpick_worked_on(&mut self, mut on: WorkedOn) -> Option<WorkedOn> {
+        if on.since.is_some() {
             return Some(on);
         }
         if on.project != self.active {
@@ -56,22 +78,25 @@ impl AppState {
         }
         let picks = &self.get_col(on.side)?.picks;
         on.paths.retain(|path| picks.contains(path));
-        on.unpicked = true;
         self.unpick(on.side, &on.paths);
+        on.since = Some(self.col(on.side).picks.changes());
         (!on.paths.is_empty()).then_some(on)
     }
 
     /// Pick again what a copy or move that failed worked on. Not once the user
-    /// has picked others, which are for what they do next, or left the folder.
-    /// Whether it did.
+    /// has picked or unpicked others, which are for what they do next, or has
+    /// left the folder, though they came back. Whether it did.
     pub(in crate::app) fn pick_again(&mut self, on: &WorkedOn) -> bool {
-        if !on.unpicked || on.project != self.active || self.get_col(on.side).is_none() {
+        if on.project != self.active {
+            return false;
+        }
+        let as_it_was = |col: &super::Commander| {
+            Some(col.picks.changes()) == on.since && col.listing.dir == on.dir
+        };
+        if !self.get_col(on.side).is_some_and(as_it_was) {
             return false;
         }
         let col = self.col_mut(on.side);
-        if !col.picks.is_empty() || col.listing.dir != on.dir {
-            return false;
-        }
         for path in &on.paths {
             col.picks.insert(path);
         }

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Default, Clone)]
 pub struct Picks {
     set: HashSet<PathBuf>,
+    changes: u64,
 }
 
 impl Picks {
@@ -17,21 +18,29 @@ impl Picks {
     }
 
     pub fn clear(&mut self) {
+        self.changes += 1;
         self.set.clear();
     }
 
     pub fn toggle(&mut self, path: &Path) {
+        self.changes += 1;
         if !self.set.remove(path) {
             self.set.insert(path.to_path_buf());
         }
     }
 
     pub fn insert(&mut self, path: &Path) {
-        self.set.insert(path.to_path_buf());
+        self.changes += u64::from(self.set.insert(path.to_path_buf()));
     }
 
     pub fn remove(&mut self, path: &Path) {
-        self.set.remove(path);
+        self.changes += u64::from(self.set.remove(path));
+    }
+
+    /// Another number once anything was picked or unpicked, or the picks were
+    /// cleared, as on leaving the folder.
+    pub const fn changes(&self) -> u64 {
+        self.changes
     }
 
     pub fn contains(&self, path: &Path) -> bool {

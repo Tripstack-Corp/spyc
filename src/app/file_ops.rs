@@ -125,6 +125,21 @@ pub enum FileOp {
     },
 }
 
+impl FileOp {
+    /// The files a copy or a move reads; `None` for any other.
+    pub fn reads(&self) -> Option<Vec<&Path>> {
+        match self {
+            Self::Copy { paths, .. } | Self::Move { paths, .. } => {
+                Some(paths.iter().map(PathBuf::as_path).collect())
+            }
+            Self::RenameEach { pairs, .. } => {
+                Some(pairs.iter().map(|(from, _)| from.as_path()).collect())
+            }
+            _ => None,
+        }
+    }
+}
+
 /// What a look for a column's folder found.
 pub struct Look {
     pub side: Side,
@@ -214,10 +229,7 @@ pub enum FileOutcome {
     /// What a [`FileOp::FindGone`] found, for `App::land_look`.
     FoundGone(Look),
     /// A copy or a move that failed, and the picks it was of.
-    OfPicks {
-        failed: Box<Self>,
-        picks: WorkedOn,
-    },
+    OfPicks { failed: Box<Self>, picks: WorkedOn },
     /// The operation's worker stopped before it finished (it panicked), with
     /// the panic's message: what it had done is on disk, the rest isn't.
     Stopped(String),
@@ -837,12 +849,10 @@ impl App {
             },
             op => op,
         };
-        let picks = match op {
-            FileOp::Copy { .. } | FileOp::Move { .. } | FileOp::RenameEach { .. } => {
-                self.state.unpick_worked_on()
-            }
-            _ => None,
-        };
+        let work = op
+            .reads()
+            .and_then(|reads| self.state.folders.work.take(&reads));
+        let picks = work.and_then(|on| self.state.unpick_worked_on(on));
         let at_a_stop = picks.clone();
         let origin = self.state.active;
         let results = self

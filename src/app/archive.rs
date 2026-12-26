@@ -379,10 +379,12 @@ impl App {
             for effect in app.apply_one_archive_outcome(outcome) {
                 match effect {
                     Effect::Archive(op) => app.spawn_archive_op(op),
-                    _ => held_back = true,
+                    effect => {
+                        app.drop_effect(&effect);
+                        held_back = true;
+                    }
                 }
             }
-            app.drop_worked_on();
             if held_back {
                 app.state
                     .flash_error("what was waiting on the archive was dropped; run it again there");
@@ -486,7 +488,7 @@ impl App {
                 staged,
                 picks,
             } => {
-                for picks in &picks {
+                if let Some(picks) = &picks {
                     self.pick_again(picks);
                 }
                 for real in &staged {
@@ -701,7 +703,11 @@ impl App {
     }
 
     /// Carry out what was waiting on a member's bytes.
-    pub(super) fn do_after_materialize(&mut self, then: MaterializeThen, real: &Path) -> Vec<Effect> {
+    pub(super) fn do_after_materialize(
+        &mut self,
+        then: MaterializeThen,
+        real: &Path,
+    ) -> Vec<Effect> {
         match then {
             MaterializeThen::OpenPager(dest) => {
                 self.open_staged_in_pager(real, dest);
