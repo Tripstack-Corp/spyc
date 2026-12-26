@@ -69,7 +69,6 @@ mod test_jars;
 mod test_jars_tests;
 #[cfg(test)]
 mod test_programs;
-#[cfg(test)]
 mod threads;
 mod ui;
 mod version_order;

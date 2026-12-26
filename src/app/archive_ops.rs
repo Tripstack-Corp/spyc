@@ -307,6 +307,50 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
     }
 }
 
+/// What `op` lands as when its worker stops, or none can be started, made of why.
+/// A re-read after a write then holds what was saved, as one that fails does.
+pub fn undone(op: &ArchiveOp) -> Box<dyn FnOnce(String) -> ArchiveOutcome + Send> {
+    match op {
+        ArchiveOp::Mount {
+            path,
+            address,
+            hold,
+            ..
+        } => {
+            let (path, address, hold) = (path.clone(), address.clone(), hold.clone());
+            Box::new(move |error| {
+                let failed = ArchiveOutcome::Failed { path, error };
+                let Some(hold) = hold else {
+                    return failed;
+                };
+                hold.give_up();
+                match address {
+                    Some(archive) => ArchiveOutcome::ReadBack {
+                        archive,
+                        outcome: Box::new(failed),
+                    },
+                    None => failed,
+                }
+            })
+        }
+        ArchiveOp::Materialize { entry, .. } => none_extracted(entry.inner.clone()),
+        ArchiveOp::MaterializeMany { .. } => none_extracted("archive".to_string()),
+        ArchiveOp::Write { index, .. } => {
+            let archive = index.archive.clone();
+            Box::new(move |error| ArchiveOutcome::WriteFailed { archive, error })
+        }
+        // The next start's sweep takes what is left.
+        ArchiveOp::Clean { .. } => Box::new(|_| ArchiveOutcome::Cleaned),
+    }
+}
+
+fn none_extracted(what: String) -> Box<dyn FnOnce(String) -> ArchiveOutcome + Send> {
+    Box::new(move |why| ArchiveOutcome::MaterializeFailed {
+        error: format!("{what}: {why}"),
+        staged: Vec::new(),
+    })
+}
+
 /// What a test does as this thread's next re-read of an archive reaches one of
 /// its pause points.
 #[cfg(test)]

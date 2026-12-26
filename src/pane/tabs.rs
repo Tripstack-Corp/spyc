@@ -600,7 +600,10 @@ impl TabEntry {
             let (tx, rx) = mpsc::channel();
             self.live_cwd_lookup = Some(rx);
             let start = self.info.cwd.clone();
-            std::thread::spawn(move || {
+            let thread = crate::threads::refusable(std::thread::Builder::new());
+            // One refused drops `tx`, which ends the lookup: a later frame asks
+            // again.
+            let _ = thread.spawn(move || {
                 let cwd = crate::proc_cwd::cwd_for_pid(pid);
                 let _ = tx.send(cwd.map(|cwd| Found::new(cwd, &start)));
             });

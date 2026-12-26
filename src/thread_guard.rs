@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::guard_support::{code_only, production_half, test_module_files};
+use crate::guard_support::{code_only, production_half, test_module_files, test_spans};
 use crate::size_guard::{is_test_module, rust_sources};
 
 /// The bare starts in production code: the file, how many, and what they are
@@ -53,7 +53,14 @@ const BARE: &[(&str, usize, &str)] = &[
 
 /// The bare starts in `src`'s production code.
 fn bare(src: &str) -> usize {
-    code_only(&production_half(src))
+    // `production_half` keeps the body of a `#[cfg(test)] fn`.
+    let tests = test_spans(src);
+    let lines = src.split('\n').enumerate();
+    let kept: Vec<&str> = lines
+        .filter(|(i, _)| !tests.iter().any(|test| test.contains(i)))
+        .map(|(_, line)| line)
+        .collect();
+    code_only(&production_half(&kept.join("\n")))
         .matches("thread::spawn(")
         .count()
 }
@@ -96,6 +103,10 @@ fn a_bare_thread_spawn_stays_off_the_loop() {
 fn a_bare_start_is_told_from_a_comment_and_a_test() {
     assert_eq!(bare("fn f() {\n    std::thread::spawn(|| ());\n}\n"), 1);
     assert_eq!(bare("// thread::spawn(\nfn f() {}\n"), 0);
-    let test = "fn f() {}\n#[cfg(test)]\nmod tests {\n    fn g() { thread::spawn(|| ()); }\n}\n";
-    assert_eq!(bare(test), 0);
+    for test in [
+        "#[cfg(test)]\nmod tests {\n    fn g() { thread::spawn(|| ()); }\n}\n",
+        "#[cfg(test)]\nfn g() {\n    thread::spawn(|| ());\n}\n",
+    ] {
+        assert_eq!(bare(test), 0, "{test}");
+    }
 }

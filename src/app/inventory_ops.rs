@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::landing::spawn_worker;
 use super::{App, Wake};
 use crate::state::inventory::{Inventory, Refused};
 
@@ -98,6 +99,8 @@ pub enum InventoryOutcome {
         archive: Option<String>,
         dest_dir: PathBuf,
     },
+    /// The worker stopped, or none could be started: why.
+    Failed(String),
 }
 
 /// What a `p` of `put` and `failed` items has to say when one wasn't put, or `lost`
@@ -218,11 +221,20 @@ impl App {
             .inventory_results
             .sender(self.runtime.pane_wake_tx.clone(), Wake::Inventory);
         let cooking = self.start_cooking();
+        let what = match &op {
+            InventoryOp::Yank { .. } => "yank",
+            InventoryOp::Put { .. } => "put",
+            InventoryOp::Remove { .. } | InventoryOp::Clear => "inventory",
+        };
         let work = self.inventory_work(op);
-        std::thread::spawn(move || {
-            let _cooking = cooking;
-            let _ = results.send((origin, work()));
-        });
+        spawn_worker(
+            results,
+            move || {
+                let _cooking = cooking;
+                (origin, work())
+            },
+            move |why| (origin, InventoryOutcome::Failed(format!("{what}: {why}"))),
+        );
     }
 
     /// What the worker does for `op`. A put into an archive counts as a copy into it
@@ -310,6 +322,7 @@ impl App {
                 }
             }
             InventoryOutcome::Cleared => {}
+            InventoryOutcome::Failed(why) => self.state.flash_error(why),
             InventoryOutcome::Put {
                 count,
                 failed,

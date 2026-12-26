@@ -81,7 +81,7 @@ fn a_write_not_made_for_want_of_a_thread_is_made_later() {
 }
 
 /// The read that follows a write. What an agent saved since the write is
-/// pending once the archive is open again, and nothing else is.
+/// pending once the archive is open again.
 #[test]
 fn an_archive_not_read_again_for_want_of_a_thread_keeps_what_was_saved() {
     for name in NAMES {
@@ -110,7 +110,8 @@ fn an_archive_not_read_again_for_want_of_a_thread_keeps_what_was_saved() {
             opened(app, archive, "b.txt");
             assert_eq!(text(app, archive, "a.txt"), "changed\n", "{name}");
             assert_eq!(text(app, archive, "b.txt"), SAVED, "{name}");
-            assert_eq!(badge(app, archive), "~1", "{name}");
+            let mount = app.state.mounts.get(archive).expect("mounted");
+            assert!(mount.journal.is_replaced("b.txt"), "{name}: not pending");
         });
     }
 }

@@ -16,6 +16,7 @@
 
 use std::path::PathBuf;
 
+use super::landing::spawn_worker;
 use super::state::Side;
 use super::{App, View, Wake};
 use crate::state::graveyard::{Entry, Graveyard};
@@ -67,6 +68,8 @@ pub enum GraveyardOutcome {
         trashed: usize,
         errors: usize,
     },
+    /// The worker stopped, or none could be started: why.
+    Failed(String),
 }
 
 /// Run a graveyard op to completion (BLOCKING tar / trash IO). Called only on
@@ -131,9 +134,17 @@ impl App {
             .graveyard_results
             .sender(self.runtime.pane_wake_tx.clone(), Wake::Graveyard);
         let cooking = self.start_cooking();
-        std::thread::spawn(move || {
+        let what = match &op {
+            GraveyardOp::Archive { .. } => "R",
+            GraveyardOp::Restore { .. } => "undo",
+            _ => "graveyard",
+        };
+        let work = move || {
             let _cooking = cooking;
-            let _ = results.send((origin, run_graveyard_op(op)));
+            (origin, run_graveyard_op(op))
+        };
+        spawn_worker(results, work, move |why| {
+            (origin, GraveyardOutcome::Failed(format!("{what}: {why}")))
         });
     }
 
@@ -226,6 +237,12 @@ impl App {
                     ));
                 }
                 self.reload_graveyard_rows();
+            }
+            GraveyardOutcome::Failed(why) => {
+                self.state.flash_error(why);
+                // A worker that panicked may have done some of it.
+                self.reload_graveyard_rows();
+                self.state.refresh_listing();
             }
         }
     }

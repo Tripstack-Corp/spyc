@@ -368,12 +368,18 @@ impl App {
         let progress = std::sync::Arc::new(BuildProgress::default());
         let worker_progress = std::sync::Arc::clone(&progress);
         let cooking = self.start_cooking();
-        std::thread::spawn(move || {
+        let thread = crate::threads::refusable(std::thread::Builder::new());
+        let started = thread.spawn(move || {
             let payload = build_payload(kind, &worker_progress);
             drop(cooking);
             let _ = tx.send(payload);
             final_wake();
         });
+        if let Err(e) = started {
+            let why = crate::threads::refused(&e);
+            self.state.flash_error(format!("git: {why}"));
+            return;
+        }
         self.runtime.project_mut().pending_git_view = Some(PendingGitView {
             id,
             rx,

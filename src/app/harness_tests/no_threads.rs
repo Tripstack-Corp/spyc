@@ -3,7 +3,6 @@
 
 use std::path::Path;
 use std::sync::mpsc;
-use std::time::Instant;
 
 use super::*;
 use crate::app::FlashKind;
@@ -199,14 +198,14 @@ fn a_recap_is_waited_for_no_longer() {
         app.state.active_project_mut().pane.pane_height_pct = 50;
         assert!(app.open_pane_tab_in("cat", dir));
         let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
-        let pane_id = tabs.active_info().id.clone();
+        let (pane_id, started) = (tabs.active_info().id.clone(), tabs.active_info().spawn_at);
         app.state.flash = None;
         with_no_threads(|| {
             app.start_away_recap(crate::app::away_recap::Absence {
                 pane_id,
                 turns: 1,
-                left: Instant::now(),
-                done: Instant::now(),
+                left: started,
+                done: started,
             });
         });
         app.apply_away_recaps();

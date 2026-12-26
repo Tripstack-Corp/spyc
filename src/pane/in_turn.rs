@@ -20,17 +20,25 @@ struct Waiting {
 }
 
 impl InTurn {
+    /// Run `job` once those before it have. With no thread to be had it is
+    /// dropped, and so is what waited with it.
     pub fn run(&self, job: impl FnOnce() + Send + 'static) {
         let mut waiting = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         waiting.jobs.push_back(Box::new(job));
         if !std::mem::replace(&mut waiting.running, true) {
             let shared = Arc::clone(&self.0);
-            std::thread::spawn(move || {
+            let thread = crate::threads::refusable(std::thread::Builder::new());
+            let started = thread.spawn(move || {
                 while let Some(job) = next(&shared) {
                     // One that panics drops what it held, and the rest go on.
                     let _ = catch_unwind(AssertUnwindSafe(job));
                 }
             });
+            if started.is_err() {
+                let dropped = std::mem::take(&mut *waiting);
+                drop(waiting);
+                drop(dropped);
+            }
         }
     }
 }

@@ -304,6 +304,15 @@ impl ReadBack {
         true
     }
 
+    /// Its read stopped, or never began: hold what the old tree has too, and take
+    /// the tree away. Nothing else knows which of its files are spyc's own.
+    pub fn give_up(&self) {
+        if self.tree().is_none() {
+            self.empty_tree();
+        }
+        self.hold_saved();
+    }
+
     /// The staging tree the copies were in.
     pub fn old_tree(&self) -> &Path {
         &self.staging

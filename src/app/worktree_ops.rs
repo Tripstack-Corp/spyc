@@ -111,6 +111,7 @@ pub struct WorktreeJobResult {
 
 /// What to do on the loop once a [`WorktreeJob`] lands: answer the MCP client,
 /// or (interactive `W n`) chdir the focused column into the new worktree.
+#[derive(Clone)]
 pub enum WorktreeCompletion {
     /// Reply to the MCP client after the loop re-applies listing/context.
     Mcp(Sender<McpResponse>),
@@ -412,16 +413,25 @@ impl App {
         let project = self.state.active;
         let origin = self.state.events.source.clone();
         let cooking = self.start_cooking();
-        std::thread::spawn(move || {
-            let _cooking = cooking;
-            let result = run_worktree_job(job);
-            let _ = results.send(WorktreeOutcome {
-                result,
-                completion,
+        let (asked, from) = (completion.clone(), origin.clone());
+        super::landing::spawn_worker(
+            results,
+            move || {
+                let _cooking = cooking;
+                WorktreeOutcome {
+                    result: run_worktree_job(job),
+                    completion,
+                    project,
+                    origin,
+                }
+            },
+            move |why| WorktreeOutcome {
+                result: err_result(format!("worktree: {why}")),
+                completion: asked,
                 project,
-                origin,
-            });
-        });
+                origin: from,
+            },
+        );
     }
 
     /// Carry out the answer to a worktree prompt.

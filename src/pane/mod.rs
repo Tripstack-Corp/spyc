@@ -33,6 +33,7 @@ pub mod closes;
 pub mod earlier;
 #[cfg(unix)]
 mod end_wake;
+pub mod in_hand;
 mod in_turn;
 pub mod jar;
 mod kitty;
@@ -77,7 +78,7 @@ use waits::Waits;
 /// An opaque wake callback the parser worker fires when new output arrives,
 /// so the unified event loop can sleep instead of polling the pane.
 /// `crate::app` builds the closure (capturing its `msg_tx` clone + the pane's
-/// `SinkId`) and hands it in at `adopt`; the worker only ever sees `dyn Fn()`
+/// `SinkId`) and hands it in at `adopt_on`; the worker only ever sees `dyn Fn()`
 /// and never names `app::Message` — the pane → app layering stays
 /// one-directional. Tests pass `Arc::new(|| {})`.
 pub type PaneWake = Arc<dyn Fn() + Send + Sync>;
@@ -94,7 +95,7 @@ pub struct Pane {
     pub host: PtyHost,
     /// Terminal emulator parser — keeps the cell grid we render.
     /// v1.50.84: shared with the parser worker thread via Mutex.
-    /// The worker thread (spawned in `adopt`) consumes bytes from
+    /// The worker thread (`adopt_on`'s) consumes bytes from
     /// the reader-thread channel and parses them into this state;
     /// the main thread locks briefly during render to read the
     /// grid. Lock contention is small because each lock window is
@@ -177,11 +178,16 @@ impl Pane {
     /// task's captured output), and the pty keeps running through the
     /// transition.
     ///
-    /// Takes the byte-event receiver out of the host and spawns a parser
-    /// worker thread. The thread owns the receiver and consumes bytes into
+    /// Takes the byte-event receiver out of the host and gives it to the parser
+    /// worker, on `thread`. The thread owns the receiver and consumes bytes into
     /// the (mutex-wrapped) parser. Main thread reads grid state via
     /// `with_screen` / `with_screen_mut`.
-    pub fn adopt(mut host: PtyHost, parser: PaneEngine, wake: PaneWake) -> Self {
+    pub fn adopt_on(
+        thread: in_hand::ParserThread,
+        mut host: PtyHost,
+        parser: PaneEngine,
+        wake: PaneWake,
+    ) -> Self {
         let modes = parser.modes().clone();
         let parser = Arc::new(Mutex::new(parser));
         let parser_gen = Arc::new(AtomicU64::new(0));
@@ -225,9 +231,8 @@ impl Pane {
         };
         #[cfg(test)]
         let waits = Arc::clone(&opts.waits);
-        let handle = thread::spawn(move || {
-            parser_worker(rx_guard, stop_clone, parser_clone, gen_clone, wake, opts);
-        });
+        let work = (rx_guard, stop_clone, parser_clone, gen_clone, wake, opts);
+        let handle = thread.0.give(work);
         let bell = host.bell();
         Self {
             host,
