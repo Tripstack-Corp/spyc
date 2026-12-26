@@ -554,9 +554,9 @@ pub(super) fn scrolled_down(
     delta: i32,
     viewport: u16,
 ) -> bool {
-    let before = view.scroll;
+    let before = view.top_place();
     view.scroll_by(delta, viewport);
-    view.scroll != before
+    view.top_place() != before
 }
 
 #[cfg(test)]

@@ -16,8 +16,9 @@ use super::{Mount, PagerView, VisualKind};
 
 use super::layout::{
     COL_GAP, line_display_width, line_plain_text, pager_inner_area, partition_lines_static,
-    shown_part, shown_title, wrap_line_capped,
+    shown_from, shown_title, wrap_line_capped,
 };
+use super::tall::text_len;
 
 pub fn render(frame: &mut Frame, area: Rect, view: &PagerView, theme: &Theme) {
     let inner_area = pager_inner_area(area, view);
@@ -198,7 +199,7 @@ fn wraps(view: &PagerView, body_w: usize) -> bool {
     view.wrap && body_w > 0 && !block_mode
 }
 
-/// Source line `abs_idx` as it is drawn: styled, its tabs and whitespace
+/// Source line `abs_idx`, or the part of it that shows, as it is drawn: styled, its tabs and whitespace
 /// markers in place, split into up to `budget` rows if the view wraps.
 pub(super) fn line_rows(
     line: &Line<'static>,
@@ -259,6 +260,7 @@ fn render_single_column(frame: &mut Frame, content_area: Rect, view: &PagerView,
 
     let mut display_lines: Vec<Line<'static>> = Vec::with_capacity(viewport_h);
     let mut src_idx = start;
+    let (inside, _) = view.inside_top();
     while src_idx < content_end && display_lines.len() < viewport_h {
         let line = &view.lines[src_idx];
         let abs_idx = src_idx;
@@ -270,7 +272,17 @@ fn render_single_column(frame: &mut Frame, content_area: Rect, view: &PagerView,
         } else {
             1
         };
-        let line = shown_part(line, body_w, budget, view.tab_width, view.show_whitespace);
+        // The top row can start inside its line. The number stays on it: it
+        // says which line fills the screen.
+        let from = if src_idx == start { inside } else { 0 };
+        let line = shown_from(
+            line,
+            from,
+            body_w,
+            budget,
+            view.tab_width,
+            view.show_whitespace,
+        );
         let pieces = line_rows(&line, view, abs_idx, body_w, budget, theme);
         // Padded per piece (after tab expansion and wrap) so the pad width is
         // measured against what actually reaches the screen; the gutter is
@@ -487,6 +499,7 @@ fn paint_visual_selection(
     mut styled: Line<'static>,
     sel: super::VisualSelection,
     abs_idx: usize,
+    above: usize,
     theme: &Theme,
 ) -> Line<'static> {
     let (lo, hi) = sel.range();
@@ -513,15 +526,22 @@ fn paint_visual_selection(
             // to its end column.
             VisualKind::Char => {
                 let ((s_line, s_col), (e_line, e_col)) = sel.char_endpoints();
-                let from = if abs_idx == s_line { s_col } else { 0 };
+                let from = if abs_idx == s_line {
+                    s_col.saturating_sub(above)
+                } else {
+                    0
+                };
                 // The end of what is drawn there, in the part of the line that is.
                 let to = if abs_idx == e_line {
+                    let Some(e_col) = e_col.checked_sub(above) else {
+                        return styled;
+                    };
                     hidden::cell_end(&line_plain_text(&styled), e_col)
                 } else {
                     usize::MAX
                 };
                 let cursor_col = if abs_idx == sel.cursor {
-                    Some(sel.cursor_col)
+                    sel.cursor_col.checked_sub(above)
                 } else {
                     None
                 };
@@ -544,8 +564,14 @@ fn apply_row_styling(
     #[cfg(test)]
     super::layout::text_read::copied(line);
     let mut styled = styled_line_for_render(line, view, abs_idx, theme);
+    // The characters of the line above the screen, which columns count too.
+    let above = if abs_idx == view.scroll {
+        view.inside_top().1
+    } else {
+        0
+    };
     if let Some(sel) = view.visual {
-        styled = paint_visual_selection(styled, sel, abs_idx, theme);
+        styled = paint_visual_selection(styled, sel, abs_idx, above, theme);
     }
     // Placement cursor: where the anchor will land when the user
     // commits with `^v` / `V`. Block placement (`^v`) shows a single
@@ -556,21 +582,21 @@ fn apply_row_styling(
     if let Some(p) = view.placement
         && p.row == abs_idx
     {
-        match p.kind {
-            VisualKind::Line => {
+        match (p.kind, p.col.checked_sub(above)) {
+            (VisualKind::Line, _) => {
                 styled = mark_row(styled, theme.cursor_bg, theme.mono_underline(), theme);
             }
             // `Char` never reaches placement — it is produced by a mouse drag,
             // which anchors on the press instead of pre-positioning. Grouped with
             // Block so the match stays exhaustive without an unreachable arm.
-            VisualKind::Block | VisualKind::Char => {
+            (VisualKind::Block | VisualKind::Char, Some(col)) => {
                 // Re-style only the cursor cell so the rest of the row keeps
                 // its syntax-highlight / search styling while the user
                 // positions the placement anchor.
                 // Mono marks it over what the row has there, a search hit's
                 // mark included.
                 let cursor_style = if theme.mono {
-                    theme.mark(style_at(&styled, p.col), theme.cursor_bg)
+                    theme.mark(style_at(&styled, col), theme.cursor_bg)
                 } else {
                     Style::default()
                         .bg(theme.cursor_bg)
@@ -578,8 +604,10 @@ fn apply_row_styling(
                         .add_modifier(Modifier::REVERSED)
                 }
                 .add_modifier(Modifier::BOLD);
-                styled = restyle_cursor_cell(&styled, p.col, cursor_style);
+                styled = restyle_cursor_cell(&styled, col, cursor_style);
             }
+            // The cell is above the screen.
+            (_, None) => {}
         }
     }
 
@@ -773,24 +801,61 @@ fn styled_line_for_render(
     if !is_match {
         return line.clone();
     }
-    let bg = if is_current {
-        theme.cursor_bg
-    } else {
-        theme.other
+    let marked = |style: Style, is_current: bool| {
+        if is_current {
+            let modifier = Modifier::BOLD | theme.mono_underline();
+            theme.mark(style, theme.cursor_bg).add_modifier(modifier)
+        } else {
+            theme.mark(style, theme.other)
+        }
     };
+    // In a long line, which can fill the screen, the text found is marked.
+    let from = if idx == view.scroll {
+        view.inside_top().0
+    } else {
+        0
+    };
+    if let Some(hits) = view.hits_shown(idx, from..from + text_len(line)) {
+        return mark_hits(line, from, &hits, marked);
+    }
     // Apply the background across every span in the line so the whole
     // row reads as "a hit" without clobbering existing fg colours.
     let spans = line
         .spans
         .iter()
-        .map(|s| {
-            let mut style = theme.mark(s.style, bg);
-            if is_current {
-                style = style.add_modifier(Modifier::BOLD | theme.mono_underline());
-            }
-            Span::styled(s.content.clone(), style)
-        })
+        .map(|s| Span::styled(s.content.clone(), marked(s.style, is_current)))
         .collect::<Vec<_>>();
+    Line::from(spans)
+}
+
+/// `line`, the part of its line from byte `from` on, with the text at each of
+/// `hits` in the style `marked` makes of its own.
+fn mark_hits(
+    line: &Line<'static>,
+    from: usize,
+    hits: &[((usize, usize), bool)],
+    marked: impl Fn(Style, bool) -> Style,
+) -> Line<'static> {
+    let mut spans = Vec::new();
+    let mut start = from;
+    let mut hits = hits.iter().peekable();
+    for span in &line.spans {
+        let end = start + span.content.len();
+        let mut at = start;
+        while at < end {
+            while hits.next_if(|((_, to), _)| *to <= at).is_some() {}
+            let (to, style) = match hits.peek() {
+                Some(((hit, to), current)) if *hit <= at => (*to, marked(span.style, *current)),
+                Some(((hit, _), _)) => (*hit, span.style),
+                None => (end, span.style),
+            };
+            let to = to.min(end);
+            let text = span.content[at - start..to - start].to_string();
+            spans.push(Span::styled(text, style));
+            at = to;
+        }
+        start = end;
+    }
     Line::from(spans)
 }
 

@@ -21,6 +21,7 @@ impl PagerView {
             title: title.into(),
             lines: lines.into(),
             scroll: 0,
+            inside: None,
             search: Search::Off,
             show_line_numbers: true,
             show_times: true,

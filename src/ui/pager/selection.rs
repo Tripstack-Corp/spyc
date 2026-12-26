@@ -3,7 +3,7 @@
 
 use super::{PagerView, PlacementCursor, Search, VisualKind, VisualSelection};
 
-use super::layout::{char_at, next_word_start, prev_word_start, visual_rows_capped};
+use super::layout::{char_at, next_word_start, prev_word_start, rows_from};
 use crate::ui::hidden;
 
 impl PagerView {
@@ -302,8 +302,7 @@ impl PagerView {
     /// the top and `line`; if they overflow the viewport, scroll down just
     /// enough to pin `line` to the bottom (walking back from `line`
     /// accumulating visual rows). A single logical line taller than the
-    /// whole viewport pins to its own top (the rest is only reachable with
-    /// wrap off — see the pager-wrap limitation note).
+    /// whole viewport pins to its own top.
     pub(super) fn scroll_to_keep_visible(&mut self, line: usize, viewport_height: u16) {
         let vh = viewport_height as usize;
         if vh == 0 {
@@ -312,6 +311,7 @@ impl PagerView {
         // Above the top → pin `line` to the top regardless of wrap.
         if line < self.scroll {
             self.scroll = line;
+            self.inside = None;
             return;
         }
         let body_w = self.last_body_w.get() as usize;
@@ -333,8 +333,14 @@ impl PagerView {
         let mut acc = 0usize;
         let mut new_top = line;
         for i in (0..=line).rev() {
+            // The top line's rows are those from the top one on.
+            let from = if i == self.scroll {
+                self.inside_top().0
+            } else {
+                0
+            };
             // One row over the budget is enough to know that it doesn't fit.
-            acc += visual_rows_capped(&self.lines[i], body_w, self.tab_width, vh + 1 - acc);
+            acc += rows_from(&self.lines[i], from, body_w, self.tab_width, vh + 1 - acc);
             if acc > vh {
                 break;
             }
@@ -479,9 +485,16 @@ impl PagerView {
         // until `target` lands inside one. With wrap off every line is one row, so
         // this degenerates to `scroll + target`.
         let mut consumed = 0usize;
+        let (inside, chars_above) = self.inside_top();
         for (offset, line) in self.lines.iter().enumerate().skip(self.scroll) {
+            // The top row can start inside its line.
+            let (from, before) = if offset == self.scroll {
+                (inside, chars_above)
+            } else {
+                (0, 0)
+            };
             let rows = if self.wrap {
-                visual_rows_capped(line, body_w, self.tab_width, target + 1 - consumed)
+                rows_from(line, from, body_w, self.tab_width, target + 1 - consumed)
             } else {
                 1
             };
@@ -491,7 +504,8 @@ impl PagerView {
                 // selects to the end rather than nothing, as every editor does.
                 let at = (wrapped_row, col_off - gutter_w);
                 let width = self.wrap.then_some(body_w);
-                return Some((offset, char_at(line, width, self.tab_width, at)));
+                let char = char_at(line, from, width, self.tab_width, at);
+                return Some((offset, before + char));
             }
             consumed += rows;
         }
@@ -566,7 +580,8 @@ impl PagerView {
             matches, cursor, ..
         } = &mut self.search
         {
-            matches.retain(|&m| m < len);
+            let lines = &self.lines;
+            matches.retain(|hit| lines.get(hit.line).is_some_and(|line| hit.is_in(line)));
             if *cursor >= matches.len() {
                 *cursor = matches.len().saturating_sub(1);
             }
@@ -577,5 +592,6 @@ impl PagerView {
         if cleared {
             self.search = Search::Off;
         }
+        self.settle_inside();
     }
 }

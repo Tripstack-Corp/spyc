@@ -154,8 +154,7 @@ impl App {
                         // Regular pager: jump to line N, clamped to the
                         // last line — a jump past EOF would otherwise leave
                         // `scroll` past the end and blank the viewport.
-                        view.scroll = target;
-                        view.clamp_scroll_auto();
+                        view.go_to_line(target);
                     }
                 }
                 if view.picker == Some(PickerKind::History) {

@@ -10,6 +10,9 @@ spyc.
 - **Syntax highlighting** — source files are highlighted with
   language-aware colouring (hundreds of languages supported). A line of
   more than 8 KB, as a minified file has, stays plain
+- **A line taller than the screen** — a minified file's only one, say — is
+  read like any other text: `j`, `k`, the page keys, `G` and the wheel go
+  through it, and a search goes to each match in it
 - ANSI colour preservation — captured command output looks exactly right
 - **Streaming output** — `!` commands show output live with an
   hourglass timer, stderr merged so build progress appears in real-time

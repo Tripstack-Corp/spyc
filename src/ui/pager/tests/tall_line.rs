@@ -42,7 +42,8 @@ fn around(long: String) -> PagerView {
 
 /// `n` words, each one its own number.
 fn words(n: usize) -> String {
-    (0..n).map(|i| format!("w{i:06} ")).collect()
+    let words: Vec<_> = (0..n).map(|i| format!("w{i:06} ")).collect();
+    words.concat()
 }
 
 /// The text rows of a screen without their line numbers' gutter.
@@ -161,9 +162,10 @@ fn a_drag_in_the_middle_of_a_tall_line_copies_what_is_under_it() {
     assert_eq!(text, "w002000");
 }
 
-/// At the end of a line, a frame and a step read a few screens of it.
+/// Wherever a line is shown from, a frame reads a few screens of it, and so
+/// does a step at its end.
 #[test]
-fn at_the_end_of_a_megabyte_line_a_frame_and_a_step_read_a_few_screens() {
+fn anywhere_in_a_megabyte_line_a_frame_and_a_step_read_a_few_screens() {
     for (name, long) in [
         ("ascii", "let a = 1; ".repeat(100_000)),
         ("wide", "漢字".repeat(170_000)),
@@ -171,16 +173,22 @@ fn at_the_end_of_a_megabyte_line_a_frame_and_a_step_read_a_few_screens() {
         ("hidden", "ab\u{200b}".repeat(200_000)),
     ] {
         let mut view = around(long);
-        view.go_bottom(H);
-        view.scroll_by(-1, H);
-        assert_eq!(view.scroll, 1, "{name}: in the long line");
-        let frame = text_read::during(|| {
-            drawn(&view);
-        });
-        assert!(
-            (1..=12 * SCREEN).contains(&frame),
-            "{name}: a frame read {frame}"
-        );
+        for at_the_end in [false, true] {
+            if at_the_end {
+                view.go_bottom(H);
+                view.scroll_by(-1, H);
+            } else {
+                view.scroll_by(2, H);
+            }
+            assert_eq!(view.scroll, 1, "{name}: in the long line");
+            let frame = text_read::during(|| {
+                drawn(&view);
+            });
+            assert!(
+                (1..=12 * SCREEN).contains(&frame),
+                "{name}: a frame read {frame}, at the end: {at_the_end}"
+            );
+        }
         for delta in [-1, 1] {
             let step = text_read::during(|| view.scroll_by(delta, H));
             assert!(

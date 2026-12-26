@@ -233,6 +233,18 @@ fn the_walk_that_stops_at_a_screen_finds_the_bottom_of_a_full_count() {
                 let h = usize::from(vh);
                 let content = (0..=count).rev().find(|&i| below(i) >= h).unwrap_or(0);
                 let marker = usize::from(h > 0 && below(0) >= h);
+                // A line taller than the screen is left a row at a time: with
+                // a row of it still above the end marker, it stays the top one.
+                let tall = by_rows
+                    && marker > 0
+                    && (view.lines[content].width() > usize::from(w) * h
+                        || view.lines[content].to_string().len() > usize::from(w) * h
+                        || rows(&view.lines[content]) > h);
+                let marker = if tall && below(content + 1) + 1 < h {
+                    0
+                } else {
+                    marker
+                };
                 let case = format!("{count} lines, {w} wide, wrap {wrap}, {vh} rows");
                 assert_eq!(view.scroll_max(vh), content + marker, "{case}");
 
@@ -242,6 +254,16 @@ fn the_walk_that_stops_at_a_screen_finds_the_bottom_of_a_full_count() {
 
                 for scroll in 0..=content + marker {
                     view.scroll = scroll;
+                    if tall {
+                        let says = view.position_indicator(vh);
+                        match scroll {
+                            0 if below(0) <= h => assert_eq!(says, "All", "{case}"),
+                            0 => assert_eq!(says, "Top", "{case}"),
+                            s if s > content => assert_eq!(says, "Bot", "{case}"),
+                            _ => assert!(says.ends_with('%'), "{case} at {scroll}: {says}"),
+                        }
+                        continue;
+                    }
                     let says = match scroll {
                         0 if content == 0 => "All".to_owned(),
                         0 => "Top".to_owned(),

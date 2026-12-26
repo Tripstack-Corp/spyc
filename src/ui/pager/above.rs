@@ -11,8 +11,9 @@
 use ratatui::text::Line;
 
 use super::layout::partition_lines_static;
-use super::scroll_search::matching_lines;
-use super::{DisplayOnly, PagerView, Search};
+use super::scroll_search::hits_in;
+use super::tall::Inside;
+use super::{DisplayOnly, Hit, PagerView, Search};
 use crate::ui::markdown::MermaidBlock;
 
 /// What going to the top says while lines are still to come above it.
@@ -39,6 +40,7 @@ impl PagerView {
         debug_assert!(self.picker_cursor.is_none());
         let n = lines.len();
         let top = self.top_line();
+        let inside = self.inside.filter(|inside| inside.line == self.scroll);
         if let Search::Active {
             query,
             matches,
@@ -46,9 +48,12 @@ impl PagerView {
             ..
         } = &mut self.search
         {
-            let mut all = matching_lines(&lines, query);
+            let mut all = hits_in(&lines, query);
             *cursor += all.len();
-            all.extend(matches.iter().map(|line| line + n));
+            all.extend(matches.iter().map(|hit| Hit {
+                line: hit.line + n,
+                ..*hit
+            }));
             *matches = all;
         }
         self.lines.reserve(n);
@@ -70,6 +75,10 @@ impl PagerView {
         if let Some(top) = top {
             self.put_on_top_row(top + n);
         }
+        self.inside = inside.map(|inside| Inside {
+            line: inside.line + n,
+            ..inside
+        });
     }
 
     /// The line on the top row: in several columns, the first column's that
