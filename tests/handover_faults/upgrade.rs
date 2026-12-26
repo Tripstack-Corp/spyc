@@ -8,9 +8,10 @@ use super::*;
 
 /// A spyc moved into its session's own jar by `^d`, the binary installed
 /// then replaced by the stand-in `stand_in` writes (given the path to write
-/// it at and the file it is to say how it ran in), and `:upgrade` typed on
-/// an attached terminal: what the stand-in said, the pid of the spyc in the
-/// session's jar, and on Linux that spyc's arguments before the upgrade.
+/// it at and the file it is to say how it ran in) and asked its version once,
+/// and `:upgrade` typed on an attached terminal: what the stand-in said, the
+/// pid of the spyc in the session's jar, and on Linux that spyc's arguments
+/// before the upgrade.
 /// It returns once the stand-in and the session's jar have both ended.
 fn upgraded_to(
     world: &World,
@@ -43,6 +44,17 @@ fn upgraded_to(
     let new = bin.join("spyc.new");
     stand_in(&new, &said);
     std::fs::rename(&new, &installed).unwrap();
+    // macOS checks a new executable on its first run, a script as well as a
+    // binary, and a loaded Mac makes that check slow: paid here, outside the
+    // waits (#2095).
+    let first = std::process::Command::new(&installed)
+        .arg("--version")
+        .fork_output()
+        .expect("run the stand-in");
+    assert!(
+        first.status.success() && !said.exists(),
+        "premise: the stand-in says its version and notes nothing: {first:?}"
+    );
     let terminal = Terminal::attach(world, &socket);
     eventually(
         "spyc draws on the attached terminal",
