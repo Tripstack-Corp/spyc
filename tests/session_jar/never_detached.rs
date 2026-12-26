@@ -324,9 +324,14 @@ fn the_flag_takes_a_session_from_a_terminal_that_stopped_reading() {
         eventually("spyc to wait in a write to it", || is_full(&old.term));
         taker = Attached::start(&dirs, &["attach", "-d", &old.name]);
         taker.wait_drawn(&dirs.mark());
-        eventually("the spyc of the hung terminal to end", || !runs(old.spyc));
+        // macOS holds an ending process until its terminal has read what it
+        // wrote, so there it goes only once this one reads again.
+        if cfg!(not(target_os = "macos")) {
+            eventually("the spyc of the hung terminal to end", || !runs(old.spyc));
+        }
         old.assert_kept(&dirs);
     }
+    eventually("the spyc of the terminal to end", || !runs(old.spyc));
     let _ = old.term.exit();
     let left = after_spyc(&old.term);
     assert!(
