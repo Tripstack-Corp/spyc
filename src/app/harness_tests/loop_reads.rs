@@ -70,6 +70,34 @@ fn what_is_removed_is_what_was_counted() {
     });
 }
 
+/// `Rn` typed in one burst on a small folder, whose count is in before the
+/// loop takes the `n`: the question is the one `R` raised, whatever it says by
+/// then, so what was typed ahead still answers it. Red at 82976c9e77: the pass
+/// takes the count's text for a new question and holds it until drawn, so the
+/// `n` is lost and a later `y` deletes what was refused.
+#[test]
+fn a_count_that_lands_leaves_the_question_to_what_was_typed_ahead() {
+    in_a_folder(|app, dir| {
+        std::fs::create_dir(dir.join("deep")).unwrap();
+        app.state.refresh_listing();
+        app.runtime.inputs_handled = 1;
+        let mut asked = app.apply(&Action::RemovePrompt(None)).unwrap();
+        let Some(Effect::Graveyard(count)) = asked.pop() else {
+            panic!("nothing counts it");
+        };
+        // The loop's next pass, as `drain_landed_work` and
+        // `settle_before_recv` take it.
+        let before = app.question_up();
+        app.file_graveyard_outcome(run_graveyard_op(count));
+        assert!(app.apply_graveyard_outcomes(), "premise: the count is said");
+        app.hold_raised_question(before.as_ref());
+        app.runtime.inputs_handled = 2;
+        app.handle_key(key('n')).unwrap();
+        assert!(matches!(app.state.mode, Mode::Normal), "the n was lost");
+        assert_eq!(app.state.pending_delete_preview, None);
+    });
+}
+
 #[test]
 fn a_look_for_an_agent_reads_nothing_on_the_loop() {
     in_a_folder(|app, dir| {
