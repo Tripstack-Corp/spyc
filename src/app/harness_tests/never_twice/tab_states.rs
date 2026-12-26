@@ -211,6 +211,101 @@ fn a_handover_starts_no_tab_told_to_end_that_has_ended() {
     });
 }
 
+/// How a tab comes to be taken back.
+#[derive(Clone, Copy)]
+enum TakenBack {
+    /// Its lease lapsed.
+    Lapsed,
+    /// Its session was handed over already, and another spyc took it.
+    HandedOver,
+}
+
+/// A tab still being taken back as its session is handed over, its program then
+/// ended by a signal before the next spyc asks its jar, which has `gone` or
+/// holds that end: nobody asked for a start, so there is none (SPYC-TRAP
+/// `handover-starts-no-ended-tab`).
+fn a_tab_being_taken_back_ends_before_it_is_asked_for(back: TakenBack, gone: bool) {
+    ended_as_it_was_taken_back(back, gone, true);
+}
+
+/// The next spyc has the session by a `handover`, or else restores it after a
+/// crash, which starts what has ended.
+fn ended_as_it_was_taken_back(back: TakenBack, gone: bool, handover: bool) {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, socket) = marked_tab(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+        if matches!(back, TakenBack::Lapsed) {
+            super::super::jar_start::lapse(&mut app);
+        }
+        let (go, held) = std::sync::mpsc::channel::<()>();
+        let id = tabs(&mut app).active_info().id.clone();
+        let hold = Box::new(move || {
+            let _ = held.recv();
+        });
+        let before = &crate::app::pane_starts::BEFORE_LAUNCH;
+        before.lock().unwrap().push((id, hold));
+        match back {
+            TakenBack::Lapsed => {
+                assert!(app.retake_lapsed_tabs(), "premise: the tab is taken back");
+            }
+            TakenBack::HandedOver => {
+                let handed = session(&mut app, true);
+                crash_away(&mut app, &socket);
+                app.restore_session(&handed);
+            }
+        }
+        assert!(tabs(&mut app).active().starting(), "premise: not yet back");
+        let waits_on = (app.ends_in_place(), app.still_taken_back());
+        assert_eq!(waits_on, (None, None), "premise: an `:upgrade` goes ahead");
+        let handed = session(&mut app, handover);
+        let state = handed.projects[0].tabs[0].program_state;
+        rustix::process::kill_process(program(first), rustix::process::Signal::KILL).unwrap();
+        eventually("the program to end", || !runs(first));
+        if gone {
+            killed(&socket, program(jar));
+            eventually("its jar to have gone", || {
+                !runs(jar) && crate::pane::jar::held(Some(&socket), None).is_none()
+            });
+        }
+        std::mem::forget(app.runtime.project_mut().pane_tabs.take());
+        app.restore_session(&handed);
+        eventually("the restore to start or settle", || {
+            super::saved::started_or_settled(&mut app, dir.path(), 1)
+        });
+        let all = starts(dir.path());
+        let _started = Ends(all.clone());
+        drop(go);
+        let copies = if handover { 1 } else { 2 };
+        assert_eq!(all.len(), copies, "saved {state:?}, its starts");
+        assert_eq!(tabs(&mut app).active().is_closed(), handover);
+    });
+}
+
+#[test]
+fn a_handover_starts_no_tab_being_taken_back_whose_jar_holds_its_end() {
+    a_tab_being_taken_back_ends_before_it_is_asked_for(TakenBack::Lapsed, false);
+    a_tab_being_taken_back_ends_before_it_is_asked_for(TakenBack::HandedOver, false);
+}
+
+#[test]
+fn a_handover_starts_no_tab_being_taken_back_whose_jar_has_gone() {
+    a_tab_being_taken_back_ends_before_it_is_asked_for(TakenBack::Lapsed, true);
+}
+
+#[test]
+fn a_second_handover_starts_no_tab_the_first_is_still_taking_back() {
+    a_tab_being_taken_back_ends_before_it_is_asked_for(TakenBack::HandedOver, true);
+}
+
+/// A crash as the tab was taken back is no handover: `spyc -r` starts it.
+#[test]
+fn a_crash_as_a_tab_is_taken_back_has_it_started_again_once() {
+    ended_as_it_was_taken_back(TakenBack::Lapsed, true, false);
+}
+
 /// claude restarted, its `/resume` still to be typed: a handover, an upgrade
 /// in place and a move each refuse, naming the tab, since the next spyc would
 /// type none, and go ahead once it has been typed, whatever claude does.
