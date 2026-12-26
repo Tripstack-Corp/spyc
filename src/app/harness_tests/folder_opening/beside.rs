@@ -233,6 +233,35 @@ fn a_change_heard_as_the_user_leaves_the_column_is_listed() {
     }
 }
 
+/// `a`'s disk is slow to answer. What changes in `b`, where the user is by
+/// then, waits for it no longer, and is there once they have gone back.
+#[test]
+fn a_read_out_for_one_column_holds_up_no_change_in_the_other() {
+    with_loop(|on| {
+        let [a, b] = two_columns(on, Stand::NoRepository, Side::Left);
+        let start = on.ctx.last_refresh;
+        pass_through(on, start, 0..3);
+        let then = |second| start + Duration::from_secs(second);
+        heard(on, Change::Made.make(&a));
+        on.app.ingest_fs_and_maybe_refresh(then(3), &mut on.ctx);
+        let slow = ReadWatch::holding(&a);
+        on.app.ingest_fs_and_maybe_refresh(then(4), &mut on.ctx);
+        slow.until_held();
+
+        keyboard_to(on, Side::Right);
+        heard(on, Change::Made.make(&b));
+        on.app.ingest_fs_and_maybe_refresh(then(5), &mut on.ctx);
+        on.app.ingest_fs_and_maybe_refresh(then(6), &mut on.ctx);
+        keyboard_to(on, Side::Left);
+        slow.let_go();
+        pass_through(on, start, 7..10);
+        for side in [Side::Left, Side::Right] {
+            let shown = shown(on, side);
+            assert!(shown.lists("new.txt"), "{side:?}, {shown:?}");
+        }
+    });
+}
+
 /// Neither column of a project out of view is watched: each shows what changed
 /// once the project is back in view, whichever has the keyboard.
 #[test]

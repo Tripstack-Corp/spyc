@@ -295,6 +295,53 @@ fn an_operation_ends_the_picks_it_worked_on_and_no_others() {
     }
 }
 
+/// The picks of a rename inside an archive and of a copy out of one, which
+/// waits for the file to be extracted.
+#[test]
+fn an_operation_in_an_archive_ends_the_picks_it_worked_on() {
+    for keys in ["M", "c"] {
+        with_loop(|on| {
+            let root = on.here.parent().unwrap().to_path_buf();
+            std::fs::create_dir(root.join("to")).unwrap();
+            let archive = on.here.join("pkg.zip");
+            build_zip(&archive);
+            mount_inline(&mut on.app, &archive, &root.join("staging"));
+            on.app.state.chdir(&archive).unwrap();
+            agent_picks(on, "README.md");
+            assert_eq!(picked(on, Side::Left), ["README.md"], "premise");
+            let to = match keys {
+                "M" => "NEW.md".to_owned(),
+                _ => root.join("to").display().to_string(),
+            };
+            on.keys(&format!("{keys}{to}\n"));
+            let copied = root.join("to/README.md");
+            crate::patience::until("the operation", Duration::from_millis(5), || {
+                on.pass();
+                copied.exists() || on.app.mount_is_dirty(&archive)
+            });
+            assert_eq!(picked(on, Side::Left), [""; 0], "{keys}: {:?}", on.said());
+        });
+    }
+}
+
+/// Mounting one is for the user at the list, as for `J`: the other column has
+/// the keyboard, and doesn't go there in its place.
+#[test]
+fn a_cd_into_an_archive_moves_no_other_column() {
+    with_loop(|on| {
+        build_zip(&on.here.join("pkg.zip"));
+        on_z_then_other(on, worktree, ":");
+        on.keys("cd pkg.zip\n");
+        land_all(on);
+        let dirs = [Side::Left, Side::Right].map(|side| {
+            let col = on.app.state.col(side);
+            col.listing.dir.clone()
+        });
+        assert_eq!(dirs, [on.here.clone(), on.other()]);
+        assert!(on.said().contains("not opened"), "{:?}", on.said());
+    });
+}
+
 /// Type `d` with `[delete] confirm = false`, and return what it asks for.
 fn d(on: &mut Loop) -> Vec<Effect> {
     on.app.state.active_project_mut().config.delete.confirm = false;

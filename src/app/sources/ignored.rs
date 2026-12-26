@@ -552,6 +552,42 @@ mod tests {
         assert!(waiting.paths.contains_key(Path::new("/r/a/b/c/d")));
     }
 
+    /// `b` shows a worktree in a folder that `a`'s repository ignores. What its
+    /// own exclude files say of a file deep in it holds, whichever column each
+    /// is in.
+    #[test]
+    fn a_repository_in_an_ignored_folder_judges_its_own_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outer = std::fs::canonicalize(tmp.path()).unwrap().join("outer");
+        let inner = outer.join("target/inner");
+        std::fs::create_dir_all(&inner).unwrap();
+        for (repo, ignored) in [(&outer, "target/\n"), (&inner, "built/\n")] {
+            gix::init(repo).unwrap();
+            std::fs::write(repo.join(".gitignore"), ignored).unwrap();
+        }
+        let mut columns = [(outer.clone(), outer.clone()), (inner.clone(), inner)];
+        let [source, built, elsewhere] = [
+            "target/inner/src/deep/main.rs",
+            "target/inner/built/deep/x.o",
+            "target/debug/deep/x.o",
+        ]
+        .map(|path| outer.join(path));
+        for _ in 0..2 {
+            let judge = Judge {
+                columns: columns.to_vec(),
+                preview: None,
+            };
+            let mut waiting = Waiting::default();
+            for path in [&source, &built, &elsewhere] {
+                assert!(judge.must_look(path), "premise");
+                waiting.add(path.clone(), EventKind::Any, &judge);
+            }
+            let kept = judge_all(vec![(judge, waiting)]);
+            assert_eq!(kept.paths, [(source.clone(), EventKind::Any)]);
+            columns.reverse();
+        }
+    }
+
     /// The projects' directory being made is told from a change in it.
     #[test]
     fn a_path_made_then_changed_still_arrives() {

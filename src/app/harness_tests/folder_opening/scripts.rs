@@ -4,9 +4,10 @@
 
 use std::os::unix::fs::PermissionsExt as _;
 
-use super::jumps::serve;
+use super::jumps::{land_all, open_b, serve};
 use super::*;
 use crate::app::file_ops::FileOp;
+use crate::app::state::Side;
 use crate::app::{Message, Wake};
 use crate::mcp_cmd::McpCommand;
 
@@ -62,6 +63,29 @@ fn a_script_acts_on_the_file_it_was_started_on() {
         ended(on);
         assert!(!is_executable(on, "y.txt"), "{:?}", on.said());
         assert!(is_executable(on, "z.txt"), "{:?}", on.said());
+    });
+}
+
+/// The user goes to `b` as the script runs. The row it opens is `b`'s, and so
+/// is the column that moves.
+#[test]
+fn a_script_opens_a_folder_in_the_column_with_the_keyboard() {
+    let init = "spyc.command('mine', function() spyc.action('enter_or_display') end)";
+    with_script(init, |on| {
+        let (here, root) = (on.here.clone(), on.here.parent().unwrap().to_path_buf());
+        open_b(on, &root);
+        land_all(on);
+        on.ctrl('a');
+        on.keys("a:mine\n");
+        on.ctrl('a');
+        on.keys("b");
+        assert_eq!(on.dir(), root, "premise");
+        assert!(on.app.runtime.lua_inflight.is_some(), "premise");
+        ended(on);
+        land_all(on);
+        let left = &on.app.state.col(Side::Left).listing.dir;
+        assert_eq!(*left, here, "{:?}", on.said());
+        assert_eq!(on.dir().parent(), Some(root.as_path()), "{:?}", on.said());
     });
 }
 
