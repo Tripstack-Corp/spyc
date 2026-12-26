@@ -17,6 +17,11 @@
 //! places; a copy takes a place, then looks at [`ENDING`]. One of the two sees the
 //! other, so a folder is not made, or is waited for and goes. To remove one that has
 //! gone does nothing, so the copy, a handler and a second signal's may each do it.
+//!
+//! A put from the inventory makes its file here too, and a restore from the graveyard
+//! the tree it unpacks ([`super::arrive`]). No handler can list a tree to remove it, so
+//! it waits for the restore's own thread to: that one keeps the signals off itself for
+//! as long as it has the folder, and [`UntilEnding`] stops what it unpacks.
 
 use super::kept;
 use std::collections::HashSet;
@@ -24,7 +29,9 @@ use std::ffi::{CString, OsStr};
 use std::fs::{self, File};
 use std::io::{self, Read as _, Write as _};
 use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::{
+    DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _,
+};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 
@@ -36,6 +43,8 @@ const PREFIX: &str = ".spyc-copy-";
 const RANDOM: usize = 6;
 /// The file being copied.
 pub(super) const NEW: &str = "new";
+/// The folder a restore unpacks into.
+const TREE: &str = "tree";
 const MARK: &str = "spyc-copies-here";
 
 /// Where a copy makes its files: one folder at a time, on the disk each file goes
@@ -64,7 +73,7 @@ impl Apart {
     /// one of them, or holds one.
     pub fn spare(&mut self, sources: &[&Path]) {
         for from in sources {
-            for at in [Some(*from), from.parent()].into_iter().flatten() {
+            for at in from.ancestors() {
                 if at.file_name().is_some_and(named_as_spycs)
                     && let Ok(there) = fs::symlink_metadata(at)
                 {
@@ -87,6 +96,47 @@ impl Apart {
         let now = self.now.as_ref().expect("made above when there was none");
         Ok(&now.at)
     }
+
+    /// A folder to unpack a tree in that goes to `folder`. This thread is the one to
+    /// remove it, so `_elsewhere` is to outlive this.
+    pub(super) fn for_a_tree(
+        &mut self,
+        folder: &Path,
+        _elsewhere: &SignalsElsewhere,
+    ) -> io::Result<PathBuf> {
+        let tree = self.inside(folder)?.join(TREE);
+        let now = self.now.as_ref().expect("`inside` made it");
+        now.place.holds_a_tree();
+        fs::DirBuilder::new().mode(0o700).create(&tree)?;
+        Ok(tree)
+    }
+}
+
+/// What a tree is unpacked from, which fails once spyc is ending.
+pub(super) struct UntilEnding<R> {
+    from: R,
+    read: usize,
+}
+
+/// How much is read before a test may hold a restore: the middle of one.
+const HALFWAY: usize = 64 * 1024;
+
+impl<R> UntilEnding<R> {
+    pub(super) const fn new(from: R) -> Self {
+        Self { from, read: 0 }
+    }
+}
+
+impl<R: io::Read> io::Read for UntilEnding<R> {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        let before = self.read;
+        self.read += self.from.read(into)?;
+        if before < HALFWAY && self.read >= HALFWAY {
+            reached("restore.halfway");
+        }
+        unless_ending()?;
+        Ok(self.read - before)
+    }
 }
 
 struct Folder {
@@ -94,7 +144,7 @@ struct Folder {
     of: PathBuf,
     at: PathBuf,
     /// Given back once the folder has gone.
-    _place: Place,
+    place: Place,
     /// The lock on its mark, held until it is gone.
     _mark: Option<File>,
 }
@@ -124,7 +174,7 @@ impl Folder {
         let at = made.into_temp_path().keep().map_err(|e| e.error)?;
         Ok(Self {
             of: of.to_path_buf(),
-            _place: place.expect("taken for the folder that was made"),
+            place: place.expect("taken for the folder that was made"),
             _mark: marked(&at),
             at,
         })
@@ -182,15 +232,33 @@ fn what_a_mark_says() -> Vec<u8> {
 /// Remove spyc's folder `at` and what is in it, the mark last: a folder that can't
 /// go now can by the next copy.
 fn remove(at: &Path) -> io::Result<()> {
-    for name in [NEW, MARK] {
-        let file = at.join(name);
-        let _ = kept::let_go(&file);
-        match fs::remove_file(&file) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-            _ => {}
-        }
+    remove_file(&at.join(NEW))?;
+    remove_tree(&at.join(TREE))?;
+    remove_file(&at.join(MARK))?;
+    let _ = kept::let_go(at);
+    fs::remove_dir(at)
+}
+
+/// Remove the file `at` if there is one.
+fn remove_file(at: &Path) -> io::Result<()> {
+    let _ = kept::let_go(at);
+    match fs::remove_file(at) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Remove what a restore unpacked at `at`, if anything: a folder may have the mode
+/// already that keeps its owner from what is in it.
+fn remove_tree(at: &Path) -> io::Result<()> {
+    if !fs::symlink_metadata(at).is_ok_and(|there| there.is_dir()) {
+        return remove_file(at);
     }
     let _ = kept::let_go(at);
+    fs::set_permissions(at, fs::Permissions::from_mode(0o700))?;
+    for entry in fs::read_dir(at)? {
+        remove_tree(&entry?.path())?;
+    }
     fs::remove_dir(at)
 }
 
@@ -222,7 +290,7 @@ fn take_if_left(at: &Path, spared: &HashSet<(u64, u64)>) -> io::Result<()> {
         // `._NAME` is where macOS keeps a file's attributes on a disk with none.
         let name = name.as_bytes();
         let name = name.strip_prefix(b"._").unwrap_or(name);
-        if name != NEW.as_bytes() && name != MARK.as_bytes() {
+        if ![NEW, TREE, MARK].iter().any(|ours| name == ours.as_bytes()) {
             return Ok(());
         }
     }
@@ -269,6 +337,8 @@ struct Going {
     at: CString,
     /// The folder is there. Until then it may be about to be.
     made: AtomicBool,
+    /// It holds a tree, or is about to: its own thread removes it.
+    tree: AtomicBool,
 }
 
 /// A folder's place in [`GOING`], null when there was no room, until this drops.
@@ -283,12 +353,12 @@ impl Place {
         let (Some(new), Some(mark), Some(at)) = paths else {
             return Self(null);
         };
-        let made = AtomicBool::new(false);
         let going = Box::into_raw(Box::new(Going {
             new,
             mark,
             at,
-            made,
+            made: AtomicBool::new(false),
+            tree: AtomicBool::new(false),
         }));
         let into = |slot: &AtomicPtr<Going>| {
             let put = slot.compare_exchange(null, going, Ordering::SeqCst, Ordering::SeqCst);
@@ -307,6 +377,13 @@ impl Place {
         // SAFETY: null, or from `Box::into_raw` in `take`, and freed by the drop alone.
         if let Some(going) = unsafe { self.0.as_ref() } {
             going.made.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn holds_a_tree(&self) {
+        // SAFETY: as in `made`.
+        if let Some(going) = unsafe { self.0.as_ref() } {
+            going.tree.store(true, Ordering::SeqCst);
         }
     }
 }
@@ -329,11 +406,12 @@ impl Drop for Place {
 }
 
 impl Going {
-    /// Remove the folder. Whether to try again: it is about to be made, or its copy
-    /// made a file in it meanwhile, one at most once [`ENDING`] is set. The mark stays
-    /// with a file that can't go, for the next copy there.
+    /// Remove the folder. Whether to try again: it is about to be made, its copy
+    /// made a file in it meanwhile, one at most once [`ENDING`] is set, or it holds a
+    /// tree, which goes with its place. The mark stays with a file that can't go, for
+    /// the next copy there.
     fn take_away(&self) -> bool {
-        if !self.made.load(Ordering::SeqCst) {
+        if !self.made.load(Ordering::SeqCst) || self.tree.load(Ordering::SeqCst) {
             return true;
         }
         let failed = |done: libc::c_int| {

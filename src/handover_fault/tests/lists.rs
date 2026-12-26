@@ -1254,13 +1254,53 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/fs/ops/apart.rs",
+        "remove",
+        "the folder a copy makes its files in, beside the user's",
+    ),
+    (
+        "src/fs/ops/apart.rs",
+        "for_a_tree",
+        "the folder a copy makes its files in, beside the user's",
+    ),
+    (
+        "src/fs/ops/apart.rs",
         "made_in",
         "the folder a copy makes its files in, beside the user's",
     ),
     (
         "src/fs/ops/apart.rs",
-        "remove",
+        "remove_file",
         "the folder a copy makes its files in, beside the user's",
+    ),
+    (
+        "src/fs/ops/apart.rs",
+        "remove_tree",
+        "the folder a copy makes its files in, beside the user's",
+    ),
+    (
+        "src/fs/ops/arrive.rs",
+        "new_file",
+        "a file put from the inventory, or what the graveyard restores, among the user's files",
+    ),
+    (
+        "src/fs/ops/arrive.rs",
+        "unpack_new",
+        "a file put from the inventory, or what the graveyard restores, among the user's files",
+    ),
+    (
+        "src/fs/ops/arrive.rs",
+        "what_goes_where",
+        "a file put from the inventory, or what the graveyard restores, among the user's files",
+    ),
+    (
+        "src/fs/ops/arrive.rs",
+        "move_new",
+        "a file put from the inventory, or what the graveyard restores, among the user's files",
+    ),
+    (
+        "src/fs/ops/arrive.rs",
+        "rename_new",
+        "a file put from the inventory, or what the graveyard restores, among the user's files",
     ),
     (
         "src/fs/ops.rs",

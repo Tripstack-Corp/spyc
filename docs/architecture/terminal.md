@@ -362,7 +362,7 @@ string runs crossterm's formatting (allocates) and reads `$TMUX` via `getenv`
 and `exit` runs atexit handlers and flushes stdio. Any of those in a handler is
 a latent deadlock or corruption that shows up only when a signal lands at the
 wrong instant — the hardest possible thing to reproduce. So the handler is
-`write` + `tcsetattr`, then the folder of each `c` still running removed
+`write` + `tcsetattr`, then the folder of each `c` or `p` still running removed
 (`unlink`, `rmdir`), then `_exit`, and everything it needs is computed before
 the signal can arrive: a copy puts its folder's paths in a fixed array of
 atomic pointers before it makes the folder, and takes them out once the folder
@@ -373,9 +373,13 @@ own thread while it makes the folder, or the handler could wait there for the
 thread it stopped. To remove a folder that has gone does nothing, so a second
 signal's handler does all of it again instead of finding nothing to do and
 ending spyc under the first. And what the handler may be reading is never freed
-once the flag is set. That removal is the only step that waits, on a copy and
-its disk, so it comes last, with an `alarm` that ends spyc after a second: the
-folder may stay then, as a killed spyc's does.
+once the flag is set. A restore from the graveyard has a whole tree in its
+folder, which a handler can't list: the handler waits for the restore's own
+thread, which sees the flag at its next read and removes the tree itself, and
+which keeps both signals off itself for as long as it has the folder. That
+removal is the only step that waits, on a copy and its disk, so it comes last,
+with an `alarm` that ends spyc after a second: the folder may stay then, as a
+killed spyc's does.
 
 Load-bearing because the failure is *someone else's* terminal, after spyc is
 gone: without the restore, `pkill spyc` or a closed terminal leaves the shell on

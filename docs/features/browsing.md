@@ -273,10 +273,12 @@ Inside the **inventory view** (`i`):
 - **x / d** remove item to graveyard
 - **ESC** return to directory view
 
-A `p` that fails part-way, as on a full disk, leaves no part of the file and keeps
-the item. One that is cut short, as when the terminal closes, keeps the item too, and
-leaves what had arrived of the file, under its name. On a disk that refuses the file's mode, the file is put without it, no
-more open to others than the item was, and spyc says so. A `p` of several items
+A `p` that fails part-way, as on a full disk, or is cut short, as when the
+terminal closes, leaves no part of the file and keeps the item. The file is made
+in a hidden `.spyc-copy-` folder and has its name once it is whole, as with
+[`c`](#file-operations). One that another program saved under that name meanwhile
+stays, and the item is kept. On a disk that refuses the file's mode, the file is
+put without it, no more open to others than the item was, and spyc says so. A `p` of several items
 goes on past one that fails. It says how many weren't put, how many lost their
 mode and why the first one did: `1 of 3 not put, 2 lost their mode: a.txt already
 exists`.
@@ -301,10 +303,10 @@ Picks feed into file operations and shell commands, where they become
   Where spyc can ask, it does first, for a move, a put, a removal, an undo and a
   worktree being made or removed too; a `^d` in a session that has its own jar
   only frees the terminal, and the copy goes on. A spyc killed with `kill -9`, or
-  ended while the disk doesn't answer, leaves the folder, and the next `c` of a
-  file into the folder it is in removes it, but not one spyc was killed in the
-  middle of making, which is yours to delete. One that another spyc is still
-  copying into stays, and so does one you copy a file out of
+  ended while the disk doesn't answer, leaves the folder, and the next `c`, `p` or
+  restore of a file into the folder it is in removes it, but not one spyc was
+  killed in the middle of making, which is yours to delete. One that another
+  spyc is still copying into stays, and so does one you copy a file out of
 - **M** move selection to a destination
 - **R** remove selection (with confirmation). The prompt counts
   files inside any selected directory and surfaces the total
@@ -340,6 +342,14 @@ a **graveyard** at `$XDG_STATE_HOME/spyc/graveyard/`, compressed, with
 their permissions (the executable bit included), modification time and,
 where it can, owner, all of which a restore puts back. Extended
 attributes, ACLs and macOS resource forks are not kept.
+
+A restore brings all of a file or a folder back, or none of it. It is unpacked in a
+hidden `.spyc-copy-` folder, as with [`c`](#file-operations), and moved in once it is
+whole, so one that fails, as on a full disk, or is cut short, as when the terminal
+closes, leaves nothing, and the entry stays in the graveyard. Ending spyc waits a
+second at most for that folder to go, so a large one may stay until the next restore,
+`c` or `p` there. A folder of the same name that is there takes what it hasn't got,
+unless a file is in both: then nothing is restored.
 
 - **`:graveyard`** — open the graveyard view (newest entries first). It
   has no default key; bind one with `map <KEY> command graveyard`

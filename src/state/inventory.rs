@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::fs::ops::Apart;
+
 /// Metadata for a single cached inventory item.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CachedItem {
@@ -159,8 +161,9 @@ impl Inventory {
     }
 
     /// Put a cached item to a destination directory. Copies the cached
-    /// content with the original filename. The error starts with that name.
-    pub fn put_item(&self, id: &str, dest_dir: &Path) -> Result<Put, String> {
+    /// content with the original filename, which is there once all of it is. The error
+    /// starts with that name. The puts of one operation share `apart`.
+    pub fn put_item(&self, id: &str, dest_dir: &Path, apart: &mut Apart) -> Result<Put, String> {
         let item = self
             .items
             .get(id)
@@ -177,34 +180,22 @@ impl Inventory {
             crate::state::private::open_stored(&src).map_err(|e| format!("{name}: {e}"))?;
         // An item 2.4.0 yanked records no mode: its copy kept the file's.
         let mode = item.mode.unwrap_or(was) & 0o7777;
-        // No wider than the item from the first byte, and for good on a disk that
-        // refuses the mode below.
-        let mut to = match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(mode & 0o777)
-            .open(&dst)
-        {
-            Ok(to) => to,
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                return Err(format!("{name} already exists"));
-            }
-            Err(e) => return Err(format!("{name}: {e}")),
-        };
-        crate::pause::at_once_made("copy.begun");
-        if let Err(e) = std::io::copy(&mut from, &mut to) {
-            // No part of it is left, to be taken for the file. One saved or
-            // copied there since is another's.
-            let id = |m: std::fs::Metadata| (m.dev(), m.ino());
-            let made = to.metadata().map(id).ok();
-            if made.is_some() && made == std::fs::symlink_metadata(&dst).map(id).ok() {
-                let _ = std::fs::remove_file(&dst);
-            }
-            return Err(format!("{name}: {e}"));
-        }
-        // A file made with its mode has it, though the disk lets nobody give one.
-        let has_it = || to.metadata().is_ok_and(|m| m.mode() & 0o7777 == mode);
-        let refused = give_mode(&to, mode).err().filter(|_| !has_it());
+        let refused = crate::fs::ops::new_file(&dst, apart, |made| {
+            // No wider than the item from the first byte, and for good on a disk that
+            // refuses the mode below.
+            let mut options = std::fs::OpenOptions::new();
+            let options = options.write(true).create_new(true).mode(mode & 0o777);
+            let mut to = options.open(made)?;
+            crate::pause::at_once_made("copy.begun");
+            std::io::copy(&mut from, &mut to)?;
+            // A file made with its mode has it, though the disk lets nobody give one.
+            let has_it = || to.metadata().is_ok_and(|m| m.mode() & 0o7777 == mode);
+            Ok(give_mode(&to, mode).err().filter(|_| !has_it()))
+        });
+        let refused = refused.map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => format!("{name} already exists"),
+            _ => format!("{name}: {e}"),
+        })?;
         let refused = refused.map(|e| Refused {
             name,
             mode,
@@ -225,8 +216,9 @@ impl Inventory {
         let mut count = 0;
         let mut removed = Vec::new();
         let mut first_err = None;
+        let mut apart = Apart::default();
         for id in &ids {
-            match self.put_item(id, dest_dir) {
+            match self.put_item(id, dest_dir, &mut apart) {
                 Ok(_) => {
                     count += 1;
                     removed.push(id.clone());
@@ -559,7 +551,8 @@ mod tests {
                 let dest = tmp.path().join("dest");
                 std::fs::create_dir(&dest).unwrap();
                 let id = &inv.selected_ids()[0];
-                let put = refusing_modes(|| inv.put_item(id, &dest)).unwrap();
+                let put = refusing_modes(|| inv.put_item(id, &dest, &mut Apart::default()));
+                let put = put.unwrap();
                 let text = std::fs::read_to_string(&put.at).unwrap();
                 assert_eq!(text, "secret", "{mode:o}");
                 let has = std::fs::metadata(&put.at).unwrap().permissions().mode() & 0o7777;
@@ -708,10 +701,10 @@ mod tests {
                     None => body(),
                 };
                 let mut put = None;
-                run(&mut || put = Some(inv.put_item(&inv.selected_ids()[0], &dest)));
+                let id = inv.selected_ids()[0].clone();
+                run(&mut || put = Some(inv.put_item(&id, &dest, &mut Apart::default())));
                 assert!(put.unwrap().is_err(), "a {kind} copy was put");
                 assert_eq!(names_in(&dest), [] as [String; 0], "a {kind} copy was put");
-                let id = inv.selected_ids()[0].clone();
                 run(&mut || inv.remove_by_id(&id));
                 assert_eq!(
                     names_in(&inv_dir),
@@ -936,7 +929,9 @@ mod tests {
                 if kind != "moved aside" {
                     let dest = tmp.path().join("dest");
                     std::fs::create_dir(&dest).unwrap();
-                    let err = inv.put_item(&inv.selected_ids()[0], &dest).unwrap_err();
+                    let id = &inv.selected_ids()[0];
+                    let put = inv.put_item(id, &dest, &mut Apart::default());
+                    let err = put.unwrap_err();
                     assert!(
                         err.contains("refused") && err.contains(&*dat.to_string_lossy()),
                         "a {kind} copy's put says {err:?}"

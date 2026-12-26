@@ -2959,6 +2959,8 @@ mod own_jar;
 mod own_refused;
 #[path = "session_jar/own_screen.rs"]
 mod own_screen;
+#[path = "session_jar/put_cut_short.rs"]
+mod put_cut_short;
 #[path = "session_jar/read_back.rs"]
 mod read_back;
 #[path = "session_jar/read_back_saves.rs"]
