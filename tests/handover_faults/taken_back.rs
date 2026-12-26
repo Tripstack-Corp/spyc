@@ -10,6 +10,7 @@
 //! a quit ends it, and the person who ends it, and nothing else does.
 
 use super::closes::{NOT_SEEN_TO_END, Stopped, Waiting, asks_to_close};
+use super::ended_tab::to_files;
 use super::quit_tasks::{Prints, background, no_task_saved, run_capture, script};
 use super::restarted::restored;
 use super::*;
@@ -310,19 +311,17 @@ fn a_waiting_tab_isnt_made_a_task() {
     goes_on_waiting(&world, &w, (&jar, program));
 }
 
-/// Type `:command` off the pane. spyc drops a `k` typed within 60 ms of the
-/// `^a k` that leaves the pane, so its own comes later.
+/// Type `:command` off the pane, its `k` arriving whole.
 fn asks(w: &Waiting, command: &str) {
-    let (head, tail) = command.split_once('k').expect("a command with a k");
+    to_files(&w.terminal.seen, |keys| w.terminal.type_keys(keys));
     let from = w.terminal.text().len();
-    w.terminal.type_keys(format!("\x01k:{head}").as_bytes());
+    w.terminal.type_keys(format!(":{command}").as_bytes());
     eventually(
         "spyc shows the command typed",
-        || shows_typed(&w.terminal.text(), head),
+        || shows_typed(&w.terminal.text(), command),
         || w.terminal.text()[from..].to_string(),
     );
-    std::thread::sleep(Duration::from_millis(100));
-    w.terminal.type_keys(format!("k{tail}\r").as_bytes());
+    w.terminal.type_keys(b"\r");
 }
 
 /// The size of a [`Terminal`]'s screen, rows then columns.
