@@ -25,6 +25,7 @@ mod lost_start;
 mod moved_on;
 mod no_record;
 mod prompts;
+mod stall;
 mod typing;
 
 /// This build's binaries, for this machine's own target only.
@@ -87,11 +88,11 @@ impl Scene {
     }
 
     /// The way to the host: the test's `ssh`, or `program` in its place.
-    fn note_way(&self, program: Option<PathBuf>, more: &[&str]) {
+    fn way(&self, program: Option<PathBuf>, more: &[&str]) -> Way {
         let client = self.ssh.client();
         let mut args = client.args;
         args.extend(more.iter().map(Into::into));
-        let way = Way {
+        Way {
             ssh: Ssh {
                 program: program.unwrap_or(client.program),
                 args,
@@ -104,8 +105,12 @@ impl Scene {
             },
             alias: client.host.to_string(),
             sources: Arc::new(this_build),
-        };
-        crate::remote::ssh::hosts().note_way(self.name, way);
+        }
+    }
+
+    /// Have spyc go to the host by [`Self::way`].
+    fn note_way(&self, program: Option<PathBuf>, more: &[&str]) {
+        crate::remote::ssh::hosts().note_way(self.name, self.way(program, more));
     }
 
     /// An App that knows the host.

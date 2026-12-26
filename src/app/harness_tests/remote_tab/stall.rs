@@ -1,0 +1,138 @@
+//! A link to the host that stands still for longer than a jar waits for a silent
+//! owner, its ssh connection living on: each jar there lets spyc go, and spyc
+//! takes its tab back by itself (#2182).
+
+use super::*;
+
+/// The jar of the active tab, on this machine as its host is.
+fn far_socket(app: &mut App) -> PathBuf {
+    let far = tabs(app).active_info().far.as_ref().expect("a remote tab");
+    far.jar().socket.into()
+}
+
+fn says(socket: &std::path::Path, key: &str) -> Option<String> {
+    let fields = spyc_jar::client::describe(socket).ok()?;
+    let said = fields.into_iter().find(|(k, _)| k == key);
+    said.map(|(_, value)| value)
+}
+
+/// Wait until the active tab's jar has let spyc go for its silence.
+fn let_go(app: &mut App) -> PathBuf {
+    let socket = far_socket(app);
+    eventually("the jar to let its silent owner go", || {
+        says(&socket, spyc_jar::state::OWNER_LEFT).as_deref() == Some("silent")
+    });
+    socket
+}
+
+/// What the loop does each time round.
+fn turn(app: &mut App) {
+    app.drain_pane_output();
+    app.retake_lapsed_tabs();
+    app.apply_pane_starts();
+}
+
+/// A tab whose program keeps what is typed: its pid, and where it keeps it.
+fn keeping(scene: &Scene, app: &mut App) -> (i32, PathBuf) {
+    let typed = scene.dir.path().join("typed");
+    let noting = scene.noting();
+    let program = noting.replace("exec cat", &format!("exec tee {}", typed.display()));
+    app.dispatch_command(&format!("tab @{} {program}", scene.name));
+    land(app);
+    type_into(app, b"before\r");
+    eventually("the program to have what was typed", || {
+        lines_in(&typed) == ["before"]
+    });
+    (scene.start(1), typed)
+}
+
+fn lines_in(file: &std::path::Path) -> Vec<String> {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    text.lines().map(str::to_string).collect()
+}
+
+/// The tab is back with its program, by itself: what was typed on the way is
+/// said to be lost or arrives, and what waited behind it arrives once.
+#[test]
+fn a_tab_whose_link_stood_still_is_taken_back() {
+    let Some(mut scene) = Scene::new("rt-stall") else {
+        return;
+    };
+    scene.keepalive = 60;
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let (pid, typed) = keeping(scene, &mut app);
+        let link = scene.ssh.stall_link();
+        type_into(&mut app, b"on its way\r");
+        let_go(&mut app);
+        type_into(&mut app, b"waiting\r");
+        drop(link);
+        eventually("the tab to be back with its program", || {
+            turn(&mut app);
+            tabs(&mut app).active().jarred() && lines_in(&typed).iter().any(|l| l == "waiting")
+        });
+        type_into(&mut app, b"after\r");
+        shows(&mut app, "after");
+        let mut lines = lines_in(&typed);
+        if lines.get(1).is_some_and(|l| l == "on its way") {
+            lines.remove(1);
+        } else {
+            let said = app.flash_text().unwrap_or_default();
+            assert!(
+                said.contains("may not have reached the program"),
+                "a lost line went unsaid: {said:?}, {lines:?}"
+            );
+        }
+        assert_eq!(lines, ["before", "waiting", "after"]);
+        assert_eq!(scene.start(1), pid, "another copy was started");
+        assert!(alive(pid));
+        scene.close(&mut app);
+    });
+}
+
+/// A terminal that took the program while the link stood still keeps it: the
+/// tab says so, and is let go.
+#[test]
+fn a_program_taken_while_the_link_stood_still_is_left_to_its_owner() {
+    let Some(mut scene) = Scene::new("rt-stall-taken") else {
+        return;
+    };
+    scene.keepalive = 60;
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let (pid, typed) = keeping(scene, &mut app);
+        let token = tabs(&mut app).active_info().far.as_ref().unwrap().token();
+        let link = scene.ssh.stall_link();
+        let socket = let_go(&mut app);
+        let (_reads, other) = spyc_jar::client::Client::connect(
+            &socket,
+            spyc_jar::proto::Role::Owner,
+            Duration::from_secs(20),
+            &token,
+        )
+        .unwrap()
+        .0
+        .split_queued(Duration::from_secs(1), Duration::from_secs(20))
+        .unwrap();
+        drop(link);
+        eventually("the tab to say that another has its program", || {
+            turn(&mut app);
+            shown(&mut app).contains("has this tab's program on rt-stall-taken")
+        });
+        assert!(!tabs(&mut app).active().jarred());
+        let input = b"theirs\r".to_vec();
+        other
+            .send(&spyc_jar::proto::Msg::Input { bytes: input })
+            .unwrap();
+        eventually("the other's typing to arrive", || {
+            lines_in(&typed) == ["before", "theirs"]
+        });
+        assert_eq!(scene.start(1), pid, "another copy was started");
+        app.close_active_tab_now();
+        app.see_closes_out("test");
+        assert!(alive(pid), "the tab's close ended a program that isn't its");
+        let kill = spyc_jar::proto::JarSignal::Kill as i32;
+        let _ = other.send(&spyc_jar::proto::Msg::Signal { signal: kill });
+        scene.all_ended();
+    });
+}

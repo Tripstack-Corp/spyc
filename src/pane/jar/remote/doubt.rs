@@ -77,6 +77,14 @@ pub(super) fn ended_before(host: &str) -> String {
     )
 }
 
+/// What a tab says whose program ended while the link to its host stood still.
+pub(super) fn ended_meanwhile(host: &str) -> String {
+    format!(
+        "This tab's program on {host} ended while the link to it stood still, so it wasn't \
+         started again.\n^a R starts it again; ^a x closes this tab."
+    )
+}
+
 /// What a tab says whose agent was given a prompt when it first ran.
 pub const HAS_ITS_PROMPT: &str = "spyc: this tab's agent wasn't started again. Its command gives the\n\
                                   agent a prompt, or runs it once, and spyc knows no conversation\n\

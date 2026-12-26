@@ -978,6 +978,7 @@ fn connect(
         handed: std::sync::atomic::AtomicBool::new(false),
         untaken: std::sync::atomic::AtomicBool::new(false),
         severed: std::sync::atomic::AtomicBool::new(false),
+        stalled: std::sync::atomic::AtomicBool::new(false),
         answered: std::sync::atomic::AtomicBool::new(false),
         input: link::Answers::default(),
     });

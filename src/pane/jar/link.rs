@@ -98,6 +98,9 @@ pub(super) struct Link {
     /// spyc ended this connection itself, its jar and program to run on
     /// (`Signals::sever`).
     pub severed: AtomicBool,
+    /// A far jar let it go while the link stood still, the ssh connection
+    /// living on (`remote::let_go_meanwhile`): its tab is taken back.
+    pub stalled: AtomicBool,
     /// The jar answered the restart's ping ([`RESTART_PING`]) over it.
     pub answered: AtomicBool,
     /// The jar's answers to the input sent over it (#2073).
@@ -551,10 +554,14 @@ fn connection_lost(
         let _ = bytes.send(vec![RESYNC]);
         let _ = bytes.send(super::as_screen(&note).into_bytes());
     } else if let Some(host) = &link.far
-        && !link.severed.load(std::sync::atomic::Ordering::Acquire)
+        && !link.severed.load(Ordering::Acquire)
     {
-        let _ = bytes.send(vec![RESYNC]);
-        let _ = bytes.send(super::as_screen(&super::remote::dropped(host)).into_bytes());
+        if super::remote::let_go_meanwhile(host, socket) {
+            link.stalled.store(true, Ordering::Release);
+        } else {
+            let _ = bytes.send(vec![RESYNC]);
+            let _ = bytes.send(super::as_screen(&super::remote::dropped(host)).into_bytes());
+        }
     }
     if lost == Lost::Gone {
         show_record(socket, bytes);

@@ -108,6 +108,15 @@ impl PtyHost {
         Some((self.jar_socket.clone()?, jar.reached()))
     }
 
+    /// Whether the jar, on another host, let this spyc go while the link there
+    /// stood still, the ssh connection living on (`jar::remote`): its tab is to
+    /// be taken back.
+    pub(crate) fn let_go_in_a_stall(&self) -> bool {
+        self.jar
+            .as_ref()
+            .is_some_and(crate::pane::jar::Signals::let_go_in_a_stall)
+    }
+
     /// What was typed once the jar's connection had ended and never went, in
     /// order, for the host that takes the jar back to send (#2535).
     pub(crate) fn take_unsent_input(&self) -> Vec<Vec<u8>> {

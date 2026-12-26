@@ -730,6 +730,11 @@ the terminal's type.
 - **`:q`** ends it, and `spyc -r` starts the tab on its host again. Where a host can't be
   reached, the quit says which tab it leaves there and on which host, and `spyc -r` takes
   that program back rather than start another.
+- **A link that stands still** for ten seconds or more, ssh itself holding on, has the
+  `spyc-jar` there let spyc go. spyc takes the tab back by itself once the link moves again,
+  its program the same one. What you typed meanwhile is sent then, once; what was on its way as
+  the link stopped may be lost, and the status line says so. A program someone else took in the
+  meantime, with `spyc attach` say, is left to them, and the tab says that.
 - **A link that drops** is said on the tab's screen. Unless the program has ended, it runs on
   there. `^d` and `spyc -r` take it back; `^a R` starts it afresh once the host answers.
 - **A host that can't be reached** as a tab is restored or restarted: the tab says so and

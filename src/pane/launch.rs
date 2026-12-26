@@ -189,10 +189,12 @@ impl Pane {
     }
 
     /// A pane around `jar`, a jar on another host this spyc has just become
-    /// the owner of, or a stand-in for one.
+    /// the owner of, or a stand-in for one; `marked`, whether its program wants
+    /// pastes marked, when the pane before it knew.
     pub fn on_its_host(
         jar: jar::Jarred,
         (rows, cols): (u16, u16),
+        marked: Option<bool>,
         wake: PaneWake,
     ) -> anyhow::Result<Self> {
         let mut host = PtyHost::around_jar(jar, (rows, cols))?;
@@ -200,7 +202,7 @@ impl Pane {
             let _ = a.kitty_wake.set(std::sync::Arc::clone(&wake));
             (a.snapshot, Some(a.kitty_owner))
         });
-        let parser = starting_engine(snapshot.as_ref(), None, (rows, cols));
+        let parser = starting_engine(snapshot.as_ref(), marked, (rows, cols));
         let mut pane = Self::adopt(host, parser, wake);
         pane.kitty_owner_asked = kitty_owner;
         Ok(pane)

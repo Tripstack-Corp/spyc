@@ -39,10 +39,16 @@ use crate::remote::{Failure, ForwardRequest, ForwardSpec, Link, Ready, ssh};
 use crate::state::sessions::{SavedProgramState, SavedRemote};
 
 mod doubt;
+mod end;
 mod forwards;
 mod mark;
+mod pace;
+mod stall;
 
 pub use doubt::{Doubt, HAS_ITS_PROMPT};
+pub use end::end_there;
+use pace::{Pace, wanted};
+pub(super) use stall::let_go_meanwhile;
 
 /// A tab whose program runs on another host.
 #[derive(Debug, Clone)]
@@ -358,6 +364,10 @@ pub enum Why {
     /// A restored one whose command gives its agent a prompt: taken back while
     /// it runs, and never started, which would send the prompt again.
     OnlyBack,
+    /// Its jar let this spyc go while the link stood still ([`stall`]): its
+    /// program is taken back over the ssh connection there still is, and
+    /// nothing is started in its place.
+    Stalled,
     /// `^a R`: its program is ended there, and starts again.
     Again,
 }
@@ -384,41 +394,6 @@ enum Next {
     Done(Box<Jarred>),
 }
 
-/// The pauses between tries at a host, each twice the last: they pace the
-/// tries and decide nothing.
-struct Pace(Duration);
-
-impl Pace {
-    const FIRST: Duration = Duration::from_millis(100);
-    const MOST: Duration = Duration::from_secs(15);
-
-    const fn new() -> Self {
-        Self(Self::FIRST)
-    }
-
-    /// Wait out this pause, or fail once the tab has closed.
-    fn wait(&mut self, watch: Option<&Watch>) -> anyhow::Result<()> {
-        let until = Instant::now() + self.0;
-        self.0 = self.0.saturating_mul(2).min(Self::MOST);
-        loop {
-            wanted(watch)?;
-            let left = until.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Ok(());
-            }
-            std::thread::sleep(left.min(take::LET_GO_POLL));
-        }
-    }
-}
-
-fn wanted(watch: Option<&Watch>) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        watch.is_none_or(Watch::wanted),
-        "its tab closed before its host had answered"
-    );
-    Ok(())
-}
-
 /// Whether trying a host again may mend `failure`: a connection that couldn't
 /// be made, or went.
 const fn passing(failure: &Failure) -> bool {
@@ -437,6 +412,9 @@ impl FarStart<'_> {
         if self.reason != Why::New {
             self.tab.read_mark(&self.place);
         }
+        if self.reason == Why::Stalled {
+            self.tab.lock().trouble.clear();
+        }
         let jar = self.tab.jar();
         if jar.gone && !jar.socket.is_empty() {
             self.tab.forget_far_jar(&self.place);
@@ -449,9 +427,11 @@ impl FarStart<'_> {
         };
         loop {
             wanted(self.watch)?;
-            let reached = ssh::hosts().reach(&self.tab.host);
-            let (link, at) = match reached {
+            let (link, at) = match self.reach_host() {
                 Ok(reached) => reached,
+                Err(_) if self.reason == Why::Stalled => {
+                    return Ok(self.left(&dropped(&self.tab.host)));
+                }
                 Err(e) => {
                     self.unreached(&e, &mut said)?;
                     if !passing(&e) {
@@ -505,6 +485,10 @@ impl FarStart<'_> {
         match self.reason {
             Why::TakenOver if ran => {
                 let why = doubt::ended_before(&self.tab.host);
+                Some(super::ended_unknown(&why, self.size))
+            }
+            Why::Stalled => {
+                let why = doubt::ended_meanwhile(&self.tab.host);
                 Some(super::ended_unknown(&why, self.size))
             }
             Why::OnlyBack => Some(super::ended(HAS_ITS_PROMPT, Lost::Unstarted, self.size)),
@@ -782,13 +766,13 @@ impl Reached<'_> {
         };
         if matches!(self.start.reason, Why::Restored | Why::OnlyBack)
             && !own
-            && quit_ended::ended_by_quit(&mut client, 0).map_err(|e| unanswered(&e))?
+            && quit_ended::ended_by_quit(&mut client, 0).map_err(|e| self.unanswered(&e))?
         {
             return Ok(Next::Ask);
         }
         let jarred = self
             .connected(client, welcome, &forward, own)
-            .map_err(|e| unanswered(&e))?;
+            .map_err(|e| self.unanswered(&e))?;
         tab.far_start_made(&jarred);
         Ok(Next::Done(Box::new(jarred)))
     }
@@ -839,7 +823,14 @@ impl Reached<'_> {
                     spyc_jar::clean::shown(&refusal.why, spyc_jar::client::SHOWN_AT_MOST)
                 )));
             }
-            if matches!(take::holder_far(forward), Some(Holder::Other(_))) {
+            let holder = take::holder_far(forward);
+            if holder == Some(Holder::Unnamed) && self.taken_in_a_stall() {
+                return Ok(self.done(&format!(
+                    "A terminal (spyc attach) has this tab's program on {host}, so it wasn't \
+                     taken back.\n^a x closes this tab."
+                )));
+            }
+            if matches!(holder, Some(Holder::Other(_))) {
                 return Ok(self.done(&format!(
                     "Another spyc has this tab's program on {host}, so it was neither taken back \
                      nor started again.\n^a x closes this tab."
@@ -858,6 +849,12 @@ impl Reached<'_> {
         );
         self.start.tab.lock().trouble.clone_from(&trouble);
         Err(Unsettled::Unknown(trouble))
+    }
+
+    fn unanswered(&self, e: &anyhow::Error) -> Unsettled {
+        let trouble = format!("its jar there stopped answering ({e:#})");
+        self.start.tab.lock().trouble.clone_from(&trouble);
+        Unsettled::Unknown(trouble)
     }
 
     /// End the program in the tab's jar there, as its owner, and ask after it.
@@ -900,10 +897,6 @@ pub(super) fn dropped(host: &str) -> String {
     )
 }
 
-fn unanswered(e: &anyhow::Error) -> Unsettled {
-    Unsettled::Unknown(format!("its jar there stopped answering ({e:#})"))
-}
-
 /// Another machine's words, cleaned for a tab's screen.
 fn shown(said: &str) -> String {
     spyc_jar::clean::shown(said, spyc_jar::client::SHOWN_AT_MOST)
@@ -933,49 +926,6 @@ fn new_name(here: &str) -> anyhow::Result<String> {
     let mut random = tokens::new()?;
     random.truncate(16 - here.len());
     Ok(format!("{here}{}", String::from_utf8(random)?))
-}
-
-/// How many times a closed tab's host is asked again while it can't say.
-const END_TRIES: u32 = 7;
-
-/// End what the closed tab `tab` may run on its host, asked once more each
-/// time it can't say, a few times. `Err` when its program may run on there:
-/// why.
-pub fn end_there(tab: &FarTab) -> Result<(), String> {
-    let place = tab.this_place().map_err(|e| format!("{e:#}"))?;
-    let start = FarStart {
-        tab,
-        reason: Why::Again,
-        command: "",
-        size: (24, 80),
-        place,
-        watch: None,
-    };
-    // A yes to it was to another program's start, not to forgetting this one.
-    tab.lock().doubt = None;
-    let mut pace = Pace::new();
-    let mut why = String::new();
-    for _ in 0..END_TRIES {
-        let (link, at) = ssh::hosts().reach(&tab.host).map_err(|e| e.to_string())?;
-        let host = Reached {
-            start: &start,
-            link,
-            at,
-        };
-        match host.ask_host(false) {
-            // Gone, which would start it again.
-            Ok(Next::Start) => return Ok(()),
-            Ok(Next::Ask) => {}
-            Ok(Next::Done(_)) => {
-                let refused = || "its jar there didn't take this spyc".to_string();
-                return Err(tab.jar().doubt.map_or_else(refused, Doubt::unended));
-            }
-            Err(Unsettled::Unknown(e)) => why = e,
-            Err(Unsettled::Fails(e)) => return Err(format!("{e:#}")),
-        }
-        pace.wait(None).map_err(|e| format!("{e:#}"))?;
-    }
-    Err(why)
 }
 
 #[cfg(test)]

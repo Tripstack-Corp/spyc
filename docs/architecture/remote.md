@@ -183,6 +183,15 @@ program in every save, and only a yes to that very doubt starts another. A
 doubt that a later look settles, the host having the jar after all, takes the
 program back.
 
+A jar lets an owner go that it hears nothing from for 10 s, and ssh's keepalive gives
+a silent link 45 s. So a link that stands still between the two takes every tab's
+connection and leaves the ssh connection. The reader thread that sees a far tab's
+connection end asks the jar why, over the same ssh connection, and a jar that let spyc go
+for its silence has the loop take the tab back (`remote/stall.rs`, `Why::Stalled`). That
+take-back starts nothing and connects no host anew, and leaves the program to an owner
+that took it first. Input that never went goes after it, as for a local tab whose lease
+lapsed; a frame that went unanswered is said to be lost and never sent again.
+
 <!-- SPYC-TRAP: remote-never-local -->
 **A remote tab is one whatever its pane shows.** `TabInfo::far` holds the host
 from the tab's making to its close, over a stand-in, a failed start and an ended

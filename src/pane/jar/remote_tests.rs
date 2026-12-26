@@ -19,6 +19,15 @@ fn place(dir: &Path) -> Place {
     }
 }
 
+impl FarTab {
+    /// The token its jar takes an owner by.
+    pub fn token(&self) -> Vec<u8> {
+        let place = self.this_place().unwrap();
+        let forward = forwards::path(&place, &self.host, &self.jar().socket);
+        tokens::load(&place, &forward).unwrap()
+    }
+}
+
 /// A tab on `buildbox` whose last start named the jar at [`SOCKET`].
 fn named() -> FarTab {
     let saved = SavedRemote {

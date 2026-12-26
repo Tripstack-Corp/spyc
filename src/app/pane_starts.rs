@@ -533,7 +533,7 @@ impl App {
         for (project, tab) in &lapsed {
             self.retake_tab(*project, tab);
         }
-        !lapsed.is_empty()
+        self.retake_stalled_tabs() || !lapsed.is_empty()
     }
 
     /// Take back the jar of `project`'s tab `tab`, its pane in a stand-in's
@@ -848,7 +848,11 @@ impl App {
         let mut pane = pane;
         // SPYC-TRAP(jar-unreached-exit): nothing else says that this jar ended.
         pane.host.watch_unreached_jar(exit_wake);
-        pane.carry_held_input(entry.pane.take_held_input());
+        let held = entry.pane.take_held_input();
+        if entry.info.far.is_some() && !pane.jarred() && !held.is_empty() {
+            self.state.flash_error(far::NOT_SENT);
+        }
+        pane.carry_held_input(held);
         let stand_in = std::mem::replace(&mut entry.pane, pane);
         stand_in.shutdown_detached(END_WAIT, A_CLOSED_TAB.into(), self.closes());
         self.runtime.jar_takes += u64::from(adopted);

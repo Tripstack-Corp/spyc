@@ -14,9 +14,10 @@ mod checks {
 
     /// Where the waits on a jar are: directories are read whole, test files
     /// and the test jar (`fake.rs`, `test_dir.rs`) left out.
-    const SOURCES: [&str; 15] = [
+    const SOURCES: [&str; 16] = [
         "src/pane/jar",
         "src/app/pane_starts.rs",
+        "src/app/pane_starts/far.rs",
         "src/app/pane_starts/in_flight.rs",
         "src/app/pane_starts/left.rs",
         "src/app/capture_starts.rs",
@@ -47,12 +48,12 @@ mod checks {
     /// The rest, by file and name, with what running out costs.
     const SHORTER: [(&str, &str, &str); 54] = [
         (
-            "src/pane/jar/remote.rs",
+            "src/pane/jar/remote/pace.rs",
             "FIRST",
             "the first pause between tries at another host, not a wait on its jar: the tries go on",
         ),
         (
-            "src/pane/jar/remote.rs",
+            "src/pane/jar/remote/pace.rs",
             "MOST",
             "the longest pause between tries at another host, not a wait on its jar",
         ),
