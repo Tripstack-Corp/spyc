@@ -609,6 +609,8 @@ fn the_librarys_reading_reads_test_code_and_a_script_where_it_is_written() {
         r"fn spyc() { crate::fork_lock::forking(start) }",
         r"fn spyc() { crate::fork_lock::writing(|| std::fs::write(p, b)) }",
         r"use crate::fork_lock::forking;",
+        r"fn spyc() { c.spawn(); }",
+        r"#[cfg(not(test))] fn spyc() { c.output(); }",
     ];
     for src in bad {
         assert_eq!(
@@ -628,8 +630,7 @@ fn the_librarys_reading_reads_test_code_and_a_script_where_it_is_written() {
         "a listed write that calls what its list doesn't name"
     );
     let good = [
-        r"fn spyc() { c.status(); c.spawn(); }",
-        r"#[cfg(not(test))] fn spyc() { c.output(); }",
+        r"fn spyc() { hooks.status(); thread::Builder::new().spawn(f); }",
         r##"#[test] fn t() { let s = "#!/bin/sh"; assert!(body.starts_with("#!/bin/sh")); }"##,
         r##"#[test] fn t() { crate::fork_lock::write_file(p, "#!/bin/sh\n").unwrap(); }"##,
         r"#[test] fn t() { std::fs::copy(a, b).unwrap(); }",

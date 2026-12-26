@@ -52,6 +52,9 @@ mod forwards;
 #[path = "remote_host/old_tools.rs"]
 mod old_tools;
 
+#[path = "remote_host/own_starts.rs"]
+mod own_starts;
+
 use patience::Patience;
 
 /// The name the tests give the host, as `[remote.hosts]` would.
