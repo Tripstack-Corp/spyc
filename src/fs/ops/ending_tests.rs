@@ -90,6 +90,21 @@ fn end_it(case: &str, dest: PathBuf) {
             while_it_cant_go(&dest, &[SIGHUP, SIGTERM, SIGHUP, SIGTERM]);
             Ok(())
         }),
+        "a child" => halfway(move || {
+            let before = folders(&dest);
+            // SAFETY: the child calls nothing but the handler, whose calls are all
+            // ones a child of many threads may make, and which ends it.
+            let child = unsafe { libc::fork() };
+            if child == 0 {
+                signal_here(SIGTERM);
+            }
+            let mut status = 0;
+            // SAFETY: `status` is there to be written.
+            assert_eq!(unsafe { libc::waitpid(child, &raw mut status, 0) }, child);
+            assert_eq!(libc::WEXITSTATUS(status), 128 + SIGTERM, "premise");
+            assert_eq!(folders(&dest), before);
+            Err(io::Error::other("seen"))
+        }),
         "a quit" => meanwhile("copy.folder-going", || {
             end_running();
             // The process goes before the copy does.
@@ -176,6 +191,13 @@ fn a_folder_that_cant_go_yet_goes_once_it_can() {
 fn a_second_and_a_third_signal_dont_cut_the_first_short() {
     let (left, _) = left_by("more signals");
     assert_eq!(left, [] as [PathBuf; 0]);
+}
+
+/// A program spyc starts is a copy of spyc at first, handler and all, and one ended
+/// just then leaves the copies alone.
+#[test]
+fn a_signal_to_a_child_takes_no_folder_of_its_parents() {
+    assert_eq!(left_by("a child"), (vec![], Some(0)));
 }
 
 /// The copy runs on for a moment, and makes no other folder.

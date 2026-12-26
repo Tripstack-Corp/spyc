@@ -268,7 +268,8 @@ Inside the **inventory view** (`i`):
 - **ESC** return to directory view
 
 A `p` that fails part-way, as on a full disk, leaves no part of the file and keeps
-the item. On a disk that refuses the file's mode, the file is put without it, no
+the item. One that is cut short, as when the terminal closes, keeps the item too, and
+leaves what had arrived of the file, under its name. On a disk that refuses the file's mode, the file is put without it, no
 more open to others than the item was, and spyc says so. A `p` of several items
 goes on past one that fails. It says how many weren't put, how many lost their
 mode and why the first one did: `1 of 3 not put, 2 lost their mode: a.txt already

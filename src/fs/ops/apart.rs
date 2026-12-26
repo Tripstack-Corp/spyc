@@ -26,7 +26,7 @@ use std::io::{self, Read as _, Write as _};
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 
 use crate::signals_elsewhere::SignalsElsewhere;
 use rustix::fs::{FlockOperation, OFlags, flock};
@@ -169,6 +169,7 @@ fn marked(at: &Path) -> Option<File> {
     let options = options.write(true).create_new(true).mode(0o600);
     let mut mark = options.open(at.join(MARK)).ok()?;
     flock(&mark, FlockOperation::NonBlockingLockExclusive).ok()?;
+    reached("copy.mark-held");
     mark.write_all(&what_a_mark_says()).ok()?;
     Some(mark)
 }
@@ -258,6 +259,10 @@ fn unless_ending() -> io::Result<()> {
 /// is left as a killed spyc's is.
 static GOING: [AtomicPtr<Going>; 32] = [const { AtomicPtr::new(std::ptr::null_mut()) }; 32];
 
+/// The process whose folders [`GOING`] has. One forked from it has a copy, and the
+/// handler until it runs its program.
+static OURS: AtomicU32 = AtomicU32::new(0);
+
 struct Going {
     new: CString,
     mark: CString,
@@ -271,6 +276,7 @@ struct Place(*mut Going);
 
 impl Place {
     fn take(at: &Path) -> Self {
+        OURS.store(std::process::id(), Ordering::SeqCst);
         let null = std::ptr::null_mut();
         let c = |path: &Path| CString::new(path.as_os_str().as_bytes()).ok();
         let paths = (c(&at.join(NEW)), c(&at.join(MARK)), c(at));
@@ -359,6 +365,9 @@ impl Going {
 /// for a folder that is being made, for as long as it takes: the caller has the clock.
 pub fn take_away_running() {
     ENDING.store(true, Ordering::SeqCst);
+    if std::process::id() != OURS.load(Ordering::SeqCst) {
+        return;
+    }
     loop {
         let mut again = false;
         for slot in &GOING {

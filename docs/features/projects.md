@@ -559,7 +559,7 @@ it can't start, spyc says why and the project stays, its tabs with it, and its a
 calls are answered here again. The only project open
 stays (`^d` detaches all of spyc), and so does one with a tab outside a jar, a tab still
 starting, an editor open, or a program that hasn't read all its input. A copy or other work on
-files that the project started goes on here, and spyc says how it went.
+files that the project started goes on here.
 
 `:attach` lists the other sessions running, each with its projects and whether a terminal is
 attached to it. `:attach project NAME` brings that session's projects into this spyc, beside

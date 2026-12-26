@@ -125,6 +125,22 @@ fn the_folder_of_a_copy_still_running_stays() {
     assert_eq!(fs::read_to_string(dest.join("a.txt")).unwrap(), NEW);
 }
 
+/// One another copy has just made stays too: its mark is held before it is one.
+#[test]
+fn a_folder_just_made_by_another_copy_stays() {
+    let tmp = tempdir().unwrap();
+    let (from, dest) = over_another(tmp.path());
+    let other = tmp.path().join("b.txt");
+    fs::write(&other, "another\n").unwrap();
+    apart::meanwhile("copy.mark-held", {
+        let dest = dest.clone();
+        move || copy_selection_to(&[&other], &dest).unwrap()
+    });
+    copy_selection_to(&[&from], &dest).unwrap();
+    assert_eq!(names(&dest), ["a.txt", "b.txt"]);
+    assert_eq!(fs::read_to_string(dest.join("a.txt")).unwrap(), NEW);
+}
+
 /// What only looks like one spyc left is the user's: a file, a link, a folder with
 /// nothing of spyc's in it, one with a file more and one of another name.
 #[test]
