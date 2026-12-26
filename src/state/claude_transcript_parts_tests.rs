@@ -12,7 +12,7 @@ use serde_json::json;
 use super::{Page, render_parts, send_parts};
 use crate::state::TranscriptDoc;
 use crate::state::transcript_parts::{
-    MAX_LINES, RecordsFromEnd, Sizes, TranscriptLook, TranscriptPart,
+    MAX_LINES, Record, RecordsFromEnd, Sizes, TranscriptLook, TranscriptPart,
 };
 use crate::ui::theme::Theme;
 
@@ -449,15 +449,23 @@ fn a_full_view_holds_the_newest_lines() {
 }
 
 /// Every line comes whole, the last first, however the blocks cut it and the
-/// characters in it; a blank one, one too long and one to skip are passed over.
+/// characters in it; a blank one and one to skip are passed over, and of one too
+/// long there is the length.
 #[test]
 fn records_come_whole_from_the_end() {
     let long = "x".repeat(65);
     let text = format!(
-        "un é\n\nskip this\n漢字 🌶️ deux\n{long}\r\n\n{}\ntrois",
+        "un é\n\nskip this\nskip {long}\n漢字 🌶️ deux\n{long}\r\n\n{}\ntrois",
         &long[..64]
     );
-    let want = ["trois", &long[..64], "漢字 🌶️ deux", "un é"];
+    let text_of = |text: &str| Record::Text(text.to_owned());
+    let want = [
+        text_of("trois"),
+        text_of(&long[..64]),
+        Record::TooLong(66),
+        text_of("漢字 🌶️ deux"),
+        text_of("un é"),
+    ];
     let file = file_of(&text);
     for block in 1..=text.len() + 1 {
         let skip: fn(&[u8]) -> bool = |line| line.starts_with(b"skip");

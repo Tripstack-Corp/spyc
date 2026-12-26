@@ -51,6 +51,13 @@ pub const LEFT_OUT: &str =
 pub const NOT_READ: &str =
     "[… older messages not read: the file was cut short, r reads it again …]";
 
+/// Said in the place of a message of `bytes` that is longer than a record may
+/// be ([`crate::state::MAX_TRANSCRIPT_RECORD_BYTES`]).
+pub fn too_long(bytes: usize) -> String {
+    let size = crate::ui::format_size(bytes as u64);
+    format!("[… a message of {size} left out: it is too long to show …]")
+}
+
 /// How much of a transcript is read, rendered and sent at a time.
 #[derive(Clone, Copy)]
 pub struct Sizes {
@@ -87,10 +94,31 @@ impl Sizes {
     };
 }
 
+/// A line of a JSONL file, as [`RecordsFromEnd`] hands it on.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Record {
+    Text(String),
+    /// One longer than the reader keeps, and how many bytes it has.
+    TooLong(usize),
+}
+
+impl Record {
+    /// The memory it takes.
+    pub const fn held_bytes(&self) -> usize {
+        match self {
+            Self::Text(text) => text.len(),
+            Self::TooLong(_) => 0,
+        }
+    }
+}
+
+/// How much of the start of a line too long to keep is kept for `skip`.
+const OPENING_BYTES: usize = 64;
+
 /// A JSONL file's lines, the last first. The file is read as it was when
 /// opened: what is written after its end then isn't looked at. A line `skip`
-/// rejects from its bytes, or one longer than `max_record_bytes`, is passed
-/// over without being decoded.
+/// rejects from its bytes, of which it may get only the first
+/// [`OPENING_BYTES`], is passed over without being decoded.
 pub struct RecordsFromEnd {
     file: File,
     /// The file's length when it was opened.
@@ -100,11 +128,11 @@ pub struct RecordsFromEnd {
     block_bytes: usize,
     /// The part of the last block read that is still to be handed on.
     block: Vec<u8>,
-    /// The end of the line the block's start is in, its last piece first.
+    /// The end of the line the block's start is in, its last piece first; of
+    /// a line longer than `max_record_bytes`, only the start of what was read.
     tail: Vec<Vec<u8>>,
+    /// The length of what was read of that line.
     tail_bytes: usize,
-    /// The line whose end was read is too long to keep.
-    oversize: bool,
     max_record_bytes: usize,
     skip: fn(&[u8]) -> bool,
     /// The start of the file couldn't be reached.
@@ -131,7 +159,6 @@ impl RecordsFromEnd {
             block: Vec::new(),
             tail: Vec::new(),
             tail_bytes: 0,
-            oversize: false,
             max_record_bytes,
             skip,
             cut_short: false,
@@ -142,7 +169,7 @@ impl RecordsFromEnd {
     /// The line above the last one handed on. `None` at the start of the file,
     /// where it can't be read any more ([`Self::cut_short`]), once `open` says
     /// nobody is waiting, and at a pause ([`Self::pause_after`]).
-    pub fn next(&mut self, open: &dyn Fn() -> bool) -> Option<String> {
+    pub fn next(&mut self, open: &dyn Fn() -> bool) -> Option<Record> {
         loop {
             if let Some(end) = self.block.iter().rposition(|&b| b == b'\n') {
                 let line = self.block.split_off(end + 1);
@@ -183,29 +210,35 @@ impl RecordsFromEnd {
 
     /// Keep `piece`, which goes before what is held of its line.
     fn hold(&mut self, piece: Vec<u8>) {
-        if self.oversize || self.tail_bytes + piece.len() > self.max_record_bytes {
-            self.oversize = true;
-            self.tail = Vec::new();
-        } else if !piece.is_empty() {
-            self.tail_bytes += piece.len();
-            self.tail.push(piece);
+        if piece.is_empty() {
+            return;
+        }
+        self.tail_bytes += piece.len();
+        self.tail.push(piece);
+        if self.tail_bytes > self.max_record_bytes {
+            let pieces = self.tail.iter().rev();
+            let opening = pieces.flatten().take(OPENING_BYTES).copied().collect();
+            self.tail = vec![opening];
         }
     }
 
     /// The line that is held, now that its start is, unless it is passed over.
     /// Decoded only here, so a character that two blocks share is whole.
-    fn take_line(&mut self) -> Option<String> {
+    fn take_line(&mut self) -> Option<Record> {
         let pieces = std::mem::take(&mut self.tail);
-        self.tail_bytes = 0;
-        if std::mem::take(&mut self.oversize) {
-            return None;
-        }
+        let bytes = std::mem::take(&mut self.tail_bytes);
         let mut line = Vec::with_capacity(pieces.iter().map(Vec::len).sum());
         for piece in pieces.iter().rev() {
             line.extend_from_slice(piece);
         }
         let shown = !line.trim_ascii().is_empty() && !(self.skip)(&line);
-        shown.then(|| String::from_utf8_lossy_owned(line))
+        shown.then(|| {
+            if bytes > self.max_record_bytes {
+                Record::TooLong(bytes)
+            } else {
+                Record::Text(String::from_utf8_lossy_owned(line))
+            }
+        })
     }
 
     /// Read the block above the last one. False when the file is shorter than

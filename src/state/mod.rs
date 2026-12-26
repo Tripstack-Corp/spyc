@@ -193,8 +193,8 @@ pub const MAX_TRANSCRIPT_TAIL_BYTES: u64 = 4 * 1024 * 1024;
 pub const MAX_TRANSCRIPT_LINES: usize = 10_000;
 
 /// The longest transcript record [`transcript_parts::RecordsFromEnd`] hands
-/// on. A longer one is passed over unread, so one pathological line can't take
-/// the memory that reading only a file's tail used to bound.
+/// on. Of a longer one it gives only the size, so one pathological line can't
+/// take the memory that reading only a file's tail used to bound.
 pub const MAX_TRANSCRIPT_RECORD_BYTES: usize = 16 * 1024 * 1024;
 
 /// Read at most the last `max_bytes` of `path` as UTF-8 (lossy). When
