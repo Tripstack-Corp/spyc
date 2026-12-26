@@ -11,8 +11,12 @@ use crate::app::View;
 use super::AppState;
 
 impl AppState {
+    /// The files a command acts on: the picks, else the entry under the
+    /// cursor, or while a prompt is answered the ones it was opened on.
     pub fn selection_paths(&self) -> Vec<&Path> {
-        if self.cur().view == View::Dir && !self.cur().picks.is_empty() {
+        if let Some(asked) = self.asked_selection() {
+            asked.iter().map(|p| p.path.as_path()).collect()
+        } else if self.cur().view == View::Dir && !self.cur().picks.is_empty() {
             self.cur().picks.iter().map(PathBuf::as_path).collect()
         } else if let Some(row) = self.cur().rows.get(self.cur().cursor.index) {
             vec![row.path.as_path()]
@@ -27,6 +31,9 @@ impl AppState {
     /// so both are consulted.
     pub fn selection_pane_paths(&self) -> Vec<crate::shell::PanePath> {
         use crate::fs::EntryKind;
+        if let Some(asked) = self.asked_selection() {
+            return asked.to_vec();
+        }
         let col = self.cur();
         let dirs: HashSet<&Path> = col
             .rows
@@ -58,7 +65,7 @@ impl AppState {
         &self,
         template: &str,
     ) -> Result<String, crate::shell::expand::NonUtf8Path> {
-        self.expand_selection_percent_in(template, self.cur().listing.dir.as_path())
+        self.expand_selection_percent_in(template, self.asked_dir())
     }
 
     /// [`Self::expand_selection_percent`] for a command that runs in `run_dir`,
@@ -68,10 +75,7 @@ impl AppState {
         template: &str,
         run_dir: &std::path::Path,
     ) -> Result<String, crate::shell::expand::NonUtf8Path> {
-        let in_mount = self
-            .mounts
-            .resolve(self.cur().listing.dir.as_path())
-            .is_some();
+        let in_mount = self.mounts.resolve(self.asked_dir()).is_some();
         let cwd = (!in_mount).then_some(run_dir);
         crate::shell::expand_percent(template, &self.selection_paths(), cwd)
     }

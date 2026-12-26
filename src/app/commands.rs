@@ -46,7 +46,7 @@ impl App {
             self.effective_pane_pct(),
             self.runtime.project().pane_tabs.is_some(),
         );
-        let cwd = self.state.cur().listing.dir.clone();
+        let cwd = self.state.asked_dir().to_path_buf();
         let wake = self.make_pane_wake();
         match self.overlay_pane(&expanded, (rows, cols), &cwd, wake) {
             Ok(p) => {
@@ -655,7 +655,7 @@ pub(super) fn cmd_pane_to_task(app: &mut App, args: &str) -> Vec<Effect> {
 pub(super) fn cmd_grep(app: &mut App, args: &str) -> Vec<Effect> {
     if args.is_empty() {
         app.state.flash_error("grep: pattern required");
-    } else if app.state.mounts.contains(&app.state.cur().listing.dir) {
+    } else if app.state.mounts.contains(app.state.asked_dir()) {
         // The searcher walks real directories, and a mount has none — searching
         // from here would report "no matches" for an archive full of them.
         app.state

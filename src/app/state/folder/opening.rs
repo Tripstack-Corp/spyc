@@ -15,7 +15,7 @@ use anyhow::Result;
 use crossterm::event::Event;
 
 use super::seek::Place;
-use super::{FolderRead, FolderRequest, Seek};
+use super::{AskedOn, FolderRead, FolderRequest, Seek};
 use crate::app::route::InputSink;
 use crate::app::state::{AppState, Focus, ProjectId, Side};
 use crate::app::{ActivateIntent, Effect};
@@ -153,6 +153,8 @@ pub(in crate::app) struct Folders {
     /// A folder that landed may lack what changed as it opened: the next
     /// refresh reads the columns again.
     pub relist: bool,
+    /// What the prompt being answered was opened on.
+    pub answering: Option<Box<AskedOn>>,
 }
 
 /// What was typed for a folder that is now open, until the list takes it.

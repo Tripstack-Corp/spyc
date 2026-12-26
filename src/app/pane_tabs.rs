@@ -536,7 +536,7 @@ impl App {
             let home = std::env::var("HOME").unwrap_or_default();
             std::path::PathBuf::from(cwd.replacen('~', &home, 1))
         } else {
-            std::path::PathBuf::from(cwd)
+            self.state.as_typed(std::path::PathBuf::from(cwd))
         };
         match self.state.expand_selection_percent_in(&cmd, &cwd_path) {
             Ok(cmd) => {

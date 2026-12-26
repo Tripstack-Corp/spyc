@@ -141,6 +141,11 @@ it opens.
   open a folder first, the agent is told to try again once it has opened.
   A column `b` it opens doesn't take the keyboard from a folder you are opening
   in `a`.
+- **A prompt is about what you saw as you opened it.** If the list goes to
+  another folder while you type, `c`, `M`, `!`, `;`, `:`, `+` and the others
+  still act on the files you had selected and in the folder you were in. A
+  pattern to pick by, or a `:` command of your own in Lua, then does nothing
+  and says so.
 - **A menu is for the entry it names.** If the list has changed under it, its
   next key does nothing but close it, and spyc says so.
 - **Some things still wait for a disk that doesn't answer**, and all of spyc

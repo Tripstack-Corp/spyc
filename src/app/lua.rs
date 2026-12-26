@@ -187,6 +187,13 @@ impl App {
                 .flash_error("lua is disabled (--no-lua / :lua off)");
             return Some(Vec::new());
         }
+        // The script reads and moves the column as it is now.
+        if self.state.list_has_moved() {
+            self.state.flash_info(format!(
+                ":{name} not run: the list has gone to another folder since"
+            ));
+            return Some(Vec::new());
+        }
         if self.lua_busy_flash() {
             return Some(Vec::new());
         }

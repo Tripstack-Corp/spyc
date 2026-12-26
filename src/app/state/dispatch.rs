@@ -115,7 +115,7 @@ impl AppState {
                 return CommandResult::Handled;
             }
             return CommandResult::Post(vec![Effect::ChangeDir {
-                path: crate::paths::expand(raw),
+                path: self.as_typed(crate::paths::expand(raw)),
                 focus: None,
                 on_ok: None,
                 err_prefix: "cd",
@@ -287,6 +287,10 @@ impl AppState {
     /// `PromptResult::NotHandled` when the caller must handle it (terminal I/O).
     pub fn dispatch_prompt(&mut self, kind: &PromptKind, buffer: &str) -> PromptResult {
         match kind {
+            PromptKind::PatternPick if self.list_has_moved() => {
+                self.flash_info("nothing picked: the list has gone to another folder since");
+                PromptResult::Handled
+            }
             PromptKind::PatternPick => {
                 match glob::Pattern::new(buffer) {
                     Ok(pat) => {

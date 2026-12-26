@@ -407,6 +407,8 @@ pub struct ViewState {
     pub(super) pending_history_pick: Option<LineEditor>,
     /// Which history `pending_history_pick` edits, set with it.
     pub(super) history_pick_kind: super::session::EditedHistory,
+    /// What the prompt a history popup was opened from was opened on.
+    pub(super) history_asked_on: Option<Box<super::state::folder::AskedOn>>,
     /// Snapshot of jump-history entries for the `J`-prompt popup.
     pub(super) pending_jump_history: Option<Vec<String>>,
     pub(super) history_pending_g: bool,
@@ -654,6 +656,7 @@ impl ViewState {
             agent_status_cache: None,
             pending_history_pick: None,
             history_pick_kind: super::session::EditedHistory::Shell,
+            history_asked_on: None,
             pending_jump_history: None,
             history_pending_g: false,
             scroll_pending_g: false,

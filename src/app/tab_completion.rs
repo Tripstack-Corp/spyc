@@ -241,6 +241,7 @@ impl App {
         let is_command = matches!(prompt.kind, PromptKind::Command);
         let shell = runs_in_a_shell(&prompt.kind, &prompt.buffer);
         let buffer = prompt.buffer.clone();
+        let asked = prompt.asked_on.as_ref().map(|on| on.dir().to_path_buf());
 
         if self.cycle_tab_completion(&buffer) {
             return;
@@ -261,7 +262,7 @@ impl App {
             let (before, word) = split_word(&buffer, last_word_only);
             (before, word, word.to_string())
         };
-        let column_dir = self.state.cur().listing.dir.clone();
+        let column_dir = asked.unwrap_or_else(|| self.state.cur().listing.dir.clone());
         let (dir, typed) = locate(&word, &column_dir, |d| {
             if shell {
                 shell_lookup(raw, &word, d)

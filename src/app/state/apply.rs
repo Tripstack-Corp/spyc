@@ -492,7 +492,7 @@ impl AppState {
     fn long_list_effect(&self) -> Effect {
         if let [one] = self.selection_pane_paths().as_slice()
             && one.is_dir
-            && self.mounts.resolve(&self.cur().listing.dir).is_none()
+            && self.mounts.resolve(self.asked_dir()).is_none()
         {
             return Effect::OpenDiskTree {
                 root: one.path.clone(),
@@ -513,7 +513,7 @@ impl AppState {
         };
         Effect::FileOp(FileOp::LongList {
             paths,
-            title: format!("long listing — {}", self.cur().listing.dir.display()),
+            title: format!("long listing — {}", self.asked_dir().display()),
         })
     }
 }

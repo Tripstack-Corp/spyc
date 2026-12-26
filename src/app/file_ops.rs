@@ -692,7 +692,7 @@ impl App {
                 super::PromptKind::PipeConfirm {
                     payload,
                     tab_id: info.id.clone(),
-                    on_ok: msg,
+                    on_ok: msg.into(),
                 },
                 prefix,
             ));

@@ -142,15 +142,10 @@ impl App {
     /// you — else the only dirty mount when there's exactly one. More than one is
     /// named rather than guessed at.
     fn archive_to_act_on(&self, verb: &str) -> Result<PathBuf, String> {
-        if let Some((mount, _)) = self.state.mounts.resolve(&self.state.cur().listing.dir) {
+        if let Some((mount, _)) = self.state.mounts.resolve(self.state.asked_dir()) {
             return Ok(mount.archive().to_path_buf());
         }
-        let cursor = self
-            .state
-            .cur()
-            .rows
-            .get(self.state.cur().cursor.index)
-            .map(|r| r.path.clone());
+        let cursor = self.state.asked_row().map(|row| row.path);
         if let Some(path) = cursor
             && self.state.mounts.get(&path).is_some()
             && self.mount_is_dirty(&path)
@@ -208,7 +203,7 @@ impl App {
                 Vec::new()
             }
             "unmount" => {
-                let dir = self.state.cur().listing.dir.clone();
+                let dir = self.state.asked_dir().to_path_buf();
                 if let Some((mount, _)) = self.state.mounts.resolve(&dir) {
                     let archive = mount.archive().to_path_buf();
                     if self.refuse_while_written(&archive) {
@@ -225,7 +220,10 @@ impl App {
                     // Step out *now*, not via a deferred `ChangeDir`: the unmount
                     // below refuses while a column is inside, and a queued effect
                     // hasn't moved it yet.
-                    if let Some(parent) = archive.parent().map(Path::to_path_buf) {
+                    // The column may be out of it already, by another's doing.
+                    let here = self.state.mounts.resolve(&self.state.cur().listing.dir);
+                    let inside = here.is_some_and(|(m, _)| m.archive() == archive);
+                    if inside && let Some(parent) = archive.parent().map(Path::to_path_buf) {
                         self.state
                             .change_dir(&parent, Some(&archive), None, "chdir");
                     }
@@ -247,7 +245,7 @@ impl App {
 
     /// Everything spyc knows about the mount the cursor is in.
     fn archive_info(&mut self) {
-        let dir = self.state.cur().listing.dir.clone();
+        let dir = self.state.asked_dir().to_path_buf();
         let Some((mount, inner)) = self.state.mounts.resolve(&dir) else {
             // Out here the useful answer is what *is* mounted — an archive holding
             // unwritten changes is otherwise invisible from outside it.

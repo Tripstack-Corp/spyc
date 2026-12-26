@@ -112,21 +112,13 @@ impl App {
     pub fn handle_remove_confirm_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         let confirmed = matches!(key.code, KeyCode::Char('y' | 'Y'));
         self.state.mode = Mode::Normal;
-        // Pull the targeted paths out of the preview slot. This is the
-        // authoritative list (computed at prompt time so `Ndd` ignores any
-        // cursor wiggle); selection_paths() would re-derive from current state
-        // and could disagree. Owned `PathBuf`s so they can move onto the worker.
+        // The paths named as it asked: the selection may have changed under the
+        // question. Owned, so they can move onto the worker.
         let preview = self.state.pending_delete_preview.take();
         if !confirmed {
             return Vec::new();
         }
-        let paths: Vec<PathBuf> = preview.unwrap_or_else(|| {
-            self.state
-                .selection_paths()
-                .iter()
-                .map(|p| p.to_path_buf())
-                .collect()
-        });
+        let paths = preview.unwrap_or_default();
         if paths.is_empty() {
             return Vec::new();
         }
@@ -415,6 +407,7 @@ impl App {
             editor,
             suggestion,
             answered_by,
+            asked_on,
         }) = prev_mode
         else {
             return Vec::new();
@@ -439,6 +432,7 @@ impl App {
                     editor,
                     suggestion,
                     answered_by,
+                    asked_on,
                 });
                 self.state.flash_info("press y or n");
                 self.pulse_border();
@@ -464,6 +458,7 @@ impl App {
             editor,
             suggestion,
             answered_by,
+            asked_on,
         }) = prev_mode
         else {
             return Vec::new();
@@ -497,6 +492,7 @@ impl App {
                     editor,
                     suggestion,
                     answered_by,
+                    asked_on,
                 });
                 self.state.flash_info("press y or n (Esc: not now)");
                 self.pulse_border();

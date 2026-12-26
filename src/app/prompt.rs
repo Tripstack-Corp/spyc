@@ -13,6 +13,7 @@
 use crate::shell;
 use crate::ui::line_edit::LineEditor;
 
+use super::state::folder::AskedOn;
 use super::unseen_ends::AnsweredBy;
 use super::worktree_ops::WorktreeAnswer;
 use super::{App, Effect, Mode, state};
@@ -29,6 +30,9 @@ pub struct Prompt {
     pub suggestion: Option<String>,
     /// Which input answers it, for a single-key confirm.
     pub answered_by: AnsweredBy,
+    /// The folder and selection its answer is for, once the input that opened
+    /// it is dealt with.
+    pub asked_on: Option<Box<AskedOn>>,
 }
 
 impl Prompt {
@@ -41,6 +45,7 @@ impl Prompt {
             editor: None,
             suggestion: None,
             answered_by: AnsweredBy::Any,
+            asked_on: None,
         }
     }
 
@@ -72,6 +77,7 @@ impl Prompt {
             editor: Some(LineEditor::new()),
             suggestion: None,
             answered_by: AnsweredBy::Any,
+            asked_on: None,
         }
     }
 
@@ -185,7 +191,7 @@ pub enum PromptKind {
     PipeConfirm {
         payload: Vec<u8>,
         tab_id: String,
-        on_ok: String,
+        on_ok: Box<str>,
     },
     /// `^a R` on a tab whose child is still running — a restart kills it, so it
     /// loses the session exactly as `^a x` does. Same single-key shape as
@@ -313,8 +319,30 @@ impl App {
             self.state.cur_mut().cursor.clamp(len);
         }
         self.clear_tab_preview();
+        // The history it may open instead runs a line as this prompt would.
+        self.view.history_asked_on = p.asked_on;
         // Clear any stashed state from the two-step new-tab prompt.
         self.state.pending_new_tab_cmd = None;
+    }
+
+    /// Carry out a submitted prompt on what it was opened on, wherever the
+    /// column has gone since. A prompt it opens in turn is on the same.
+    pub(super) fn answer_prompt(&mut self, mut prompt: Prompt) -> Vec<Effect> {
+        let on = prompt.asked_on.take();
+        self.answering(on, |app| app.dispatch_prompt(prompt))
+    }
+
+    /// Do `what` as the answer to a prompt opened on `on`.
+    pub(super) fn answering<T>(
+        &mut self,
+        on: Option<Box<AskedOn>>,
+        what: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let outer = std::mem::replace(&mut self.state.folders.answering, on);
+        let done = what(self);
+        self.state.note_asked_on();
+        self.state.folders.answering = outer;
+        done
     }
 
     /// Dispatch a submitted prompt.
@@ -397,7 +425,7 @@ impl App {
                 let resolved = if target.is_absolute() {
                     target
                 } else {
-                    self.state.cur().listing.dir.join(&target)
+                    self.state.asked_dir().join(&target)
                 };
                 // Create parent dirs if needed, then touch the file.
                 if let Some(parent) = resolved.parent() {
@@ -431,7 +459,7 @@ impl App {
                     let resolved = if target.is_absolute() {
                         target
                     } else {
-                        self.state.cur().listing.dir.join(&target)
+                        self.state.asked_dir().join(&target)
                     };
                     match std::fs::create_dir_all(&resolved) {
                         Ok(()) => self
@@ -450,7 +478,7 @@ impl App {
                     return Vec::new();
                 }
                 vec![Effect::Worktree(WorktreeAnswer::New {
-                    dir: self.state.cur().listing.dir.clone(),
+                    dir: self.state.asked_dir().to_path_buf(),
                     branch: branch.to_string(),
                     home: self.state.active_project().home.clone(),
                 })]
