@@ -500,3 +500,39 @@ fn a_search_begun_early_ends_with_every_hit() {
     }
     assert!(faults.is_empty(), "{faults:#?}");
 }
+
+/// A search that finds nothing in the part that is in goes on in the rest, or
+/// leaves word that it didn't look there.
+#[test]
+fn a_search_with_no_hit_yet_goes_on_or_says_that_it_stopped() {
+    let text = numbered(20_000) + "needle\n";
+    with_feed("a.log", text.as_bytes(), NEXT, BIG, |app, feed| {
+        feed.next(app);
+        keys(app, "/needle\n");
+        assert!(flash(app).starts_with("no matches so far"));
+        while feed.next(app) {}
+        assert!(
+            pager(app).current_match_line().is_some() || !flash(app).is_empty(),
+            "the needle is in, not found, and nothing says so"
+        );
+    });
+}
+
+/// `VVG` selects to the end, or says that the end is only the end so far.
+#[test]
+fn a_selection_to_the_end_goes_on_to_it_or_says_that_it_did_not() {
+    let text = numbered(20_000);
+    with_feed("a.log", text.as_bytes(), NEXT, BIG, |app, feed| {
+        feed.next(app);
+        keys(app, "VVG");
+        let said = flash(app).to_owned();
+        while feed.next(app) {}
+        let effects = keys(app, "y");
+        let copy = copied(&effects).expect("a copy");
+        assert!(
+            copy.ends_with(text.trim_end()) || said.contains("so far"),
+            "{} lines of 20000 were copied, and `G` said {said:?}",
+            copy.lines().count() - 2
+        );
+    });
+}
