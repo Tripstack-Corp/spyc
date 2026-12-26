@@ -311,6 +311,38 @@ fn a_host_that_lost_its_record_starts_nothing() {
     });
 }
 
+/// The host has the jar after all by the time the user says yes to another
+/// copy: that was no word to end the first, which is taken back.
+#[test]
+fn a_yes_to_another_copy_takes_back_one_found_running() {
+    let Some(scene) = Scene::new("rt-found") else {
+        return;
+    };
+    scene.run(|scene| {
+        let _ends = EndsAll(scene);
+        let mut app = scene.app();
+        let first = scene.tab(&mut app);
+        let (manifest, tab) = saved(&mut app);
+        crashes(scene, app);
+        let socket = tab.remote.expect("a remote tab").socket;
+        only_there(&socket);
+        let aside = scene.dir.path().join("records-aside");
+        std::fs::rename(records(scene), &aside).expect("the far side's records");
+        let mut app = scene.app();
+        app.restore_session(&manifest);
+        left_alone(scene, &mut app, "has no record of this tab's program");
+        std::fs::remove_dir_all(records(scene)).expect("what the question left");
+        std::fs::rename(&aside, records(scene)).expect("the records, back");
+        back_again(&socket);
+        assert!(asked(&mut app).contains("another copy"));
+        app.handle_key(key('y')).expect("answer y");
+        lands_jarred(&mut app);
+        assert_eq!(scene.start(1), first, "not taken back");
+        assert!(alive(first), "ended on a yes to another copy");
+        scene.close(&mut app);
+    });
+}
+
 /// A start sent and never answered, its host asked again by a name that now
 /// reaches another machine, or another boot: no record there says nothing of
 /// the first.
