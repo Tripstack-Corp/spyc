@@ -328,7 +328,7 @@ fn an_agent_that_printed_nothing_is_drawn_idle() {
         assert!(app.open_pane_tab_in("cat", dir.path()));
         let drawn = |app: &mut App| {
             app.drain_pane_output();
-            app.settle_agent_activity(Instant::now(), &mut RunCtx::for_test());
+            app.settle_agent_activity(super::project_tabs::now(), &mut RunCtx::for_test());
             super::project_tabs::tab_glyph(app, 1)
         };
         eventually("what the starting tab says is looked at", || {
