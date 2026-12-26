@@ -173,10 +173,8 @@ impl App {
                 // deletion fires in the same tick — no warning
                 // highlight ever paints. The check is gated on
                 // `mode == Prompting(RemoveConfirm)`, which only the
-                // delete action (old `Handled`, empty `post`) sets —
-                // so merging old `Handled`+`Post` here is safe: a
-                // `Post` result never has that mode and falls to
-                // `Ok(post)` unchanged.
+                // delete action sets. Its `post` counts files for the
+                // question, and nobody is asked: it is dropped.
                 if !self.state.active_project().config.delete.confirm
                     && matches!(
                         self.state.mode,

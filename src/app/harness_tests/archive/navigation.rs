@@ -133,15 +133,8 @@ fn deleting_a_mounted_archive_drops_the_mount() {
 
         let fx = app.apply(&Action::Climb).unwrap();
         apply_effects(&mut app, fx);
-        let fx = app.apply(&Action::RemovePrompt(None)).unwrap();
-        let fx = if fx.is_empty() {
-            app.handle_remove_confirm_key(crossterm::event::KeyEvent::new(
-                KeyCode::Char('y'),
-                KeyModifiers::empty(),
-            ))
-        } else {
-            fx
-        };
+        app.apply(&Action::RemovePrompt(None)).unwrap();
+        let fx = app.handle_remove_confirm_key(key('y'));
         settle(&mut app, fx);
 
         assert!(!archive.exists(), "the archive is gone from disk");
@@ -181,15 +174,8 @@ fn deleting_a_dirty_mounted_archive_is_refused() {
         let fx = app.apply(&Action::Climb).unwrap();
         apply_effects(&mut app, fx);
 
-        let fx = app.apply(&Action::RemovePrompt(None)).unwrap();
-        let fx = if fx.is_empty() {
-            app.handle_remove_confirm_key(crossterm::event::KeyEvent::new(
-                KeyCode::Char('y'),
-                KeyModifiers::empty(),
-            ))
-        } else {
-            fx
-        };
+        app.apply(&Action::RemovePrompt(None)).unwrap();
+        let fx = app.handle_remove_confirm_key(key('y'));
         settle(&mut app, fx);
 
         assert!(archive.exists(), "the archive is still there");

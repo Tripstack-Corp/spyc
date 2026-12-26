@@ -188,6 +188,7 @@ impl App {
             frecency: crate::state::Frecency::load(),
             learned: crate::state::Learned::load(),
             pending_delete_preview: None,
+            removals_asked: 0,
             graveyard: Vec::new(),
             scope_registry: Vec::new(),
             codex_recovery: std::collections::HashMap::new(),

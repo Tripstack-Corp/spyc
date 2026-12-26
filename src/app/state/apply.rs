@@ -1,7 +1,7 @@
 //! `AppState::apply` — the pure `Action` dispatcher (the MVU update core).
 //! Split from `state` verbatim.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::keymap::Action;
 
@@ -9,16 +9,6 @@ use crate::app::file_ops::FileOp;
 use crate::app::{Effect, Mode, PaneTextKind, PaneTextSink, PostAction, Prompt, PromptKind, View};
 
 use super::{AppState, ApplyResult};
-
-use super::count_files_in_dir_capped;
-
-/// Upper bound on the recursive file count surfaced by the `R` confirm prompt.
-/// The count is purely informational ("remove DIR (recursive, N file(s))?"), so
-/// once the tree is "obviously huge" the exact number stops mattering — we cap
-/// the walk here to keep the pure `apply` off the blocking-IO-on-input path
-/// (a `node_modules` / `target/` would otherwise freeze the loop). At/over the
-/// cap the prompt shows `N+`.
-const REMOVE_COUNT_CAP: u64 = 50_000;
 
 impl AppState {
     /// Handle the pure-domain arms of `Action` dispatch.
@@ -258,82 +248,7 @@ impl AppState {
             Action::NewFilePrompt => {
                 self.mode = Mode::Prompting(Prompt::simple(PromptKind::NewFile, "new file: "));
             }
-            Action::RemovePrompt(count) => {
-                // `count.is_some()` = explicit `Ndd` from the user.
-                // None = bare `R` or bare `dd` → picks-or-cursor
-                // semantics (existing `R` behaviour).
-                let paths: Vec<PathBuf> = if let Some(n) = count {
-                    // Cursor + (n-1) entries below, clamped at end
-                    // of list. No wrap. Ignores picks — the count
-                    // is the user being explicit.
-                    let start = self.cur().cursor.index;
-                    self.cur()
-                        .rows
-                        .iter()
-                        .skip(start)
-                        .take(*n)
-                        .map(|r| r.path.clone())
-                        .collect()
-                } else {
-                    self.selection_paths()
-                        .into_iter()
-                        .map(Path::to_path_buf)
-                        .collect()
-                };
-                if paths.is_empty() {
-                    return ApplyResult::Handled;
-                }
-                // Borrow the slice for the rest of the function.
-                let paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
-                // Pre-walk to count files inside any selected dirs so
-                // the user sees the actual blast radius of `R`. Cheap
-                // (interactive flow, sub-second on any sane subtree)
-                // and load-bearing for safety: today's prompt just
-                // says "N file(s)?" which a user can reflexively `y`
-                // their way through, even if N includes a directory
-                // tree that would recursively delete thousands.
-                let mut file_count = 0u64;
-                let mut dir_count = 0u64;
-                let mut dir_files = 0u64;
-                for p in &paths {
-                    crate::reads_here::reading();
-                    match std::fs::symlink_metadata(p) {
-                        Ok(md) if md.is_dir() => {
-                            dir_count += 1;
-                            // Walk only up to the remaining budget so the whole
-                            // count stays bounded by REMOVE_COUNT_CAP across all
-                            // selected dirs (one huge tree can't freeze the loop).
-                            let remaining = REMOVE_COUNT_CAP.saturating_sub(dir_files);
-                            dir_files += count_files_in_dir_capped(p, remaining);
-                        }
-                        _ => file_count += 1,
-                    }
-                }
-                // At/over the cap the exact number is unknown — show `N+`.
-                let files_str = if dir_files >= REMOVE_COUNT_CAP {
-                    format!("{REMOVE_COUNT_CAP}+")
-                } else {
-                    dir_files.to_string()
-                };
-                let prompt = if dir_count == 0 {
-                    format!("remove {file_count} file(s)? (y/N): ")
-                } else if file_count == 0 && dir_count == 1 {
-                    format!("remove DIR (recursive, {files_str} file(s))? (y/N): ")
-                } else if file_count == 0 {
-                    format!("remove {dir_count} dir(s) (recursive, {files_str} file(s))? (y/N): ")
-                } else {
-                    format!(
-                        "remove {file_count} file(s) + {dir_count} dir(s) (recursive, {files_str} file(s))? (y/N): "
-                    )
-                };
-                // Capture the targeted paths so the list view can
-                // highlight them in the warning colour while the
-                // confirm prompt is up. Cleared on confirm/cancel
-                // in `handle_remove_confirm_key`.
-                self.pending_delete_preview =
-                    Some(paths.iter().map(|p| (*p).to_path_buf()).collect());
-                self.mode = Mode::Prompting(Prompt::simple(PromptKind::RemoveConfirm, prompt));
-            }
+            Action::RemovePrompt(count) => return self.ask_to_remove(*count),
 
             // -- Long listing (pager), or a directory's tree of sizes --
             Action::LongList => return self.long_list(),

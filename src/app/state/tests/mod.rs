@@ -10,6 +10,7 @@ use crate::fs::entry::EntryKind;
 use crate::fs::listing::SortMode;
 use crate::keymap::Action;
 use crate::state::Mark;
+use std::path::Path;
 
 mod apply;
 mod dispatch;
@@ -1451,30 +1452,4 @@ fn compute_git_mtime_key_fast_tracks_branch_ref_updates() {
         head_after > head_before,
         "fast poll must resolve the branch ref so commits trigger a re-walk"
     );
-}
-
-// ── count_files_in_dir_capped (R blast-radius walk, bounded) ──────
-#[test]
-fn count_files_capped_counts_under_cap_and_stops_at_cap() {
-    use std::fs;
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
-    // 3 files at top + 2 in a subdir = 5 regular files (the dir itself
-    // is not counted, matching what `remove_tree` unlinks).
-    for i in 0..3 {
-        fs::write(root.join(format!("f{i}")), "x").unwrap();
-    }
-    let sub = root.join("sub");
-    fs::create_dir(&sub).unwrap();
-    for i in 0..2 {
-        fs::write(sub.join(format!("g{i}")), "x").unwrap();
-    }
-
-    // Under the cap → exact recursive count.
-    assert_eq!(count_files_in_dir_capped(root, 100), 5);
-    // Cap reached → walk stops; a return == cap means "at least cap"
-    // (the prompt then shows `N+`).
-    assert_eq!(count_files_in_dir_capped(root, 3), 3);
-    // A zero cap walks nothing.
-    assert_eq!(count_files_in_dir_capped(root, 0), 0);
 }

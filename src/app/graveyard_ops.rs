@@ -17,15 +17,19 @@
 use std::path::PathBuf;
 
 use super::state::Side;
+use super::state::removal::Removal;
 use super::{App, View, Wake};
 use crate::state::graveyard::{Entry, Graveyard};
 
-/// A graveyard mutation to run off-thread. The cheap parts (picking the latest
+/// A graveyard mutation to run off-thread, or the count its question names. The cheap parts (picking the latest
 /// entry to restore, cloning the in-memory entry list) happen on the main
 /// thread at kick time; only the tar+zstd / trash IO — proportional to the tree
 /// size — is deferred here.
 #[derive(Debug)]
 pub enum GraveyardOp {
+    /// `R`'s question, the `ask`th: count what deleting `paths` takes
+    /// (`state::removal`).
+    Count { ask: u64, paths: Vec<PathBuf> },
     /// `R` delete: archive each path into `<uuid>.tar.zst`, then unlink it. A
     /// per-path archive failure leaves that file in place (the user expects
     /// undo); per-path failures don't stop the batch.
@@ -48,6 +52,10 @@ pub enum GraveyardOp {
 /// The result of a [`GraveyardOp`], applied by [`App::apply_graveyard_outcomes`].
 #[derive(Debug)]
 pub enum GraveyardOutcome {
+    Counted {
+        ask: u64,
+        removal: Removal,
+    },
     Archived {
         archived: usize,
         failures: Vec<String>,
@@ -73,6 +81,10 @@ pub enum GraveyardOutcome {
 /// the `Effect::Graveyard` worker thread — never the event loop.
 pub fn run_graveyard_op(op: GraveyardOp) -> GraveyardOutcome {
     match op {
+        GraveyardOp::Count { ask, paths } => GraveyardOutcome::Counted {
+            ask,
+            removal: Removal::count(&paths),
+        },
         GraveyardOp::Archive { paths } => {
             let mut archived = 0usize;
             let mut failures = Vec::new();
@@ -144,11 +156,14 @@ impl App {
     /// re-derive `self.state.left.view` HERE — the view may have changed since the op
     /// was kicked.
     pub(crate) fn apply_graveyard_outcomes(&mut self) -> bool {
-        let landed = self.runtime.graveyard_results.drain();
-        if landed.is_empty() {
-            return false;
-        }
-        for (origin, outcome) in landed {
+        let mut applied = false;
+        for (origin, outcome) in self.runtime.graveyard_results.drain() {
+            // The question is the user's, whichever project is in view.
+            if let GraveyardOutcome::Counted { ask, removal } = outcome {
+                applied |= self.state.show_removal(ask, removal);
+                continue;
+            }
+            applied = true;
             // In the project that started it, its listing and its flash; one
             // that has closed still says what happened to its files.
             if !self.state.has_project(origin) {
@@ -161,11 +176,12 @@ impl App {
                 self.reload_graveyard_rows();
             }
         }
-        true
+        applied
     }
 
     fn apply_one_graveyard_outcome(&mut self, outcome: GraveyardOutcome) {
         match outcome {
+            GraveyardOutcome::Counted { .. } => {}
             GraveyardOutcome::Archived { archived, failures } => {
                 if failures.is_empty() {
                     self.state
