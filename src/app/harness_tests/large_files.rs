@@ -266,6 +266,27 @@ fn a_file_closed_while_it_loads_is_whole_when_it_is_shown_again() {
     });
 }
 
+/// So is one whose help (`H`) covers it meanwhile.
+#[test]
+fn a_file_that_loads_under_its_help_is_whole_once_the_help_closes() {
+    with_file("slow.log", numbered(20_000).as_bytes(), |app, path| {
+        let watch = ReadWatch::holding(path);
+        open(app, path);
+        watch.until_held();
+        press(app, "H");
+        assert!(pager(app).is_help());
+        watch.let_go();
+        land(app);
+        press(app, "q");
+        let view = pager(app);
+        assert_eq!(
+            (view.title.as_str(), view.lines.len()),
+            ("slow.log", 20_000)
+        );
+        assert!(view.loading.is_none() && !view.streaming);
+    });
+}
+
 /// The path of a file that can't be read.
 fn unreadable(path: &Path) -> PathBuf {
     path.with_file_name("gone.log")
