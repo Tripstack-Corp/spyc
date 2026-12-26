@@ -4,11 +4,18 @@
 //! started, while agents read their MCP config (and codex and agy their hooks)
 //! at startup, a shell tab in a project that has consented to status hooks gets
 //! every supported agent's config written up front.
+//!
+//! A look reads the processes of the tab's foreground group, so it is taken on
+//! a worker, every tab that is due in one batch, one batch at a time. What it
+//! saw is applied to the tab it was taken of, by its id: one that has closed
+//! since, or that `^a R` gave a new program, takes nothing from it.
 
 use std::time::{Duration, Instant};
 
+use super::landing::{Landing, spawn_worker};
 use super::scheduler::Deadline;
-use super::{App, RunCtx};
+use super::state::ProjectId;
+use super::{App, RunCtx, Wake};
 use crate::pane::{RunningAgent, TabInfo};
 
 /// How long after a shell tab's output to look at its foreground: long enough
@@ -48,31 +55,77 @@ pub(super) fn schedule_look(info: &mut TabInfo, now: Instant) {
 /// hold. Such a report stays until the program reports again, or a job the
 /// shell runs later ends (#1729).
 pub(super) fn note_report(info: &mut TabInfo, pane: &crate::pane::Pane) {
-    if job_in_front(pane) {
+    if job_in_front(pane).is_some() {
         info.fg_job = true;
     }
 }
 
-/// What the tab's pty foreground holds (as [`seen`] says it, or `by_names`),
-/// and whether `running`'s process still exists. The shell is its own group's leader, so a foreground group other
-/// than the shell's pid is a job it is running.
-fn look(pane: &crate::pane::Pane, running: Option<RunningAgent>, by_names: bool) -> (Seen, bool) {
-    let judge = if by_names { seen_by_names } else { seen };
-    let seen = match (pane.process_id(), pane.foreground_pgrp()) {
-        (Some(shell), Some(fg)) if fg != shell => judge(&crate::proc_group::members(fg)),
-        _ => Seen::Shell,
-    };
-    let alive = running.is_some_and(|r| crate::proc_group::alive(r.pid));
-    (seen, alive)
+/// The looks a worker is taking, and where what it saw lands.
+#[derive(Default)]
+pub struct Looks {
+    /// A batch is with a worker.
+    out: bool,
+    landed: Landing<Vec<Looked>>,
 }
 
-/// Whether a job is in front of the tab's shell: the shell is its own group's
-/// leader, so a foreground group other than its pid is a job it runs.
-fn job_in_front(pane: &crate::pane::Pane) -> bool {
-    matches!(
-        (pane.process_id(), pane.foreground_pgrp()),
-        (Some(shell), Some(fg)) if fg != shell
-    )
+#[cfg(test)]
+impl Looks {
+    /// Wait for the batch that is out to land, for the next settle to apply.
+    pub fn wait(&mut self) {
+        assert!(self.out, "no look is out");
+        self.landed.wait_for_one();
+    }
+
+    /// A batch that is out until the caller lands it, seeing nothing.
+    pub fn hold(&mut self) -> impl FnOnce() + use<> {
+        self.out = true;
+        let batch = self.landed.sender(None, Wake::ShellAgents);
+        move || drop(batch.send(Vec::new()))
+    }
+}
+
+/// One look to take: the tab it is of, and what decides what it sees.
+struct Look {
+    project: ProjectId,
+    tab: String,
+    /// The foreground group of a tab whose shell has a job in front.
+    job: Option<u32>,
+    running: Option<RunningAgent>,
+    by_names: bool,
+}
+
+/// What a [`Look`] at the tab `tab` saw.
+struct Looked {
+    project: ProjectId,
+    tab: String,
+    /// It found a program whose argv reads empty.
+    unread: bool,
+    change: Change,
+}
+
+impl Look {
+    /// What the tab's pty foreground holds (as [`seen`] says it, or
+    /// `by_names`), and how that changes what it runs.
+    fn take(self) -> Looked {
+        let judge = if self.by_names { seen_by_names } else { seen };
+        let seen = self
+            .job
+            .map_or(Seen::Shell, |job| judge(&crate::proc_group::members(job)));
+        let alive = (self.running).is_some_and(|r| crate::proc_group::alive(r.pid));
+        Looked {
+            project: self.project,
+            tab: self.tab,
+            unread: seen == Seen::Unread,
+            change: transition(self.running, seen, alive),
+        }
+    }
+}
+
+/// The job in front of the tab's shell, by its group: the shell is its own
+/// group's leader, so a foreground group other than its pid is a job it runs.
+fn job_in_front(pane: &crate::pane::Pane) -> Option<u32> {
+    let (shell, front) = (pane.process_id()?, pane.foreground_pgrp()?);
+    (front != shell).then_some(front)
 }
 
 /// Everything a tab learned about an agent that has gone or been replaced: its
@@ -102,60 +155,106 @@ fn forget_agent(info: &mut TabInfo) {
 }
 
 impl App {
-    /// Look at every shell tab whose look is due, in every project, and apply
-    /// what changed in that tab's project. Armed only while a look is pending,
-    /// so an idle spyc does no work. `&mut` settle step, PRE-recv. Returns
-    /// whether any tab changed.
+    /// Send a worker to look at every shell tab whose look is due, in every
+    /// project, and apply what the last batch saw. Armed only while a look is
+    /// pending, so an idle spyc does no work. `&mut` settle step, PRE-recv.
+    /// Returns whether any tab changed.
     pub(crate) fn settle_shell_agents(&mut self, now: Instant, ctx: &mut RunCtx) -> bool {
-        let mut changes = Vec::new();
-        let mut next: Option<Instant> = None;
-        let mut program_ended = false;
+        let landed = self.runtime.shell_looks.landed.drain();
+        self.runtime.shell_looks.out &= landed.is_empty();
+        let mut changed = self.apply_looks(landed, now);
+        let mut looks = Vec::new();
+        // A look due while a batch is out waits for it, not for a clock: its
+        // landing wakes the loop.
+        let out = self.runtime.shell_looks.out;
         for (project, tabs) in self.runtime.every_tab_set_mut() {
-            for (idx, entry) in tabs.tabs_mut().iter_mut().enumerate() {
-                match entry.info.fg_check_due {
-                    Some(due) if due <= now => {
-                        entry.info.fg_check_due = None;
-                        entry.info.fg_checked_at = Some(now);
-                        let job = job_in_front(&entry.pane);
-                        if entry.info.fg_job && !job {
-                            // No shell here marks its prompt (OSC 133): the
-                            // shell back in front is the prompt's mark.
-                            entry
-                                .info
-                                .program
-                                .apply(&crate::pane::engine::ProgramEvent::PromptStart);
-                            program_ended = true;
-                        }
-                        entry.info.fg_job = job;
-                        let by_names = entry.info.fg_unread >= UNREAD_LOOKS;
-                        let (seen, alive) = look(&entry.pane, entry.info.running, by_names);
-                        if seen == Seen::Unread {
-                            // The program may write nothing more.
-                            entry.info.fg_unread += 1;
-                            schedule_look(&mut entry.info, now);
-                        } else {
-                            entry.info.fg_unread = 0;
-                        }
-                        changes.push((project, idx, transition(entry.info.running, seen, alive)));
-                    }
-                    _ => {}
+            for entry in tabs.tabs_mut() {
+                if out || entry.info.fg_check_due.is_none_or(|due| due > now) {
+                    continue;
                 }
-                if let Some(due) = entry.info.fg_check_due {
-                    next = Some(next.map_or(due, |n| n.min(due)));
+                entry.info.fg_check_due = None;
+                entry.info.fg_checked_at = Some(now);
+                let job = job_in_front(&entry.pane);
+                if entry.info.fg_job && job.is_none() {
+                    // No shell here marks its prompt (OSC 133): the
+                    // shell back in front is the prompt's mark.
+                    entry
+                        .info
+                        .program
+                        .apply(&crate::pane::engine::ProgramEvent::PromptStart);
+                    changed = true;
                 }
+                entry.info.fg_job = job.is_some();
+                looks.push(Look {
+                    project,
+                    tab: entry.info.id.clone(),
+                    job,
+                    running: entry.info.running,
+                    by_names: entry.info.fg_unread >= UNREAD_LOOKS,
+                });
             }
         }
+        // With no loop to wake (the test harness) they are taken here.
+        if let Some(wake) = self.runtime.pane_wake_tx.clone()
+            && !looks.is_empty()
+        {
+            self.runtime.shell_looks.out = true;
+            spawn_worker(
+                (self.runtime.shell_looks.landed).sender(Some(wake), Wake::ShellAgents),
+                move || looks.into_iter().map(Look::take).collect(),
+                // Each tab's next output has it looked at again.
+                |_| Vec::new(),
+            );
+        } else {
+            let looked = looks.into_iter().map(Look::take).collect();
+            changed |= self.apply_looks(vec![looked], now);
+        }
+        self.arm_next_look(now, ctx);
+        changed
+    }
+
+    /// Wake for the next look, but not for one that waits on a worker.
+    fn arm_next_look(&mut self, now: Instant, ctx: &mut RunCtx) {
+        let out = self.runtime.shell_looks.out;
+        let next = (self.runtime.every_tab_set_mut())
+            .flat_map(|(_, tabs)| tabs.tabs_mut())
+            .filter_map(|entry| entry.info.fg_check_due)
+            .filter(|due| !out || *due > now)
+            .min();
         match next {
             Some(at) => ctx.scheduler.arm(Deadline::ShellAgentLook, at),
             None => ctx.scheduler.disarm(Deadline::ShellAgentLook),
         }
-        let mut changed = program_ended;
-        for (project, idx, change) in changes {
+    }
+
+    /// Apply what each batch saw to the tabs it looked at, in their projects.
+    /// Whether any changed.
+    fn apply_looks(&mut self, landed: Vec<Vec<Looked>>, now: Instant) -> bool {
+        let mut changed = false;
+        for looked in landed.into_iter().flatten() {
             changed |= self
-                .land_in(project, |app| app.apply_shell_agent_change(idx, change))
+                .land_in(looked.project, |app| app.apply_look(&looked, now))
                 .unwrap_or(false);
         }
         changed
+    }
+
+    fn apply_look(&mut self, looked: &Looked, now: Instant) -> bool {
+        let tabs = self.runtime.project_mut().pane_tabs.as_mut();
+        let Some((idx, entry)) = tabs.and_then(|tabs| {
+            let mut entries = tabs.tabs_mut().iter_mut().enumerate();
+            entries.find(|(_, entry)| entry.info.id == looked.tab)
+        }) else {
+            return false;
+        };
+        if looked.unread {
+            // The program may write nothing more.
+            entry.info.fg_unread += 1;
+            schedule_look(&mut entry.info, now);
+        } else {
+            entry.info.fg_unread = 0;
+        }
+        self.apply_shell_agent_change(idx, looked.change)
     }
 
     fn apply_shell_agent_change(&mut self, idx: usize, change: Change) -> bool {

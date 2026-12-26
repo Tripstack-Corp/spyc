@@ -275,6 +275,109 @@ fn look_when_due(app: &mut App) -> Option<std::time::Instant> {
     ctx.scheduler.next()
 }
 
+/// Two shell tabs, a fake claude in front of the first, and a look at that one
+/// taken by a worker and landed, not yet applied. Then `meanwhile`, and what
+/// it saw applied: whether that changed anything.
+fn looked_as(app: &mut App, dir: &std::path::Path, meanwhile: impl FnOnce(&mut App)) -> bool {
+    let (wake, _woken) = std::sync::mpsc::channel();
+    app.runtime.pane_wake_tx = Some(wake);
+    let claude = fake_agents(dir).join("claude");
+    assert!(app.open_pane_tab_in("sh", dir));
+    assert!(app.open_pane_tab_in("sh", dir));
+    let line = run_fake_agent(&claude);
+    shell_tab(app).pane.send_bytes(line.as_bytes()).unwrap();
+    crate::patience::until_seen(
+        "claude in front of the shell",
+        std::time::Duration::from_millis(20),
+        || {
+            let front = shell_tab(app).pane.foreground_pgrp();
+            front.is_some_and(|group| {
+                super::super::shell_agents::identify(&crate::proc_group::members(group)).is_some()
+            })
+        },
+        String::new,
+    );
+    let due = app.view.started_at;
+    shell_tab(app).info.fg_check_due = Some(due);
+    let mut ctx = RunCtx::for_test();
+    assert!(!app.settle_shell_agents(due, &mut ctx), "it waits");
+    app.runtime.shell_looks.wait();
+    meanwhile(app);
+    app.settle_shell_agents(due, &mut ctx)
+}
+
+fn with_a_folder(body: impl FnOnce(&mut App, &std::path::Path)) {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        body(&mut App::test_app(dir.clone()), &dir);
+    });
+}
+
+fn agents_running(app: &App) -> Vec<Option<crate::state::sessions::AgentKind>> {
+    let tabs = app.runtime.project().pane_tabs.as_ref().unwrap().tabs();
+    tabs.iter()
+        .map(|t| t.info.running.map(|r| r.kind))
+        .collect()
+}
+
+#[test]
+fn what_a_worker_saw_reaches_its_tab_wherever_it_moved() {
+    use crate::state::sessions::AgentKind;
+    with_a_folder(|app, dir| {
+        assert!(looked_as(app, dir, |app| {
+            let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+            tabs.tabs_mut().swap(0, 1);
+        }));
+        assert_eq!(agents_running(app), [None, Some(AgentKind::Claude)]);
+    });
+}
+
+/// The tab next to it has its place by then.
+#[test]
+fn an_agent_seen_in_a_tab_that_has_closed_changes_nothing() {
+    with_a_folder(|app, dir| {
+        let changed = looked_as(app, dir, |app| {
+            let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+            tabs.switch_to(0);
+            app.close_active_tab_now();
+        });
+        assert_eq!(agents_running(app), [None]);
+        assert!(!changed, "a frame for nothing");
+    });
+}
+
+/// `^a R` gives the tab a new program, and a new id with it.
+#[test]
+fn an_agent_seen_in_a_tab_since_restarted_changes_nothing() {
+    with_a_folder(|app, dir| {
+        let changed = looked_as(app, dir, |app| {
+            shell_tab(app).info.id = "another".into();
+        });
+        assert_eq!(agents_running(app), [None, None]);
+        assert!(!changed, "a frame for nothing");
+    });
+}
+
+/// A tab due while a batch is out waits for it without a deadline in the past,
+/// which the loop would spin on, and is looked at next.
+#[test]
+fn a_tab_due_while_a_look_is_out_is_looked_at_after_it() {
+    with_a_folder(|app, dir| {
+        assert!(app.open_pane_tab_in("cat", dir));
+        let (due, mut ctx) = (app.view.started_at, RunCtx::for_test());
+        shell_tab(app).info.fg_check_due = Some(due);
+        let land = app.runtime.shell_looks.hold();
+        app.settle_shell_agents(due, &mut ctx);
+        assert_eq!(looked(app).1, Some(due), "it waits");
+        assert_eq!(ctx.scheduler.next(), None, "a deadline that has passed");
+        land();
+        app.settle_shell_agents(due, &mut ctx);
+        assert_eq!(looked(app).1, None, "looked at");
+        assert_eq!(shell_tab(app).info.fg_checked_at, Some(due));
+    });
+}
+
 /// The shell tab's agent and when its next look is due.
 fn looked(
     app: &App,

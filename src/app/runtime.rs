@@ -422,6 +422,9 @@ pub(super) struct Runtime {
     /// The watcher's events a worker judges by the exclude files, and those
     /// it kept. Drained by `drop_gitignored_fs_events`.
     pub(super) ignored_events: super::sources::IgnoredEvents,
+    /// The looks for agents in shell tabs that a worker is taking. Drained by
+    /// `settle_shell_agents`.
+    pub(super) shell_looks: super::shell_agents::Looks,
     /// Where the switcher's closed rows land (`spawn_closed_rows`).
     /// Drained by `apply_closed_rows`, which keeps only the rows for
     /// `closed_rows_seq`, the switcher opened last.
@@ -607,6 +610,7 @@ impl Runtime {
             jarless: super::jarless::Jarless::default(),
             jump_default_seq: 0,
             ignored_events: super::sources::IgnoredEvents::default(),
+            shell_looks: super::shell_agents::Looks::default(),
             closed_rows_results: Landing::default(),
             makefile_reads: super::make_menu::MakefileReads::default(),
             closed_rows_seq: 0,
