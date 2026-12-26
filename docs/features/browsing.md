@@ -106,8 +106,9 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
 - **On a disk that stops answering** the markers and the branch stay as they
   were until it answers again. The panes, `Esc` and a quit don't wait for it.
   Opening a project there, adding or removing a worktree from its prompt,
-  `:why-git` and an agent there asking spyc for its context still do, and all of
-  spyc with them.
+  `:why-git` and an agent there asking spyc for its context still do, and so do
+  these keys on a file there: `Enter`, `D`, `R`, `dd`, `gb` and `^s |`. All of
+  spyc waits with them.
 
 ### A folder that is slow to open
 
