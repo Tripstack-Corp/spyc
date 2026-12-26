@@ -80,6 +80,11 @@ const THEME_NAME: &str = "base16-eighties.dark";
 /// Highlight a file's content and return ratatui `Line`s.
 /// Returns `None` if the file type isn't recognized by syntect.
 pub fn highlight_to_lines(filename: &str, content: &str) -> Option<Vec<Line<'static>>> {
+    highlight_with(syntax_of(filename, content)?, content)
+}
+
+/// The syntax of the file called `filename` that starts with `content`.
+fn syntax_of(filename: &str, content: &str) -> Option<&'static syntect::parsing::SyntaxReference> {
     let ss = &*SYNTAX_SET;
 
     // Detect syntax from file extension, then by bare filename (so
@@ -90,21 +95,19 @@ pub fn highlight_to_lines(filename: &str, content: &str) -> Option<Vec<Line<'sta
     // Final fallback: first-line shebang.
     let path = std::path::Path::new(filename);
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    let syntax = ss
-        .find_syntax_by_extension(ext)
+    ss.find_syntax_by_extension(ext)
         .or_else(|| {
             path.file_name()
                 .and_then(|n| n.to_str())
                 .and_then(|name| ss.find_syntax_by_extension(name))
         })
         .or_else(|| {
-            content
-                .lines()
-                .next()
-                .and_then(|first| ss.find_syntax_by_first_line(first))
-        })?;
-
-    highlight_with(syntax, content)
+            content.lines().next().and_then(|first| {
+                // Enough for a `#!` or a mode line; the file can be one line.
+                let start = &first[..first.floor_char_boundary(1024)];
+                ss.find_syntax_by_first_line(start)
+            })
+        })
 }
 
 /// Highlight `content` as `lang`, a Markdown fence's info string
@@ -136,37 +139,62 @@ fn highlight_with(
     syntax: &syntect::parsing::SyntaxReference,
     content: &str,
 ) -> Option<Vec<Line<'static>>> {
-    let ss = &*SYNTAX_SET;
-    let ts = &*THEME_SET;
-    let theme = ts.themes.get(THEME_NAME)?;
-    let mut highlighter = HighlightLines::new(syntax, theme);
+    Highlighter::new(syntax)?.lines(content)
+}
 
-    let mut lines = Vec::new();
-    for line in LinesWithEndings::from(content) {
-        let ranges = highlighter.highlight_line(line, ss).ok()?;
-        let spans: Vec<Span<'static>> = ranges
-            .into_iter()
-            .map(|(style, text)| {
-                let fg = Color::Rgb(style.foreground.r, style.foreground.g, style.foreground.b);
-                let mut modifier = Modifier::empty();
-                if style.font_style.contains(FontStyle::BOLD) {
-                    modifier |= Modifier::BOLD;
-                }
-                if style.font_style.contains(FontStyle::ITALIC) {
-                    modifier |= Modifier::ITALIC;
-                }
-                if style.font_style.contains(FontStyle::UNDERLINE) {
-                    modifier |= Modifier::UNDERLINED;
-                }
-                Span::styled(
-                    text.trim_end_matches('\n').to_string(),
-                    Style::default().fg(fg).add_modifier(modifier),
-                )
-            })
-            .collect();
-        lines.push(Line::from(spans));
+/// The longest line that is coloured, in bytes. No one writes a longer one, and
+/// a minified file's one line has thousands of words, each its own colour.
+pub const LONGEST_COLOURED: usize = 8 * 1024;
+
+/// A file's syntax, coloured a part at a time from its first line on.
+pub struct Highlighter(HighlightLines<'static>);
+
+impl Highlighter {
+    /// For the file called `filename` whose text starts with `start`; `None`
+    /// when no syntax is known for it.
+    pub fn for_file(filename: &str, start: &str) -> Option<Self> {
+        Self::new(syntax_of(filename, start)?)
     }
-    Some(lines)
+
+    fn new(syntax: &syntect::parsing::SyntaxReference) -> Option<Self> {
+        let theme = THEME_SET.themes.get(THEME_NAME)?;
+        Some(Self(HighlightLines::new(syntax, theme)))
+    }
+
+    /// The next lines of the file, which `content` is.
+    pub fn lines(&mut self, content: &str) -> Option<Vec<Line<'static>>> {
+        let lines = LinesWithEndings::from(content);
+        lines.map(|line| coloured(&mut self.0, line)).collect()
+    }
+}
+
+/// `line`, the next one for `highlighter`, in its colours.
+fn coloured(highlighter: &mut HighlightLines<'_>, line: &str) -> Option<Line<'static>> {
+    if line.len() > LONGEST_COLOURED {
+        return Some(Line::from(line.trim_end_matches('\n').to_string()));
+    }
+    let ranges = highlighter.highlight_line(line, &SYNTAX_SET).ok()?;
+    let spans: Vec<Span<'static>> = ranges
+        .into_iter()
+        .map(|(style, text)| {
+            let fg = Color::Rgb(style.foreground.r, style.foreground.g, style.foreground.b);
+            let mut modifier = Modifier::empty();
+            if style.font_style.contains(FontStyle::BOLD) {
+                modifier |= Modifier::BOLD;
+            }
+            if style.font_style.contains(FontStyle::ITALIC) {
+                modifier |= Modifier::ITALIC;
+            }
+            if style.font_style.contains(FontStyle::UNDERLINE) {
+                modifier |= Modifier::UNDERLINED;
+            }
+            Span::styled(
+                text.trim_end_matches('\n').to_string(),
+                Style::default().fg(fg).add_modifier(modifier),
+            )
+        })
+        .collect();
+    Some(Line::from(spans))
 }
 
 #[cfg(test)]
@@ -229,7 +257,10 @@ mod tests {
         let [whole] = lines[1].spans.as_slice() else {
             panic!("the long line is {} spans", lines[1].spans.len());
         };
-        assert_eq!((whole.content.as_ref(), whole.style), (&*long, Style::default()));
+        assert_eq!(
+            (whole.content.as_ref(), whole.style),
+            (&*long, Style::default())
+        );
     }
 
     #[test]
