@@ -8,9 +8,11 @@ use super::jumps::serve;
 use super::*;
 use crate::mcp_cmd::McpCommand;
 
-/// `here` with a hidden file listed above `z.txt`, the cursor on `z.txt`.
+/// `here` with a hidden file listed above `z.txt` and a file below, the cursor on
+/// `z.txt`.
 fn on_z_below_a_dotfile(on: &mut Loop) -> PathBuf {
     std::fs::write(on.here.join(".a.txt"), "").unwrap();
+    std::fs::write(on.here.join("zz.txt"), "").unwrap();
     let hidden = |on: &Loop| {
         let mut rows = on.app.state.cur().rows.iter();
         !rows.any(|row| row.path.ends_with(".a.txt"))

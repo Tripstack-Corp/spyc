@@ -21,9 +21,17 @@ fn with_mine(body: &str, test: impl Fn(&mut Loop)) {
     });
 }
 
+/// An agent opens `to`. A script that has ended meanwhile isn't heard yet.
 fn agent_goes(on: &mut Loop, to: &Path) {
     serve(on, navigate(to), None);
-    land_all(on);
+    while on.app.state.a_folder_is_opening() {
+        let results = &mut on.app.runtime.file_results;
+        crate::patience::until("a read to land", Duration::from_millis(1), || {
+            results.any(|(_, outcome)| !outcome.changes_nothing())
+        });
+        let (_, effects) = on.app.apply_file_outcomes();
+        on.run(effects);
+    }
     assert_eq!(on.dir(), to, "premise");
 }
 
@@ -214,7 +222,7 @@ fn a_script_moves_among_the_rows_there_were() {
 #[test]
 fn a_scripts_moves_leave_the_users() {
     with_mine("spyc.pick('*.tmp')", |on| {
-        on.keys("k*y.txt\n");
+        on.keys("kTy.txt\n");
         assert_eq!(picked(on, Side::Left), ["y.txt"], "premise");
         ended(on);
         assert_eq!(picked(on, Side::Left), ["x.tmp", "y.txt"]);
