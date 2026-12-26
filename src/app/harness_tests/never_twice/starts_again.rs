@@ -7,6 +7,7 @@ use super::survivors::{
     starts_one_copy,
 };
 use super::*;
+use crate::app::pane_tabs::TabSlot;
 use crate::state::sessions::{SavedProgramState, SavedTab};
 
 /// #2532: `^a R` on a live tab saw its program end, and the new jar then
@@ -368,26 +369,64 @@ fn a_restore_of_such_a_save_starts_nothing_beside_the_program_it_names() {
     });
 }
 
-/// #2553: a tab restored as its jar ends, its program over, is left
-/// `[detached]`; once that jar has gone, `^a R` starts it, whether or not
-/// spyc has seen the jar go.
-fn restored_as_its_jar_ends(seen: bool) {
+/// A `spyc-jar` that never looks for its own socket and lock file, and stops
+/// at `files-gone` when that FIFO has been made.
+fn never_checking(dir: &Path) -> PathBuf {
+    let never = "SPYC_JAR_SOCKET_FIRST_CHECK_MS=3600000 SPYC_JAR_SOCKET_CHECK_MS=3600000";
+    pausing_jar(dir, "files-gone", never)
+}
+
+/// #2680: a tab restored as its jar ends, its program over, waits for that
+/// jar and starts once it has gone, never beside it.
+#[test]
+fn a_tab_restored_as_its_jar_ends_starts_once_that_has_gone() {
     let dir = short_dir();
     let at = dir.path().join("files-gone");
     fifo(&at);
-    let never = "SPYC_JAR_SOCKET_FIRST_CHECK_MS=3600000 SPYC_JAR_SOCKET_CHECK_MS=3600000";
-    let ends_slowly = pausing_jar(dir.path(), "files-gone", never);
+    let ends_slowly = never_checking(dir.path());
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), ends_slowly, crate::pane::jar::place::HOLD);
-        let (first, _, jar) = hup_tab(&mut app, dir.path());
+        let (first, _, _) = hup_tab(&mut app, dir.path());
         let _ends = Ends(vec![first]);
         let saved = saved_and_crashed(&mut app);
         end_it(first);
         let holding = reached(&at);
+        let slot = TabSlot::Append;
+        assert!(app.spawn_pane_tab(&saved.command, dir.path(), slot, None, Some(&saved), None));
+        eventually("the tab to wait for its jar, or give up", || {
+            app.apply_pane_starts();
+            !tabs(&mut app).active().starting()
+                || held_text(&mut app).contains("once its jar has gone")
+        });
+        assert_eq!(starts(dir.path()), vec![first], "started beside its jar");
+        drop(holding);
+        eventually("the tab to have started or not", || {
+            app.apply_pane_starts();
+            !tabs(&mut app).active().starting()
+        });
+        eventually("its program's start", || starts(dir.path()).len() > 1);
+        let all = starts(dir.path());
+        let _started = Ends(all.clone());
+        assert_eq!(all.len(), 2, "{}", all_shown(&mut app));
+    });
+}
+
+/// #2553: a tab restored while its program runs and its jar can't be reached
+/// is left `[detached]`; once that program and its jar have gone, `^a R`
+/// starts it, whether or not spyc has seen the jar go.
+fn restored_out_of_reach(seen: bool) {
+    let dir = short_dir();
+    let never_checks = never_checking(dir.path());
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), never_checks, crate::pane::jar::place::HOLD);
+        let (first, socket, jar) = hup_tab(&mut app, dir.path());
+        let _ends = Ends(vec![first]);
+        let saved = saved_and_crashed(&mut app);
+        super::files_gone::files_gone(&socket);
         let shown = restored(&mut app, dir.path(), &saved, 1);
         assert!(tabs(&mut app).active().detached(), "premise: {shown}");
         assert_eq!(starts(dir.path()), vec![first], "started beside its jar");
-        drop(holding);
+        end_it(first);
         eventually("the jar to have gone", || !runs(jar.as_raw_nonzero().get()));
         if seen {
             eventually("the tab to read that its jar has gone", || {
@@ -406,11 +445,11 @@ fn restored_as_its_jar_ends(seen: bool) {
 }
 
 #[test]
-fn a_tab_restored_as_its_jar_ends_starts_once_that_has_gone() {
-    restored_as_its_jar_ends(false);
+fn a_tab_restored_out_of_its_jars_reach_starts_once_that_has_gone() {
+    restored_out_of_reach(false);
 }
 
 #[test]
-fn a_tab_restored_as_its_jar_ends_starts_once_spyc_has_seen_that_go() {
-    restored_as_its_jar_ends(true);
+fn a_tab_restored_out_of_its_jars_reach_starts_once_spyc_has_seen_that_go() {
+    restored_out_of_reach(true);
 }

@@ -14,6 +14,12 @@
 //! still run: only the jar's own word that it ended starts it again
 //! (SPYC-TRAP `jar-never-twice`). A program the quit signalled that hasn't
 //! ended yet is taken back as one that runs.
+//!
+//! A jar on its way out can also be met later still, its socket and lock file
+//! gone and its process not (#2680). It can't be asked then, so the program
+//! its record names decides: once that one has ended, the jar is waited out
+//! and the tab started again, never left to a jar that only has its own end
+//! left. While the program runs, or can't be told of, the tab stays detached.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -24,7 +30,9 @@ use spyc_jar::proto::Msg;
 
 use super::described::Described;
 use super::place::{SocketState, socket_state};
-use super::{ADOPT_WAIT, Watch, take::LET_GO_POLL};
+use super::take::{self, Back, LET_GO_POLL};
+use super::{ADOPT_WAIT, Spec, Watch};
+use crate::pane::earlier::Earlier;
 
 /// The signals a quit ends a program by: asked, then killed
 /// (`PtyHost::shutdown_reporting`).
@@ -83,6 +91,59 @@ pub(super) fn gone(socket: &Path, watch: Option<&Watch>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What taking back the jar at `socket` came to, one that can't be reached and
+/// has only its own end left waited out first: its program, which `earlier`
+/// tells of, has ended (#2680).
+pub(super) fn back(
+    spec: &Spec,
+    socket: &Path,
+    size: (u16, u16),
+    earlier: Earlier,
+) -> anyhow::Result<Back> {
+    loop {
+        let back = take::back(spec, socket, size)?;
+        let going = matches!(&back, Back::Taken(jarred) if jarred.unreached);
+        if !going || spec.retake || !had_ended(earlier) {
+            return Ok(back);
+        }
+        unreached_gone(spec, socket)?;
+        if super::held(Some(socket), spec.adopt_process).is_none() {
+            return Ok(Back::Gone);
+        }
+    }
+}
+
+/// Whether the program `earlier` tells of has ended, by its exit seen or by
+/// its process: what it left behind may run on, which the start looks for.
+fn had_ended(earlier: Earlier) -> bool {
+    match earlier {
+        Earlier::Ended => true,
+        Earlier::Ran { program, .. } => !super::runs(program),
+        Earlier::None | Earlier::Unknown { .. } | Earlier::Starting { .. } => false,
+    }
+}
+
+/// Wait for the jar `spec` was to take back at `socket`, its program ended,
+/// to go, or to be at `socket` again, when it can be asked.
+fn unreached_gone(spec: &Spec, socket: &Path) -> anyhow::Result<()> {
+    let watch = spec.watch.as_ref();
+    if let Some(watch) = watch {
+        watch.say(if spec.only_back {
+            "Its program has ended; ^a R can start it again once its jar has gone."
+        } else {
+            "Its program has ended; starting it again once its jar has gone."
+        });
+    }
+    while super::unreached(socket, spec.adopt_process).is_some() {
+        anyhow::ensure!(
+            watch.is_none_or(Watch::wanted),
+            "the tab closed while its last jar went"
+        );
+        std::thread::sleep(LET_GO_POLL);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::os::unix::net::UnixListener;
@@ -92,7 +153,6 @@ mod tests {
 
     use super::*;
     use crate::fork_lock::Fork;
-    use crate::pane::earlier::Earlier;
 
     /// Only the quit's own signals are a quit's end: a program that crashed,
     /// was interrupted, or ended by itself shows how it did.

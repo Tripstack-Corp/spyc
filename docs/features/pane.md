@@ -547,8 +547,8 @@ or a background task whose jar let spyc go (spyc stopped past its jars' deadline
 the same way, still running, and what it prints after shows where it left off. What you type or
 paste while a tab is taken back reaches its program once the tab is back. If spyc was let go just as
 it sent some, and can't tell whether the program read it, it doesn't send it twice, and says how much may be missing. A session restored
-in the moment after its quit, its jars still ending, starts again each tab whose program the
-quit's signal ended, once its jar has gone, an agent in its conversation. So it does each tab whose
+in the moment after its quit, or a project reopened just after it was closed, its jars still
+ending, starts again each tab whose program the quit's or the close's signal ended, once its jar has gone, an agent in its conversation. So it does each tab whose
 program was killed or terminated after spyc itself stopped, as in a crash. A program that handles
 that signal and exits by itself comes back as a tab showing its end (`[exited 143]`, say), where
 `^a R` starts it again. When one spyc hands its tabs to another (`^d`, `:upgrade`, `:detach`,

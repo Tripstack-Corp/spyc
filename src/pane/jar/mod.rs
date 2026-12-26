@@ -810,7 +810,7 @@ fn take_back_or_look(
     let _asking = spec.watch.as_ref().map(Watch::reads_while_wanted);
     let mut earlier = earlier;
     if let Some(at) = held(spec.adopt.as_deref(), spec.adopt_process) {
-        match take::back(spec, at, size)? {
+        match quit_ended::back(spec, at, size, earlier)? {
             take::Back::Taken(jarred) => return Ok(ControlFlow::Break(jarred)),
             // The jar said its program ended, so what the save names is looked
             // for: only a jar that went with no word may have run another.

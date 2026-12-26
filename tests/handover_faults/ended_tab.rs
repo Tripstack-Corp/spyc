@@ -465,13 +465,7 @@ fn a_closed_project_opened_again_starts_its_ended_tabs() {
     let jars = jars_saved_by(&world, a.pid());
     assert_eq!(jars.len(), 6, "every tab's jar is saved: {jars:?}");
     a.type_keys(b"y");
-    // Opened again while the running program's jar is ending, its tab comes
-    // back `[jar lost]`. The jar's socket goes before its process does.
-    eventually(
-        "every jar but alpha's running program's has ended",
-        || jars.iter().filter(|jar| alive(**jar)).count() == 1,
-        || a.tail(),
-    );
+    // Opened again at once, while kbeta's jars may still be ending (#2680).
     a.type_keys(b" j");
     draws("the switcher lists kbeta after alpha, closed", "[2]kbeta");
     a.type_keys(b"2");
