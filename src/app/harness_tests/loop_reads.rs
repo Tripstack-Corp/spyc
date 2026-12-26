@@ -1,6 +1,8 @@
 //! What the loop leaves to a worker: it reads neither the disk nor another
-//! process for a delete's question, a look for agents in shell tabs or a
-//! debounced autosave, so none of them holds up a key.
+//! process for a delete's question, to look for agents in shell tabs or for a
+//! debounced autosave, so none of them holds up a key. An agent that a look
+//! has just found is another matter: whether to offer its wiring is still read
+//! on the loop.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
