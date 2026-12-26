@@ -20,6 +20,7 @@ use super::state::folder::{Seek, Want};
 use super::{App, Effect, Mode, Prompt, PromptKind};
 
 mod command;
+mod copy_out;
 mod edits;
 mod extracted;
 mod given;
@@ -29,6 +30,7 @@ mod reads;
 mod screen;
 mod writes;
 
+pub(super) use copy_out::CopyOut;
 pub(super) use extracted::Extracted;
 pub(super) use given::{Placed, Shared};
 pub(super) use held::ReadBack;
@@ -479,19 +481,10 @@ impl App {
                 self.record_staged(&real);
                 self.do_after_materialize(then, &real)
             }
-            ArchiveOutcome::MaterializedMany {
-                staged,
-                then,
-                picks,
-            } => self.do_after_extraction(staged, then, picks),
-            ArchiveOutcome::MaterializeFailed {
-                error,
-                staged,
-                picks,
-            } => {
-                if let Some(picks) = &picks {
-                    self.pick_again(picks);
-                }
+            ArchiveOutcome::MaterializedMany { staged, then } => {
+                self.do_after_extraction(staged, then)
+            }
+            ArchiveOutcome::MaterializeFailed { error, staged } => {
                 for real in &staged {
                     self.record_staged(real);
                 }

@@ -16,6 +16,7 @@ pub mod listing;
 pub mod mount;
 pub mod read;
 pub mod scan;
+pub mod taking;
 pub mod write;
 
 pub use index::{ArchiveIndex, IndexEntry, Locator};

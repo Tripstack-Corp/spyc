@@ -7,7 +7,7 @@ use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use super::archive::CopyIn;
+use super::archive::CopyOut;
 use super::navigate::Reread;
 use super::state::folder::{FolderOpen, Found};
 use super::state::worked_on::WorkedOn;
@@ -16,6 +16,10 @@ use super::{App, Effect, PaneInput, PaneTarget, Wake, pager_handler};
 use crate::fs::listing::Listing;
 use crate::state::inventory::Inventory;
 use crate::ui::pager::PagerView;
+
+mod copying;
+
+use copying::{copied, copies_to, run_copy_in};
 
 /// Where an opened file's pager view should be installed — carried from the
 /// open site, through the (possibly off-thread) build, to the install. `Copy`
@@ -52,6 +56,8 @@ pub enum FileOp {
         pairs: Vec<(PathBuf, PathBuf)>,
         is_move: bool,
     },
+    /// A `Copy` or a copying `RenameEach` with sources in an archive.
+    CopyOut(Box<CopyOut>),
     PipeContent {
         use_inventory: bool,
         inventory_ids: Vec<String>,
@@ -136,6 +142,7 @@ impl FileOp {
             Self::RenameEach { pairs, .. } => {
                 Some(pairs.iter().map(|(from, _)| from.as_path()).collect())
             }
+            Self::CopyOut(copy) => copy.op().reads(),
             _ => None,
         }
     }
@@ -311,43 +318,6 @@ fn stopped_outcome(op: &FileOp) -> impl FnOnce(String) -> FileOutcome + Send + '
     }
 }
 
-/// Where `op` copies files to: into an archive, one place for all of them.
-fn copies_to(op: &FileOp) -> Option<&Path> {
-    match op {
-        FileOp::Copy { dest, .. } => Some(dest),
-        FileOp::RenameEach {
-            pairs,
-            is_move: false,
-        } => pairs.first().map(|(_, dest)| dest.as_path()),
-        _ => None,
-    }
-}
-
-/// Each file `op` copies, and the path it copies it to.
-fn copied(op: &FileOp) -> Vec<(PathBuf, PathBuf)> {
-    let to = |from: &PathBuf, dest: &PathBuf| {
-        let name = from.file_name().filter(|_| dest.is_dir());
-        let at = name.map_or_else(|| dest.clone(), |name| dest.join(name));
-        (from.clone(), at)
-    };
-    match op {
-        FileOp::Copy { paths, dest } => paths.iter().map(|from| to(from, dest)).collect(),
-        FileOp::RenameEach { pairs, .. } => pairs.iter().map(|(from, at)| to(from, at)).collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// Run `op`, a copy into an archive.
-fn run_copy_in(op: &FileOp, copy_in: &CopyIn) -> FileOutcome {
-    let files = copied(op);
-    crate::pause::at_once_made("copy.begun");
-    FileOutcome::Copied {
-        count: files.len(),
-        dest: copies_to(op).map_or_default(Path::to_path_buf),
-        result: copy_in.copy(&files),
-    }
-}
-
 /// Read `dir`'s listing: the heavy 50k-entry walk + sort, off the input thread.
 fn read_listing(dir: &Path) -> Result<Listing, String> {
     Listing::read(dir).map_err(|e| e.to_string())
@@ -391,17 +361,8 @@ fn relist(side: Side, dir: PathBuf, unless: Option<SystemTime>) -> FileOutcome {
 
 pub fn run_file_op(op: FileOp) -> FileOutcome {
     match op {
-        FileOp::Copy { paths, dest } => {
-            let count = paths.len();
-            let paths_ref: Vec<&std::path::Path> = paths.iter().map(PathBuf::as_path).collect();
-            let result =
-                crate::fs::ops::copy_selection_to(&paths_ref, &dest).map_err(|e| e.to_string());
-            FileOutcome::Copied {
-                count,
-                dest,
-                result,
-            }
-        }
+        FileOp::Copy { paths, dest } => copying::copy(&paths, dest),
+        FileOp::CopyOut(copy) => copy.copy_it_out(),
         FileOp::Move { paths, dest } => {
             let count = paths.len();
             let paths_ref: Vec<&std::path::Path> = paths.iter().map(PathBuf::as_path).collect();
@@ -413,33 +374,7 @@ pub fn run_file_op(op: FileOp) -> FileOutcome {
                 result,
             }
         }
-        FileOp::RenameEach { pairs, is_move } => {
-            let count = pairs.len();
-            let mut result = Ok(());
-            let mut apart = crate::fs::ops::Apart::default();
-            let sources: Vec<&Path> = pairs.iter().map(|(src, _)| src.as_path()).collect();
-            apart.spare(&sources);
-            for (src, dest) in &pairs {
-                // `dispatch_selection` with a single source + non-existent dest
-                // renames; with an existing dir it moves into it — either is a
-                // sensible outcome for a per-file target.
-                let one = [src.as_path()];
-                let r = if is_move {
-                    crate::fs::ops::move_selection_by(&one, dest, &mut apart)
-                } else {
-                    crate::fs::ops::copy_selection_by(&one, dest, &mut apart)
-                };
-                if let Err(e) = r {
-                    result = Err(format!("{}: {e}", src.display()));
-                    break;
-                }
-            }
-            FileOutcome::RenamedEach {
-                count,
-                is_move,
-                result,
-            }
-        }
+        FileOp::RenameEach { pairs, is_move } => copying::rename_each(&pairs, is_move),
         FileOp::GitRestore {
             repo_root,
             rela_path,
@@ -881,6 +816,7 @@ impl App {
             FileOp::RenameEach { pairs, is_move } => {
                 Some(format!("the {} of {} files", work(*is_move), pairs.len()))
             }
+            FileOp::CopyOut(copy) => self.named_file_op(copy.op()),
             FileOp::GitRestore { rela_path, .. } => {
                 let name = spyc_jar::clean::shown_path(rela_path, 40);
                 Some(format!("the restore of {name}"))

@@ -522,7 +522,7 @@ fn a_folder_comes_out_as_it_is_listed() {
 
             fx.app.state.chdir(&inside).unwrap();
             fx.app.state.focus_on_path(&inside.join("low"));
-            let effects = press(&mut fx.app, "dd");
+            let effects = press(&mut fx.app, "ddy");
             settle(&mut fx.app, effects);
             fx.app.state.chdir(&fx.archive.clone()).unwrap();
             std::fs::remove_dir_all(fx.out().join("in")).unwrap();
@@ -597,7 +597,7 @@ fn a_move_out_and_a_yank_of_a_folder_are_refused() {
             let out = fx.out().display().to_string();
             run_to(&mut fx.app, "M", &out);
             assert!(fx.told().contains("copy, then delete"), "{}", fx.told());
-            assert!(tree(&fx.out()).is_empty());
+            assert_eq!(tree(&fx.out()), Vec::<String>::new());
 
             fx.app.state.focus_on_path(&fx.archive.join("in"));
             let effects = fx.app.apply(&Action::Take).unwrap();

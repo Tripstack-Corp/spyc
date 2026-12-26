@@ -38,6 +38,9 @@ pub enum ArchiveSink {
         members: Vec<PathBuf>,
         then: Box<Effect>,
     },
+    /// A copy out: what it copies is made whole first, folders and all
+    /// ([`super::archive::CopyOut`]).
+    TakeOut(Effect),
     /// Can't be done inside an archive; the string is shown to the user.
     Refuse(Cow<'static, str>),
     /// The op takes the archive *file* — deleting, moving or renaming it. Drop
@@ -120,6 +123,7 @@ pub fn route_archive_effect(
             then: Box::new(rewrite_paths(effect, &staged)),
         },
         Verdict::Staged(staged) => ArchiveSink::PassThrough(rewrite_paths(effect, &staged)),
+        Verdict::TakeOut => ArchiveSink::TakeOut(effect),
         Verdict::Refuse(why) => ArchiveSink::Refuse(Cow::Borrowed(why)),
         Verdict::TakesContainer(archives) => ArchiveSink::UnmountFirst {
             archives,
@@ -156,6 +160,8 @@ enum Verdict {
     },
     /// Every member named is on disk already — only the paths need substituting.
     Staged(HashMap<PathBuf, PathBuf>),
+    /// Copy some of its sources out of an archive.
+    TakeOut,
     Refuse(&'static str),
     TakesContainer(Vec<PathBuf>),
     Record(Vec<PendingChange>),
@@ -190,12 +196,12 @@ fn classify(
         // container, which is a different feature.
         Effect::FileOp(FileOp::Copy { paths, dest }) => {
             if mounts.contains(dest) {
-                if paths.iter().any(|p| mounts.holds_member(p)) {
+                if paths.iter().any(|p| mounts.lists(p)) {
                     return Verdict::Refuse(COPY_WITHIN);
                 }
                 return bring_in(paths, dest, mounts, is_dir);
             }
-            need(paths, mounts, is_staged)
+            copy_out(paths, mounts)
         }
 
         Effect::FileOp(FileOp::OpenSpecialFile { path, .. }) => {
@@ -205,31 +211,13 @@ fn classify(
         // --- writes: not this feature ---
         // A move out of an archive removes the member, and a rename inside it
         // rewrites the container.
-        Effect::FileOp(FileOp::Move { paths, dest }) => {
-            if !mounts.contains(dest)
-                && let Some(verdict) = takes_container(paths, mounts)
-            {
-                return verdict;
-            }
-            let sources_in = paths.iter().filter(|p| mounts.holds_member(p)).count();
-            let dest_in = mounts.contains(dest);
-            if sources_in == 0 && !dest_in {
-                return Verdict::Pass;
-            }
-            if sources_in == paths.len() && dest_in {
-                return rename_within(paths, dest, mounts);
-            }
-            // Moving across the boundary is a copy plus a delete, in one of two
-            // orders, with two different failure halves. The user can do both
-            // steps deliberately.
-            Verdict::Refuse("archive: move in or out isn't a single step — copy, then delete")
-        }
+        Effect::FileOp(FileOp::Move { paths, dest }) => move_to(paths, dest, mounts),
         // A `%` destination's fan-out, one pair per source.
         Effect::FileOp(FileOp::RenameEach { pairs, is_move }) => {
             if *is_move {
                 move_each(pairs, mounts)
             } else {
-                copy_each(pairs, mounts, is_staged)
+                copy_each(pairs, mounts)
             }
         }
         Effect::Inventory(InventoryOp::Put { dest_dir, ids }) => {
@@ -338,21 +326,54 @@ const TAKEN: &str = "archive: that name is taken — a put doesn't overwrite";
 /// A `%` copy fan-out, answered pair by pair as [`FileOp::Copy`] is. Its
 /// sources stay where they are, so no pair is ever journaled as a rename, and a
 /// mounted archive among them is a file to read, not one being taken away.
-fn copy_each(
-    pairs: &[(PathBuf, PathBuf)],
-    mounts: &Mounts,
-    is_staged: &dyn Fn(&Path) -> bool,
-) -> Verdict {
-    let sources: Vec<PathBuf> = pairs.iter().map(|(src, _)| src.clone()).collect();
+fn copy_each(pairs: &[(PathBuf, PathBuf)], mounts: &Mounts) -> Verdict {
     if pairs.iter().any(|(_, dst)| mounts.contains(dst)) {
-        if sources.iter().any(|src| mounts.holds_member(src)) {
+        if pairs.iter().any(|(src, _)| mounts.lists(src)) {
             return Verdict::Refuse(COPY_WITHIN);
         }
         // One file to a new name goes through `bring_in`; a fan-out of them
         // is refused whole rather than staged pair by pair.
         return Verdict::Refuse(UNDER_OWN_NAMES);
     }
-    need(&sources, mounts, is_staged)
+    copy_out(pairs.iter().map(|(src, _)| src), mounts)
+}
+
+/// A copy to a place on disk.
+fn copy_out<'a>(sources: impl IntoIterator<Item = &'a PathBuf>, mounts: &Mounts) -> Verdict {
+    if sources.into_iter().any(|src| mounts.lists(src)) {
+        Verdict::TakeOut
+    } else {
+        Verdict::Pass
+    }
+}
+
+/// The refusal for a move across the boundary, which is a copy plus a delete, in
+/// one of two orders, with two different failure halves. The user can do both steps
+/// deliberately.
+const MOVE_ACROSS: &str = "archive: move in or out isn't a single step — copy, then delete";
+
+fn move_to(paths: &[PathBuf], dest: &Path, mounts: &Mounts) -> Verdict {
+    let dest_in = mounts.contains(dest);
+    if !dest_in {
+        // One open in another archive is a member there, not a file of its own.
+        if paths
+            .iter()
+            .any(|p| mounts.get(p).is_some() && mounts.lists(p))
+        {
+            return Verdict::Refuse(MOVE_ACROSS);
+        }
+        if let Some(verdict) = takes_container(paths, mounts) {
+            return verdict;
+        }
+    }
+    let sources_in = paths.iter().filter(|p| mounts.holds_member(p)).count();
+    if sources_in == 0 && !dest_in {
+        return Verdict::Pass;
+    }
+    if sources_in == paths.len() && dest_in {
+        return rename_within(paths, dest, mounts);
+    }
+    Verdict::Refuse(MOVE_ACROSS)
 }
 
 /// A `%` move fan-out: inside one archive, each pair is a rename.
@@ -730,11 +751,12 @@ fn join_inner(dir: &str, name: &str) -> String {
 /// `demo.tar.gz/src/main.rs: Not a directory`.
 ///
 /// A mounted archive named here is a real file already and needs neither: a read
-/// of `pkg.zip` itself is a read of `pkg.zip`, mounted or not.
+/// of `pkg.zip` itself is a read of `pkg.zip`, mounted or not. One in another
+/// archive is a member of that one.
 fn need(paths: &[PathBuf], mounts: &Mounts, is_staged: &dyn Fn(&Path) -> bool) -> Verdict {
     let mut wanted: Vec<PathBuf> = Vec::new();
     let mut staged: HashMap<PathBuf, PathBuf> = HashMap::new();
-    for path in paths.iter().filter(|p| mounts.holds_member(p)) {
+    for path in paths.iter().filter(|p| mounts.lists(p)) {
         match staging_path(path, mounts).filter(|_| is_staged(path)) {
             Some(real) => {
                 staged.insert(path.clone(), real);
@@ -761,7 +783,7 @@ fn need(paths: &[PathBuf], mounts: &Mounts, is_staged: &dyn Fn(&Path) -> bool) -
 
 /// Where a member's extracted bytes live, or would.
 fn staging_path(member: &Path, mounts: &Mounts) -> Option<PathBuf> {
-    let (mount, _) = mounts.member_of(member)?;
+    let (mount, _) = mounts.lister_of(member)?;
     mount.bytes_at(member)
 }
 
@@ -1005,7 +1027,7 @@ mod tests {
         });
         assert!(matches!(
             route_archive_effect(effect, &mounts, &nothing_staged, &no_names, &no_dirs),
-            ArchiveSink::Materialize { .. }
+            ArchiveSink::TakeOut(_)
         ));
     }
 

@@ -924,6 +924,7 @@ mod guard_tests {
             "graveyard_ops",
             "pane_starts",
             "capture_starts",
+            "file_ops",
             "orphan_jars",
             "proc",
             "run",

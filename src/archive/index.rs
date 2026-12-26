@@ -197,6 +197,30 @@ impl Reject {
     }
 }
 
+/// A member the archive has and the index doesn't, for a copy of the folder it
+/// is in to name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unlisted {
+    /// As the archive has it, but for its separators.
+    pub name: String,
+    pub why: &'static str,
+}
+
+impl Unlisted {
+    /// The folder of the archive's its name is in, as far as any `..` in it.
+    pub fn folder(&self) -> String {
+        let all = self
+            .name
+            .split('/')
+            .filter(|part| !matches!(*part, "" | "."));
+        let mut parts: Vec<&str> = all.take_while(|part| *part != "..").collect();
+        if !self.name.split('/').any(|part| part == "..") {
+            parts.pop();
+        }
+        parts.join("/")
+    }
+}
+
 /// A member name cleaned up for use as a relative path, plus the quirks that
 /// were fixed on the way (the caller counts them so the mount can warn).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -280,6 +304,9 @@ pub struct IndexBuilder {
     pub facts: IndexFacts,
     cap: usize,
     truncated: bool,
+    /// The archive couldn't be read to its end.
+    pub damaged: bool,
+    unlisted: Vec<Unlisted>,
     places: Places,
 }
 
@@ -292,7 +319,17 @@ impl IndexBuilder {
             facts: IndexFacts::default(),
             cap,
             truncated: false,
+            damaged: false,
+            unlisted: Vec::new(),
             places: Places::default(),
+        }
+    }
+
+    /// The member `name` gets no entry.
+    pub fn leave_out(&mut self, name: &str, why: &'static str) {
+        if self.unlisted.len() < self.cap {
+            let name = name.replace('\\', "/");
+            self.unlisted.push(Unlisted { name, why });
         }
     }
 
@@ -343,6 +380,7 @@ impl IndexBuilder {
             Ok(n) => n,
             Err(reject) => {
                 self.facts.record_reject(reject);
+                self.leave_out(raw_name, reject.reason());
                 return Pushed::Skipped;
             }
         };
@@ -405,6 +443,8 @@ impl IndexBuilder {
                 entries: self.entries,
                 apart,
                 truncated: self.truncated,
+                damaged: self.damaged,
+                unlisted: self.unlisted,
                 total_uncompressed,
                 compressed_size,
                 print: Vec::new(),
@@ -484,6 +524,10 @@ pub struct ArchiveIndex {
     pub apart: Vec<(String, PathBuf)>,
     /// True when the walk stopped at the entry cap; the listing says so.
     pub truncated: bool,
+    /// True when the archive couldn't be read to its end.
+    pub damaged: bool,
+    /// The members with no entry whose names are known.
+    pub unlisted: Vec<Unlisted>,
     /// Summed size of file members — what a full extraction would cost.
     pub total_uncompressed: u64,
     /// Size of the archive file itself.
@@ -505,6 +549,8 @@ impl ArchiveIndex {
             entries: Vec::new(),
             apart: Vec::new(),
             truncated: false,
+            damaged: false,
+            unlisted: Vec::new(),
             total_uncompressed: 0,
             compressed_size: 0,
             print: Vec::new(),

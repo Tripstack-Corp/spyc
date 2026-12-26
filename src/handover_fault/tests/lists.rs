@@ -992,6 +992,11 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (
+        "src/app/archive/copy_out.rs",
+        "drop",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
         "src/app/archive/edits.rs",
         "editor_target",
         "a member's copy for the user's editor, in a private folder under the state directory",
@@ -1199,6 +1204,21 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
         "src/archive/read/mod.rs",
         "link_member",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/archive/read/take_out.rs",
+        "take_out",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/archive/read/take_out.rs",
+        "put",
+        "an archive's staging, extraction or repack, under the cache or the user's tree",
+    ),
+    (
+        "src/archive/read/take_out.rs",
+        "read_streamed",
         "an archive's staging, extraction or repack, under the cache or the user's tree",
     ),
     (

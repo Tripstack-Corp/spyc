@@ -50,6 +50,14 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   outlives the session. It puts as its basename, like any other yank, `c` copies members out,
   `^a P` pipes one to the pane, and `:filetype` / `L` report on them. Each
   extracts what it needs first, so nothing is unpacked speculatively.
+- **Copying a folder out** — `c` on a folder, or with several rows picked, copies
+  everything the archive lists in it as it is there now: an edited member with
+  your edit, a renamed one under its new name, a file you brought in, and none
+  you removed. When something can't come, an encrypted member, say, or one with
+  an unsafe name, the rest is copied and spyc names what didn't: `1 of 12 files
+  not copied: in/key.txt (encrypted or unsupported
+  compression)`. Of a damaged tar or a capped index
+  it says that some of it may be missing. `y` takes files only.
 - **Deleting a member** — `R` marks it for removal; the archive on disk is
   untouched until you write. Because a delete is an edit to the container's
   index, dropping a 500 MB member never extracts it.

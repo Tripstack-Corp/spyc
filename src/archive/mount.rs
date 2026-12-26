@@ -429,6 +429,21 @@ impl Mounts {
         self.member_of(path).is_some()
     }
 
+    /// The mount that lists `path`, with its path in it. An open archive in another
+    /// is listed there, and [`Self::member_of`] doesn't say so.
+    pub fn lister_of(&self, path: &Path) -> Option<(&ArchiveMount, String)> {
+        self.live
+            .iter()
+            .filter_map(|m| m.index.inner_of(path).map(|inner| (m, inner)))
+            .filter(|(_, inner)| !inner.is_empty())
+            .max_by_key(|(m, _)| m.archive().as_os_str().len())
+    }
+
+    /// Whether `path` is listed in a mount, open archive or not.
+    pub fn lists(&self, path: &Path) -> bool {
+        self.lister_of(path).is_some()
+    }
+
     pub fn get(&self, archive: &Path) -> Option<&ArchiveMount> {
         self.live.iter().find(|m| m.archive() == archive)
     }

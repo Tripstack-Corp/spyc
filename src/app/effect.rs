@@ -766,6 +766,7 @@ pub mod matchers {
             Effect::FileOp(op) => match op {
                 FileOp::PipeContent { .. } => true,
                 FileOp::Copy { .. }
+                | FileOp::CopyOut(_)
                 | FileOp::Move { .. }
                 | FileOp::RenameEach { .. }
                 | FileOp::GitRestore { .. }
