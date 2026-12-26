@@ -8,7 +8,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use super::*;
-use crate::app::graveyard_ops::{GraveyardOp, run_graveyard_op};
+use crate::app::graveyard_ops::{GraveyardOp, GraveyardOutcome, run_graveyard_op};
 use crate::reads_here::reads_of;
 use crate::state::picks::walks_of;
 
@@ -21,6 +21,14 @@ fn in_a_folder(body: impl FnOnce(&mut App, &Path)) {
         let mut app = App::test_app(dir.clone());
         body(&mut app, &dir);
     });
+}
+
+/// What the question up says.
+fn says(app: &App) -> String {
+    match &app.state.mode {
+        Mode::Prompting(asked) => asked.prefix.clone(),
+        Mode::Normal => String::new(),
+    }
 }
 
 #[test]
@@ -125,16 +133,53 @@ fn a_folder_that_never_answers_leaves_a_bounded_number_of_counts() {
         let out = app.runtime.cooking.count() - before;
         assert!((1..=4).contains(&out), "{out} counts wait on the disk");
         drop(held);
-        let says = |app: &App| match &app.state.mode {
-            Mode::Prompting(asked) => asked.prefix.clone(),
-            Mode::Normal => String::new(),
-        };
         let mut patience = crate::patience::Patience::new("the count of the question up");
         while !says(app).contains("1 file(s)") {
             patience.tick(|| says(app));
             app.apply_graveyard_outcomes();
             std::thread::sleep(Duration::from_millis(5));
         }
+    });
+}
+
+/// With as many counts out as may be, the question about another folder says
+/// that its files aren't counted. One that stopped on a panic gives up its
+/// place.
+#[test]
+fn a_question_past_the_most_counts_says_that_it_counts_nothing() {
+    in_a_folder(|app, dir| {
+        let folders: Vec<_> = (0..33).map(|n| dir.join(format!("{n:02}"))).collect();
+        for folder in &folders {
+            std::fs::create_dir(folder).unwrap();
+        }
+        let _held: Vec<_> = (folders.iter())
+            .map(|folder| crate::app::state::removal::held::hold(folder))
+            .collect();
+        app.state.refresh_listing();
+        let ask = |app: &mut App, row: usize| {
+            app.state.cur_mut().cursor.index = row;
+            let mut asked = app.apply(&Action::RemovePrompt(None)).unwrap();
+            let Some(Effect::Graveyard(count)) = asked.pop() else {
+                panic!("nothing counts it");
+            };
+            app.spawn_graveyard_op(count);
+            let said = says(app);
+            app.handle_key(key('n')).unwrap();
+            said
+        };
+        for row in 0..32 {
+            let said = ask(app, row);
+            assert!(said.contains("counting its files…"), "{row}: {said}");
+        }
+        let said = ask(app, 32);
+        assert!(said.contains("its files not counted"), "{said}");
+        app.file_graveyard_outcome(GraveyardOutcome::Counted {
+            ask: 1,
+            removal: None,
+        });
+        assert!(!app.apply_graveyard_outcomes(), "its question has closed");
+        let said = ask(app, 32);
+        assert!(said.contains("counting its files…"), "{said}");
     });
 }
 
