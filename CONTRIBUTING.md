@@ -91,7 +91,7 @@ We use GitHub pull requests. The target branch is `main`.
 
 ## Campaigns
 
-A campaign is a run of PRs toward one larger change, planned in slices: the jar's S1 to S6 (#1099) was one. Two rules come from what the pre-3.0 review cost. The jar work landed 195 commits in 15 days that only their authors had read; the review then found 4 highs and 31 mediums ([`SYNTHESIS.md`](docs/drafts/review-3.0/SYNTHESIS.md)), and closing them took 86 PRs. Most of those findings were of kinds that a check made while the code was written catches for less than a review at the end.
+A campaign is a run of PRs toward one larger change, planned in slices: the jar's S1 to S6 (#1099) was one. Two rules come from what the pre-3.0 review cost. The jar work landed 195 commits in 15 days that only their authors had read; the review then found 4 highs and 31 mediums ([`SYNTHESIS.md`](docs/archive/review-3.0/SYNTHESIS.md)), and closing them took 86 PRs. Most of those findings were of kinds that a check made while the code was written catches for less than a review at the end.
 
 ### A refuter checks each risky PR
 

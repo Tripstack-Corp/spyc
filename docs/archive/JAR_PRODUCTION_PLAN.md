@@ -1,5 +1,9 @@
 # The jar in production: a plan
 
+> **Shipped (v3.0.0, 2026-12-23) — archived as historical record.** All six
+> slices landed (#1136–#1141). The protocol it built is
+> [`docs/JAR_PROTOCOL.md`](../JAR_PROTOCOL.md).
+
 **Status:** approved on 2026-11-12, after an external review revised it
 ("The review's findings, slice by slice", below); revised on 2026-11-15 for
 the upgrade step ("The upgrade step", below). The owner's decisions are at

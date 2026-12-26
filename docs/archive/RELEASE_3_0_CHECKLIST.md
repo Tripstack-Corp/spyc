@@ -1,5 +1,11 @@
 # 3.0 release checklist (draft)
 
+> **Used for v3.0.0 (tagged 2026-12-23) — archived as historical record.** The
+> boxes are as they stood at the tag; an empty one doesn't mean the step was
+> skipped. Three jobs hadn't been done when this was archived and no issue
+> tracked them: the nightly mutation run, the nightly loaded run and step 2 of
+> the shorter top level.
+
 The steps from today's `main` to the `v3.0.0` tag. The owner's rule: no `v3.0.0-rc.1` tag until every 3.0.x issue is fixed. The release mechanics themselves are in [`docs/RELEASE_ENGINEERING.md`](../RELEASE_ENGINEERING.md) §5.
 
 ## The goal, and how an issue is sorted

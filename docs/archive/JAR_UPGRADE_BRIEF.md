@@ -1,5 +1,10 @@
 # Brief: the jar's upgrade step, before version 1 freezes again
 
+> **Shipped (v3.0.0, 2026-12-23) — archived as historical record.** The three
+> items the status below calls open have closed since: the `=` pin (#1358),
+> released jars as CI fixtures (#1361) and a real upgrade in the property
+> sequences ([#1450](https://github.com/Tripstack-Corp/spyc/issues/1450)).
+
 **For:** the session building the jar (`JAR_PRODUCTION_PLAN.md`).
 **Why:** version 1 reopened on 2026-11-15 for the upgrade step
 (`JAR_PROTOCOL.md`, decisions L and M). Read "Upgrading: where each check

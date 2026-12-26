@@ -1,5 +1,8 @@
 # Design note: a saved process's exact identity (#1708)
 
+> **Shipped (v3.0.0, 2026-12-23) — archived as historical record.** Built in
+> #1836 for [#1708](https://github.com/Tripstack-Corp/spyc/issues/1708).
+
 **Status:** approved and built on `fix/exact-process-identity-1708` (see "What was built" at the end). **Follows:** #1697. **Milestone:** 3.0, an rc.1 blocker.
 
 ## The problem

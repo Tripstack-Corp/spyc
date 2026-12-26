@@ -1,5 +1,8 @@
 # Pane jar spike: upgrade spyc without killing its agents
 
+> **Reported, and built for v3.0.0 — archived as historical record.** The jar it
+> proved shipped by [`JAR_PRODUCTION_PLAN.md`](JAR_PRODUCTION_PLAN.md).
+
 **Status:** done
 ([#1099](https://github.com/Tripstack-Corp/spyc/issues/1099)). The protocol
 froze on 2026-11-12 ("The freeze", below), reopened the same day for an
@@ -10,7 +13,7 @@ minimal jar and measures it; it reports when a measurement contradicts a
 verdict there, and never changes the verdict itself.
 **Gates:** `ROADMAP.md` → "The 3.0 horizon: Slow Cooker (durable sessions)".
 That horizon's scope doesn't commit until this report and
-[`VT_ENGINE_SPIKE.md`](../archive/VT_ENGINE_SPIKE.md) have both reported.
+[`VT_ENGINE_SPIKE.md`](VT_ENGINE_SPIKE.md) have both reported.
 **Shape:** stages 1 to 6, each ending in a stop for the owner, with a go or
 no-go after the minimal jar. Only stage 1 reaches `main`; everything else is
 built on a throwaway branch.

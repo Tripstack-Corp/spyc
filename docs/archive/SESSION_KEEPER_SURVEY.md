@@ -1,5 +1,9 @@
 # What other session keepers got bitten by: a survey for spyc 3.0
 
+> **Sorted into issues — archived as historical record.** Its gaps became #1845,
+> #1848–#1855 and #1863–#1868, and G10 went into #1847. Those issues say what
+> is still open.
+
 Every spyc reference here is at `main` `e082fc408`. Each row has a status:
 
 - **Shown**: a run showed it, and the run is described in "What was run".
