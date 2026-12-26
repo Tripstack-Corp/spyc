@@ -192,9 +192,12 @@ fn fallback_body_height() -> usize {
 mod tests {
     use std::sync::mpsc::{Sender, channel};
 
+    use crossterm::event::{KeyCode, KeyEvent};
+
     use super::super::{GitViewContent, GitViewPayload, PendingGitView};
     use super::*;
     use crate::git::model::DiffModel;
+    use crate::ui::pager::PagerView;
 
     fn with_app(f: impl FnOnce(&mut App)) {
         let tmp = tempfile::tempdir().unwrap();
@@ -226,6 +229,84 @@ mod tests {
             .iter()
             .flat_map(|l| l.spans.iter().map(|s| s.content.to_string()))
             .collect()
+    }
+
+    /// The loader of the build `id` with a help open over it.
+    fn under_a_help(app: &mut App, id: u32) -> (Sender<GitViewPayload>, Instant) {
+        let (tx, started) = building(app, id);
+        assert!(app.settle_git_view_loader(started + COOKING_GRACE));
+        app.handle_key(KeyEvent::from(KeyCode::Char('H'))).unwrap();
+        assert!(helps(app), "premise");
+        (tx, started)
+    }
+
+    fn helps(app: &App) -> bool {
+        app.view
+            .project()
+            .pager
+            .as_ref()
+            .is_some_and(PagerView::is_help)
+    }
+
+    /// A help over the loader is no close: the build goes on, the help stays as it
+    /// is, and the loader is there again under it.
+    #[test]
+    fn a_help_over_the_loader_leaves_its_build() {
+        with_app(|app| {
+            let (tx, started) = under_a_help(app, 4);
+            let help = pager_text(app);
+            app.drain_pending_git_view();
+            progress(app).begin_laying_out(12);
+            assert!(!app.settle_git_view_loader(started + COOKING_GRACE * 4));
+            assert_eq!(pager_text(app), help);
+            assert!(!progress(app).cancelled());
+
+            app.handle_key(KeyEvent::from(KeyCode::Char('q'))).unwrap();
+            assert!(app.settle_git_view_loader(started + COOKING_GRACE * 5));
+            let text = pager_text(app);
+            assert!(text.contains("laying out 0 / 12 files"), "{text}");
+            tx.send(built()).unwrap();
+            assert!(app.drain_pending_git_view());
+            let shown = app.view.project().pager.as_ref().unwrap();
+            assert!(!shown.streaming, "{}", pager_text(app));
+        });
+    }
+
+    /// Whatever the build ends in while the help is open waits for it to close.
+    #[test]
+    fn a_build_that_ends_under_a_help_lands_once_it_closes() {
+        type Ends = fn() -> GitViewPayload;
+        let ends: [(Ends, bool); 2] = [(built, true), (|| GitViewPayload::Empty, false)];
+        for (end, is_view) in ends {
+            with_app(|app| {
+                let (tx, _) = under_a_help(app, 4);
+                let help = pager_text(app);
+                tx.send(end()).unwrap();
+                app.drain_pending_git_view();
+                assert!(helps(app));
+                assert_eq!(pager_text(app), help);
+                app.handle_key(KeyEvent::from(KeyCode::Char('q'))).unwrap();
+                assert!(app.drain_pending_git_view());
+                let shown = app.view.project().pager.as_ref();
+                assert_eq!(shown.is_some_and(|p| !p.streaming), is_view);
+                assert_eq!(app.flash_text() == Some("no changes"), !is_view);
+            });
+        }
+    }
+
+    /// Another pager in the loader's place, with a help over that, still cancels.
+    #[test]
+    fn a_help_over_another_pager_cancels_the_build() {
+        with_app(|app| {
+            let (_tx, started) = building(app, 4);
+            assert!(app.settle_git_view_loader(started + COOKING_GRACE));
+            let progress = progress(app);
+            app.view.project_mut().pager = Some(PagerView::new_plain("a file", vec![]));
+            app.handle_key(KeyEvent::from(KeyCode::Char('H'))).unwrap();
+            assert!(helps(app), "premise");
+            app.settle_git_view_loader(started + COOKING_GRACE * 2);
+            assert!(progress.cancelled());
+        });
     }
 
     fn built() -> GitViewPayload {
