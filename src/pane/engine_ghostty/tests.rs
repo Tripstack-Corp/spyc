@@ -473,6 +473,43 @@ mod kept_rows {
         assert_eq!(e.screen().contents().trim_end(), "new");
         assert_as_filled_whole(&e, "a restore");
     }
+
+    /// The restored terminal has a reader of its own, so a frame of the last
+    /// one, still being read, neither changes nor is waited for.
+    #[test]
+    fn a_restored_terminal_is_read_beside_a_frame_of_the_last() {
+        let mut from = <GhosttyEngine as Engine>::new(4, 20, 100);
+        from.process(b"new");
+        let snapshot = from.encode_snapshot().expect("encodes");
+        let mut e = <GhosttyEngine as Engine>::new(4, 20, 100);
+        e.process(b"old");
+        assert_eq!(e.screen().contents().trim_end(), "old");
+        let last = Arc::clone(&e.screen().reader);
+        let mut being_read = lock(&last);
+        assert!(e.restore_snapshot(&snapshot));
+        assert!(
+            e.screen().reader.try_lock().is_ok(),
+            "a read of the restored terminal waits for a frame of the last"
+        );
+        assert_eq!(e.screen().contents().trim_end(), "new");
+        assert_eq!(being_read.frame().contents().trim_end(), "old");
+    }
+
+    /// A frame given another shape holds nothing of use, so it is read whole,
+    /// though the terminal has no row marked as changed.
+    #[test]
+    fn a_frame_given_another_shape_is_read_whole() {
+        let mut e = <GhosttyEngine as Engine>::new(6, 20, 100);
+        e.process(b"one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix");
+        let s = e.screen();
+        let mut whole = Frame::default();
+        s.fill_from_grid_ref(&mut whole);
+        let mut reader = Reader::new();
+        for rows in [3, 6] {
+            assert!(reader.begin(s.t, (rows, 20)).is_some());
+            assert_eq!(reader.frame().rows, whole.rows[..usize::from(rows)]);
+        }
+    }
 }
 
 /// Grapheme clustering (DEC mode 2027), pinned against `ui::display_width`.
