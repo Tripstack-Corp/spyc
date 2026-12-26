@@ -139,6 +139,7 @@ impl Drop for AskedMarks {
                 None => remove(&path),
             }
         }
+        drop(asked);
     }
 }
 
