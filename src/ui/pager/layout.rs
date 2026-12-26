@@ -268,9 +268,10 @@ pub(super) fn char_at(
     tab_width: usize,
     (row, col): (usize, usize),
 ) -> usize {
-    // Bytes to look at first: a character of one for each cell on the way.
+    // Bytes to look at first: a character of one for each cell on the way, and
+    // a few after, which could belong to the last.
     let cells = width.unwrap_or(0).saturating_mul(row).saturating_add(col);
-    let mut look = cells.max(64);
+    let mut look = cells.saturating_add(8).max(64);
     loop {
         let (text, whole) = joined_start(line, look);
         #[cfg(test)]

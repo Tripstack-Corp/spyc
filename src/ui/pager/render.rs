@@ -9,8 +9,8 @@ use ratatui::{
     widgets::{Block, Borders, Clear, Paragraph},
 };
 
-use crate::ui::{display_width, hidden};
 use crate::ui::theme::Theme;
+use crate::ui::{display_width, hidden};
 
 use super::{Mount, PagerView, VisualKind};
 

@@ -424,12 +424,17 @@ fn hidden_mark(app: &mut App, select: bool) -> Vec<Pair> {
         pager(app).visual.as_mut().unwrap().cursor = 1;
     }
     let mark = "<U+200B>cd";
-    let ends: Vec<At> = all(app, mark).into_iter().take(2).collect();
-    ends.into_iter()
+    all(app, mark)
+        .into_iter()
+        .take(2)
         .flat_map(|start| {
             [
                 (start, (start.0 - 1, start.1), "a mark and the text before"),
-                (right(start, 7), right(start, 8), "a mark and the text after"),
+                (
+                    right(start, 7),
+                    right(start, 8),
+                    "a mark and the text after",
+                ),
             ]
         })
         .collect()
