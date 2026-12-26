@@ -9,10 +9,7 @@ use crate::mcp_cmd::{McpCommand, McpResponse, ReleaseAnswer};
 use crate::pane::jar::place::HOLD;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::time::{Duration, Instant};
-
-/// Past any end a wait has.
-const LONG: Duration = Duration::from_hours(1);
+use std::time::Duration;
 
 /// A `spyc-jar` that runs `jar` once `dir/name` exists.
 fn gate(dir: &Path, name: &str, jar: &Path) -> PathBuf {
@@ -55,9 +52,17 @@ fn end_all(app: &mut App) {
     }
 }
 
-/// The loop's step, `later` from now.
-fn settle(app: &mut App, later: Duration) {
-    app.settle_start_wait(Instant::now() + later, &mut RunCtx::for_test());
+/// The loop's step just before the wait's end; nothing to do when none waits.
+fn settle(app: &mut App) {
+    if let Some(end) = app.start_wait_end() {
+        app.settle_start_wait(end - Duration::from_millis(1), &mut RunCtx::for_test());
+    }
+}
+
+/// The loop's step at the wait's end.
+fn settle_at_end(app: &mut App) {
+    let end = app.start_wait_end().expect("something waits");
+    app.settle_start_wait(end, &mut RunCtx::for_test());
 }
 
 fn asked(app: &App) -> bool {
@@ -101,12 +106,12 @@ fn a_detach_waits_for_a_starting_tab_and_goes_on_by_itself() {
         );
         let said = (notice(app), flash(app));
         app.detach();
-        settle(app, Duration::ZERO);
+        settle(app);
         assert_eq!((notice(app), flash(app)), said, "a second ^d did something");
         assert!(!asked(app));
         open(dir, "a");
         land(app);
-        settle(app, Duration::ZERO);
+        settle(app);
         end(app);
         assert!(asked(app), "it didn't go on: {:?}", flash(app));
         assert_eq!(notice(app), "", "the row still says it waits");
@@ -127,7 +132,7 @@ fn an_upgrade_waits_for_a_starting_tab_and_goes_on_by_itself() {
         assert!(!asked(app) && !app.runtime.upgrade_pending);
         open(dir, "a");
         land(app);
-        settle(app, Duration::ZERO);
+        settle(app);
         end(app);
         assert!(app.runtime.upgrade_pending, "{:?}", flash(app));
         assert!(!asked(app), "the ^d went on too");
@@ -152,7 +157,7 @@ fn esc_and_ctrl_c_give_the_wait_up() {
                 assert!(!app.input_held_for_handover(Some(&key)), "taken twice");
                 open(dir, "a");
                 land(app);
-                settle(app, Duration::ZERO);
+                settle(app);
                 end(app);
                 assert!(!asked(app), "it went on after {key:?}");
             });
@@ -169,10 +174,10 @@ fn an_open_prompt_keeps_its_esc_and_is_answered_first() {
         assert!(!app.input_held_for_handover(Some(&ESC)), "its Esc went");
         open(dir, "a");
         land(app);
-        settle(app, Duration::ZERO);
+        settle(app);
         assert!(!asked(app), "it went on over the prompt");
         app.state.mode = Mode::Normal;
-        settle(app, Duration::ZERO);
+        settle(app);
         end(app);
         assert!(asked(app), "it didn't go on: {:?}", flash(app));
     });
@@ -201,12 +206,12 @@ fn a_tab_opened_or_restarted_during_the_wait_is_waited_for() {
             }
             open(dir, "a");
             land(app);
-            settle(app, Duration::ZERO);
+            settle(app);
             assert!(!asked(app), "it went without the later tab");
             assert!(notice(app).starts_with("detach (Esc"), "{}", notice(app));
             open(dir, "b");
             land(app);
-            settle(app, Duration::ZERO);
+            settle(app);
             end_all(app);
             assert!(asked(app), "it didn't go on: {:?}", flash(app));
         });
@@ -225,10 +230,10 @@ fn a_tab_closed_during_the_wait_ends_it() {
         jars_by(&mut app, gate(dir.path(), "a", &built_jar()));
         assert!(app.open_pane_tab_in("cat", dir.path()));
         app.detach();
-        settle(&mut app, Duration::ZERO);
+        settle(&mut app);
         assert!(!asked(&app));
         app.close_active_tab_now();
-        settle(&mut app, Duration::ZERO);
+        settle(&mut app);
         let went = asked(&app);
         open(dir.path(), "a");
         app.end_closed_starts("detach");
@@ -247,12 +252,12 @@ fn a_tab_starting_in_a_project_out_of_view_is_waited_for() {
         let y = app.add_test_project(&home);
         app.make_active(y);
         app.detach();
-        settle(app, Duration::ZERO);
+        settle(app);
         assert!(!asked(app), "it went without the other project's tab");
         assert_ne!(notice(app), "");
         open(dir, "a");
         land(app);
-        settle(app, Duration::ZERO);
+        settle(app);
         let went = asked(app);
         app.make_active(x);
         end(app);
@@ -274,7 +279,7 @@ fn a_start_that_fails_during_the_wait_ends_it() {
         app.detach();
         open(dir.path(), "a");
         land(&mut app);
-        settle(&mut app, Duration::ZERO);
+        settle(&mut app);
         assert!(
             !flash(&app).contains("can't detach"),
             "refused for a tab that has ended: {:?}",
@@ -283,7 +288,7 @@ fn a_start_that_fails_during_the_wait_ends_it() {
         app.state.mode = Mode::Normal;
         eventually("the detach to go on", || {
             app.drain_pane_output();
-            settle(&mut app, Duration::ZERO);
+            settle(&mut app);
             asked(&app)
         });
         assert!(
@@ -304,9 +309,9 @@ fn a_start_that_fails_during_the_wait_ends_it() {
 fn the_wait_has_an_end_and_spyc_stays() {
     with_a_starting_tab(|app, dir| {
         app.detach();
-        settle(app, Duration::from_secs(50));
+        settle(app);
         assert_ne!(notice(app), "", "it ended early");
-        settle(app, LONG);
+        settle_at_end(app);
         assert!(
             flash(app).starts_with("detach: waited 60 s for the tab ")
                 && flash(app).ends_with("spyc stays: ask again, or close it first"),
@@ -351,7 +356,7 @@ fn with_a_release_asked(test: impl FnOnce(&mut App, &Path, &Receiver<McpResponse
         let (tx, rx) = channel();
         let answer = ReleaseAnswer::written();
         app.serve_mcp(McpCommand::Release { answer }, tx);
-        settle(app, Duration::ZERO);
+        settle(app);
         assert_eq!(rx.try_recv().unwrap_err(), TryRecvError::Empty);
         assert!(notice(app).starts_with("another spyc's :attach (Esc"));
         test(app, dir, &rx);
@@ -365,7 +370,7 @@ fn another_spycs_request_waits_and_is_then_granted() {
     with_a_release_asked(|app, dir, rx| {
         open(dir, "a");
         land(app);
-        settle(app, Duration::ZERO);
+        settle(app);
         end(app);
         let answer = rx.try_recv();
         assert!(matches!(answer, Ok(McpResponse::Ok { .. })), "{answer:?}");
@@ -380,7 +385,7 @@ fn another_spycs_request_is_refused_at_its_end_at_esc_and_at_a_quit() {
     /// What the refusal says, and what brings it.
     type Ending = (&'static str, fn(&mut App));
     let ends: [Ending; 3] = [
-        ("starting", |app| settle(app, LONG)),
+        ("starting", settle_at_end),
         ("its user kept it", |app| {
             focus_pane(app, true);
             assert!(!app.input_held_for_handover(Some(&ESC)), "the pane's Esc");
@@ -413,7 +418,7 @@ fn a_tab_opened_as_the_wait_ends_is_waited_for() {
         app.detach();
         open(dir, "a");
         land(app);
-        settle(app, Duration::ZERO);
+        settle(app);
         assert!(asked(app), "premise: it goes on");
         jars_by(app, gate(dir, "b", &built_jar()));
         assert!(app.open_pane_tab_in("cat", dir));
@@ -421,7 +426,7 @@ fn a_tab_opened_as_the_wait_ends_is_waited_for() {
         let (held, row) = (app.runtime.handover_state.held(), notice(app));
         open(dir, "b");
         land(app);
-        settle(app, Duration::ZERO);
+        settle(app);
         let went = asked(app);
         end_all(app);
         assert!(!held, "handed over with a tab starting");

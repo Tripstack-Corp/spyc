@@ -13,7 +13,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent};
 
-use super::super::state::ProjectId;
+use super::super::pane_tabs::lacks_its_codex_home;
 use super::super::{App, Effect, Mode, Prompt, PromptKind};
 use crate::pane::TabInfo;
 
@@ -108,10 +108,8 @@ impl App {
                 continue;
             };
             // As `^a R` refuses one (`restart_active_tab_now`).
-            let codex = crate::state::sessions::AgentKind::Codex;
             let tabs = self.runtime.project().pane_tabs.as_ref();
-            let no_home = tabs.is_some_and(|t| t.tabs()[idx].info.codex_home.is_none());
-            if no_home && crate::agent::detect(&tab.command).kind() == codex {
+            if tabs.is_some_and(|t| lacks_its_codex_home(&t.tabs()[idx].info)) {
                 continue;
             }
             self.restart_tab_now(idx);

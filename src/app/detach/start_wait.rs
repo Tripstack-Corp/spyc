@@ -63,13 +63,11 @@ struct Held {
     what: String,
 }
 
-impl Held {
-    /// Who asked, for the prompt row and the log.
-    const fn asker(&self) -> &'static str {
-        match self.command {
-            McpCommand::Upgrade => "spyc attach's upgrade",
-            _ => "another spyc's :attach",
-        }
+/// Who sent `command`, for the prompt row and the log.
+const fn asker(command: &McpCommand) -> &'static str {
+    match command {
+        McpCommand::Upgrade => "spyc attach's upgrade",
+        _ => "another spyc's :attach",
     }
 }
 
@@ -113,15 +111,15 @@ impl App {
         else {
             return Some((command, reply));
         };
-        let held = Held {
+        let asker = asker(&command);
+        self.state
+            .note_event(&format!("{asker}: waiting for {what}"));
+        self.start_wait().held.push(Held {
             command,
             reply,
             until: Instant::now() + at_most,
             what,
-        };
-        self.state
-            .note_event(&format!("{}: waiting for {}", held.asker(), held.what));
-        self.start_wait().held.push(held);
+        });
         None
     }
 
@@ -168,13 +166,18 @@ impl App {
     /// there is anything to draw.
     pub(in crate::app) fn settle_start_wait(&mut self, now: Instant, ctx: &mut RunCtx) -> bool {
         let drawn = self.settle_asked(now) | self.settle_held(now);
-        let wait = self.start_wait();
-        let ends = (wait.asked.iter().map(|a| a.until)).chain(wait.held.iter().map(|h| h.until));
-        match ends.min() {
+        match self.start_wait_end() {
             Some(end) => ctx.scheduler.arm(Deadline::StartWait, end),
             None => ctx.scheduler.disarm(Deadline::StartWait),
         }
         drawn
+    }
+
+    /// When the first of what waits stops waiting.
+    pub(in crate::app) fn start_wait_end(&self) -> Option<Instant> {
+        let wait = &self.runtime.handover_state.start_wait;
+        let ends = (wait.asked.iter().map(|a| a.until)).chain(wait.held.iter().map(|h| h.until));
+        ends.min()
     }
 
     /// [`Self::settle_start_wait`], for the user's `^d` or `:upgrade`.
@@ -295,11 +298,10 @@ impl App {
             let verb = asked.leaving.verb();
             return Some(format!("{verb} (Esc stops): waiting for {}", asked.what));
         }
-        let held = wait.held.first()?;
+        let Held { command, what, .. } = wait.held.first()?;
+        let asker = asker(command);
         Some(format!(
-            "{} (Esc in the list refuses): waiting for {}",
-            held.asker(),
-            held.what
+            "{asker} (Esc in the list refuses): waiting for {what}"
         ))
     }
 }

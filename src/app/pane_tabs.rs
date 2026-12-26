@@ -37,6 +37,14 @@ pub(super) const fn needs_live_child_confirm(s: TabConfirmSnapshot) -> bool {
     !s.pane_closed && !s.exit_reaped && s.mode_normal
 }
 
+/// Whether `info`'s command launches Codex whose launch home isn't known, so
+/// that starting it again could leave the home it was using.
+pub(super) fn lacks_its_codex_home(info: &TabInfo) -> bool {
+    let cmd = &info.command;
+    let codex = crate::state::sessions::AgentKind::Codex;
+    info.codex_home.is_none() && crate::agent::detect(cmd).kind() == codex
+}
+
 impl App {
     /// [`needs_live_child_confirm`] over a snapshot of the active tab. False
     /// when there is no pane at all.
@@ -663,10 +671,7 @@ impl App {
         let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
             return;
         };
-        let cmd = &tabs.active_info().command;
-        if crate::agent::detect(cmd).kind() == crate::state::sessions::AgentKind::Codex
-            && tabs.active_info().codex_home.is_none()
-        {
+        if lacks_its_codex_home(tabs.active_info()) {
             self.state
                 .flash_info("restart: Codex launch home is not identified yet");
             return;

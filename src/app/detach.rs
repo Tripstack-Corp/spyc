@@ -168,10 +168,11 @@ impl App {
         if self.waits_for_starts(Leaving::Detach) {
             return false;
         }
-        let why = self.handover_refusal();
-        let may = why.is_none();
-        why.into_iter().for_each(|why| self.state.flash_error(why));
-        may
+        if let Some(why) = self.handover_refusal() {
+            self.state.flash_error(why);
+            return false;
+        }
+        true
     }
 
     /// Start the handover a `^d` asked the loop for, whether one did. Looked at
