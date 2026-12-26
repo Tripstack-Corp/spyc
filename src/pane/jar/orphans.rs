@@ -387,11 +387,11 @@ pub fn discard(place: Option<Place>, socket: &Path) -> anyhow::Result<()> {
         }
     }
     drop(jar);
-    if seen_gone(socket, DISCARD_WAIT) {
-        super::tokens::forget(&place, socket);
-    } else {
+    if !(seen_gone(socket, DISCARD_WAIT) && super::start_token::forget_gone(&place, socket, &token))
+    {
         crate::spyc_debug!(
-            "orphans: {} hasn't gone though its program ended: its token stays",
+            "orphans: {} hasn't gone though its program ended, or a start has taken its place: \
+             the token there stays",
             socket.display()
         );
     }
