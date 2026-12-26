@@ -25,7 +25,11 @@ use ratatui::buffer::{Buffer, CellDiffOption, CellWidth};
 /// diff option (an image's `Skip`) is left alone.
 pub fn pin_emoji_widths(buf: &mut Buffer) {
     for cell in &mut buf.content {
-        if cell.diff_option != CellDiffOption::None || !cell.symbol().contains('\u{fe0f}') {
+        // VS16 is three bytes after its base, so most cells need no search.
+        if cell.symbol().len() < 4
+            || cell.diff_option != CellDiffOption::None
+            || !cell.symbol().contains('\u{fe0f}')
+        {
             continue;
         }
         // The same measure, and the same `> 1`, as the diff's own VS16 test.

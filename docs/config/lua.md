@@ -65,8 +65,10 @@ reports how many maps and commands it registered.
   `spyc.clear_picks()`, `spyc.filter(...)`, `spyc.report_status(state)`.
 - **Invoke behaviours:** `spyc.action("<snake_case_name>")` (any built-in action,
   e.g. `git_blame`), with an optional count (`spyc.action("down", 3)`), and
-  `spyc.cmd("<:command>")`. `set_mark` and `jump_mark` need a mark letter, so
-  reach them through `spyc.cmd`.
+  `spyc.cmd("<:command>")`. What a script asks for after `spyc.navigate`, or
+  after an action that opens a folder (`enter_or_display`, `enter_or_edit`),
+  waits until the folder is open. `set_mark` and `jump_mark` need a mark letter,
+  so reach them through `spyc.cmd`.
 - **Talk to the user:** `spyc.notify(msg)`, `spyc.warn(msg)`.
 
 ## Safety

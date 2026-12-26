@@ -2,6 +2,11 @@
 
 All notable changes to spyc, generated from the conventional-commit history by [git-cliff](https://git-cliff.org) (config in `cliff.toml`); regenerate the pending section with `make changelog` and cut a release with `make release-prep` then `make release-tag` (see `docs/RELEASE_ENGINEERING.md`). Releases before 2.0.0 are in [`docs/changelog/1.x.md`](docs/changelog/1.x.md).
 
+## [3.0.2] - 2026-12-25
+
+### Bug Fixes
+- **handover**: A finished tab's command isn't run again by `^d`, `:upgrade`, `:detach project` or `:attach` (#2666)
+
 ## [3.0.1] - 2026-12-25
 
 ### Bug Fixes

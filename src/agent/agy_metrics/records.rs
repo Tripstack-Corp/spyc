@@ -1,11 +1,14 @@
 //! The metrics projection of one agy transcript record. Only labels,
 //! token counts, tool names and a bounded latest reasoning step leave it:
 //! no prompt, response, tool arguments or tool output.
+//!
+//! The structs below name every field that is read; nothing else of a line is
+//! built.
 
 use jiff::Timestamp;
-use serde_json::Value;
 
 use super::Usage;
+use crate::agent::lenient::{Field, Object, read, records};
 
 /// At most this many tool calls are taken from one record.
 const MAX_BLOCKS: usize = 64;
@@ -54,47 +57,97 @@ pub enum Event {
     },
 }
 
-/// The event `value` contributes.
-pub fn decode(value: &Value) -> Option<Event> {
-    let typ = value["type"].as_str()?;
-    match typ {
-        "PLANNER_RESPONSE" => planner_response(value),
-        "CHECKPOINT" => checkpoint(value),
-        "USER_INPUT" => user_input(value),
-        "CONVERSATION_HISTORY" | "EPHEMERAL_MESSAGE" | "SYSTEM_MESSAGE" => None,
-        _ => tool_result(value),
+records! {
+    struct Record {
+        "type" => kind: Option<String>,
+        "step_index" => step_index: Option<u64>,
+        "created_at" => created_at: Option<String>,
+        "timestamp" => timestamp: Option<String>,
+        "source" => source: Option<String>,
+        "status" => status: Option<String>,
+        "model" => model: Option<String>,
+        "thinking" => thinking: Reasoning,
+        "content" => content: Content,
+        "input_tokens" => input: Option<u64>,
+        "cache_read_tokens" => cache_read: Option<u64>,
+        "output_tokens" => output: Option<u64>,
+        "tool_calls" => calls: Option<Vec<Call>>,
+    }
+
+    struct Call {
+        "name" => name: Option<String>,
+        "args" => args: Object<McpArguments>,
+        "parameters" => parameters: Object<McpArguments>,
+    }
+
+    /// `call_mcp_tool`'s arguments, but not the tool's own.
+    struct McpArguments {
+        "ServerName" => server: Option<String>,
+        "ToolName" => tool: Option<String>,
     }
 }
 
-fn planner_response(value: &Value) -> Option<Event> {
-    let at = timestamp(value)?;
-    let step_index = value["step_index"].as_u64();
-    let model = value["model"].as_str().and_then(label);
-    let usage = usage(value);
-    let reasoning = value["thinking"].as_str().and_then(clean_reasoning);
-    let calls = value["tool_calls"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(tool_call)
-        .take(MAX_BLOCKS)
-        .collect();
+/// The line of a planner response's `thinking` that the strip shows.
+#[derive(Default)]
+struct Reasoning(Option<String>);
+
+impl Field for Reasoning {
+    fn text(thinking: &str) -> Self {
+        Self(clean_reasoning(thinking))
+    }
+}
+
+/// What a record's `content` is asked, whatever its type.
+#[derive(Default)]
+struct Content {
+    initial_checkpoint: bool,
+    /// The model a settings change names.
+    model: Option<String>,
+}
+
+impl Field for Content {
+    fn text(content: &str) -> Self {
+        Self {
+            initial_checkpoint: is_initial_checkpoint(content),
+            model: model_from_settings(content),
+        }
+    }
+}
+
+/// The event the record on `line` contributes.
+pub fn decode(line: &[u8]) -> Option<Event> {
+    let record: Record = read(line)?;
+    match record.kind.as_deref()? {
+        "PLANNER_RESPONSE" => planner_response(record),
+        "CHECKPOINT" => checkpoint(&record),
+        "USER_INPUT" => user_input(record),
+        "CONVERSATION_HISTORY" | "EPHEMERAL_MESSAGE" | "SYSTEM_MESSAGE" => None,
+        _ => tool_result(record),
+    }
+}
+
+fn planner_response(record: Record) -> Option<Event> {
     Some(Event::PlannerResponse {
-        at,
-        step_index,
-        model,
-        usage,
-        reasoning,
-        calls,
+        at: timestamp(&record)?,
+        step_index: record.step_index,
+        usage: usage(&record),
+        model: record.model.as_deref().and_then(label),
+        reasoning: record.thinking.0,
+        calls: record
+            .calls
+            .into_iter()
+            .flatten()
+            .filter_map(tool_call)
+            .take(MAX_BLOCKS)
+            .collect(),
     })
 }
 
-fn tool_call(block: &Value) -> Option<ToolCall> {
-    let raw_name = block["name"].as_str()?;
-    let name = if raw_name == "call_mcp_tool" {
-        decode_call_mcp_tool(block)
+fn tool_call(call: Call) -> Option<ToolCall> {
+    let name = if call.name.as_deref()? == "call_mcp_tool" {
+        decode_call_mcp_tool(call)
     } else {
-        label(raw_name).map(|s| tool_name(&s))
+        call.name.as_deref().and_then(label).map(|s| tool_name(&s))
     };
     Some(ToolCall { name })
 }
@@ -103,17 +156,12 @@ fn unquote(s: &str) -> &str {
     s.trim_matches(|c| c == '"' || c == '\'')
 }
 
-fn decode_call_mcp_tool(block: &Value) -> Option<String> {
-    let args = if block["args"].is_object() {
-        &block["args"]
-    } else {
-        &block["parameters"]
-    };
-    let server = unquote(args["ServerName"].as_str()?);
-    if server != "spyc" {
+fn decode_call_mcp_tool(call: Call) -> Option<String> {
+    let args = call.args.0.or(call.parameters.0)?;
+    if unquote(args.server.as_deref()?) != "spyc" {
         return Some("mcp".to_owned());
     }
-    let tool = unquote(args["ToolName"].as_str()?);
+    let tool = unquote(args.tool.as_deref()?);
     label(&format!("mcp_spyc_{tool}"))
 }
 
@@ -128,29 +176,19 @@ fn tool_name(name: &str) -> String {
     name.to_owned()
 }
 
-fn tool_result(value: &Value) -> Option<Event> {
-    let at = timestamp(value)?;
-    let step_index = value["step_index"].as_u64();
-    let status = value["status"].as_str();
-    let typ = value["type"].as_str().unwrap_or_default();
+fn tool_result(record: Record) -> Option<Event> {
+    let at = timestamp(&record)?;
+    let typ = record.kind.unwrap_or_default();
+    let status = record.status.as_deref();
     let failed = matches!(status, Some("ERROR" | "INVALID")) || typ == "ERROR_MESSAGE";
     // A `RUNNING` record is the last one a backgrounded call ever gets (no
     // `step_index` repeats), so it means the call returned.
-    if status.is_some() || typ == "ERROR_MESSAGE" {
-        let record_type = if typ == "GENERIC" || typ == "ERROR_MESSAGE" {
-            None
-        } else {
-            Some(typ.to_owned())
-        };
-        Some(Event::ToolResult {
-            at,
-            step_index,
-            failed,
-            record_type,
-        })
-    } else {
-        None
-    }
+    (status.is_some() || typ == "ERROR_MESSAGE").then(|| Event::ToolResult {
+        at,
+        step_index: record.step_index,
+        failed,
+        record_type: Some(typ).filter(|typ| typ != "GENERIC" && typ != "ERROR_MESSAGE"),
+    })
 }
 
 /// Older agy writes a leading `{{ CHECKPOINT 0 }}` after the first turn, which
@@ -168,30 +206,27 @@ fn is_initial_checkpoint(content: &str) -> bool {
     false
 }
 
-fn checkpoint(value: &Value) -> Option<Event> {
-    let at = timestamp(value)?;
-    let step_index = value["step_index"].as_u64();
-    if let Some(content) = value["content"].as_str()
-        && is_initial_checkpoint(content)
-    {
-        return None;
-    }
-    Some(Event::Checkpoint { at, step_index })
+fn checkpoint(record: &Record) -> Option<Event> {
+    let at = timestamp(record)?;
+    (!record.content.initial_checkpoint).then_some(Event::Checkpoint {
+        at,
+        step_index: record.step_index,
+    })
 }
 
 /// A model change, or the user's own prompt; as in `^a v`, only that starts a
 /// turn.
-fn user_input(value: &Value) -> Option<Event> {
-    let at = timestamp(value);
-    let step_index = value["step_index"].as_u64();
-    if let Some(model) = value["content"].as_str().and_then(model_from_settings) {
+fn user_input(record: Record) -> Option<Event> {
+    let at = timestamp(&record);
+    let step_index = record.step_index;
+    if let Some(model) = record.content.model {
         return Some(Event::Model {
             at,
             step_index,
             model,
         });
     }
-    (value["source"].as_str() == Some("USER_EXPLICIT"))
+    (record.source.as_deref() == Some("USER_EXPLICIT"))
         .then_some(Event::UserInput { at, step_index })
 }
 
@@ -216,22 +251,22 @@ fn model_from_settings(content: &str) -> Option<String> {
 /// All three counts, or none: a usage missing one is not a measurement. agy's
 /// `input_tokens` excludes cache reads, as [`Usage::input`] does, and agy
 /// reports no cache writes.
-fn usage(value: &Value) -> Option<Usage> {
+fn usage(record: &Record) -> Option<Usage> {
     Some(Usage {
-        input: value["input_tokens"].as_u64()?,
+        input: record.input?,
         cache_write: 0,
-        cache_read: value["cache_read_tokens"].as_u64()?,
-        output: value["output_tokens"].as_u64()?,
+        cache_read: record.cache_read?,
+        output: record.output?,
     })
 }
 
-fn timestamp(value: &Value) -> Option<Timestamp> {
-    if let Some(created_at) = value["created_at"].as_str()
+fn timestamp(record: &Record) -> Option<Timestamp> {
+    if let Some(created_at) = &record.created_at
         && let Ok(ts) = created_at.parse()
     {
         return Some(ts);
     }
-    value["timestamp"].as_str()?.parse().ok()
+    record.timestamp.as_deref()?.parse().ok()
 }
 
 fn label(value: &str) -> Option<String> {

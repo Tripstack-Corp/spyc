@@ -324,15 +324,14 @@ impl AgentHudState {
             .min()
     }
 
-    pub fn advance_time(&mut self, now: Timestamp) -> bool {
-        let changed = self.as_of.is_some_and(|old| {
+    /// Whether a sample shown fresh as of `as_of` is stale by `now`.
+    pub fn ages_by(&self, now: Timestamp) -> bool {
+        self.as_of.is_some_and(|old| {
             self.sample_seconds().into_iter().any(|at| {
                 old.as_second().saturating_sub(at) <= HUD_STALE_AFTER_SECS
                     && now.as_second().saturating_sub(at) > HUD_STALE_AFTER_SECS
             })
-        });
-        self.as_of = Some(now);
-        changed
+        })
     }
 
     fn sample_seconds(&self) -> Vec<i64> {
@@ -407,9 +406,10 @@ mod tests {
         model.accept(codex(binding, false, snapshot), (100, 1), at);
         assert_eq!(model.next_expiry(at), Some(at.as_second() + 61));
         let later: Timestamp = "2026-10-13T12:01:01Z".parse().unwrap();
-        assert!(model.advance_time(later));
+        assert!(model.ages_by(later));
+        model.as_of = Some(later);
         assert_eq!(model.next_expiry(later), None);
-        assert!(!model.advance_time("2026-10-13T13:00:00Z".parse().unwrap()));
+        assert!(!model.ages_by("2026-10-13T13:00:00Z".parse().unwrap()));
     }
 
     /// A tab that switches agents keeps its pane id, and the same session id and

@@ -164,6 +164,7 @@ fn a_copys_project_reopened_keeps_its_held_program_unstarted() {
             "premise: the switcher lists the copy's project as closed"
         );
         app.switch_to_pending_project(1);
+        app.land_open_folders();
         assert_ne!(
             app.state.active,
             q,

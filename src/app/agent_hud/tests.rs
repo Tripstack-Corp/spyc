@@ -1577,6 +1577,134 @@ fn plan_resets_wake_the_strip_only_when_its_cells_change() {
     });
 }
 
+/// The strip is settled on every wake, many times a second while an agent
+/// writes. With no sample gone stale, no window reset and no zone change since
+/// the last, its lines can't differ, so none are laid out to compare.
+#[test]
+fn a_wake_that_changes_nothing_in_the_strip_lays_out_no_line() {
+    use crate::agent::claude_statusline::{RateWindow, Statusline};
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(std::env::current_dir().unwrap());
+        app.view.term_size = (120, 32);
+        app.state.active_project_mut().pane.pane_height_pct = 50;
+        app.state.active_project_mut().pane.agent_hud.claude_home =
+            Some(tmp.path().join("claude-home"));
+        let tab = claude_entry(&mut app, tmp.path(), Some(SESSION));
+        let id = tab.info.id.clone();
+        app.runtime.project_mut().pane_tabs = Some(PaneTabs::new(tab));
+        app.cmd_agent_hud("compact");
+        let window = RateWindow {
+            used_percent: 23,
+            resets_at: Some(Timestamp::now().as_second() + 86_400),
+        };
+        let statusline = Statusline {
+            five_hour: Some(window),
+            ..Statusline::default()
+        };
+        app.land_statusline(&id, statusline);
+        let mut ctx = RunCtx::for_test();
+        let now = ctx.last_refresh;
+        app.settle_agent_hud(now, &mut ctx);
+        assert!(ctx.scheduler.next().is_some(), "premise: the strip is up");
+        lines_built();
+        app.settle_agent_hud(now, &mut ctx);
+        assert_eq!(lines_built(), 0);
+    });
+}
+
+/// Settle the strip on its tab and start its collector, so that a later settle
+/// repaints for what it is about and not for a new tab.
+fn follow_the_tab(app: &mut App) {
+    let mut ctx = RunCtx::for_test();
+    let now = ctx.last_refresh;
+    for effect in app.settle_agent_hud(now, &mut ctx) {
+        let Effect::AgentHud(binding) = effect else {
+            panic!("the strip asks only for its collector");
+        };
+        app.execute_agent_hud(binding);
+    }
+    let mut ctx = RunCtx::for_test();
+    let effects = app.settle_agent_hud(now, &mut ctx);
+    assert!(effects.is_empty() && !ctx.draw.is_dirty(), "settled");
+}
+
+/// Whether the next settle repaints.
+fn settle_repaints(app: &mut App) -> bool {
+    let mut ctx = RunCtx::for_test();
+    let now = ctx.last_refresh;
+    app.settle_agent_hud(now, &mut ctx);
+    ctx.draw.is_dirty()
+}
+
+#[test]
+fn a_sample_gone_stale_repaints_the_strip_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = fixture(tmp.path(), tmp.path());
+        app.state.active_project_mut().config.pane.agent_hud = AgentHudMode::Compact;
+        follow_the_tab(&mut app);
+        let Some(Binding::Codex(binding)) =
+            app.state.active_project().pane.agent_hud.binding.clone()
+        else {
+            panic!("a Codex tab binds a Codex consumer");
+        };
+        let at = Timestamp::from_second(Timestamp::now().as_second() - 90).unwrap();
+        let snapshot = Snapshot {
+            request: Some(Sample {
+                at,
+                source: Source::UsageRecord,
+                value: Tokens {
+                    total: Some(7),
+                    ..Tokens::default()
+                },
+            }),
+            ..Snapshot::default()
+        };
+        let update = codex_metrics::Update {
+            binding,
+            availability: Availability::Available,
+            tail_only: false,
+            snapshot,
+        };
+        // Landed while fresh, and settled again only now.
+        app.land_agent_hud_update(Update::Codex(Box::new(update)), (1, 1), at);
+        assert!(settle_repaints(&mut app));
+        assert!(!settle_repaints(&mut app));
+    });
+}
+
+#[test]
+fn a_new_time_zone_repaints_the_strip_once() {
+    use crate::agent::claude_statusline::{RateWindow, Statusline};
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(std::env::current_dir().unwrap());
+        app.view.term_size = (120, 32);
+        app.state.active_project_mut().pane.pane_height_pct = 50;
+        app.state.active_project_mut().pane.agent_hud.claude_home =
+            Some(tmp.path().join("claude-home"));
+        let tab = claude_entry(&mut app, tmp.path(), Some(SESSION));
+        let id = tab.info.id.clone();
+        app.runtime.project_mut().pane_tabs = Some(PaneTabs::new(tab));
+        app.cmd_agent_hud("compact");
+        let window = RateWindow {
+            used_percent: 23,
+            resets_at: Some(Timestamp::now().as_second() + 3 * 3600),
+        };
+        let statusline = Statusline {
+            five_hour: Some(window),
+            ..Statusline::default()
+        };
+        app.land_statusline(&id, statusline);
+        follow_the_tab(&mut app);
+        // As if the system's zone had been one no place is in, until now.
+        app.view.local_tz = jiff::tz::TimeZone::fixed(jiff::tz::offset(-17));
+        assert!(settle_repaints(&mut app));
+        assert!(!settle_repaints(&mut app));
+    });
+}
+
 /// A reset passing between two settles is what changes the strip, so it alone
 /// must repaint it: the five-hour share stops being claimed.
 #[test]
@@ -1605,8 +1733,7 @@ fn a_plan_reset_passing_repaints_the_strip() {
                 ..Statusline::default()
             },
         );
-        let mut ctx = RunCtx::for_test();
-        app.settle_agent_hud(Instant::now(), &mut ctx);
+        follow_the_tab(&mut app);
         // As if the last settle came before the reset.
         app.state.active_project_mut().pane.agent_hud.as_of =
             Some(Timestamp::from_second(now - 20).unwrap());

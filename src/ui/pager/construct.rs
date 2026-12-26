@@ -19,7 +19,7 @@ impl PagerView {
     pub fn new_styled(title: impl Into<String>, lines: Vec<Line<'static>>) -> Self {
         Self {
             title: title.into(),
-            lines,
+            lines: lines.into(),
             scroll: 0,
             search: Search::Off,
             show_line_numbers: true,
@@ -37,10 +37,13 @@ impl PagerView {
             stream_id: None,
             columns: 1,
             source_path: None,
+            not_utf8: false,
             picker_cursor: None,
             picker: None,
+            agent_board: None,
             picker_edit_cursor: None,
             streaming: false,
+            more_above: false,
             eof_in_content: false,
             wrap: true,
             alt_lines: None,
@@ -153,14 +156,20 @@ impl PagerView {
         self.scroll_to_keep_visible(new, viewport_height);
     }
 
-    /// `g`/`Home`: a picker's cursor to its first row, the view with it;
-    /// any other pager to its top.
+    /// `g`/`Home`: the cursor placed for a selection, a selection's end or a
+    /// picker's cursor to the first row, the view with it; any other pager to
+    /// its top. It says so when more is still to come above.
     pub fn go_top(&mut self, viewport_height: u16) {
-        if self.picker_cursor.is_some() {
+        if self.is_placement() {
+            self.placement_jump_to(0, viewport_height);
+        } else if self.is_visual() {
+            self.visual_jump_to(0, viewport_height);
+        } else if self.picker_cursor.is_some() {
             self.picker_move(isize::MIN / 2, viewport_height);
         } else {
             self.scroll_to_top();
         }
+        self.say_if_more_above();
     }
 
     /// `G`/`End`: a picker's cursor to its last row; any other pager to its
@@ -237,6 +246,17 @@ impl PagerView {
     pub fn visible_yank_text(&self, include_title: bool) -> String {
         let text = self.copy_text(0..self.lines.len()).join("\n");
         self.with_title_header(text, include_title)
+    }
+
+    /// What a copy of `text` out of this view flashes: `said`, after a warning
+    /// when `text` has marks where the file has bytes that aren't UTF-8. The
+    /// warning comes first, as a title row cuts off the end.
+    pub fn copied(&self, text: &str, said: &str) -> String {
+        if self.not_utf8 && text.contains(char::REPLACEMENT_CHARACTER) {
+            format!("\u{fffd} stands for non-UTF-8 bytes · {said}")
+        } else {
+            said.to_string()
+        }
     }
 }
 

@@ -23,8 +23,8 @@ pub struct StatusBar<'a> {
     /// Hidden when `None`, or when it would leave the path fewer than
     /// [`PATH_FLOOR`] columns.
     pub session_name: Option<&'a str>,
-    /// Every open project's chip while several are open, drawn in a third of
-    /// the bar in place of `project_home`. `None` with one.
+    /// Every open project's chip while several are open, drawn in place of
+    /// `project_home`, in the room [`chip_room`] gives them. `None` with one.
     pub projects: Option<&'a ProjectChips>,
     pub path: &'a str,
     /// Optional trailing state, e.g. `[picks:2 hidden:3]`.
@@ -52,7 +52,7 @@ pub struct StatusBar<'a> {
     /// it. `None` draws the pepper still.
     pub cooking: Option<Color>,
     /// Draw [`MENU_KEY`] after the suffix: the key that opens an object's menu,
-    /// until the first menu ever opens.
+    /// until the first menu ever opens, unless the prompt row names it.
     pub teach_menu: bool,
 }
 
@@ -262,10 +262,31 @@ impl StatusBar<'_> {
     /// leave, with the shortest suffix: where you are keeps the room first.
     fn session_text(&self, room: usize) -> Option<String> {
         let text = format!(" {} ", self.session_name?);
+        let least = dw(&text) + 1 + self.least_suffix(3);
+        (room.saturating_sub(least) >= self.least_path(2)).then_some(text)
+    }
+
+    /// What the shortest suffix takes, with `around` columns of padding and
+    /// separator; 0 for none.
+    fn least_suffix(&self, around: usize) -> usize {
         let suffix = self.suffix_short.unwrap_or(self.suffix);
-        let suffix_w = if suffix.is_empty() { 0 } else { dw(suffix) + 3 };
-        let path_need = (dw(self.path) + 2).min(PATH_FLOOR);
-        (room.saturating_sub(dw(&text) + 1 + suffix_w) >= path_need).then_some(text)
+        if suffix.is_empty() {
+            0
+        } else {
+            dw(suffix) + around
+        }
+    }
+
+    /// The columns the path keeps before another segment is cut for it:
+    /// [`PATH_FLOOR`], or all it takes with `padding`, when less.
+    fn least_path(&self, padding: usize) -> usize {
+        (dw(self.path) + padding).min(PATH_FLOOR)
+    }
+
+    /// The columns a suffix leaves the path: [`SUFFIX_PATH_FLOOR`], or the whole
+    /// path when shorter.
+    fn suffix_floor(&self) -> usize {
+        dw(self.path).min(SUFFIX_PATH_FLOOR)
     }
 
     /// The suffix to draw in `room` columns, given what a suffix costs there
@@ -392,16 +413,18 @@ impl StatusBar<'_> {
 
         let emoji_w = self.logo_width(); // space + 🌶️ (2 cols) + space, then the notice
 
-        let project_spans = self.project_spans(avail);
         let git_text = self.git_info.map(|g| format!(" \u{e0a0} {g} "));
         let agent_text = self.agent_info.map(|a| format!(" \u{f120} {a} ")); // 󰰠 terminal-shell-like glyph
 
         let width_of = |t: &Option<String>| t.as_deref().map_or(0, |s| dw(s) + 1);
+        let git_w = width_of(&git_text);
+        let agent_w = width_of(&agent_text);
+        // The path's padding and its separator.
+        let least = emoji_w + git_w + agent_w + self.least_suffix(3) + self.least_path(2) + 1;
+        let project_spans = self.project_spans(avail, least);
         let project_w = project_spans
             .as_ref()
             .map_or(0, |(_, s)| project_chips::width(s) + 1);
-        let git_w = width_of(&git_text);
-        let agent_w = width_of(&agent_text);
         let session_text =
             self.session_text(avail.saturating_sub(emoji_w + project_w + git_w + agent_w + 1));
         let session_w = width_of(&session_text);
@@ -409,7 +432,7 @@ impl StatusBar<'_> {
         let room = avail.saturating_sub(emoji_w + project_w + session_w + git_w + agent_w + 1);
         let cost = |s: &str| if s.is_empty() { 0 } else { dw(s) + 3 };
         let (suffix, short) = self.fitting_suffix(room, cost, dw(self.path) + 2);
-        let suffix_text = whole_suffix(suffix, room);
+        let suffix_text = whole_suffix(suffix, room, self.suffix_floor());
         let suffix_w = width_of(&suffix_text);
 
         // path_budget = avail − (emoji + optional segments + path-sep).
@@ -488,9 +511,9 @@ impl StatusBar<'_> {
     }
 
     /// The project segment, padded, before the bar's colours: `PROJECT_HOME`'s
-    /// basename with one project open, else the chips, in a third of the bar
-    /// with the padding and the separator.
-    fn project_spans(&self, avail: usize) -> Option<(StatusSegment, ChipSpans)> {
+    /// basename with one project open, else the chips, beside the `least`
+    /// columns the other segments take at their shortest.
+    fn project_spans(&self, avail: usize, least: usize) -> Option<(StatusSegment, ChipSpans)> {
         let mut spans = ChipSpans::default();
         let Some(chips) = self.projects else {
             let home = self.project_home?;
@@ -500,7 +523,7 @@ impl StatusBar<'_> {
         };
         // The logo, the padding and the separator.
         let most = avail.saturating_sub(4 + 3);
-        let drawn = chips.spans(chip_room(avail), most, self.theme);
+        let drawn = chips.spans(chip_room(avail, least + 3), most, self.theme);
         let [before, after] = drawn.edges;
         let [first, last] = drawn.edge_parts();
         spans.push(Span::styled(" ", before), first);
@@ -528,8 +551,10 @@ impl StatusBar<'_> {
             }
             let from = bar.width;
             let most = avail.saturating_sub(2 + bar.width);
+            // The `: ` after the chips, too.
+            let least = bar.width + 2 + self.least_suffix(2) + self.least_path(0);
             bar.push_chips(
-                chips.spans(chip_room(avail), most, self.theme),
+                chips.spans(chip_room(avail, least), most, self.theme),
                 Style::default(),
             );
             bar.push(Span::raw(": "));
@@ -543,7 +568,7 @@ impl StatusBar<'_> {
         let suffix_w = cost(suffix);
 
         let path_budget = avail.saturating_sub(pre_w + suffix_w);
-        let (path_disp, suffix_disp) = if path_budget >= SUFFIX_PATH_FLOOR {
+        let (path_disp, suffix_disp) = if path_budget >= self.suffix_floor() {
             (truncate_middle(self.path, path_budget), suffix.to_string())
         } else {
             let budget = avail.saturating_sub(pre_w);
@@ -591,20 +616,23 @@ impl StatusBar<'_> {
     }
 }
 
-/// The suffix's segment, ` suffix `, when it fits whole in `room` with the
-/// path's padded text keeping [`SUFFIX_PATH_FLOOR`] columns beside it, as in
-/// mono; otherwise none, so the terminal's edge never cuts it short.
-fn whole_suffix(suffix: &str, room: usize) -> Option<String> {
+/// The suffix's segment, ` suffix `, when it fits whole in `room` with `floor`
+/// columns and their padding left for the path, as in mono; otherwise none, so
+/// the terminal's edge never cuts it short.
+fn whole_suffix(suffix: &str, room: usize, floor: usize) -> Option<String> {
     let text = format!(" {suffix} ");
-    let need = dw(&text) + 1 + SUFFIX_PATH_FLOOR + 2;
+    let need = dw(&text) + 1 + floor + 2;
     (!suffix.is_empty() && room >= need).then_some(text)
 }
 
-/// The chips' room in an `avail`-wide bar: a third of it, less the powerline
-/// segment's padding and separator. Mono takes the same, so both narrow at the
-/// same widths.
-const fn chip_room(avail: usize) -> usize {
-    (avail / 3).saturating_sub(3)
+/// The chips' room in an `avail`-wide bar whose other segments take `least`
+/// columns at their shortest, the session left out where it gives way: all that
+/// is left, so a label is cut only once the bar is full. Never less than a third
+/// of the bar, less the powerline segment's padding and separator, however much
+/// the others take.
+fn chip_room(avail: usize, least: usize) -> usize {
+    let third = (avail / 3).saturating_sub(3);
+    avail.saturating_sub(least).max(third)
 }
 
 /// Elide the middle of `s` to fit `max` display columns, keeping a third of the
@@ -1134,6 +1162,164 @@ mod tests {
             assert!(drawn >= PATH_FLOOR - 2, "width={width}: {text}");
         }
         assert!(shown && hidden, "shown={shown} hidden={hidden}");
+    }
+
+    /// Three projects, the second in view, with these labels.
+    fn three_chips(labels: [&str; 3]) -> ProjectChips {
+        use crate::ui::project_chips::ProjectChip;
+        let chip = |i: usize| ProjectChip {
+            label: labels[i].into(),
+            attention: None,
+            active: i == 1,
+        };
+        ProjectChips {
+            chips: (0..3).map(chip).collect(),
+            pulse: Color::Red,
+        }
+    }
+
+    const LONG_PATH: &str = "/home/someone/src/a/long/path/to/somewhere";
+
+    /// A bar with every segment, its projects `chips`, `width` columns wide.
+    fn full_bar(chips: &ProjectChips, mono: bool, width: u16) -> StatusLine {
+        let theme = Theme {
+            mono,
+            ..Theme::default()
+        };
+        StatusBar {
+            project_home: Some("spyc"),
+            session_name: Some("SAFFRON_CUMIN"),
+            projects: Some(chips),
+            path: LONG_PATH,
+            suffix: "[picks:1]",
+            suffix_short: Some("[p:1]"),
+            git_info: Some("main*"),
+            agent_info: Some("claude:76422c62"),
+            theme: &theme,
+            plain_logo: true,
+            stderr_notice: None,
+            cooking: None,
+            teach_menu: false,
+        }
+        .build(Rect::new(0, 0, width, 1))
+    }
+
+    /// The labels are cut only once the bar is full: wherever the whole bar
+    /// fits, every segment is whole, and as it narrows the session, the long
+    /// suffix and the path's middle give way before any label does. The label
+    /// in view is whole until the others are at their shortest. Mono, which
+    /// has no place for them, leaves out git and the agent and keeps the
+    /// session.
+    #[test]
+    fn the_labels_are_whole_until_the_bar_is_full() {
+        let labels = ["warehouse_in_cloud", "inventory_platform", "docs"];
+        let chips = three_chips(labels);
+        for mono in [false, true] {
+            let widest = full_bar(&chips, mono, 400);
+            let need = widest.segments.last().expect("segments").end;
+            let (mut whole, mut cut) = (0, 0);
+            for width in (60..=400u16).rev() {
+                let text = line_text(&full_bar(&chips, mono, width).line);
+                let at = format!("mono={mono} width={width}: {text}");
+                let all = labels.iter().all(|l| text.contains(l));
+                if usize::from(width) >= need {
+                    whole += 1;
+                    assert!(all, "{at}");
+                    for part in ["SAFFRON_CUMIN", LONG_PATH, "[picks:1]"] {
+                        assert!(text.contains(part), "{part}: {at}");
+                    }
+                } else if !all {
+                    cut += 1;
+                    assert!(mono || !text.contains("SAFFRON_CUMIN"), "{at}");
+                    assert!(!text.contains("[picks:1]"), "{at}");
+                    assert!(!text.contains(LONG_PATH), "{at}");
+                    let path = text
+                        .split(['\u{e0b0}', ' '])
+                        .rfind(|s| s.contains("..."))
+                        .map_or(0, dw);
+                    assert!(path <= PATH_FLOOR, "{at}");
+                    let shortest = !text.contains("docs") || text.contains("w\u{2026}ud");
+                    assert!(text.contains(labels[1]) || shortest, "{at}");
+                }
+            }
+            assert!(whole > 0 && cut > 0, "mono={mono} whole={whole} cut={cut}");
+        }
+    }
+
+    /// A path shorter than the columns kept beside a suffix needs no more than
+    /// its own: the short suffix is there at every width, and no label is cut
+    /// beside blank columns.
+    #[test]
+    fn a_short_path_leaves_no_blank_beside_a_cut_label() {
+        let labels = ["warehouse_in_cloud", "inventory_platform", "docs"];
+        let chips = three_chips(labels);
+        let mut cut = 0;
+        for mono in [false, true] {
+            let theme = Theme {
+                mono,
+                ..Theme::default()
+            };
+            for width in 70..=130u16 {
+                let bar = StatusBar {
+                    project_home: Some("spyc"),
+                    session_name: None,
+                    projects: Some(&chips),
+                    path: "/tmp",
+                    suffix: "[picks:1]",
+                    suffix_short: Some("[p:1]"),
+                    git_info: Some("main*"),
+                    agent_info: None,
+                    theme: &theme,
+                    plain_logo: true,
+                    stderr_notice: None,
+                    cooking: None,
+                    teach_menu: false,
+                }
+                .build(Rect::new(0, 0, width, 1));
+                let text = line_text(&bar.line);
+                let at = format!("mono={mono} width={width}: {text}");
+                assert!(text.contains("[p:1]") || text.contains("[picks:1]"), "{at}");
+                assert!(text.contains("/tmp"), "{at}");
+                cut += usize::from(!labels.iter().all(|l| text.contains(l)));
+            }
+        }
+        assert!(cut > 0, "no width cut a label");
+    }
+
+    /// At every width each chip's click area holds that chip's label and no
+    /// other, and a label of wide characters is cut between two of them.
+    #[test]
+    fn a_chips_click_area_is_where_its_label_is_drawn() {
+        use ratatui::buffer::Buffer;
+        let labels = ["日本語の仕事", "今日は雨です", "web-api-server"];
+        let chips = three_chips(labels);
+        let mut seen = 0;
+        for mono in [false, true] {
+            for width in 60..=300u16 {
+                let bar = full_bar(&chips, mono, width);
+                let area = Rect::new(0, 0, width, 1);
+                let mut buffer = Buffer::empty(area);
+                ratatui::widgets::Widget::render(Paragraph::new(bar.line), area, &mut buffer);
+                for span in &bar.segments {
+                    let StatusSegment::ProjectLabel(i) = span.segment else {
+                        continue;
+                    };
+                    let mut drawn = String::new();
+                    let mut x = span.start;
+                    while x < span.end {
+                        let symbol = buffer[(u16::try_from(x).expect("a column"), 0)].symbol();
+                        drawn.push_str(symbol);
+                        x += dw(symbol).max(1);
+                    }
+                    let drawn = drawn.trim();
+                    let (head, tail) = drawn.split_once('\u{2026}').unwrap_or((drawn, ""));
+                    let fits = labels[i].starts_with(head) && labels[i].ends_with(tail);
+                    assert!(fits && !drawn.is_empty(), "width={width} chip {i}: {drawn}");
+                    seen += 1;
+                }
+            }
+        }
+        assert!(seen > 1000, "{seen}");
     }
 
     /// Mono draws the session first too: `SAFFRON_CUMIN web | spyc: path`.

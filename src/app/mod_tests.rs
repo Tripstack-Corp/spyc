@@ -180,7 +180,7 @@ mod guard_tests {
     /// `history_entry`; `J`'s jump history keeps directories only.
     #[test]
     fn every_prompt_history_write_names_a_setenv_alone() {
-        const ALLOW: &[(&str, &str)] = &[("pickers.rs", "jump_history.push(")];
+        const ALLOW: &[(&str, &str)] = &[("opening.rs", "jump_history.push(")];
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let (mut writes, mut offenders) = (0usize, Vec::new());
         scan_rs(&src, &mut |path, text| {
@@ -906,13 +906,17 @@ mod guard_tests {
         /// Described as a whole; individual files are deliberately not listed.
         const AS_GROUP: &[&str] = &[
             "activity_diagnostics",
+            "agent_board",
+            "commands",
             "detach",
+            "mcp",
             "project_move",
             "render",
             "session",
             "sources",
             "state",
             "key_dispatch",
+            "navigate",
             "pager_handler",
             "harness_tests",
             "git_view_session",
@@ -920,6 +924,7 @@ mod guard_tests {
             "capture_starts",
             "orphan_jars",
             "proc",
+            "run",
             "tasks",
             "watch",
         ];
@@ -1763,8 +1768,9 @@ mod post_chord_bounce_tests {
 
 #[cfg(test)]
 mod layout_tests {
+    use super::super::App;
     use super::super::state::{Side, VSplit, VsplitMode};
-    use super::super::{App, StatusPosition};
+    use crate::config::StatusPosition;
     use ratatui::layout::Rect;
 
     fn area(w: u16, h: u16) -> Rect {

@@ -122,6 +122,47 @@ impl StopError {
     }
 }
 
+/// How much work an agent says it has running in the background, by kind:
+/// counts alone, never what any of it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Background {
+    pub shells: u32,
+    /// Subagents.
+    pub helpers: u32,
+    /// The rest: monitors, or work whose kind the agent didn't say.
+    pub other: u32,
+}
+
+impl Background {
+    /// `2 shells, 1 helper`, and the rest as `1 other task`, or with neither as
+    /// `1 background task`. `None` with nothing running.
+    pub fn words(self) -> Option<String> {
+        let rest = if self.shells == 0 && self.helpers == 0 {
+            "background task"
+        } else {
+            "other task"
+        };
+        let parts: Vec<String> = [
+            (self.shells, "shell"),
+            (self.helpers, "helper"),
+            (self.other, rest),
+        ]
+        .into_iter()
+        .filter_map(|(n, one)| counted(n, one))
+        .collect();
+        (!parts.is_empty()).then(|| parts.join(", "))
+    }
+}
+
+/// `1 shell`, `2 shells`; `None` for none.
+fn counted(n: u32, one: &str) -> Option<String> {
+    match n {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        _ => Some(format!("{n} {one}s")),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct StatusHookEvent {
     pub hook_event_name: String,
@@ -146,6 +187,11 @@ pub struct StatusHookEvent {
     /// has no such list, which is not the same as an empty one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_tasks: Option<u32>,
+    /// How many of those are shells, and how many subagents; `None` for none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_shells: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_helpers: Option<u32>,
     /// How many session-scoped wakeups (`CronCreate`, `ScheduleWakeup`,
     /// `/loop`) the same payload listed; `None` when it has no such list.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -183,6 +229,8 @@ impl StatusHookEvent {
             termination_reason: TerminationReason::deserialize(&value["termination_reason"]).ok(),
             fully_idle: value["fully_idle"].as_bool(),
             background_tasks: count("background_tasks"),
+            background_shells: count("background_shells"),
+            background_helpers: count("background_helpers"),
             session_crons: count("session_crons"),
             error: StopError::deserialize(&value["error"]).ok(),
             detail: value["detail"].as_str().and_then(BlockedDetail::from_text),
@@ -234,18 +282,25 @@ impl StatusHookEvent {
         }
     }
 
+    /// The background work the payload listed; `None` when it had no such list.
+    pub fn background(&self) -> Option<Background> {
+        let tasks = self.background_tasks?;
+        let shells = self.background_shells.unwrap_or(0);
+        let helpers = self.background_helpers.unwrap_or(0);
+        Some(Background {
+            shells,
+            helpers,
+            other: tasks.saturating_sub(shells.saturating_add(helpers)),
+        })
+    }
+
     /// What the pending wakes are, for a hook-inferred `waiting`'s note:
-    /// "2 background tasks", "1 scheduled wakeup", both, or "background work"
+    /// "2 shells, 1 helper", "1 scheduled wakeup", both, or "background work"
     /// when agy reports `fullyIdle: false`.
     pub fn wakes_summary(&self) -> Option<String> {
-        let part = |n: Option<u32>, one: &str, many: &str| match n {
-            Some(1) => Some(format!("1 {one}")),
-            Some(n) if n > 1 => Some(format!("{n} {many}")),
-            _ => None,
-        };
         let parts: Vec<String> = [
-            part(self.background_tasks, "background task", "background tasks"),
-            part(self.session_crons, "scheduled wakeup", "scheduled wakeups"),
+            self.background().and_then(Background::words),
+            counted(self.session_crons.unwrap_or(0), "scheduled wakeup"),
         ]
         .into_iter()
         .flatten()
@@ -282,6 +337,42 @@ mod tests {
         let detail = BlockedDetail::from_text("Run \u{202e}tset eht\u{200b}\nsecond line")
             .expect("a first line");
         assert_eq!(detail.as_str(), r"Run \u{202e}tset eht\u{200b}");
+    }
+
+    /// Each kind of background work is counted by itself, the rest together. A
+    /// count nobody gave is none at all, not a 0.
+    #[test]
+    fn background_work_is_counted_by_kind() {
+        let words = |tasks: Value, shells: Value, helpers: Value| {
+            let event = StatusHookEvent::from_value(&json!({
+                "hook_event_name": "Stop", "background_tasks": tasks,
+                "background_shells": shells, "background_helpers": helpers
+            }));
+            let work = event.expect("an event").background();
+            work.map(|work| work.words().unwrap_or_default())
+        };
+        let none = Value::Null;
+        for (tasks, shells, helpers, says) in [
+            (json!(1), json!(1), none.clone(), Some("1 shell")),
+            (
+                json!(5),
+                json!(2),
+                json!(1),
+                Some("2 shells, 1 helper, 2 other tasks"),
+            ),
+            (json!(3), none.clone(), json!(3), Some("3 helpers")),
+            (
+                json!(2),
+                none.clone(),
+                none.clone(),
+                Some("2 background tasks"),
+            ),
+            (json!(0), none.clone(), none.clone(), Some("")),
+            (none.clone(), json!(2), none, None),
+        ] {
+            let found = words(tasks, shells, helpers);
+            assert_eq!(found.as_deref(), says);
+        }
     }
 
     #[test]

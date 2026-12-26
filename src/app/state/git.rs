@@ -8,18 +8,121 @@
 //! generation. These methods take a `Side` and operate on `self.col(side)`; the
 //! orchestrators (`refresh_git_state`) iterate `active_sides()`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use super::{AppState, GitStatusCache, Side, WatchReach};
+use crate::git::excludes::Stamp;
 
 use super::find_repo_root;
 
+/// A branch-display string and what it was read at: the repo root and
+/// `HEAD`'s mtime ([`super::GitCache::head_branch_cache`]).
+pub(super) type HeadBranch = (PathBuf, SystemTime, String);
+
+/// Where a repository's gitdir and shared config are, and whether its worktree
+/// is locked. Resolving it opens the repository.
+#[derive(Debug, Default)]
+pub(super) struct RepoPlace {
+    pub gitdir: Option<PathBuf>,
+    pub config_path: Option<PathBuf>,
+    pub locked: bool,
+}
+
+impl RepoPlace {
+    /// Resolve `root`'s, following a linked worktree's `.git` *file* to its
+    /// real gitdir.
+    pub fn read(root: &Path) -> Self {
+        let gitdir = crate::git::discovery::gitdir(root);
+        let config_path = gitdir
+            .as_deref()
+            .and_then(crate::git::discovery::shared_config_path);
+        let locked = gitdir
+            .as_deref()
+            .is_some_and(crate::git::worktree::is_locked);
+        Self {
+            gitdir,
+            config_path,
+            locked,
+        }
+    }
+
+    /// The git poll's freshness key, now ([`crate::git::status::poll_key`]).
+    pub fn poll_key(&self) -> Option<(SystemTime, SystemTime)> {
+        crate::git::status::poll_key(self.gitdir.as_deref()?, self.config_path.as_deref())
+    }
+}
+
+/// Branch-display string for `repo_root`: `known`'s while `HEAD`'s mtime
+/// hasn't moved, so `gix::open` only fires when `HEAD` is rewritten (checkout /
+/// branch-switch / detached-HEAD commit). With it, the branch to remember when
+/// it had to be looked up; none when `HEAD` can't be stat'd.
+pub(super) fn read_head_branch(
+    repo_root: &Path,
+    gitdir: Option<&Path>,
+    known: Option<&HeadBranch>,
+) -> (Option<String>, Option<HeadBranch>) {
+    let head_mtime = gitdir
+        .and_then(|d| std::fs::metadata(d.join("HEAD")).ok())
+        .and_then(|m| m.modified().ok());
+    if let Some(mtime) = head_mtime
+        && let Some((known_root, known_mtime, branch)) = known
+        && known_root == repo_root
+        && *known_mtime == mtime
+    {
+        return (Some(branch.clone()), None);
+    }
+    let branch = crate::git::discovery::head_branch(repo_root);
+    let remember = head_mtime
+        .zip(branch.clone())
+        .map(|(mtime, branch)| (repo_root.to_path_buf(), mtime, branch));
+    (branch, remember)
+}
+
+/// What a walk made without the git worker found.
+pub(super) struct Walk {
+    /// None when the walk failed, or had no key to hold it by.
+    status: Option<GitStatusCache>,
+    /// The exclude files as they were before the walk.
+    excludes: Stamp,
+}
+
+/// Walk `repo_root`'s status on this thread. `key` is the freshness key taken
+/// before the walk.
+pub(super) fn walk_status(repo_root: &Path, key: Option<(SystemTime, SystemTime)>) -> Walk {
+    let excludes = Stamp::of(repo_root);
+    let status = key.and_then(|(index_mtime, head_mtime)| {
+        Some(GitStatusCache {
+            repo_root: repo_root.to_path_buf(),
+            index_mtime,
+            head_mtime,
+            entries: crate::git::status::repo_status(repo_root)?,
+        })
+    });
+    Walk { status, excludes }
+}
+
 impl AppState {
-    /// Re-poll git state for **every** active column, rebuilding each column
-    /// whose git actually changed. The 1 Hz safety-net poll (see
-    /// [`Self::refresh_git_state_for`] for the per-column mechanics + the mtime
-    /// short-circuit). Returns `true` iff any column's git changed.
+    /// Look at git again for **every** active column, as something that has just
+    /// happened asks: a look already out may have missed it, so another follows.
+    /// With a git worker the looks are made off this thread, and what they find
+    /// lands later ([`Self::apply_git_look`]). Returns `true` iff any column's
+    /// git changed here.
     pub fn refresh_git_state(&mut self) -> bool {
+        self.look_at_git(true)
+    }
+
+    /// The 1 Hz safety-net poll: [`Self::refresh_git_state`], but a repository
+    /// whose look is still out is left to it until the next poll.
+    pub fn poll_git_state(&mut self) -> bool {
+        self.look_at_git(false)
+    }
+
+    fn look_at_git(&mut self, after_it: bool) -> bool {
+        if self.git_worker_available {
+            self.ask_for_looks(after_it);
+            return false;
+        }
         // Each column's rebuild is addressed to ITS side. The row cache is per
         // column, keyed on that column's own `list_generation`, so one
         // `cur()`-targeted rebuild left the other column drawing stale markers
@@ -36,10 +139,11 @@ impl AppState {
     }
 
     /// Force the next git poll to re-walk every active column whose working
-    /// tree contains `path`. Called for a working-tree fs-event (an edit /
-    /// `git restore` / external write — anything that is NOT a `.git/index`
-    /// or `HEAD` change). The poll's mtime short-circuit
-    /// ([`Self::refresh_git_state_for`]) can't see such a change (no
+    /// tree contains `path`, wherever in it the column stands: its header
+    /// speaks for the whole repository (#2633). Called for a working-tree
+    /// fs-event (an edit / `git restore` / external write — anything that is
+    /// NOT a `.git/index` or `HEAD` change). The poll's mtime short-circuit
+    /// ([`Self::take_look`]) can't see such a change (no
     /// `.git/index`/`HEAD` mtime moves), and the listing-refresh path only
     /// invalidates the **focused** column — so without this an UNFOCUSED
     /// column's `~ `/` ~` markers stay stale after an external edit until a git
@@ -50,7 +154,12 @@ impl AppState {
     pub fn flag_worktree_rewalk_for_path(&mut self, path: &Path) -> bool {
         let mut flagged = false;
         for side in self.active_sides() {
-            if path.starts_with(&self.col(side).listing.dir) {
+            let column = self.col(side);
+            let within = |dir: Option<&Path>| dir.is_some_and(|dir| path.starts_with(dir));
+            let cache = &column.git_cache;
+            let beside = within(cache.current_repo_root.as_deref())
+                && !within(cache.current_gitdir.as_deref());
+            if beside || path.starts_with(&column.listing.dir) {
                 self.col_mut(side).git_cache.pending_worktree_rewalk = true;
                 flagged = true;
             }
@@ -64,6 +173,15 @@ impl AppState {
         self.watch_reach.misses_beneath(&self.col(side).listing.dir)
     }
 
+    /// Whether `side`'s repository reaches past its listing. The watcher hears
+    /// what changes beneath a listing, so a change beside it goes unheard,
+    /// whatever the size of the tree.
+    fn misses_beside(&self, side: Side) -> bool {
+        let column = self.col(side);
+        let root = column.git_cache.current_repo_root.as_deref();
+        root.is_some_and(|root| root != column.listing.dir)
+    }
+
     /// Take the watcher's word on how far down it hears, and walk each column
     /// that came to its folder without a walk and may have missed a change.
     /// Whether a column's git changed.
@@ -74,17 +192,18 @@ impl AppState {
         })
     }
 
-    /// Walk each column that may have missed a change beneath its listing, as
-    /// something that has just happened asks. A folder the watcher has yet to
-    /// speak of is walked at its word ([`Self::note_watch_reach`]), if that is
-    /// that it misses some. Whether a column's git changed.
+    /// Walk each column that may have missed a change, beneath its listing or
+    /// beside it, as something that has just happened asks. A folder the
+    /// watcher has yet to speak of is walked at its word
+    /// ([`Self::note_watch_reach`]), if that is that it misses some. Whether a
+    /// column's git changed.
     pub fn walk_unheard(&mut self) -> bool {
         for side in self.active_sides() {
             if !self.watch_reach.speaks_of(&self.col(side).listing.dir) {
                 self.col_mut(side).git_cache.walked_here = false;
             }
         }
-        self.walk_where(Self::misses_beneath)
+        self.walk_where(|state, side| state.misses_beneath(side) || state.misses_beside(side))
     }
 
     /// Walk every column, as the user asks. Whether a column's git changed.
@@ -93,7 +212,8 @@ impl AppState {
     }
 
     /// Walk the columns that `wanted` picks, each at once, or at the first poll
-    /// after the walk it has under way.
+    /// after the walk it has under way, or once its repository answers the look
+    /// that is out.
     fn walk_where(&mut self, wanted: impl Fn(&Self, Side) -> bool) -> bool {
         let mut any = false;
         for side in self.active_sides() {
@@ -101,11 +221,15 @@ impl AppState {
                 continue;
             }
             self.col_mut(side).git_cache.pending_worktree_rewalk = true;
-            let changed = self.refresh_git_state_for(side);
-            if changed {
-                self.rebuild_rows_for(side);
+            if !self.git_worker_available {
+                let changed = self.refresh_git_state_for(side);
+                if changed {
+                    self.rebuild_rows_for(side);
+                }
+                any |= changed;
+            } else if self.awaits_a_look(side) || self.take_rewalk(side) {
+                self.walk_once_answered(side);
             }
-            any |= changed;
         }
         any
     }
@@ -120,57 +244,18 @@ impl AppState {
             && std::mem::take(&mut cache.pending_worktree_rewalk)
     }
 
-    /// Re-poll one column's git state (`git.info` + `git.files`) and update only
-    /// if it changed. Returns `true` iff that column was different. Does NOT
-    /// rebuild rows — the [`Self::refresh_git_state`] orchestrator does that once
-    /// across all columns.
-    ///
-    /// **Mtime short-circuit.** Before the gix status walk + branch read, stat
-    /// `.git/index` + `.git/HEAD` and compare against this column's cache from
-    /// the last successful call. When both match, the inputs to `git status` are
-    /// bit-identical and we return false immediately — on a 100k-file tree the
-    /// walk costs real CPU, so skipping it on the idle path drops background load
-    /// to near zero. The cache is intentionally scoped to *this* poll; the
-    /// event-driven `refresh_listing` path never consults it (working-tree edits
-    /// move file mtimes but NOT `.git/index`/`HEAD`, so a hit there would miss
-    /// the ` M filename` markers refresh exists to surface).
-    pub(super) fn refresh_git_state_for(&mut self, side: Side) -> bool {
-        self.read_worktree_lock(side);
-        let key = self.compute_git_mtime_key_fast(side);
-        // A throttled working-tree change (refresh_listing deferred its
-        // invalidation) forces a re-walk: the mtime key can't see an unstaged
-        // edit, so honouring this flag is the only thing that converges a stale
-        // ` ~`/clean marker without waiting for a chdir.
-        let force_rewalk = self.take_rewalk(side);
-        let settled =
-            !force_rewalk && key.is_some() && key == self.col(side).git_cache.git_poll_cache;
-        if settled && !self.excludes_need_a_walk(side) {
-            return false;
-        }
-        // A re-walk is warranted (mtime moved, or `force_rewalk` — a working-tree
-        // edit the mtime key can't see). `git_file_statuses_cached` hands it to
-        // the background worker and returns the CURRENT (stale-but-same-repo)
-        // markers rather than blanking the cache, so the dirty star + gutter hold
-        // steady until `apply_git_worker_result` swaps in the fresh walk. Nulling
-        // here is what made the status bar flicker under worktree churn.
-        let listing_dir = self.col(side).listing.dir.clone();
-        let new_git_files =
-            self.git_file_statuses_cached(side, &listing_dir, force_rewalk || settled);
-        let new_git_info = self.compute_git_info_fast(side);
-        // Stash on success so the next idle poll skips the subprocesses.
-        self.col_mut(side).git_cache.git_poll_cache = key;
-        if new_git_info == self.col(side).git.info && new_git_files == self.col(side).git.files {
-            return false;
-        }
-        self.col_mut(side).git.set(new_git_info, new_git_files);
-        true
+    /// Look at one column's repository on this thread, with no git worker there
+    /// to look elsewhere. Whether what it shows changed ([`Self::take_look`]).
+    fn refresh_git_state_for(&mut self, side: Side) -> bool {
+        let look = self.look_here(side);
+        look.is_some_and(|look| self.take_look(side, &look))
     }
 
     /// Whether an exclude file changed since the walk `side` shows, which its
     /// key can't tell. The worker looks, and walks if one did: the user's own
     /// may be on a mount that doesn't answer, so this thread reads none (#2558).
     /// With no worker the look is made here, as the walk is.
-    fn excludes_need_a_walk(&mut self, side: Side) -> bool {
+    pub(super) fn excludes_need_a_walk(&mut self, side: Side) -> bool {
         let available = self.git_worker_available;
         let project = self.active;
         let cache = &mut self.col_mut(side).git_cache;
@@ -181,13 +266,46 @@ impl AppState {
         false
     }
 
-    /// Whether `side`'s cached statuses are `repo_root`'s, walked at the key its
-    /// files have now.
-    fn git_status_cache_is_current(&self, side: Side, repo_root: &Path) -> bool {
-        let key = self.compute_git_mtime_key_fast(side);
+    /// Whether `side`'s cached statuses are `repo_root`'s, walked at `key`.
+    pub(super) fn holds_status(
+        &self,
+        side: Side,
+        repo_root: &Path,
+        key: Option<(SystemTime, SystemTime)>,
+    ) -> bool {
         let cached = self.col(side).git_cache.git_status_cache.as_ref();
         cached
             .is_some_and(|c| c.repo_root == repo_root && key == Some((c.index_mtime, c.head_mtime)))
+    }
+
+    /// [`Self::queue_status_walk`], or, while a look at the repository is out,
+    /// put the walk off until it lands: on a lost disk it would hold the one git
+    /// worker for every repository.
+    fn walk_once_answered(&mut self, side: Side) {
+        if self.awaits_a_look(side) {
+            self.col_mut(side).git_cache.pending_worktree_rewalk = true;
+            self.ask_for_looks(true);
+        } else {
+            self.queue_status_walk(side);
+        }
+    }
+
+    /// Ask the git worker to walk the status of the repository `side` is in.
+    pub(in crate::app) fn queue_status_walk(&mut self, side: Side) {
+        let project = self.active;
+        let cache = &mut self.col_mut(side).git_cache;
+        if let Some(repo_root) = cache.current_repo_root.clone() {
+            cache.walked_here = true;
+            cache.ask_for_a_walk(repo_root, project, side);
+        }
+    }
+
+    /// Put what a walk without the worker found in `side`'s cache.
+    pub(super) fn install_walk(&mut self, side: Side, walk: Walk) {
+        let cache = &mut self.col_mut(side).git_cache;
+        cache.walked_here = true;
+        cache.git_status_cache = walk.status;
+        cache.excludes = walk.excludes;
     }
 
     /// Get the file-status map for `canonical` in `side`'s column, using that
@@ -208,20 +326,21 @@ impl AppState {
     /// the CURRENT cache's markers (stale but same-repo), NOT an empty map, and
     /// does not clear the cache — [`Self::apply_git_worker_result`] swaps in the
     /// fresh entries when the walk lands.
+    ///
+    /// `key` is the freshness key as just read; this reads nothing itself with a
+    /// worker there.
     pub fn git_file_statuses_cached(
         &mut self,
         side: Side,
         canonical: &Path,
         force: bool,
+        key: Option<(SystemTime, SystemTime)>,
     ) -> std::collections::HashMap<String, crate::ui::list_view::GitFileStatus> {
         let Some(repo_root) = self.col(side).git_cache.current_repo_root.clone() else {
             // Not in a repo — nothing to do, no cache to maintain.
             return std::collections::HashMap::new();
         };
-        // Decide whether to reuse the cached raw output.
-        let reuse = self.git_status_cache_is_current(side, &repo_root);
-        if force || !reuse {
-            let mtimes = self.compute_git_mtime_key_fast(side);
+        if force || !self.holds_status(side, &repo_root, key) {
             // A walk is needed. The `git status` spawn walks the entire index
             // (200-500 ms on a ~110k-file repo) and would block the UI thread,
             // so hand it to the background worker (stamped with this column's
@@ -231,37 +350,55 @@ impl AppState {
             // (`apply_git_worker_result`). Returning an empty map / nulling here
             // flickers the dirty star + gutter for the ~1 poll the walk takes
             // under worktree churn.
-            self.col_mut(side).git_cache.walked_here = true;
             if self.git_worker_available {
-                let project = self.active;
-                self.col_mut(side)
-                    .git_cache
-                    .ask_for_a_walk(repo_root, project, side);
+                self.queue_status_walk(side);
             } else {
                 // No worker (tests, App::new bootstrap) — walk synchronously and
                 // refill in-band; the fresh entries are immediate, no async
                 // window to flicker.
-                let c = self.col_mut(side);
-                c.git_cache.git_status_cache = None;
-                c.git_cache.excludes = crate::git::excludes::Stamp::of(&repo_root);
-                if let Some(entries) = crate::git::status::repo_status(&repo_root)
-                    && let Some((index_mtime, head_mtime)) = mtimes
-                {
-                    self.col_mut(side).git_cache.git_status_cache = Some(GitStatusCache {
-                        repo_root: repo_root.clone(),
-                        index_mtime,
-                        head_mtime,
-                        entries,
-                    });
-                }
+                self.install_walk(side, walk_status(&repo_root, key));
             }
         }
-        // Re-filter the cached repo-wide entries to this listing dir's prefix — no
-        // repo re-walk needed (the cache survives chdir within the repo). On the
-        // async path this is the previous (stale-but-same-repo) snapshot; with no
-        // cache yet (first walk / just switched repos) it's empty — the correct
-        // "nothing to show yet".
-        let Some(cache) = self.col(side).git_cache.git_status_cache.as_ref() else {
+        self.listed_statuses(side, canonical)
+    }
+
+    /// Bring `side` to its listing `canonical`, just read again: the status map
+    /// and the branch to show. `walk` asks for a walk now. With a git worker
+    /// nothing is read here: the poll sees to the branch, and to the walk when
+    /// this asks for none.
+    pub(super) fn git_beside_listing(
+        &mut self,
+        side: Side,
+        canonical: &Path,
+        walk: bool,
+    ) -> (
+        Option<String>,
+        std::collections::HashMap<String, crate::ui::list_view::GitFileStatus>,
+    ) {
+        if self.git_worker_available {
+            if walk {
+                self.walk_once_answered(side);
+            }
+            let files = self.listed_statuses(side, canonical);
+            return (self.shown_branch(side), files);
+        }
+        let key = self.compute_git_mtime_key_fast(side);
+        let files = self.git_file_statuses_cached(side, canonical, walk, key);
+        (self.compute_git_info_fast(side), files)
+    }
+
+    /// The status `side` holds, filtered to the listing dir `canonical` — no
+    /// repo re-walk (the cache survives chdir within the repo). With a git
+    /// worker this can be the previous (stale-but-same-repo) snapshot; with none
+    /// held yet (first walk / just switched repos) it's empty — the correct
+    /// "nothing to show yet".
+    pub(super) fn listed_statuses(
+        &self,
+        side: Side,
+        canonical: &Path,
+    ) -> std::collections::HashMap<String, crate::ui::list_view::GitFileStatus> {
+        let gc = &self.col(side).git_cache;
+        let (Some(_), Some(cache)) = (&gc.current_repo_root, &gc.git_status_cache) else {
             return std::collections::HashMap::new();
         };
         let prefix = canonical
@@ -272,9 +409,18 @@ impl AppState {
         crate::git::status::map_to_listing(&cache.entries, &prefix)
     }
 
+    /// `side`'s branch as last read, with its dirty `*`: what
+    /// [`Self::compute_git_info_fast`] says, reading nothing.
+    pub fn shown_branch(&self, side: Side) -> Option<String> {
+        let cache = &self.col(side).git_cache;
+        cache.current_repo_root.as_ref()?;
+        let branch = cache.branch.clone()?;
+        Some(self.branch_with_dirty(side, branch))
+    }
+
     /// Compute `side`'s `git_info` display string (`main`, `main*`, `abc1234`,
-    /// or `None` outside a repo) from cached state without spawning any
-    /// subprocesses.
+    /// or `None` outside a repo), reading `HEAD`: for startup, a column just
+    /// opened and an `App` with no git worker, not for the running loop.
     ///
     /// - Branch comes from gix (`head_name` / `head_id`), resolving
     ///   worktree/submodule gitlinks, packed refs, and detached HEAD.
@@ -282,49 +428,42 @@ impl AppState {
     ///   [`Self::git_file_statuses_cached`] for *this* column.
     pub fn compute_git_info_fast(&mut self, side: Side) -> Option<String> {
         let repo_root = self.col(side).git_cache.current_repo_root.clone()?;
-        let branch = self.cached_head_branch(side, &repo_root)?;
+        let branch = self.cached_head_branch(side, &repo_root);
+        self.col_mut(side).git_cache.branch.clone_from(&branch);
+        Some(self.branch_with_dirty(side, branch?))
+    }
+
+    /// `branch` with `*` after it when the status `side` holds has changes.
+    pub(super) fn branch_with_dirty(&self, side: Side, branch: String) -> String {
+        let gc = &self.col(side).git_cache;
         // Only trust the raw cache for the dirty marker if it was captured for
         // *this* repo — without the filter a worktree switch left the bar
         // showing the previous worktree's dirty state for a frame.
-        let dirty = self
-            .col(side)
-            .git_cache
+        let dirty = gc
             .git_status_cache
             .as_ref()
-            .filter(|c| c.repo_root == repo_root)
+            .filter(|c| Some(&c.repo_root) == gc.current_repo_root.as_ref())
             .is_some_and(|c| !c.entries.is_empty());
-        Some(if dirty { format!("{branch}*") } else { branch })
+        if dirty { format!("{branch}*") } else { branch }
     }
 
     /// Branch-display string for `repo_root`, memoized by `HEAD`'s mtime in
-    /// `side`'s [`super::GitCache::head_branch_cache`] so `gix::open` only fires
-    /// when `HEAD` is rewritten (checkout / branch-switch / detached-HEAD
-    /// commit). When `HEAD` can't be stat'd we skip the cache and re-resolve.
+    /// `side`'s [`super::GitCache::head_branch_cache`] ([`read_head_branch`]).
     fn cached_head_branch(&mut self, side: Side, repo_root: &Path) -> Option<String> {
-        let head_mtime = self
-            .col(side)
-            .git_cache
-            .current_gitdir
-            .as_ref()
-            .and_then(|d| std::fs::metadata(d.join("HEAD")).ok())
-            .and_then(|m| m.modified().ok());
-        if let Some(mtime) = head_mtime
-            && let Some((cached_root, cached_mtime, branch)) =
-                self.col(side).git_cache.head_branch_cache.as_ref()
-            && cached_root == repo_root
-            && *cached_mtime == mtime
-        {
-            return Some(branch.clone());
+        let gc = &mut self.col_mut(side).git_cache;
+        let (branch, remember) = read_head_branch(
+            repo_root,
+            gc.current_gitdir.as_deref(),
+            gc.head_branch_cache.as_ref(),
+        );
+        if remember.is_some() {
+            gc.head_branch_cache = remember;
         }
-        let branch = crate::git::discovery::head_branch(repo_root)?;
-        if let Some(mtime) = head_mtime {
-            self.col_mut(side).git_cache.head_branch_cache =
-                Some((repo_root.to_path_buf(), mtime, branch.clone()));
-        }
-        Some(branch)
+        branch
     }
 
-    /// The hot-path (1 Hz poll) freshness key for `side` —
+    /// The 1 Hz poll's freshness key for `side`, read on this thread, so not for
+    /// the running loop, whose looks take theirs ([`super::GitLook`]) —
     /// [`crate::git::status::poll_key`] over the `current_gitdir` /
     /// `current_config_path` resolved once at chdir, so this never opens gix;
     /// it's pure `lstat` + `modified()`.
@@ -342,55 +481,56 @@ impl AppState {
         )
     }
 
-    /// Set `side`'s `current_repo_root` and the derived `current_gitdir`
-    /// together so they never drift. The gitdir resolution (gix) follows a
-    /// linked worktree's `.git` *file* to its real gitdir. Early-returns when
-    /// the repo root is unchanged, so the gix repo-open only fires when actually
-    /// crossing into a different repo.
-    pub(super) fn set_repo_root(&mut self, side: Side, repo_root: Option<std::path::PathBuf>) {
+    /// Set `side`'s `current_repo_root` and what follows from it
+    /// ([`RepoPlace`]). Early-returns when the repo root is unchanged, so the
+    /// gix repo-open only fires when actually crossing into a different repo.
+    pub(super) fn set_repo_root(&mut self, side: Side, repo_root: Option<PathBuf>) {
         if self.col(side).git_cache.current_repo_root == repo_root {
             return;
         }
-        // Resolve the gitdir before borrowing `col_mut` (it doesn't touch self).
-        let gitdir = repo_root.as_deref().and_then(crate::git::discovery::gitdir);
-        let config_path = gitdir
-            .as_deref()
-            .and_then(crate::git::discovery::shared_config_path);
-        let c = self.col_mut(side);
-        c.git_cache.current_config_path = config_path;
-        c.git_cache.excludes = crate::git::excludes::Stamp::default();
-        c.git_cache.current_gitdir = gitdir;
-        c.git_cache.current_repo_root = repo_root;
-        self.read_worktree_lock(side);
+        let place = repo_root.as_deref().map_or_default(RepoPlace::read);
+        self.enter_repo(side, repo_root, place);
     }
 
-    /// Read whether `side`'s worktree is locked into its git cache, where the
-    /// git segment's menu looks. A lock is a file beside the gitdir's `HEAD`,
-    /// so the poll's mtime key can't see one come or go: it is read on every
-    /// poll, one `stat`, before the key short-circuits.
-    fn read_worktree_lock(&mut self, side: Side) {
-        let locked = self
-            .col(side)
-            .git_cache
-            .current_gitdir
-            .as_deref()
-            .is_some_and(crate::git::worktree::is_locked);
-        self.col_mut(side).git_cache.worktree_locked = locked;
+    /// Set `side`'s repo root and its already resolved `place` together, so
+    /// they never drift, and forget the last repo's exclude files. A no-op when
+    /// the root is unchanged.
+    pub(super) fn enter_repo(&mut self, side: Side, repo_root: Option<PathBuf>, place: RepoPlace) {
+        let gc = &mut self.col_mut(side).git_cache;
+        if gc.current_repo_root == repo_root {
+            return;
+        }
+        gc.current_repo_root = repo_root;
+        gc.current_gitdir = place.gitdir;
+        gc.current_config_path = place.config_path;
+        gc.worktree_locked = place.locked;
+        gc.excludes = Stamp::default();
+        gc.branch = None;
+        gc.looked_at = None;
     }
 
     /// Resolve + cache `side`'s active repo root (and gitdir) for `canonical`,
-    /// called on every chdir of that column. Also wipes the raw-status cache
-    /// when crossing into a *different* repo (worktree switch), so the dirty
-    /// marker doesn't briefly reflect the previous worktree.
+    /// for a column that didn't get there by opening a folder
+    /// ([`Self::install_folder`]).
     pub fn update_repo_root(&mut self, side: Side, canonical: &Path) {
         let repo_root = find_repo_root(canonical);
-        if let Some(new_root) = repo_root.as_ref()
-            && let Some(c) = self.col(side).git_cache.git_status_cache.as_ref()
-            && &c.repo_root != new_root
-        {
-            self.col_mut(side).git_cache.git_status_cache = None;
-        }
+        self.drop_status_of_another_repo(side, repo_root.as_deref());
         self.set_repo_root(side, repo_root);
+    }
+
+    /// Wipe the raw-status cache when `side` crosses into a *different* repo
+    /// (worktree switch), so the dirty marker doesn't briefly reflect the
+    /// previous worktree.
+    pub(super) fn drop_status_of_another_repo(&mut self, side: Side, repo_root: Option<&Path>) {
+        let gc = &mut self.col_mut(side).git_cache;
+        if let Some(root) = repo_root
+            && gc
+                .git_status_cache
+                .as_ref()
+                .is_some_and(|c| c.repo_root != root)
+        {
+            gc.git_status_cache = None;
+        }
     }
 }
 

@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 use crossterm::event::{KeyCode, KeyEvent};
 
+use super::state::folder::{Seek, Want};
 use super::{App, Effect, HarpoonMenu, Prompt, PromptKind};
 use crate::state::Harpoon;
 
@@ -173,11 +174,10 @@ impl App {
         }
     }
 
-    /// `H<digit>` — jump to slot N. Cursor-land semantics: chdir to
-    /// the file's parent and place the cursor on it (or chdir into
-    /// the directory if the slot is a directory). The user picks
-    /// the verb (Enter, V, ^a s) afterwards. Missing-on-disk → flash
-    /// and bail; we don't auto-prune (the user might be mid-rebase).
+    /// `H<digit>` — jump to slot N: open the file's folder with the cursor on
+    /// it, or the slot itself when it is a folder. The user picks the verb
+    /// (Enter, V, ^a s) afterwards. A slot that is gone from disk is said to
+    /// be, and stays in the list (the user might be mid-rebase).
     pub fn harpoon_jump(&mut self, slot: u8) -> Vec<Effect> {
         let Some(h) = self.state.cur().harpoon.as_ref() else {
             self.state
@@ -188,61 +188,41 @@ impl App {
             self.state.flash_info(format!("harpoon: slot {slot} empty"));
             return Vec::new();
         };
-        // A slot inside an archive can't pass `exists` — its bytes are an index
-        // entry, and the archive may not even be mounted right now. The chdir
-        // itself mounts what it needs, so let it try.
+        // A slot inside an archive isn't on disk — its bytes are an index
+        // entry, and the archive may not even be mounted right now. The effect
+        // screen mounts what it needs.
         let in_archive = self.state.mounts.contains(&target)
             || super::archive::archive_ancestor_of(&target).is_some();
-        if !target.exists() && !in_archive {
-            self.state.flash_error(format!(
-                "harpoon: gone — {}",
-                target.file_name().map_or_else(
-                    || target.display().to_string(),
-                    |n| n.to_string_lossy().into_owned(),
-                )
-            ));
-            return Vec::new();
+        let on_ok = Some(format!("harpoon[{slot}]"));
+        if !in_archive {
+            return self
+                .ask_for_folder(Want {
+                    on_ok,
+                    ..Want::new(target, Seek::Lists, "harpoon")
+                })
+                .map(Effect::FileOp)
+                .into_iter()
+                .collect();
         }
-        let is_dir = if in_archive {
-            // A member's kind lives in the index, and only while it's mounted.
-            // Unmounted, land next to it rather than guess — one keystroke from
-            // either answer, and never wrong.
-            self.state
-                .mounts
-                .resolve(&target)
-                .and_then(|(mount, inner)| mount.index.is_dir(&inner).then_some(()))
-                .is_some()
-        } else {
-            target.is_dir()
-        };
-        let (chdir_to, focus) = if is_dir {
+        // A member's kind lives in the index, and only while it's mounted.
+        // Unmounted, land next to it rather than guess — one keystroke from
+        // either answer, and never wrong.
+        let mounted = self.state.mounts.resolve(&target);
+        let is_dir = mounted.is_some_and(|(mount, inner)| mount.index.is_dir(&inner));
+        let (path, focus) = if is_dir {
             (target, None)
         } else if let Some(parent) = target.parent() {
-            (parent.to_path_buf(), Some(target.clone()))
+            (parent.to_path_buf(), Some(target))
         } else {
             self.state.flash_error("harpoon: slot has no parent dir");
             return Vec::new();
         };
-        if in_archive {
-            // Through the effect screen, which mounts the archive first when
-            // nothing has it open — the inline chdir below can't.
-            return vec![Effect::ChangeDir {
-                path: chdir_to,
-                focus,
-                on_ok: Some(format!("harpoon[{slot}]")),
-                err_prefix: "harpoon chdir",
-            }];
-        }
-        if let Err(e) = self.state.chdir(&chdir_to) {
-            self.state.flash_error(format!("harpoon chdir: {e:#}"));
-            return Vec::new();
-        }
-        if let Some(p) = focus {
-            self.state.focus_on_path(&p);
-        }
-        self.state.rebuild_rows();
-        self.state.flash_info(format!("harpoon[{slot}]"));
-        Vec::new()
+        vec![Effect::ChangeDir {
+            path,
+            focus,
+            on_ok,
+            err_prefix: "harpoon chdir",
+        }]
     }
 
     /// `Hh` / `gh` — open the harpoon menu overlay. The menu

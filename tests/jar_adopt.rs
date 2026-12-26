@@ -1545,7 +1545,7 @@ fn ctrl_d_with_a_slow_session_jar_keeps_spyc_drawing_and_answering() {
     let mut left = Leftovers(Vec::new());
     let mut first = Spyc::start_from(&spyc, &dirs, &[]);
     left.0.push(first.pid());
-    first.eventually("spyc draws its directory", || first.shows(". menu"));
+    first.eventually("spyc draws its directory", || first.shows("<Empty>"));
     let mut proxy = Proxy::start(
         &dirs,
         &[(

@@ -24,9 +24,6 @@ use crate::app::state::ProjectId;
 
 /// Encoded image limit, shared by file and transcript reads.
 pub const MAX_IMAGE_BYTES: u64 = crate::state::transcript_images::MAX_IMAGE_BYTES;
-/// The decoder's output and working allocations have a separate budget:
-/// compressed byte size alone does not bound raster memory.
-const MAX_DECODE_BYTES: u64 = 256 * 1024 * 1024;
 
 /// A decoded image ready for the overlay: the blittable protocol, the extension
 /// matching the bytes it came from, and the natural pixel size.
@@ -375,15 +372,7 @@ pub fn build_view(
     if bytes.len() as u64 > MAX_IMAGE_BYTES {
         return Err("image exceeds the 64 MiB limit".into());
     }
-    let format =
-        image::guess_format(bytes).map_err(|_| "not a recognized image format".to_string())?;
-    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(16_384);
-    limits.max_image_height = Some(16_384);
-    limits.max_alloc = Some(MAX_DECODE_BYTES);
-    reader.limits(limits);
-    let img = reader.decode().map_err(|e| format!("decode: {e}"))?;
+    let (img, format) = crate::fs::picture::decode(bytes)?;
     let dims = (
         image::GenericImageView::width(&img),
         image::GenericImageView::height(&img),
@@ -753,6 +742,29 @@ mod tests {
         };
         assert_eq!(ext, "png");
         assert_eq!(dims, (2, 3), "dims are the image's own, not the cell box");
+    }
+
+    /// The overlay's footer gives the size of the picture as it is shown, and
+    /// `s`, `o` and `b` keep the bytes as they came (#2484).
+    #[test]
+    fn a_turned_photo_reports_the_size_it_is_shown_at() {
+        use crate::fs::picture::test_pictures::{UPRIGHT, exif, jpeg};
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("photo.jpg");
+        let photo = jpeg(6, exif(6));
+        std::fs::write(&path, &photo).unwrap();
+        let op = ImageOpenOp {
+            path,
+            cols: 40,
+            rows: 20,
+        };
+        let ImageOutcome::Viewed { dims, encoded, .. } =
+            open_image_file(op, Some(Picker::halfblocks()))
+        else {
+            panic!("the photo opens");
+        };
+        assert_eq!(dims, UPRIGHT);
+        assert_eq!(encoded, photo);
     }
 
     /// A file over the cap is refused from its stat, without being read — the

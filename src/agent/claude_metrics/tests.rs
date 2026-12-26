@@ -1,9 +1,13 @@
 use serde_json::{Value, json};
 
-use super::records::{Event, decode};
+use super::records::{self, Event};
 use super::*;
 
 const SESSION: &str = "c1a0de00-0000-4000-8000-000000000001";
+
+fn decode(record: &Value, session: &str) -> Option<Event> {
+    records::decode(record.to_string().as_bytes(), session)
+}
 
 fn time(second: u32) -> String {
     format!("2026-10-13T12:{:02}:{:02}Z", second / 60, second % 60)
@@ -696,6 +700,46 @@ fn only_the_sessions_own_main_thread_counts() {
     for value in [other, sidechain, untagged] {
         assert_eq!(decode(&value, SESSION), None, "{value}");
     }
+}
+
+/// A field that isn't the shape spyc reads is absent, and the rest of its
+/// record counts: `toolUseResult` is an object, a string or a list by tool.
+#[test]
+fn an_odd_shape_costs_a_record_only_that_field() {
+    let bare = decode(&result(1, "call-1", false), SESSION);
+    assert!(bare.is_some());
+    for odd in [
+        json!("Error: no such file"),
+        json!([{"type": "text", "text": "out"}]),
+        json!({"task": "id", "statusChange": ["a", "b"], "evalId": "7"}),
+        json!(vec![0; 10_000]),
+    ] {
+        let mut record = result(1, "call-1", false);
+        record["toolUseResult"] = odd;
+        record["compactMetadata"] = json!(1.5);
+        record["content"] = json!({"text": "<event "});
+        assert_eq!(decode(&record, SESSION), bare, "{record}");
+    }
+    let mut call = assistant(
+        "msg-1",
+        1,
+        usage(1, 2, 3, 4),
+        tool_use("call-1", "Bash", json!("ls")),
+    );
+    call["effort"] = json!({"level": "high"});
+    call["message"]["usage"]["output_tokens"] = json!("4");
+    let Some(Event::Assistant {
+        effort,
+        usage,
+        calls,
+        ..
+    }) = decode(&call, SESSION)
+    else {
+        panic!("{call}");
+    };
+    assert_eq!((effort, usage), (None, None));
+    assert_eq!(calls.len(), 1);
+    assert!(!calls[0].background);
 }
 
 /// The projection keeps labels, counts and ids; every field that carries

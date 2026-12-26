@@ -312,6 +312,7 @@ fn session_persists_and_restores_a_commander_split() {
         // the saved shape.
         let mut fresh = App::test_app(left);
         fresh.restore_vsplit(sv, false);
+        fresh.land_open_folders();
         let b = fresh
             .state
             .active_project()
@@ -359,6 +360,7 @@ fn a_split_whose_column_was_inside_an_archive_still_restores() {
             right_column: None,
         };
         app.restore_vsplit(&inside, false);
+        app.land_open_folders();
 
         assert!(
             app.state.active_project().vsplit.is_some(),
@@ -408,6 +410,7 @@ fn restore_vsplit_drops_blank_split_and_clamps_width() {
             right_column: None,
         };
         app.restore_vsplit(&gone, false);
+        app.land_open_folders();
         assert!(
             app.state.active_project().vsplit.is_none(),
             "gone preview → no split"
@@ -430,6 +433,7 @@ fn restore_vsplit_drops_blank_split_and_clamps_width() {
             right_column: None,
         };
         app.restore_vsplit(&ok, false);
+        app.land_open_folders();
         assert_eq!(
             app.state.active_project().vsplit.map(|v| v.width_pct),
             Some(80),

@@ -100,7 +100,7 @@ impl DiskTreeStream {
             self.folds.depth,
             self.done,
         );
-        view.lines = crate::ui::disk_tree::render(&self.listing, &self.rows, &ctx.theme);
+        view.lines = crate::ui::disk_tree::render(&self.listing, &self.rows, &ctx.theme).into();
         view.streaming = !self.done;
         if let Some(anchor) = anchor {
             let same = self

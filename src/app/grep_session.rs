@@ -41,7 +41,7 @@ impl PagerStream for GrepStream {
             match self.rx.try_recv() {
                 Ok(batch) => {
                     for m in &batch {
-                        view.lines.push(Line::from(m.render()));
+                        view.lines.push_back(Line::from(m.render()));
                     }
                     self.count += batch.len();
                     if self.count >= crate::fs::grep::MAX_MATCHES {

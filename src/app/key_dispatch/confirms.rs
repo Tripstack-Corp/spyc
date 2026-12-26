@@ -42,7 +42,7 @@ impl App {
     /// own.
     fn pass_under_the_question(&mut self, key: KeyEvent) -> Vec<Effect> {
         let question = std::mem::replace(&mut self.state.mode, Mode::Normal);
-        let effects = self.handle_key(key).unwrap_or_default();
+        let effects = self.dispatch_key(key).unwrap_or_default();
         if matches!(self.state.mode, Mode::Normal) {
             self.state.mode = question;
         }
@@ -92,7 +92,7 @@ impl App {
             | PromptKind::PaneNewTabCwd
             | PromptKind::PaneRenameTab
             | PromptKind::WorktreeNewBranch
-            | PromptKind::WorktreeDeleteConfirm
+            | PromptKind::WorktreeDeleteConfirm(_)
             | PromptKind::Limit
             | PromptKind::Command
             | PromptKind::ProjectOpen => return None,
@@ -386,7 +386,7 @@ impl App {
                     "{name} not set up — spyc asks again next time (`:hooks on {name}`)"
                 ));
                 self.view.needs_full_repaint = true;
-                return self.handle_key(key).unwrap_or_default();
+                return self.dispatch_key(key).unwrap_or_default();
             }
         }
         self.view.needs_full_repaint = true;

@@ -234,6 +234,19 @@ second producer beside the keyboard. That queue never blocks and shares input's
 Replies go out even while a synchronized update holds the output: a child may
 wait on one before it closes the update.
 
+## A program's modes are read without the engine's lock
+
+The parser worker holds the engine's lock for as long as it parses, and a wake
+looks at every tab of every project, so one busy tab would hold up the loop.
+What a program asked of its terminal (its kitty keyboard flags, application
+cursor keys, bracketed paste, the alternate screen, mouse reports) and whether
+it has a report to take are therefore also kept in one atomic word,
+`pane::modes`, that a key, a paste, a click and a wake read instead. The engine
+publishes that word itself, as the last step of each change and so with its
+lock still held. A frame takes the lock to read the screen, so a key typed at
+output the user has seen is encoded by the modes set before that output. One
+word, not one atomic a mode, so no reader sees half of a change.
+
 ## Keys for a program that asks for the kitty keyboard protocol
 
 <!-- SPYC-TRAP: kitty-keys-follow-the-owner -->

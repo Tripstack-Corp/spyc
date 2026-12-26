@@ -306,7 +306,8 @@ fn jump_prompt_flashes_on_bad_path() {
         let mut app = App::test_app(tmp.path().to_path_buf());
         let mut p = Prompt::simple(PromptKind::Jump, "jump: ");
         p.buffer = "/no/such/path/xyz123".to_string();
-        app.dispatch_prompt(p);
+        let jump = app.dispatch_prompt(p);
+        app.open_folders(jump);
         assert!(
             app.flash_text().unwrap_or_default().contains("jump"),
             "a typo'd jump target must flash, not silently no-op"
@@ -513,6 +514,7 @@ fn the_harness_prelude_names_what_it_imports() {
 }
 
 mod agent_approval;
+mod agent_board;
 mod agent_hint;
 mod agent_readiness;
 mod agent_spawn;
@@ -523,7 +525,15 @@ mod autosave;
 mod autosave_worker;
 mod away_recap;
 mod blocked_label;
+mod board_background;
+mod board_checkouts;
+mod board_later;
+mod board_news;
+mod board_places;
 mod branch_diff;
+mod claimed_files;
+mod claims_pressed;
+mod claims_shown;
 mod claude_home;
 mod clicks;
 mod codex_home;
@@ -535,6 +545,8 @@ mod cwd_file;
 mod disk_tree;
 mod esc_guard;
 mod focused_column;
+mod folder_opening;
+mod git_looks;
 mod handover;
 mod harpoon_columns;
 mod history_editor;
@@ -564,16 +576,19 @@ mod jump_default;
 mod kitty_keys;
 mod list_double_click;
 mod manifest_v2;
+mod many_agents;
 mod mcp;
 mod mcp_answers;
 mod mcp_bind;
 mod never_twice;
+mod no_colour;
 mod pager_click_away;
 mod pager_resize;
 mod pager_tail;
 mod pane;
 mod pane_fork;
 mod pane_info;
+mod pane_sizes;
 mod path_clicks;
 mod per_column;
 mod pick_jump;
@@ -616,10 +631,13 @@ mod unseen_ends;
 mod unseen_questions;
 mod upgrade_answers;
 mod view_chords;
+mod view_keys;
+mod view_own_keys;
 mod vsplit;
 mod why_status;
 mod writes_to_pane;
 mod yank_dir;
+mod yank_lines;
 
 mod session_restore;
 mod shell_agents;

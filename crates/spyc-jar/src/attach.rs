@@ -29,19 +29,21 @@ use std::borrow::Cow;
 use std::io::Write;
 use std::os::fd::AsFd;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use rustix::termios::{self, OptionalActions};
 
-use crate::client::{Client, Outbox, Receiver, Refusal, UnknownKind, Unsplit, met_in};
+use crate::client::{Client, Outbox, Receiver, Refusal, UnknownKind, Unsent, Unsplit, met_in};
 use crate::proto::{Msg, Role, reason};
 use crate::state::{OWNER_LEFT, OwnerLeft};
 
 mod typed;
+mod window;
 use typed::{EndsWith, Typed};
+use window::Window;
 
 /// How long `attach` waits to reach its jar.
 const ATTACH_WAIT: Duration = Duration::from_secs(5);
@@ -135,24 +137,6 @@ fn size() -> (u16, u16) {
     termios::tcgetwinsize(std::io::stdout().as_fd()).map_or((24, 80), |w| (w.ws_row, w.ws_col))
 }
 
-/// The size an attach starts with: 24 rows or 80 columns for a side that
-/// reads as 0, as a serial console's does (#1866).
-const fn usable((rows, cols): (u16, u16)) -> (u16, u16) {
-    (
-        if rows == 0 { 24 } else { rows },
-        if cols == 0 { 80 } else { cols },
-    )
-}
-
-const fn resize((rows, cols): (u16, u16)) -> Msg {
-    Msg::Resize {
-        rows,
-        cols,
-        px_w: 0,
-        px_h: 0,
-    }
-}
-
 /// What ends a connection, told to the relay by the thread that saw it.
 enum Ended {
     /// The relay is over, and why.
@@ -165,23 +149,21 @@ enum Ended {
 /// The connection keys and sizes go out on, `None` between connections.
 type Link = Arc<Mutex<Option<Connected>>>;
 
-/// A connection in use, and what the window's size read as when this
-/// connection last sent one: kept with the connection, so a resize the last
-/// one missed is seen as one by the next (#2525).
+/// A connection in use, and the window as this connection last told it: kept
+/// with the connection, so a resize the last one missed is seen as one by the
+/// next (#2525).
 struct Connected {
     tx: Outbox,
     typed: Arc<Typed>,
-    size: (u16, u16),
+    window: Window,
 }
 
 impl Connected {
-    /// Send the window's size when it isn't the one last sent. One that can't
-    /// go is left for the next look.
-    fn send_resize(&mut self) {
-        let now = size();
-        if now != self.size && self.tx.send(&resize(now)).is_ok() {
-            self.size = now;
-        }
+    /// Look at the window, which `changed` since the last look or didn't, and
+    /// tell the jar what it must hear.
+    fn look_at_window(&mut self, changed: bool) {
+        self.window
+            .look(size(), changed, |msgs| self.tx.send_all(msgs));
     }
 }
 
@@ -234,8 +216,8 @@ fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<Cow<'static, str>> {
         let left = typed.finish(WRITE_STALL);
         // The terminal is still raw here: a line ends in `\r\n`.
         let unsent = tx.close_and_wait(WRITE_STALL);
-        if !unsent.is_empty() {
-            eprint!("[{unsent}]\r\n");
+        if let Some(said) = said_unsent(unsent) {
+            eprint!("[{said}]\r\n");
         }
         match end {
             Ended::Leave(why) if left > 0 && why != EXITED => {
@@ -250,6 +232,14 @@ fn relay(socket: &Path, token: &[u8]) -> anyhow::Result<Cow<'static, str>> {
         }
     }
     Ok("ended".into())
+}
+
+/// What the client says of the frames it never sent: those whose loss loses
+/// something, as a quit says ([`Unsent::lost`]). A session that detaches
+/// closes with the last output shown but not yet acknowledged.
+fn said_unsent(unsent: Unsent) -> Option<String> {
+    let lost = unsent.lost();
+    (!lost.is_empty()).then(|| lost.to_string())
 }
 
 /// Begin connection `n`: name the terminal, replay what it hasn't shown, give
@@ -267,8 +257,8 @@ fn start(
         Ok(halves) => halves,
         Err(Unsplit { mut rx, error }) => return Err(set_up_failed(&mut rx, error)),
     };
-    let size = match send_start(&tx, written) {
-        Ok(size) => size,
+    let window = match send_start(&tx, written) {
+        Ok(window) => window,
         Err(e) => return Err(set_up_failed(&mut rx, e)),
     };
     let typed = Arc::new(Typed::default());
@@ -284,12 +274,12 @@ fn start(
     let (sending, out) = (Arc::clone(&typed), tx.clone());
     crate::threads::start("attach-typed", move || sending.send_on(&out))
         .context("a thread for what is typed")?;
-    Ok(Connected { tx, typed, size })
+    Ok(Connected { tx, typed, window })
 }
 
-/// What a connection starts with: the terminal, the replay and the window's
-/// size, which it returns as the terminal reads.
-fn send_start(tx: &Outbox, written: &AtomicU64) -> std::io::Result<(u16, u16)> {
+/// What a connection starts with: the terminal, the replay and the window,
+/// which it returns as it told it.
+fn send_start(tx: &Outbox, written: &AtomicU64) -> std::io::Result<Window> {
     // What kind of terminal this is, sent before any input: the program reads
     // it once a terminal attaches (spyc routes OSC 52 and 9 by it).
     tx.send(&Msg::SetInfo {
@@ -304,9 +294,9 @@ fn send_start(tx: &Outbox, written: &AtomicU64) -> std::io::Result<(u16, u16)> {
     tx.send(&Msg::Ack { offset: from })?;
     // The jar tells its program this owner attached (`attached`), and the
     // program repaints for it; this terminal's size is all it needs from here.
-    let size = size();
-    tx.send(&resize(usable(size)))?;
-    Ok(size)
+    let window = Window::starting(size());
+    tx.send(&window.first())?;
+    Ok(window)
 }
 
 /// Why setting up `rx`'s connection failed, read from what the jar sent
@@ -546,17 +536,24 @@ fn input_waits(stdin: &std::io::Stdin) -> bool {
     }
 }
 
-/// Size changes, polled: a SIGWINCH handler would need `unsafe`. Between
-/// connections nothing is looked at, so the next one finds the change. A
-/// window squeezed to nothing is sent as it reads: its program draws for it.
+/// The window's changes, looked at every [`SIZE_POLL`]: its size, and whether
+/// a `SIGWINCH` came, since a window back at its size has changed too
+/// (`window.rs`). Called before the first size is read, so none is missed.
+/// Between connections nothing is looked at, so the next one finds the change.
 fn relay_size(link: &Link) -> anyhow::Result<()> {
     let link = Arc::clone(link);
+    let changed = Arc::new(AtomicBool::new(false));
+    // Refused, the size alone is looked at.
+    let _ = signal_hook::flag::register(signal_hook::consts::SIGWINCH, Arc::clone(&changed));
     crate::threads::start("attach-size", move || {
+        crate::hear_window_changes();
         loop {
             std::thread::sleep(SIZE_POLL);
             crate::pause::at("attach-size-look");
             if let Some(connected) = lock(&link).as_mut() {
-                connected.send_resize();
+                // Taken before the size is read: a change after it is found at
+                // the next look.
+                connected.look_at_window(changed.swap(false, Ordering::SeqCst));
             }
             crate::pause::at("attach-size-looked");
         }
@@ -615,7 +612,27 @@ fn reconnect(
 
 #[cfg(test)]
 mod tests {
-    use super::detaches;
+    use super::{Unsent, detaches, said_unsent};
+    use crate::proto::{Msg, encode};
+
+    /// Output shown but not acknowledged as the session went, and a ping it
+    /// never took, lose nothing: a detach says nothing of them. Typed input
+    /// that never went is said, alone.
+    #[test]
+    fn only_what_is_lost_is_said_at_a_detach() {
+        let kind = |msg: &Msg| encode(msg)[4];
+        let ack = kind(&Msg::Ack { offset: 1 });
+        let ping = kind(&Msg::Ping { n: 1 });
+        let input = kind(&Msg::Input {
+            bytes: b"x".to_vec(),
+        });
+        assert_eq!(said_unsent(Unsent(vec![])), None);
+        assert_eq!(said_unsent(Unsent(vec![ack, ack, ping])), None);
+        assert_eq!(
+            said_unsent(Unsent(vec![ack, input, ack])),
+            Some(format!("1 frame not sent: kind {input} \u{d7}1"))
+        );
+    }
 
     /// `^\` detaches alone, or last of the first read, and never as part of a
     /// paste, whole, or cut before its end's mark.

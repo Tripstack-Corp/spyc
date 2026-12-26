@@ -849,7 +849,7 @@ fn a_pop_up_counts_keys_from_after_its_frame_is_written() {
         body.find(needle)
             .unwrap_or_else(|| panic!("render_frame names {needle}"))
     };
-    let written = at("EndSynchronizedUpdate)");
+    let written = at("Write::flush(terminal");
     let counted = at("inputs_read");
     let noted = at("note_frame_drawn(");
     assert!(

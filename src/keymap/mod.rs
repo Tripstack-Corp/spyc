@@ -4,13 +4,15 @@
 //! `'{a-z}`), search (`/`, `n`), and user-defined maps from `.spycrc` (parsed
 //! by the `config::dsl` module). Operators (e.g. `d{motion}`) are not modelled.
 //! The rows of an object's menu (`.`, `^a .`, a right-click) are `menu`'s, and
-//! the key each names under the user's bindings is `live_key`'s.
+//! the key each names under the user's bindings is `live_key`'s; the few keys
+//! the prompt row and `?` name for each view are `view_keys`'s.
 
 pub mod action;
 pub mod live_key;
 pub mod menu;
 pub mod resolver;
 pub mod user;
+pub mod view_keys;
 
 pub use action::Tier;
 pub use action::{Action, ProjectAction};

@@ -203,11 +203,9 @@ impl App {
         self.open_on_stand_in(tab, (command, cwd), host, (stand_in, size))
     }
 
+    /// A stand-in runs nothing, so no strip shows under it.
     fn stand_in_size(&self) -> (u16, u16) {
-        Self::pane_spawn_size(
-            self.effective_pane_pct(),
-            self.state.active_project().config.layout.status_position,
-        )
+        self.tab_start_size(crate::state::sessions::AgentKind::Other)
     }
 
     /// `tab` opened on `stand_in`, of that size, a restart of it running

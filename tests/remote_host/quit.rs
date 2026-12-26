@@ -29,6 +29,9 @@ mod second_look;
 #[path = "moved_tab.rs"]
 mod moved_tab;
 
+#[path = "as_a_master_starts.rs"]
+mod as_a_master_starts;
+
 /// The queries spyc makes of its terminal, and what this one answers.
 const ANSWERS: &[(&[u8], &[u8])] = &[
     (b"\x1b[6n", b"\x1b[1;1R"),

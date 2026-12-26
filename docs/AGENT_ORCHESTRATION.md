@@ -80,7 +80,7 @@ one that fails on its first request turns the tab from `waiting` to `blocked`.
 | quiet `·` | **idle** |
 | steady **red** square `■` | **blocked** — waiting on you ("needs me") |
 | steady **red** cross `✕` | **error** — a program reported that it failed (OSC 7501); pings as blocked does, and stays until you settle the tab |
-| calm **teal** square `■` | **done** — finished a turn; one that landed while its tab was out of view stays teal until the tab is in view |
+| calm **teal** square `■`, a `◊` in mono | **done** — finished a turn; one that landed while its tab was out of view stays teal until the tab is in view |
 | steady **blue** hollow circle `○` | **waiting** — turn over, but background work the agent started will wake it |
 | `💤` | `^z`-suspended |
 
@@ -101,10 +101,11 @@ sources set it:
   payload sets `"fullyIdle": false` when background tasks, subagents, or
   scheduled jobs remain in flight, so the reporter turns that turn end's `done`
   into `waiting` when work is pending. For Claude, the reporter keeps only how
-  many entries each list had, never their descriptions or commands, and the note
-  reads "1 background task"; for agy, the note reads "background work". The
-  page watch Claude keeps open after publishing or watching an artifact doesn't
-  count: it wakes the agent only when someone comments. When
+  many entries each list had and how many were shells or subagents, never their
+  descriptions or commands, and the note reads "2 shells, 1 helper", or "1
+  background task" for another kind; for agy, the note reads "background work".
+  The page watch Claude keeps open after publishing or watching an artifact
+  doesn't count: it wakes the agent only when someone comments. When
   the work finishes, the agent starts a turn by itself, its turn-start hook
   (`UserPromptSubmit` or `PreInvocation`) reports `working`, and the next `Stop`
   decides again.
@@ -401,7 +402,8 @@ short label from its event (`ReportedStatus::blocked_on`): the tool a
 another server's `mcp__<server>__…` tool, or a `StopFailure`'s
 `stopped: rate limit`. A `permission_prompt` `Notification` names no tool and
 keeps the live block's label. The ping reads `claude needs you: Bash`, the HUD's
-activity row ends in it, and `Space !` flashes `tab 2: Bash`. It goes with the
+activity row ends in it, and `Space !` and the tab's menu give it with its kind
+(`attention::reason`): `tab 2: permission: Bash`. It goes with the
 report that carried it. A screen-scraped wait carries its rule's label
 (`DetectionRule::waits_on`: Codex's `command`, `file edit`, `mcp`, `network`,
 `question`), or for agy the label of the question its dialog asks
@@ -451,6 +453,30 @@ agent in the tab dots' glyphs: blocked (red `■`), then a done not yet seen
 pulses). A project whose agents are idle, or whose done is seen, shows none,
 and a `^z`-suspended agent counts for nothing. The terminal title counts the
 tabs blocked in the projects out of view: `🌶️: spyc (■2) · SAFFRON_CUMIN`.
+
+**The board (#2424).** `Space b` lists every agent in every project, grouped by
+what it needs (`src/app/agent_board.rs`). The agents that need the user are
+`attention::in_order`'s, so the board and `Space !` can't disagree. Why is
+`TabInfo::waiting_for` with its kind in front (`permission: Bash`, `question`,
+`plan`, `error: rate limit`), and an agent's own `blocked` or `waiting` note,
+which stays on the screen here. Nothing is read for that which the dot didn't
+need: no screen, no transcript. A row's branch and worktree are the tab's, as
+`get_spyc_context` gives them, read on a worker for each agent when the board
+opens and after the agent prints (`src/app/agent_board/places.rs`), never on a
+timer.
+
+The same counts end a row (#2427), from the last turn end's hook, or from
+agy's statusline (`TabInfo::background`). A turn that has begun since makes
+them unknown, which shows as no count, never as 0.
+
+**Seen and later (#2426).** `s` on the board clears a finished turn as a look at
+its tab would, with no recap. `<` puts an agent off: `attention::needs_user`
+then says no for it, so `Space !`, the chips and the title all pass it by.
+`pane::tabs::Later` counts what an agent has had to say, each new state and
+each request or finish that follows another like it, and "later" is given to
+one count. So a second permission for the same tool ends it, though the agent
+was blocked throughout, and Claude's `Notification` about the first doesn't. No
+clock ends it. It is kept in memory only.
 
 ---
 
@@ -515,6 +541,21 @@ rebasing. Non-overlapping merges proceed in parallel untouched.
 
 ### Inspecting it
 
+- **The file under the cursor**: the status bar names the agent that claimed it
+  and its tab, `claimed:claude@2`, or `c:claude@2` where the words would cut the
+  path. An agent of another project is `claude@web:2`. Every agent with a claim
+  on the file is named; the short form of several lists their tabs, `c:@2,@web:1`.
+  A bar with no room for that leaves it out. The file's menu (`.`, or a
+  right-click) starts with a row for each that goes to its tab. A claim on a directory or a glob covers the files
+  in it. A file claimed in one worktree is claimed in every other of the same
+  repository, but a claim on a whole checkout is on that one alone, and neither
+  it nor a claim on a folder is on a worktree or submodule kept inside. A name an
+  agent claims from a subdirectory is looked for there and at the checkout's
+  root, and one that is in both is marked on both; a new file, before it is made,
+  goes by its folder. On a link, the claims on what it leads to show too. A claim
+  whose agent has ended isn't shown, nor, once another agent runs in the same
+  shell tab, named as that one's: a shell's agent is named only for claims made
+  after the second it started in. The registry still keeps such a claim.
 - **`:agent registry`** — pager dump of every claim + how many agents are parked
   in a wait. While several projects are open, each claim names the project of
   the tab that owns it.

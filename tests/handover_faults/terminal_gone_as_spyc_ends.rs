@@ -84,6 +84,35 @@ fn a_terminal_closed_just_after_a_detach_is_no_crash() {
     ended_without_a_crash(&world, &mut a);
 }
 
+/// Closed before a `^d` has put it back: the session is handed over all the
+/// same, every tab's program running.
+#[test]
+fn a_terminal_closed_as_a_detach_puts_it_back_still_hands_the_session_over() {
+    let _turn = Turn::take();
+    let (world, fifo) = World::pausing_spyc_at("upgrade.left-loop");
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let home = world.home("ha", TABS);
+    let mut a = Spyc::start_closable(&world, spyc, (&home, &world.project("alpha")));
+    a.wait_drawn("alpha-files.txt");
+    let pid = a.spyc_pid();
+    let before = running(&world, &[(pid, TABS)]);
+    a.type_keys(b"\x04");
+    let gate = hold(&fifo, "spyc has left its loop for the ^d");
+    a.close_terminal();
+    drop(gate);
+    eventually(
+        "spyc ends, its terminal closed",
+        || !alive(pid),
+        || format!("spyc {pid} still runs"),
+    );
+    ended_without_a_crash(&world, &mut a);
+    let own = answered_pid(&world.sessions()[0], "program_pid");
+    let jars: Vec<PathBuf> = before.jars.keys().cloned().collect();
+    wait_owned(&world, &jars, own);
+    nothing_lost(&world, &before, "a terminal closed mid ^d");
+}
+
 /// The same just after `:q`.
 #[test]
 fn a_terminal_closed_just_after_a_quit_is_no_crash() {

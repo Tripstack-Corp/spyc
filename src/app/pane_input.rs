@@ -159,13 +159,14 @@ impl App {
     /// release, so one noted would only swallow a later release of that key,
     /// pressed for a program that asked again.
     pub(super) fn settle_key_event_types(&mut self) -> Vec<Effect> {
-        if !self.key_releases_wanted() {
+        let wanted = self.key_releases_wanted();
+        if !wanted {
             self.view.keys_spyc_took.clear();
         }
         key_event_types_change(
             crate::terminal::keyboard_enhancement_supported(),
             crate::terminal::key_event_types_on(),
-            self.key_releases_wanted(),
+            wanted,
         )
         .into_iter()
         .map(|on| Effect::SetKeyEventTypes { on })

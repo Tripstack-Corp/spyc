@@ -552,6 +552,7 @@ fn reopening_a_closed_project_takes_its_kept_jar_back() {
             closed,
         ))]);
         app.switch_to_pending_project(0);
+        app.land_open_folders();
         assert!(
             app.state.active_project().deferred_tabs.is_empty(),
             "its tab was kept unopened: {:?}",

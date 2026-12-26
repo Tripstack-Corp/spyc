@@ -52,6 +52,14 @@ impl AppState {
         });
     }
 
+    /// Whether the flash is an error. A notice that can wait, waits while it is:
+    /// it may come in the pass that raised the error, before a frame has drawn it.
+    pub fn error_shows(&self) -> bool {
+        self.flash
+            .as_ref()
+            .is_some_and(|flash| matches!(flash.kind, FlashKind::Error))
+    }
+
     /// Note an event of the session's life in its log without flashing it.
     pub fn note_event(&mut self, text: &str) {
         let origin = self.origin();

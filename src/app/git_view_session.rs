@@ -281,7 +281,7 @@ impl GitViewStream {
                 intraline: ctx.intraline,
             },
         );
-        view.lines = rendered.lines;
+        view.lines = rendered.lines.into();
         view.show_line_numbers = rendered.line_numbers;
         view.wrap = rendered.wrap;
         view.streaming = false;

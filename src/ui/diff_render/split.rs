@@ -4,14 +4,13 @@
 
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
-use unicode_segmentation::UnicodeSegmentation;
 
 use super::{
     DiffOpts, FileHighlight, apply_bg, compute_intra, hunk_header_line, pick, prepare_file,
     styled_content, word_hl,
 };
 use crate::git::model::{FileDiff, Hunk, LineOrigin};
-use crate::ui::display_width;
+use crate::ui::hidden;
 use crate::ui::theme::Theme;
 
 /// Column separator for the side-by-side layout, and its display width.
@@ -30,8 +29,9 @@ const MAX_WRAP_ROWS_PER_CELL: usize = 512;
 
 /// Display columns `s` occupies once the pager has expanded its tabs.
 ///
-/// The **single** width metric for the side-by-side layout: both the wrap scan
-/// ([`wrap_spans`]) and the cell padding ([`split_cell_rows`]) measure with this,
+/// The **single** width metric for the side-by-side layout: the wrap scan
+/// ([`wrap_spans`]) measures with this and the cell padding ([`split_cell_rows`])
+/// with the same over a whole row ([`row_tabbed_width`]),
 /// and the layout is only correct while they agree. Two metrics that disagree by
 /// one column produce exactly the raggedness this exists to prevent, so measure
 /// per grapheme cluster and route it through here rather than adding a
@@ -47,9 +47,25 @@ const MAX_WRAP_ROWS_PER_CELL: usize = 512;
 /// out visibly ragged on any tab-indented file (gofmt, Makefiles, plenty of C).
 /// Tabs expand to a fixed width rather than to the next tab stop, which is what
 /// makes a flat `tab_width` per tab exact.
+///
+/// A hidden character counts as the columns of the mark the pager draws for it
+/// (`ui::hidden`).
 fn tabbed_width(s: &str, tab_width: usize) -> usize {
+    hidden::width(s) + tab_fill(s, tab_width)
+}
+
+/// The columns the tabs of `s` take past the one each is measured as.
+fn tab_fill(s: &str, tab_width: usize) -> usize {
     let tabs = s.bytes().filter(|b| *b == b'\t').count();
-    display_width(s) + tabs * tab_width.max(1).saturating_sub(1)
+    tabs * tab_width.max(1).saturating_sub(1)
+}
+
+/// [`tabbed_width`] over a row of spans, for its padding. It is less than their
+/// sum only where a span's edge parts a joiner from its letter: alone it would
+/// be a mark, which the wrap leaves room for, and in the row it isn't.
+fn row_tabbed_width(row: &[Span<'static>], tab_width: usize) -> usize {
+    let tabs = row.iter().map(|s| tab_fill(&s.content, tab_width));
+    hidden::row_width(row) + tabs.sum::<usize>()
 }
 
 pub(super) fn render_file_split(
@@ -84,16 +100,11 @@ pub(super) fn render_file_split(
         let mut i = 0;
         while i < lines.len() {
             if lines[i].origin == LineOrigin::Context {
-                let left_rows = cell(
-                    old_no,
-                    LineOrigin::Context,
-                    styled_content(pick(old_ref, oi, &lines[i].text, theme, None), None, None),
-                );
-                let right_rows = cell(
-                    new_no,
-                    LineOrigin::Context,
-                    styled_content(pick(new_ref, ni, &lines[i].text, theme, None), None, None),
-                );
+                let text = &lines[i].text;
+                let left = styled_content(pick(old_ref, oi, text, theme, None), None, None);
+                let left_rows = cell(old_no, LineOrigin::Context, without_cr(left));
+                let right = styled_content(pick(new_ref, ni, text, theme, None), None, None);
+                let right_rows = cell(new_no, LineOrigin::Context, without_cr(right));
                 push_split_rows(out, left_rows, right_rows, None, None, col_w, theme);
                 old_no += 1;
                 new_no += 1;
@@ -122,6 +133,17 @@ pub(super) fn render_file_split(
             for k in 0..pairs {
                 let has_left = r_lo + k < r_hi;
                 let has_right = a_lo + k < a_hi;
+                // A pair that differs in its line break shows which side has
+                // the carriage return.
+                let ends_cr = |at: usize| lines[at].text.ends_with('\r');
+                let cr_differs = has_left && has_right && ends_cr(r_lo + k) != ends_cr(a_lo + k);
+                let settle = |content| {
+                    if cr_differs {
+                        content
+                    } else {
+                        without_cr(content)
+                    }
+                };
                 let left_rows = if has_left {
                     let word = word_hl(&intra[r_lo + k], theme.diff_word_bg(false));
                     let content = styled_content(
@@ -129,7 +151,7 @@ pub(super) fn render_file_split(
                         theme.diff_row_bg(false),
                         word,
                     );
-                    let rows = cell(old_no, LineOrigin::Remove, content);
+                    let rows = cell(old_no, LineOrigin::Remove, settle(content));
                     old_no += 1;
                     oi += 1;
                     rows
@@ -143,7 +165,7 @@ pub(super) fn render_file_split(
                         theme.diff_row_bg(true),
                         word,
                     );
-                    let rows = cell(new_no, LineOrigin::Add, content);
+                    let rows = cell(new_no, LineOrigin::Add, settle(content));
                     new_no += 1;
                     ni += 1;
                     rows
@@ -156,6 +178,18 @@ pub(super) fn render_file_split(
             }
         }
     }
+}
+
+/// `content` without the carriage return that ends it, half of a Windows line
+/// break: in a cell it would be inside the row, and marked on every line of
+/// such a file.
+fn without_cr(mut content: Vec<Span<'static>>) -> Vec<Span<'static>> {
+    if let Some(last) = content.last_mut()
+        && let Some(text) = last.content.strip_suffix('\r')
+    {
+        last.content = text.to_owned().into();
+    }
+    content
 }
 
 /// Pair the wrapped visual rows of a left and right cell into `split_row`s,
@@ -238,10 +272,7 @@ fn split_cell_rows(
             } else {
                 spans.push(Span::styled(" ".repeat(prefix_w), pad_style));
             }
-            let used: usize = row_spans
-                .iter()
-                .map(|s| tabbed_width(s.content.as_ref(), tab_width))
-                .sum();
+            let used = row_tabbed_width(&row_spans, tab_width);
             spans.extend(row_spans);
             if used < content_w {
                 spans.push(Span::styled(" ".repeat(content_w - used), pad_style));
@@ -339,7 +370,7 @@ pub(super) fn wrap_spans(
             // emoji-presentation sequence (base + U+FE0F: 1 + 0 per char, 2 as
             // a cluster), so it would admit a column the padding then believes
             // is already occupied, and the cell would overrun its budget.
-            for (idx, cluster) in rest.grapheme_indices(true) {
+            for (idx, cluster) in hidden::pieces(rest) {
                 let w = tabbed_width(cluster, tab_width);
                 if visual + w > remaining {
                     break;
@@ -347,10 +378,11 @@ pub(super) fn wrap_spans(
                 consumed_bytes = idx + cluster.len();
                 visual += w;
             }
-            // Force at least one cluster even if it's wider than `remaining`
-            // so a 2-col glyph in a 1-col viewport doesn't infinite-loop.
+            // Force one cluster onto an empty row even if it's wider than the
+            // row, so a 2-col glyph in a 1-col viewport doesn't infinite-loop.
             if consumed_bytes == 0
-                && let Some(first) = rest.graphemes(true).next()
+                && current_w == 0
+                && let Some((_, first)) = hidden::pieces(rest).next()
             {
                 consumed_bytes = first.len();
                 visual = tabbed_width(first, tab_width).max(1);
@@ -378,4 +410,48 @@ pub(super) fn wrap_spans(
         pieces.pop();
     }
     pieces
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn columns(row: &[Span<'static>], tab_width: usize) -> usize {
+        row.iter()
+            .map(|s| tabbed_width(&s.content, tab_width))
+            .sum()
+    }
+
+    /// No row is wider than its cell: a wide character that starts a span
+    /// goes to the next row when one column is left, and a run of joiners on
+    /// one letter is cut between its marks.
+    #[test]
+    fn a_row_is_never_wider_than_its_cell() {
+        let parted = [Span::raw("aaaa"), Span::raw("日本")];
+        let run = [Span::raw(format!("a{}b", "\u{200D}".repeat(9)))];
+        for (spans, width) in [(&parted[..], 5), (&run[..], 20)] {
+            let rows = wrap_spans(spans, width, 4);
+            for row in &rows {
+                assert!(columns(row, 4) <= width, "{rows:?}");
+            }
+            let text = |spans: &[Span<'static>]| -> String {
+                spans.iter().map(|s| s.content.as_ref()).collect()
+            };
+            assert_eq!(text(&rows.concat()), text(spans));
+        }
+    }
+
+    /// Colouring can part a letter from the joiner it is spelt with, which is
+    /// then no mark, and the cell is padded for what is drawn.
+    #[test]
+    fn a_parted_joiner_takes_no_columns_from_the_padding() {
+        let content = vec![Span::raw("می"), Span::raw("\u{200C}"), Span::raw("خ")];
+        let theme = Theme::default();
+        let rows = split_cell_rows(&theme, Some(1), LineOrigin::Context, content, 30, 4, 4);
+        let drawn: usize = rows[0]
+            .iter()
+            .map(|s| crate::ui::display_width(&s.content))
+            .sum();
+        assert_eq!((rows.len(), drawn), (1, 30), "{rows:?}");
+    }
 }

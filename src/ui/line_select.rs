@@ -42,7 +42,8 @@ pub fn text_between_columns(line: &Line<'_>, lo: usize, hi: usize) -> String {
 /// Reverse rather than a theme background: the chrome lines are powerline segments
 /// that already set their own per-segment backgrounds, so a fixed bg would be
 /// invisible against whichever segment happens to use it. Reverse is relative to
-/// whatever each cell already is.
+/// whatever each cell already is: the active tab's label, itself reversed, is
+/// turned back.
 ///
 /// Splits spans at the range boundaries, preserving each piece's original style —
 /// the same shape as the pager's `paint_block_selection`, generalized to any line.
@@ -58,10 +59,12 @@ pub fn highlight_columns(line: &Line<'static>, lo: usize, hi: usize) -> Line<'st
             if run.is_empty() {
                 return;
             }
-            let style: Style = if sel == Some(true) {
-                span.style.add_modifier(Modifier::REVERSED)
-            } else {
+            let style: Style = if sel != Some(true) {
                 span.style
+            } else if span.style.add_modifier.contains(Modifier::REVERSED) {
+                span.style.remove_modifier(Modifier::REVERSED)
+            } else {
+                span.style.add_modifier(Modifier::REVERSED)
             };
             out.push(Span::styled(std::mem::take(run), style));
         };

@@ -3,7 +3,8 @@
 
 use super::{PagerView, PlacementCursor, Search, VisualKind, VisualSelection};
 
-use super::layout::{line_plain_text, next_word_start, prev_word_start, visual_rows};
+use super::layout::{char_at, next_word_start, prev_word_start, visual_rows_capped};
+use crate::ui::hidden;
 
 impl PagerView {
     /// True while the user is selecting a line range with `V`.
@@ -332,7 +333,8 @@ impl PagerView {
         let mut acc = 0usize;
         let mut new_top = line;
         for i in (0..=line).rev() {
-            acc += visual_rows(&self.lines[i], body_w, self.tab_width);
+            // One row over the budget is enough to know that it doesn't fit.
+            acc += visual_rows_capped(&self.lines[i], body_w, self.tab_width, vh + 1 - acc);
             if acc > vh {
                 break;
             }
@@ -418,9 +420,10 @@ impl PagerView {
                         continue;
                     };
                     let from = if idx == s_line { s_col } else { 0 };
-                    // `e_col` is inclusive; `None` means "to end of line".
+                    // `e_col` is inclusive, as is the rest of an emoji it
+                    // starts; `None` means "to end of line".
                     let to = if idx == e_line {
-                        Some(e_col.saturating_add(1))
+                        Some(hidden::cell_end(&plain, e_col).saturating_add(1))
                     } else {
                         None
                     };
@@ -447,7 +450,7 @@ impl PagerView {
     /// for the wrap width. Nothing is re-derived, because every re-derivation
     /// (mount→rect, borders, `full_width`, the gutter formula) is a chance for the
     /// highlight and the copied text to disagree about which character the pointer
-    /// was on. `visual_rows` stays the sole owner of the wrap math for the same
+    /// was on. `visual_rows_capped` stays the sole owner of the wrap math for the same
     /// reason.
     ///
     /// `None` for: a pointer outside the content rect, over a time or line-number
@@ -478,17 +481,17 @@ impl PagerView {
         let mut consumed = 0usize;
         for (offset, line) in self.lines.iter().enumerate().skip(self.scroll) {
             let rows = if self.wrap {
-                visual_rows(line, body_w, self.tab_width).max(1)
+                visual_rows_capped(line, body_w, self.tab_width, target + 1 - consumed)
             } else {
                 1
             };
             if target < consumed + rows {
                 let wrapped_row = target - consumed;
-                let col = col_off - gutter_w + wrapped_row * body_w;
-                // Clamp into the line: clicking past end-of-line selects to the
-                // end rather than nothing, which is what every editor does.
-                let len = line_plain_text(line).chars().count();
-                return Some((offset, col.min(len.saturating_sub(1))));
+                // Past the end of the line it is the last character: that
+                // selects to the end rather than nothing, as every editor does.
+                let at = (wrapped_row, col_off - gutter_w);
+                let width = self.wrap.then_some(body_w);
+                return Some((offset, char_at(line, width, self.tab_width, at)));
             }
             consumed += rows;
         }

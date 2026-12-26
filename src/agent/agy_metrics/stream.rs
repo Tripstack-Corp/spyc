@@ -43,9 +43,7 @@ impl Follow for Transcript {
     }
 
     fn line(&mut self, line: &[u8]) {
-        if let Ok(value) = serde_json::from_slice(line)
-            && let Some(event) = records::decode(&value)
-        {
+        if let Some(event) = records::decode(line) {
             self.reducer.fold(event);
         }
     }

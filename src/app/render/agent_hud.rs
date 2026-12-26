@@ -21,6 +21,8 @@ impl App {
 
     /// Shared visible projection for drawing and wake-driven dirty-frame decisions.
     pub(in crate::app) fn agent_hud_lines(&self, rect: Rect) -> Vec<ratatui::text::Line<'static>> {
+        #[cfg(test)]
+        super::super::agent_hud::note_lines_built();
         let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
             return Vec::new();
         };

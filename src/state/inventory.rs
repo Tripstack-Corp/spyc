@@ -30,6 +30,27 @@ pub struct CachedItem {
     pub mode: Option<u32>,
 }
 
+/// An item's file, whole, where it was put.
+#[derive(Debug)]
+pub struct Put {
+    pub at: PathBuf,
+    /// Set when the file hasn't the item's mode, as the disk refused it.
+    pub refused: Option<Refused>,
+}
+
+/// The mode a disk refused a file, and why.
+#[derive(Debug)]
+pub struct Refused {
+    pub name: String,
+    pub mode: u32,
+    pub why: String,
+}
+
+/// `name` as a one-line message has room for it.
+fn shown(name: &str) -> String {
+    crate::ui::status::truncate_middle(name, 30)
+}
+
 /// File-backed inventory. Items live in the cache directory as
 /// `<id>.json` + `<id>.dat` pairs.
 #[derive(Debug, Clone)]
@@ -138,8 +159,8 @@ impl Inventory {
     }
 
     /// Put a cached item to a destination directory. Copies the cached
-    /// content with the original filename. Returns the destination path.
-    pub fn put_item(&self, id: &str, dest_dir: &Path) -> Result<PathBuf, String> {
+    /// content with the original filename. The error starts with that name.
+    pub fn put_item(&self, id: &str, dest_dir: &Path) -> Result<Put, String> {
         let item = self
             .items
             .get(id)
@@ -147,30 +168,49 @@ impl Inventory {
         let Some(dir) = inventory_dir() else {
             return Err("no state directory".into());
         };
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
         let src = dir.join(format!("{id}.dat"));
         let dst = dest_dir.join(&item.filename);
+        let name = shown(&item.filename);
         // This user's own plain file, checked on the handle read from.
-        let (mut from, was) = crate::state::private::open_stored(&src)
-            .map_err(|e| format!("put failed: {}: {e}", item.filename))?;
+        let (mut from, was) =
+            crate::state::private::open_stored(&src).map_err(|e| format!("{name}: {e}"))?;
         // An item 2.4.0 yanked records no mode: its copy kept the file's.
-        let mode = item.mode.unwrap_or(was);
+        let mode = item.mode.unwrap_or(was) & 0o7777;
+        // No wider than the item from the first byte, and for good on a disk that
+        // refuses the mode below.
         let mut to = match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
+            .mode(mode & 0o777)
             .open(&dst)
         {
             Ok(to) => to,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                return Err(format!("{} already exists", dst.display()));
+                return Err(format!("{name} already exists"));
             }
-            Err(e) => return Err(format!("put failed: {}: {e}", dst.display())),
+            Err(e) => return Err(format!("{name}: {e}")),
         };
         crate::pause::at_once_made("copy.begun");
-        std::io::copy(&mut from, &mut to).map_err(|e| format!("put failed: {e}"))?;
-        to.set_permissions(std::fs::Permissions::from_mode(mode & 0o7777))
-            .map_err(|e| format!("put failed: {}: {e}", dst.display()))?;
-        Ok(dst)
+        if let Err(e) = std::io::copy(&mut from, &mut to) {
+            // No part of it is left, to be taken for the file. One saved or
+            // copied there since is another's.
+            let id = |m: std::fs::Metadata| (m.dev(), m.ino());
+            let made = to.metadata().map(id).ok();
+            if made.is_some() && made == std::fs::symlink_metadata(&dst).map(id).ok() {
+                let _ = std::fs::remove_file(&dst);
+            }
+            return Err(format!("{name}: {e}"));
+        }
+        // A file made with its mode has it, though the disk lets nobody give one.
+        let has_it = || to.metadata().is_ok_and(|m| m.mode() & 0o7777 == mode);
+        let refused = give_mode(&to, mode).err().filter(|_| !has_it());
+        let refused = refused.map(|e| Refused {
+            name,
+            mode,
+            why: e.to_string(),
+        });
+        Ok(Put { at: dst, refused })
     }
 
     /// Put items to dest_dir: picked items if any, else all.
@@ -335,6 +375,29 @@ impl Inventory {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Whether this thread's puts are to a disk that refuses a file's mode, as
+    /// one mounted as another user may.
+    static REFUSES_MODES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Test-only: run `body` with every put's mode refused.
+#[cfg(test)]
+pub fn refusing_modes<R>(body: impl FnOnce() -> R) -> R {
+    REFUSES_MODES.set(true);
+    let _g = std::mem::DropGuard::new((), |()| REFUSES_MODES.set(false));
+    body()
+}
+
+fn give_mode(file: &std::fs::File, mode: u32) -> std::io::Result<()> {
+    #[cfg(test)]
+    if REFUSES_MODES.get() {
+        return Err(rustix::io::Errno::PERM.into());
+    }
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(mode))
+}
+
 /// The id of the item file `path`, `<id>.json`: its stem, when that is one
 /// plain file name.
 fn item_id(path: &Path) -> Option<&str> {
@@ -479,6 +542,30 @@ mod tests {
             let mode = std::fs::metadata(&put).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o444);
         });
+    }
+
+    /// On a disk that refuses a file's mode, what is put lets nobody do more with
+    /// it than the item did.
+    #[test]
+    fn a_put_whose_mode_is_refused_is_no_wider_than_the_item() {
+        use std::os::unix::fs::PermissionsExt;
+        for mode in [0o600, 0o400, 0o640, 0o711] {
+            let tmp = tempfile::tempdir().unwrap();
+            crate::state::with_state_root(tmp.path(), || {
+                let mut inv = Inventory::new();
+                let file = make_test_file(tmp.path(), "key.txt", "secret");
+                set_mode(&file, mode);
+                inv.yank(&file).unwrap();
+                let dest = tmp.path().join("dest");
+                std::fs::create_dir(&dest).unwrap();
+                let id = &inv.selected_ids()[0];
+                let put = refusing_modes(|| inv.put_item(id, &dest)).unwrap();
+                let text = std::fs::read_to_string(&put.at).unwrap();
+                assert_eq!(text, "secret", "{mode:o}");
+                let has = std::fs::metadata(&put.at).unwrap().permissions().mode() & 0o7777;
+                assert_eq!(has & !mode, 0, "{has:o}, and the item is {mode:o}");
+            });
+        }
     }
 
     #[test]

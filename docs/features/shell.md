@@ -86,8 +86,10 @@ that way, so it just runs the command).
 
 The shell prompt uses a vi-mode line editor with persistent history
 (shared across sessions), so you get `h/l/w/b/0/$` motion, `x/D/C`
-editing, operator+motion (`dw`, `cw`, `db`, `d$`, `dd`, `cc`, etc.),
-and `i/a/I/A` mode switching — all within the one-line prompt.
+editing, `r` and a character to replace the one under the cursor, `s` to
+delete it and type in its place, `~` to change its case, operator+motion
+(`dw`, `cw`, `db`, `d$`, `dd`, `cc`, etc.), and `i/a/I/A` mode switching —
+all within the one-line prompt.
 `j`/`k` in normal mode cycle through history without leaving normal
 mode. Ctrl+J inserts a newline in the pane (for Claude CLI
 multi-line input).

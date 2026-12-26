@@ -146,10 +146,29 @@ pub fn meet(
     }
 }
 
+/// The agent's own words on the tab's live `waiting`, not a hook's count.
+fn own_words(live: Option<&ReportedStatus>, now: Instant) -> Option<String> {
+    let live = live_waiting(live, now).filter(|r| !r.note_is_hooks)?;
+    live.note.clone()
+}
+
+/// Give `received` its note ([`note_for`]) and whose words it is.
+pub fn take_note(
+    received: &mut ReportedStatus,
+    live: Option<&ReportedStatus>,
+    note: Option<String>,
+    event: Option<&StatusHookEvent>,
+    now: Instant,
+) {
+    received.note_is_hooks = note.is_none() && own_words(live, now).is_none();
+    received.note = note_for(live, received.status, note, event, now);
+}
+
 /// The note an applied report keeps: its own, else, for a `waiting` that
-/// follows a live `waiting`, that report's, else what the hook said is pending;
-/// for a turn that ended on an API error, which error. The agent's words
-/// outrank the hook's.
+/// follows a live `waiting`, the agent's own words there, else what the hook
+/// said is pending, else what an earlier one did; for a turn that ended on an
+/// API error, which error. The agent's words outrank the hook's, and a hook's
+/// newer count the one before it.
 pub fn note_for(
     live: Option<&ReportedStatus>,
     incoming: AgentActivity,
@@ -161,9 +180,9 @@ pub fn note_for(
         return note;
     }
     match incoming {
-        AgentActivity::Waiting => live_waiting(live, now)
-            .and_then(|r| r.note.clone())
-            .or_else(|| event.and_then(StatusHookEvent::wakes_summary)),
+        AgentActivity::Waiting => own_words(live, now)
+            .or_else(|| event.and_then(StatusHookEvent::wakes_summary))
+            .or_else(|| live_waiting(live, now)?.note.clone()),
         AgentActivity::Blocked => event.and_then(StatusHookEvent::failure_note),
         _ => None,
     }
@@ -181,6 +200,20 @@ pub fn blocked_on(
 ) -> Option<String> {
     let event = event.filter(|_| incoming == AgentActivity::Blocked)?;
     event.blocked_on().or_else(|| live?.blocked_on.clone())
+}
+
+/// Whether an applied report of `incoming` is news to the user, so that it
+/// ends the "later" they gave the agent's last one: a request or a finish,
+/// though worded as the `live` report is, or any other state. A
+/// `Notification` is about what came before it, so it isn't.
+pub fn says_something_new(
+    live: Option<&ReportedStatus>,
+    incoming: AgentActivity,
+    event: Option<&StatusHookEvent>,
+) -> bool {
+    let notice = event.is_some_and(|e| e.hook_event_name == "Notification");
+    let asks = matches!(incoming, AgentActivity::Blocked | AgentActivity::Done);
+    !notice && (asks || live.is_none_or(|live| live.status != incoming))
 }
 
 /// Take the detail off a hook's `event` as it arrives, so the tab's hook
@@ -229,6 +262,8 @@ mod tests {
             termination_reason: None,
             fully_idle: None,
             background_tasks: tasks,
+            background_shells: None,
+            background_helpers: None,
             session_crons: crons,
             error: None,
             detail: None,

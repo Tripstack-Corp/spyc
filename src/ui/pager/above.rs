@@ -1,0 +1,114 @@
+//! Lines that arrive above the ones a view shows, as an agent's transcript is
+//! read back from its newest message ([`PagerView::prepend`]).
+//!
+//! Every line's index moves by the number of lines added, so all that holds an
+//! index moves with it and the screen doesn't. The text there already is
+//! neither read nor moved: an add costs the lines added, a new number for each
+//! search hit and diagram, and now and then the room for as many lines again.
+//! In several columns it costs what a frame does, since each column's part of
+//! the lines is found anew.
+
+use ratatui::text::Line;
+
+use super::layout::partition_lines_static;
+use super::scroll_search::matching_lines;
+use super::{DisplayOnly, PagerView, Search};
+use crate::ui::markdown::MermaidBlock;
+
+/// What going to the top says while lines are still to come above it.
+const MORE_ABOVE: &str = "the top so far: older lines are still loading";
+
+impl PagerView {
+    /// Put `lines` above the view's own, with their display-only `marks` and
+    /// their `diagrams`, both numbered from the first of `lines`. The line at
+    /// the top of the screen stays there, and a search and a selection stay on
+    /// their text; an active search finds its hits in `lines` too.
+    ///
+    /// The line numbers' gutter grows when the count gains a digit, which
+    /// narrows the text: a caller that knows how many lines are to come sets
+    /// [`Self::line_count_hint`]. Not for a view with a second side (`m`) or
+    /// folds, whose other copy of the lines would not have these, nor for a
+    /// picker, whose rows its owner numbers.
+    pub fn prepend(
+        &mut self,
+        lines: Vec<Line<'static>>,
+        marks: DisplayOnly,
+        diagrams: Vec<MermaidBlock>,
+    ) {
+        debug_assert!(self.alt_lines.is_none() && self.md_fold.is_none());
+        debug_assert!(self.picker_cursor.is_none());
+        let n = lines.len();
+        let top = self.top_line();
+        if let Search::Active {
+            query,
+            matches,
+            cursor,
+            ..
+        } = &mut self.search
+        {
+            let mut all = matching_lines(&lines, query);
+            *cursor += all.len();
+            all.extend(matches.iter().map(|line| line + n));
+            *matches = all;
+        }
+        self.lines.reserve(n);
+        for line in lines.into_iter().rev() {
+            self.lines.push_front(line);
+        }
+        self.display_only.prepend(n, marks);
+        for block in &mut self.mermaid_blocks {
+            block.line_range = block.line_range.start + n..block.line_range.end + n;
+        }
+        self.mermaid_blocks.splice(0..0, diagrams);
+        if let Some(sel) = &mut self.visual {
+            sel.anchor += n;
+            sel.cursor += n;
+        }
+        if let Some(placed) = &mut self.placement {
+            placed.row += n;
+        }
+        if let Some(top) = top {
+            self.put_on_top_row(top + n);
+        }
+    }
+
+    /// The line on the top row: in several columns, the first column's that
+    /// has one there. `None` in an empty view.
+    fn top_line(&self) -> Option<usize> {
+        if self.columns <= 1 {
+            return (!self.lines.is_empty()).then_some(self.scroll);
+        }
+        partition_lines_static(&self.lines, self.columns.into())
+            .into_iter()
+            .map(|(start, end)| (start + self.scroll, end))
+            .find_map(|(line, end)| (line < end).then_some(line))
+    }
+
+    /// Scroll so that `line` is on the top row, of its own column if there are
+    /// several. A blank line that falls between two columns is in neither, and
+    /// the one after it is put there.
+    fn put_on_top_row(&mut self, line: usize) {
+        self.scroll = line;
+        if self.columns > 1 {
+            let parts = partition_lines_static(&self.lines, self.columns.into());
+            let part = parts.into_iter().find(|(_, end)| line < *end);
+            self.scroll = part.map_or(0, |(start, _)| line.saturating_sub(start));
+        }
+    }
+
+    /// Whether lines are still to come above the first one, which going to the
+    /// top then says ([`Self::go_top`]).
+    pub fn set_more_above(&mut self, more: bool) {
+        self.more_above = more;
+        if !more && self.flash.as_deref() == Some(MORE_ABOVE) {
+            self.flash = None;
+        }
+    }
+
+    /// Say, after going to the top, that it isn't the last of it.
+    pub(super) fn say_if_more_above(&mut self) {
+        if self.more_above {
+            self.flash = Some(MORE_ABOVE.to_owned());
+        }
+    }
+}

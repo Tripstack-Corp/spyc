@@ -36,8 +36,22 @@ impl Write for TermOut {
     /// Hand what is held to the writer, without waiting for it. A write the
     /// writer failed since the last flush is this flush's error, as a write
     /// of its own would have been.
+    /// While the thread draws a [`frame`], nothing is handed over.
     fn flush(&mut self) -> io::Result<()> {
+        if IN_FRAME.get() {
+            return Ok(());
+        }
+        self.hand_over()
+    }
+}
+
+impl TermOut {
+    fn hand_over(&mut self) -> io::Result<()> {
         let bytes = std::mem::take(&mut self.held);
+        #[cfg(test)]
+        if watched(&bytes) {
+            return Ok(());
+        }
         let w = writer();
         let failed = {
             let mut queue = w.lock();
@@ -58,7 +72,30 @@ impl Write for TermOut {
 
 impl Drop for TermOut {
     fn drop(&mut self) {
-        let _ = self.flush();
+        let _ = self.hand_over();
+    }
+}
+
+thread_local! {
+    /// Whether this thread draws a [`frame`].
+    static IN_FRAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A frame being drawn on this thread ([`frame`]), until it is dropped.
+pub struct Frame(std::marker::PhantomData<*const ()>);
+
+/// Until what it returns is dropped, a flush on this thread hands nothing
+/// over. ratatui's backend flushes after each cursor command and each clear,
+/// so a frame left to it reaches the terminal in pieces; the caller flushes
+/// once it is whole.
+pub fn frame() -> Frame {
+    IN_FRAME.set(true);
+    Frame(std::marker::PhantomData)
+}
+
+impl Drop for Frame {
+    fn drop(&mut self) {
+        IN_FRAME.set(false);
     }
 }
 
@@ -175,12 +212,45 @@ fn write_all(mut bytes: &[u8]) -> io::Result<()> {
 /// written them all. A frame that waits is drawn after: the loop asks again
 /// when `then` wakes it.
 pub fn frame_waits(then: impl FnOnce() + Send + 'static) -> bool {
+    #[cfg(test)]
+    if watched(&[]) {
+        return false;
+    }
     let mut queue = writer().lock();
     if queue.idle() {
         return false;
     }
     queue.then = Some(Box::new(then));
     true
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What this thread hands over, a flush each, while [`handed_over`] watches.
+    static HANDED: std::cell::RefCell<Option<Vec<Vec<u8>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Whether [`handed_over`] watches this thread, which then keeps `bytes` from
+/// the writer.
+#[cfg(test)]
+fn watched(bytes: &[u8]) -> bool {
+    HANDED.with_borrow_mut(|handed| {
+        let Some(handed) = handed else { return false };
+        if !bytes.is_empty() {
+            handed.push(bytes.to_vec());
+        }
+        true
+    })
+}
+
+/// What `f` hands to the writer on this thread, one entry a flush that had
+/// something to hand over. None of it reaches the terminal.
+#[cfg(test)]
+pub fn handed_over(f: impl FnOnce()) -> Vec<Vec<u8>> {
+    HANDED.set(Some(Vec::new()));
+    f();
+    HANDED.take().expect("nothing else ends the watch")
 }
 
 /// Whether the writer has written everything handed to it.
@@ -232,6 +302,25 @@ mod tests {
         assert_eq!(out.held, b"", "the flush handed it over");
         drain();
         assert!(written());
+    }
+
+    /// A frame's flushes hand nothing over; the one after it hands over all of
+    /// it, and a frame that ended early leaves later flushes as they were.
+    #[test]
+    fn a_frame_is_held_through_its_own_flushes() {
+        let mut out = TermOut::default();
+        let handed = handed_over(|| {
+            let drawing = frame();
+            for part in [b"a", b"b"] {
+                out.write_all(part).unwrap();
+                out.flush().unwrap();
+            }
+            drop(drawing);
+            out.flush().unwrap();
+            out.write_all(b"c").unwrap();
+            out.flush().unwrap();
+        });
+        assert_eq!(handed, [b"ab".to_vec(), b"c".to_vec()]);
     }
 
     /// With nothing left to write, a frame is drawn at once and `then` is

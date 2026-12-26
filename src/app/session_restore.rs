@@ -1,14 +1,17 @@
 //! Rebuild safe tabs and workspace layout without losing refused saved records,
 //! and drive the `/resume` keystrokes that recover a Claude conversation.
 
+use super::navigate::SavedB;
 use super::pane_starts::Record;
 use super::pane_tabs::TabSlot;
+use super::state::folder::NewProject;
 use super::state::restore::{DeferredTab, restored_active_index};
 use super::state::{Focus, ProjectId, Side, VSplit, VsplitMode};
 use super::{
     App, Effect, RESTORE_BANNER_SETTLE, RESTORE_RESUME_ENTER_DELAY, RESTORE_RESUME_VERIFY_DELAY,
     RESTORE_RESUME_VERIFY_RETRIES, RESTORE_RESUME_VERIFY_TAIL,
 };
+use crate::config::ConfigPlaces;
 use crate::pane::tabs::StartEnv;
 use crate::state::sessions::{Held, Manifest, SavedProject, SavedTab};
 
@@ -373,6 +376,12 @@ impl App {
     ) {
         let copy_of = from.copy();
         self.restore_project_settings(project, copy_of);
+        // The vertical split (shape + previewed file), which a project can have
+        // without a bottom pane. First, so each tab starts, or is taken back,
+        // at the size it leaves the pane.
+        if let Some(sv) = &project.vsplit {
+            self.restore_vsplit(sv, project.pane_focused);
+        }
         if !saved_tabs.is_empty() {
             self.runtime.project_mut().pane_tabs = None;
             let mut restored = Vec::new();
@@ -394,11 +403,6 @@ impl App {
             let want_pane = project.pane_focused && !restored.is_empty();
             self.state.set_focus_pane_or_list(want_pane);
         }
-        // Restore the vertical split (shape + previewed file). Independent of
-        // the pane block above — a split can exist without a bottom pane.
-        if let Some(sv) = &project.vsplit {
-            self.restore_vsplit(sv, project.pane_focused);
-        }
     }
 
     /// Open each project of `manifest` but `active`, the one restored into the
@@ -416,7 +420,7 @@ impl App {
         for saved in &manifest.projects {
             if std::ptr::eq(saved, active) {
                 order.push(self.state.active);
-            } else if let Some(opened) = self.restore_out_of_view_as(saved, from, held) {
+            } else if let Some(opened) = self.restore_out_of_view(saved, from, held) {
                 order.push(opened.id);
                 others.held.extend(opened.held);
                 others.problems.extend(
@@ -437,26 +441,8 @@ impl App {
     /// and its context file written so its agents' tools answer for it.
     /// `None` when none of those directories is left, or when an open project
     /// already has its home or its start directory, which are one project's
-    /// each (`App::project_at_saved`).
-    pub(super) fn restore_out_of_view(
-        &mut self,
-        saved: &SavedProject,
-        held: &Held,
-    ) -> Option<OutOfView> {
-        self.restore_out_of_view_as(saved, BackFrom::Save, held)
-    }
-
-    /// [`Self::restore_out_of_view`], for a project another spyc handed over.
-    pub(super) fn restore_handed_over(
-        &mut self,
-        saved: &SavedProject,
-        held: &Held,
-    ) -> Option<OutOfView> {
-        self.restore_out_of_view_as(saved, BackFrom::Handover, held)
-    }
-
-    /// [`Self::restore_out_of_view`], its tabs back from what `from` says.
-    fn restore_out_of_view_as(
+    /// each (`App::project_at_saved`). Its tabs come back from what `from` says.
+    fn restore_out_of_view(
         &mut self,
         saved: &SavedProject,
         from: BackFrom<'_>,
@@ -466,7 +452,38 @@ impl App {
         if self.project_at_saved(saved).is_some() {
             return None;
         }
-        let (id, config_problem) = self.create_project(&at, saved.anchor());
+        let new = NewProject::read(&at, saved.anchor(), &ConfigPlaces::here());
+        Some(self.restore_read_as(new, saved, from, held))
+    }
+
+    /// [`Self::restore_out_of_view`], for a project another spyc handed over.
+    pub(super) fn restore_handed_over(
+        &mut self,
+        saved: &SavedProject,
+        held: &Held,
+    ) -> Option<OutOfView> {
+        self.restore_out_of_view(saved, BackFrom::Handover, held)
+    }
+
+    /// [`Self::restore_out_of_view`], for a project that isn't open and that a
+    /// worker has read.
+    pub(super) fn restore_read(
+        &mut self,
+        new: NewProject,
+        saved: &SavedProject,
+        held: &Held,
+    ) -> OutOfView {
+        self.restore_read_as(new, saved, BackFrom::Save, held)
+    }
+
+    fn restore_read_as(
+        &mut self,
+        new: NewProject,
+        saved: &SavedProject,
+        from: BackFrom<'_>,
+        held: &Held,
+    ) -> OutOfView {
+        let (id, config_problem) = self.add_project(new);
         let tabs = restore_plans(saved, from, held, self.own_claude_home().as_deref());
         let column_problem = self.in_project(id, |app| {
             let landed = app.restore_column_a(saved, false).is_some();
@@ -482,11 +499,11 @@ impl App {
                 )
             })
         });
-        Some(OutOfView {
+        OutOfView {
             id,
             problem: config_problem.or(column_problem),
             held: tabs.held,
-        })
+        }
     }
 
     /// Bring `saved`'s tabs, which another spyc handed over, into the project
@@ -756,76 +773,28 @@ impl App {
             Side::Left
         };
         let width_pct = sv.width_pct.clamp(20, 80); // clamp a hand-edited / older width
-        // A column browsing a container has a cwd that is not a directory and
-        // never was, so it fails the filter below, falls through to the preview
-        // branch with no `preview_path`, and the blank-split guard drops the
-        // whole split — silently. Land it on the directory the container is in,
-        // cursor on the container itself: one `Enter` from where they were, and
-        // a split they still have. (The left column remounts instead, but it can
-        // afford to: `Effect::ChangeDir` acts on the focused column, so aiming
-        // one at `b` would need the effect to be able to name a column.)
-        let container = sv
-            .right_cwd
-            .as_ref()
-            .filter(|p| !p.is_dir())
-            .and_then(|p| super::archive::archive_ancestor_of(p))
-            .map(|(archive, _)| archive);
-        if let Some(archive) = container {
-            let Some(parent) = archive.parent() else {
-                return;
-            };
-            self.open_second_commander_at(parent);
-            if let Some(v) = self.state.active_project_mut().vsplit.as_mut() {
-                v.width_pct = width_pct;
-                v.mode = mode;
-                v.focus = focus;
-            }
-            self.state.focus_on_path(&archive);
-            self.state.active_project_mut().focus = if pane_focused {
-                Focus::Pane
-            } else {
-                Focus::FileList
-            };
-            self.state.flash_info(format!(
-                "b was inside {} — reopened beside it",
-                archive
-                    .file_name()
-                    .unwrap_or(archive.as_os_str())
-                    .to_string_lossy()
-            ));
-            return;
-        }
-        if let Some(right_cwd) = sv.right_cwd.as_ref().filter(|p| p.is_dir()) {
-            // Reopen the second commander at its saved cwd (this sets
-            // `state.right` + `vsplit` + git/harpoon + rows), then override the
-            // split shape with the saved one (open_* uses defaults).
-            self.open_second_commander_at(right_cwd);
-            if let Some(v) = self.state.active_project_mut().vsplit.as_mut() {
-                v.width_pct = width_pct;
-                v.mode = mode;
-                v.focus = focus;
-            }
-            if let Some(saved) = sv.right_column.as_ref().filter(|_| {
-                self.state
-                    .get_col(Side::Right)
-                    .is_some_and(|c| saved_here(Some(right_cwd), &c.listing.dir))
-            }) {
-                self.state.restore_column(Side::Right, saved);
-            }
-            // `open_second_commander_at` forces `state.focus = FileList`;
-            // re-apply the saved region focus (the pane block may have wanted
-            // `Pane`).
+        // A folder that has gone leaves no split. A column browsing a container
+        // had a cwd that was never one: it lands beside the container, with the
+        // cursor on it, one `Enter` from where it was. (Column `a` mounts it
+        // again instead: `Effect::ChangeDir` acts on the focused column.)
+        let shape = VSplit {
+            width_pct,
+            mode,
+            focus,
+        };
+        if let Some(right_cwd) = sv.right_cwd.clone() {
+            self.reopen_b(SavedB {
+                dir: right_cwd,
+                column: sv.right_column.clone(),
+                shape,
+            });
             self.state.active_project_mut().focus = if pane_focused {
                 Focus::Pane
             } else {
                 Focus::FileList
             };
         } else {
-            self.state.active_project_mut().vsplit = Some(VSplit {
-                width_pct,
-                mode,
-                focus,
-            });
+            self.state.active_project_mut().vsplit = Some(shape);
             // Re-load the previewed file if it still exists (wraps to the
             // restored column width).
             if let Some(path) = sv.preview_path.as_ref().filter(|p| p.exists()) {
@@ -879,7 +848,7 @@ fn codex_home_of(tab: &SavedTab) -> Option<&std::path::Path> {
 
 /// Where column `a` may land, in order: its own directory, the project's
 /// anchor, its start directory.
-fn landings(project: &SavedProject) -> impl Iterator<Item = &std::path::Path> {
+pub(super) fn landings(project: &SavedProject) -> impl Iterator<Item = &std::path::Path> {
     project
         .left_cwd
         .as_deref()

@@ -279,7 +279,7 @@ fn take_save(
 /// The archive's own file that the one found at `rel`, of inode `ino`, is, under
 /// a name that differs only in case: a disk that ignores case has one file for
 /// both names.
-fn named_in_another_case(mount: &ArchiveMount, rel: &Path, ino: u64) -> Option<String> {
+pub(super) fn named_in_another_case(mount: &ArchiveMount, rel: &Path, ino: u64) -> Option<String> {
     let name = rel.to_str()?.to_lowercase();
     let members = mount.index.entries.iter();
     let members = members.map(|entry| (entry.staging_rel(), entry.inner.as_str()));

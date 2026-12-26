@@ -7,9 +7,11 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
 - **Enter** descend into a directory, or view a text file in the pager —
   or, on a PNG / JPEG / GIF / WebP, show the picture full-screen (`s` save,
   `y` copy image, `Y` copy path, `b` base64, `o` external viewer, `q`
-  dismiss). Detected by magic bytes, so an extensionless screenshot still
-  previews and a misnamed `.png` full of text opens as the text it is. Needs a
-  terminal with a graphics protocol; without one, `o` still opens it.
+  dismiss). A photo taken with the phone or camera on its side shows, and
+  copies, the right way up. Detected by magic bytes, so an extensionless
+  screenshot still previews and a misnamed `.png` full of text opens as the text
+  it is. Needs a terminal with a graphics protocol; without one, `o` still opens
+  it.
 - **e / v** descend into a directory, or open a file in `$EDITOR` (suspends TUI)
 - **dd / Ndd** remove the cursor entry (+ N-1 below) to the graveyard,
   confirming with `y` (bare `d` arms the chord, vim-style; any other key
@@ -85,9 +87,15 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
   the moment markers look stale. An ignored file never has a marker; `git
   check-ignore -v FILE` names the rule.
 - **Changes outside the folder you are in**, such as an agent's edit to
-  `docs/` while you look at `src/`, are looked for as you go up or to another
-  folder. `^L` looks too, without leaving. In a very large repository a change
-  made within about a second of such a step can stay unmarked until `^L`.
+  `docs/` while you look at `src/`, are looked for when an agent in the pane
+  stops working, which is when the `*` by the branch catches up, and as you go
+  up or to another folder. One no agent made waits for such a step or for `^L`,
+  which looks without leaving. In a very large repository a change made within
+  about a second of a step can stay unmarked until `^L`.
+- **A file made as you arrive in a folder** is listed once spyc has begun to
+  watch the folder, which in a very large tree can take a moment. `^L` reads the
+  folders on screen again, if a file is ever missing. On a disk that keeps no
+  time for its folders, `^L` is what finds a file made in that moment.
 - **Very large trees, on Linux** — a listing of more than 16,384 folders, or
   an eighth of what `fs.inotify.max_user_watches` allows, is followed at its
   top only, so other programs keep their share. What is on screen still
@@ -95,6 +103,54 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
   such changes again when you enter a folder or press `^L`, when an agent in
   the pane stops working, and when something at the top of the listing changes.
   A note says once that a listing is too large.
+- **On a disk that stops answering** the markers and the branch stay as they
+  were until it answers again. The panes, `Esc` and a quit don't wait for it.
+  These keys on a file there still wait, and all of spyc with them: `Enter`,
+  `D`, `R`, `dd`, `gb` and `^s |`. An agent there that asks spyc for its
+  context is answered after a few seconds, without what is said of its own tab.
+
+### A folder that is slow to open
+
+A folder on a disk or network share that answers slowly, or not at all, holds
+nothing else up: the panes, `^a` keys and other projects go on. The list stays
+on the folder you are in, and after a moment the prompt line says `opening`.
+
+- **What you type at the list waits** for the folder you asked for: `Enter`
+  then `dd` asks about a file in the new folder, never in the one you are
+  leaving. If the folder can't be opened, or you have moved to the pane, the
+  other column or another project before it opens, those keys are dropped. A
+  file reached by a link then stays closed, so no editor takes the pane from you.
+- **Esc** gives up and stays where you are. It drops the keys typed since and any
+  `spyc -c` command still waiting.
+- **A folder you gave up on can be tried again.** The first few tries each ask
+  the disk afresh. After four, a try waits for what those find, so it opens as
+  soon as one is answered. Once 32 are waiting in all, no other folder is
+  opened until one is answered, and spyc says so.
+
+This holds however you got there: `Enter`, `e`, `u`, `:cd`, the keys that go to
+a known place (`gh`, `gs`, `gp`, `gw`, marks), `J` and its history, a harpoon
+slot, `gf`, the `F` and worktree pickers, a project you open or go back to, an
+agent's `navigate_to` and the folder spyc starts in, whose list is empty until
+it opens.
+
+- **Column `b`** shows at once, empty, and fills once its folder has opened. If
+  it can't be opened, or you press `Esc`, what was there before comes back: one
+  column, a preview or the `b` you had.
+- **`gf`, `gF` and a path opened from `^a u`** take the keyboard to the list. If
+  no path is found, it goes back to the pane.
+- **To ask for another folder** before the first has opened, press `Esc` first:
+  what you type at the list waits, a `J` or a `:cd` too.
+- **A folder an agent opens** takes no key from you. What you type at the list
+  is for the rows you see until it opens, and `Esc` there gives it up. If you
+  open a folder first, the agent is told to try again once it has opened.
+- **Some things still wait for a disk that doesn't answer**, and all of spyc
+  with them: a start in a folder there, before spyc has drawn anything, and
+  restoring a session with a folder or a tab there. A project on a healthy disk
+  can wait too, for one open or closed lately on the dead one, but `Esc` gives
+  it up. `Space j` lists no closed project while the disk of any of them is
+  dead.
+- **A folder that is removed** while a column shows it sends that column to
+  PROJECT_HOME, or to the nearest folder above that is still there.
 
 ## Two columns
 
@@ -189,6 +245,11 @@ Two levels of selection for flexible file management.
 - **yp** yank visible pane output to the system clipboard
 - **yP** yank the last prompt you typed into the pane to the clipboard
 - **ya** yank the full pane scrollback (up to 10K lines) to the clipboard
+- **:yank-lines N** yank the newest N lines of the pane to the clipboard,
+  those that have scrolled off it too: `:yank-lines 150`. Blank rows below
+  the last text don't count, and with fewer than N lines it takes them all.
+  It has no key of its own: `map <F6> command yank-lines 150` gives it
+  one
 
   *Clipboard backend:* macOS uses built-in `pbcopy`; Linux uses
   `wl-copy` (Wayland) or `xclip` / `xsel` (X11) — see INSTALL.md
@@ -197,9 +258,9 @@ Two levels of selection for flexible file management.
   OSC-52 terminal escape over SSH instead; `[clipboard] command` /
   `$SPYC_CLIPBOARD` overrides the backend entirely with a
   user-supplied command — see CONFIGURATION.md. Every verb that yanks
-  text — `yf`, `yd`, `yP`, `yp`, `ya`, a mouse drag, `^a u` Quick Select and
-  the image overlay's `Y` — goes the same way, so the SSH and override
-  behaviour is the same whichever one you reach for.
+  text — `yf`, `yd`, `yP`, `yp`, `ya`, `:yank-lines`, a mouse drag, `^a u`
+  Quick Select and the image overlay's `Y` — goes the same way, so the SSH and
+  override behaviour is the same whichever one you reach for.
 
 - **Y** remove cursor file from inventory
 - **p** put all inventory files to the current directory
@@ -212,13 +273,31 @@ Inside the **inventory view** (`i`):
 - **x / d** remove item to graveyard
 - **ESC** return to directory view
 
+A `p` that fails part-way, as on a full disk, leaves no part of the file and keeps
+the item. On a disk that refuses the file's mode, the file is put without it, no
+more open to others than the item was, and spyc says so. A `p` of several items
+goes on past one that fails. It says how many weren't put, how many lost their
+mode and why the first one did: `1 of 3 not put, 2 lost their mode: a.txt already
+exists`.
+
 Picks feed into file operations and shell commands, where they become
 `%`. Inventory files are put down with `p` or piped to the pane with
 `^a i`.
 
 ## File operations
 
-- **c** copy selection to a destination
+- **c** copy selection to a destination. A file already there under the same
+  name is replaced only once the new one is whole: a copy that fails, as on a
+  full disk, leaves the old file as it was and no part of the new one. A link
+  there stays a link, and the file it leads to is replaced. A read-only file,
+  another user's file and a file in a folder you can't write to are not
+  replaced, and spyc says why. The file's other hard links keep the old text.
+  Until it is whole, the new file is in a hidden `.spyc-copy-` folder beside
+  its place, which the list leaves out as it does every dotfile (`a`
+  shows them). A copy still running when you quit, or when the terminal
+  closes, ends there and its folder goes. A spyc killed with `kill -9` leaves
+  the folder, and the next `c` of a file into the folder it is in removes it;
+  one that another spyc is still copying into stays
 - **M** move selection to a destination
 - **R** remove selection (with confirmation). The prompt counts
   files inside any selected directory and surfaces the total

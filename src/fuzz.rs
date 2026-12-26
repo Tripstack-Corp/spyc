@@ -28,7 +28,7 @@ pub fn pane_engine(data: &[u8]) {
         return;
     };
     // Geometry spyc can actually produce: `Pane::resize` and
-    // `pane_spawn_size` clamp both dimensions with `.max(1)`, so 1 is
+    // `tab_start_size` clamp both dimensions with `.max(1)`, so 1 is
     // reachable and 0 is not. 1-row and 1-column are where a parser's edge
     // cases live (vt100's panic classes all sat there), so they stay in range.
     let rows = u16::from(g0 % 40) + 1;

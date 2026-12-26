@@ -87,7 +87,7 @@ impl PagerStream for Lines {
         loop {
             match self.rx.try_recv() {
                 Ok(line) => {
-                    view.lines.push(ratatui::text::Line::from(line));
+                    view.lines.push_back(ratatui::text::Line::from(line));
                     changed = true;
                 }
                 Err(mpsc::TryRecvError::Empty) => {

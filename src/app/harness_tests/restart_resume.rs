@@ -169,7 +169,7 @@ fn an_earlier_projects_tab_keeps_its_conversation() {
             let mut app = app_with_default(&dir, &home);
             claude_on(&mut app, &dir, MINE);
             let config = app.state.active_project().config.clone();
-            app.open_project(&other);
+            app.open_project_now(&other);
             let project = app.state.active_project_mut();
             project.config = config;
             project.pane.agent_hud.claude_home = Some(home.clone());

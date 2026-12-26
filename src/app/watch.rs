@@ -15,8 +15,14 @@
 //! how far down it hears ([`WatchReach`]), so the git markers are walked again
 //! where a change may have gone unheard: on entering a folder, and as an agent
 //! stops working. In any tree what changes beside the listing goes unheard, so
-//! they are walked again on a step out of it too, and at `^L`. Events arrive on
-//! the unified channel as [`Message::FsEvent`].
+//! they are walked again on a step out of it too, as an agent stops working
+//! and at `^L`. Events arrive on the unified channel as
+//! [`Message::FsEvent`].
+//!
+//! A column's folder is read before it is watched, and the walk that watches a
+//! large tree takes a while, so the worker says when it listens
+//! ([`WatchNote::Listening`]) and what changed until then is looked for
+//! (`App::settle_unwatched`).
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
@@ -110,7 +116,7 @@ impl App {
     /// and `ctx` keeps the send-dedup keys. Names `a` and `b` by field rather
     /// than by focus: each column's tree and gitdir are watched under their own
     /// key whichever one has the keyboard.
-    pub(super) fn sync_watch(&self, ctx: &mut RunCtx) {
+    pub(super) fn sync_watch(&mut self, ctx: &mut RunCtx) {
         let config = self.config_parents();
         if (config != ctx.watched_config || self.view.config_watch_gen != ctx.watched_config_gen)
             && let Some(tx) = ctx.watch_tx.as_ref()
@@ -125,14 +131,14 @@ impl App {
             .right_pager
             .as_ref()
             .and_then(|v| v.source_path.clone());
-        let dir = &self.state.active_project().left.listing.dir;
+        let dir = self.state.active_project().left.listing.dir.clone();
         let dir_right = self
             .state
             .active_project()
             .right
             .as_ref()
             .map(|c| c.listing.dir.clone());
-        let unchanged = ctx.watched_listing.as_ref() == Some(dir)
+        let unchanged = ctx.watched_listing.as_ref() == Some(&dir)
             && ctx.watched_preview == preview
             && ctx.watched_listing_right == dir_right;
         let Some(tx) = ctx.watch_tx.as_ref().filter(|_| !unchanged) else {
@@ -156,7 +162,8 @@ impl App {
                 .and_then(|c| c.git_cache.current_gitdir.clone()),
             preview: preview.clone(),
         });
-        ctx.watched_listing = Some(dir.clone());
+        self.runtime.listing_refresh.listening.clear();
+        ctx.watched_listing = Some(dir);
         ctx.watched_preview = preview;
         ctx.watched_listing_right = dir_right;
     }
@@ -175,9 +182,9 @@ impl App {
         spawn_watch_worker(msg_tx, config_parents, notes)
     }
 
-    /// Take what the worker landed: how far down it hears, for the git markers,
-    /// and that a listing is too large to watch whole, for the user. Whether
-    /// the frame changed.
+    /// Take what the worker landed: which listings it watches, how far down it
+    /// hears, for the git markers, and that a listing is too large to watch
+    /// whole, for the user. Whether the frame changed.
     pub(super) fn apply_watch_notes(&mut self) -> bool {
         let mut changed = false;
         for note in self.runtime.watch_notes.drain() {
@@ -190,15 +197,20 @@ impl App {
                     ));
                     true
                 }
+                WatchNote::Listening(listed) => {
+                    self.runtime.listing_refresh.listening = listed;
+                    false
+                }
             };
         }
         changed
     }
 
-    /// `^L`: draw the whole screen afresh, and look again for git changes the
-    /// watcher may have missed.
+    /// `^L`: draw the whole screen afresh, and look again for files and git
+    /// changes the watcher may have missed.
     pub(super) fn redraw(&mut self) {
         self.view.needs_full_repaint = true;
+        self.reread_columns();
         self.state.walk_all();
     }
 }
@@ -211,6 +223,9 @@ pub enum WatchNote {
     Reach(WatchReach),
     /// The first listing watched at its top alone; said once a run.
     TooLarge(PathBuf),
+    /// These listings, the last asked for, are watched now, as far as they
+    /// can be.
+    Listening(Vec<PathBuf>),
 }
 
 /// How long events gather before the loop is given more of them.
@@ -291,6 +306,7 @@ pub fn spawn_watch_worker(
         // loop tracks the last-requested targets separately, only to avoid
         // sending redundant commands.
         while let Ok(cmd) = cmd_rx.recv() {
+            let listing = matches!(cmd, WatchCommand::SyncListing { .. });
             match cmd {
                 WatchCommand::SyncListing {
                     dir,
@@ -315,6 +331,9 @@ pub fn spawn_watch_worker(
                         let _ = to_loop.send(Message::FsEvent(read_again(unheard)));
                     }
                 }
+            }
+            if listing {
+                let _ = notes.send(WatchNote::Listening(slots.listed.clone()));
             }
             let reach = slots.reach();
             if reach != last && (reach.any_flat() || last.any_flat()) {
@@ -761,6 +780,29 @@ mod tests {
     use notify::{EventKind, RecursiveMode};
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
+
+    /// Once a listing is watched the worker says so, so that what changed
+    /// before it was is looked for.
+    #[test]
+    fn the_worker_says_when_a_listing_is_watched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (heard, _events) = std::sync::mpsc::channel();
+        let (say, said) = std::sync::mpsc::channel();
+        let notes = super::WakingSender::new(say, std::sync::Arc::new(|| {}));
+        let worker = super::spawn_watch_worker(&heard, Vec::new(), notes).expect("a watcher");
+        let asked = super::WatchCommand::SyncListing {
+            dir: tmp.path().to_path_buf(),
+            gitdir: None,
+            dir_right: None,
+            gitdir_right: None,
+            preview: None,
+        };
+        worker.send(asked).unwrap();
+        // The worker ends with its last command's note sent.
+        drop(worker);
+        let listed = super::WatchNote::Listening(vec![tmp.path().to_path_buf()]);
+        assert!(said.iter().any(|note| note == listed));
+    }
 
     /// The first event reaches the loop at once, and those that come while it
     /// is left alone reach it together, in order.

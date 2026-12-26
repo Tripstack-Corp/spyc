@@ -26,7 +26,8 @@
 # $COLORTERM (an SSH login), when the terminal answers that it keeps 24-bit
 # colour; else 256.
 # "truecolor" / "256" force it — e.g. set "truecolor" if you've enabled
-# `truecolor on` in a modern screen. `--color` overrides this for one run.
+# `truecolor on` in a modern screen, or to have colour with $NO_COLOR set, which
+# otherwise means none. `--color` overrides this for one run.
 #
 # vsplit_mode (default "full_height"): the shape `^s |` / `^a |` opens a
 # vertical split in. "full_height" runs the divider the whole frame height, so
@@ -232,8 +233,8 @@
 # `menu_hints` (default "fade"): "fade" stops naming an action's key once
 # you have fired the action by that key `menu_hints_fade_after` times (at
 # least 1); "always" never stops; "off" names no key, counts nothing, and
-# hides the status bar's `. menu`, shown until you first open an object's
-# menu. The counts live in learned.json in spyc's state directory: `:hints`
+# hides the idle prompt row's keys and the `. menu` a status bar shows, until
+# you first open an object's menu, where that row can't. The counts live in learned.json in spyc's state directory: `:hints`
 # lists what has faded and `:hints reset` forgets it all.
 [ui]
 # menu_hints = "fade"

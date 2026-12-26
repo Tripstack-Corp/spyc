@@ -13,12 +13,14 @@ use std::sync::{PoisonError, RwLock};
 
 use ratatui_image::picker::ProtocolType;
 
-/// The variables that name a terminal.
-const VARS: [&str; 9] = [
+/// The variables that name a terminal, and `NO_COLOR`, which says how the
+/// person at it wants it drawn on.
+const VARS: [&str; 10] = [
     "TERM",
     "TERM_PROGRAM",
     "LC_TERMINAL",
     "COLORTERM",
+    "NO_COLOR",
     "TMUX",
     "STY",
     "WEZTERM_EXECUTABLE",
@@ -198,6 +200,7 @@ impl Named {
                 || term.starts_with("screen")
                 || term.starts_with("tmux"),
             answered_24bit: false,
+            no_color: self.says("NO_COLOR"),
         }
     }
 

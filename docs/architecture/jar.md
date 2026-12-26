@@ -554,6 +554,29 @@ quit that waits for the start.
   its `replay`; the jar takes one past its newest byte as that byte. A tab
   taken back replays from its snapshot, and acknowledges what comes.
 
+<!-- SPYC-TRAP: attach-window-back -->
+- **A window that changed size and came back is told of by its pixels**
+  (issue #1885). A terminal drops or reflows what it shows at each change of
+  its window. The attach client looks at the size every 250 ms, so a split
+  opened and closed between two looks read as no change, and the session's
+  spyc, told nothing, left the terminal badly drawn until `^L`. The client now
+  counts a `SIGWINCH` as a change too, and the program must hear of it, though
+  the kernel signals nothing for a size that is the same in every field and
+  version 1 has no message for it. So the client sends the same rows and
+  columns twice, with a pixel width of 1 and then of 0, and spyc draws the
+  whole screen again, or twice when it takes the two apart. The 0 leaves the
+  terminal with no size in pixels, as it was: spyc reads a width of 1 and a
+  height of 0 as none, but ranger's image previews and ueberzug take it for a
+  size and draw no image. The two go in one write, so a client that dies sends
+  both or neither, unless its connection ends with that write cut in half. The
+  width of 1 then stays until the next client attaches, whose first size says
+  0. A size a row off and back would tell spyc too, but each program in a pane
+  would be told two sizes (`pane-size-once`). The pair is sent at the first
+  look that finds no change since the last, so a window held moving is drawn
+  whole for it only once it rests. Any version-1 jar passes it on. A spyc of
+  3.0.0 wakes for it and draws only what it changed, as that version does for
+  any resize.
+
 <!-- SPYC-TRAP: jar-wake-takes-the-lock -->
 - **A jar's wake takes its waiters' lock** (review finding B9). Each of a
   jar's waiting threads looks at what it waits for under a condition's lock

@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 
+use super::git::RepoPlace;
 use super::{ProjectId, Side};
 use crate::git::excludes::Stamp;
 
@@ -182,6 +183,12 @@ pub struct GitCache {
     /// FS-mtime caveat of [`Self::git_poll_cache`] (same key, same 1 Hz poll
     /// gate). `None` until the first resolve, or outside a repo.
     pub head_branch_cache: Option<(std::path::PathBuf, std::time::SystemTime, String)>,
+    /// The branch the disk last gave, as the top bar shows it but for the dirty
+    /// `*`; `None` outside a repo.
+    pub branch: Option<String>,
+    /// When the look, or the folder's read, that gave what this holds of the
+    /// repository's files began: one that began before it is out of date.
+    pub looked_at: Option<std::time::Instant>,
     /// Repo root of the active project (the directory containing
     /// `.git`), or `None` when the listing dir isn't inside any
     /// repo. Resolved + cached on chdir by `update_repo_root`. Used to
@@ -223,8 +230,8 @@ pub struct GitCache {
     /// Outbox of git-status worker requests the Model wants dispatched.
     /// `git_file_statuses_cached` pushes here on a cache miss; the App run
     /// loop drains it via `flush_git_requests` (sending each over the
-    /// Runtime-owned `git_worker_tx`) before it next blocks on `recv`.
-    /// Results arrive back via the App's `git_result_rx`, gated on
+    /// Runtime-owned `git_worker.requests`) before it next blocks on `recv`.
+    /// Results arrive back via the App's `git_worker.results`, gated on
     /// `git_generation` to discard stale ones.
     pub pending_git_requests: Vec<GitWorkerRequest>,
     /// Monotonic counter bumped on every chdir-that-issues-a-git-
@@ -291,19 +298,33 @@ impl GitCache {
     }
 
     /// Have the worker look at the exclude files, and walk again if one
-    /// changed, unless a look is out or no walk has said which files they are.
+    /// changed ([`Self::excludes_request`]).
     pub fn look_at_excludes(&mut self, project: ProjectId, side: Side) {
-        if let Some(repo_root) = self.current_repo_root.clone()
-            && let Some(look) = self.next_excludes_look()
-        {
-            self.pending_git_requests.push(GitWorkerRequest {
-                generation: self.git_generation,
-                repo_root,
-                project,
-                side,
-                out: Arc::new(()),
-                look: Some(look),
-            });
+        let request = self.excludes_request(project, side);
+        self.pending_git_requests.extend(request);
+    }
+
+    /// The request for a look at the exclude files, and a walk if one changed:
+    /// none while a look is out, or before a walk has said which they are.
+    pub fn excludes_request(&mut self, project: ProjectId, side: Side) -> Option<GitWorkerRequest> {
+        let repo_root = self.current_repo_root.clone()?;
+        let look = self.next_excludes_look()?;
+        Some(GitWorkerRequest {
+            generation: self.git_generation,
+            repo_root,
+            project,
+            side,
+            out: Arc::new(()),
+            look: Some(look),
+        })
+    }
+
+    /// Where the repository's own files are, as resolved on entering it.
+    pub(super) fn place(&self) -> RepoPlace {
+        RepoPlace {
+            gitdir: self.current_gitdir.clone(),
+            config_path: self.current_config_path.clone(),
+            locked: self.worktree_locked,
         }
     }
 

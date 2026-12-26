@@ -81,6 +81,20 @@ fn a_transcript_is_followed_by_what_it_appends() {
     assert!(reader.bytes_read - before <= 128);
 }
 
+/// What a tool printed is skipped, not read: half a surrogate pair in it, as
+/// a result cut at a length leaves, costs the strip nothing.
+#[test]
+fn a_message_counts_whatever_the_content_beside_it_holds() {
+    let (home, path) = claude_home();
+    let content = r#""content":[{"type":"text","text":"cut \ud83d"}]"#;
+    let line = message("msg-1", 1, 5).replace(r#""content":[]"#, content);
+    assert!(line.contains(content), "premise: {line}");
+    append(&path, &line);
+    let update = Reader::new(binding(home.path()), path).refresh();
+    assert_eq!(update.snapshot.messages, 1);
+    assert_eq!(update.snapshot.totals.output, 5);
+}
+
 #[test]
 fn an_unfinished_line_waits_for_its_newline() {
     let (home, path) = claude_home();

@@ -426,10 +426,7 @@ impl App {
 
             Action::Redraw => self.redraw(),
             Action::Quit | Action::Detach => self.leave(matches!(action, Action::Detach)),
-            Action::Project(crate::keymap::ProjectAction::Close) => self.close_project(),
-            Action::Project(crate::keymap::ProjectAction::List) => self.open_project_switcher(),
-            Action::Project(crate::keymap::ProjectAction::Attention) => self.go_to_attention(),
-            Action::Project(p) => self.move_between_projects(*p),
+            Action::Project(p) => self.project_action(*p),
 
             Action::GotoFile | Action::GotoFileLine => {
                 // Emit a `ReadPaneText`/`GotoFile` effect: the executor reads

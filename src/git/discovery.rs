@@ -8,11 +8,12 @@
 //! HOT-PATH NOTE: opening a gix `Repository` parses config and sets up the
 //! object/ref stores, so it is heavier than a single file read. Callers keep
 //! the open off the per-event path: `gitdir` runs only at chdir-into-a-*new*-
-//! repo (`set_repo_root` early-returns when the repo is unchanged), and
-//! `head_branch`'s caller (`AppState::compute_git_info_fast`, via
-//! `cached_head_branch`) memoizes the result by `HEAD`'s mtime — so although
-//! `refresh_listing` *calls* it on every fs-event, the gix open only fires
-//! when `HEAD` is actually rewritten (checkout / branch-switch). Neither runs
+//! repo (`RepoPlace::read`, which a chdir inside one repo never reaches), and
+//! `head_branch`'s caller (`read_head_branch`, for a folder's read and for
+//! `AppState::compute_git_info_fast`) memoizes the result by `HEAD`'s mtime —
+//! so although `refresh_listing` *calls* it on every fs-event, the gix open
+//! only fires when `HEAD` is actually rewritten (checkout / branch-switch).
+//! Neither runs
 //! on the 1 Hz idle mtime poll, which stats the cached `current_gitdir`
 //! directly. The cheap ancestor-walk that finds the repo *root*
 //! (`find_repo_root`) stays pure-fs and runs every chdir.
@@ -27,6 +28,13 @@ use std::path::{Path, PathBuf};
 pub fn gitdir(repo_root: &Path) -> Option<PathBuf> {
     let repo = gix::open(repo_root).ok()?;
     Some(repo.git_dir().to_path_buf())
+}
+
+/// The git directory every worktree of the repository at `repo_root` shares,
+/// links followed: the same path from each of them.
+pub fn common_dir(repo_root: &Path) -> Option<PathBuf> {
+    let repo = gix::open(repo_root).ok()?;
+    std::fs::canonicalize(repo.common_dir()).ok()
 }
 
 /// Path of the repo's **shared** git config. A linked worktree's gitdir has

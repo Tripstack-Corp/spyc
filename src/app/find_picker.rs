@@ -21,6 +21,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use crate::ui::pager;
 
 use super::App;
+use super::state::folder::{Seek, Want};
 
 /// The picker state [`decide_find_picker_key`] reads. `Copy` so tests construct
 /// one inline.
@@ -260,7 +261,7 @@ impl App {
                     .and_then(|p| p.filtered.get(p.selected).map(|rel| p.root.join(rel)));
                 self.close_find_picker();
                 if let Some(abs) = target {
-                    self.land_on_found_path(&abs);
+                    self.land_on_found_path(abs);
                 }
             }
             FindPickerAction::MoveUp => {
@@ -299,28 +300,17 @@ impl App {
         self.view.needs_full_repaint = true;
     }
 
-    /// Cursor-land on `abs`: chdir to its parent and park the cursor on the
-    /// file itself, leaving the verb to the user — the same semantics as a
-    /// harpoon jump. A chdir failure flashes its whole cause chain.
-    fn land_on_found_path(&mut self, abs: &Path) {
-        let Some(parent) = abs.parent() else {
+    /// Cursor-land on `abs`: open its folder with the cursor on the file
+    /// itself, leaving the verb to the user — the same semantics as a harpoon
+    /// jump.
+    fn land_on_found_path(&mut self, abs: PathBuf) {
+        let Some(parent) = abs.parent().map(Path::to_path_buf) else {
             return;
         };
-        if let Err(e) = self.state.chdir(parent) {
-            self.state.flash_error(format!("chdir: {e:#}"));
-            return;
-        }
-        if let Some(idx) = self
-            .state
-            .cur()
-            .rows
-            .iter()
-            .position(|r| r.path.as_path() == abs)
-        {
-            self.state.cur_mut().cursor.index = idx;
-            let row_count = self.state.cur().rows.len();
-            self.state.cur_mut().cursor.clamp(row_count);
-        }
+        self.open_folder(Want {
+            focus: Some(abs),
+            ..Want::new(parent, Seek::Folder, "chdir")
+        });
     }
 }
 

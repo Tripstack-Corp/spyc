@@ -205,7 +205,7 @@ fn assert_reads(end: End, what: &str, text: &str) {
 /// The pager's title and its last line.
 fn pager_title_and_last(app: &App) -> (String, String) {
     let view = app.view.project().pager.as_ref().expect("a pager is open");
-    let last = view.lines.last().map_or_default(|l| {
+    let last = view.lines.back().map_or_default(|l| {
         l.spans
             .iter()
             .map(|s| s.content.as_ref())

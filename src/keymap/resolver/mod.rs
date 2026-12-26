@@ -224,6 +224,7 @@ impl Resolver {
             KeyCode::Char(']') => project(ProjectAction::Next),
             KeyCode::Char('[') => project(ProjectAction::Prev),
             KeyCode::Char('!') => project(ProjectAction::Attention),
+            KeyCode::Char('b') => project(ProjectAction::Board),
             KeyCode::Char(d @ '1'..='9') => project(ProjectAction::ByIndex(d as u8 - b'0')),
             KeyCode::Char('s' | 'S') => ResolverOutcome::Action(Action::ShowMemory),
             KeyCode::Char('?') => ResolverOutcome::Action(Action::Help),

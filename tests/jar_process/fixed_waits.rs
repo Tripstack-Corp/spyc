@@ -235,10 +235,13 @@ fn sources() -> Vec<Source> {
 /// Helpers the jar tests share, read as the tests are. They hold no
 /// `#[test]`: a function is what shows the guard read one.
 fn helpers() -> Vec<Source> {
-    vec![whole(
-        "tests/common/ssh_host.rs",
-        include_str!("../common/ssh_host.rs"),
-    )]
+    vec![
+        whole(
+            "tests/common/ssh_host.rs",
+            include_str!("../common/ssh_host.rs"),
+        ),
+        whole("tests/common/relay.rs", include_str!("../common/relay.rs")),
+    ]
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -574,6 +577,14 @@ const KEPT: &[Kept] = &[
         "std::thread::sleep(Duration::from_secs(2));",
         1,
         ABSENCE,
+    ),
+    kept(
+        "tests/jar_remote.rs",
+        "a_keys_echo_over_a_slow_link_takes_the_round_trip_at_least",
+        Shape::ClockVerdict,
+        "assert!(took >= ROUND_TRIP, \"{key} was echoed after {took:?}\");",
+        1,
+        "the least a delay the test set can take: the delay is what is tested, and load only lengthens it",
     ),
 ];
 

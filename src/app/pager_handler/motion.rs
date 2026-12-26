@@ -123,16 +123,16 @@ impl App {
                 let include_title = self.state.active_project().config.yank.include_pager_title;
                 let text = view.source_yank_text(include_title);
                 return vec![Effect::CopyToPagerClipboard {
+                    ok_msg: view.copied(&text, "yanked source to clipboard"),
                     text,
-                    ok_msg: "yanked source to clipboard".to_string(),
                 }];
             }
             KeyCode::Char('Y') => {
                 let include_title = self.state.active_project().config.yank.include_pager_title;
                 let text = view.visible_yank_text(include_title);
                 return vec![Effect::CopyToPagerClipboard {
+                    ok_msg: view.copied(&text, "yanked visible to clipboard"),
                     text,
-                    ok_msg: "yanked visible to clipboard".to_string(),
                 }];
             }
             KeyCode::Char('V') => {

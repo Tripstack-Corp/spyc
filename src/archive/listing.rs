@@ -77,6 +77,7 @@ pub fn listing_for(
         // can't tell which — so every listing in the mount says so, exactly as a
         // capped on-disk read does.
         truncated: index.truncated,
+        as_of: None,
     };
     // Match `Listing::read`, which hands back name-sorted entries; the caller
     // re-sorts into the column's own order.

@@ -87,6 +87,9 @@ impl App {
             self.state.flash_error("no pane open (Ctrl-\\ to open one)");
             return Vec::new();
         }
+        if self.refused_while_opening() {
+            return Vec::new();
+        }
         let paths = self.state.selection_pane_paths();
         if paths.is_empty() {
             self.state.flash_error("nothing selected");
@@ -128,6 +131,9 @@ impl App {
     pub fn pipe_content_to_pane(&mut self, use_inventory: bool) -> Vec<Effect> {
         if self.runtime.project().pane_tabs.is_none() {
             self.state.flash_error("no pane open");
+            return Vec::new();
+        }
+        if !use_inventory && self.refused_while_opening() {
             return Vec::new();
         }
         let (inventory_ids, paths) = if use_inventory {

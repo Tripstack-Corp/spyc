@@ -90,7 +90,7 @@ fn a_project_labels_key_fades_as_space_n_is_learned() {
 fn a_click_on_the_collapsed_count_names_space_j() {
     with_mouse(|base| {
         let labels = ["alpha", "bravo", "charlie", "delta"];
-        let (mut app, _) = projects(base, &labels, 60);
+        let (mut app, _) = projects(base, &labels, 50);
         let count = on_bar(&mut app, "1/4");
 
         click(&mut app, count);
@@ -228,7 +228,7 @@ fn arrow_to_and_enter(app: &mut App, text: &str) -> Vec<Effect> {
 fn arrows_and_enter_fire_the_project_menus_rows() {
     with_mouse(|base| {
         let labels = ["alpha", "bravo", "charlie", "delta"];
-        let (mut app, ids) = projects(base, &labels, 60);
+        let (mut app, ids) = projects(base, &labels, 50);
         let count = on_bar(&mut app, "1/4");
         right_click(&mut app, count);
 

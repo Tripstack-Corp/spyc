@@ -16,8 +16,8 @@ never uses or passes on your agent login: see
 
 One spyc holds several [projects](features/projects.md#projects), each
 with its own columns, tabs and agents: `Space n` opens one, `Space j` moves
-between them, and `Space !` takes you to the agent that needs you, whichever
-project it's in.
+between them, `Space !` takes you to the agent that needs you, whichever
+project it's in, and `Space b` lists every agent and what each needs.
 
 Each tab's program runs in a [jar](features/pane.md#tabs-in-jars) of its
 own, a small process that outlives spyc: after a crash, `spyc -r` takes every

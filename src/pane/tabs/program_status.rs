@@ -35,7 +35,9 @@ pub struct ProgramRecords {
 
 impl ProgramRecords {
     /// Apply one event from the program, by the rules in the module doc.
-    pub fn apply(&mut self, event: &ProgramEvent) {
+    /// Returns whether it says something new to the user: a wait, a failure or
+    /// a finish its record didn't hold already.
+    pub fn apply(&mut self, event: &ProgramEvent) -> bool {
         match event {
             ProgramEvent::PromptStart => self.records.retain(|r| {
                 !matches!(
@@ -53,6 +55,9 @@ impl ProgramRecords {
                 }
             }
             ProgramEvent::Status(status) => {
+                let known = self.records.iter().any(|r| {
+                    (&r.id, r.state, r.blocked_on) == (&status.id, status.state, status.blocked_on)
+                });
                 self.records.retain(|r| r.id != status.id);
                 if self.records.len() == MAX_RECORDS {
                     self.records.remove(0);
@@ -62,8 +67,14 @@ impl ProgramRecords {
                     state: status.state,
                     blocked_on: status.blocked_on,
                 });
+                return !known
+                    && matches!(
+                        status.state,
+                        ProgramState::Blocked | ProgramState::Error | ProgramState::Done
+                    );
             }
         }
+        false
     }
 
     /// The user has seen the tab and answered it: what waited on them, and

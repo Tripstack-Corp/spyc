@@ -429,7 +429,17 @@ fn why_git_dumps_per_column_refresh_state() {
         app.state.update_repo_root(state::Side::Left, &repo);
         app.state.refresh_git_state();
 
-        app.dispatch_command("why-git");
+        for effect in app.dispatch_command("why-git") {
+            let Effect::FileOp(op) = effect else {
+                panic!("a read: {effect:?}");
+            };
+            app.spawn_file_op(op);
+        }
+        let results = &mut app.runtime.file_results;
+        crate::patience::until("the report", std::time::Duration::from_millis(1), || {
+            !results.is_empty()
+        });
+        app.apply_file_outcomes();
         let view = app
             .view
             .project()

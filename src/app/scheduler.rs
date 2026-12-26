@@ -109,11 +109,22 @@ pub enum Deadline {
     /// When to say that starts wait for a slow `spyc-jar`
     /// (`app::pane_starts`). Armed only while one does. PRE-recv.
     StoreNotice,
+    /// When to say in the prompt row that a folder is still opening
+    /// (`app/navigate/opening.rs`). Armed only while one is and it isn't said.
+    /// PRE-recv.
+    FolderNotice,
     /// #1865: wake every 12 hours to make the running tabs' SSH-agent links
     /// again, before a cleaner of the temporary directory takes them. Armed
     /// only while there is an agent and a running tab; it draws nothing.
     /// PRE-recv (`settle_ssh_links`).
     SshLinks,
+    /// A frame that only shows output, held for its pace (`run/pace.rs`).
+    /// Armed only while one is owed, so idle stays 0 dps. PRE-recv.
+    PaneFrame,
+    /// The agent board: wake when an age on it next reads differently, at most
+    /// once a minute. Armed only while the board is in view, so a closed one
+    /// costs nothing. PRE-recv (`settle_agent_board`).
+    AgentBoard,
 }
 
 /// Run()-local deadline scheduler. **Advisory** — it only computes the

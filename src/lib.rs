@@ -47,6 +47,8 @@ mod paths;
 #[cfg(test)]
 mod patience;
 mod pause;
+#[doc(hidden)]
+pub mod perf;
 mod proc_cwd;
 mod proc_group;
 mod project_id;
@@ -240,7 +242,8 @@ struct Cli {
     /// or the terminal answers that it draws 24-bit colour, else 256-colour),
     /// `truecolor`, or `256`. Force `256` on terminals that
     /// can't parse 24-bit SGR (notably macOS's bundled GNU screen 4.00.03, which
-    /// otherwise drops every colour). Overrides `[layout] color_depth`.
+    /// otherwise drops every colour). Overrides `[layout] color_depth`, and
+    /// either depth overrides $NO_COLOR, which otherwise means no colour.
     #[arg(long, value_name = "MODE")]
     color: Option<String>,
 
@@ -677,10 +680,14 @@ fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
     if let Some(handover) = app.take_handover() {
         mcp::stop_status_trace();
         let _ = stderr_capture::finish();
-        restore?;
-        return app.hand_over(&handover);
+        fs::ops::end_running();
+        // Whatever the terminal answered: a session not handed over ends its
+        // tabs as they drop.
+        let restore = put_back(restore);
+        return app.hand_over(&handover).and(restore);
     }
     app.end_loop(&result);
+    fs::ops::end_running();
     // The remote hosts' connections end with this spyc, however it ends, once
     // its remote tabs have: a quit ends each through its host. A handover's go
     // in `hand_over`.
@@ -699,8 +706,17 @@ fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
     if let Some(summary) = &app.exit_summary {
         let _ = writeln!(std::io::stdout(), "\u{1f336}\u{fe0f} {summary}");
     }
-    restore?;
+    put_back(restore)?;
     result
+}
+
+/// What came of putting the terminal back. One that has gone gets no more
+/// prints: ratatui's own, as the `Tui` drops, would panic.
+fn put_back(restore: Result<()>) -> Result<()> {
+    if restore.is_err() {
+        stderr_capture::without_terminal();
+    }
+    restore
 }
 
 /// The end of a run whose terminal was lost, a closed window or a dropped SSH
@@ -713,6 +729,7 @@ fn end_without_terminal(app: &mut App, result: &Result<()>) {
     // and the `Tui`'s drop prints after `finish` returns.
     stderr_capture::without_terminal();
     app.end_loop(result);
+    fs::ops::end_running();
     say_worker_panics();
     mcp::stop_status_trace();
 }

@@ -64,8 +64,13 @@ impl<S: TerminalScreen> Widget for PaneWidget<'_, S> {
                     // Reverse rather than a theme bg: the pane's cells carry the
                     // CHILD's colours, which can be anything, so a fixed background
                     // would vanish against a child that happens to use it. Reverse
-                    // is relative to whatever the cell already is.
-                    style = style.add_modifier(Modifier::REVERSED);
+                    // is relative to whatever the cell already is: one the child
+                    // reversed is turned back.
+                    style = if cs.reverse {
+                        style.remove_modifier(Modifier::REVERSED)
+                    } else {
+                        style.add_modifier(Modifier::REVERSED)
+                    };
                 }
                 let x = area.x + col;
                 let y = area.y + row;

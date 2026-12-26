@@ -30,6 +30,7 @@ pub mod codex_questions;
 pub mod codex_records;
 pub mod codex_recovery;
 pub mod detect_rules;
+mod lenient;
 pub mod metrics;
 mod options;
 pub mod resume;

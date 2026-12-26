@@ -387,8 +387,8 @@ pub fn read_line_capped<R: std::io::BufRead>(
 /// A transcript rendered for the scrollback: its lines, and the
 /// ` ```mermaid ` diagrams among them with the lines each occupies, by which
 /// the pager's `i` and `o` find the one in view. Lines leave only through
-/// [`Self::drop_oldest`], which moves the diagrams and the display-only
-/// marks with them.
+/// [`Self::drop_oldest`] and [`Self::take_older`], which move the diagrams and
+/// the display-only marks with them.
 #[derive(Debug, Default)]
 pub struct TranscriptDoc {
     pub lines: Vec<ratatui::text::Line<'static>>,
@@ -456,6 +456,31 @@ impl TranscriptDoc {
                 block.line_range.start.saturating_sub(n)..block.line_range.end.saturating_sub(n);
             kept
         });
+    }
+
+    /// Take out all but the newest lines: at least `keep` of them, from the
+    /// first line of a message that shows its time, so that what is left has
+    /// its time gutter, or from the top of the diagram that line is in.
+    /// Nothing comes out where no such message is.
+    pub fn take_older(&mut self, keep: usize) -> Self {
+        let last = self.lines.len().saturating_sub(keep);
+        let mut from = self.display_only.last_time_to(last).unwrap_or(0);
+        let mut blocks = self.mermaid_blocks.iter();
+        if let Some(cut) = blocks.find(|b| b.line_range.contains(&from)) {
+            from = cut.line_range.start;
+        }
+        let mut diagrams = std::mem::take(&mut self.mermaid_blocks);
+        let below = diagrams.partition_point(|b| b.line_range.start < from);
+        let mut newest = Self {
+            lines: self.lines.split_off(from),
+            mermaid_blocks: diagrams.split_off(below),
+            display_only: self.display_only.split_off(from),
+        };
+        for block in &mut newest.mermaid_blocks {
+            block.line_range = block.line_range.start - from..block.line_range.end - from;
+        }
+        self.mermaid_blocks = diagrams;
+        std::mem::replace(self, newest)
     }
 }
 
@@ -892,6 +917,48 @@ mod transcript_doc_tests {
             .map(|b| (b.source.as_str(), b.line_range.clone()))
             .collect();
         assert_eq!(kept, [("4..8", 0..2), ("10..14", 4..8)]);
+    }
+
+    /// `doc` with a time shown beside each of `timed`.
+    fn timed(mut doc: TranscriptDoc, timed: &[usize]) -> TranscriptDoc {
+        for &i in timed {
+            doc.display_only.set_time(i, format!("{i:02}:00"));
+        }
+        doc
+    }
+
+    /// The older part and the newest, one above the other, are the whole; the
+    /// newest starts at a time or at the top of the diagram it is in.
+    #[test]
+    fn the_older_lines_come_out_from_above_a_message() {
+        let whole = || timed(doc(20, &[2..4, 9..13, 15..17]), &[1, 6, 10, 14]);
+        for (keep, from) in [(4, 14), (6, 14), (7, 9), (10, 9), (11, 6), (18, 1)] {
+            let mut newest = whole();
+            let older = newest.take_older(keep);
+            assert_eq!(older.lines.len(), from, "keeping {keep}");
+            assert_eq!(newest.lines[0].to_string(), from.to_string());
+            for (part, first) in [(&older, 0), (&newest, from)] {
+                for i in 0..part.lines.len() {
+                    let time = part.display_only.time(i).map(str::to_owned);
+                    assert_eq!(time.as_deref(), whole().display_only.time(first + i));
+                }
+                for block in &part.mermaid_blocks {
+                    let at = block.line_range.start + first..block.line_range.end + first;
+                    assert_eq!(block.source, format!("{at:?}"));
+                }
+            }
+            let diagrams = older.mermaid_blocks.len() + newest.mermaid_blocks.len();
+            assert_eq!(diagrams, 3, "keeping {keep}");
+        }
+    }
+
+    /// Fewer lines than are kept, and lines with no time to cut at, stay whole.
+    #[test]
+    fn a_short_or_untimed_transcript_stays_whole() {
+        for (mut doc, keep) in [(timed(doc(20, &[]), &[3]), 20), (doc(20, &[]), 5)] {
+            assert!(doc.take_older(keep).is_empty());
+            assert_eq!(doc.lines.len(), 20);
+        }
     }
 
     /// Appending a body moves its diagrams to where it lands.

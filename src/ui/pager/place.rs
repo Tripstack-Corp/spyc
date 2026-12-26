@@ -23,9 +23,10 @@ impl PagerView {
             self.saved_alt_scroll = None;
             return;
         }
-        let (above, below) = old.lines.split_at(old.scroll.min(old.lines.len()));
-        let before: usize = above.iter().map(letters).sum();
-        let blank = below.iter().take_while(|l| letters(l) == 0).count();
+        let top = old.scroll.min(old.lines.len());
+        let before: usize = old.lines.range(..top).map(letters).sum();
+        let below = old.lines.range(top..);
+        let blank = below.take_while(|l| letters(l) == 0).count();
 
         let mut seen = 0;
         let holds_it = |line: &Line<'static>| {
@@ -35,7 +36,7 @@ impl PagerView {
         let line = self.lines.iter().position(holds_it);
         let line = line.unwrap_or(self.lines.len());
         // The blank lines that were above it, as far as they are here too.
-        let above = self.lines[..line].iter().rev().take(blank);
+        let above = self.lines.range(..line).rev().take(blank);
         let line = line - above.take_while(|l| letters(l) == 0).count();
 
         // Each column scrolls through its own part of the lines.

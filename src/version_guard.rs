@@ -66,8 +66,8 @@ const READERS: &[(&str, &str, &str, &str)] = &[
         "`:activity dump` names the build",
     ),
     (
-        "src/app/commands.rs",
-        "why_git_lines",
+        "src/app/commands/why_git.rs",
+        "lines",
         "crate::VERSION,",
         "`:why-git` names the build",
     ),

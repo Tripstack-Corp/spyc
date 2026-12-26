@@ -12,6 +12,7 @@ use ratatui::{
     text::{Line, Span},
 };
 
+use super::project_chips::ProjectAttention;
 use super::{display_truncate, display_truncate_tail, display_width, theme::Theme};
 use crate::agent::tail::Availability;
 use crate::agent::{agy_metrics, claude_metrics, codex_metrics};
@@ -168,9 +169,9 @@ impl Attention {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Working => "working",
-            Self::Waiting => "waiting",
-            Self::NeedsYou => "needs you",
+            Self::Working => ProjectAttention::Working.words(),
+            Self::Waiting => ProjectAttention::Waiting.words(),
+            Self::NeedsYou => ProjectAttention::Blocked.words(),
             Self::Done => "done",
             Self::Idle => "idle",
             Self::Suspended => "suspended",

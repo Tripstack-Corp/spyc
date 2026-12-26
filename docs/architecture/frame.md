@@ -127,6 +127,24 @@ column for free. Zoom takes precedence: the carve is skipped while
 20-col minimum, `None` when too narrow) is the single source of truth for both
 the carve geometry and the markdown wrap width, so they can't drift.
 
+<!-- SPYC-TRAP: pane-size-once -->
+**A pane's size is worked out once, and its program told it once.** `fit_tabs`
+(`app/pane_resize.rs`) tells the tabs' programs each new size, from the layout the
+frame is drawn by (`split_layout`): zoom, then the split, then the agent's strip.
+It covers every tab, in view or not, so one that comes into view is told nothing,
+and a new, restarted or restored tab starts at the same size (`tab_start_size`),
+its split restored before it. A program that already runs as it becomes a tab is
+told that size there: one taken back from its jar (`pane/jar/take.rs`), one whose
+pane changed while it started (`app/pane_starts.rs`), a task moved to a pane
+(`app/tasks.rs`). Window resizes used to give a pane the window's full width and
+the next frame the split's. Lines drawn for the first size wrapped on the second
+until the program next looked at its size. Given its old size again after a wider
+one, a program that prints full rows, leans on the wrap and draws only at a new
+size saw no change, and stayed wrong. A curses program given the same came out
+right.
+`Pane::resize` holds the screen from before the program is told until the screen
+has the size, so nothing drawn for a size is read onto another.
+
 **Focus is two axes, no `Focus` explosion.** `Focus::FileList` still means "the
 commander region owns input"; the left/right axis rides `VSplit.focus: Side`.
 `route_input` gains one bit — `right_column_focused` — that sends non-meta keys
@@ -175,6 +193,22 @@ run off-thread via the `pager_stream` seam.
 `current_gitdir` — no gix repo open on the poll. gix opens only on
 chdir into a new repo and on HEAD change.
 
+**The poll never looks at a repository on the loop.** Even a `stat` waits on a disk
+that has stopped answering, and the panes, `Esc` and a quit with it. The poll, a
+change heard under the gitdir, a project switch and a new column ask for a look
+(`state/git_look.rs`): the lock, the key below and the branch, read on a thread
+of its own (`app/git_look.rs`). A repository has one look out at a time, so a
+lost disk holds one thread; what happens meanwhile asks for one more after it. A
+look that finds what the columns show says nothing, so an idle spyc wakes once a
+second in a repository, to ask. One that began before the column last heard from
+the disk is dropped. `^L` and a listing read again put their walk off while a
+look is out, as a walk there would hold the one git worker for every repository.
+A landed walk and a listing read again show the branch the column holds and read
+nothing. A look that no thread can be had for is left to the next poll.
+
+A project, the worktree prompts, `:why-git` and the `pane` part of
+`get_spyc_context` read their repository on a worker too.
+
 > Before reworking this refresh/cache machinery, read
 > `docs/archive/VSCODE_GIT_STUDY.md` — a comparative study of VSCode's git
 > extension (no freshness cache, purely event-driven, re-walk-and-replace
@@ -192,7 +226,7 @@ commit moves only the ref) and the shared `config` (which decides what
 `status` reports — `core.bare = true` makes a dirty tree read clean —
 while moving neither).
 
-Both ends of the cache must use it: `refresh_git_state_for` compares the
+Both ends of the cache must use it: `AppState::take_look` compares the
 live key against `git_poll_cache`, and the status walk that fills the
 cache (`repo_status_stable`, off-thread) stamps its result with the key
 it measured *before* walking. Two key functions that differ by any input
@@ -214,8 +248,8 @@ The exclude files outside the worktree (`info/exclude` and the user's own)
 decide what `status` reports too, and are not in the key: `core.excludesFile`
 names any path, and one on a mount that doesn't answer would hold up the
 thread that reads the key, keys and a quit with it (#2558). Each walk notes
-their times (`git::excludes::Stamp`), and a poll whose key stands still asks
-the git worker to look at them again. The worker walks if one changed and
+their times (`git::excludes::Stamp`), and a look that finds the key as it
+was has the git worker look at them again. The worker walks if one changed and
 otherwise answers nothing, so an idle spyc is not woken. A column has one
 look out at a time, so one that never comes back is followed by no other.
 

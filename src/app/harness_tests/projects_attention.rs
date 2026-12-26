@@ -6,76 +6,31 @@
 //! user in `y`. Each case gives the others agents and reports, then draws the
 //! real frame.
 
-use std::path::PathBuf;
 use std::time::Instant;
 
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier};
 
+use super::many_agents::{Many, SESSION, with_projects};
 use super::project_tabs::{agent_tab_in, now, program_says, report_at};
 use super::projects_open::leader;
 use super::*;
 use crate::pane::AgentActivity;
 
-const SESSION: &str = "SAFFRON_CUMIN";
 const BLOCKED_RED: Color = Color::Rgb(0xF7, 0x76, 0x8E);
 
-struct Four {
-    app: App,
-    ids: [state::ProjectId; 4],
-    homes: [PathBuf; 4],
-}
-
-impl Four {
-    /// Give project `i` an agent tab, and return its tab index.
-    fn agent(&mut self, i: usize) -> usize {
-        agent_tab_in(&mut self.app, self.ids[i], &self.homes[i], "claude");
-        self.app.as_project(self.ids[i], |app| {
-            app.runtime
-                .project()
-                .pane_tabs
-                .as_ref()
-                .map_or(0, |tabs| tabs.tabs().len() - 1)
-        })
-    }
-
-    /// Project `i`'s new agent reports `status`, and the walk sees it.
-    fn reports(&mut self, i: usize, status: AgentActivity) {
-        let tab = self.agent(i);
-        report_at(&mut self.app, self.ids[i], tab, status, Instant::now());
-    }
-}
-
 /// `xproj`, `yproj`, `zproj` and `vproj` open in that order, the user in `y`,
-/// the session named.
-fn with_four(test: impl FnOnce(&mut Four)) {
-    let tmp = tempfile::tempdir().unwrap();
-    let base = std::fs::canonicalize(tmp.path()).unwrap();
-    let [state_dir, rc_home] = ["state", "home"].map(|d| base.join(d));
-    let homes = ["xproj", "yproj", "zproj", "vproj"].map(|d| base.join(d));
-    for d in [&state_dir, &rc_home].into_iter().chain(&homes) {
-        std::fs::create_dir_all(d).unwrap();
-    }
-    crate::state::with_state_root(&state_dir, || {
-        crate::config::with_home_root(&rc_home, || {
-            let mut app = App::test_app(homes[0].clone());
-            let x = app.state.active;
-            app.ready_test_project(x, &homes[0]);
-            let ids = [
-                x,
-                app.add_test_project(&homes[1]),
-                app.add_test_project(&homes[2]),
-                app.add_test_project(&homes[3]),
-            ];
-            app.make_active(ids[1]);
-            app.state.session_name = Some(SESSION.to_string());
-            test(&mut Four { app, ids, homes });
-        });
+/// the session named. They are past their first menu, so no `. menu` takes
+/// room on the bar at some widths and not at others.
+fn with_four(test: impl FnOnce(&mut Many)) {
+    with_projects(&["xproj", "yproj", "zproj", "vproj"], 1, |t| {
+        t.app.state.learned.menu_seen = true;
+        test(t);
     });
 }
 
 /// The frame drawn `w` columns wide.
-fn draw(app: &mut App, w: u16) -> Buffer {
+pub(super) fn draw(app: &mut App, w: u16) -> Buffer {
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, 30)).unwrap();
     terminal.draw(|f| app.render(f)).unwrap();
     terminal.backend().buffer().clone()
@@ -94,7 +49,7 @@ fn bar(app: &mut App, w: u16) -> String {
 }
 
 /// The first row of `buf` holding every one of `needles`.
-fn row_with(buf: &Buffer, needles: &[&str]) -> Option<u16> {
+pub(super) fn row_with(buf: &Buffer, needles: &[&str]) -> Option<u16> {
     (0..buf.area.height).find(|&y| {
         let text = row(buf, y);
         needles.iter().all(|n| text.contains(n))
@@ -159,7 +114,8 @@ fn with_one_project_the_bar_and_title_read_as_before() {
 /// With several open, each project's chip is in the bar in switcher order,
 /// with its tab dots' glyph: red `■` blocked, teal `■` a done the user hasn't
 /// seen, hollow `○` waiting, and none for a project with nothing to say. The
-/// one in view is bold and the others dim; mono reads the same, uncoloured.
+/// one in view is bold and the others dim; mono reads the same but for the
+/// done's `◊`.
 #[test]
 fn several_projects_show_in_the_bar_each_with_its_glyph() {
     with_four(|t| {
@@ -187,7 +143,9 @@ fn several_projects_show_in_the_bar_each_with_its_glyph() {
 
         t.app.view.theme.mono = true;
         let mono = bar(&mut t.app, 160);
-        let in_mono = chips.replace(['\u{e0b0}', '\u{e0b1}'], "|");
+        let in_mono = chips
+            .replace(['\u{e0b0}', '\u{e0b1}'], "|")
+            .replace("zproj ■", "zproj ◊");
         assert!(mono.contains(&in_mono), "{mono}");
     });
 }
@@ -263,23 +221,25 @@ fn an_unseen_done_is_seen_from_the_first_frame_in_view() {
 
 /// The four of the narrowing cases: `x` blocked, `z` working, `v` with nothing
 /// to say.
-fn narrowing(t: &mut Four) {
+fn narrowing(t: &mut Many) {
     t.reports(0, AgentActivity::Blocked);
     t.reports(2, AgentActivity::Working);
     t.agent(3);
 }
 
-/// The chips get a third of the bar, all of them while they fit. Where they
+/// All the chips show while they fit beside the rest of the bar. Where they
 /// don't, none is dropped for another with something to say: they collapse
 /// together, so the segment's width doesn't follow its agents.
 #[test]
 fn a_narrow_bar_collapses_the_chips_together() {
     with_four(|t| {
         narrowing(t);
-        let wide = bar(&mut t.app, 120);
-        let every = "xproj ■ \u{e0b0} yproj   \u{e0b0} zproj ● \u{e0b1} vproj";
-        assert!(wide.contains(every), "{wide}");
-        let text = bar(&mut t.app, 100);
+        for width in [120, 80] {
+            let wide = bar(&mut t.app, width);
+            let every = "xproj ■ \u{e0b0} yproj   \u{e0b0} zproj ● \u{e0b1} vproj";
+            assert!(wide.contains(every), "{wide}");
+        }
+        let text = bar(&mut t.app, 51);
         assert!(text.contains("yproj 2/4 ■"), "{text}");
         assert!(!text.contains("vproj") && !text.contains("+1"), "{text}");
     });
@@ -322,7 +282,7 @@ fn the_bar_holds_its_place_as_a_projects_agent_changes() {
 fn a_narrower_bar_collapses_the_others() {
     with_four(|t| {
         narrowing(t);
-        let buf = draw(&mut t.app, 60);
+        let buf = draw(&mut t.app, 51);
         let text = row(&buf, 0);
         assert!(text.contains("yproj 2/4 ■"), "{text}");
         assert!(!text.contains("xproj"), "{text}");
@@ -338,7 +298,7 @@ fn a_narrower_bar_collapses_the_others() {
 fn the_narrowest_bar_still_shows_a_project_is_blocked() {
     with_four(|t| {
         narrowing(t);
-        for (w, label) in [(36, "yproj"), (24, "y\u{2026}oj")] {
+        for (w, label) in [(30, "yproj"), (15, "y\u{2026}oj")] {
             let buf = draw(&mut t.app, w);
             let text = row(&buf, 0);
             assert!(text.contains(&format!("{label} ■")), "{w}: {text}");

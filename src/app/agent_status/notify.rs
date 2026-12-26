@@ -4,6 +4,7 @@
 
 use crate::config::{DesktopVia, NotifyConfig};
 use crate::pane::AgentActivity;
+use crate::ui::project_chips::ProjectAttention;
 
 /// What a status transition should trigger, after `[notify]` gating +
 /// focused-tab suppression. The pure output of [`notification_for_transition`]:
@@ -140,11 +141,14 @@ pub(super) fn notification_text(who: &Subject, new: AgentActivity) -> (String, S
                 .as_ref()
                 .map_or_else(String::new, |on| format!(": {on}"));
             (
-                format!("{agent} needs you{on}"),
+                format!("{agent} {}{on}", ProjectAttention::Blocked.words()),
                 format!("{place} is blocked"),
             )
         }
-        AgentActivity::Done => (format!("{agent} finished"), format!("{place} — done")),
+        AgentActivity::Done => (
+            format!("{agent} {}", ProjectAttention::UnseenDone.words()),
+            format!("{place} — done"),
+        ),
         AgentActivity::Error => (
             format!("{agent} failed"),
             format!("{place} reported an error"),

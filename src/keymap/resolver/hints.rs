@@ -58,6 +58,7 @@ fn leader_rows() -> Vec<ChordEntry> {
         Act("]", A::Project(ProjectAction::Next)),
         Act("[", A::Project(ProjectAction::Prev)),
         Act("!", A::Project(ProjectAction::Attention)),
+        Act("b", A::Project(ProjectAction::Board)),
         Act("m", A::MakeMenu),
         Act("s", A::ShowMemory),
         Act("d", A::Detach),

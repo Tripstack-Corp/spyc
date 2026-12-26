@@ -2,8 +2,6 @@
 //! viewport visibility, incremental find, and mark/dir/git-change/pick jumps.
 //! Split from `state` verbatim; `impl AppState` reading fields directly.
 
-use anyhow::{Context, Result};
-
 use crate::app::{Effect, Matcher, RowData};
 use crate::keymap::Action;
 
@@ -268,34 +266,6 @@ impl AppState {
             on_ok: Some(format!("jumped to mark '{letter}'")),
             err_prefix: "jump failed",
         }]
-    }
-
-    pub fn jump_to(&mut self, target: &str) -> Result<()> {
-        let expanded = crate::paths::expand(target);
-        let abs = if expanded.is_absolute() {
-            expanded
-        } else {
-            self.cur().listing.dir.join(&expanded)
-        };
-        // Name the path: a bare `?` here surfaced as "chdir: No such file or
-        // directory" with no indication of WHICH path was missing.
-        let canonical =
-            std::fs::canonicalize(&abs).with_context(|| format!("resolving {}", abs.display()))?;
-        let md = std::fs::metadata(&canonical)
-            .with_context(|| format!("reading {}", canonical.display()))?;
-        if md.is_dir() {
-            if let Err(e) = self.chdir(&canonical) {
-                self.flash_error(format!("chdir: {e:#}"));
-                return Ok(());
-            }
-        } else if let Some(parent) = canonical.parent() {
-            if let Err(e) = self.chdir(parent) {
-                self.flash_error(format!("chdir: {e:#}"));
-                return Ok(());
-            }
-            self.focus_on_path(&canonical);
-        }
-        Ok(())
     }
 }
 

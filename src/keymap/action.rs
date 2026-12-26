@@ -307,6 +307,7 @@ impl Action {
                 | ProjectAction::Open
                 | ProjectAction::Close
                 | ProjectAction::List
+                | ProjectAction::Board
                 | ProjectAction::Last
                 | ProjectAction::Next
                 | ProjectAction::Prev

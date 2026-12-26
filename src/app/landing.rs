@@ -156,6 +156,13 @@ impl<T> Landing<T> {
     pub fn is_empty(&mut self) -> bool {
         self.len() == 0
     }
+
+    /// Whether a value `is` holds of has landed since the last drain.
+    #[cfg(test)]
+    pub fn any(&mut self, is: impl Fn(&T) -> bool) -> bool {
+        self.held.extend(self.rx.try_iter());
+        self.held.iter().any(is)
+    }
 }
 
 /// What a worker that may have to wait lands: that it waits, or that what
@@ -189,7 +196,9 @@ impl super::App {
 /// Run `work` on a detached thread and send what it returns, or, if it panics,
 /// what `stopped` makes of the panic's message. A flight the loop waits on then
 /// always lands, so a bug in one worker fails that one task, visibly, rather
-/// than leaving its feature busy for the rest of the session.
+/// than leaving its feature busy for the rest of the session. So does one that
+/// no thread could be had for, at the user's limit on processes: the start says
+/// so to `stopped` here, and never panics on the loop.
 #[track_caller]
 pub fn spawn_worker<T: Send + 'static>(
     sender: WakingSender<T>,
@@ -201,16 +210,48 @@ pub fn spawn_worker<T: Send + 'static>(
     // (`handover_fault`).
     let in_step = crate::handover_fault::in_step();
     let caller = std::panic::Location::caller();
-    std::thread::spawn(move || {
+    let thread = std::thread::Builder::new();
+    #[cfg(test)]
+    let thread = tests::to_be_had(thread);
+    let mut flight = Flight {
+        sender,
+        stopped: Some(stopped),
+    };
+    let started = thread.spawn(move || {
         // The step closes inside the catch, so a write it ends with no point
         // after lands as the worker's failure, as any panic of its does.
         let value = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
             let _step = in_step.then(|| crate::handover_fault::step_at(caller));
             work()
-        }))
-        .unwrap_or_else(|payload| stopped(panic_message(payload.as_ref())));
-        let _ = sender.send(value);
+        }));
+        flight.land(value.map_err(|payload| panic_message(payload.as_ref())));
     });
+    // A start that fails drops the flight, which lands it.
+    if let Err(e) = started {
+        crate::spyc_debug!("no thread for the worker started at {caller}: {e}");
+    }
+}
+
+/// A worker's landing, which it makes once however it ends: dropped with its
+/// work never begun, it lands as stopped.
+struct Flight<T, S: FnOnce(String) -> T> {
+    sender: WakingSender<T>,
+    stopped: Option<S>,
+}
+
+impl<T, S: FnOnce(String) -> T> Flight<T, S> {
+    /// Land what the work came to: its value, or why it stopped.
+    fn land(&mut self, came_to: Result<T, String>) {
+        if let Some(stopped) = self.stopped.take() {
+            let _ = self.sender.send(came_to.unwrap_or_else(stopped));
+        }
+    }
+}
+
+impl<T, S: FnOnce(String) -> T> Drop for Flight<T, S> {
+    fn drop(&mut self) {
+        self.land(Err("no thread could be started for it".to_owned()));
+    }
 }
 
 /// A panic's message, as `panic!` was given it.
@@ -223,10 +264,33 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
+    use std::cell::Cell;
     use std::time::Duration;
 
     use super::*;
+
+    thread_local! {
+        static NO_THREADS: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Run `work` with no thread to be had for a worker it starts, as at the
+    /// user's limit on processes.
+    pub fn with_no_threads(work: impl FnOnce()) {
+        NO_THREADS.set(true);
+        work();
+        NO_THREADS.set(false);
+    }
+
+    /// `thread`, asked for a stack no machine has inside [`with_no_threads`],
+    /// so that starting it fails as it does with none to be had.
+    pub(super) fn to_be_had(thread: std::thread::Builder) -> std::thread::Builder {
+        if NO_THREADS.get() {
+            thread.stack_size(1 << 50)
+        } else {
+            thread
+        }
+    }
 
     #[test]
     fn a_drain_returns_every_landing_in_order_once() {
@@ -305,6 +369,25 @@ mod tests {
                 Ok(Message::Wake(Wake::FileOp))
             ),
             "the loop was not woken"
+        );
+    }
+
+    /// With no thread to be had, the flight the loop waits on ends all the
+    /// same, as stopped, and spyc goes on.
+    #[test]
+    fn a_worker_with_no_thread_to_be_had_lands_as_stopped() {
+        let mut landing = Landing::default();
+        with_no_threads(|| {
+            spawn_worker(
+                landing.sender(None, Wake::FileOp),
+                || "worked".to_owned(),
+                |message| format!("stopped: {message}"),
+            );
+        });
+        let landed = landing.drain();
+        assert!(
+            matches!(&landed[..], [said] if said.starts_with("stopped: ")),
+            "{landed:?}"
         );
     }
 

@@ -25,4 +25,4 @@ expression: "render_to_string(&mut app, 80, 24)"
                                        ││20 preview line 19                    │
                                        ││21 preview line 20                    │
                                        ││22 preview line 21                    │
-                                       │└───────────────────────────────  Top  ┘
+ / search  y copy  q close  H keys     │└───────────────────────────────  Top  ┘

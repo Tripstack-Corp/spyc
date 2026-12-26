@@ -1,6 +1,6 @@
 //! #918: a blocked agent says what it asks for. The ping reads "claude needs
 //! you: Bash", the HUD's activity row ends in the label, and `Space !` flashes
-//! "tab 2: Bash" where it lands. The label comes from the hook's metadata only:
+//! "tab 2: permission: Bash" where it lands. The label comes from the hook's metadata only:
 //! the tool's name, `question` or `plan` for the tools that ask, `mcp` for
 //! another server's tool, or why a failed turn stopped. Never tool input,
 //! unless `[notify] blocked_detail` asks for one line of it after the label.
@@ -28,7 +28,12 @@ fn agent(dir: &std::path::Path, name: &str) -> App {
 /// What spyc's status hook sends tab `pane` (1-based, else the active one):
 /// the session id, and the metadata the reporter keeps of the agent's whole
 /// payload, with the state it resolved.
-fn hook_to(app: &mut App, pane: Option<usize>, status: &str, payload: &serde_json::Value) {
+pub(super) fn hook_to(
+    app: &mut App,
+    pane: Option<usize>,
+    status: &str,
+    payload: &serde_json::Value,
+) {
     let kept = read_payload(payload.to_string().as_bytes()).expect("a hook payload");
     let response = app.execute_mcp_command(McpCommand::ReportStatus {
         pane_id: None,
@@ -53,7 +58,7 @@ fn prompt() -> serde_json::Value {
 }
 
 /// Claude asking to use `tool`, with the input it would run.
-fn permission(tool: &str) -> serde_json::Value {
+pub(super) fn permission(tool: &str) -> serde_json::Value {
     json!({
         "hook_event_name":"PermissionRequest", "tool_name":tool,
         "tool_input":{"command":"private-command", "description":"private-description"}
@@ -269,7 +274,7 @@ fn space_bang_says_which_tab_and_what_it_asks_for() {
         app.handle_key(key('!')).unwrap();
         let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
         assert_eq!(tabs.active_index(), 1, "it lands on the blocked tab");
-        assert_eq!(app.flash_text(), Some("tab 2: Bash"));
+        assert_eq!(app.flash_text(), Some("tab 2: permission: Bash"));
     });
 }
 
@@ -492,7 +497,32 @@ fn space_bang_names_a_wait_read_off_the_screen() {
         app.state.active_project_mut().focus = state::Focus::FileList;
         app.handle_key(key(' ')).unwrap();
         app.handle_key(key('!')).unwrap();
-        assert_eq!(app.flash_text(), Some("tab 1: command"));
+        assert_eq!(app.flash_text(), Some("tab 1: permission: command"));
+    });
+}
+
+/// An agent put off for what its screen asks (#2426) is so while the screen
+/// asks that, read again or not, and until it asks something else.
+#[test]
+fn another_wait_on_the_screen_ends_later() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let fixture = include_str!("../../../tests/fixtures/codex-approval-exec.txt");
+        let mut app = showing(tmp.path(), "codex", fixture);
+        let mut read_after = |was: Option<&'static str>| {
+            ping_after_reading_the_screen(&mut app);
+            let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+            tabs.active_info_mut().later.put_off();
+            if was.is_some() {
+                tabs.active_info_mut().scrape_waits_on = was;
+            }
+            ping_after_reading_the_screen(&mut app);
+            let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
+            assert_eq!(tabs.active_info().blocked_on(), Some("command"), "premise");
+            tabs.active_info().later.is_put_off()
+        };
+        assert!(read_after(None), "the same wait");
+        assert!(!read_after(Some("file edit")), "another");
     });
 }
 
@@ -638,7 +668,10 @@ fn with_detail_space_bang_says_what_the_tool_acts_on() {
         app.state.active_project_mut().focus = state::Focus::FileList;
         app.handle_key(key(' ')).unwrap();
         app.handle_key(key('!')).unwrap();
-        assert_eq!(app.flash_text(), Some("tab 1: Bash · Run the test suite"));
+        assert_eq!(
+            app.flash_text(),
+            Some("tab 1: permission: Bash · Run the test suite")
+        );
     });
 }
 

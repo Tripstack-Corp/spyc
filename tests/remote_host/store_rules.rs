@@ -1,12 +1,16 @@
 //! The far store's rules, each with a test that notices it gone: this
 //! build's own files are replaced, never run, when a directory of spyc's
 //! or the file itself is one others can write, or the file is a link
-//! however `ls` shows its mode; and a user's `ControlMaster` doesn't take
-//! spyc's commands from its master.
+//! however `ls` shows its mode; another user's directory is refused and
+//! another user's file replaced (#2283); and a user's `ControlMaster`
+//! doesn't take spyc's commands from its master.
 
 use std::path::{Path, PathBuf};
 
+use spyc::remote::Failure;
+
 use super::fork_lock;
+use super::ssh_host::{STRANGER, can_give_away, give_away};
 use super::{Far, chmod, connect_bounded, holds_this_build, mode_of, with_config};
 
 /// This build's own files in an entry under a directory of spyc's that
@@ -84,6 +88,104 @@ fn system_ls() -> PathBuf {
         .map(PathBuf::from)
         .find(|p| p.exists())
         .expect("premise: ls in /bin or /usr/bin")
+}
+
+/// A store readied, then in part another user's, as `give` makes a path
+/// and `take_back` undoes: spyc uses no directory of its own that is
+/// another's, and says which; another's `spyc-jar` or `spyc` in its user's
+/// own entry is replaced, never run.
+fn a_strangers_part_of_the_store_is_not_used(
+    far: &Far,
+    give: impl Fn(&Path),
+    take_back: impl Fn(&Path),
+) {
+    let first = far.connect().unwrap_or_else(|f| panic!("first: {f}"));
+    let entry = PathBuf::from(&first.entry);
+    let store = far.store();
+    let state = store.parent().expect("spyc's state directory");
+    for dir in [state, &store, &entry] {
+        give(dir);
+        let got = far.connect();
+        let said = format!("{} is not yours", dir.display());
+        assert!(
+            matches!(&got, Err(Failure::Untrusted(why)) if *why == said),
+            "{} is another user's: {got:?}\n{}",
+            dir.display(),
+            far.host.said()
+        );
+        take_back(dir);
+    }
+    for name in ["spyc-jar", "spyc"] {
+        let file = entry.join(name);
+        // Held open, so no file made meanwhile takes its inode's number,
+        // by which the stand-in `ls` knows it.
+        let _held = std::fs::File::open(&file).expect("open the far file");
+        give(&file);
+        let again = far
+            .connect()
+            .unwrap_or_else(|f| panic!("another user's {name}: {f}\n{}", far.host.said()));
+        assert!(
+            again.pushed,
+            "another user's {name} is replaced, not trusted: {again:?}"
+        );
+        assert!(
+            holds_this_build(&entry),
+            "this build in {}",
+            entry.display()
+        );
+    }
+}
+
+/// Parts of the far store that belong to another user, which only root
+/// can make: elsewhere this skips, and the next test stands in for it.
+#[test]
+fn another_users_part_of_the_far_store_is_not_used() {
+    use std::os::unix::fs::MetadataExt;
+    if !can_give_away() {
+        return;
+    }
+    let Some(far) = Far::start() else { return };
+    a_strangers_part_of_the_store_is_not_used(
+        &far,
+        |path| {
+            give_away(path, STRANGER);
+            let owner = std::fs::metadata(path).expect("the far path").uid();
+            assert_eq!(owner, STRANGER, "premise: {} is another's", path.display());
+        },
+        |path| give_away(path, 0),
+    );
+}
+
+/// The same on a far side whose `ls` only shows them as another user's,
+/// which needs no root.
+#[test]
+fn a_part_of_the_far_store_shown_as_another_users_is_not_used() {
+    use std::os::unix::fs::MetadataExt;
+    let Some(far) = Far::start() else { return };
+    let strange = far.host.local_dir().join("strange-inode");
+    std::fs::write(&strange, "none").expect("no path is another's yet");
+    // spyc asks `ls -ldn PATH`, so the path is the second argument.
+    fork_lock::write_program(
+        far.host.far_bin().join("ls"),
+        format!(
+            "#!/bin/sh\n\
+             inode=$('{ls}' -di \"$2\" | awk '{{ print $1 }}')\n\
+             if [ \"$inode\" = \"$(cat '{strange}')\" ]; then\n\
+             '{ls}' \"$@\" | awk '{{ $3 = {STRANGER}; print }}'\n\
+             else exec '{ls}' \"$@\"; fi\n",
+            strange = strange.display(),
+            ls = system_ls().display(),
+        ),
+    )
+    .expect("an ls that shows one path as another user's");
+    a_strangers_part_of_the_store_is_not_used(
+        &far,
+        |path| {
+            let inode = std::fs::metadata(path).expect("the far path").ino();
+            std::fs::write(&strange, inode.to_string()).expect("name it another's");
+        },
+        |_| std::fs::write(&strange, "none").expect("no path is another's"),
+    );
 }
 
 fn is_link(path: &Path) -> bool {

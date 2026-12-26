@@ -252,6 +252,22 @@ fn keys_typed_while_spyc_starts_reach_it() {
     }
 }
 
+/// #60: spyc starts in a folder whose disk doesn't answer. It draws, says that
+/// the folder is opening, and once `Esc` has given it up takes a key and quits.
+#[test]
+fn a_dead_folder_to_start_in_leaves_no_blank_screen() {
+    let (_dir, root) = scratch();
+    let (fifo, dir) = pause_at(&root, FOLDER);
+    let vars = [("SPYC_PAUSE", FOLDER), ("SPYC_PAUSE_DIR", dir.as_str())];
+    let mut spyc = Spyc::start_with(&root, &vars);
+    let gate = stands_at(&spyc, &fifo, FOLDER);
+    spyc.wait_shown("Esc gives up");
+    spyc.type_keys(b"\x1b");
+    spyc.wait_shown("gave up opening");
+    takes_a_key_and_quits(&mut spyc);
+    drop(gate);
+}
+
 /// #2558: the user's own excludes file may be on a slow mount, or on one that
 /// has gone. While a look at it is held, spyc still takes a key and a quit.
 #[test]
@@ -272,20 +288,69 @@ fn a_held_look_at_the_excludes_file_holds_up_no_key_and_no_quit() {
     let vars = [("SPYC_PAUSE", EXCLUDES), ("SPYC_PAUSE_DIR", dir.as_str())];
     let mut spyc = Spyc::start_in(&repo, &root, &vars);
     spyc.wait_drawn();
-    // Made now, so the looks before the first frame passed freely.
-    let (fifo, _) = pause_at(&root, EXCLUDES);
-    let mut waiting = patience::Patience::new("a look at the excludes file");
-    let gate = loop {
-        match spyc_jar::pause::Gate::open_now(&fifo) {
-            Ok(gate) => break gate,
-            Err(e) => assert_eq!(e.raw_os_error(), Some(libc::ENXIO), "{e}"),
-        }
-        waiting.tick(|| format!("{:?}", spyc.text()));
-        std::thread::sleep(Duration::from_millis(20));
-    };
-
+    let gate = held_from_now_on(&spyc, &root, EXCLUDES);
     takes_a_key_and_quits(&mut spyc);
     drop(gate);
+}
+
+/// A repository on a disk that stops answering: while spyc's look at its
+/// files is held, it still takes a key and a quit.
+#[test]
+fn a_held_look_at_the_repository_holds_up_no_key_and_no_quit() {
+    let (_dir, root) = scratch();
+    let repo = root.join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "c"]);
+
+    let dir = root.join("pauses").display().to_string();
+    let vars = [("SPYC_PAUSE", LOOK), ("SPYC_PAUSE_DIR", dir.as_str())];
+    let mut spyc = Spyc::start_in(&repo, &root, &vars);
+    spyc.wait_drawn();
+    let gate = held_from_now_on(&spyc, &root, LOOK);
+    takes_a_key_and_quits(&mut spyc);
+    drop(gate);
+}
+
+/// A folder on a disk that stops answering once it has been listed: while the
+/// process's own move there is held, spyc still takes a key and a quit.
+#[test]
+fn a_held_move_of_the_process_cwd_holds_up_no_key_and_no_quit() {
+    let (_dir, root) = scratch();
+    let folder = root.join("folder");
+    std::fs::create_dir_all(folder.join("sub")).unwrap();
+
+    let dir = root.join("pauses").display().to_string();
+    let vars = [("SPYC_PAUSE", MOVE), ("SPYC_PAUSE_DIR", dir.as_str())];
+    let mut spyc = Spyc::start_in(&folder, &root, &vars);
+    spyc.wait_drawn();
+    let (fifo, _) = pause_at(&root, MOVE);
+    spyc.type_keys(b"\r");
+    let gate = stands_at(&spyc, &fifo, MOVE);
+    takes_a_key_and_quits(&mut spyc);
+    drop(gate);
+}
+
+/// The FIFO of the point `name` made now, so what passed it before the first
+/// frame passed freely, and its write end once spyc stands there.
+fn held_from_now_on(spyc: &Spyc, root: &Path, name: &str) -> spyc_jar::pause::Gate {
+    let (fifo, _) = pause_at(root, name);
+    stands_at(spyc, &fifo, name)
+}
+
+/// The write end of `fifo`, the point `name`'s, once spyc stands there.
+fn stands_at(spyc: &Spyc, fifo: &Path, name: &str) -> spyc_jar::pause::Gate {
+    let mut waiting = patience::Patience::new("spyc to stand at the point");
+    loop {
+        match spyc_jar::pause::Gate::open_now(fifo) {
+            Ok(gate) => return gate,
+            Err(e) => assert_eq!(e.raw_os_error(), Some(libc::ENXIO), "{e}"),
+        }
+        waiting.tick(|| format!("{name}: {:?}", spyc.text()));
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// #2614: files change in a repository whose `core.excludesFile` no read
@@ -349,6 +414,15 @@ fn git(dir: &Path, args: &[&str]) {
 
 /// The point a look at the user's own excludes file waits at.
 const EXCLUDES: &str = "git.excludes";
+
+/// The point a look at a repository's own files waits at.
+const LOOK: &str = "git.look";
+
+/// The point the process's move to the focused column's folder waits at.
+const MOVE: &str = "process.cwd";
+
+/// The point the first folder to be listed waits at.
+const FOLDER: &str = "folder.list";
 
 /// The point `App::new` waits at.
 const APP_NEW: &str = "app.new";

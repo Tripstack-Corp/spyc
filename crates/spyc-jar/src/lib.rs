@@ -37,6 +37,8 @@
 //! - `patience`: a test's wait for a state, under a hang guard, for this
 //!   crate's tests and, behind the `test-support` feature, spyc's.
 //! - `dead_socket`: a socket that refuses every connection, for the same tests.
+//! - [`fork_gate`]: the lock no process forks under while one of those tests
+//!   writes a program; nothing outside a test's process.
 //! - [`record`]: a jar's log of how it failed, beside its socket.
 //! - [`child_end`]: whether a child has ended, a stop never taken for it.
 //! - [`process`]: what the jar asks about another process, a 0 the kernel
@@ -62,6 +64,7 @@ pub mod cli;
 pub mod client;
 #[cfg(any(test, feature = "test-support"))]
 pub mod dead_socket;
+pub mod fork_gate;
 pub mod handover;
 mod held;
 mod holder;

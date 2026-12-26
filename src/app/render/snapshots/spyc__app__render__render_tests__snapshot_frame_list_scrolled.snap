@@ -24,4 +24,5 @@ expression: "render_to_string(&mut app, 80, 24)"
   file-128.txt    file-150.txt    file-172.txt    file-194.txt                  
   file-129.txt    file-151.txt    file-173.txt    file-195.txt                  
   file-130.txt    file-152.txt    file-174.txt    file-196.txt                  
-  file-131.txt    file-153.txt    file-175.txt    file-197.txt
+  file-131.txt    file-153.txt    file-175.txt    file-197.txt                  
+ Enter open  t pick  . menu  / search  F find  ! run  ^a c new tab  ? help

@@ -16,7 +16,7 @@ impl App {
     pub(crate) fn test_app(cwd: std::path::PathBuf) -> Self {
         // No MCP server / git worker is spawned. The harness never drives
         // `run()`'s drain loop, and `apply` / `handle_key` don't read these
-        // receivers, so both `mcp_cmd_rx` and `git_result_rx` are `None`
+        // receivers, so both `mcp_cmd_rx` and `git_worker.results` are `None`
         // (`run()` is the only `.take()` site).
         let context_path = crate::context::context_path(&cwd);
         let state = state::AppState::test_default(cwd);
@@ -28,7 +28,10 @@ impl App {
                 context_path,
                 false,
                 false,
-                crate::ui::color_depth::ColorDepth::TrueColor,
+                crate::ui::color_depth::Colours {
+                    depth: crate::ui::color_depth::ColorDepth::TrueColor,
+                    none: false,
+                },
                 active,
             ),
             exit_summary: None,
@@ -38,7 +41,7 @@ impl App {
             // guessed away.
             runtime: Runtime {
                 next_stream_id: 1,
-                ..Runtime::new(None, None, None, active)
+                ..Runtime::new(super::runtime::GitWorker::default(), None, active)
             },
         };
         app.state.rebuild_rows();
@@ -88,6 +91,93 @@ impl App {
             .collect::<Vec<_>>()
             .join("\n");
         Some((pager.title.clone(), text))
+    }
+
+    /// Open `dir` as a project, its read made here and now: for a test about
+    /// what follows.
+    pub(crate) fn open_project_now(&mut self, dir: &std::path::Path) {
+        use state::folder::{NewProject, ProjectFound};
+        let places = crate::config::ConfigPlaces::here();
+        self.open_found(ProjectFound {
+            open: None,
+            closed: Vec::new(),
+            new: NewProject::read(dir, dir, &places),
+            saved: None,
+        });
+    }
+
+    /// Read the folders `effects` open here and now, and land each as the
+    /// worker's result is landed: for a test about what follows, not about
+    /// the wait. Returns the other effects.
+    pub(crate) fn open_folders(&mut self, effects: Vec<Effect>) -> Vec<Effect> {
+        let mut rest = Vec::new();
+        for effect in effects {
+            let Effect::FileOp(op @ file_ops::FileOp::OpenFolder(_)) = effect else {
+                rest.push(effect);
+                continue;
+            };
+            let file_ops::FileOutcome::FolderOpened { number, read } = file_ops::run_file_op(op)
+            else {
+                panic!("a folder read lands as one");
+            };
+            let then = self.land_folder(number, read);
+            rest.extend(self.open_folders(then));
+        }
+        rest
+    }
+
+    /// Wait for the folders being opened to land, as the loop's drain lands
+    /// them, answer the agents that waited and return what is to follow.
+    pub(crate) fn land_open_folders(&mut self) -> Vec<Effect> {
+        let mut follows = Vec::new();
+        loop {
+            self.settle_gone_columns();
+            let looking = |p: &runtime::ProjectRuntime| !p.gone_looks.is_empty();
+            if !self.state.a_folder_is_opening() && !self.runtime.projects.values().any(looking) {
+                self.settle_folder_answers();
+                return follows;
+            }
+            let results = &mut self.runtime.file_results;
+            crate::patience::until(
+                "a folder to land",
+                std::time::Duration::from_millis(1),
+                || !results.is_empty(),
+            );
+            follows.extend(self.apply_file_outcomes().1);
+        }
+    }
+
+    /// `^s n` with home at `dir`, once column `b` has opened.
+    pub(crate) fn open_second_commander_at(&mut self, dir: &std::path::Path) {
+        let mut open = navigate::OpenB::new(dir.to_path_buf(), "open");
+        open.want.on_ok = Some(navigate::USERS_B.into());
+        self.open_b(open);
+        self.land_open_folders();
+    }
+
+    /// An agent's `open_worktree` of `dir`, once it is answered.
+    pub(crate) fn open_second_commander_at_background(
+        &mut self,
+        dir: &std::path::Path,
+    ) -> anyhow::Result<()> {
+        let path = dir.display().to_string();
+        match self.answer_to(crate::mcp_cmd::McpCommand::OpenWorktree { path }) {
+            crate::mcp_cmd::McpResponse::Error { message } => anyhow::bail!(message),
+            crate::mcp_cmd::McpResponse::Ok { .. } => Ok(()),
+        }
+    }
+
+    /// What an agent is answered in the project in view, once the folder it
+    /// asks for has opened or failed to.
+    pub(crate) fn answer_to(
+        &mut self,
+        command: crate::mcp_cmd::McpCommand,
+    ) -> crate::mcp_cmd::McpResponse {
+        let (reply, answer) = std::sync::mpsc::channel();
+        self.serve_mcp(command, reply);
+        self.land_open_folders();
+        self.settle_folder_answers();
+        answer.try_recv().expect("an answer")
     }
 
     /// Flash message text, if any — compact assertion helper.
@@ -161,6 +251,31 @@ impl App {
         self.state.git_worker_available = true;
     }
 
+    /// Look at git as the loop does on something that has just happened, and
+    /// land what is found. Whether a column's git changed.
+    pub(crate) fn look_at_git(&mut self) -> bool {
+        self.state.refresh_git_state() | self.land_git_looks()
+    }
+
+    /// Make, on this thread, the looks the Model asked for, and land what they
+    /// find; the looks at the exclude files they pass on join their column's
+    /// requests. Whether a column's git changed.
+    pub(crate) fn land_git_looks(&mut self) -> bool {
+        let (mut found, mut passed_on) = (Vec::new(), Vec::new());
+        for look in self.state.git_looks.take() {
+            look.make(|look| found.push(look), |request| passed_on.push(request));
+        }
+        for request in passed_on {
+            let cache = &mut self.state.col_mut(request.side).git_cache;
+            cache.pending_git_requests.push(request);
+        }
+        let mut changed = false;
+        for look in &found {
+            changed |= self.state.apply_git_look(look);
+        }
+        changed
+    }
+
     /// Ready project `id` for MCP: `home` is its home, its column lists `home`
     /// for real, and its context file is written.
     pub(crate) fn ready_test_project(&mut self, id: state::ProjectId, home: &std::path::Path) {
@@ -223,7 +338,8 @@ impl App {
     pub(crate) fn land_worktree_rows(&mut self) -> bool {
         let landed = self
             .runtime
-            .worktree_rows_results
+            .worktree_rows
+            .results
             .wait(std::time::Duration::from_secs(5));
         self.apply_worktree_rows();
         landed

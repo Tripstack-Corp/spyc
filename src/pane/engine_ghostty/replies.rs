@@ -55,6 +55,10 @@ impl Sink {
         self.events.drain(..).collect()
     }
 
+    pub(super) fn has_events(&self) -> bool {
+        !self.events.is_empty()
+    }
+
     fn push_event(&mut self, event: ProgramEvent) {
         if self.events.len() == MAX_EVENTS {
             self.events.pop_front();
