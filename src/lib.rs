@@ -69,6 +69,8 @@ mod test_jars;
 mod test_jars_tests;
 #[cfg(test)]
 mod test_programs;
+#[cfg(test)]
+mod threads;
 mod ui;
 mod version_order;
 mod wiring;
@@ -910,6 +912,9 @@ mod ssh_guard;
 
 #[cfg(test)]
 mod style_guard;
+
+#[cfg(test)]
+mod thread_guard;
 
 #[cfg(test)]
 mod test_programs_guard;
