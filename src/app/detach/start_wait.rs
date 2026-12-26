@@ -55,7 +55,7 @@ struct Asked {
 
 /// Another spyc's request, its answer waiting.
 struct Held {
-    command: McpCommand,
+    request: McpCommand,
     reply: Sender<McpResponse>,
     /// When it is answered whatever is still starting.
     until: Instant,
@@ -63,9 +63,9 @@ struct Held {
     what: String,
 }
 
-/// Who sent `command`, for the prompt row and the log.
-const fn asker(command: &McpCommand) -> &'static str {
-    match command {
+/// Who sent `request`, for the prompt row and the log.
+const fn asker(request: &McpCommand) -> &'static str {
+    match request {
         McpCommand::Upgrade => "spyc attach's upgrade",
         _ => "another spyc's :attach",
     }
@@ -98,24 +98,24 @@ impl App {
         true
     }
 
-    /// Hold `command`, another spyc's request that this one let its session
+    /// Hold `request`, another spyc's, that this one let its session
     /// go or upgrade, while a start under way holds it up; otherwise it comes
     /// back, to be answered now.
     pub(in crate::app) fn hold_for_starts(
         &mut self,
-        command: McpCommand,
+        request: McpCommand,
         reply: Sender<McpResponse>,
     ) -> Option<(McpCommand, Sender<McpResponse>)> {
         let Some((at_most, what)) =
-            crate::mcp::held_at_most(&command).zip(self.request_held_up_by(&command))
+            crate::mcp::held_at_most(&request).zip(self.request_held_up_by(&request))
         else {
-            return Some((command, reply));
+            return Some((request, reply));
         };
-        let asker = asker(&command);
+        let asker = asker(&request);
         self.state
             .note_event(&format!("{asker}: waiting for {what}"));
         self.start_wait().held.push(Held {
-            command,
+            request,
             reply,
             until: Instant::now() + at_most,
             what,
@@ -146,8 +146,8 @@ impl App {
     }
 
     /// [`Self::held_up_by`], for another spyc's request.
-    fn request_held_up_by(&mut self, command: &McpCommand) -> Option<String> {
-        match command {
+    fn request_held_up_by(&mut self, request: &McpCommand) -> Option<String> {
+        match request {
             McpCommand::Upgrade if !self.newer_install().0 => None,
             McpCommand::Upgrade => self.held_up_by(Leaving::Upgrade),
             // It is asked of a session by its jar, named or not.
@@ -224,7 +224,7 @@ impl App {
     fn settle_held(&mut self, now: Instant) -> bool {
         let mut drawn = false;
         for mut held in std::mem::take(&mut self.start_wait().held) {
-            match self.request_held_up_by(&held.command) {
+            match self.request_held_up_by(&held.request) {
                 Some(what) if now < held.until && !self.state.should_quit => {
                     drawn |= what != held.what;
                     held.what = what;
@@ -235,7 +235,7 @@ impl App {
                     if self.state.should_quit {
                         refuse(held);
                     } else {
-                        let answer = self.execute_mcp_command(held.command);
+                        let answer = self.execute_mcp_command(held.request);
                         let _ = held.reply.send(answer);
                     }
                 }
@@ -298,8 +298,8 @@ impl App {
             let verb = asked.leaving.verb();
             return Some(format!("{verb} (Esc stops): waiting for {}", asked.what));
         }
-        let Held { command, what, .. } = wait.held.first()?;
-        let asker = asker(command);
+        let Held { request, what, .. } = wait.held.first()?;
+        let asker = asker(request);
         Some(format!(
             "{asker} (Esc in the list refuses): waiting for {what}"
         ))
