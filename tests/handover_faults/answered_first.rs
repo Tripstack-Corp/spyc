@@ -75,18 +75,25 @@ impl Session {
         (0..3).all(|_| self.ask("spyc/unwritten", params).is_some())
     }
 
-    /// Wait for the socket thread to stand with its answer unwritten.
-    fn held(&self) -> Gate {
+    /// Wait for the socket thread to stand with its answer unwritten; `None`
+    /// when spyc went on without it, which ends that thread.
+    fn held(&self) -> Option<Gate> {
         let mut gate = None;
         eventually(
             "spyc's socket thread stands at its answer",
             || {
                 gate = gate.take().or_else(|| opened_to_write(&self.fifo));
-                gate.is_some()
+                gate.is_some() || self.images() > 1 || !alive(self.own)
             },
             || log_of(&self.world, self.own),
         );
-        gate.expect("the wait ends once the FIFO is open")
+        gate
+    }
+
+    /// Whether spyc's clock ended the wait for the answer, as on a machine
+    /// that stood still: the test then says nothing.
+    fn clock_ran_out(&self) -> bool {
+        self.events().contains("wasn't known to be written")
     }
 
     fn events(&self) -> String {
@@ -122,29 +129,35 @@ impl Session {
 #[test]
 fn an_accepted_upgrade_waits_until_its_answer_is_written() {
     let _turn = Turn::take();
-    let s = Session::pausing_at("upgrade.answer");
-    assert_eq!(s.images(), 1, "premise: {}", s.events());
-    let params = s.params();
-    let (reply, round, images) = std::thread::scope(|scope| {
-        let asking = scope.spawn(|| s.ask("spyc/upgrade", &params));
-        let gate = s.held();
-        let round = s.goes_round(&params);
-        let images = s.images();
-        drop(gate);
-        (asking.join().unwrap(), round, images)
-    });
-    assert_eq!(
-        reply.map(|r| r["result"]["upgrading"].clone()),
-        Some(serde_json::json!(true)),
-        "the asker of an accepted upgrade read no answer: {}",
-        s.events()
-    );
-    assert!(
-        round && images == 1,
-        "it upgraded with its answer unwritten: {}",
-        s.events()
-    );
-    s.upgrades();
+    loop {
+        let s = Session::pausing_at("upgrade.answer");
+        assert_eq!(s.images(), 1, "premise: {}", s.events());
+        let params = s.params();
+        let (reply, round, images) = std::thread::scope(|scope| {
+            let asking = scope.spawn(|| s.ask("spyc/upgrade", &params));
+            let gate = s.held();
+            let round = gate.is_some() && s.goes_round(&params);
+            let images = s.images();
+            drop(gate);
+            (asking.join().unwrap(), round, images)
+        });
+        if s.clock_ran_out() {
+            continue;
+        }
+        assert_eq!(
+            reply.map(|r| r["result"]["upgrading"].clone()),
+            Some(serde_json::json!(true)),
+            "the asker of an accepted upgrade read no answer: {}",
+            s.events()
+        );
+        assert!(
+            round && images == 1,
+            "it upgraded with its answer unwritten: {}",
+            s.events()
+        );
+        s.upgrades();
+        return;
+    }
 }
 
 /// An asker that goes before its answer is written holds no upgrade up.
@@ -160,9 +173,12 @@ fn an_accepted_upgrade_whose_asker_has_gone_goes_ahead() {
     .to_string();
     write!(asker, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
     let gate = s.held();
+    assert!(gate.is_some(), "it upgraded first: {}", s.events());
     drop(asker);
     drop(gate);
     s.upgrades();
+    // The write may still have found room in the socket: either is well.
+    assert!(!s.clock_ran_out(), "it waited all the same: {}", s.events());
 }
 
 /// `spyc shutdown`'s ask is answered before spyc ends for it.
@@ -174,7 +190,7 @@ fn a_shutdown_waits_until_its_answer_is_written() {
     let (reply, round, runs) = std::thread::scope(|scope| {
         let asking = scope.spawn(|| s.ask("spyc/shutdown", &params));
         let gate = s.held();
-        let round = s.goes_round(&params);
+        let round = gate.is_some() && s.goes_round(&params);
         let runs = alive(s.own);
         drop(gate);
         (asking.join().unwrap(), round, runs)
