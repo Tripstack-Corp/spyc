@@ -361,7 +361,12 @@ fn restored_beside_silent_jars(test: impl FnOnce(App, [std::path::PathBuf; 2])) 
         };
         let mut app = App::test_app(dir.to_path_buf());
         app.state.session_id = Some(COPY);
-        let _ = app.restore_session_judged(&record(1), &judged, &std::collections::HashSet::new());
+        let _ = app.restore_session_judged(
+            &record(1),
+            &judged,
+            &std::collections::HashSet::new(),
+            Default::default(),
+        );
         assert!(restored(&app), "premise: the session was restored");
         test(app, jars);
     });
@@ -454,7 +459,12 @@ fn a_later_restore_takes_the_task_a_running_spyc_only_kept() {
         };
         let mut app = App::test_app(dir.to_path_buf());
         app.state.session_id = Some(COPY);
-        let _ = app.restore_session_judged(&record(1), &judged, &std::collections::HashSet::new());
+        let _ = app.restore_session_judged(
+            &record(1),
+            &judged,
+            &std::collections::HashSet::new(),
+            Default::default(),
+        );
         assert!(restored(&app), "premise: the session was restored");
         let here = app.runtime.background_tasks.tasks.iter();
         let here: Vec<_> = here.filter_map(|t| t.host.jar_socket()).collect();
@@ -535,6 +545,7 @@ fn the_spyc_that_takes_the_session_on_holds_a_closed_projects_kept_jar() {
             &session,
             &crate::state::sessions::Judged::default(),
             &std::collections::HashSet::new(),
+            Default::default(),
         );
         assert_eq!(taker.state.session_id, Some(COPY), "premise: it took it");
         assert_eq!(taker.holds_jars(&jars), [true, true]);
@@ -581,7 +592,12 @@ fn a_jar_found_as_the_pick_asked_and_gone_by_its_claim_is_named_ended() {
         };
         let mut app = App::test_app(dir.to_path_buf());
         app.state.session_id = Some(COPY);
-        let _ = app.restore_session_judged(&record(1), &judged, &std::collections::HashSet::new());
+        let _ = app.restore_session_judged(
+            &record(1),
+            &judged,
+            &std::collections::HashSet::new(),
+            Default::default(),
+        );
         assert!(restored(&app), "premise: the session was restored");
         let flash = app.flash_text().unwrap_or_default();
         assert!(

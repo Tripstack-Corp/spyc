@@ -49,6 +49,9 @@ use crate::proc_group::Exact;
 use crate::proc_group::table::{self, Table, Whereabouts};
 use crate::state::sessions::{Manifest, SavedProgramState, SavedTab};
 
+mod asked;
+pub use asked::{AskedMarks, mark_asked};
+
 /// What a mark says of the spyc starting a jar: its pid, its start in
 /// seconds where read, and its exact start (#1708).
 #[derive(Debug, Serialize, Deserialize)]
@@ -94,6 +97,12 @@ impl Starter {
             Whereabouts::EarlierBoot => true,
             Whereabouts::Elsewhere => false,
         }
+    }
+
+    /// Its spyc's pid, when that is another one, still running.
+    fn names_another_running(&self) -> Option<u32> {
+        crate::state::sessions::another_spyc_runs(Some(self.pid), self.started, self.exact)
+            .then_some(self.pid)
     }
 
     fn is_this(&self) -> bool {
@@ -844,9 +853,12 @@ pub(super) fn forget_in(dir: &Path, socket: &Path) {
 /// that died, or whose pid another process has since, names none. This
 /// spyc's own mark is no other's, and a mark that doesn't read names none.
 pub(super) fn starter_running(place: &Place, socket: &Path) -> Option<u32> {
-    let starter = read(&path_in(&place.tokens, socket)?)?;
-    crate::state::sessions::another_spyc_runs(Some(starter.pid), starter.started, starter.exact)
-        .then_some(starter.pid)
+    starter_running_in(&place.tokens, socket)
+}
+
+/// [`starter_running`], its mark in the tokens directory `dir`.
+pub(super) fn starter_running_in(dir: &Path, socket: &Path) -> Option<u32> {
+    read(&path_in(dir, socket)?)?.names_another_running()
 }
 
 #[cfg(test)]

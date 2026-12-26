@@ -497,7 +497,8 @@ a spyc took over with `t`, while it checks them, after you drop that take-over
 with `Esc`, or in the spyc that was refused it, nor one `spyc -r`
 left alone because it didn't answer and said it kept for a later restore,
 which stays that restore's once it answers, in this spyc and in any spyc
-started while it runs): `r` takes them back as
+started while it runs, nor any of a session from the moment a `spyc -r` picks
+it): `r` takes them back as
 tabs and tasks, still running, `d` asks whether to end them, which only
 `Y` (shift-y) does, and `Esc` leaves them running. A jar whose program has
 ended since is named as ended: `r` brings it back as a tab showing what the
@@ -510,7 +511,7 @@ spyc has taken is left out); when none still runs, `d` asks whether
 to discard their jars, which again only `Y` does. `Y` checks again before it
 ends anything: a jar another running spyc has saved in its session since the
 pop-up came up, as a `spyc -r` pick does when it keeps a jar for a later
-restore, is left running, and spyc names the spyc that holds it. A `spyc -r` pick of
+restore, or whose session a `spyc -r` is restoring now, is left running, and spyc names the spyc that holds it. A `spyc -r` pick of
 a session whose jars were ended this way while its picker was open names
 each program as ended, not by this spyc, as the pop-up named it, and starts
 its tab again. A tab whose jar `spyc -r` kept for a later restore

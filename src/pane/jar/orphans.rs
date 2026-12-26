@@ -288,13 +288,18 @@ fn exited(fields: &[(String, String)]) -> bool {
 }
 
 /// The running spyc that holds the jar at `socket`, asked as [`find`] asks,
-/// just before a discard ends it (#2380): the saved sessions read again, a
-/// running spyc whose session lists the jar and doesn't answer that it
-/// doesn't hold it, with whether it answered that it does. A jar a look
-/// offered may since have been kept by a `spyc -r` pick made on what the jar
-/// said when its picker opened, which that pick's save lists. `None` once
-/// every listing spyc has said it doesn't hold the jar, or none lists it.
-pub fn held_now(socket: &Path) -> Option<(u32, bool)> {
+/// just before a discard ends it (#2380), with whether it answered that it
+/// does: one whose mark in `place` (this user's when `None`) says it is taking
+/// the jar, as a `-r` pick made since the look does (#2360); else one whose
+/// saved session, read again, lists it and that doesn't answer that it doesn't
+/// hold it. `None` once every listing spyc has said it doesn't hold the jar,
+/// or none lists it. The mark first: the save that takes it lists the jar.
+pub fn held_now(place: Option<&Place>, socket: &Path) -> Option<(u32, bool)> {
+    let marked = super::place::tokens_of(place)
+        .and_then(|dir| super::start_mark::starter_running_in(&dir, socket));
+    if let Some(pid) = marked {
+        return Some((pid, true));
+    }
     let listed = listed_by_running_spycs();
     let listers = (socket.file_name())
         .and_then(|n| listed.get(n))
