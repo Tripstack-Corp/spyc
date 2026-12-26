@@ -113,13 +113,13 @@ fn set_up(on: &mut Loop, b: bool, picks: bool, filter: bool) -> PathBuf {
     m
 }
 
-fn key(on: &mut Loop, code: KeyCode) -> Vec<Effect> {
+pub(super) fn key(on: &mut Loop, code: KeyCode) -> Vec<Effect> {
     let key = KeyEvent::new(code, KeyModifiers::empty());
     on.app.handle_input(Event::Key(key)).unwrap()
 }
 
 /// What an answer changes: its files, and where they go.
-fn acts_on(effects: &[Effect]) -> (Vec<PathBuf>, Option<PathBuf>) {
+pub(super) fn acts_on(effects: &[Effect]) -> (Vec<PathBuf>, Option<PathBuf>) {
     let changes = |e: &&Effect| {
         let removes = matches!(e, Effect::Graveyard(GraveyardOp::Archive { .. }));
         removes || matches!(e, Effect::FileOp(_))
@@ -256,7 +256,7 @@ fn each_line_changes_only_what_it_was_opened_on() {
 
 /// Run `test` with `init.lua` holding `init`, `x.tmp` and `y.txt` beside
 /// `z.txt`, the cursor on `z.txt` and the deletes not asking.
-fn with_script(init: &str, test: impl FnOnce(&mut Loop)) {
+pub(super) fn with_script(init: &str, test: impl FnOnce(&mut Loop)) {
     with_loop(|on| {
         for name in ["x.tmp", "y.txt"] {
             std::fs::write(on.here.join(name), "work\n").unwrap();
@@ -280,7 +280,7 @@ fn with_script(init: &str, test: impl FnOnce(&mut Loop)) {
 }
 
 /// Wait for the script to end: what it asked for, not yet done.
-fn ended(on: &mut Loop) -> Vec<Effect> {
+pub(super) fn ended(on: &mut Loop) -> Vec<Effect> {
     let mut effects = Vec::new();
     crate::patience::until("the script", Duration::from_millis(1), || {
         effects.extend(on.app.handle_lua_done().1);
@@ -293,7 +293,7 @@ const SWEEP: &str =
     "spyc.command('sweep', function() spyc.pick('*.tmp') spyc.action('remove_prompt') end)";
 
 /// What the list does while the script runs.
-fn while_it_runs(on: &mut Loop, how: &str) {
+pub(super) fn while_it_runs(on: &mut Loop, how: &str) {
     match how {
         "nothing" => {}
         "the user's k" => on.app.state.cur_mut().cursor.index -= 1,
@@ -305,7 +305,7 @@ fn while_it_runs(on: &mut Loop, how: &str) {
     }
 }
 
-const MEANWHILE: [&str; 3] = ["nothing", "the user's k", "an agent's picks"];
+pub(super) const MEANWHILE: [&str; 3] = ["nothing", "the user's k", "an agent's picks"];
 
 /// A script that picks `*.tmp` and removes the picks removes no file it never
 /// named: `z.txt` was only under the cursor.
