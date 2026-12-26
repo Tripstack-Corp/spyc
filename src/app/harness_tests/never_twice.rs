@@ -30,6 +30,7 @@ mod saved;
 mod starting;
 mod starts_again;
 mod survivors;
+mod tab_states;
 mod told_right;
 mod unreached;
 mod unsaved;
