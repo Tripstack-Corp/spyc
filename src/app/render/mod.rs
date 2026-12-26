@@ -39,6 +39,7 @@ mod layout;
 pub(super) mod overlays;
 #[cfg(test)]
 mod tiny_terminal_tests;
+mod view_keys;
 
 /// What to do with the top overlay when its child has (or hasn't) exited.
 /// Editor/pager overlays auto-close; command overlays hold for a dismiss key.
@@ -1203,6 +1204,7 @@ mod purity_guard {
         ("render/activity_hud.rs", include_str!("activity_hud.rs")),
         ("render/agent_hud.rs", include_str!("agent_hud.rs")),
         ("render/layout.rs", include_str!("layout.rs")),
+        ("render/view_keys.rs", include_str!("view_keys.rs")),
         ("ui/agent_hud.rs", include_str!("../../ui/agent_hud.rs")),
         ("ui/status.rs", include_str!("../../ui/status.rs")),
         (

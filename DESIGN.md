@@ -164,6 +164,12 @@ rather than create a new modal type.
   fired it by its key three times (`[ui] menu_hints`); a click never counts,
   and the menus themselves never fade. Until the first menu opens, the
   status bar ends with `. menu`.
+- **View keys** — an idle prompt row names a few keys of the view that has
+  the keyboard, `?` always last (`^a Space ?` from the pane, `H` in a
+  pager). Anything the row has to say takes their place. `?` opens on the
+  same list, and each key is the one the user has bound. A new view adds its
+  list to `keymap/view_keys.rs`; the row is for the few keys that get someone
+  going, not for every key.
 
 ### Native agent strip
 

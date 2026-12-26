@@ -235,6 +235,9 @@ pub(super) struct ProjectView {
     /// `pager_history` because the latter silently drops
     /// `no_history=true` views — going through history would lose them.
     pub(super) pager_help_stash: Option<PagerView>,
+    /// The view `?` was opened from, whose keys lead it: a resize builds it
+    /// again while the help itself has the keyboard.
+    pub(super) help_from: Option<crate::keymap::view_keys::KeyView>,
     /// Stash for the real scrollback (`scroll_pager`) while its dedicated help
     /// (`H` in `^a v`) is shown in that same bottom slot. `H` toggles the help
     /// between scrollback- and pager-keys variants; `Esc`/`q` restores this.
@@ -294,6 +297,7 @@ impl ProjectView {
             before_b: None,
             pager_history: PagerHistory::new(),
             pager_help_stash: None,
+            help_from: None,
             scroll_pager_help_stash: None,
             cached_rows: Vec::new(),
             cached_rows_gen: u64::MAX, // force first build

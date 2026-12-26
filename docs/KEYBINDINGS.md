@@ -396,7 +396,7 @@ at the focused column's worktree/repo root (`gw`'s target) instead, or
 | `:dump-scrollback` | Write the active pane's scrollback to `spyc-scrollback.txt` in the state directory |
 | `:set KEY=VALUE` | Change a setting for this run: `sort` or `flags` |
 | `:hooks` | Each agent's wiring into spyc: `on` / `on!` / `off` / `ask` `[agent]`; bare lists the answers |
-| `:hints` | The menu hints that have faded, in the pager; `:hints reset` brings them all back |
+| `:hints` | The menu hints that have faded, in the pager; `:hints reset` brings them all back. `:hints off` / `:hints on`: hide or show every key hint for this run, the prompt row's keys included |
 | `:startup-tabs` | Where launch's pane tabs come from; `forget` re-asks about a project `.spycrc.toml`'s list |
 | `:skill` | Agent skill: `status` / `update` / `remove` / `ask` |
 | `:lua` | Lua engine: `status` / `on` / `off` / `reload` |

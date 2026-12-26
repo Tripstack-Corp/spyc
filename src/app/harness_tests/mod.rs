@@ -630,6 +630,8 @@ mod unseen_ends;
 mod unseen_questions;
 mod upgrade_answers;
 mod view_chords;
+mod view_keys;
+mod view_own_keys;
 mod vsplit;
 mod why_status;
 mod writes_to_pane;

@@ -141,8 +141,8 @@ and pager rows whose hint has faded, and `:hints reset` brings every hint
 back. The menus themselves never fade; each row keeps
 its key. Until you first open an object's menu, the status bar ends with
 `. menu`, the key that opens one. `[ui] menu_hints` sets how many presses it
-takes, or keeps the hints for good, or turns them off
-([configuration](../../CONFIGURATION.md)).
+takes, or keeps the hints for good, or turns them off, and `:hints off` turns
+them off for this run ([configuration](../../CONFIGURATION.md)).
 
 ## Selecting and copying
 

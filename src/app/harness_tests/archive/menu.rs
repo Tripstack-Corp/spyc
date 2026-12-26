@@ -393,3 +393,24 @@ fn only_the_members_spyc_extracted_are_checked_for_changes() {
         );
     });
 }
+
+/// The prompt row's keys leave out what a mount refuses: `F` and `!`.
+#[test]
+fn the_keys_shown_in_an_archive_are_the_ones_it_allows() {
+    let row = |app: &mut App| {
+        app.state.flash = None;
+        let buf = drawn(app);
+        let y = app.frame_layout(buf.area).prompt.y;
+        let cells = (0..buf.area.width).map(|x| buf[(x, y)].symbol());
+        cells.collect::<String>()
+    };
+    writable(|mut fx| {
+        let inside = row(&mut fx.app);
+        assert!(inside.contains("t pick"), "{inside}");
+        assert!(!inside.contains("F find"), "{inside}");
+        assert!(!inside.contains("! run"), "{inside}");
+        fx.app.state.chdir(&fx.dir).unwrap();
+        let outside = row(&mut fx.app);
+        assert!(outside.contains("F find  ! run"), "{outside}");
+    });
+}

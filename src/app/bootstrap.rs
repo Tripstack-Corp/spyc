@@ -150,6 +150,7 @@ impl App {
             keeps_session: false,
             frecency: crate::state::Frecency::load(),
             learned: crate::state::Learned::load(),
+            hints_off: false,
             pending_delete_preview: None,
             graveyard: Vec::new(),
             scope_registry: Vec::new(),

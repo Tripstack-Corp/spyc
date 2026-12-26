@@ -416,10 +416,15 @@ impl App {
     /// detect when help is open and needs rebuilding for the new width.
     const HELP_TITLE: &'static str = "spyc — key bindings";
 
-    /// Build and show the help pager. Called from `Action::Help` and on
-    /// terminal resize (to re-wrap descriptions for the new width and
-    /// pick the right column count).
+    /// Show the help pager, led by the keys of the view that has the keyboard.
     fn open_help(&mut self) {
+        self.view.project_mut().help_from = self.key_view();
+        self.build_help();
+    }
+
+    /// Build the help pager for the terminal's width: as it opens, and on a
+    /// resize under it.
+    fn build_help(&mut self) {
         let (term_w, _) = self.view.term_size;
         // Require at least ~40 chars of description space per column
         // before committing to 2-col (prefix is ~30 chars, so col_w ≥ 70,
@@ -431,10 +436,12 @@ impl App {
             2
         };
         let col_w = pager::centered_col_width(term_w, ncols) as usize;
+        let from = self.view.project().help_from;
         let lines = help::build_lines(
             &self.view.theme,
             &self.state.active_project().user_keymap,
             col_w,
+            from.map(|view| (view, self.keys_shown(view))),
         );
         let mut view = pager::PagerView::new_styled(Self::HELP_TITLE, lines);
         view.columns = ncols as u8;

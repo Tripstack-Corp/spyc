@@ -48,7 +48,12 @@ on-demand answer to "what can I do from here?", modelled on Neovim's which-key.
 - The popup always reflects the *real* bindings — it's generated from the
   resolver, so it can't drift out of date (a test enforces that every
   advertised key resolves to the action it shows).
-- `?` (or `F1`) still opens the full, scrollable, searchable key reference.
+- **While the prompt row is idle, it shows a few keys of the view you are in**:
+  the file list, the inventory, the graveyard, the pane, or a pager beside
+  them. A key you have rebound shows as you bound it. `:hints off` clears the
+  row for the rest of the run, and `[ui] menu_hints = "off"` for good.
+- `?` (or `F1`) still opens the full, scrollable, searchable key reference,
+  led by the same keys: those of the view you opened it from.
 - **`.` opens the same kind of menu for the entry under the cursor**, and
   **`^a .` for the active pane tab**: what you can do to that one thing, each
   row with its key. The arrows and `Enter` pick a row, `Esc` closes, and any
