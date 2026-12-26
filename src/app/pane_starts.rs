@@ -1335,8 +1335,9 @@ mod tests {
             // which spyc waits on, never a tab's; and the `pre_exec` in which
             // that program takes the terminal (#2136).
             ("app/proc.rs", "CommandExt", 3),
-            // An `ssh` of spyc's own to a remote host, in a session of its own.
-            ("remote/own_session.rs", "CommandExt", 1),
+            // An `ssh` of spyc's own to a remote host, in a session of its own,
+            // and the `pre_exec` that gives it back the signals its start held.
+            ("remote/own_session.rs", "CommandExt", 2),
         ]
         .into_iter()
         .map(|(f, p, n)| ((f.to_string(), p), n))
