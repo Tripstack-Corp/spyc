@@ -155,6 +155,8 @@ impl App {
                 Some(format!("the restore of {name}"))
             }
             GraveyardOp::PurgeAll { .. } => Some("the emptying of the graveyard".to_string()),
+            // It only reads.
+            GraveyardOp::Count { .. } => None,
             // spyc's own, at its start: the next one goes on with it.
             GraveyardOp::CascadeToCap { .. } => None,
         };

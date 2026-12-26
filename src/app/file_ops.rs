@@ -843,7 +843,8 @@ impl App {
             | FileOp::RefreshListing { .. }
             | FileOp::Relist { .. }
             | FileOp::OpenFolder(_)
-            | FileOp::FindGone { .. } => None,
+            | FileOp::FindGone { .. }
+            | FileOp::WhyGit(_) => None,
         }
     }
 

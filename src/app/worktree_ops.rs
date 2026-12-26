@@ -406,7 +406,9 @@ impl App {
                 let branch = spyc_jar::clean::shown_name(branch);
                 format!("the creation of worktree {branch}")
             }
-            WorktreeJob::Remove { target, .. } | WorktreeJob::Clean { target, .. } => {
+            WorktreeJob::Remove { target, .. }
+            | WorktreeJob::Clean { target, .. }
+            | WorktreeJob::RemoveClean(target) => {
                 format!("the removal of worktree {}", self.named_dest(target))
             }
         });
