@@ -88,6 +88,7 @@ impl Folder {
                 io::Error::new(e.kind(), why)
             })?;
         let at = made.keep();
+        reached("copy.folder-made");
         Ok(Self {
             of: of.to_path_buf(),
             going: Going::note(&at),
@@ -100,8 +101,33 @@ impl Folder {
 impl Drop for Folder {
     fn drop(&mut self) {
         Going::forget(self.going);
+        reached("copy.folder-going");
         let _ = remove(&self.at);
     }
+}
+
+/// Where a test holds a copy: one in its own process with [`meanwhile`], one in a
+/// spyc it runs with a pause point.
+fn reached(point: &'static str) {
+    #[cfg(test)]
+    if let Some((_, run)) = MEANWHILE.with_borrow_mut(|at| at.take_if(|(name, _)| *name == point)) {
+        run();
+    }
+    crate::pause::at_once_made(point);
+}
+
+#[cfg(test)]
+type Held = (&'static str, Box<dyn FnOnce()>);
+
+#[cfg(test)]
+thread_local! {
+    static MEANWHILE: std::cell::RefCell<Option<Held>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Test-only: run `run` as this thread's next copy reaches `point`.
+#[cfg(test)]
+pub(super) fn meanwhile(point: &'static str, run: impl FnOnce() + 'static) {
+    MEANWHILE.set(Some((point, Box::new(run))));
 }
 
 /// spyc's mark in its folder `at`, held. `None` on a disk with no `flock` or no
