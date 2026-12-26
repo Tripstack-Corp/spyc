@@ -749,20 +749,31 @@ impl App {
     /// is running just marks `dirty`, and the result handler re-spawns — so a
     /// burst of fs events can't pile up overlapping reads. The result is
     /// staleness-tagged with the focused column's `list_generation`.
+    ///
+    /// Behind a read of another folder than the focused column's, which may
+    /// never end, that column is read by itself ([`Self::reread`]).
     pub(crate) fn spawn_listing_refresh(&mut self) {
         self.state.check_columns();
-        if self.runtime.listing_refresh.inflight {
-            self.runtime.listing_refresh.dirty = true;
-            return;
-        }
         let side = self.state.focused_side();
         let dir = self.state.col(side).listing.dir.clone();
         let generation = self.state.col(side).list_generation;
-        // One never read is read by its opening, or by the look flagged above.
-        if self.state.col(side).unread {
+        let unread = self.state.col(side).unread;
+        let of = Some((self.state.active, side, dir.clone()));
+        let refresh = &mut self.runtime.listing_refresh;
+        if refresh.inflight {
+            if refresh.of.is_none() || refresh.of == of {
+                refresh.dirty = true;
+            } else if !unread && self.state.dir_on_disk(side).is_some() {
+                self.reread(side, Reread::Always);
+            }
             return;
         }
-        self.runtime.listing_refresh.inflight = true;
+        // One never read is read by its opening, or by the look flagged above.
+        if unread {
+            return;
+        }
+        refresh.inflight = true;
+        refresh.of = of;
         self.spawn_file_op(FileOp::RefreshListing {
             side,
             dir,
