@@ -18,15 +18,29 @@ const fn only_says(request: &LuaRequest) -> bool {
     )
 }
 
-fn opens_a_folder(request: &LuaRequest) -> bool {
-    match request {
-        LuaRequest::Navigate(_) => true,
-        LuaRequest::Action { name, .. } => matches!(
-            super::action_named(name),
-            Some(Action::EnterOrDisplay | Action::EnterOrEdit)
-        ),
-        _ => false,
-    }
+/// Whether it opens the row under the cursor.
+fn opens_a_row(request: &LuaRequest) -> bool {
+    is_action(request, |action| {
+        matches!(action, Action::EnterOrDisplay | Action::EnterOrEdit)
+    })
+}
+
+/// Whether what follows it is for another column.
+fn goes_to_a_column(request: &LuaRequest) -> bool {
+    is_action(request, |action| {
+        matches!(
+            action,
+            Action::VsplitFocusLeft
+                | Action::VsplitFocusRight
+                | Action::VsplitToggle
+                | Action::OpenSecondCommander
+                | Action::CloseSecondCommander
+        )
+    })
+}
+
+fn is_action(request: &LuaRequest, which: impl Fn(&Action) -> bool) -> bool {
+    matches!(request, LuaRequest::Action { name, .. } if super::action_named(name).is_some_and(|action| which(&action)))
 }
 
 impl App {
@@ -42,10 +56,22 @@ impl App {
         let mut then = self.runtime.lua_events.asked_on.take();
         // What it opens goes to the column with the keyboard.
         let elsewhere = (then.as_ref()).is_some_and(|then| self.state.user_has_left(then));
-        if elsewhere && opens_a_folder(&rest[0]) {
-            let after = rest.split_off(1);
+        if elsewhere && (opens_a_row(&rest[0]) || matches!(rest[0], LuaRequest::Navigate(_))) {
+            let mut after = rest.split_off(1);
+            // The row is that column's, which the script never saw, so nothing
+            // that follows it can be for what is there.
+            let dropped = opens_a_row(&rest[0]) && after.iter().any(|request| !only_says(request));
+            if dropped {
+                after.clear();
+            }
             let (asked, dir) = (self.state.folders.asked, self.folder_shown());
             effects.extend(self.answering(None, |app| app.apply_lua_requests(rest)));
+            if dropped {
+                self.state.flash_info(
+                    "lua: what the script asked for after it opened a folder was dropped: \
+                     you are in the other column",
+                );
+            }
             rest = after;
             if self.state.folders.asked != asked
                 && let Some(opening) = self.state.cur_mut().opening.as_mut()
@@ -64,9 +90,11 @@ impl App {
             self.runtime.lua_events.asked_on = Some(Box::new(self.state.lists_now()));
             return effects;
         };
-        if !self.state.can_show(&then) {
-            self.state
-                .flash_info("lua: what the script asked for was dropped: its column has closed");
+        let moves = rest.iter().any(goes_to_a_column);
+        if !self.state.can_show(&then) || (moves && !self.state.has_the_columns_of(&then)) {
+            self.state.flash_info(
+                "lua: what the script asked for was dropped: a column has opened or closed since",
+            );
             self.runtime.lua_events.asked_on = Some(then);
             return effects;
         }

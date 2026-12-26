@@ -75,9 +75,13 @@ reports how many maps and commands it registered.
   made. If you or an agent move the cursor, pick, filter or open a folder while
   it runs, that decides none of it, and what the script didn't move stays as
   you left it. A column that is in another folder by then stays there, and shows
-  none of the script's picks. A folder the script opens is opened in the column
-  you are in, if you have gone to the other one. If the column it started in has
-  closed, the rest is dropped and spyc says so.
+  none of the script's picks. If you have gone to the other column, a script that
+  begins by opening a folder opens it there: `spyc.navigate` goes on from it, but
+  `enter_or_display` and `enter_or_edit` open the entry under your cursor, so
+  what follows them is dropped. A folder it opens after another request opens in
+  its own column, and what follows that is dropped. So is all of it if the column
+  it started in has closed, or if it moves between columns and one has opened or
+  closed. spyc says so each time.
 - **Talk to the user:** `spyc.notify(msg)`, `spyc.warn(msg)`.
 
 ## Safety

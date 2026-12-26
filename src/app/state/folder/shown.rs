@@ -11,18 +11,24 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use super::{DROPPED, Opening};
 use crate::app::RowData;
 use crate::app::View;
-use crate::app::state::{AppState, Commander, GitCache, GitState, Side};
+use crate::app::state::{AppState, Commander, Focus, GitCache, GitState, Side};
 use crate::fs::Listing;
 use crate::fs::listing::SortMode;
+use crate::state::inventory::Inventory;
 use crate::state::{Cursor, Harpoon, IgnoreMasks, Picks};
 use crate::ui::list_view::{GridDims, PageSpan};
 
 /// The focused column, and what each open one showed.
 pub(in crate::app) struct ListsThen {
     focus: Side,
+    /// What had the keys: some actions do nothing from the pane.
+    keys: Focus,
     columns: Vec<Column>,
+    /// What a put takes.
+    inventory: Inventory,
 }
 
 struct Column {
@@ -63,8 +69,14 @@ pub(in crate::app) struct ShownAgain {
     then: ListsThen,
     /// As `then.columns`.
     began: Vec<Began>,
-    /// Which column has the keyboard, once the lists are traded.
+    /// Which column had the keyboard, and what the keys.
     focus: Side,
+    keys: Focus,
+    /// What was tagged in the inventory as the first request ran.
+    tagged: HashSet<String>,
+    /// The folders the columns were opening. A script's requests are for
+    /// neither, and an agent's picks are refused while one opens.
+    openings: Vec<(Side, Opening)>,
 }
 
 /// A column as the first request finds it.
@@ -196,16 +208,29 @@ impl AppState {
         };
         ListsThen {
             focus: self.focused_side(),
+            keys: self.active_project().focus,
             columns: self.active_sides().map(column).collect(),
+            inventory: self.inventory.clone(),
         }
     }
 
-    /// Whether the columns still show `then`, with the keyboard where it was.
+    /// Whether the columns still show `then`, with the keyboard where it was and
+    /// no folder opening.
     pub(in crate::app) fn still_shows(&self, then: &ListsThen) -> bool {
-        then.focus == self.focused_side()
-            && then.columns.len() == self.active_sides().count()
+        let ids = |inventory: &Inventory| -> Vec<_> { inventory.paths().cloned().collect() };
+        (then.focus, then.keys) == (self.focused_side(), self.active_project().focus)
+            && self.has_the_columns_of(then)
+            && (self.active_sides()).all(|side| self.col(side).opening.is_none())
+            && then.inventory.picks == self.inventory.picks
+            && ids(&then.inventory) == ids(&self.inventory)
             && (then.columns.iter())
                 .all(|then| (self.get_col(then.side)).is_some_and(|col| then.list.is_in(col)))
+    }
+
+    /// Whether the same columns are open as in `then`.
+    pub(in crate::app) fn has_the_columns_of(&self, then: &ListsThen) -> bool {
+        let sides = then.columns.iter().map(|column| column.side);
+        sides.eq(self.active_sides())
     }
 
     /// Whether the user has gone to another column than had the keyboard in
@@ -226,8 +251,21 @@ impl AppState {
         let mut shown = ShownAgain {
             began: then.columns.iter().map(began).collect(),
             focus: then.focus,
+            keys: self.active_project().focus,
+            tagged: then.inventory.picks.clone(),
+            openings: Vec::new(),
             then,
         };
+        for side in self.active_sides() {
+            let opening = self.col_mut(side).opening.take();
+            shown
+                .openings
+                .extend(opening.map(|opening| (side, opening)));
+        }
+        if matches!(shown.then.keys, Focus::FileList | Focus::Pane) {
+            self.active_project_mut().focus = shown.then.keys;
+        }
+        std::mem::swap(&mut self.inventory, &mut shown.then.inventory);
         for n in 0..shown.began.len() {
             self.trade_column(&mut shown, n);
         }
@@ -262,6 +300,9 @@ impl AppState {
     /// which is what one started with it goes on from.
     pub(in crate::app) fn settle_lists(&mut self, mut shown: ShownAgain) -> ListsThen {
         let focus = self.focused_side();
+        self.settle_keys(&mut shown);
+        self.settle_inventory(&mut shown);
+        self.settle_openings(&mut shown);
         let mut left = false;
         for n in 0..shown.began.len() {
             let side = shown.then.columns[n].side;
@@ -284,6 +325,40 @@ impl AppState {
         }
         shown.then.focus = focus;
         shown.then
+    }
+
+    /// The keys go where the user has them, unless the script moved them.
+    fn settle_keys(&mut self, shown: &mut ShownAgain) {
+        let ended = self.active_project().focus;
+        if ended == shown.then.keys {
+            self.active_project_mut().focus = shown.keys;
+        }
+        shown.then.keys = ended;
+    }
+
+    fn settle_inventory(&mut self, shown: &mut ShownAgain) {
+        std::mem::swap(&mut self.inventory, &mut shown.then.inventory);
+        let ended = &shown.then.inventory.picks;
+        let tags = &mut self.inventory.picks;
+        tags.retain(|id| ended.contains(id) || !shown.tagged.contains(id));
+        tags.extend(ended.difference(&shown.tagged).cloned());
+    }
+
+    /// The folders the columns were opening go on opening, but where the script
+    /// took the column to another.
+    fn settle_openings(&mut self, shown: &mut ShownAgain) {
+        for (side, opening) in std::mem::take(&mut shown.openings) {
+            let sides = shown.then.columns.iter().map(|column| column.side);
+            let began = sides.zip(&shown.began).find(|(of, _)| *of == side);
+            let stays = |col: &Commander| {
+                col.opening.is_none() && began.is_none_or(|(_, began)| began.dir == col.listing.dir)
+            };
+            if self.get_col(side).is_some_and(stays) {
+                self.col_mut(side).opening = Some(opening);
+            } else if opening.has_waiting() {
+                self.flash_info(DROPPED);
+            }
+        }
     }
 
     /// Move in `side` what a script moved between `began` and `end`.

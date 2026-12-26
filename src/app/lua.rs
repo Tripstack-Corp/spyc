@@ -113,12 +113,12 @@ impl LuaRegistry {
 ///    (`unix`/`jump`/`command`/`lua`) are refused, and `spyc.cmd(":…")` is the
 ///    escape hatch for those.
 fn action_named(name: &str) -> Option<crate::keymap::action::Action> {
-    crate::keymap::action::action_from_name(name).or_else(|| {
-        match crate::config::dsl::parse_action(name, "") {
+    crate::keymap::action::action_from_name(name).or_else(
+        || match crate::config::dsl::parse_action(name, "") {
             Ok(BoundAction::Plain(action)) => Some(action),
             _ => None,
-        }
-    })
+        },
+    )
 }
 
 impl App {
