@@ -98,7 +98,7 @@ impl App {
     /// the cooking clock, which the build's own guard keeps running. Whether
     /// the frame changed.
     pub(in crate::app) fn settle_git_view_loader(&mut self, now: Instant) -> bool {
-        if self.cancel_closed_git_view_loader() {
+        if self.cancel_closed_git_view_loader() || self.help_covers_git_view_loader() {
             return false;
         }
         let Some(pending) = self.runtime.project().pending_git_view.as_ref() else {
@@ -160,8 +160,8 @@ impl App {
         true
     }
 
-    /// Cancel a build whose loader is no longer the pager on screen: closed,
-    /// or replaced by another. Whether it was.
+    /// Cancel a build whose loader is no longer the pager on screen, or under its
+    /// help: closed, or replaced by another. Whether it was.
     pub(super) fn cancel_closed_git_view_loader(&mut self) -> bool {
         let Some(pending) = self.runtime.project().pending_git_view.as_ref() else {
             return false;
@@ -171,13 +171,24 @@ impl App {
             .project()
             .pager
             .as_ref()
-            .is_some_and(|p| p.stream_id == Some(pending.id));
+            .is_some_and(|p| p.stream_under() == Some(pending.id));
         if pending.shown.is_none() || on_screen {
             return false;
         }
         pending.progress.cancel();
         self.runtime.project_mut().pending_git_view = None;
         true
+    }
+
+    /// Whether the loader is under its help: it isn't drawn, and what the build
+    /// ends in waits for the help to close.
+    pub(super) fn help_covers_git_view_loader(&self) -> bool {
+        let pending = self.runtime.project().pending_git_view.as_ref();
+        let pager = self.view.project().pager.as_ref();
+        pending
+            .filter(|pending| pending.shown.is_some())
+            .zip(pager)
+            .is_some_and(|(pending, pager)| pager.stream_id != Some(pending.id))
     }
 }
 
