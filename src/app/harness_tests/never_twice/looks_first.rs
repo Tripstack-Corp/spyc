@@ -235,6 +235,33 @@ fn a_key_at_an_exited_tab_promises_no_restart_beside_what_may_run() {
     });
 }
 
+/// #2571: `^a R` refuses for good a tab whose save names no program to look
+/// for, so a key there promises no restart, now or later.
+#[test]
+fn a_key_at_a_tab_that_cant_be_restarted_promises_no_restart() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (first, mut saved) = outlived_its_spyc(&mut app, dir.path());
+        saved.jar_program = None;
+        end_it(first);
+        let shown = restored(&mut app, dir.path(), &saved, 1);
+        let earlier = tabs(&mut app).active().earlier();
+        assert!(
+            matches!(earlier, Earlier::Unknown { .. }),
+            "premise: nothing names its program: {earlier:?}: {shown}"
+        );
+        let said = said_at_a_key(&mut app);
+        let refused = restart_shows(&mut app, dir.path(), 1);
+        let _started = Ends(starts(dir.path()));
+        assert_eq!(starts(dir.path()), vec![first], "premise: {refused}");
+        assert!(
+            said.contains("can't be restarted") && said.contains("`^a x`"),
+            "above it: {shown}; the status line: {said:?}; the restart: {refused}"
+        );
+    });
+}
+
 /// What the status line says at a key typed to the active tab, which has
 /// exited.
 fn said_at_a_key(app: &mut App) -> String {

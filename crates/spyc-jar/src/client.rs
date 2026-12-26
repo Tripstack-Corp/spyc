@@ -1638,6 +1638,19 @@ pub mod tests {
         assert!(unsent.to_string().ends_with(", kind 4 \u{d7}1"), "{unsent}");
     }
 
+    /// #2635: a screen (kind 7) the jar never stored loses nothing the user
+    /// typed, so a quit says nothing of it; input (kind 2) is said in words a
+    /// user reads.
+    #[test]
+    fn what_a_jar_never_took_is_said_only_of_what_was_lost_and_in_words() {
+        assert_eq!(Unsent(vec![7, 7]).lost(), Unsent::default());
+        let said = Unsent(vec![7, 2, 2]).lost().to_string();
+        assert!(said.contains("typed input"), "{said}");
+        for told in ["kind", "frame"] {
+            assert!(!said.contains(told), "{said}");
+        }
+    }
+
     /// #2206: once its writer has ended, a send is refused, and the frame is
     /// named among what the jar never took, after the ones queued before it.
     #[test]

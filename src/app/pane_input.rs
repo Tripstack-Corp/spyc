@@ -208,6 +208,15 @@ impl App {
         }
     }
 
+    /// A paste held for its program to ask for marks: none is.
+    pub(super) const fn settle_held_pastes(
+        &mut self,
+        _now: std::time::Instant,
+        _ctx: &mut super::RunCtx,
+    ) -> bool {
+        false
+    }
+
     pub(super) fn handle_pipe_confirm_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         let Mode::Prompting(prompt) = std::mem::replace(&mut self.state.mode, Mode::Normal) else {
             return Vec::new();
