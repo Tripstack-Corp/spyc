@@ -37,7 +37,7 @@ mod unread;
 mod unwritten;
 pub(super) use argv::handover_argv;
 use argv::{HANDED_OVER_BY, HANDED_OVER_SESSION};
-pub(super) use unjarred::Unjarred;
+pub(super) use unjarred::{Unjarred, not_in_its_conversation};
 #[cfg(test)]
 pub(super) use unread::READ_WAIT;
 pub(super) use unread::{never_went, unread_tab};
@@ -158,12 +158,12 @@ impl App {
     }
 
     /// Why `^d` in a plain spyc would be refused, when it would.
-    fn handover_refusal(&mut self) -> Option<String> {
-        if let Some(what) = self.unjarred() {
-            return Some(format!(
-                "can't detach: {}",
-                what.said(" and would end with spyc", "; try again in a moment")
-            ));
+    pub(super) fn handover_refusal(&mut self) -> Option<String> {
+        let unjarred = self
+            .unjarred()
+            .map(|what| what.said(" and would end with spyc", "; try again in a moment"));
+        if let Some(why) = unjarred.or_else(|| self.not_in_its_conversation()) {
+            return Some(format!("can't detach: {why}"));
         }
         self.state
             .session_name

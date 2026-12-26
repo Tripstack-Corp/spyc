@@ -8,7 +8,8 @@
 //! An upgrade in place replaces spyc, which closes the terminal of whatever
 //! runs outside a jar, so it refuses for that ([`App::ends_in_place`]),
 //! and for one still being taken back from the spyc the session came from
-//! ([`App::still_taken_back`]).
+//! ([`App::still_taken_back`]). Each waits too for a Claude tab whose
+//! `/resume` hasn't been typed ([`App::not_in_its_conversation`]).
 //!
 //! A tab outside a jar whose terminal has closed (`[exited ?]`) counts while
 //! its program runs on, since a handover ends that program too; once its end
@@ -148,7 +149,27 @@ impl Unjarred {
     }
 }
 
+/// Of `tabs`, the first whose `/resume` is still to be typed
+/// (`TabEntry::awaits_its_conversation`): the next spyc would find it saved as
+/// in a conversation it was never given.
+pub(in crate::app) fn not_in_its_conversation<'a>(
+    tabs: impl IntoIterator<Item = &'a TabEntry>,
+) -> Option<String> {
+    (tabs.into_iter().find(|e| e.awaits_its_conversation())).map(|e| {
+        let label = e.info.shown_label();
+        format!("the tab {label} isn't back in its conversation yet")
+    })
+}
+
 impl App {
+    /// [`not_in_its_conversation`] of every project's tabs, as `^d` and
+    /// `:upgrade` say it.
+    pub(in crate::app) fn not_in_its_conversation(&self) -> Option<String> {
+        let sets = self.runtime.every_tab_set();
+        not_in_its_conversation(sets.flat_map(|(_, tabs)| tabs.tabs().iter()))
+            .map(|what| format!("{what}; try again in a moment"))
+    }
+
     /// What a handover would end, or must wait for: a tab, a `!` capture or
     /// a background task outside a jar, or one whose jar is still starting.
     pub(in crate::app) fn unjarred(&mut self) -> Option<Unjarred> {

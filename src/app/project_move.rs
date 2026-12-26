@@ -52,7 +52,7 @@ use std::time::{Duration, Instant};
 use super::landing::{Landing, spawn_worker};
 
 mod moved_start;
-use super::detach::{Unjarred, unread_tab};
+use super::detach::{Unjarred, not_in_its_conversation, unread_tab};
 use super::message::Wake;
 use super::state::ProjectId;
 use super::{App, Effect};
@@ -150,8 +150,8 @@ impl App {
     }
 
     /// What in project `id` would end, or not come along, if it moved: an
-    /// editor, a tab that runs outside a jar, or may, or hasn't started yet here, or
-    /// what a tab's program hasn't read.
+    /// editor, a tab that runs outside a jar, or may, or hasn't started yet here, one
+    /// not back in its conversation, or what a tab's program hasn't read.
     pub(super) fn what_cant_move(&mut self, id: ProjectId) -> Option<String> {
         self.in_project(id, |app| {
             let project = app.runtime.project_mut();
@@ -170,6 +170,7 @@ impl App {
             }
             Unjarred::tab_in(tabs)
                 .map(|what| what.said(" and would end", ""))
+                .or_else(|| not_in_its_conversation(tabs.iter()))
                 .or_else(|| unread_tab(tabs))
         })
     }

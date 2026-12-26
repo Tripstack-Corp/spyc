@@ -41,6 +41,22 @@ pub fn resume_still_unsubmitted(tail_lines: &[String], sid: &str) -> bool {
     tail_lines.iter().any(|l| l.contains(sid))
 }
 
+impl super::TabEntry {
+    /// Whether its Claude is still to be typed the `/resume` that puts it in
+    /// the conversation the tab names, which whoever took the program over
+    /// wouldn't type. Each send goes at its time whatever Claude does, so this
+    /// ends. A stand-in with a jar's socket stands for a program that runs
+    /// already, which is typed nothing.
+    pub fn awaits_its_conversation(&self) -> bool {
+        let unsent = matches!(
+            self.info.pending_resume_send,
+            Some(PendingResumeSend::Text { .. } | PendingResumeSend::Enter { .. })
+        );
+        let taken_back = self.pane.starting() && self.pane.jar_socket().is_some();
+        unsent && !taken_back && !self.pane.is_closed() && !self.waits_for_its_host()
+    }
+}
+
 #[cfg(test)]
 mod resume_verify_tests {
     use super::resume_still_unsubmitted;

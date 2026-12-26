@@ -567,7 +567,9 @@ to detach; spyc says which one doesn't. An `[exited ?]` tab outside a jar counts
 program may still run, since detaching would end it: close the tab first. One whose program has
 ended doesn't. `:upgrade` refuses for the same tabs, and in a session's own jar too, where `^d`
 doesn't: restarting spyc ends what runs outside a jar. A tab in another project is named with its
-project.
+project. A Claude started again in its conversation, as `^a R` and `spyc -r` do, is typed its
+`/resume` about 2 s after its start: until then `:upgrade`, the moves below and, outside a session's
+own jar, `^d` say that the tab isn't back in its conversation yet, and work a moment later.
 
 A session's spyc starting in its jar (as `^d` or `:upgrade` hands the session over) waits for
 that jar to answer for as long as the jar runs. After 20 s with no answer it says so on the

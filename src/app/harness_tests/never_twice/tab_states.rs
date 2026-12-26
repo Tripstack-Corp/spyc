@@ -6,6 +6,7 @@
 use super::super::jar_signals::run;
 use super::super::jar_start::{gated_jar, shows, type_into};
 use super::*;
+use crate::pane::tabs::PendingResumeSend;
 use crate::state::sessions::{Manifest, SavedProgramState};
 
 const CLAUDES: &str = "c1a0de00-0000-4000-8000-000000002672";
@@ -210,12 +211,11 @@ fn a_handover_starts_no_tab_told_to_end_that_has_ended() {
     });
 }
 
-/// claude restarted, its conversation to be handed back once it has drawn,
-/// and the session handed over before that: the next spyc hands it back, or
-/// doesn't say the tab is in it.
+/// claude restarted, its `/resume` still to be typed: a handover, an upgrade
+/// in place and a move each refuse, naming the tab, since the next spyc would
+/// type none, and go ahead once it has been typed, whatever claude does.
 #[test]
-#[ignore = "red until a handover keeps a conversation still to be handed back"]
-fn a_conversation_not_handed_back_yet_survives_a_handover() {
+fn a_handover_waits_for_a_conversation_to_be_handed_back() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let root = std::fs::canonicalize(dir.path()).unwrap();
@@ -223,6 +223,7 @@ fn a_conversation_not_handed_back_yet_survives_a_handover() {
         super::super::claude_home::conversation(&home, &root, CLAUDES, "hello", false);
         let claude = fake_agent(&root, "claude").display().to_string();
         let mut app = jar_app(&root, built_jar(), crate::pane::jar::place::HOLD);
+        app.state.session_name = Some("OTTER".into());
         assert!(app.open_pane_tab_in(&claude, &root));
         land(&mut app);
         let info = tabs(&mut app).active_info_mut();
@@ -232,32 +233,44 @@ fn a_conversation_not_handed_back_yet_survives_a_handover() {
         land(&mut app);
         let tab = tabs(&mut app);
         assert!(!tab.active().adopted(), "premise: claude started again");
-        assert!(
-            tab.active_info().pending_resume_send.is_some(),
-            "premise: /resume waits"
-        );
-        let socket = tab.active().jar_socket().unwrap().to_path_buf();
         let saved = session(&mut app, true);
-        let named = saved.projects[0].tabs[0].agent_session_id.clone();
         assert_eq!(
-            named.as_deref(),
+            saved.projects[0].tabs[0].agent_session_id.as_deref(),
             Some(CLAUDES),
-            "premise: the save names it"
+            "premise: the save says that the tab is in it"
         );
-        crash_away(&mut app, &socket);
-        app.restore_session(&saved);
-        land(&mut app);
-        assert!(tabs(&mut app).active().adopted(), "premise: taken back");
-        let info = tabs(&mut app).active_info();
-        let (waits, says) = (
-            info.pending_resume_send.is_some(),
-            info.live_session_id.clone(),
-        );
+        let refused = |app: &mut App| {
+            let active = app.state.active;
+            let detach = app.handover_refusal();
+            app.runtime.own_jar = Some(crate::pane::jar::session::OwnJar::named(
+                "OTTER",
+                root.join("own.sock"),
+            ));
+            let upgrade = app.upgrade_too_soon();
+            app.runtime.own_jar = None;
+            let project = app.what_cant_move(active);
+            let tab = (app.tab_to_move("").is_none())
+                .then(|| app.flash_text().unwrap_or_default().to_string());
+            [detach, upgrade, project, tab]
+        };
+        let why = "isn't back in its conversation yet";
+        // The text, then its Enter, each sent at its own time.
+        for step in 0..2 {
+            for said in refused(&mut app) {
+                let said = said.unwrap_or_default();
+                assert!(said.contains(why), "before send {step}: {said:?}");
+            }
+            let due = match &tabs(&mut app).active_info().pending_resume_send {
+                Some(PendingResumeSend::Text { after, .. }) if step == 0 => *after,
+                Some(PendingResumeSend::Enter { after, .. }) if step == 1 => *after,
+                _ => panic!("send {step} isn't the one that waits"),
+            };
+            app.send_pending_resumes(due);
+        }
+        eventually("each to go ahead", || {
+            refused(&mut app).iter().all(Option::is_none)
+        });
         end(&mut app);
-        assert!(
-            waits || says.is_none(),
-            "the tab says it is in {says:?}, which claude was never given"
-        );
     });
 }
 
