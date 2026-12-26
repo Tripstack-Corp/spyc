@@ -16,7 +16,10 @@ fn until_read(on: &mut Loop, reads: usize) {
     crate::patience::until("the reads", Duration::from_millis(1), || {
         let count = std::cell::Cell::new(0);
         landed.any(|(_, outcome)| {
-            let read = matches!(outcome, FileOutcome::FolderOpened { .. });
+            let read = matches!(
+                outcome,
+                FileOutcome::FolderOpened { .. } | FileOutcome::Relisted { .. }
+            );
             count.set(count.get() + usize::from(read));
             false
         });
