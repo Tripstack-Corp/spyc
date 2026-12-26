@@ -6,6 +6,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::app::graveyard_ops::{GraveyardOp, run_graveyard_op};
 use crate::reads_here::reads_of;
 
 fn in_a_folder(body: impl FnOnce(&mut App, &Path)) {
@@ -30,6 +31,39 @@ fn asking_to_remove_a_folder_reads_nothing_on_the_loop() {
         });
         assert!(matches!(app.state.mode, Mode::Prompting(_)), "it asks");
         assert_eq!(reads, 0, "read on the loop");
+    });
+}
+
+/// `y` before the count is in, once a new file has taken the cursor's row: what
+/// goes is all that was asked about and counted, and the count says nothing late.
+#[test]
+fn what_is_removed_is_what_was_counted() {
+    in_a_folder(|app, dir| {
+        let both = ["deep", "deeper"].map(|name| dir.join(name));
+        for folder in &both {
+            std::fs::create_dir(folder).unwrap();
+            app.state.cur_mut().picks.insert(folder);
+        }
+        app.state.refresh_listing();
+        let mut asked = app.apply(&Action::RemovePrompt(None)).unwrap();
+        let Some(Effect::Graveyard(GraveyardOp::Count { ask, paths })) = asked.pop() else {
+            panic!("nothing counts them");
+        };
+        assert!(paths.len() == 2 && both.iter().all(|folder| paths.contains(folder)));
+        std::fs::write(dir.join("a.txt"), "").unwrap();
+        app.state.refresh_listing();
+        app.state.cur_mut().cursor.index = 0;
+        let removed = app.handle_remove_confirm_key(key('y'));
+        assert!(
+            matches!(&removed[..], [Effect::Graveyard(GraveyardOp::Archive { paths: gone })]
+                if *gone == paths),
+            "{removed:?}"
+        );
+        let said = app.flash_text().map(str::to_owned);
+        app.file_graveyard_outcome(run_graveyard_op(GraveyardOp::Count { ask, paths }));
+        assert!(!app.apply_graveyard_outcomes(), "a frame for nothing");
+        assert!(matches!(app.state.mode, Mode::Normal), "it asks again");
+        assert_eq!(app.flash_text().map(str::to_owned), said);
     });
 }
 
