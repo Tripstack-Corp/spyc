@@ -22,7 +22,7 @@ mod take;
 mod unsent;
 
 use plans::{TabPlans, restore_plans};
-use shell_tab::{CopyOf, copy_of, unstarted_agent, unstarted_in_a_copy};
+use shell_tab::{CopyOf, copy_of, unstarted_agent, unstarted_in_a_copy, unstarted_unclaimed};
 use unsent::{BackFrom, ComesBack};
 
 impl App {
@@ -176,7 +176,11 @@ impl App {
         if let Some(copy) = copy_of
             .filter(|copy| tab.copy_of.is_none() && copy.holds_an_agent(tab, shell.as_deref()))
         {
-            let why = unstarted_agent(&copy.host, tab);
+            let why = if copy.unclaimed {
+                unstarted_unclaimed(&copy.host, true)
+            } else {
+                unstarted_agent(&copy.host, tab)
+            };
             return self.open_unstarted_tab(tab, command, cwd, Some(&copy.host), &why);
         }
         let start = match (tab.copy_of.as_deref(), copy_of) {
@@ -196,7 +200,12 @@ impl App {
         let (command, start) = match start {
             Ok(start) => start,
             Err(host) => {
-                let why = unstarted_in_a_copy(host, tab.is_an_agents());
+                let agent = tab.is_an_agents();
+                let why = if copy_of.is_some_and(|copy| copy.unclaimed) {
+                    unstarted_unclaimed(host, agent)
+                } else {
+                    unstarted_in_a_copy(host, agent)
+                };
                 return self.open_unstarted_tab(tab, &tab.command, cwd, Some(host), &why);
             }
         };
@@ -301,7 +310,7 @@ impl App {
                 .flash_error(format!("session dir gone: {}", active.anchor().display()));
             return Vec::new();
         };
-        let copy_of = copy_of(manifest, running);
+        let copy_of = copy_of(manifest, judged.taken);
         let from = BackFrom::of(manifest, copy_of.as_ref());
         let held = Held::by_running(&crate::state::sessions::load_manifests());
         let TabPlans {

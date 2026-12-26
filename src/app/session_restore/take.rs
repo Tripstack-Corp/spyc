@@ -293,7 +293,7 @@ impl Drop for Holding {
 pub(super) struct Claimed {
     /// What its jars said, taken by another spyc when one claimed it first.
     pub(super) judged: Judged,
-    /// The words that name that spyc.
+    /// The words that name that spyc, or say why no claim could be made.
     pub(super) by: Option<String>,
     /// The claim this restore holds while it takes the session as its own.
     pub(super) claim: Holding,
@@ -305,6 +305,9 @@ enum Claiming {
     Won(Holding),
     /// Another spyc has it: the words that name that spyc.
     Lost(String),
+    /// No claim could be made, for this reason, so nothing tells whether
+    /// another spyc is restoring it (#2476).
+    Failed(String),
     /// A spyc that has gone saved it again since it was read: the record it
     /// saved last, not claimed.
     SavedSince(Box<Manifest>),
@@ -320,7 +323,8 @@ enum Claiming {
 /// so. The claim is the take-over's one-winner `link(2)` on the record's
 /// generation, and the winner reads the record again: one saved since is
 /// another spyc's while that spyc runs, or may. A loser's restore is a copy,
-/// `Taken::Claimed`.
+/// `Taken::Claimed`, and so is one that could make no claim,
+/// `Taken::Unclaimed`.
 pub(super) fn claimed(read: &Manifest, judged: &Judged) -> Result<Claimed, Box<Manifest>> {
     let ours = !read.saved_elsewhere() && judged.taken.is_none();
     let (judged, by, claim) = match ours.then(|| claim_to_restore(read)) {
@@ -329,16 +333,24 @@ pub(super) fn claimed(read: &Manifest, judged: &Judged) -> Result<Claimed, Box<M
         // saved before it went, is missed.
         Some(Claiming::Won(claim)) => (less_what_others_have(read, judged), None, claim),
         Some(Claiming::Lost(by)) => {
-            let taken = Some(Taken::Claimed);
-            let judged = Judged {
-                taken,
-                ..judged.clone()
-            };
+            let judged = taken_as(Taken::Claimed, judged);
             (judged, Some(by), Holding(None))
+        }
+        Some(Claiming::Failed(why)) => {
+            let judged = taken_as(Taken::Unclaimed, judged);
+            (judged, Some(why), Holding(None))
         }
         Some(Claiming::SavedSince(now)) => return Err(now),
     };
     Ok(Claimed { judged, by, claim })
+}
+
+/// `judged` of a session this restore copies, as `taken` says.
+fn taken_as(taken: Taken, judged: &Judged) -> Judged {
+    Judged {
+        taken: Some(taken),
+        ..judged.clone()
+    }
 }
 
 /// `judged`, what the jars of `read` said, with the jars that running
@@ -441,7 +453,7 @@ fn claim_to_restore(read: &Manifest) -> Claiming {
         Ok(Err(refused)) => {
             return Claiming::Lost(format!("which {} took first", refused.who.named()));
         }
-        Err(e) => return Claiming::Lost(format!("as no claim on it could be made: {e:#}")),
+        Err(e) => return Claiming::Failed(format!("{e:#}")),
     };
     let now = crate::state::sessions::load_manifests()
         .into_iter()

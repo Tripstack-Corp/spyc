@@ -372,6 +372,14 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   as of a running session (above): your shell starts, and your agents
   fresh, but no other program of its tabs, and it says which spyc took the
   session.
+- **A session spyc can't claim** — a restore first notes, in spyc's state
+  folder, that the session is its own. When it can't, the folder read-only or
+  its disk full say, it can't tell whether another spyc took the session too,
+  so it restores a copy and says why. Nothing starts there beside a program of
+  the original that still runs: your shell and your agents wait for theirs to
+  end too, and `^a R` on such a tab says that it still runs, and its pid. To
+  have the session itself back, quit, and run `spyc -r` once spyc can write
+  there.
 - **Checking a session's jars** — the picker asks each session's jars as it
   opens, and a row says `checking` until they answer; picking it then waits
   for them, saying so, while the picker stays drawn. A jar slow to answer,

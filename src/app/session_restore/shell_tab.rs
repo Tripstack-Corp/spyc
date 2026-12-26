@@ -21,7 +21,7 @@
 //! open. It starts what it does start as any restore does, in the environment
 //! its project saved here ([`CopyOf::elsewhere`], [`CopyOf::holds`]).
 
-use crate::state::sessions::{Manifest, SavedTab};
+use crate::state::sessions::{Manifest, SavedTab, Taken};
 
 /// What a restore is a copy of: where the original may still run, as a
 /// person is told it, and whether that is another process table.
@@ -31,6 +31,10 @@ pub(super) struct CopyOf {
     /// this machine's environment, not the one saved there, and an agent spyc
     /// didn't build is held too.
     pub(super) elsewhere: bool,
+    /// Made because no claim on the session could be (`Taken::Unclaimed`,
+    /// #2476), so its programs may run on with no spyc: each tab's record
+    /// keeps the original's, and nothing starts beside it.
+    pub(super) unclaimed: bool,
 }
 
 impl CopyOf {
@@ -58,22 +62,24 @@ impl CopyOf {
 }
 
 /// What a restore of `manifest` is a copy of, when it is one: a session
-/// saved on another process table (#1848), or one another spyc here has, as
-/// `running` says (#1997), named by the host its record gives, else this
-/// one's.
-pub(super) fn copy_of(manifest: &Manifest, running: bool) -> Option<CopyOf> {
+/// saved on another process table (#1848), or one another spyc here has or may
+/// have, as `taken` says (#1997), named by the host its record gives, else
+/// this one's.
+pub(super) fn copy_of(manifest: &Manifest, taken: Option<Taken>) -> Option<CopyOf> {
     use crate::proc_group::table;
     if manifest.saved_elsewhere() {
         return Some(CopyOf {
             host: manifest.process_table.named(),
             elsewhere: true,
+            unclaimed: false,
         });
     }
-    running.then(|| CopyOf {
+    taken.map(|taken| CopyOf {
         host: (manifest.process_table.host.clone())
             .or_else(|| table::here().host.map(|host| table::shown_host(&host)))
             .unwrap_or_else(|| "this machine".to_owned()),
         elsewhere: false,
+        unclaimed: taken == Taken::Unclaimed,
     })
 }
 
@@ -105,6 +111,24 @@ pub(super) fn unstarted_in_a_copy(host: &str, agent: bool) -> String {
              The original may still run on {host}.\n\n^a R starts it.\n"
         )
     }
+}
+
+/// What a tab held by a copy [`CopyOf::unclaimed`] says: why it is one, how
+/// the session itself comes back, and what `^a R` does.
+pub(super) fn unstarted_unclaimed(host: &str, agent: bool) -> String {
+    let (what, sends) = if agent {
+        ("agent", ",\nand sends any prompt again")
+    } else {
+        ("program", "")
+    };
+    format!(
+        "spyc: this is a copy, so this tab's {what} wasn't started.\n\
+         spyc couldn't write its claim on the session, whose own\n\
+         {what} may still run on {host}.\n\n\
+         To take the session back, quit, then run spyc -r once\n\
+         spyc's state folder can be written to.\n\
+         ^a R starts this tab once the original's {what} has ended{sends}.\n"
+    )
 }
 
 /// What `tab`, an agent's a copy of a session running on `host`, this
@@ -533,6 +557,7 @@ mod tests {
                 let copy = CopyOf {
                     host: "h".into(),
                     elsewhere,
+                    unclaimed: false,
                 };
                 assert_eq!(
                     copy.holds(&tab, Some("/bin/zsh")),

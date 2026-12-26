@@ -104,6 +104,33 @@ fn saved_tab_named(tab: &SavedTab, project: &SavedProject) -> String {
     )
 }
 
+/// What a restore says of its copy of `name`, which another spyc has, or may:
+/// `taken` says how, `pid` is the one it was saved by, and `by` names the
+/// spyc that claimed it, or says why no claim could be made.
+fn copy_headline(name: &str, taken: Taken, pid: Option<u32>, by: Option<&str>) -> String {
+    // Each says only what was found: a running pid, a session jar running
+    // its spyc, or a jar another process owns.
+    let whose = match (taken, pid) {
+        (Taken::Running, Some(pid)) => format!("running in pid {pid}"),
+        (Taken::Running, None) => "which another spyc runs".to_owned(),
+        (Taken::SessionJar, _) => "which its own jar's spyc is taking".to_owned(),
+        (Taken::HandingOver, _) => "which is on its way to another spyc".to_owned(),
+        (Taken::JarsHeld, _) => "a jar of which another process owns".to_owned(),
+        (Taken::Claimed, _) => by.unwrap_or("which another spyc took first").to_owned(),
+        (Taken::Unclaimed, _) => "as no claim on it could be made".to_owned(),
+    };
+    // Nobody is known to have it, so what brings it back is said (#2476).
+    let back = if taken == Taken::Unclaimed {
+        format!(
+            "; once spyc can write to its state folder, quit and `spyc -r` takes it back ({})",
+            by.unwrap_or("its claim failed")
+        )
+    } else {
+        String::new()
+    };
+    format!("restored a copy of {name}, {whose} — its agents start fresh here{back}")
+}
+
 impl App {
     /// What the restore came to, in one flash: whether it was a copy and why,
     /// then any tabs kept unopened and anything that went wrong opening a
@@ -139,18 +166,7 @@ impl App {
         let headline = if let Some(saved) = manifest.saved_where() {
             format!("restored a copy of {name}, {saved} — its agents start fresh here")
         } else if let Some(taken) = judged.taken {
-            // Each says only what was found: a running pid, a session jar
-            // running its spyc, or a jar another process owns.
-            let whose = match (taken, manifest.pid) {
-                (Taken::Running, Some(pid)) => format!("running in pid {pid}"),
-                (Taken::Running, None) => "which another spyc runs".to_owned(),
-                (Taken::SessionJar, _) => "which its own jar's spyc is taking".to_owned(),
-                (Taken::HandingOver, _) => "which is on its way to another spyc".to_owned(),
-                (Taken::JarsHeld, _) => "a jar of which another process owns".to_owned(),
-                (Taken::Claimed, _) => (others.taken_by.clone())
-                    .unwrap_or_else(|| "which another spyc took first".to_owned()),
-            };
-            format!("restored a copy of {name}, {whose} — its agents start fresh here")
+            copy_headline(&name, taken, manifest.pid, others.taken_by.as_deref())
         } else if !others.unopened.is_empty() {
             format!(
                 "restored {} of {total} projects of {name} as a copy, without {}, which the session keeps",

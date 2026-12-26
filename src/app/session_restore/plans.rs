@@ -3,7 +3,7 @@
 
 use super::unsent::BackFrom;
 use crate::agent::ResumeAction;
-use crate::state::sessions::{Held, SavedProject, SavedTab};
+use crate::state::sessions::{Held, SavedProgramState, SavedProject, SavedTab};
 
 /// A project's tabs as the restore opens them, each with how it comes back.
 #[derive(Default)]
@@ -36,6 +36,7 @@ pub(super) fn restore_plans(
     claude_home: Option<&std::path::Path>,
 ) -> TabPlans {
     let running = from.copy().is_some();
+    let unclaimed = from.copy().is_some_and(|copy| copy.unclaimed);
     let mut out = TabPlans::default();
     for tab in &project.tabs {
         let cwd = if tab.cwd.is_dir() {
@@ -56,10 +57,12 @@ pub(super) fn restore_plans(
             out.held.push(tab.claim_owner.clone());
         }
         let fresh = (running || is_held) && !refused;
-        out.tabs.push(if fresh && !in_its_jar {
-            fresh_tab(tab)
-        } else {
+        out.tabs.push(if !fresh || in_its_jar {
             tab.clone()
+        } else if unclaimed {
+            fresh_but_for_its_program(tab)
+        } else {
+            fresh_tab(tab)
         });
         out.plans.push(if fresh {
             crate::agent::RestorePlan {
@@ -95,8 +98,26 @@ fn fresh_tab(tab: &SavedTab) -> SavedTab {
         jar_socket: None,
         jar_process: None,
         jar_program: None,
-        program_state: crate::state::sessions::SavedProgramState::Fresh,
+        program_state: SavedProgramState::Fresh,
         ..tab.clone()
+    }
+}
+
+/// [`fresh_tab`], naming the program the original ran, whose end nobody may
+/// have seen: a start of the copy's looks for it, and is refused beside it
+/// (#2476). One that ran in a jar its save doesn't name can't be told of.
+fn fresh_but_for_its_program(tab: &SavedTab) -> SavedTab {
+    let unnamed = tab.program_state == SavedProgramState::WrittenBefore
+        && tab.jar_program.is_none()
+        && tab.jar_socket.is_some();
+    SavedTab {
+        program_state: if unnamed {
+            SavedProgramState::Running
+        } else {
+            tab.program_state
+        },
+        jar_program: tab.jar_program,
+        ..fresh_tab(tab)
     }
 }
 
@@ -150,6 +171,7 @@ mod tests {
         let copy_of = super::super::shell_tab::CopyOf {
             host: "here".into(),
             elsewhere: false,
+            unclaimed: false,
         };
         let copy = BackFrom::Copy(&copy_of);
         let copy = restore_plans(&manifest.projects[0], copy, &held, None);

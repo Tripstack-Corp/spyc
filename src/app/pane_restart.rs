@@ -260,6 +260,25 @@ impl App {
         })
     }
 
+    /// Why a restart of the tab at `idx` starts nothing: it is one a copy
+    /// holds, and the original's program still runs (#2476). Its start would
+    /// refuse too, and leave the tab saying nothing of the copy.
+    pub(super) fn beside_its_original(&self, idx: usize) -> Option<String> {
+        use crate::pane::earlier::Earlier;
+        let tabs = self.runtime.project().pane_tabs.as_ref()?;
+        tabs.tabs().get(idx)?.info.copy_of.as_ref()?;
+        let Earlier::Ran { program, .. } = self.earlier_of(idx) else {
+            return None;
+        };
+        crate::pane::jar::runs(program).then(|| {
+            format!(
+                "restart: nothing was started; this tab is a copy, and the original's program \
+                 still runs (pid {}): quit, then `spyc -r` takes the original session back",
+                program.pid
+            )
+        })
+    }
+
     /// The tab at `idx` as a session save would record it now: the save gives
     /// each conversation to the first tab that runs it, in switcher order across
     /// the open projects, so the tabs before this one claim theirs first.

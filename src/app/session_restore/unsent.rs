@@ -200,7 +200,17 @@ impl App {
     ) -> bool {
         let size = self.stand_in_size();
         let stand_in = crate::pane::jar::ended(why, crate::pane::jar::Lost::Unstarted, size);
-        self.open_on_stand_in(tab, (command, cwd), host, (stand_in, size))
+        let opened = self.open_on_stand_in(tab, (command, cwd), host, (stand_in, size));
+        // SPYC-TRAP(jar-never-twice): the original's program, which only a
+        // copy made without a claim names, is what a start here looks for.
+        if opened
+            && host.is_some()
+            && let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut()
+            && let Some(entry) = tabs.tabs_mut().last_mut()
+        {
+            entry.pane.host.keep_earlier(Earlier::of_saved(tab));
+        }
+        opened
     }
 
     /// A stand-in runs nothing, so no strip shows under it.

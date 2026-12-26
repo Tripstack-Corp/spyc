@@ -607,7 +607,12 @@ asked, and claimed in its turn. What the picker read, and what its jars said,
 are then of an older session, whose tabs may be fewer; which jars its picker
 found there is kept, to name the programs ended since (#2380). The loser restores a copy
 (`Taken::Claimed`), which starts no tab's own program, and names the spyc that
-took the session. A claim stays while its spyc lives, so a restore
+took the session. A claim that can't be written makes a copy too
+(`Taken::Unclaimed`, #2476), with nobody known to have the session: its
+programs may run in jars no spyc owns, so each tab of that copy keeps what the
+record says of its program, and neither the copy's own start of it nor `^a R`
+starts one beside a program that still runs (`beside_its_original`,
+SPYC-TRAP `jar-never-twice`). A claim stays while its spyc lives, so a restore
 that read the record before that spyc's first save of it is refused too; a
 restore that stops before it acts gives its claim up, and a claim whose spyc
 has gone is passed. A spyc's own claim never refuses it. A restore that leaves

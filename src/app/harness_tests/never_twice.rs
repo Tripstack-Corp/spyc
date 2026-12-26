@@ -32,6 +32,7 @@ mod starting;
 mod starts_again;
 mod survivors;
 mod told_right;
+mod unclaimed;
 mod unreached;
 mod unsaved;
 

@@ -27,6 +27,9 @@ pub enum Taken {
     /// Another spyc claimed it first, to restore it as its own (#1882,
     /// `state::sessions::claim`).
     Claimed,
+    /// No claim on it could be made, as in a state folder spyc can't write to
+    /// (#2476): another spyc may be restoring it too, or none.
+    Unclaimed,
 }
 
 /// What a judge of a saved session reads besides its jars (#2037).

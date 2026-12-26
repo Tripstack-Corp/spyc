@@ -698,6 +698,10 @@ impl App {
         let Some(info) = tabs.and_then(|t| t.tabs().get(idx)).map(|e| &e.info) else {
             return;
         };
+        if let Some(why) = self.beside_its_original(idx) {
+            self.state.flash_error(why);
+            return;
+        }
         let cmd = info.command.clone();
         let cwd = info.cwd.clone();
         let label = info.label.as_given(AsGiven::RestartKeepsName).to_owned();
