@@ -18,8 +18,10 @@ fn exited_leaving(app: &mut App, dir: &Path, runs: &str) -> (i32, Inputs) {
             .open(dir.join(name))
             .expect("the job's input")
     });
+    // The number first: macOS often ends a job whose own redirection runs a
+    // command as its shell exits.
     let body = format!(
-        "set -m\necho $$ >> {at}/pid\n{runs} < {at}/in$(($(wc -l < {at}/pid))) > /dev/null 2>&1 &\necho $! >> {at}/left\nexit 3\n",
+        "set -m\necho $$ >> {at}/pid\nn=$(($(wc -l < {at}/pid)))\n{runs} < {at}/in$n > /dev/null 2>&1 &\necho $! >> {at}/left\nexit 3\n",
         at = dir.display()
     );
     let program = crate::app::harness_tests::jar_start::script(dir, "leaves", &body);
