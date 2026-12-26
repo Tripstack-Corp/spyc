@@ -167,3 +167,27 @@ fn a_tab_restored_during_the_discard_waits_for_the_jars_process_too() {
         end(&mut app);
     });
 }
+
+/// A tab restored under its own id has a jar at the same socket, so the token
+/// there may be a new start's by the time the discard sees the old jar gone:
+/// that one, by which alone the new jar is reached, stays.
+#[test]
+fn a_discard_forgets_no_token_a_start_has_written_since() {
+    let dir = short_dir();
+    let jar = pausing_at(dir.path(), "socket-gone");
+    crate::state::with_state_root(dir.path(), || {
+        let Discarded {
+            app,
+            socket,
+            discard,
+            holding,
+            ..
+        } = discarded(dir.path(), jar);
+        let token = token_of(&app, &socket);
+        std::fs::write(&token, "a new start's").unwrap();
+        drop(holding);
+        discard.join().unwrap().expect("the program ended");
+        let now = std::fs::read_to_string(&token).ok();
+        assert_eq!(now.as_deref(), Some("a new start's"), "the token there now");
+    });
+}
