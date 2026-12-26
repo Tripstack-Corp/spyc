@@ -446,8 +446,10 @@ mod tests {
         assert_eq!(text(&quiet.spans(9, 100, &theme)), "a-\u{2026}ject  ");
     }
 
-    /// The glyphs are the tab dots': shape and colour, and in mono only the
-    /// waiting `○` drops its colour, as on the dot.
+    /// The glyphs are the tab dots': shape and colour. In mono the waiting `○`
+    /// drops its colour, as on the dot, and no two share a shape: the done's
+    /// is `◊`, one column wide even in a terminal that draws East Asian
+    /// ambiguous characters in two.
     #[test]
     fn each_attention_has_the_tab_dots_glyph() {
         let theme = Theme::default();
@@ -473,6 +475,11 @@ mod tests {
         );
         let span = glyph(Waiting, Color::Red, &mono);
         assert_eq!((span.content.as_ref(), span.style.fg), ("○", None));
+        let shapes = [Blocked, UnseenDone, Working, Waiting]
+            .map(|attention| glyph(attention, Color::Red, &mono).content);
+        assert_eq!(shapes, ["■", "◊", "●", "○"]);
+        let done = unicode_width::UnicodeWidthStr::width_cjk(shapes[1].as_ref());
+        assert_eq!(done, 1);
     }
 
     /// The segment is as wide whatever the agents are doing, at every step it

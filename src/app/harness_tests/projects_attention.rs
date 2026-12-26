@@ -110,7 +110,8 @@ fn with_one_project_the_bar_and_title_read_as_before() {
 /// With several open, each project's chip is in the bar in switcher order,
 /// with its tab dots' glyph: red `■` blocked, teal `■` a done the user hasn't
 /// seen, hollow `○` waiting, and none for a project with nothing to say. The
-/// one in view is bold and the others dim; mono reads the same, uncoloured.
+/// one in view is bold and the others dim; mono reads the same but for the
+/// done's `◊`.
 #[test]
 fn several_projects_show_in_the_bar_each_with_its_glyph() {
     with_four(|t| {
@@ -138,7 +139,9 @@ fn several_projects_show_in_the_bar_each_with_its_glyph() {
 
         t.app.view.theme.mono = true;
         let mono = bar(&mut t.app, 160);
-        let in_mono = chips.replace(['\u{e0b0}', '\u{e0b1}'], "|");
+        let in_mono = chips
+            .replace(['\u{e0b0}', '\u{e0b1}'], "|")
+            .replace("zproj ■", "zproj ◊");
         assert!(mono.contains(&in_mono), "{mono}");
     });
 }
