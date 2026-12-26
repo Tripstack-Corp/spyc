@@ -55,7 +55,6 @@ mod project_id;
 pub mod remote;
 mod running;
 mod shell;
-#[cfg(test)]
 mod signals_elsewhere;
 mod skill;
 mod state;

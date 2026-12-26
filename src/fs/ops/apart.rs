@@ -9,6 +9,14 @@
 //! only once the lock is held, so a folder with a whole mark and no lock is one a
 //! spyc of this machine left. Only such a folder is removed, and only with nothing
 //! in it but what spyc makes: one with no mark could be anyone's.
+//!
+//! A spyc that ends takes its copies' folders away ([`take_away_running`]), from a
+//! signal handler too, which can take no lock. Each folder has a place in [`GOING`]
+//! from before it is made until after it has gone, so there is no moment at which it
+//! is there and in no place. Whoever ends spyc sets [`ENDING`], then looks at the
+//! places; a copy takes a place, then looks at [`ENDING`]. One of the two sees the
+//! other, so a folder is not made, or is waited for and goes. To remove one that has
+//! gone does nothing, so the copy, a handler and a second signal's may each do it.
 
 use super::kept;
 use std::collections::HashSet;
@@ -16,10 +24,11 @@ use std::ffi::{CString, OsStr};
 use std::fs::{self, File};
 use std::io::{self, Read as _, Write as _};
 use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
+use crate::signals_elsewhere::SignalsElsewhere;
 use rustix::fs::{FlockOperation, OFlags, flock};
 
 const PREFIX: &str = ".spyc-copy-";
@@ -51,9 +60,7 @@ impl Apart {
 
     /// The folder to make a file in that goes to `folder`.
     pub(super) fn inside(&mut self, folder: &Path) -> io::Result<&Path> {
-        if ENDING.load(Ordering::SeqCst) {
-            return Err(io::Error::other("spyc is ending"));
-        }
+        unless_ending()?;
         if self.now.as_ref().is_none_or(|now| now.of != folder) {
             self.now = None;
             if self.looked.insert(folder.to_path_buf()) {
@@ -70,28 +77,38 @@ struct Folder {
     /// The folder it is in.
     of: PathBuf,
     at: PathBuf,
-    /// What [`GOING`] has of it, null when it had no room.
-    going: *mut Going,
+    /// Given back once the folder has gone.
+    _place: Place,
     /// The lock on its mark, held until it is gone.
     _mark: Option<File>,
 }
 
 impl Folder {
     fn made_in(of: &Path) -> io::Result<Self> {
+        // A signal on this thread would wait for the folder it keeps from being made.
+        let _elsewhere = SignalsElsewhere::now();
+        let mut place = None;
         let made = tempfile::Builder::new()
             .prefix(PREFIX)
             .rand_bytes(RANDOM)
-            .permissions(fs::Permissions::from_mode(0o700))
-            .tempdir_in(of)
+            // Whole: the process may be in another folder as spyc ends.
+            .make_in(std::path::absolute(of)?, |at| {
+                let taken = Place::take(at);
+                unless_ending()?;
+                fs::DirBuilder::new().mode(0o700).create(at)?;
+                reached("copy.folder-made");
+                taken.made();
+                place = Some(taken);
+                Ok(())
+            })
             .map_err(|e| {
                 let why = format!("no file can be made in {}: {e}", of.display());
                 io::Error::new(e.kind(), why)
             })?;
-        let at = made.keep();
-        reached("copy.folder-made");
+        let at = made.into_temp_path().keep().map_err(|e| e.error)?;
         Ok(Self {
             of: of.to_path_buf(),
-            going: Going::note(&at),
+            _place: place.expect("taken for the folder that was made"),
             _mark: marked(&at),
             at,
         })
@@ -100,7 +117,6 @@ impl Folder {
 
 impl Drop for Folder {
     fn drop(&mut self) {
-        Going::forget(self.going);
         reached("copy.folder-going");
         let _ = remove(&self.at);
     }
@@ -207,75 +223,111 @@ fn take_if_left(at: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Set as spyc ends: no copy makes another file.
+/// Set as spyc ends: no copy makes another folder.
 static ENDING: AtomicBool = AtomicBool::new(false);
 
+fn unless_ending() -> io::Result<()> {
+    if ENDING.load(Ordering::SeqCst) {
+        return Err(io::Error::other("spyc is ending"));
+    }
+    Ok(())
+}
+
 /// The folders of this process's copies, for [`take_away_running`], which may run in
-/// a signal handler: no lock, and each path ready to hand to the system. Whoever
-/// swaps one out has it alone. A copy has one at a time, so there is room for more
-/// than ever run; a folder there is none for is left as a killed spyc's is.
+/// a signal handler: no lock, and each path ready to hand to the system. A copy has
+/// one at a time, so there is room for more than ever run; a folder there is none for
+/// is left as a killed spyc's is.
 static GOING: [AtomicPtr<Going>; 32] = [const { AtomicPtr::new(std::ptr::null_mut()) }; 32];
 
 struct Going {
     new: CString,
     mark: CString,
     at: CString,
+    /// The folder is there. Until then it may be about to be.
+    made: AtomicBool,
 }
 
-impl Going {
-    fn note(at: &Path) -> *mut Self {
+/// A folder's place in [`GOING`], null when there was no room, until this drops.
+struct Place(*mut Going);
+
+impl Place {
+    fn take(at: &Path) -> Self {
+        let null = std::ptr::null_mut();
         let c = |path: &Path| CString::new(path.as_os_str().as_bytes()).ok();
         let paths = (c(&at.join(NEW)), c(&at.join(MARK)), c(at));
         let (Some(new), Some(mark), Some(at)) = paths else {
-            return std::ptr::null_mut();
+            return Self(null);
         };
-        let going = Box::into_raw(Box::new(Self { new, mark, at }));
-        let null = std::ptr::null_mut();
-        let into = |slot: &AtomicPtr<Self>| {
+        let made = AtomicBool::new(false);
+        let going = Box::into_raw(Box::new(Going {
+            new,
+            mark,
+            at,
+            made,
+        }));
+        let into = |slot: &AtomicPtr<Going>| {
             let put = slot.compare_exchange(null, going, Ordering::SeqCst, Ordering::SeqCst);
             put.is_ok()
         };
         if GOING.iter().any(into) {
-            return going;
+            return Self(going);
         }
         // SAFETY: from `Box::into_raw` above, and in no slot.
         drop(unsafe { Box::from_raw(going) });
-        null
+        Self(null)
     }
 
-    fn forget(going: *mut Self) {
-        let null = std::ptr::null_mut();
-        let out = |slot: &AtomicPtr<Self>| {
-            let taken = slot.compare_exchange(going, null, Ordering::SeqCst, Ordering::SeqCst);
-            taken.is_ok()
-        };
-        if !going.is_null() && GOING.iter().any(out) {
-            // SAFETY: from `Box::into_raw` in `note`, and the exchange that took it out
-            // of its slot left it to this thread alone.
-            drop(unsafe { Box::from_raw(going) });
+    /// The folder is there.
+    fn made(&self) {
+        // SAFETY: null, or from `Box::into_raw` in `take`, and freed by the drop alone.
+        if let Some(going) = unsafe { self.0.as_ref() } {
+            going.made.store(true, Ordering::SeqCst);
         }
     }
+}
 
-    /// Remove the folder. Its copy may have been about to make a file in it, one at
-    /// most as [`ENDING`] is set, so it is tried again for a moment. The mark stays
+impl Drop for Place {
+    fn drop(&mut self) {
+        let null = std::ptr::null_mut();
+        let out = |slot: &AtomicPtr<Going>| {
+            let taken = slot.compare_exchange(self.0, null, Ordering::SeqCst, Ordering::SeqCst);
+            taken.is_ok()
+        };
+        // Whoever ends spyc looks at the slots once `ENDING` is set, and may still
+        // have it: it is never freed then.
+        if !self.0.is_null() && GOING.iter().any(out) && !ENDING.load(Ordering::SeqCst) {
+            // SAFETY: from `Box::into_raw` in `take`, out of its slot before `ENDING`
+            // was set, so no one else has it.
+            drop(unsafe { Box::from_raw(self.0) });
+        }
+    }
+}
+
+impl Going {
+    /// Remove the folder. Whether to try again: it is about to be made, or its copy
+    /// made a file in it meanwhile, one at most once [`ENDING`] is set. The mark stays
     /// with a file that can't go, for the next copy there.
-    fn take_away(&self) {
-        let gone = || io::Error::last_os_error().kind() == io::ErrorKind::NotFound;
-        for _ in 0..100 {
-            // SAFETY: each path is a C string that is never freed, and each call is one
-            // a signal handler may make; `lchflags` is a bare system call too.
-            unsafe {
-                #[cfg(target_os = "macos")]
-                libc::lchflags(self.new.as_ptr(), 0);
-                if libc::unlink(self.new.as_ptr()) != 0 && !gone() {
-                    return;
-                }
-                libc::unlink(self.mark.as_ptr());
-                if libc::rmdir(self.at.as_ptr()) == 0 || gone() {
-                    return;
-                }
-                libc::poll(std::ptr::null_mut(), 0, 1);
+    fn take_away(&self) -> bool {
+        if !self.made.load(Ordering::SeqCst) {
+            return true;
+        }
+        let failed = |done: libc::c_int| {
+            let why = io::Error::last_os_error().raw_os_error();
+            why.filter(|why| done != 0 && *why != libc::ENOENT)
+        };
+        // SAFETY: each path is a C string that is never freed once `ENDING` is set, and
+        // each call is one a signal handler may make; `lchflags` is a bare system call
+        // too.
+        unsafe {
+            #[cfg(target_os = "macos")]
+            libc::lchflags(self.new.as_ptr(), 0);
+            if failed(libc::unlink(self.new.as_ptr())).is_some()
+                || failed(libc::unlink(self.mark.as_ptr())).is_some()
+            {
+                return false;
             }
+            let why = failed(libc::rmdir(self.at.as_ptr()));
+            why.is_some_and(|why| why == libc::ENOTEMPTY || why == libc::EEXIST)
         }
     }
 }
@@ -284,16 +336,23 @@ impl Going {
 /// and what it was to replace stays.
 ///
 /// `terminal::signal_terminate` calls this (SPYC-TRAP `signal-teardown-precomputed`), so
-/// it allocates nothing, frees nothing and takes no lock. It waits on the disk.
+/// it allocates nothing, frees nothing and takes no lock. It waits on the disk, and
+/// for a folder that is being made, for as long as it takes: the caller has the clock.
 pub fn take_away_running() {
     ENDING.store(true, Ordering::SeqCst);
-    for slot in &GOING {
-        let going = slot.swap(std::ptr::null_mut(), Ordering::SeqCst);
-        // SAFETY: null, or from `Box::into_raw` in `note` and, once swapped out, this
-        // thread's alone. It is never freed.
-        if let Some(going) = unsafe { going.as_ref() } {
-            going.take_away();
+    loop {
+        let mut again = false;
+        for slot in &GOING {
+            // SAFETY: null, or from `Box::into_raw` in `Place::take`, and, there with
+            // `ENDING` set, never freed.
+            let going = unsafe { slot.load(Ordering::SeqCst).as_ref() };
+            again |= going.is_some_and(Going::take_away);
         }
+        if !again {
+            return;
+        }
+        // SAFETY: `poll` of nothing, a wait that a signal handler may make.
+        unsafe { libc::poll(std::ptr::null_mut(), 0, 1) };
     }
 }
 
