@@ -1218,6 +1218,16 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the file commander's copy, move, remove or chmod of the user's files",
     ),
     (
+        "src/fs/ops.rs",
+        "take_its_place",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops/kept.rs",
+        "as_if_written_into",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
         "src/fs/ops/apart.rs",
         "remove",
         "the folder a copy makes its files in, beside the user's",
@@ -1241,11 +1251,6 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "src/fs/ops/apart.rs",
         "remove_tree",
         "the folder a copy makes its files in, beside the user's",
-    ),
-    (
-        "src/fs/ops/arrive.rs",
-        "new_file",
-        "a file put from the inventory, or what the graveyard restores, among the user's files",
     ),
     (
         "src/fs/ops/arrive.rs",

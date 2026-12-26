@@ -64,7 +64,7 @@ fn deep(tmp: &Path, len: usize) -> PathBuf {
 const LONGEST: usize = libc::PATH_MAX as usize - 1;
 
 fn put(at: &Path) -> io::Result<()> {
-    new_file(at, &mut Apart::default(), |made| fs::write(made, NEW))
+    new_file(at, &mut Apart::default(), |made, _| fs::write(made, NEW))
 }
 
 /// Each path as long as the system takes, whatever part of it is the name, and those

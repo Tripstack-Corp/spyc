@@ -19,6 +19,7 @@ pub use apart::{Apart, Left, end_running, end_with_the_last, take_away_now, unti
 pub use arrive::{new_file, unpack_new};
 
 use super::atomic;
+use apart::There;
 use std::fs;
 use std::io;
 use std::io::BufRead as _;
@@ -213,8 +214,9 @@ fn copy_tree_recursive(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<
 /// So is one in a folder that takes no new file, though it could be written in
 /// place: a failure there would destroy it.
 ///
-/// On macOS the copy has the flags and the ACL the system gives one, but only once
-/// it is in place: some refuse the rename.
+/// But for its time, its number and who holds it open, the copy is then as one written
+/// into the old file, or made in the folder it goes to. On macOS it has its flags and
+/// its ACL only once it is in place: some refuse the rename.
 fn copy_file(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
     let at = led_to(dst)?;
     let old = match fs::metadata(&at) {
@@ -225,7 +227,7 @@ fn copy_file(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
     if let Some(old) = &old {
         if !old.is_file() && !old.is_dir() {
             // A device or a FIFO is written into.
-            return copy_bytes(src, &at);
+            return copy_bytes(src, &at, &There::Nothing);
         }
         let opened = fs::OpenOptions::new().write(true).open(&at);
         opened.map_err(|e| {
@@ -233,27 +235,39 @@ fn copy_file(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
             io::Error::new(e.kind(), why)
         })?;
     }
-    let folder = at.parent().filter(|p| !p.as_os_str().is_empty());
-    let made = apart
-        .inside(folder.unwrap_or(Path::new(".")))?
-        .join(apart::NEW);
-    let copied = copy_bytes(src, &made);
+    let (made, there) = apart.file_for(&at, Some(src))?;
+    let copied = copy_bytes(src, &made, &there);
     if copied.is_ok() {
         crate::pause::at_once_made("copy.made");
     }
-    let kept = kept::let_go(&made);
+    let mut kept = kept::let_go(&made, apart.had());
+    if copied.is_ok() && (old.is_some() || matches!(there, There::Empty(_))) {
+        let old = old.as_ref().map(|_| at.as_path());
+        kept = kept::as_if_written_into(old, src, &made, kept);
+    }
     let copied = copied
         .and_then(|()| old.map_or(Ok(()), |old| as_the_old_one(&made, &old)))
-        .and_then(|()| fs::rename(&made, &at));
-    if let Err(e) = copied {
-        let _ = fs::remove_file(&made);
-        return Err(e);
-    }
+        .and_then(|()| take_its_place(&made, &at));
+    apart.done(&made, copied.is_ok());
+    copied?;
     atomic::did(atomic::Step::Renamed);
     if let Some(kept) = kept.filter(|_| !apart.unlocked) {
         kept.give_back();
     }
     Ok(())
+}
+
+/// Rename `made` to `at`. A file there that could be written into is replaced though its
+/// ACL, or its folder's, denies its removal.
+fn take_its_place(made: &Path, at: &Path) -> io::Result<()> {
+    let refused = match fs::rename(made, at) {
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => e,
+        done => return done,
+    };
+    let Some(had) = kept::let_be_removed(at) else {
+        return Err(refused);
+    };
+    fs::rename(made, at).inspect_err(|_| had.put_back())
 }
 
 /// Give `made`, whole and about to replace `old`, that one's owner and group, and
@@ -299,15 +313,22 @@ fn led_to(path: &Path) -> io::Result<PathBuf> {
     Err(rustix::io::Errno::LOOP.into())
 }
 
-/// `std::fs::copy`, a test's [`halfway`] in it.
-fn copy_bytes(src: &Path, dst: &Path) -> io::Result<()> {
+/// `std::fs::copy`, or what is left of it to do with what is `there` at `dst`, a
+/// test's [`halfway`] in it.
+fn copy_bytes(src: &Path, dst: &Path, there: &There) -> io::Result<()> {
     #[cfg(test)]
     if let Some(meanwhile) = HALFWAY.take() {
-        let all = fs::read(src)?;
-        fs::write(dst, &all[..all.len() / 2])?;
+        if !matches!(there, There::Copy) {
+            let all = fs::read(src)?;
+            fs::write(dst, &all[..all.len() / 2])?;
+        }
         meanwhile()?;
     }
-    fs::copy(src, dst).map(drop)
+    match there {
+        There::Nothing => fs::copy(src, dst).map(drop),
+        There::Empty(there) => kept::copy_into(&fs::File::open(src)?, there),
+        There::Copy => Ok(()),
+    }
 }
 
 #[cfg(test)]

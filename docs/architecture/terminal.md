@@ -387,11 +387,12 @@ and `exit` runs atexit handlers and flushes stdio. Any of those in a handler is
 a latent deadlock or corruption that shows up only when a signal lands at the
 wrong instant — the hardest possible thing to reproduce. So the handler is
 `write`, `poll` of nothing between two, `tcsetattr`, the folder of each `c` or `p`
-still running removed (`unlink`, `rmdir`), then `_exit`, and everything it needs is
-computed before the signal can arrive: a copy puts its folder's paths in a fixed
-array of atomic pointers before it makes the folder, and takes them out once the
-folder has gone (`fs/ops/apart.rs`). The handler sets a flag, after which no copy makes
-a folder, and tries each folder there until it is gone, waiting for one that is
+still running removed (`unlink`, `rmdir`, and its mark written again with `open`,
+`write` and `close` when it can't go, for a later copy to find), then `_exit`, and
+everything it needs is computed before the signal can arrive: a copy puts its
+folder's paths in a fixed array of atomic pointers before it makes the folder, and
+takes them out once the folder has gone (`fs/ops/apart.rs`). The handler sets a
+flag, after which no copy makes a folder, and tries each folder there until it is gone, waiting for one that is
 being made. Three things make that safe. A copy keeps SIGTERM and SIGHUP off its
 own thread while it makes the folder, or the handler could wait there for the
 thread it stopped. The handler keeps both off its own from its start, and one
