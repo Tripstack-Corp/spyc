@@ -8,7 +8,7 @@ use super::*;
 use crate::app::watch::WatchNote;
 
 /// Date `dir` itself long ago, as a folder nobody touches is.
-fn settled(dir: &Path) {
+pub(super) fn settled(dir: &Path) {
     let long_ago = SystemTime::now() - Duration::from_secs(3600);
     let times = std::fs::FileTimes::new().set_modified(long_ago);
     let dir = std::fs::File::open(dir).unwrap();
@@ -16,7 +16,7 @@ fn settled(dir: &Path) {
 }
 
 /// A watcher that takes its time: it is asked, and says nothing yet.
-fn with_a_watcher(on: &mut Loop) {
+pub(super) fn with_a_watcher(on: &mut Loop) {
     let (tx, _) = std::sync::mpsc::channel();
     on.ctx.watch_tx = Some(std::sync::Arc::new(tx));
     on.app.sync_watch(&mut on.ctx);
