@@ -560,7 +560,7 @@ impl App {
             ));
             return;
         }
-        if self.asked_to_end_unseen() {
+        if self.asked_to_end_unseen() || self.asked_to_end_far() {
             return;
         }
         self.close_active_tab_now();

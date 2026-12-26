@@ -3,7 +3,9 @@
 //! Closing the tab ends it (#1936), so each road that closes one asks first,
 //! naming the program and saying it is ended: `^a x` and the tab's menu,
 //! `:pane-to-task`, which closes a tab whose terminal has closed, `Space x`,
-//! and `:q`. A program whose end was seen is asked about by none of them.
+//! and `:q`. A program whose end was seen is asked about by none of them. A tab
+//! that lost its link to another host, whose program may run on there, is
+//! asked about the same (`remote_tabs`).
 //!
 //! Such a tab looks ended, so the user expects no question: only input read
 //! after the frame that first showed the question answers it ([`AnsweredBy`]).
@@ -53,7 +55,8 @@ fn said_of<'a>(tabs: impl Iterator<Item = &'a mut PaneTabs>) -> Option<String> {
     let names: Vec<String> = tabs
         .flat_map(|t| t.tabs_mut().iter_mut())
         .filter_map(|t| {
-            (t.pane.outlived_its_terminal()).then(|| strip_exit_suffix(&t.info.shown_label()))
+            (t.pane.outlived_its_terminal() || t.may_run_unseen_on().is_some())
+                .then(|| strip_exit_suffix(&t.info.shown_label()))
         })
         .collect();
     match names.as_slice() {

@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use super::pane_tabs::TabSlot;
 use super::{App, Effect, Mode, Prompt, PromptKind, TabEntry, TabInfo, state};
 use crate::pane::jar::remote::{FarTab, HAS_ITS_PROMPT, Why};
+use crate::pane::tabs::strip_exit_suffix;
 use crate::state::sessions::{SavedProgramState, SavedTab};
 
 const USAGE: &str = "usage: :tab @<host> [command]";
@@ -194,6 +195,45 @@ impl App {
         );
         self.state.mode = Mode::Prompting(Prompt::simple(PromptKind::RestartPane, question));
         Some(true)
+    }
+
+    /// Ask before closing the active tab, on another host, when it shows no
+    /// program and its own may run on there: whether it asked.
+    pub(super) fn asked_to_end_far(&mut self) -> bool {
+        let label = spyc_jar::clean::shown_name(&self.active_tab_label());
+        let Some(host) = self.away_host() else {
+            return false;
+        };
+        let question = format!(
+            "close '{}'? its program may still run on {host}; this ends it there if it can [y/N] ",
+            strip_exit_suffix(&label)
+        );
+        self.state.mode =
+            Mode::Prompting(Prompt::simple(PromptKind::ClosePane, question).answered_once_drawn());
+        true
+    }
+
+    /// The host the active tab's program may run on, the tab showing none.
+    fn away_host(&mut self) -> Option<String> {
+        let tabs = self.runtime.project_mut().pane_tabs.as_mut()?;
+        let index = tabs.active_index();
+        let host = tabs.tabs_mut().get_mut(index)?.may_run_unseen_on()?;
+        Some(host.to_string())
+    }
+
+    /// `bytes` typed into the active tab, which shows no program, go nowhere:
+    /// said, and counted where a program of the tab's may still run on its host.
+    pub(super) fn typed_into_an_ended_tab(&mut self, bytes: usize) {
+        let Some(host) = self.away_host() else {
+            self.state.flash_info(self.exited_hint());
+            return;
+        };
+        if let Some(tabs) = self.runtime.project().pane_tabs.as_ref() {
+            tabs.active().host.note_lost_input(bytes);
+        }
+        self.state.flash_info(format!(
+            "not sent: this tab has no link to {host}; ^d, then spyc attach, takes it back"
+        ));
     }
 
     /// The question `^a R` asked of the active tab was turned down.

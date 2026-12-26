@@ -723,13 +723,16 @@ The program runs in a `spyc-jar` on the host, as a local tab's does here, so it 
 the connection and spyc. It gets the host's own environment, and none of this machine's but
 the terminal's type.
 
-- **`^a x`** ends the program there. **`^a R`** ends it and starts it on the host again,
+- **`^a x`** ends the program there, and asks first while it may still run there, whatever
+  the tab shows. So do `Space x` and `:q`. **`^a R`** ends it and starts it on the host again,
   and starts one that has ended. **`^a F`** opens another tab on the host with the same
   command, unless that command gives an agent a prompt, which the copy would be sent again.
 - **`^d`**, `:upgrade`, `:detach project` and `:detach tab` leave it running, and the session
   that has it next takes it back, a tab still waiting for its host included. They ask first,
-  or are refused, for a key that is still on its way to the host. spyc can't see there whether
-  a program has read what the `spyc-jar` was given, so it says nothing of that.
+  or are refused, for a key that is still on its way to the host or that a dropped link kept
+  from it. `:detach` says so once for a key that is lost already, and goes ahead when you type
+  it again. spyc can't see there whether a program has read what the `spyc-jar` was given, so it
+  says nothing of that.
 - **`:q`** ends it, and `spyc -r` starts the tab on its host again. Where a host can't be
   reached, the quit says which tab it leaves there and on which host, and `spyc -r` takes
   that program back rather than start another.
@@ -738,8 +741,11 @@ the terminal's type.
   its program the same one. What you typed meanwhile is sent then, once; what was on its way as
   the link stopped may be lost, and the status line says so. A program someone else took in the
   meantime, with `spyc attach` say, is left to them, and the tab says that.
-- **A link that drops** is said on the tab's screen. Unless the program has ended, it runs on
-  there. `^d`, then `spyc attach`, has it back; `^a R` starts it afresh once the host answers.
+- **A link that drops** is said on the tab's screen as soon as `ssh` sees it, and the status
+  line says how many bytes you typed may not have arrived. None of them is sent again. What
+  you type into the tab after that isn't sent, and spyc says so. Unless the program has ended,
+  it runs on there. `^d`, then `spyc attach`, has it back; `^a R` starts it afresh once the
+  host answers.
 - **A host that can't be reached** as a tab is restored or restarted: the tab says so and
   tries again, for as long as it is open, and nothing is started in its place. A new tab says
   why and stays `[not started]`.

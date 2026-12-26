@@ -32,8 +32,14 @@ pub(super) enum Held {
 pub struct HeldInput(pub(super) Vec<Held>);
 
 impl HeldInput {
-    pub const fn is_empty(&self) -> bool {
-        self.0.is_empty()
+    /// How much was typed, a key as one byte.
+    pub(crate) fn bytes(&self) -> usize {
+        let len = |held: &Held| match held {
+            Held::Key(_) => 1,
+            Held::Bytes(bytes) | Held::Pipe(bytes) => bytes.len(),
+            Held::Paste(text) => text.len(),
+        };
+        self.0.iter().map(len).sum()
     }
 }
 
@@ -102,6 +108,24 @@ impl Pane {
         let mut all: Vec<Held> = unsent.into_iter().map(Held::Bytes).collect();
         all.append(&mut self.held_input.0);
         HeldInput(all)
+    }
+
+    /// How many bytes typed into this pane of a tab on another host reached no
+    /// program, or wait on a stand-in: `PtyHost::undelivered_input`.
+    pub(crate) fn undelivered_input(&self) -> usize {
+        let held = if self.starting {
+            self.held_input.bytes()
+        } else {
+            0
+        };
+        self.host.undelivered_input() + held
+    }
+
+    /// The bytes [`Self::undelivered_input`] counts, when the user wasn't told
+    /// of that many as the tab was to move; told by this.
+    pub(crate) fn undelivered_unsaid(&self) -> Option<usize> {
+        let bytes = self.undelivered_input();
+        self.host.tell_undelivered(bytes).then_some(bytes)
     }
 
     /// Hold `earlier`, what the pane this one replaces held, ahead of what

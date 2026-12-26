@@ -235,6 +235,28 @@ impl super::tabs::TabEntry {
         self.info.far.is_some() && self.pane.starting()
     }
 
+    /// How many bytes typed into it, on another host, reached no program for
+    /// sure.
+    pub(crate) fn undelivered_input(&self) -> usize {
+        (self.info.far.as_ref()).map_or(0, |_| self.pane.undelivered_input())
+    }
+
+    /// [`Self::undelivered_input`], when the user wasn't told of that many as
+    /// the tab was to move; told by this.
+    pub(crate) fn undelivered_unsaid(&self) -> Option<usize> {
+        (self.info.far.as_ref()).and_then(|_| self.pane.undelivered_unsaid())
+    }
+
+    /// The host its program may run on yet, its pane showing none: its link
+    /// dropped, say. `None` once its end was seen, and for a tab of this machine.
+    pub(crate) fn may_run_unseen_on(&mut self) -> Option<&str> {
+        self.pane.try_harvest_exit_status();
+        let far = self.info.far.as_ref()?;
+        let shows_none = self.pane.is_closed() && !self.pane.starting();
+        (shows_none && !self.pane.host.saw_program_end() && far.jar().may_run())
+            .then_some(far.host.as_str())
+    }
+
     /// End the closed tab's program off the loop, named by its label.
     pub(super) fn end_off_loop(self, closes: &Closes) {
         let what = format!("tab {}", self.info.shown_label());

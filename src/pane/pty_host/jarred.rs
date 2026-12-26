@@ -3,6 +3,7 @@
 //! as a crash would.
 
 use std::path::Path;
+use std::sync::atomic::Ordering;
 
 use super::PtyHost;
 use crate::pane::PaneWake;
@@ -121,6 +122,31 @@ impl PtyHost {
     /// order, for the host that takes the jar back to send (#2535).
     pub(crate) fn take_unsent_input(&self) -> Vec<Vec<u8>> {
         self.input.take_unsent()
+    }
+
+    /// How many bytes typed into this tab, on another host, never reached its
+    /// program for sure, its connection failed; what is still on its way
+    /// aside.
+    pub(crate) fn undelivered_input(&self) -> usize {
+        let jar = self.jar.as_ref();
+        jar.map_or(0, crate::pane::jar::Signals::undelivered)
+            + self.input.lost.load(Ordering::Acquire)
+    }
+
+    /// Count `bytes` typed into the tab that no program had.
+    pub(crate) fn note_lost_input(&self, bytes: usize) {
+        self.input.lost.fetch_add(bytes, Ordering::AcqRel);
+    }
+
+    /// Whether the user was told of fewer than `bytes` undelivered: they are
+    /// now.
+    pub(crate) fn tell_undelivered(&self, bytes: usize) -> bool {
+        self.input.told.swap(bytes, Ordering::AcqRel) < bytes
+    }
+
+    /// Input still queued for a connection that has failed.
+    pub(crate) fn input_queued(&self) -> usize {
+        self.input.queued()
     }
 
     /// The critical kind the program's jar sent that spyc doesn't know, once

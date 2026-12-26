@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 
 use super::super::App;
+use super::super::detach::never_went;
 use super::{Moving, unused_session_name};
 use crate::handover_fault::{self, Point};
 use crate::state::sessions::Manifest;
@@ -70,7 +71,7 @@ impl App {
     /// flashed when there's none, or it can't move: still starting, ended,
     /// outside a jar, or its input not all read.
     pub(in crate::app) fn tab_to_move(&mut self, n: &str) -> Option<usize> {
-        let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
+        let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() else {
             self.state.flash_error("detach tab: no tab is open");
             return None;
         };
@@ -88,8 +89,14 @@ impl App {
                 }
             }
         };
-        let entry = &tabs.tabs()[index];
-        let why = if entry.waits_for_its_host() {
+        let entry = &mut tabs.tabs_mut()[index];
+        let undelivered = entry.undelivered_unsaid();
+        let away = entry.may_run_unseen_on().map(str::to_string);
+        let why = if let Some(host) = &away {
+            &format!("it has no link to {host}; ^d, then spyc attach, takes it back")
+        } else if let Some(bytes) = undelivered {
+            &never_went("it", bytes)
+        } else if entry.waits_for_its_host() {
             return Some(index);
         } else if entry.pane.starting() {
             "it's still starting"

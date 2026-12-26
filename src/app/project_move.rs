@@ -721,7 +721,7 @@ impl App {
             }
         }
         // No one need be at this spyc's terminal to answer a question.
-        self.unwritten_archives().or_else(|| self.unread_input())
+        self.unwritten_archives().or_else(|| self.unread_in_jars())
     }
 }
 

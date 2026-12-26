@@ -17,7 +17,7 @@ fn says(socket: &std::path::Path, key: &str) -> Option<String> {
 }
 
 /// Wait until the active tab's jar has let spyc go for its silence.
-fn let_go(app: &mut App) -> PathBuf {
+pub(super) fn let_go(app: &mut App) -> PathBuf {
     let socket = far_socket(app);
     eventually("the jar to let its silent owner go", || {
         says(&socket, spyc_jar::state::OWNER_LEFT).as_deref() == Some("silent")
@@ -26,14 +26,14 @@ fn let_go(app: &mut App) -> PathBuf {
 }
 
 /// What the loop does each time round.
-fn turn(app: &mut App) {
+pub(super) fn turn(app: &mut App) {
     app.drain_pane_output();
     app.retake_lapsed_tabs();
     app.apply_pane_starts();
 }
 
 /// A tab whose program keeps what is typed: its pid, and where it keeps it.
-fn keeping(scene: &Scene, app: &mut App) -> (i32, PathBuf) {
+pub(super) fn keeping(scene: &Scene, app: &mut App) -> (i32, PathBuf) {
     let typed = scene.dir.path().join("typed");
     let noting = scene.noting();
     let program = noting.replace("exec cat", &format!("exec tee {}", typed.display()));
@@ -46,7 +46,7 @@ fn keeping(scene: &Scene, app: &mut App) -> (i32, PathBuf) {
     (scene.start(1), typed)
 }
 
-fn lines_in(file: &std::path::Path) -> Vec<String> {
+pub(super) fn lines_in(file: &std::path::Path) -> Vec<String> {
     let text = std::fs::read_to_string(file).unwrap_or_default();
     text.lines().map(str::to_string).collect()
 }

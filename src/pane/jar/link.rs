@@ -30,11 +30,14 @@ use super::watch::{Starting, Watch};
 mod gone;
 mod input;
 mod silence;
+mod undelivered;
 
 use gone::{GoneChild, GoneMaster, NoteReader};
 use input::JarWriter;
 
 pub(super) use input::Answers;
+pub(super) use undelivered::Undelivered;
+pub use undelivered::bytes_of;
 
 /// What every half of one jarred pane shares.
 pub(super) struct Link {
@@ -105,6 +108,8 @@ pub(super) struct Link {
     pub answered: AtomicBool,
     /// The jar's answers to the input sent over it (#2073).
     pub input: input::Answers,
+    /// What a far jar never answered for, its connection failed.
+    pub undelivered: Undelivered,
 }
 
 impl Link {
@@ -499,7 +504,7 @@ pub(super) fn read_frames(
 
 /// How long a jar whose files have gone with its connection is looked at
 /// for its process to go too: one that ends closes both a moment before.
-const GOING_WAIT: Duration = Duration::from_secs(1);
+pub(super) const GOING_WAIT: Duration = Duration::from_secs(1);
 
 /// Whether a jar, whose connection has ended and whose socket and lock file
 /// have gone, runs on, as `runs` says of its process each look: one that is ending is
@@ -559,6 +564,7 @@ fn connection_lost(
         if super::remote::let_go_meanwhile(host, socket) {
             link.stalled.store(true, Ordering::Release);
         } else {
+            link.undelivered.drop_link();
             let _ = bytes.send(vec![RESYNC]);
             let _ = bytes.send(super::as_screen(&super::remote::dropped(host)).into_bytes());
         }

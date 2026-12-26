@@ -199,6 +199,18 @@ take-back starts nothing and connects no host anew, and leaves the program to an
 that took it first. Input that never went goes after it, as for a local tab whose lease
 lapsed; a frame that went unanswered is said to be lost and never sent again.
 
+A stall and a drop are told apart by facts. The link has dropped once the ssh
+connection has ended, or nothing listens on the forward's socket and ssh is seen to go. While
+ssh lives the jar is asked again, for as long as it takes. A link can stand still again in
+the middle of a hello, and the jar answers one it didn't get whole with `INVALID`: that
+refuses nobody, so the look and the take-back both ask again. Any other refusal is final.
+
+What was typed and not answered for is counted on the connection
+(`link/undelivered.rs`), whether it never went or may have gone. After a stall the first kind
+goes to the take-back's stand-in, which holds it. After a drop nothing is sent again, as no
+later spyc could tell what the program had: the tab says the count, and `^d`, `:upgrade` and
+`:detach` ask by it. A key the jar has answered for is in the jar, and isn't counted.
+
 <!-- SPYC-TRAP: remote-never-local -->
 **A remote tab is one whatever its pane shows.** `TabInfo::far` holds the host
 from the tab's making to its close, over a stand-in, a failed start and an ended

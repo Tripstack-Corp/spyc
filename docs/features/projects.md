@@ -555,7 +555,9 @@ session. While the new session's spyc starts, keys are dropped, as they are for 
 it can't start, spyc says why and the project stays, its tabs with it, and its agents' spyc
 calls are answered here again. The only project open
 stays (`^d` detaches all of spyc), and so does one with a tab outside a jar, a tab still
-starting, an editor open, or a program that hasn't read all its input.
+starting, an editor open, or a program that hasn't read all its input. Where a dropped link to
+[another host](pane.md#tabs-on-a-remote-host) lost some of a tab's input, spyc says so once, and
+the same command again goes ahead.
 
 `:attach` lists the other sessions running, each with its projects and whether a terminal is
 attached to it. `:attach project NAME` brings that session's projects into this spyc, beside

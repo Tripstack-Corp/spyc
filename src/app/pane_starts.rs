@@ -849,11 +849,11 @@ impl App {
         let mut pane = pane;
         // SPYC-TRAP(jar-unreached-exit): nothing else says that this jar ended.
         pane.host.watch_unreached_jar(exit_wake);
-        let held = entry.pane.take_held_input();
-        if entry.info.far.is_some() && !pane.jarred() && !held.is_empty() {
-            self.state.flash_error(far::NOT_SENT);
+        if entry.info.far.is_none() || pane.jarred() {
+            pane.carry_held_input(entry.pane.take_held_input());
+        } else if let Some(said) = far::not_sent(&entry.pane, &pane) {
+            self.state.flash_error(said);
         }
-        pane.carry_held_input(held);
         let stand_in = std::mem::replace(&mut entry.pane, pane);
         stand_in.shutdown_detached(END_WAIT, A_CLOSED_TAB.into(), self.closes());
         self.runtime.jar_takes += u64::from(adopted);

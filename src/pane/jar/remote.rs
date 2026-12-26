@@ -32,7 +32,7 @@ use spyc_jar::client::{Client, Refusal};
 use spyc_jar::proto::{Msg, reason};
 
 use super::take::{self, Holder};
-use super::{ADOPT_WAIT, Jarred, Lost, Place, WRITE_STALL, Watch, link, place, quit_ended, tokens};
+use super::{Jarred, Lost, Place, WRITE_STALL, Watch, link, place, quit_ended, tokens};
 use crate::handover_fault::{self, Point};
 use crate::pane::pty_host::PtyHost;
 use crate::remote::far_jar::{self, Began, Word};
@@ -448,7 +448,7 @@ impl FarStart<'_> {
                     if !passing(&e) {
                         return Ok(self.left_for(&e));
                     }
-                    pace.wait(self.watch)?;
+                    self.pause(&mut pace)?;
                     continue;
                 }
             };
@@ -469,7 +469,7 @@ impl FarStart<'_> {
             };
             next = match went {
                 Ok(Next::Ask) => {
-                    pace.wait(self.watch)?;
+                    self.pause(&mut pace)?;
                     Next::Ask
                 }
                 Ok(next) => next,
@@ -483,7 +483,7 @@ impl FarStart<'_> {
                             self.tab.host, self.tab.host
                         ),
                     );
-                    pace.wait(self.watch)?;
+                    self.pause(&mut pace)?;
                     Next::Ask
                 }
             };
@@ -774,12 +774,12 @@ impl Reached<'_> {
         self.forward(&forward, &jar.socket)
             .map_err(Unsettled::Unknown)?;
         tab.asks()?;
-        let tokens = &self.start.place.tokens;
-        let (mut client, welcome) = match place::connect_owner(tokens, &forward, ADOPT_WAIT, &token)
-        {
-            Ok(answered) => answered,
-            Err(e) => return self.not_taken(&e, &forward),
-        };
+        let (place, waits) = (&self.start.place, self.waits_for_its_jar());
+        let (mut client, welcome) =
+            match place::connect_owner_asking(place, &forward, &token, waits) {
+                Ok(answered) => answered,
+                Err(e) => return self.not_taken(&e, &forward),
+            };
         if matches!(self.start.reason, Why::Restored | Why::OnlyBack)
             && !own
             && quit_ended::ended_by_quit(&mut client, 0).map_err(|e| self.unanswered(&e))?
@@ -831,11 +831,17 @@ impl Reached<'_> {
     /// there was none.
     fn not_taken(&self, e: &anyhow::Error, forward: &Path) -> Result<Next, Unsettled> {
         let host = &self.start.tab.host;
+        if stall::hello_cut_short(e) {
+            return Err(Unsettled::Unknown(
+                "the link stood still as its jar there was asked".into(),
+            ));
+        }
         if let Some(refusal) = e.downcast_ref::<Refusal>() {
             if refusal.reason != reason::OWNER_PRESENT {
                 return Ok(self.done(&format!(
                     "This tab's jar on {host} refused this spyc ({}), so its program was neither \
-                     taken back nor started again.\n^a x closes this tab.",
+                     taken back nor started again, and may run on there.\n^a x ends it, if the \
+                     jar lets it, and closes this tab.",
                     spyc_jar::clean::shown(&refusal.why, spyc_jar::client::SHOWN_AT_MOST)
                 )));
             }

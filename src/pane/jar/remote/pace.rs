@@ -19,12 +19,21 @@ impl Pace {
 
     /// Wait out this pause, or fail once the tab has closed.
     pub(super) fn wait(&mut self, watch: Option<&Watch>) -> anyhow::Result<()> {
+        self.wait_while(watch, || true)
+    }
+
+    /// [`Self::wait`], over at once when `lives` no longer holds.
+    pub(super) fn wait_while(
+        &mut self,
+        watch: Option<&Watch>,
+        lives: impl Fn() -> bool,
+    ) -> anyhow::Result<()> {
         let until = Instant::now() + self.0;
         self.0 = self.0.saturating_mul(2).min(Self::MOST);
         loop {
             wanted(watch)?;
             let left = until.saturating_duration_since(Instant::now());
-            if left.is_zero() {
+            if left.is_zero() || !lives() {
                 return Ok(());
             }
             std::thread::sleep(left.min(take::LET_GO_POLL));

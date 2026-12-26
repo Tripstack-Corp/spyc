@@ -8,12 +8,22 @@ use super::{
     A_LAPSED_TAB, App, END_WAIT, Earlier, Pane, PaneStart, ProjectId, Wake, jar, place_while,
     spawn_worker,
 };
+use crate::pane::jar::bytes_of;
 use crate::pane::jar::remote::{FarStart, FarTab, Why};
 
-/// Said of what was typed into a tab while its start was on its way, no program
-/// had.
-pub(super) const NOT_SENT: &str =
-    "what you typed into this tab meanwhile wasn't sent to its program";
+/// Say that what was typed into `stand_in`, a far tab's, while its start was on its
+/// way reached no program, and count it on `pane`, which takes its place. `None`
+/// when nothing was.
+pub(super) fn not_sent(stand_in: &Pane, pane: &Pane) -> Option<String> {
+    let bytes = stand_in.undelivered_input();
+    pane.host.note_lost_input(bytes);
+    (bytes > 0).then(|| {
+        format!(
+            "what you typed into this tab meanwhile ({}) wasn't sent to its program",
+            bytes_of(bytes)
+        )
+    })
+}
 
 /// What the stand-in says while `why`'s start is under way.
 fn note(why: Why, host: &str) -> String {
@@ -64,11 +74,16 @@ fn run_far_tab(
         }
         let said = format!(
             "{e:#}\nThis tab's program may still run on {}, and nothing was started.\n^a R tries \
-             again; ^a x closes this tab.",
+             again; ^a x ends it, if it can, and closes this tab.",
             tab.host
         );
         Ok(jar::ended(&said, jar::Lost::Held, size))
     })
+}
+
+fn may_be_lost(bytes: usize) -> String {
+    let bytes = bytes_of(bytes);
+    format!("{bytes} of input may not have reached the program")
 }
 
 impl App {
@@ -106,9 +121,18 @@ impl App {
             return;
         };
         let mut lapsed = std::mem::replace(&mut entry.pane, stand_in);
-        entry.pane.hold_input(lapsed.take_undelivered_input());
-        // What may be lost of the input that was on its way is among these.
-        self.say_last(lapsed.take_jar_notes());
+        entry.pane.hold_input(lapsed.take_held_input());
+        let unsent = lapsed.take_undelivered_input();
+        let typed = lapsed.undelivered_input() + lapsed.host.input_queued();
+        let lost = typed.saturating_sub(unsent.bytes());
+        entry.pane.carry_held_input(unsent);
+        entry.pane.host.note_lost_input(lost);
+        // What was on its way may be lost, as these say.
+        let mut notes = lapsed.take_jar_notes();
+        if lost > 0 && notes.is_empty() {
+            notes.push(may_be_lost(lost));
+        }
+        self.say_last(notes);
         lapsed.shutdown_detached(END_WAIT, A_LAPSED_TAB.into(), self.closes());
     }
 

@@ -161,6 +161,7 @@ pub use end_left::LeftJar;
 pub use exit_watch::ExitWatch;
 pub use facts::JarFacts;
 pub use kitty_owner::{KittyOwnerAnswer, KittyWake};
+pub use link::bytes_of;
 pub use link::{EXIT_UNKNOWN, Lost};
 pub use place::Place;
 use session::LINK_WAIT;
@@ -512,7 +513,10 @@ impl Signals {
 
     /// What the jar refused of this connection since last asked.
     pub fn take_notes(&self) -> Vec<String> {
-        std::mem::take(&mut *self.0.notes.lock().unwrap_or_else(PoisonError::into_inner))
+        let kept = &mut *self.0.notes.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut notes = std::mem::take(kept);
+        notes.extend((self.0.far.as_deref()).and_then(|h| self.0.undelivered.take_note(h)));
+        notes
     }
 
     /// Have `wake` called whenever the jar refuses something, so its note
@@ -981,6 +985,7 @@ fn connect(
         stalled: std::sync::atomic::AtomicBool::new(false),
         answered: std::sync::atomic::AtomicBool::new(false),
         input: link::Answers::default(),
+        undelivered: link::Undelivered::default(),
     });
     let (bytes_tx, bytes_rx) = mpsc::sync_channel::<Vec<u8>>(64);
     {

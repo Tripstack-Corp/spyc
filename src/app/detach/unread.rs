@@ -6,7 +6,8 @@
 //! `:detach project` and `:detach tab` refuse. A program seen to read gets time
 //! to finish before the jars are let go ([`App::wait_for_reads`]); one that
 //! reads slowly may not be seen to, and is left as one that reads nothing is,
-//! and named.
+//! and named. What was typed into a tab on another host whose link failed never
+//! went, and is asked about the same (#2182).
 
 use std::time::{Duration, Instant};
 
@@ -37,15 +38,44 @@ fn may_lose(unread: &[String]) -> Option<String> {
     }
 }
 
-/// The first of `tabs` with input still on its way, as [`may_lose`] says it.
+/// The first of `tabs` with input still on its way, as [`may_lose`] says it, or
+/// with some that never went, said once: that is lost whether the tab moves or
+/// not, so asking again goes ahead.
 pub(in crate::app) fn unread_tab(tabs: &[TabEntry]) -> Option<String> {
-    let tab = tabs.iter().find(|e| e.pane.host.input_on_its_way())?;
-    may_lose(&[format!("the tab {}", tab.info.shown_label())])
+    let of = |tab: &TabEntry| format!("the tab {}", tab.info.shown_label());
+    if let Some(tab) = tabs.iter().find(|e| e.pane.host.input_on_its_way()) {
+        return may_lose(&[of(tab)]);
+    }
+    let (tab, bytes) = (tabs.iter()).find_map(|e| Some((e, e.undelivered_unsaid()?)))?;
+    Some(never_went(&of(tab), bytes))
+}
+
+/// That `bytes` typed into `tab` never went for sure, and how to go on.
+pub(in crate::app) fn never_went(tab: &str, bytes: usize) -> String {
+    let bytes = crate::pane::jar::bytes_of(bytes);
+    format!("{bytes} typed into {tab} may not have reached its program; again goes on without")
 }
 
 impl App {
-    /// The programs in jars that haven't read all their input, in words.
+    /// The programs in jars that haven't read all their input, in words, a tab
+    /// on another host included whose link has kept some from it.
     pub(in crate::app) fn unread_input(&self) -> Option<String> {
+        let tabs = self.runtime.every_tab_set().flat_map(|(_, t)| t.tabs());
+        let mut names: Vec<String> = tabs
+            .filter(|e| e.undelivered_input() > 0)
+            .map(|e| e.info.shown_label())
+            .collect();
+        for name in unread(self.jar_hosts()) {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        may_lose(&names)
+    }
+
+    /// [`Self::unread_input`] for a session let go where nobody need be there to
+    /// answer: what never went is `unread_tab`'s to say, once.
+    pub(in crate::app) fn unread_in_jars(&self) -> Option<String> {
         may_lose(&unread(self.jar_hosts()))
     }
 

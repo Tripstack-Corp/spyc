@@ -21,6 +21,7 @@ use crate::state::sessions::{Manifest, SavedProgramState};
 mod ssh_host;
 use ssh_host::SshHost;
 
+mod dropped;
 mod lost_start;
 mod moved_on;
 mod no_record;
