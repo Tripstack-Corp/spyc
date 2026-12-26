@@ -726,7 +726,9 @@ the terminal's type.
   and starts one that has ended. **`^a F`** opens another tab on the host with the same
   command, unless that command gives an agent a prompt, which the copy would be sent again.
 - **`^d`**, `:upgrade`, `:detach project` and `:detach tab` leave it running, and the session
-  that has it next takes it back, a tab still waiting for its host included.
+  that has it next takes it back, a tab still waiting for its host included. They ask first,
+  or are refused, for a key that is still on its way to the host. spyc can't see there whether
+  a program has read what the `spyc-jar` was given, so it says nothing of that.
 - **`:q`** ends it, and `spyc -r` starts the tab on its host again. Where a host can't be
   reached, the quit says which tab it leaves there and on which host, and `spyc -r` takes
   that program back rather than start another.

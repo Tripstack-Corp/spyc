@@ -888,6 +888,13 @@ impl Reached<'_> {
     }
 }
 
+impl super::Signals {
+    /// Whether this jar is on another host.
+    pub fn runs_far(&self) -> bool {
+        self.0.far.is_some()
+    }
+}
+
 /// What a tab's screen says once the connection to its jar on `host` has gone.
 pub(super) fn dropped(host: &str) -> String {
     format!(

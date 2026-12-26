@@ -27,6 +27,7 @@ mod no_record;
 mod prompts;
 mod stall;
 mod typing;
+mod unread;
 
 /// This build's binaries, for this machine's own target only.
 fn this_build(target: Target) -> Result<Sources, Failure> {

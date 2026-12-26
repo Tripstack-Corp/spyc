@@ -167,9 +167,17 @@ impl PtyHost {
 
     /// Whether its jar was given more input than a terminal surely holds,
     /// since it was last known to hold none: some may wait there, and the jar
-    /// drops it as spyc goes (`pane::unread`).
+    /// drops it as spyc goes (`pane::unread`). Of a program on another host
+    /// that can't be told, and isn't said.
     pub(crate) fn input_outran_terminal(&self) -> bool {
-        self.jar.is_some() && self.input.given() > crate::pane::unread::SURE
+        self.jar.is_some() && !self.runs_far() && self.input.given() > crate::pane::unread::SURE
+    }
+
+    /// Whether its jar is on another host.
+    pub(crate) fn runs_far(&self) -> bool {
+        self.jar
+            .as_ref()
+            .is_some_and(crate::pane::jar::Signals::runs_far)
     }
 
     /// A look at its program's terminal and at its jar.
@@ -180,7 +188,8 @@ impl PtyHost {
     /// Whether input sent here may not have reached the program: spyc is still
     /// sending it to the jar, or the jar may hold some.
     pub(crate) fn input_on_its_way(&self) -> bool {
-        self.input_writing() || !crate::pane::unread::unread([((), self)].into_iter()).is_empty()
+        (self.input_writing() && !self.runs_far())
+            || !crate::pane::unread::unread([((), self)].into_iter()).is_empty()
     }
 
     /// Whether spyc is still sending the jar input.
