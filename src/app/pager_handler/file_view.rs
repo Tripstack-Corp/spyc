@@ -236,9 +236,9 @@ fn build_view_of(
                 let warn_style = ratatui::style::Style::default()
                     .fg(theme.pick)
                     .add_modifier(ratatui::style::Modifier::BOLD);
-                v.lines.push(ratatui::text::Line::from(""));
+                v.lines.push_back(ratatui::text::Line::from(""));
                 v.lines
-                    .push(ratatui::text::Line::from(ratatui::text::Span::styled(
+                    .push_back(ratatui::text::Line::from(ratatui::text::Span::styled(
                         format!(
                             "[truncated at {} lines · {} MB total · press p to open in $PAGER]",
                             crate::fs::ops::MAX_PAGER_LINES,

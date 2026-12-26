@@ -169,7 +169,7 @@ impl App {
             project.pager_help_stash.as_mut()
         };
         if let Some(view) = switcher {
-            view.lines = lines;
+            view.lines = lines.into();
             REOPEN_TITLE.clone_into(&mut view.title);
         }
         in_view

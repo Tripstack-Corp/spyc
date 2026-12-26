@@ -221,7 +221,7 @@ fn the_walk_that_stops_at_a_screen_finds_the_bottom_of_a_full_count() {
                         1
                     }
                 };
-                let below = |i: usize| view.lines[i..].iter().map(rows).sum::<usize>();
+                let below = |i: usize| view.lines.range(i..).map(rows).sum::<usize>();
                 let h = usize::from(vh);
                 let content = (0..=count).rev().find(|&i| below(i) >= h).unwrap_or(0);
                 let marker = usize::from(h > 0 && below(0) >= h);

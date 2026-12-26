@@ -220,7 +220,7 @@ impl App {
         view.no_history = true;
         view.show_line_numbers = false;
         view.wrap = false;
-        view.lines = board.lines(self.board_room(&view), &self.view.theme);
+        view.lines = board.lines(self.board_room(&view), &self.view.theme).into();
         view.picker_cursor = board.step(0, false);
         view.agent_board = Some(board);
         self.set_pager(view);
@@ -272,7 +272,7 @@ impl App {
             return false;
         }
         if let Some(view) = self.view.project_mut().pager.as_mut() {
-            view.lines = lines;
+            view.lines = lines.into();
             view.agent_board = Some(board);
             view.picker_cursor = line;
             view.find_matches_again();

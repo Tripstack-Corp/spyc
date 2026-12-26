@@ -16,7 +16,7 @@ fn scroll_to(app: &mut App, line: usize) {
 
 /// The letters and digits of the pager's lines from `line` on.
 fn text_from(app: &App, line: usize) -> String {
-    let spans = pager(app).lines[line..].iter().flat_map(|l| &l.spans);
+    let spans = pager(app).lines.range(line..).flat_map(|l| &l.spans);
     spans
         .flat_map(|s| s.content.chars())
         .filter(|c| c.is_alphanumeric())
@@ -76,9 +76,10 @@ fn the_help_shows_the_same_section_in_one_column_and_in_two() {
         if page != "help" {
             return;
         }
-        let sections: Vec<(usize, String)> = (pager(app).lines.windows(2).enumerate())
-            .filter(|(_, two)| two[0].width() == 0)
-            .map(|(i, two)| (i + 1, two[1].to_string()))
+        let lines = &pager(app).lines;
+        let sections: Vec<(usize, String)> = (lines.iter().zip(lines.range(1..)).enumerate())
+            .filter(|(_, (above, _))| above.width() == 0)
+            .map(|(i, (_, line))| (i + 1, line.to_string()))
             .collect();
         assert!(sections.len() > 5, "{sections:?}");
         for (line, title) in sections {

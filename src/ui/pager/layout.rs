@@ -3,6 +3,7 @@
 //! boundaries. Split from `pager` verbatim.
 
 use std::borrow::Cow;
+use std::collections::VecDeque;
 
 use ratatui::{
     layout::Rect,
@@ -429,7 +430,10 @@ fn line_start(line: &Line<'static>, end: usize) -> Line<'static> {
 /// does not depend on the current scroll position. Callers apply the
 /// user's scroll offset independently within each chunk so the content-
 /// to-column mapping stays fixed as the user scrolls.
-pub(super) fn partition_lines_static(lines: &[Line<'static>], ncols: usize) -> Vec<(usize, usize)> {
+pub(super) fn partition_lines_static(
+    lines: &VecDeque<Line<'static>>,
+    ncols: usize,
+) -> Vec<(usize, usize)> {
     let total = lines.len();
     if ncols <= 1 || total == 0 {
         return vec![(0, total)];

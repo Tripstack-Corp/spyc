@@ -9,6 +9,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::Span;
 
+mod above;
 mod scroll_cost;
 mod selection;
 mod selection_render;
@@ -1197,7 +1198,7 @@ fn a_search_goes_on_over_replaced_lines() {
         }
         "hit".chars().for_each(|c| view.search_push_char(c));
         assert!(view.commit_search(10), "premise");
-        view.lines = lines(&new);
+        view.lines = lines(&new).into();
         view.picker_cursor = Some(on);
         view.find_matches_again();
         view.search_repeat(10);
@@ -1206,7 +1207,7 @@ fn a_search_goes_on_over_replaced_lines() {
             Some(lands),
             "from {on}, back: {backward}"
         );
-        view.lines = lines(&["miss"]);
+        view.lines = lines(&["miss"]).into();
         view.find_matches_again();
         assert!(matches!(view.search, Search::Off));
     }

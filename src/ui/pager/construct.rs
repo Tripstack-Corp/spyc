@@ -19,7 +19,7 @@ impl PagerView {
     pub fn new_styled(title: impl Into<String>, lines: Vec<Line<'static>>) -> Self {
         Self {
             title: title.into(),
-            lines,
+            lines: lines.into(),
             scroll: 0,
             search: Search::Off,
             show_line_numbers: true,
@@ -43,6 +43,7 @@ impl PagerView {
             agent_board: None,
             picker_edit_cursor: None,
             streaming: false,
+            more_above: false,
             eof_in_content: false,
             wrap: true,
             alt_lines: None,
@@ -155,14 +156,20 @@ impl PagerView {
         self.scroll_to_keep_visible(new, viewport_height);
     }
 
-    /// `g`/`Home`: a picker's cursor to its first row, the view with it;
-    /// any other pager to its top.
+    /// `g`/`Home`: the cursor placed for a selection, a selection's end or a
+    /// picker's cursor to the first row, the view with it; any other pager to
+    /// its top. It says so when more is still to come above.
     pub fn go_top(&mut self, viewport_height: u16) {
-        if self.picker_cursor.is_some() {
+        if self.is_placement() {
+            self.placement_jump_to(0, viewport_height);
+        } else if self.is_visual() {
+            self.visual_jump_to(0, viewport_height);
+        } else if self.picker_cursor.is_some() {
             self.picker_move(isize::MIN / 2, viewport_height);
         } else {
             self.scroll_to_top();
         }
+        self.say_if_more_above();
     }
 
     /// `G`/`End`: a picker's cursor to its last row; any other pager to its

@@ -102,7 +102,7 @@ type Shown = (String, Vec<Line<'static>>, Option<Vec<Line<'static>>>);
 fn shown(view: &PagerView) -> Shown {
     (
         view.title.clone(),
-        view.lines.clone(),
+        view.lines.iter().cloned().collect(),
         view.alt_lines.clone(),
     )
 }

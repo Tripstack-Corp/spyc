@@ -114,17 +114,17 @@ impl App {
                     finished_capture_lines(capture.full_log.as_ref(), &capture.buffer);
                 if let Some(view) = self.view.project_mut().pager.as_mut() {
                     view.title = title;
-                    view.lines = lines;
+                    view.lines = lines.into();
                     // If the spill hit its backstop, say so before the EOF frame.
                     if spill_capped {
-                        view.lines.push(eof_marker_line(&format!(
+                        view.lines.push_back(eof_marker_line(&format!(
                             "capture exceeded {} MiB — tail omitted",
                             CAPTURE_SPILL_MAX / 1_048_576
                         )));
                     }
                     // Anchor an EOF marker to the bottom of content so it's
                     // visible even when output exceeds viewport_h.
-                    view.lines.push(eof_marker_line(&exit_info));
+                    view.lines.push_back(eof_marker_line(&exit_info));
                     view.eof_in_content = true;
                     view.saveable = true;
                     view.streaming = false;
@@ -256,7 +256,7 @@ impl App {
                     v.scroll >= total.saturating_sub(page)
                 });
                 if let Some(view) = self.view.project_mut().pager.as_mut() {
-                    view.lines = lines;
+                    view.lines = lines.into();
                     if at_bottom {
                         view.scroll_to_bottom_auto();
                     }

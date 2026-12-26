@@ -206,10 +206,11 @@ clipboard writes. How it answers:
     labelled with their salient argument — `⚙ Bash(Find foo call
     sites)`, `⚙ Edit(src/lib.rs)` — and each result shows a dim
     one-line output preview with a `(+N lines)` count. The
-    transcript loads in the background, so a big session doesn't
-    stall spyc, and **`r`** reloads it — the agent keeps appending
-    while you read. If no transcript exists yet (brand-new
-    session), spyc flashes a hint.
+    transcript loads in the background, its newest lines first, so a big
+    session doesn't stall spyc: older lines arrive above without moving
+    what you read, and `g` says if more are still to come. **`r`** reloads
+    it, since the agent keeps appending while you read. If no transcript
+    exists yet (brand-new session), spyc flashes a hint.
   - **The transcript wins whenever the terminal has nothing.** An
     agent with a transcript running on the alternate screen (e.g.
     Claude Code's full-screen mode) has no terminal capture at all,

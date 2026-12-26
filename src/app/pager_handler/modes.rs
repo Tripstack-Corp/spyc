@@ -397,7 +397,7 @@ impl App {
                     // Single `g` jumps to top (no `gg` two-key required —
                     // simpler than reusing the pager's pending-g state
                     // machine, and placement is short-lived anyway).
-                    view.placement_jump_to(0, viewport);
+                    view.go_top(viewport);
                     return Some(Vec::new());
                 }
                 KeyCode::Char('G') => {
@@ -496,7 +496,7 @@ impl App {
                     return Some(Vec::new());
                 }
                 KeyCode::Char('g') | KeyCode::Home => {
-                    view.visual_jump_to(0, viewport);
+                    view.go_top(viewport);
                     return Some(Vec::new());
                 }
                 KeyCode::Char('G') | KeyCode::End => {
