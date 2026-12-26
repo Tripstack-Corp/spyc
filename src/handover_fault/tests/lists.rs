@@ -168,6 +168,18 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
         "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
     ),
     (
+        "src/pane/jar/watch.rs",
+        "saw_exit",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
+        "src/pane/jar/watch.rs",
+        "has_seen_exit",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
         "src/pane/pty_host/reader.rs",
         "ring",
         "upgrade",
@@ -1651,5 +1663,15 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "src/pane/jar/ending.rs",
         "clear_for_start",
         "clears a tab's last jar's socket and token before that tab's jar starts, which no handover does: it starts only the session's own (session::start_in, which tells)",
+    ),
+    (
+        "src/remote/ssh.rs",
+        "spawn",
+        "makes the directory of spyc's own ssh masters' control sockets and clears a socket an earlier spyc of this pid left there, on a `:remote connect` worker, which no handover's step starts: no session, token, session jar or jar connection",
+    ),
+    (
+        "src/remote/ssh.rs",
+        "end_by_pid",
+        "removes the control socket of spyc's own ssh master, named for this spyc's pid, which no later spyc reads to find or take a session; `finish` ends the masters before a handover begins",
     ),
 ];

@@ -115,6 +115,33 @@ pub fn echoes_lines_and_size() -> String {
     )
 }
 
+/// Says `ready`, then adds the size its terminal has, `ROWS COLS`, to `log`
+/// each time it is told of one (`SIGWINCH`).
+pub fn notes_each_size_in(log: &Path) -> String {
+    capped(&format!(
+        "trap \"stty size >> {}\" WINCH; echo ready || exit 1; while :; do sleep 0.05; done",
+        log.display()
+    ))
+}
+
+/// Looks at its size on each turn, which it counts in `beats`, and draws only
+/// at a new one: makes `read`, waits for `go`, draws four rows as wide as that
+/// (`row0` to `row3`), makes `drawn` and waits for `on`, all in `dir`. Not a
+/// `SIGWINCH` trap: a shell may take a second one within the first.
+pub fn draws_only_at_a_new_size(dir: &Path) -> String {
+    capped(&format!(
+        "had=$(stty size); echo x > {at}/ready || exit 1; while :; do now=$(stty size); \
+         if [ \"$now\" != \"$had\" ]; then had=$now; echo x > {at}/read || exit 1; {go}; \
+         printf \"\\033[?1049h\\033[2J\\033[H\" || exit 1; \
+         for row in 0 1 2 3; do printf \"%-${{now#* }}s\" row$row || exit 1; done; \
+         echo x > {at}/drawn || exit 1; {on}; fi; \
+         echo x >> {at}/beats || exit 1; sleep 0.02; done",
+        at = dir.display(),
+        go = held_until(&dir.join("go")),
+        on = held_until(&dir.join("on")),
+    ))
+}
+
 /// Prints `n` bytes of lines of `a`, then [`echoes_lines`].
 pub fn prints_lines_then_echoes(n: u64) -> String {
     capped(&format!(
@@ -545,6 +572,20 @@ pub fn held_until(go: &Path) -> String {
     )
 }
 
+/// A program on a remote test host's `PATH` in place of a system one
+/// (`tests/common/ssh_host.rs`): capped, it runs `before`, a shell line given the
+/// program's input and output, touches `began`, waits for `go` as
+/// [`gated_jar`] does, and fails, as the step it stood in for.
+pub fn far_side_held(began: &Path, go: &Path, before: &str) -> String {
+    format!(
+        "#!/bin/sh\n{CAP_JOB}\n{before}\n: > '{began}' || exit 1\nwhile [ ! -e '{go}' ]; do [ -d '{dir}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.05; done\nkill $! 2>/dev/null\nexit 1\n",
+        began = began.display(),
+        go = go.display(),
+        dir = go.parent().expect("a directory").display(),
+        test = std::process::id(),
+    )
+}
+
 /// A `spyc-jar` that touches `began` (when given) and runs `jar` once `go`
 /// exists, giving up once `go`'s directory or the test process has gone.
 pub fn gated_jar(began: Option<&Path>, go: &Path, jar: &Path) -> String {
@@ -693,6 +734,12 @@ pub fn catalog(dir: &Path) -> Vec<Program> {
             Dir,
         ),
         p("echoes_lines_and_size", echoes_lines_and_size(), Term),
+        p("notes_each_size_in", notes_each_size_in(&file), Term),
+        p(
+            "draws_only_at_a_new_size",
+            draws_only_at_a_new_size(dir),
+            Term,
+        ),
         p("counts_to", counts_to(3000), Term),
         p("counts_flat_out", counts_flat_out(), Term),
         p("counts_and_echoes", counts_and_echoes(), Term),
@@ -841,6 +888,11 @@ fn jars(dir: &Path) -> Vec<Program> {
     let jar = Path::new("/bin/true");
     vec![
         p("gated_jar", gated_jar(Some(&file), &go, jar), Dir),
+        p(
+            "far_side_held",
+            far_side_held(&file, &go, "head -c 16 >/dev/null || exit 1"),
+            Dir,
+        ),
         p(
             "jar_outliving_its_end",
             jar_outliving_its_end(&go, jar),

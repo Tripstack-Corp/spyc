@@ -184,6 +184,7 @@ impl super::super::App {
         // place the `y` key reports to. A status-bar flash would be behind the
         // full-frame mount.
         let ok_msg = format!("copied {lines} line{}", if lines == 1 { "" } else { "s" });
+        let ok_msg = view.copied(&text, &ok_msg);
         vec![Effect::CopyToPagerClipboard { text, ok_msg }]
     }
 
@@ -873,6 +874,26 @@ mod tests {
             .and_then(|v| v.visual)
             .expect("selection must survive the copy, unlike the keyboard `y` contract");
         assert_eq!(sel.kind, VisualKind::Char);
+    }
+
+    /// Text dragged out of a file that isn't all UTF-8 says so when a mark
+    /// stands for some of it, as `y` does (#2486).
+    #[test]
+    fn a_drag_over_a_mark_says_the_file_has_other_bytes_there() {
+        for (line, marks) in [("caf\u{fffd}", true), ("cafe", false)] {
+            let mut view = mounted_pager();
+            view.lines[0] = line.to_owned().into();
+            view.not_utf8 = true;
+            let mut app = app_with_pager(view);
+            app.begin_pager_selection(left_down(0, 0), PagerSlot::Modal);
+            app.extend_pager_selection(left_drag(3, 0));
+            let effects = app.finish_pager_selection(left_up(3, 0));
+            let [Effect::CopyToPagerClipboard { text, ok_msg }] = effects.as_slice() else {
+                panic!("a drag copies: {effects:?}");
+            };
+            assert_eq!(text, line);
+            assert_eq!(ok_msg.contains("UTF-8"), marks, "{ok_msg}");
+        }
     }
 
     /// [`mounted_pager`] with a transcript's time gutter, so its text starts

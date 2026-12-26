@@ -8,6 +8,7 @@ pub mod grep;
 pub mod listing;
 pub mod long_listing;
 pub mod ops;
+pub mod picture;
 pub mod waking_sender;
 
 pub use atomic::{write_atomic, write_atomic_unsynced, write_atomic_with_permissions};

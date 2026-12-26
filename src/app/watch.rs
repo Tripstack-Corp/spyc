@@ -15,8 +15,9 @@
 //! how far down it hears ([`WatchReach`]), so the git markers are walked again
 //! where a change may have gone unheard: on entering a folder, and as an agent
 //! stops working. In any tree what changes beside the listing goes unheard, so
-//! they are walked again on a step out of it too, and at `^L`. Events arrive on
-//! the unified channel as [`Message::FsEvent`].
+//! they are walked again on a step out of it too, as an agent stops working
+//! and at `^L`. Events arrive on the unified channel as
+//! [`Message::FsEvent`].
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;

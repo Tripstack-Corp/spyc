@@ -226,6 +226,9 @@ pub struct PtyHost {
     pub closed: bool,
     pub exit_status: Option<portable_pty::ExitStatus>,
     pub last_size: (u16, u16),
+    /// Every size the program was told after the one it started with.
+    #[cfg(test)]
+    pub told: Vec<(u16, u16)>,
     pub debug_dump: bool,
     /// Runtime-swappable wake slot the reader thread re-loads each iteration.
     /// `None` for a `Pane` (its parser worker wakes via its own `Wake`);
@@ -424,6 +427,8 @@ impl PtyHost {
             closed: false,
             exit_status: None,
             last_size: size,
+            #[cfg(test)]
+            told: Vec::new(),
             debug_dump,
         }
     }
@@ -614,6 +619,8 @@ impl PtyHost {
             return Ok(());
         }
         self.last_size = (rows, cols);
+        #[cfg(test)]
+        self.told.push((rows, cols));
         self.master.resize(PtySize {
             rows,
             cols,
@@ -931,7 +938,7 @@ fn spawn_native(
     let input = InputWriter::new(master.take_writer()?)?;
     #[cfg(target_os = "macos")]
     settle_libnotify_before_fork();
-    let marked = super::jar::start_mark::mark_native(&spec.forget);
+    let marked = super::jar::start_mark::mark_native(&spec.forget)?;
     let super::earlier::Started::Pty(child) = super::earlier::start_program(
         spec.earlier,
         &spec.forget,

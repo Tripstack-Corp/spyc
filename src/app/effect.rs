@@ -314,6 +314,11 @@ pub enum Effect {
     /// `runtime.makefile_reads` and wakes with `Message::Wake(Wake::Makefile)`.
     ReadMakefile(super::make_menu::MakefileRead),
 
+    /// Connect to a remote host and ready it (`:remote connect`) on a
+    /// worker; it lands on the project's `remote_results` and wakes with
+    /// `Message::Wake(Wake::Remote)`.
+    RemoteConnect(super::remote_host::RemoteConnect),
+
     /// Read what `:pane-info` asks of a tab on a detached worker: its jar's
     /// describe, or a jarless tab's foreground process. It lands on its
     /// project's `pane_info` flight and wakes with `Wake::PaneInfo`.
@@ -339,6 +344,9 @@ pub enum PaneTextKind {
     /// The recent scrollback + visible screen, capped at `n` lines
     /// (`Pane::recent_lines`).
     Scrollback(usize),
+    /// The newest `n` lines, ending at the last with text
+    /// (`Pane::last_lines`).
+    LastLines(usize),
     /// The path-pickable text (`Pane::pickable_text`): the visible viewport
     /// while scrolling, else the last `n` lines. Used by `gf`/`gF` with
     /// [`PaneTextSink::GotoFile`].
@@ -811,6 +819,7 @@ pub mod matchers {
             | Effect::Inventory(_)
             | Effect::ReadMakefile(_)
             | Effect::ReadPaneInfo(_)
+            | Effect::RemoteConnect(_)
             | Effect::WorktreeCreateInteractive { .. } => false,
         }
     }

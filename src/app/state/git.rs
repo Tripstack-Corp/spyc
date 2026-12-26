@@ -36,9 +36,10 @@ impl AppState {
     }
 
     /// Force the next git poll to re-walk every active column whose working
-    /// tree contains `path`. Called for a working-tree fs-event (an edit /
-    /// `git restore` / external write — anything that is NOT a `.git/index`
-    /// or `HEAD` change). The poll's mtime short-circuit
+    /// tree contains `path`, wherever in it the column stands: its header
+    /// speaks for the whole repository (#2633). Called for a working-tree
+    /// fs-event (an edit / `git restore` / external write — anything that is
+    /// NOT a `.git/index` or `HEAD` change). The poll's mtime short-circuit
     /// ([`Self::refresh_git_state_for`]) can't see such a change (no
     /// `.git/index`/`HEAD` mtime moves), and the listing-refresh path only
     /// invalidates the **focused** column — so without this an UNFOCUSED
@@ -50,7 +51,12 @@ impl AppState {
     pub fn flag_worktree_rewalk_for_path(&mut self, path: &Path) -> bool {
         let mut flagged = false;
         for side in self.active_sides() {
-            if path.starts_with(&self.col(side).listing.dir) {
+            let column = self.col(side);
+            let within = |dir: Option<&Path>| dir.is_some_and(|dir| path.starts_with(dir));
+            let cache = &column.git_cache;
+            let beside = within(cache.current_repo_root.as_deref())
+                && !within(cache.current_gitdir.as_deref());
+            if beside || path.starts_with(&column.listing.dir) {
                 self.col_mut(side).git_cache.pending_worktree_rewalk = true;
                 flagged = true;
             }
@@ -64,6 +70,15 @@ impl AppState {
         self.watch_reach.misses_beneath(&self.col(side).listing.dir)
     }
 
+    /// Whether `side`'s repository reaches past its listing. The watcher hears
+    /// what changes beneath a listing, so a change beside it goes unheard,
+    /// whatever the size of the tree.
+    fn misses_beside(&self, side: Side) -> bool {
+        let column = self.col(side);
+        let root = column.git_cache.current_repo_root.as_deref();
+        root.is_some_and(|root| root != column.listing.dir)
+    }
+
     /// Take the watcher's word on how far down it hears, and walk each column
     /// that came to its folder without a walk and may have missed a change.
     /// Whether a column's git changed.
@@ -74,17 +89,18 @@ impl AppState {
         })
     }
 
-    /// Walk each column that may have missed a change beneath its listing, as
-    /// something that has just happened asks. A folder the watcher has yet to
-    /// speak of is walked at its word ([`Self::note_watch_reach`]), if that is
-    /// that it misses some. Whether a column's git changed.
+    /// Walk each column that may have missed a change, beneath its listing or
+    /// beside it, as something that has just happened asks. A folder the
+    /// watcher has yet to speak of is walked at its word
+    /// ([`Self::note_watch_reach`]), if that is that it misses some. Whether a
+    /// column's git changed.
     pub fn walk_unheard(&mut self) -> bool {
         for side in self.active_sides() {
             if !self.watch_reach.speaks_of(&self.col(side).listing.dir) {
                 self.col_mut(side).git_cache.walked_here = false;
             }
         }
-        self.walk_where(Self::misses_beneath)
+        self.walk_where(|state, side| state.misses_beneath(side) || state.misses_beside(side))
     }
 
     /// Walk every column, as the user asks. Whether a column's git changed.

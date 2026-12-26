@@ -78,40 +78,42 @@ fn refused_label(socket: Option<&Path>, process: Option<jar::JarProcess>) -> jar
 /// What a restart says of a tab that names neither its program nor a jar,
 /// the program's end unseen, and once a kill went to it (#2080).
 const UNSEEN: &str = "restart: nothing was started; this tab's program's end wasn't seen, so this \
-                      tab can't be restarted. ^a x closes the tab";
+                      tab can't be restarted. ^a x closes the tab, and ^a c opens a new one";
 const UNSEEN_TOLD: &str = "restart: nothing was started; this tab's program was told to end, and \
                            its end wasn't seen, so this tab can't be restarted. ^a x closes the \
-                           tab";
+                           tab, and ^a c opens a new one";
 
 /// What a restart says when its tab's jar can't be found or reached and
 /// nothing shows it ended (#2061), and once a kill went to the program,
 /// which it then never says may still run.
 const UNSEEN_UNREACHED: &str = "restart: nothing was started; this tab's jar can't be found or \
                                 reached, nothing shows whether it ended, and its program's end \
-                                wasn't seen, so this tab can't be restarted. ^a x closes the tab";
+                                wasn't seen, so this tab can't be restarted. ^a x closes the tab, \
+                                and ^a c opens a new one";
 const UNSEEN_TOLD_UNREACHED: &str = "restart: nothing was started; this tab's program was told to \
                                      end in its jar, which can't be found or reached, and its end \
                                      wasn't seen, so this tab can't be restarted. ^a x closes the \
-                                     tab";
+                                     tab, and ^a c opens a new one";
 
 /// What a restart says when a kill went to its tab's program and the jar has
 /// gone, the program's end unseen, with no program known to look for (#1792).
-const UNSEEN_GONE: &str = "restart: nothing was started; this tab's program was told to end in its \
-                           jar, which has gone, and its end wasn't seen, so this tab can't be \
-                           restarted. ^a x closes the tab";
+const UNSEEN_GONE: &str = "restart: nothing was started; this tab's program was told to end in \
+                           its jar, which has gone, and its end wasn't seen, so this tab can't be \
+                           restarted. ^a x closes the tab, and ^a c opens a new one";
 
 /// What a restart says when its tab's jar has gone before any kill went,
 /// the program's end unseen, with no program known to look for (#1792).
 const UNSEEN_LOST: &str = "restart: nothing was started; this tab's jar has gone and its \
-                           program's end wasn't seen, so this tab can't be restarted. ^a x \
-                           closes the tab";
+                           program's end wasn't seen, so this tab can't be restarted. ^a x closes \
+                           the tab, and ^a c opens a new one";
 
 /// What a restored tab says when its save named no program spyc can look
 /// for, written while one ran or while a start was in flight (#1869), and no
 /// kill had gone to it.
 const UNSEEN_SAVED: &str = "restart: nothing was started; this tab's save names no program spyc \
                             can look for, so this tab can't be restarted. Ending anything of it \
-                            you know still runs doesn't make it startable; ^a x closes the tab";
+                            you know still runs doesn't make it startable; ^a x closes the tab, \
+                            and ^a c opens a new one";
 
 /// Why nothing was started when something runs under the program's group
 /// or session ids that can't be tied to it by its start: a later process
@@ -132,7 +134,8 @@ fn untied() -> String {
 /// What a restart says when its tab was still starting: what that start began,
 /// if anything, nothing names yet (#1792).
 const UNSEEN_STARTING: &str = "restart: nothing was started; this tab was still starting, and \
-                               nothing can name what that start ran. ^a x closes the tab";
+                               nothing can name what that start ran. ^a x closes the tab, and ^a \
+                               c opens a new one";
 
 /// A restart that started nothing: its jar has gone, or can't be found, the
 /// program's end unseen, while what the program left still runs, or nothing
@@ -579,6 +582,18 @@ pub(super) fn failed_start(
     if seen && forget.untouched() {
         forget.saw_its_end();
     }
+    // A jar that lingers after its program's exit holds none: named, it would
+    // read as one lost with its program once it has gone (#2532). Another
+    // spyc's may have been taken for a program started since.
+    let lingers = !retake
+        && stand_in.start_saw_exit()
+        && !forget.forgot()
+        && e.downcast_ref::<jar::OwnedElsewhere>().is_none();
+    let (socket, process) = if lingers {
+        (None, None)
+    } else {
+        (socket, process)
+    };
     let looked = seen
         || !forget.untouched()
         || e.downcast_ref::<jar::ToldToEnd>().is_some()
@@ -728,8 +743,8 @@ fn not_started_at(
                     "Its jar has gone"
                 };
                 let then = format!(
-                    "{jar}, and nothing names its program now, so this tab can't be restarted: \
-                     ^a x closes the tab."
+                    "{jar}, and nothing names its program now, so this tab can't be restarted: ^a \
+                     x closes the tab, and ^a c opens a new one."
                 );
                 (lost, then)
             },
@@ -805,7 +820,8 @@ fn ended_reading(e: &anyhow::Error, found: Option<jar::Lost>, next: Next) -> (St
     };
     let then = match next {
         _ if found.is_some() && !matches!(next, Next::Looks) => {
-            "Nothing names its program now, so this tab can't be restarted: ^a x closes the tab."
+            "Nothing names its program now, so this tab can't be restarted: ^a x closes the tab, \
+             and ^a c opens a new one."
         }
         Next::Starts => "^a R starts it again",
         // Written once, so it names no pid (#2048).
@@ -813,11 +829,11 @@ fn ended_reading(e: &anyhow::Error, found: Option<jar::Lost>, next: Next) -> (St
         Next::Ends => "Its program was told to end: ^a R starts it again once it has ended",
         Next::Refuses => {
             "Nothing names the program this tab had, so this tab can't be restarted: ^a x closes \
-             the tab."
+             the tab, and ^a c opens a new one."
         }
         Next::Forgot => {
             "Nothing names what its start may have started, so this tab can't be restarted: ^a x \
-             closes the tab."
+             closes the tab, and ^a c opens a new one."
         }
     };
     (format!("spyc: {e:#}\n\n{then}\n"), lost)

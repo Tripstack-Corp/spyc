@@ -106,3 +106,33 @@ fn an_ended_tab_with_no_known_conversation_is_given_none() {
         assert_eq!(saved_at(&mut app, 0).agent_session_id, None);
     });
 }
+
+/// It comes back at the size its split leaves the pane, as a tab that starts
+/// does: drawing it changes nothing.
+#[test]
+fn an_ended_tab_comes_back_at_the_size_its_split_leaves_it() {
+    use ratatui::{Terminal, backend::TestBackend};
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let mut manifest = saved_by(&[ended_claude(&dir, SavedProgramState::Ended)], true);
+        manifest.projects[0].vsplit = Some(crate::state::sessions::SavedVsplit {
+            width_pct: 40,
+            full_height: true,
+            focus_right: false,
+            preview_path: None,
+            right_cwd: Some(dir.clone()),
+            right_column: None,
+        });
+        let mut app = App::test_app(dir);
+        app.view.term_size = (120, 40);
+        app.restore_session(&manifest);
+        assert!(unstarted(&mut app, 0), "premise: it came back ended");
+        let size = |app: &mut App| tabs(app).tabs()[0].pane.host.last_size;
+        let opened = size(&mut app);
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        assert_eq!(opened, size(&mut app));
+        assert!(opened.1 < 120, "premise: the split narrows the pane");
+    });
+}

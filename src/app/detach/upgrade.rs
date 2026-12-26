@@ -27,6 +27,12 @@ impl BinaryStamp {
         })
     }
 
+    /// Whether `now`, an open file's, is this file as it was.
+    pub fn is_of(&self, now: &std::fs::Metadata) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        self.inode == now.ino() && self.modified == now.modified().ok()
+    }
+
     /// The file this process runs, at the path it was started by.
     ///
     /// Linux gives that file whatever is at the path since. Elsewhere it is

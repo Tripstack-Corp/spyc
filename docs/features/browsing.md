@@ -7,9 +7,11 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
 - **Enter** descend into a directory, or view a text file in the pager —
   or, on a PNG / JPEG / GIF / WebP, show the picture full-screen (`s` save,
   `y` copy image, `Y` copy path, `b` base64, `o` external viewer, `q`
-  dismiss). Detected by magic bytes, so an extensionless screenshot still
-  previews and a misnamed `.png` full of text opens as the text it is. Needs a
-  terminal with a graphics protocol; without one, `o` still opens it.
+  dismiss). A photo taken with the phone or camera on its side shows, and
+  copies, the right way up. Detected by magic bytes, so an extensionless
+  screenshot still previews and a misnamed `.png` full of text opens as the text
+  it is. Needs a terminal with a graphics protocol; without one, `o` still opens
+  it.
 - **e / v** descend into a directory, or open a file in `$EDITOR` (suspends TUI)
 - **dd / Ndd** remove the cursor entry (+ N-1 below) to the graveyard,
   confirming with `y` (bare `d` arms the chord, vim-style; any other key
@@ -85,9 +87,11 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
   the moment markers look stale. An ignored file never has a marker; `git
   check-ignore -v FILE` names the rule.
 - **Changes outside the folder you are in**, such as an agent's edit to
-  `docs/` while you look at `src/`, are looked for as you go up or to another
-  folder. `^L` looks too, without leaving. In a very large repository a change
-  made within about a second of such a step can stay unmarked until `^L`.
+  `docs/` while you look at `src/`, are looked for when an agent in the pane
+  stops working, which is when the `*` by the branch catches up, and as you go
+  up or to another folder. One no agent made waits for such a step or for `^L`,
+  which looks without leaving. In a very large repository a change made within
+  about a second of a step can stay unmarked until `^L`.
 - **Very large trees, on Linux** — a listing of more than 16,384 folders, or
   an eighth of what `fs.inotify.max_user_watches` allows, is followed at its
   top only, so other programs keep their share. What is on screen still
@@ -189,6 +193,11 @@ Two levels of selection for flexible file management.
 - **yp** yank visible pane output to the system clipboard
 - **yP** yank the last prompt you typed into the pane to the clipboard
 - **ya** yank the full pane scrollback (up to 10K lines) to the clipboard
+- **:yank-lines N** yank the newest N lines of the pane to the clipboard,
+  those that have scrolled off it too: `:yank-lines 150`. Blank rows below
+  the last text don't count, and with fewer than N lines it takes them all.
+  It has no key of its own: `map <F6> command yank-lines 150` gives it
+  one
 
   *Clipboard backend:* macOS uses built-in `pbcopy`; Linux uses
   `wl-copy` (Wayland) or `xclip` / `xsel` (X11) — see INSTALL.md
@@ -197,9 +206,9 @@ Two levels of selection for flexible file management.
   OSC-52 terminal escape over SSH instead; `[clipboard] command` /
   `$SPYC_CLIPBOARD` overrides the backend entirely with a
   user-supplied command — see CONFIGURATION.md. Every verb that yanks
-  text — `yf`, `yd`, `yP`, `yp`, `ya`, a mouse drag, `^a u` Quick Select and
-  the image overlay's `Y` — goes the same way, so the SSH and override
-  behaviour is the same whichever one you reach for.
+  text — `yf`, `yd`, `yP`, `yp`, `ya`, `:yank-lines`, a mouse drag, `^a u`
+  Quick Select and the image overlay's `Y` — goes the same way, so the SSH and
+  override behaviour is the same whichever one you reach for.
 
 - **Y** remove cursor file from inventory
 - **p** put all inventory files to the current directory

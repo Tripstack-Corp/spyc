@@ -347,10 +347,6 @@ impl App {
                 .flash_info("restart: Codex launch home is not identified yet");
             return false;
         }
-        let (rows, cols) = Self::pane_spawn_size(
-            self.effective_pane_pct(),
-            self.state.active_project().config.layout.status_position,
-        );
         let wake = self.make_pane_wake();
         let mut info = TabInfo::new(cmd, cwd);
         if let Some(entry) = self
@@ -364,6 +360,7 @@ impl App {
             info.claude_home.clone_from(&entry.info.claude_home);
             info.start_env.clone_from(&entry.info.start_env);
         }
+        let (rows, cols) = self.tab_start_size(info.agent().kind());
         if let Some(sid) = resume_sid {
             info.pending_resume_send = Some(crate::pane::tabs::PendingResumeSend::Text {
                 sid,

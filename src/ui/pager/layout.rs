@@ -9,7 +9,8 @@ use ratatui::{
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-use super::{Mount, PagerView};
+use super::{Mount, NOT_UTF8, PagerView};
+use crate::ui::{display_width, status::truncate_middle};
 
 /// Flatten styled spans back to plain text (for case-insensitive matching).
 pub(super) fn line_plain_text(line: &Line) -> String {
@@ -342,6 +343,27 @@ pub fn pager_inner_area(area: Rect, view: &PagerView) -> Rect {
         }
         Mount::TopPane | Mount::LowerPane | Mount::RightPane => area,
     }
+}
+
+/// The title of a pager `width` columns wide inside its borders. A file that
+/// isn't all UTF-8 is said to be one however long its name is: the middle of
+/// the name gives way to that, and to a flash beside it, which gets half the
+/// row if it needs it.
+pub(super) fn shown_title(view: &PagerView, width: u16) -> String {
+    let name = view.title.strip_suffix(NOT_UTF8);
+    let Some(name) = name.filter(|_| view.not_utf8) else {
+        return view.title.clone();
+    };
+    // The title has two spaces before it. A flash has three before it, and
+    // needs no space after.
+    let width = usize::from(width).saturating_sub(2);
+    let room = view.flash.as_ref().map_or(width, |flash| {
+        width
+            .saturating_sub(3 + display_width(flash))
+            .max(width / 2)
+    });
+    let name = truncate_middle(name, room.saturating_sub(display_width(NOT_UTF8)));
+    format!("{name}{NOT_UTF8}")
 }
 
 const fn centered_rect(area: Rect, percent_w: u16, percent_h: u16) -> Rect {

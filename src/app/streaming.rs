@@ -684,7 +684,8 @@ mod drain_tests {
     }
 
     /// What a wait saw when its hang guard ended it: the live capture's child
-    /// and the bytes it delivered, and each background task's.
+    /// and the bytes it delivered, each background task's, and the pager's
+    /// last rows.
     fn seen(app: &mut App) -> String {
         let mut parts = Vec::new();
         match app.runtime.pending_capture.as_mut() {
@@ -708,6 +709,11 @@ mod drain_tests {
                 child_state(&mut task.host),
                 task.buffer.len()
             ));
+        }
+        if app.view.project().pager.is_some() {
+            let rows = pager_text(app);
+            let last = &rows[rows.len().saturating_sub(6)..];
+            parts.push(format!("the pager's last rows: {last:?}"));
         }
         parts.join("; ")
     }
@@ -824,10 +830,17 @@ mod drain_tests {
     #[test]
     fn a_failing_exit_closes_the_pager_with_a_cross_and_its_code() {
         with_app(|app| {
-            app.start_capture("printf 'x\\n'; sleep 0.2; exit 3", "fails", "fails");
+            // It exits when told, once its output has been seen, and the
+            // terminal doesn't print what tells it.
+            app.start_capture(
+                "stty -echo; printf 'x\\n'; read -r go; exit 3",
+                "fails",
+                "fails",
+            );
             drain_capture_until(app, "the output", |a| {
                 pager_rows(a).iter().any(|l| l == "x")
             });
+            write_to_capture(app, b"\n");
             let answers = drain_capture_to_exit(app);
             assert_eq!(answers.last(), Some(&true), "the exit frame must draw");
             let view = app.view.project().pager.as_ref().unwrap();
@@ -924,7 +937,12 @@ mod drain_tests {
     #[test]
     fn the_pager_follows_output_only_for_a_reader_at_the_bottom() {
         with_app(|app| {
-            app.start_capture("cat", "cat", "cat");
+            // Printed by the program, not typed: the terminal's echo of a
+            // typed line can land inside a line the program is printing.
+            let lines = numbered_lines("line ", 1..=30);
+            let dir = app.state.cur().listing.dir.clone();
+            std::fs::write(dir.join("lines"), &lines).unwrap();
+            app.start_capture("cat lines; read -r go; echo more; cat", "cat", "cat");
             app.view
                 .project()
                 .pager
@@ -932,10 +950,8 @@ mod drain_tests {
                 .unwrap()
                 .last_viewport_h
                 .set(10);
-            let lines = numbered_lines("line ", 1..=30);
-            write_to_capture(app, lines.as_bytes());
             drain_capture_until(app, "thirty lines", |a| {
-                pager_rows(a).iter().filter(|l| *l == "line 30").count() == 2
+                pager_rows(a).iter().eq(lines.lines())
             });
             let view = app.view.project().pager.as_ref().unwrap();
             assert!(
@@ -946,7 +962,7 @@ mod drain_tests {
             );
 
             app.view.project_mut().pager.as_mut().unwrap().scroll = 0;
-            write_to_capture(app, b"more\n");
+            write_to_capture(app, b"\n");
             drain_capture_until(app, "more output", |a| {
                 pager_rows(a).iter().any(|l| l == "more")
             });

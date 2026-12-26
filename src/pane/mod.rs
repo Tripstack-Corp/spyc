@@ -67,6 +67,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use crate::pane::pty_host::{Bell, PtyEvent, PtyHost, Wake};
+use crate::ui::scrollback::{last_lines_with_text, plain_text, tail_lines_from_scrollback};
 use waits::LOOK_AGAIN;
 #[cfg(test)]
 use waits::Waits;
@@ -370,10 +371,18 @@ impl Pane {
         if (rows, cols) == self.host.last_size {
             return Ok(());
         }
+        // Held from before the program is told until the screen has the size:
+        // what it draws for the size at once is never read onto the old one,
+        // where it would stay wrong until the program drew it all again.
+        let mut parser = self
+            .parser
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.host.resize(rows, cols)?;
         // `set_size` is the engine's own resize; the seam does not expose it
         // because only the pane calls it.
-        self.lock_parser().screen_mut().set_size(rows, cols);
+        parser.screen_mut().set_size(rows, cols);
+        drop(parser);
         Ok(())
     }
 
@@ -621,17 +630,13 @@ impl Pane {
         // terminal_height rows at the current scrollback offset. Reaching
         // into the scrollback requires the page-walk in
         // `tail_lines_from_scrollback`.
-        self.with_screen_mut(|s| {
-            crate::ui::scrollback::tail_lines_from_scrollback(s, max_lines)
-                .into_iter()
-                .map(|l| {
-                    l.spans
-                        .iter()
-                        .map(|sp| sp.content.as_ref())
-                        .collect::<String>()
-                })
-                .collect()
-        })
+        self.with_screen_mut(|s| plain_text(tail_lines_from_scrollback(s, max_lines)))
+    }
+
+    /// The newest `n` lines of output, ending at the last with text: what
+    /// `:yank-lines` copies, wherever the pane is scrolled to.
+    pub fn last_lines(&self, n: usize) -> Vec<String> {
+        self.with_screen_mut(|s| plain_text(last_lines_with_text(s, n)))
     }
 }
 

@@ -122,6 +122,55 @@ fn a_change_beside_the_folder_is_marked_on_going_up() {
     });
 }
 
+/// What changes beside the folder the user stays in goes unheard, so an agent
+/// that stops has the repository looked at once, and the header says it changed
+/// (#2633). At the repository's root nothing is beside the folder, and a tree
+/// heard whole is left alone.
+#[test]
+fn an_agents_stop_finds_a_change_beside_the_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let root = repository(tmp.path());
+        let mut app = browsing(&root.join("src"));
+        assert_eq!(app.state.cur().git.info.as_deref(), Some("main"));
+        std::fs::write(root.join("docs/x.txt"), "changed\n").unwrap();
+        app.state.refresh_git_state();
+        assert_eq!(walks(&app), 0, "the poll can't tell");
+        app.state.walk_unheard();
+        assert_eq!(walks(&app), 1);
+        land(&mut app);
+        assert_eq!(app.state.cur().git.info.as_deref(), Some("main*"));
+        app.state.refresh_git_state();
+        assert_eq!(walks(&app), 0, "looked at once");
+
+        let mut app = browsing(&root);
+        app.state.walk_unheard();
+        assert_eq!(walks(&app), 0, "all of the repository is heard");
+    });
+}
+
+/// A change one column's watch hears is a change in the repository of the
+/// other, which stands beside it: its header is due a look too. What changes in
+/// `.git` is not.
+#[test]
+fn a_change_one_column_hears_is_looked_at_for_the_other() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let root = repository(tmp.path());
+        let mut app = browsing(&root.join("src"));
+        app.open_second_commander_at(&root.join("docs"));
+        let flagged = |app: &App| {
+            [Side::Left, Side::Right].map(|s| app.state.col(s).git_cache.pending_worktree_rewalk)
+        };
+        app.state
+            .flag_worktree_rewalk_for_path(&root.join(".git/objects/ab"));
+        assert_eq!(flagged(&app), [false, false], "git's own files");
+        app.state
+            .flag_worktree_rewalk_for_path(&root.join("docs/x.txt"));
+        assert_eq!(flagged(&app), [true, true]);
+    });
+}
+
 /// `^L` looks for what went unheard, beside the folder or in it.
 #[test]
 fn a_redraw_finds_a_change_that_went_unheard() {
@@ -371,9 +420,10 @@ fn an_unheard_change_outlasts_a_visit_elsewhere() {
 #[test]
 fn a_redraw_walks_both_columns_and_an_agents_stop_the_one_heard_in_part() {
     let tmp = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let root = repository(tmp.path());
-        let small = root.join("src/a");
+        let small = repository(other.path());
         let mut app = browsing(&small);
         app.open_second_commander_at(&root);
         let asked = |app: &mut App, side| {
