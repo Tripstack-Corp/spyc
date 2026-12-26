@@ -108,10 +108,17 @@ impl Place {
     /// A free place.
     pub fn take() -> Result<Self, NoPlace> {
         OURS.store(std::process::id(), Ordering::SeqCst);
+        Self::take_from(&LEADERS, &ENDING)
+    }
+
+    fn take_from(
+        leaders: &'static [AtomicI32; MOST],
+        ending: &AtomicBool,
+    ) -> Result<Self, NoPlace> {
         // First: the handler on this thread would wait for a start it keeps
         // from going on.
         let signals = ElsewhereSignals::now();
-        let at = LEADERS
+        let at = leaders
             .iter()
             .find(|place| {
                 place
@@ -122,7 +129,7 @@ impl Place {
         let place = Self { at, signals };
         // Looked at once the place is taken, as the handler looks at the
         // places once this is set: one of the two sees the other.
-        if ENDING.load(Ordering::SeqCst) {
+        if ending.load(Ordering::SeqCst) {
             return Err(NoPlace::Ending);
         }
         Ok(place)
@@ -288,4 +295,47 @@ pub fn end_from_a_signal_handler() {
     // SAFETY: `write` is handed a constant and its length. A failure can't be
     // told to anyone.
     unsafe { libc::write(libc::STDERR_FILENO, LEFT.as_ptr().cast(), LEFT.len()) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whether this thread takes `SIGTERM` and `SIGHUP`.
+    fn takes_them() -> [bool; 2] {
+        let now = ElsewhereSignals::now();
+        [libc::SIGTERM, libc::SIGHUP].map(|signal| {
+            // SAFETY: `sigismember` reads a set `now` filled in.
+            unsafe { libc::sigismember(&raw const now.before, signal) == 0 }
+        })
+    }
+
+    #[test]
+    fn no_place_is_given_once_a_signal_is_ending_spyc() {
+        static LEADERS: [AtomicI32; MOST] = [const { AtomicI32::new(0) }; MOST];
+        let ending = AtomicBool::new(false);
+        assert!(Place::take_from(&LEADERS, &ending).is_ok(), "premise");
+        ending.store(true, Ordering::SeqCst);
+        let refused = Place::take_from(&LEADERS, &ending);
+        assert!(matches!(refused, Err(NoPlace::Ending)));
+        assert!(
+            LEADERS
+                .iter()
+                .all(|place| place.load(Ordering::SeqCst) == 0),
+            "the handler waits for none it was refused"
+        );
+        assert_eq!(takes_them(), [true, true]);
+    }
+
+    /// The handler on the thread that starts a master would wait for a start
+    /// that can't go on.
+    #[test]
+    fn a_thread_starting_a_master_leaves_the_signals_to_others() {
+        static LEADERS: [AtomicI32; MOST] = [const { AtomicI32::new(0) }; MOST];
+        assert_eq!(takes_them(), [true, true], "premise");
+        let place = Place::take_from(&LEADERS, &AtomicBool::new(false));
+        assert_eq!(takes_them(), [false, false]);
+        drop(place);
+        assert_eq!(takes_them(), [true, true]);
+    }
 }
