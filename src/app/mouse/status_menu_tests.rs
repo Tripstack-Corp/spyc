@@ -11,6 +11,7 @@ use super::tests::{at, click, menu_in};
 use crate::app::state::{Focus, ProjectId, Side, ZoomTarget};
 use crate::app::{App, Effect};
 use crate::pane::AgentActivity;
+use crate::pane::jar::test_dir::TestDir;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -24,14 +25,19 @@ const HEIGHT: u16 = 24;
 /// Run `body` over a fresh state root, in a canonical temp dir, with mouse
 /// reporting on, as a click needs it.
 fn with_mouse(body: impl FnOnce(&Path)) {
+    with_mouse_and_jars(|base, _| body(base));
+}
+
+/// [`with_mouse`], with the directory its tabs' stand-in jars go in.
+fn with_mouse_and_jars(body: impl FnOnce(&Path, &TestDir)) {
     let _lock = crate::mouse_test_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = TestDir::new("js");
     let base = std::fs::canonicalize(tmp.path()).unwrap();
     let state = base.join("state");
     std::fs::create_dir_all(&state).unwrap();
     crate::state::with_state_root(&state, || {
         crate::set_mouse_capture_for_test(true);
-        body(&base);
+        body(&base, &tmp);
         crate::set_mouse_capture_for_test(false);
     });
 }
@@ -249,8 +255,9 @@ fn a_right_click_on_a_label_goes_there_and_its_close_closes_that_project() {
 /// While an agent is waiting on the user, the menu offers going to it.
 #[test]
 fn a_projects_menu_offers_the_agent_that_needs_you_while_one_waits() {
-    with_mouse(|base| {
+    with_mouse_and_jars(|base, jars| {
         let (mut app, ids) = projects(base, &["alpha", "bravo"], 120);
+        app.take_stand_in_jars(jars);
         let home = base.join("bravo");
         app.open_tab_in_project(ids[1], &home);
         app.as_project(ids[1], |app| {
@@ -592,12 +599,12 @@ fn the_git_segments_diff_row_opens_the_branchs_diff() {
 
 /// An App over `work/` with a `cat` tab that spyc takes for claude, the
 /// keyboard in the file list.
-fn app_with_agent(base: &Path) -> App {
+fn app_with_agent(base: &Path, jars: &TestDir) -> App {
     let dir = base.join("work");
     std::fs::create_dir_all(&dir).unwrap();
-    let mut app = App::test_app(dir);
+    let mut app = App::test_app_in_jars(dir, jars);
     app.view.term_size = (120, HEIGHT);
-    app.open_pane_tab("cat");
+    app.open_landed_tab("cat");
     app.runtime
         .project_mut()
         .pane_tabs
@@ -613,8 +620,8 @@ fn app_with_agent(base: &Path) -> App {
 /// its active tab's menu: the rows `^a .` opens.
 #[test]
 fn a_right_click_on_the_agent_segment_opens_the_active_tabs_menu() {
-    with_mouse(|base| {
-        let mut app = app_with_agent(base);
+    with_mouse_and_jars(|base, jars| {
+        let mut app = app_with_agent(base, jars);
         let label = app
             .runtime
             .project()
@@ -642,8 +649,8 @@ fn a_right_click_on_the_agent_segment_opens_the_active_tabs_menu() {
 /// A click on the agent segment gives the pane the keyboard.
 #[test]
 fn a_click_on_the_agent_segment_focuses_the_pane() {
-    with_mouse(|base| {
-        let mut app = app_with_agent(base);
+    with_mouse_and_jars(|base, jars| {
+        let mut app = app_with_agent(base, jars);
         let segment = on_bar(&mut app, "\u{f120}");
 
         click(&mut app, segment);
@@ -1009,9 +1016,10 @@ fn the_path_still_opens_the_leader_and_the_bar_still_selects() {
 /// the message and goes nowhere.
 #[test]
 fn a_label_no_longer_drawn_is_no_target() {
-    with_mouse(|base| {
+    with_mouse_and_jars(|base, jars| {
         let (mut app, ids) = projects(base, &["alpha", "bravo"], 120);
-        app.open_pane_tab("cat");
+        app.take_stand_in_jars(jars);
+        app.open_landed_tab("cat");
         app.set_pane_focus(false);
         let label = on_bar(&mut app, "bravo");
         app.state.active_project_mut().pane.zoom = ZoomTarget::BottomPane;

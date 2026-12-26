@@ -16,7 +16,8 @@
 //! Single regular files and directory trees use the same shape so
 //! there's only one read/write code path. tar's `HeaderMode::Complete`
 //! captures mode bits (chmod), mtime, and (best-effort) UID/GID;
-//! restore opts in to `set_preserve_permissions(true)` and
+//! restore (`fs::ops::unpack_new`) opts in to
+//! `set_preserve_permissions(true)` and
 //! `set_preserve_mtime(true)`. Symlinks are preserved as symlinks.
 //! xattrs / ACLs / macOS resource forks are NOT preserved — adding
 //! them later requires PAX extensions in the tar header and is
@@ -247,24 +248,19 @@ impl Graveyard {
         Ok(entry)
     }
 
-    /// Restore `entry`'s tarball into `dest_dir`. Refuses to
-    /// overwrite existing files (`set_overwrite(false)`) — caller
-    /// can flash a clear error and let the user pick a different
-    /// destination. Preserves mode bits and mtime.
+    /// Restore `entry`'s tarball into `dest_dir`: all of it, once it
+    /// is unpacked beside its place, or none. Refuses to overwrite
+    /// existing files — caller can flash a clear error and let the
+    /// user pick a different destination. Preserves mode bits and
+    /// mtime.
     pub fn restore(entry: &Entry, dest_dir: &Path) -> std::io::Result<()> {
         let dir = graveyard_dir()
             .ok_or_else(|| std::io::Error::other("no $HOME / $XDG_STATE_HOME for graveyard"))?;
         let tar_path = dir.join(format!("{}.tar.zst", entry.id));
         let (tar_file, _) = crate::state::private::open_stored(&tar_path)?;
         let zstd_reader = zstd::stream::read::Decoder::new(tar_file)?;
-        let mut archive = tar::Archive::new(zstd_reader);
-        archive.set_preserve_permissions(true);
-        archive.set_preserve_mtime(true);
-        // Don't clobber: if a path under dest_dir already exists,
-        // tar errors and we surface the failure to the user.
-        archive.set_overwrite(false);
         std::fs::create_dir_all(dest_dir)?;
-        archive.unpack(dest_dir)
+        crate::fs::ops::unpack_new(zstd_reader, &entry.filename, dest_dir)
     }
 
     /// Delete `entry`'s spyc artifacts (.json and .tar.zst). Used
@@ -581,6 +577,146 @@ mod tests {
                 "DO NOT OVERWRITE",
                 "existing file was clobbered"
             );
+        });
+    }
+
+    fn set_mode(at: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    fn mode_of(at: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::symlink_metadata(at).unwrap().permissions().mode() & 0o7777
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let there = std::fs::read_dir(dir).unwrap();
+        let mut names: Vec<String> = there
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// An entry of a folder `proj` with `a.txt` and `sub/b.txt`, once `also` has
+    /// done more to it, and a folder to restore it to.
+    fn removed_folder(also: impl FnOnce(&Path)) -> (Entry, tempfile::TempDir) {
+        let work = tempdir().unwrap();
+        let proj = work.path().join("proj");
+        std::fs::create_dir_all(proj.join("sub")).unwrap();
+        std::fs::write(proj.join("a.txt"), "alpha").unwrap();
+        std::fs::write(proj.join("sub/b.txt"), "beta").unwrap();
+        also(&proj);
+        let entry = Graveyard::write_entry(&proj).unwrap();
+        set_mode(&proj, 0o755);
+        set_mode(&proj.join("sub"), 0o755);
+        (entry, tempdir().unwrap())
+    }
+
+    /// Modes, a read-only folder's too, times and links are as they were.
+    #[test]
+    fn a_restored_folder_has_its_modes_times_and_links() {
+        crate::state::with_state_root(fresh_root().path(), || {
+            let then = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+            let (entry, dest) = removed_folder(|proj| {
+                std::os::unix::fs::symlink("sub/b.txt", proj.join("link")).unwrap();
+                std::os::unix::fs::symlink("nowhere", proj.join("dangling")).unwrap();
+                let a = std::fs::File::options()
+                    .write(true)
+                    .open(proj.join("a.txt"));
+                a.unwrap().set_modified(then).unwrap();
+                set_mode(&proj.join("a.txt"), 0o640);
+                set_mode(&proj.join("sub"), 0o500);
+                set_mode(proj, 0o555);
+            });
+            Graveyard::restore(&entry, dest.path()).unwrap();
+            let proj = dest.path().join("proj");
+            let modes = [&proj, &proj.join("sub"), &proj.join("a.txt")].map(|at| mode_of(at));
+            set_mode(&proj, 0o755);
+            set_mode(&proj.join("sub"), 0o755);
+            assert_eq!(modes, [0o555, 0o500, 0o640]);
+            let link = |name| std::fs::read_link(proj.join(name)).unwrap();
+            assert_eq!(link("link"), Path::new("sub/b.txt"));
+            assert_eq!(link("dangling"), Path::new("nowhere"));
+            let a = std::fs::metadata(proj.join("a.txt")).unwrap();
+            assert_eq!(a.modified().unwrap(), then);
+            assert_eq!(names(dest.path()), ["proj"]);
+        });
+    }
+
+    /// A folder of that name there again takes what it hasn't got.
+    #[test]
+    fn a_folder_restored_over_one_of_its_name_joins_it() {
+        crate::state::with_state_root(fresh_root().path(), || {
+            let (entry, dest) = removed_folder(|proj| set_mode(proj, 0o555));
+            let proj = dest.path().join("proj");
+            std::fs::create_dir_all(proj.join("sub")).unwrap();
+            std::fs::write(proj.join("sub/new.txt"), "newer").unwrap();
+            Graveyard::restore(&entry, dest.path()).unwrap();
+            let mode = mode_of(&proj);
+            set_mode(&proj, 0o755);
+            assert_eq!(mode, 0o555);
+            assert_eq!(names(&proj), ["a.txt", "sub"]);
+            assert_eq!(names(&proj.join("sub")), ["b.txt", "new.txt"]);
+        });
+    }
+
+    /// One with a file of the same name in it is left as it was, with nothing added.
+    #[test]
+    fn a_folder_refused_for_one_file_adds_no_other() {
+        crate::state::with_state_root(fresh_root().path(), || {
+            let (entry, dest) = removed_folder(|_| {});
+            let proj = dest.path().join("proj");
+            std::fs::create_dir_all(proj.join("sub")).unwrap();
+            std::fs::write(proj.join("sub/b.txt"), "newer").unwrap();
+            let why = Graveyard::restore(&entry, dest.path()).unwrap_err();
+            assert_eq!(names(&proj), ["sub"], "{why}");
+            assert_eq!(names(&proj.join("sub")), ["b.txt"]);
+            let b = std::fs::read_to_string(proj.join("sub/b.txt")).unwrap();
+            assert_eq!(b, "newer");
+        });
+    }
+
+    /// One of which a part can't go in is left as it was too, and the cause is said.
+    #[test]
+    fn a_folder_that_cant_all_go_in_adds_nothing() {
+        crate::state::with_state_root(fresh_root().path(), || {
+            let (entry, dest) = removed_folder(|_| {});
+            let proj = dest.path().join("proj");
+            std::fs::create_dir_all(proj.join("sub")).unwrap();
+            set_mode(&proj.join("sub"), 0o555);
+            let why = Graveyard::restore(&entry, dest.path()).unwrap_err();
+            set_mode(&proj.join("sub"), 0o755);
+            assert!(why.to_string().contains("Permission denied"), "{why}");
+            assert_eq!(names(&proj), ["sub"], "{why}");
+            assert_eq!(names(&proj.join("sub")), [] as [&str; 0]);
+        });
+    }
+
+    /// A tarball that ends early, as one on a failing disk, leaves no part.
+    #[test]
+    fn a_restore_that_fails_part_way_leaves_nothing() {
+        crate::state::with_state_root(fresh_root().path(), || {
+            let (entry, dest) = removed_folder(|proj| {
+                // Bytes that hardly compress, over many of its blocks.
+                let mut n = 1u64;
+                let more: Vec<u8> = std::iter::repeat_with(|| {
+                    n = n.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                    n.to_le_bytes()[7]
+                })
+                .take(1 << 20)
+                .collect();
+                std::fs::write(proj.join("sub/more"), more).unwrap();
+            });
+            let tar = graveyard_dir()
+                .unwrap()
+                .join(format!("{}.tar.zst", entry.id));
+            let whole = std::fs::metadata(&tar).unwrap().len();
+            let file = std::fs::File::options().write(true).open(&tar).unwrap();
+            file.set_len(whole / 2).unwrap();
+            assert!(Graveyard::restore(&entry, dest.path()).is_err());
+            assert_eq!(names(dest.path()), [] as [&str; 0]);
         });
     }
 

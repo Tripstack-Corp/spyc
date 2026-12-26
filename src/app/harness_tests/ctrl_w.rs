@@ -4,8 +4,10 @@
 //! hands a focused pane's `^w` to its program. Each case presses its keys
 //! through `handle_key` and reads what the pane's program received.
 
+use super::jar_start::short_dir;
 use super::*;
 use crate::app::effect::PaneTarget;
+use crate::pane::jar::test_dir::TestDir;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -59,7 +61,7 @@ fn press(app: &mut App, keys: &[KeyEvent]) {
 
 /// A spyc with a pane tab, the keyboard on it, whose program writes every byte
 /// it receives to `dir/got`, the terminal's line editing off.
-fn raw_reader(dir: &Path) -> App {
+fn raw_reader(dir: &TestDir) -> App {
     let script = dir.join("reader.sh");
     std::fs::write(
         &script,
@@ -69,8 +71,8 @@ fn raw_reader(dir: &Path) -> App {
         ),
     )
     .unwrap();
-    let mut app = App::test_app(dir.to_path_buf());
-    assert!(app.open_pane_tab_in(&format!("/bin/sh '{}'", script.display()), dir));
+    let mut app = App::test_app_in_jars(dir.to_path_buf(), dir);
+    assert!(app.open_landed_tab_in(&format!("/bin/sh '{}'", script.display()), dir));
     app.set_pane_focus(true);
     let mut patience = crate::patience::Patience::new("the reader to start");
     loop {
@@ -110,9 +112,9 @@ fn sent(app: &mut App, dir: &Path, keys: &[KeyEvent]) -> Vec<u8> {
 /// `^w`: the program gets `^w` (`0x17`) and `^a` (`0x01`) as typed.
 #[test]
 fn each_prefix_sends_itself_to_the_program() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let dir = tmp.path();
+        let dir = &tmp;
         let mut app = raw_reader(dir);
         assert_eq!(
             sent(&mut app, dir, &[ctrl('w'), ctrl('w')]),
@@ -130,16 +132,16 @@ fn each_prefix_sends_itself_to_the_program() {
 /// before the cursor as a shell's does.
 #[test]
 fn ctrl_w_ctrl_w_deletes_the_word_before_the_cursor() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let got = dir.join("got.txt");
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         let cmd = format!(
             "cat > {}",
             crate::shell::shell_quote(&got.to_string_lossy())
         );
-        assert!(app.open_pane_tab_in(&cmd, &dir));
+        assert!(app.open_landed_tab_in(&cmd, &dir));
         app.set_pane_focus(true);
         let typed: Vec<KeyEvent> = "one two".chars().map(key).collect();
         press(&mut app, &typed);
@@ -155,9 +157,9 @@ fn ctrl_w_ctrl_w_deletes_the_word_before_the_cursor() {
 #[test]
 fn with_ctrl_w_prefix_off_ctrl_w_reaches_the_program() {
     for (on, want) in [(false, vec![0x17]), (true, vec![])] {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = short_dir();
         crate::state::with_state_root(tmp.path(), || {
-            let dir = tmp.path();
+            let dir = &tmp;
             let mut app = raw_reader(dir);
             with_config(&mut app, dir, &format!("[pane]\nctrl_w_prefix = {on}\n"));
             assert_eq!(
@@ -175,11 +177,11 @@ fn with_ctrl_w_prefix_off_ctrl_w_reaches_the_program() {
 /// prefix, since no program there could receive it. `config` is the user's
 /// `.spycrc.toml`.
 fn ctrl_a_chords_work_as_before(config: &str) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let dir = tmp.path();
+        let dir = &tmp;
         let mut app = raw_reader(dir);
-        assert!(app.open_pane_tab_in("cat", dir));
+        assert!(app.open_landed_tab_in("cat", dir));
         app.set_pane_focus(true);
         with_config(&mut app, dir, config);
         assert_eq!(active_tab(&mut app), 1, "premise: the second tab is active");

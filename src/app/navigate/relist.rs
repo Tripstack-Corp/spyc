@@ -1,15 +1,17 @@
 //! Reading a column's folder again, on a worker, where a change in it may have
 //! gone unheard (#60): on the way back to a project, at `^L`, where the watcher
-//! dropped events, and between a folder's read and the watch on it.
+//! dropped events, and between a folder's read and the watch on it. And where
+//! one was heard in the column without the keyboard.
 //!
 //! That last gap is there each time a column goes to a folder outside the one
 //! it was in, since the watch follows the column and may take a while to walk a
 //! large tree. So the watcher says when it listens
-//! ([`WatchNote::Listening`](crate::app::watch::WatchNote::Listening)), and the
-//! worker then compares the folder's own time with the one it had before it was
-//! read, and reads the names again only where the two differ. An edit to a file
-//! there leaves the folder's time as it was: the new size shows at the next
-//! refresh.
+//! ([`WatchNote::Listening`](crate::app::watch::WatchNote::Listening)), by the
+//! number it was asked with, as its word on a folder may come after the column
+//! has left it and gone back. A worker then compares the folder's own time with
+//! the one it had before it was read, and reads the names again only where the
+//! two differ. An edit to a file there leaves the folder's time as it was: the
+//! new size shows at the next refresh.
 //!
 //! One read of a folder is out at a time, so a disk that doesn't answer has one
 //! thread waiting on it however often it is asked for.
@@ -112,6 +114,24 @@ impl App {
     pub(in crate::app) fn reread_columns(&mut self) {
         for side in self.state.active_sides() {
             if self.state.dir_on_disk(side).is_some() && !self.state.col(side).unread {
+                self.reread(side, Reread::Always);
+            }
+        }
+    }
+
+    /// The watcher's refresh, for a column without the keyboard: read each
+    /// again in which a change was heard. Its git markers are walked at the next
+    /// poll, which the change flagged them for. The one with the keyboard has a
+    /// read of its own (`App::spawn_listing_refresh`).
+    pub(in crate::app) fn reread_heard(&mut self) {
+        let focused = self.state.focused_side();
+        for side in self.state.active_sides() {
+            let col = self.state.col_mut(side);
+            if !std::mem::take(&mut col.heard) || side == focused || col.unread {
+                continue;
+            }
+            let dir = col.listing.dir.clone();
+            if !self.state.mounts.contains(&dir) && !self.state.mounts.is_reading_again(&dir) {
                 self.reread(side, Reread::Always);
             }
         }

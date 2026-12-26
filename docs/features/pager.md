@@ -146,9 +146,14 @@ conflict names each side's commit.
   the viewport is too narrow; a no-op for blame
 - All pager keys work: `/` search, `:N` jump, visual yank,
   buffer history
+- A view opens plain, its added and removed lines tinted, and its syntax
+  colours and changed-word marks follow a part at a time, the part on the
+  screen first. You can move, search, select and copy meanwhile: a part
+  that lands moves nothing. A view closed before it has all its colours
+  comes back from the buffer history (`[b`, `gp`) as it was
 - A view that takes more than a quarter second to build opens on a
   loader: a large pepper with heat running along it, what the build is
-  doing ("reading the changes", then "highlighting 312 / 1204 files" with
+  doing ("reading the changes", then "laying out 312 / 1204 files" with
   a bar), and how long it has run. The view replaces it when it is ready,
   and `Esc` or `q` closes it and stops the build
 

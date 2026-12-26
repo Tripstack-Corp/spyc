@@ -27,12 +27,14 @@ use std::path::PathBuf;
 
 #[cfg(target_os = "linux")]
 pub fn cwd_for_pid(pid: u32) -> Option<PathBuf> {
+    crate::reads_here::reading();
     std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
 }
 
 #[cfg(target_os = "macos")]
 pub fn cwd_for_pid(pid: u32) -> Option<PathBuf> {
     use sysinfo_crate::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    crate::reads_here::reading();
     let pid = Pid::from_u32(pid);
     let mut sys = System::new();
     // Scope the refresh to this one pid and to `cwd` alone — the default

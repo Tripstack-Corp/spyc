@@ -4,6 +4,7 @@
 
 use super::jar_start::{built_jar, end, jar_app, land, short_dir, tabs};
 use super::*;
+use crate::pane::jar::test_dir::TestDir;
 
 /// Escapes, a C1 CSI, a bidi override, a zero-width space, an isolate,
 /// combining marks and wide characters.
@@ -33,9 +34,15 @@ fn shown_cleaned(text: &str) {
 }
 
 /// An app with a `cat` tab in `dir`, labelled `label`.
-fn relabelled(dir: &std::path::Path, label: &str) -> App {
-    let mut app = App::test_app(dir.to_path_buf());
-    assert!(app.open_pane_tab_in("cat", dir));
+fn relabelled(jars: &TestDir, dir: &std::path::Path, label: &str) -> App {
+    let mut app = App::test_app_in_jars(dir.to_path_buf(), jars);
+    assert!(app.open_landed_tab_in("cat", dir));
+    relabel(&mut app, label);
+    app
+}
+
+/// Label the active tab `label`.
+fn relabel(app: &mut App, label: &str) {
     app.runtime
         .project_mut()
         .pane_tabs
@@ -43,7 +50,6 @@ fn relabelled(dir: &std::path::Path, label: &str) -> App {
         .unwrap()
         .active_info_mut()
         .relabel(label);
-    app
 }
 
 /// A path holding [`HOSTILE`], hundreds of columns long, ending in its
@@ -111,11 +117,11 @@ fn detach_tab_names_the_tab_cleaned() {
 /// `app::harness_tests::mcp_answers`).
 #[test]
 fn a_status_reports_answer_names_the_tab_whole() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let label = hostile();
-        let mut app = relabelled(&dir, &label);
+        let mut app = relabelled(&tmp, &dir, &label);
         let answer = app.execute_mcp_command(crate::mcp_cmd::McpCommand::ReportStatus {
             pane_id: None,
             pane: None,
@@ -138,11 +144,11 @@ fn a_status_reports_answer_names_the_tab_whole() {
 /// shows it cleaned.
 #[test]
 fn agent_registry_shows_a_claims_tab_cleaned() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let label = hostile();
-        let mut app = relabelled(&dir, &label);
+        let mut app = relabelled(&tmp, &dir, &label);
         let answer = app.execute_mcp_command(crate::mcp_cmd::McpCommand::RegisterScope {
             pane_id: None,
             pane: None,
@@ -185,10 +191,10 @@ fn a_tab_label_is_kept_as_given_and_shown_cleaned() {
 /// `^a j` names the tab it gives the keyboard to cleaned and cut.
 #[test]
 fn a_focus_hint_names_the_tab_cleaned() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = relabelled(&dir, &hostile());
+        let mut app = relabelled(&tmp, &dir, &hostile());
         app.set_pane_focus(false);
         app.state.flash = None;
         app.apply(&crate::keymap::Action::PaneFocusDown)
@@ -206,10 +212,10 @@ fn a_focus_hint_names_the_tab_cleaned() {
 /// `^a .` titles the tab's menu with its label cleaned and cut.
 #[test]
 fn a_tabs_menu_is_titled_with_its_label_cleaned() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = relabelled(&dir, &hostile());
+        let mut app = relabelled(&tmp, &dir, &hostile());
         app.view.term_size = (200, 50);
         app.open_tab_menu();
         let title = app
@@ -225,10 +231,10 @@ fn a_tabs_menu_is_titled_with_its_label_cleaned() {
 /// What a quit says of each jar names its tab cleaned and cut.
 #[test]
 fn a_quit_names_each_jars_tab_cleaned() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let app = relabelled(&dir, &hostile());
+        let app = relabelled(&tmp, &dir, &hostile());
         let named: Vec<String> = app.jar_hosts().map(|(what, _)| what).collect();
         assert_eq!(named.len(), 1, "{named:?}");
         shown_cleaned(&named[0]);
@@ -238,11 +244,11 @@ fn a_quit_names_each_jars_tab_cleaned() {
 /// A tab's end is noted with its label cleaned and cut, and how it ended.
 #[test]
 fn a_tabs_end_is_noted_with_its_label_cleaned() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = App::test_app(dir.clone());
-        assert!(app.open_pane_tab_in("true", &dir));
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+        assert!(app.open_landed_tab_in("true", &dir));
         app.runtime
             .project_mut()
             .pane_tabs
@@ -272,11 +278,11 @@ fn a_tabs_end_is_noted_with_its_label_cleaned() {
 /// columns, a path keeping its end, in scroll mode's capitals too.
 #[test]
 fn the_tab_bar_shows_a_hostile_label_cleaned_and_cut() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         for label in [hostile(), hostile_path()] {
-            let mut app = relabelled(&dir, &label);
+            let mut app = relabelled(&tmp, &dir, &label);
             let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
             assert_eq!(
                 tabs.active_info()
@@ -313,11 +319,11 @@ fn the_tab_bar_shows_a_hostile_label_cleaned_and_cut() {
 /// and the `-r` picker's row shows it cleaned and cut.
 #[test]
 fn a_saved_session_keeps_the_label_and_the_picker_shows_it_cleaned() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let label = hostile();
-        let mut app = relabelled(&dir, &label);
+        let mut app = relabelled(&tmp, &dir, &label);
         let mut saved = app.build_manifest();
         left_by_a_gone_spyc(&mut saved);
         assert_eq!(saved.projects[0].tabs[0].label, label, "the manifest");
@@ -364,7 +370,9 @@ fn a_restore_brings_the_label_back_as_given() {
         .enumerate()
     {
         crate::state::with_state_root(&dir.join(format!("state-{i}")), || {
-            let mut app = relabelled(&dir, &label);
+            let mut app = App::test_app(dir.clone());
+            assert!(app.open_pane_tab_in("cat", &dir));
+            relabel(&mut app, &label);
             let mut saved = app.build_manifest();
             left_by_a_gone_spyc(&mut saved);
             crate::state::sessions::save_session(&saved).unwrap();
@@ -416,9 +424,9 @@ fn reported_at(app: &mut App) -> std::time::Instant {
 /// A blocked agent's ping names its tab cleaned.
 #[test]
 fn a_ping_names_the_tab_cleaned() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = super::agent_readiness::agent_app(tmp.path(), "claude");
+        let mut app = super::agent_readiness::agent_app(&tmp, tmp.path(), "claude");
         tabs(&mut app).active_info_mut().relabel(&hostile());
         let prompt = serde_json::json!({"hook_event_name": "UserPromptSubmit", "prompt": "p"});
         hook(&mut app, "working", &prompt);
@@ -448,10 +456,10 @@ fn a_ping_names_the_tab_cleaned() {
 /// An agent's MCP connection is noted with its tab cleaned and cut.
 #[test]
 fn an_mcp_connection_is_noted_with_its_tab_cleaned() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = relabelled(&dir, &hostile());
+        let mut app = relabelled(&tmp, &dir, &hostile());
         let id = tabs(&mut app).active_info().id.clone();
         app.execute_mcp_command(crate::mcp_cmd::McpCommand::ConnectionInitialized {
             conn: 7,

@@ -3,8 +3,10 @@
 //! legacy encoding spyc sends everyone else would give it a newline; one that
 //! asks for key releases (flag 2) gets them, and no other program does.
 
+use super::jar_start::short_dir;
 use super::*;
 use crate::app::effect::{PaneInput, PaneTarget};
+use crate::pane::jar::test_dir::TestDir;
 use crossterm::event::KeyEventKind;
 use std::time::{Duration, Instant};
 
@@ -47,25 +49,25 @@ fn release(app: &mut App, code: KeyCode, mods: KeyModifiers) {
 }
 
 /// A pane running `script`, with its first line of output seen.
-fn pane_running(dir: &std::path::Path, script: &str) -> App {
+fn pane_running(jars: &TestDir, dir: &std::path::Path, script: &str) -> App {
     let path = dir.join("kitty.sh");
     std::fs::write(&path, script).unwrap();
-    let mut app = App::test_app(dir.to_path_buf());
-    assert!(app.open_pane_tab_in(&format!("sh {}", path.display()), dir));
+    let mut app = App::test_app_in_jars(dir.to_path_buf(), jars);
+    assert!(app.open_landed_tab_in(&format!("sh {}", path.display()), dir));
     wait_for(&mut app, "ready");
     app
 }
 
 #[test]
 fn a_program_that_pushes_the_flags_gets_kitty_keys() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let script = dir.join("kitty.sh");
         // `exec` keeps the pushing process the pane's foreground group.
         std::fs::write(&script, "printf '\\033[>1uready\\n'\nexec cat -v\n").unwrap();
-        let mut app = App::test_app(dir.clone());
-        assert!(app.open_pane_tab_in(&format!("sh {}", script.display()), &dir));
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+        assert!(app.open_landed_tab_in(&format!("sh {}", script.display()), &dir));
         wait_for(&mut app, "ready");
         press(&mut app, KeyCode::Enter, KeyModifiers::SHIFT);
         // The terminal's echo shows the escape as `^[[13;2u`.
@@ -76,10 +78,10 @@ fn a_program_that_pushes_the_flags_gets_kitty_keys() {
 /// Flag 2: a held key comes as repeats, and letting it go as a release.
 #[test]
 fn a_program_that_asks_for_key_releases_gets_them() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = pane_running(&dir, "printf '\\033[>3uready\\n'\nexec cat -v\n");
+        let mut app = pane_running(&tmp, &dir, "printf '\\033[>3uready\\n'\nexec cat -v\n");
         assert!(app.key_releases_wanted(), "the program asked");
         release(&mut app, KeyCode::Char('a'), KeyModifiers::NONE);
         wait_for(&mut app, "[97;1:3u");
@@ -102,10 +104,14 @@ fn a_program_that_asks_for_key_releases_gets_them() {
 #[test]
 fn a_release_reaches_no_program_that_did_not_ask() {
     for push in ["", "\\033[>1u"] {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = short_dir();
         crate::state::with_state_root(&tmp.path().join("state"), || {
             let dir = std::fs::canonicalize(tmp.path()).unwrap();
-            let mut app = pane_running(&dir, &format!("printf '{push}ready\\n'\nexec cat -v\n"));
+            let mut app = pane_running(
+                &tmp,
+                &dir,
+                &format!("printf '{push}ready\\n'\nexec cat -v\n"),
+            );
             assert!(!app.key_releases_wanted(), "{push:?}");
             release(&mut app, KeyCode::Char('x'), KeyModifiers::NONE);
             press(&mut app, KeyCode::Char('y'), KeyModifiers::NONE);
@@ -122,10 +128,11 @@ fn a_release_reaches_no_program_that_did_not_ask() {
 /// A program that pops its flags stops wanting releases.
 #[test]
 fn releases_stop_when_the_program_pops_its_flags() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let mut app = pane_running(
+            &tmp,
             &dir,
             "printf '\\033[>3uready\\n'\nread x\nprintf '\\033[<upopped\\n'\nexec cat\n",
         );
@@ -139,10 +146,10 @@ fn releases_stop_when_the_program_pops_its_flags() {
 /// A release is never typing: Enter let go doesn't send the prompt.
 #[test]
 fn a_release_never_counts_as_typing() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = pane_running(&dir, "printf '\\033[>3uready\\n'\nexec cat\n");
+        let mut app = pane_running(&tmp, &dir, "printf '\\033[>3uready\\n'\nexec cat\n");
         press(&mut app, KeyCode::Char('h'), KeyModifiers::NONE);
         press(&mut app, KeyCode::Char('i'), KeyModifiers::NONE);
         release(&mut app, KeyCode::Enter, KeyModifiers::NONE);
@@ -156,12 +163,12 @@ fn a_release_never_counts_as_typing() {
 /// nowhere when spyc would have taken the press itself.
 #[test]
 fn a_release_goes_where_its_press_would() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         // Not a shell, so `^z` is spyc's.
-        let mut app = App::test_app(dir.clone());
-        assert!(app.open_pane_tab_in("cat", &dir));
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+        assert!(app.open_landed_tab_in("cat", &dir));
         let up = |code, mods| KeyEvent::new_with_kind(code, mods, KeyEventKind::Release);
         let a = up(KeyCode::Char('a'), KeyModifiers::NONE);
 
@@ -211,10 +218,10 @@ fn a_release_goes_where_its_press_would() {
 /// press of that key the program gets, and its release too.
 #[test]
 fn a_pane_chords_last_key_is_let_go_to_spyc() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = pane_running(&dir, "printf '\\033[>3uready\\n'\nexec cat\n");
+        let mut app = pane_running(&tmp, &dir, "printf '\\033[>3uready\\n'\nexec cat\n");
         assert!(app.key_releases_wanted());
         app.state.active_project_mut().focus = state::Focus::Pane;
         let down = |code, mods| KeyEvent::new_with_kind(code, mods, KeyEventKind::Press);
@@ -246,10 +253,11 @@ fn a_pane_chords_last_key_is_let_go_to_spyc() {
 /// the program's.
 #[test]
 fn a_key_spyc_took_is_forgotten_once_no_program_wants_releases() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         let mut app = pane_running(
+            &tmp,
             &dir,
             "printf '\\033[>3uready\\n'\nread x\nprintf '\\033[<upopped\\n'\nread y\nprintf '\\033[>3uagain\\n'\nexec cat\n",
         );

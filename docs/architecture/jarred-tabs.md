@@ -287,7 +287,10 @@ setting alike: nothing decides what a build does by its version
   having made no process (a failed spawn reaps the child it forked), says
   nothing ran, and that tab reads `None` (the owner's (B)). So does the end of
   a jar no owner had asked for its program, by its start's mark
-  (`jar-asked-on-disk-first`), once `jar::spawn` has reaped it (#2532).
+  (`jar-asked-on-disk-first`), once `jar::spawn` has reaped it (#2532), and of
+  one that refused its first owner with reason 0, which a jar gives an owner
+  only where its program's start made no process, as in a directory that has
+  gone (`a_jar_refuses_an_owner_unspecified_only_where_its_program_didnt_start`).
   Nothing else calls `Forget::nothing_ran`.
   A start refused beside the tab's program, or what it left, started nothing,
   so its stand-in looks on for that program (`JarFacts::looks_for`, #1910),

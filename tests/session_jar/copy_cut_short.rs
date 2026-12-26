@@ -1,7 +1,7 @@
 //! A spyc that ends, or is killed, while its `c` runs: what is left where the copy
 //! was going.
 
-use super::read_back::{SPYC, pauses};
+use super::read_back::{SPYC, a_frame_shows, pauses, wait_shown};
 use super::*;
 use rustix::process::Signal;
 
@@ -36,12 +36,14 @@ fn started(dirs: &Dirs, env: &[(&str, &Path)]) -> Attached {
 }
 
 /// A spyc whose `c` of `big.txt` over the one in `dest` has its file copied, and
-/// not yet in place.
+/// not yet in place. Told to end, it waits for the copy's folder to go, however long
+/// that takes.
 fn copying(dirs: &Dirs) -> (Attached, spyc_jar::pause::Gate) {
     let pauses = pauses(dirs, POINT);
     let env: &[(&str, &Path)] = &[
         ("SPYC_PAUSE", Path::new(POINT)),
         ("SPYC_PAUSE_DIR", &pauses),
+        ("SPYC_END_UNTIMED", Path::new("1")),
     ];
     let spyc = started(dirs, env);
     // Folders are listed first.
@@ -92,6 +94,43 @@ fn a_terminated_spyc_takes_its_copys_folder_along() {
     only_the_old_file(&signalled(Signal::TERM).1);
 }
 
+/// What `^d` in a plain spyc says of a copy, which doesn't go with the session.
+const CUT_SHORT: &str = "is still running and would be cut short";
+
+/// `^d` in a plain spyc hands the session over and its process ends, the copy with
+/// it: it asks, and with a no the copy goes on.
+#[test]
+fn a_detach_asks_and_a_no_lets_the_copy_finish() {
+    let (dirs, dest) = project();
+    let (mut spyc, held) = copying(&dirs);
+    spyc.type_keys(b"\x04");
+    wait_shown(&spyc, "it asks", CUT_SHORT);
+    let asked = spyc.text().len();
+    spyc.type_keys(b"n");
+    // A key clears what is said, so the copy's word comes only once this one is in.
+    eventually("the question goes", || {
+        a_frame_shows(&spyc.text(), asked, "Enter open")
+    });
+    drop(held);
+    wait_shown(&spyc, "the copy is done", "copied 1 item");
+    assert_eq!(names(&dest), ["big.txt"]);
+    assert_eq!(std::fs::read_to_string(dest.join("big.txt")).unwrap(), NEW);
+    spyc.quit_spyc();
+}
+
+#[test]
+fn a_detach_agreed_to_takes_its_copys_folder_along() {
+    let (dirs, dest) = project();
+    let _sessions = EndSessions(&dirs);
+    let (mut spyc, _held) = copying(&dirs);
+    assert!(made_in(&dest).is_some(), "premise");
+    spyc.type_keys(b"\x04");
+    wait_shown(&spyc, "it asks", CUT_SHORT);
+    spyc.type_keys(b"y");
+    assert!(spyc.exit().success(), "{:?}", spyc.text());
+    only_the_old_file(&dest);
+}
+
 /// Finder's Locked: a clone has it before spyc takes it off.
 #[cfg(target_os = "macos")]
 #[test]
@@ -124,7 +163,7 @@ fn the_next_copy_there_takes_what_a_killed_spyc_left() {
     spyc.type_keys(b"j");
     eventually("on the file", || dirs.context_shows("big.txt"));
     spyc.type_keys(b"cdest\r");
-    spyc.wait_for("the copy is done", "copied 1 item");
+    wait_shown(&spyc, "the copy is done", "copied 1 item");
     assert_eq!(names(&dest), ["big.txt"]);
     assert_eq!(std::fs::read_to_string(dest.join("big.txt")).unwrap(), NEW);
     spyc.quit_spyc();
@@ -141,11 +180,11 @@ fn a_copy_there_leaves_what_another_spyc_is_still_writing() {
     second.type_keys(b"jj");
     eventually("on the other file", || dirs.context_shows("other.txt"));
     second.type_keys(b"cdest\r");
-    second.wait_for("the copy is done", "copied 1 item");
+    wait_shown(&second, "the copy is done", "copied 1 item");
     assert_eq!(made_in(&dest), Some(running.clone()));
     assert_eq!(names(&running), had);
     drop(held);
-    first.wait_for("the first is done", "copied 1 item");
+    wait_shown(&first, "the first is done", "copied 1 item");
     assert_eq!(names(&dest), ["big.txt", "other.txt"]);
     assert_eq!(std::fs::read_to_string(dest.join("big.txt")).unwrap(), NEW);
     second.quit_spyc();

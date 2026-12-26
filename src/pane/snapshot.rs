@@ -123,6 +123,14 @@ impl TerminalScreen for ScreenSnapshot {
         out.push_str(&self.text[cell.start..cell.end]);
         true
     }
+    fn read_row(&self, row: u16, mut cell: impl FnMut(u16, CellStyle, &str)) {
+        for col in 0..self.cols {
+            let Some(c) = self.cell(row, col) else {
+                return;
+            };
+            cell(col, c.style, &self.text[c.start..c.end]);
+        }
+    }
     fn contents(&self) -> String {
         (0..self.rows)
             .map(|row| {
@@ -246,6 +254,9 @@ mod tests {
             } else {
                 self.engine.screen().cell_text(row, col, out)
             }
+        }
+        fn read_row(&self, row: u16, cell: impl FnMut(u16, CellStyle, &str)) {
+            self.engine.screen().read_row(row, cell);
         }
         fn contents(&self) -> String {
             self.engine.screen().contents()

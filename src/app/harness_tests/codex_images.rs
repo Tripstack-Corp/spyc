@@ -1,4 +1,5 @@
 //! Image gallery and paste capture through the pane's actual App routes.
+use super::jar_start::short_dir;
 use super::*;
 use crate::app::image_ops;
 use crate::app::{PaneInput, PaneTarget};
@@ -10,6 +11,7 @@ fn launch(app: &mut App, cwd: &std::path::Path, home: &std::path::Path) {
     std::fs::create_dir_all(home).unwrap();
     let command = fake_agent(cwd, "codex").display().to_string();
     assert!(app.open_pane_tab_in_home(&command, cwd, Some(home)));
+    app.land_started_pane();
     agent_argv(cwd, "codex");
     app.runtime
         .project_mut()
@@ -23,10 +25,10 @@ fn launch(app: &mut App, cwd: &std::path::Path, home: &std::path::Path) {
 
 #[test]
 fn codex_image_paste_is_captured_alongside_the_original_key() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let cwd = tmp.path().canonicalize().unwrap();
-        let mut app = App::test_app(cwd.clone());
+        let mut app = App::test_app_in_jars(cwd.clone(), &tmp);
         launch(&mut app, &cwd, &cwd.join("home"));
         let paste = KeyEvent::new(KeyCode::Char('v'), KeyModifiers::CONTROL);
         let effects = app.handle_key(paste).unwrap();
@@ -76,11 +78,11 @@ fn codex_image_paste_is_captured_alongside_the_original_key() {
 
 #[test]
 fn codex_gallery_indexes_only_the_pinned_home_and_opens_its_attachment() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let cwd = tmp.path().canonicalize().unwrap();
         let home = cwd.join("correct");
-        let mut app = App::test_app(cwd.clone());
+        let mut app = App::test_app_in_jars(cwd.clone(), &tmp);
         launch(&mut app, &cwd, &home);
         for (home, label) in [(&home, "correct"), (&cwd.join("other"), "wrong")] {
             let day = home.join("sessions/2026/10/12");
@@ -132,10 +134,10 @@ fn land_capture(app: &mut App, tab_id: &str, epoch: u64) {
 
 #[test]
 fn a_late_clipboard_read_cannot_restore_unsent_images_after_enter_or_tab_close() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let cwd = tmp.path().canonicalize().unwrap();
-        let mut app = App::test_app(cwd.clone());
+        let mut app = App::test_app_in_jars(cwd.clone(), &tmp);
         launch(&mut app, &cwd, &cwd.join("home"));
         let tab_id = app
             .runtime
@@ -220,11 +222,11 @@ fn write_attachment(home: &std::path::Path, cwd: &std::path::Path) {
 
 #[test]
 fn gallery_worker_resolves_after_dispatch_using_the_captured_home() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let cwd = tmp.path().canonicalize().unwrap();
         let home = cwd.join("home");
-        let mut app = App::test_app(cwd.clone());
+        let mut app = App::test_app_in_jars(cwd.clone(), &tmp);
         launch(&mut app, &cwd, &home);
         let effects = app.open_image_gallery();
         let op = effects
@@ -251,11 +253,11 @@ fn gallery_worker_resolves_after_dispatch_using_the_captured_home() {
 
 #[test]
 fn gallery_worker_result_from_a_closed_popup_cannot_fill_a_reopened_one() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let cwd = tmp.path().canonicalize().unwrap();
         let home = cwd.join("home");
-        let mut app = App::test_app(cwd.clone());
+        let mut app = App::test_app_in_jars(cwd.clone(), &tmp);
         launch(&mut app, &cwd, &home);
         write_attachment(&home, &cwd);
         let old = app.open_image_gallery().transcript_index().unwrap().clone();
@@ -277,11 +279,11 @@ fn gallery_worker_result_from_a_closed_popup_cannot_fill_a_reopened_one() {
 
 #[test]
 fn gallery_worker_miss_keeps_unsent_images_and_reports_only_for_its_live_popup() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let cwd = tmp.path().canonicalize().unwrap();
         let home = cwd.join("home");
-        let mut app = App::test_app(cwd.clone());
+        let mut app = App::test_app_in_jars(cwd.clone(), &tmp);
         launch(&mut app, &cwd, &home);
         let tab_id = app
             .runtime
@@ -327,11 +329,11 @@ fn gallery_worker_miss_keeps_unsent_images_and_reports_only_for_its_live_popup()
 
 #[test]
 fn image_routing_follows_the_agent_in_a_shells_foreground() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let cwd = tmp.path().canonicalize().unwrap();
         let home = cwd.join("home");
-        let mut app = App::test_app(cwd.clone());
+        let mut app = App::test_app_in_jars(cwd.clone(), &tmp);
         launch(&mut app, &cwd, &home);
         write_attachment(&home, &cwd);
         let info = app

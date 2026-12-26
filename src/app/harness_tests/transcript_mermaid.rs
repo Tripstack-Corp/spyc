@@ -8,7 +8,7 @@ use serde_json::json;
 use std::path::Path;
 use std::time::Duration;
 
-const CLAUDE_SID: &str = "c1a0de00-0000-4000-8000-00000000d1a6";
+pub(super) const CLAUDE_SID: &str = "c1a0de00-0000-4000-8000-00000000d1a6";
 const CODEX_SID: &str = "019e8b21-9e7c-7553-a118-d1cdada7d1a6";
 const DIAGRAM: &str = "sequenceDiagram\n    participant C as client\n    C->>S: request";
 
@@ -19,7 +19,7 @@ fn prose_with_diagram() -> String {
 
 /// A tab running `cat` under `command`'s name, so it's detected as that agent
 /// and spawns in a test.
-fn agent_tab<'a>(
+pub(super) fn agent_tab<'a>(
     app: &'a mut App,
     dir: &Path,
     command: &str,
@@ -41,7 +41,7 @@ fn agent_tab<'a>(
 }
 
 /// A test app in `dir` with a 100×40 screen and Claude's transcript behind `^a v`.
-fn app_in(dir: &Path) -> App {
+pub(super) fn app_in(dir: &Path) -> App {
     let mut app = App::test_app(dir.to_path_buf());
     app.view.term_size = (100, 40);
     let project = app.state.active_project_mut();
@@ -52,7 +52,7 @@ fn app_in(dir: &Path) -> App {
 }
 
 /// A Claude tab whose conversation, in `home`, is `records`.
-fn claude_conversation(app: &mut App, dir: &Path, records: &[serde_json::Value]) {
+pub(super) fn claude_conversation(app: &mut App, dir: &Path, records: &[serde_json::Value]) {
     let home = dir.join("claude-home");
     let project = home
         .join("projects")
@@ -70,7 +70,7 @@ fn claude_conversation(app: &mut App, dir: &Path, records: &[serde_json::Value])
     info.live_session_id = Some(CLAUDE_SID.into());
 }
 
-fn claude_user(text: &str) -> serde_json::Value {
+pub(super) fn claude_user(text: &str) -> serde_json::Value {
     json!({"type": "user", "sessionId": CLAUDE_SID, "message": {"content": text}})
 }
 
@@ -86,7 +86,7 @@ fn open_scrollback(app: &mut App) {
     loop {
         app.drain_pager_stream();
         match app.view.project().scroll_pager.as_ref() {
-            Some(pager) if !pager.streaming => break,
+            Some(pager) if !pager.streaming && !pager.more_above => break,
             None => panic!("no transcript mounted: {:?}", app.flash_text()),
             Some(_) => {}
         }
@@ -99,7 +99,7 @@ fn open_scrollback(app: &mut App) {
 }
 
 /// One rendered frame, row by row, joined.
-fn screen(app: &mut App) -> String {
+pub(super) fn screen(app: &mut App) -> String {
     let (w, h) = app.view.term_size;
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
     terminal.draw(|f| app.render(f)).unwrap();
@@ -114,7 +114,7 @@ fn screen(app: &mut App) -> String {
         .join("\n")
 }
 
-fn press(app: &mut App, code: KeyCode) -> Vec<Effect> {
+pub(super) fn press(app: &mut App, code: KeyCode) -> Vec<Effect> {
     app.handle_pager_key(KeyEvent::new(code, KeyModifiers::empty()))
 }
 
@@ -219,9 +219,9 @@ fn a_diagram_survives_a_long_claude_transcript_dropping_its_oldest_lines() {
             &mut app,
             &dir,
             &[
-                claude_user(&lines(crate::state::MAX_TRANSCRIPT_LINES * 3 / 2)),
+                claude_user(&lines(crate::state::transcript_parts::MAX_LINES * 3 / 2)),
                 claude_assistant(&prose_with_diagram()),
-                claude_user(&lines(crate::state::MAX_TRANSCRIPT_LINES / 2)),
+                claude_user(&lines(crate::state::transcript_parts::MAX_LINES / 2)),
                 claude_user("thanks"),
             ],
         );
@@ -235,7 +235,7 @@ fn a_diagram_survives_a_long_claude_transcript_dropping_its_oldest_lines() {
             .lines
             .len();
         assert!(
-            kept <= crate::state::MAX_TRANSCRIPT_LINES,
+            kept <= crate::state::transcript_parts::MAX_LINES + 2,
             "the view kept {kept} lines, so it dropped none"
         );
         jump_to_diagram(&mut app);

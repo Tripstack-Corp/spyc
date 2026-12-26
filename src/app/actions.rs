@@ -90,7 +90,7 @@ impl App {
         // Under `=h` the column lists what its harpoon holds, whichever column
         // has the keyboard.
         if matches!(self.state.col(side).temp_filter.as_deref(), Some("h")) {
-            self.state.rebuild_rows_for(side);
+            self.state.rebuild_rows_keeping_cursor_for(side);
         }
     }
 
@@ -173,10 +173,8 @@ impl App {
                 // deletion fires in the same tick — no warning
                 // highlight ever paints. The check is gated on
                 // `mode == Prompting(RemoveConfirm)`, which only the
-                // delete action (old `Handled`, empty `post`) sets —
-                // so merging old `Handled`+`Post` here is safe: a
-                // `Post` result never has that mode and falls to
-                // `Ok(post)` unchanged.
+                // delete action sets. Its `post` counts files for the
+                // question, and nobody is asked: it is dropped.
                 if !self.state.active_project().config.delete.confirm
                     && matches!(
                         self.state.mode,
@@ -375,8 +373,8 @@ impl App {
             Action::OpenImageGallery => return Ok(self.open_image_gallery()),
             Action::OpenThinkingHistory => self.open_thinking_history(),
             Action::OpenGraveyardView => {
-                self.state.open_graveyard_view();
-                // Discoverability hint on entry only — open_graveyard_view
+                self.toggle_graveyard_view();
+                // Discoverability hint on entry only — toggle_graveyard_view
                 // toggles, so check the post-call view to distinguish
                 // enter vs exit. Justin reported being unable to figure
                 // out the restore chord from inside the view; the flash

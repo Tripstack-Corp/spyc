@@ -433,7 +433,20 @@ thread_local! {
     static TEST_SHELL: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
+/// `work` for another thread, in the shell [`with_test_shell`] gives this one:
+/// a tab in a jar starts off the loop.
+#[cfg(test)]
+pub fn in_this_test_shell<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
+    let shell = TEST_SHELL.with(|shell| shell.borrow().clone());
+    move || match shell {
+        Some(shell) => with_test_shell(&shell, work),
+        None => work(),
+    }
+}
+
 /// Controlled rc fixture; every other test still uses the rc-free system shell.
+/// A real zsh or bash reads this machine's startup files, which may ask and
+/// wait: give it a script that turns them off.
 #[cfg(test)]
 pub fn with_test_shell<T>(shell: &str, run: impl FnOnce() -> T) -> T {
     let previous = TEST_SHELL.with(|value| value.replace(Some(shell.to_string())));

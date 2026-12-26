@@ -94,7 +94,7 @@ fn keys_typed_in_an_empty_b_an_agent_opens_run_nowhere() {
         serve(on, worktree(&other), None);
         slow.until_held();
         assert_eq!(on.app.state.focused_side(), Side::Right, "premise");
-        on.keys("ddu");
+        on.keys("dd");
         slow.let_go();
         land_all(on);
         assert_eq!(on.dir(), other);

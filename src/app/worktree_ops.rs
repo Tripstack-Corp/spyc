@@ -401,7 +401,17 @@ impl App {
         // (`in_project`), so the active project is the one that asked.
         let project = self.state.active;
         let origin = self.state.events.source.clone();
-        let cooking = self.start_cooking();
+        let cooking = self.start_file_work(match &job {
+            WorktreeJob::Create { branch, .. } => {
+                let branch = spyc_jar::clean::shown_name(branch);
+                format!("the creation of worktree {branch}")
+            }
+            WorktreeJob::Remove { target, .. }
+            | WorktreeJob::Clean { target, .. }
+            | WorktreeJob::RemoveClean(target) => {
+                format!("the removal of worktree {}", self.named_dest(target))
+            }
+        });
         std::thread::spawn(move || {
             let _cooking = cooking;
             let result = run_worktree_job(job);

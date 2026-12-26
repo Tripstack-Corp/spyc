@@ -22,8 +22,8 @@ refusal is answered with why, and flashed and logged in the session. All
 three are requests: `spyc/upgrade` is answered before anything starts, once
 spyc has checked what `:upgrade` needs (a newer install, a named session,
 nothing running outside a jar, nothing still being taken back from the spyc
-the session came from, no archive with unwritten changes, which
-`:upgrade` typed in spyc asks about), so `spyc attach` says a refusal and
+the session came from, no archive with unwritten changes and no work on the
+user's files, which `:upgrade` typed in spyc asks about), so `spyc attach` says a refusal and
 attaches at once (H7). Its wait for the new spyc's socket then only bounds the
 wait. What runs outside a jar would end: an upgrade in place `exec`s the new
 binary, and every such terminal is close-on-exec. So `:upgrade` refuses for it

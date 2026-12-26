@@ -9,6 +9,7 @@ use crate::fork_lock::Fork;
 use super::menu_tests::{cursor_on, flash, menu_lines, offers, right_click};
 use super::tests::{FRAME, centre, click, drawn, drawn_row, press};
 use crate::app::{App, Effect, ForegroundExec, RunCtx};
+use crate::pane::jar::test_dir::TestDir;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
@@ -28,12 +29,12 @@ nap: ## Sleep a while
 
 /// Run `body` over a fresh state root, with mouse reporting on, as a click
 /// needs it.
-pub(super) fn with_mouse(body: impl FnOnce(&Path)) {
+pub(super) fn with_mouse(body: impl FnOnce(&TestDir)) {
     let _lock = crate::mouse_test_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = TestDir::new("js");
     crate::state::with_state_root(tmp.path(), || {
         crate::set_mouse_capture_for_test(true);
-        body(tmp.path());
+        body(&tmp);
         crate::set_mouse_capture_for_test(false);
     });
 }
@@ -276,6 +277,7 @@ fn a_plain_files_menu_has_no_make_row() {
 fn a_click_on_a_target_runs_it_as_a_capture() {
     with_mouse(|tmp| {
         let mut app = app_over(&tmp.join("work"), &[("Makefile", MAKEFILE)]);
+        app.take_stand_in_jars(tmp);
         let fx = space_m(&mut app);
         land_make_menu(&mut app, fx);
 
@@ -300,6 +302,7 @@ fn a_click_on_a_target_runs_it_as_a_capture() {
             screen.contains("background the capture"),
             "the capture's menu backgrounds it"
         );
+        app.land_unlanded_capture();
     });
 }
 
@@ -308,6 +311,7 @@ fn a_click_on_a_target_runs_it_as_a_capture() {
 fn arrows_and_enter_run_a_target() {
     with_mouse(|tmp| {
         let mut app = app_over(&tmp.join("work"), &[("Makefile", MAKEFILE)]);
+        app.take_stand_in_jars(tmp);
         let fx = space_m(&mut app);
         land_make_menu(&mut app, fx);
 
@@ -317,6 +321,7 @@ fn arrows_and_enter_run_a_target() {
 
         let title = pager_title(&app).unwrap_or_default();
         assert!(title.contains("! make test"), "the second row: {title}");
+        app.land_unlanded_capture();
     });
 }
 
@@ -349,12 +354,14 @@ fn space_m_opens_the_menu_or_says_there_is_no_makefile() {
 fn make_runs_a_target_and_bare_make_opens_the_menu() {
     with_mouse(|tmp| {
         let mut app = app_over(&tmp.join("work"), &[("Makefile", MAKEFILE)]);
+        app.take_stand_in_jars(tmp);
         app.dispatch_command("make build");
         let title = pager_title(&app).unwrap_or_default();
         assert!(title.contains("! make build"), "{title}");
         finish_capture(&mut app);
 
         let mut app = app_over(&tmp.join("again"), &[("Makefile", MAKEFILE)]);
+        app.take_stand_in_jars(tmp);
         let fx = app.dispatch_command("make");
         land_make_menu(&mut app, fx);
     });
@@ -374,6 +381,7 @@ y`touch>pwned-tick`: ## Backtick
 \t@true
 ";
         let mut app = app_over(&dir, &[("Makefile", hostile)]);
+        app.take_stand_in_jars(tmp);
         for (row, word) in [
             ("Semicolon", "'x;touch>pwned-semi'"),
             ("Backtick", "'y`touch>pwned-tick`'"),
@@ -404,6 +412,7 @@ fn make_with_two_words_builds_both_targets() {
         let dir = tmp.join("work");
         let text = "fmt:\n\t@touch fmt.done\nlint:\n\t@touch lint.done\n";
         let mut app = app_over(&dir, &[("Makefile", text)]);
+        app.take_stand_in_jars(tmp);
 
         app.dispatch_command("make fmt lint");
         let title = pager_title(&app).unwrap_or_default();
@@ -422,6 +431,7 @@ fn make_passes_a_variable() {
         let dir = tmp.join("work");
         let text = "check:\n\t@echo \"$(V)\" > v.out\n";
         let mut app = app_over(&dir, &[("Makefile", text)]);
+        app.take_stand_in_jars(tmp);
 
         app.dispatch_command("make check V=1");
         finish_capture(&mut app);
@@ -438,6 +448,7 @@ fn typed_words_a_shell_would_misread_run_nothing_else() {
     with_mouse(|tmp| {
         let dir = tmp.join("work");
         let mut app = app_over(&dir, &[("Makefile", "ok:\n\t@true\n")]);
+        app.take_stand_in_jars(tmp);
 
         app.dispatch_command("make ok x;touch>pwned-semi `touch pwned-tick` $(touch pwned-sub)");
         finish_capture(&mut app);
@@ -480,7 +491,7 @@ fn the_make_menu_is_refused_inside_a_mounted_archive() {
     use std::io::Write as _;
     with_mouse(|tmp| {
         // Canonical, as `chdir` makes a column's directory.
-        let canonical = std::fs::canonicalize(tmp).unwrap();
+        let canonical = std::fs::canonicalize(tmp.path()).unwrap();
         let tmp = canonical.as_path();
         let archive = tmp.join("pkg.zip");
         let mut w = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
@@ -628,6 +639,7 @@ fn a_makefile_make_would_not_pick_runs_with_f() {
                 ("Makefile", "plain: ## Plain\n\t@true\n"),
             ],
         );
+        app.take_stand_in_jars(tmp);
         let row = drawn_at(&mut app, "Makefile");
         right_click(&mut app, row);
         let row = drawn_row(&mut app, "Makefile", "make target …");
@@ -642,6 +654,7 @@ fn a_makefile_make_would_not_pick_runs_with_f() {
 
         let title = pager_title(&app).unwrap_or_default();
         assert!(title.contains("! make -f Makefile plain"), "{title}");
+        app.land_unlanded_capture();
     });
 }
 
@@ -709,6 +722,7 @@ a;b: ## A semicolon
 \t@true
 ";
         let mut app = app_over(&dir, &[("Makefile", text)]);
+        app.take_stand_in_jars(tmp);
         let listed = crate::taskfile::discover(&dir, &dir).expect("the fixture reads");
         assert!(listed.targets.len() >= 5, "premise: {listed:?}");
 
@@ -767,6 +781,7 @@ fn a_targets_comment_shows_escaped_and_cut() {
             "x".repeat(300)
         );
         let mut app = app_over(&dir, &[("Makefile", &text)]);
+        app.take_stand_in_jars(tmp);
         let listed = crate::taskfile::discover(&dir, &dir).expect("the fixture reads");
         assert!(
             listed.targets[0]
@@ -815,6 +830,7 @@ fn a_targets_name_shows_escaped_in_its_row_flash_and_title() {
         let name = "\u{202e}evil\u{200b}y";
         let text = format!("{name}: ## plain words\n\t@touch ran.out\n");
         let mut app = app_over(&dir, &[("Makefile", &text)]);
+        app.take_stand_in_jars(tmp);
         let listed = crate::taskfile::discover(&dir, &dir).expect("the fixture reads");
         assert_eq!(listed.targets[0].name, name, "premise");
         let fx = space_m(&mut app);

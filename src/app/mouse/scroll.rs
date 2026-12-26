@@ -297,6 +297,7 @@ impl super::super::App {
 #[cfg(test)]
 mod tests {
     use super::super::super::{App, Effect, PaneInput};
+    use crate::pane::jar::test_dir::TestDir;
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
     use std::time::{Duration, Instant};
 
@@ -362,19 +363,19 @@ mod tests {
             .collect()
     }
 
-    /// A pane that looks to spyc like codex with its `^T` transcript open, at the
-    /// bottom of it.
+    /// A pane that looks to spyc like codex with its `^T` transcript open, at
+    /// `percent` of it.
     ///
     /// The screen content is what `send_agent_view_scroll_keys` scrapes, so it is
     /// written through the pty and echoed back rather than injected — the marker
     /// and the `100%` footer arrive as codex's own would. `cat` is the child; only
     /// the command string decides which profile answers.
-    fn codex_pane_showing_the_transcript(dir: &std::path::Path) -> App {
-        let mut app = App::test_app(dir.to_path_buf());
+    fn codex_pane_showing_the_transcript(dir: &TestDir, percent: u8) -> App {
+        let mut app = App::test_app_in_jars(dir.to_path_buf(), dir);
         app.view.term_size = (120, 24);
         app.state.active_project_mut().config.mouse.pane_scroll_view =
             crate::config::PaneScrollView::Native;
-        app.open_pane_tab("cat");
+        app.open_landed_tab("cat");
         let tabs = app
             .runtime
             .project_mut()
@@ -383,7 +384,10 @@ mod tests {
             .expect("a pane tab");
         tabs.active_entry_mut().info.command = "codex".to_string();
         tabs.active_mut()
-            .send_bytes("T R A N S C R I P T\n\u{2500}\u{2500} 100% \u{2500}\u{2500}\n".as_bytes())
+            .send_bytes(
+                format!("T R A N S C R I P T\n\u{2500}\u{2500} {percent}% \u{2500}\u{2500}\n")
+                    .as_bytes(),
+            )
             .expect("write to the pty");
         let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline {
@@ -394,7 +398,7 @@ mod tests {
                     .iter()
                     .rev()
                     .find(|l| l.contains('\u{2500}'))
-                    .is_some_and(|l| l.contains(" 100% "))
+                    .is_some_and(|l| l.contains(&format!(" {percent}% ")))
             {
                 return app;
             }
@@ -415,9 +419,9 @@ mod tests {
     #[test]
     fn one_flick_past_the_bottom_sends_the_close_key_once_through_the_caller() {
         let _lock = crate::mouse_test_lock();
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = codex_pane_showing_the_transcript(tmp.path());
+            let mut app = codex_pane_showing_the_transcript(&tmp, 100);
             let profile = crate::agent::detect("codex");
             let marker = profile
                 .transcript_open_marker()
@@ -442,13 +446,13 @@ mod tests {
     #[test]
     fn a_tick_inside_the_transcript_scrolls_instead_of_closing() {
         let _lock = crate::mouse_test_lock();
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = App::test_app(tmp.path().to_path_buf());
+            let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
             app.view.term_size = (120, 24);
             app.state.active_project_mut().config.mouse.pane_scroll_view =
                 crate::config::PaneScrollView::Native;
-            app.open_pane_tab("cat");
+            app.open_landed_tab("cat");
             let tabs = app
                 .runtime
                 .project_mut()
@@ -484,6 +488,30 @@ mod tests {
                 !out.contains(&b'q'),
                 "and it must not be the close key: {out:?}"
             );
+        });
+    }
+
+    /// The wheel over codex's open transcript moves it the way the wheel goes:
+    /// each tick up is codex's own up key, and each tick down its down key.
+    #[test]
+    fn the_wheel_scrolls_codexs_transcript_the_way_it_turns() {
+        use crate::app::mouse::tests::at;
+        use crossterm::event::MouseEventKind::{ScrollDown, ScrollUp};
+        let _lock = crate::mouse_test_lock();
+        let tmp = TestDir::new("js");
+        crate::state::with_state_root(tmp.path(), || {
+            let mut app = codex_pane_showing_the_transcript(&tmp, 40);
+            let step = (app.state.active_project().config.mouse)
+                .pane_scroll_lines
+                .max(1);
+            let layout = app.frame_layout(ratatui::layout::Rect::new(0, 0, 120, 24));
+            let pane = layout.pane.expect("premise: a pane is open");
+            crate::set_mouse_capture_for_test(true);
+            let [up, down] = [ScrollUp, ScrollDown]
+                .map(|kind| bytes(&app.handle_mouse(at(kind, pane.x + 2, pane.y + 1))));
+            crate::set_mouse_capture_for_test(false);
+            assert_eq!(up, b"\x1b[A".repeat(step), "a tick up");
+            assert_eq!(down, b"\x1b[B".repeat(step), "a tick down");
         });
     }
 

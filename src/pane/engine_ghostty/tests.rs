@@ -27,6 +27,11 @@ mod seam_contract {
     }
 
     #[test]
+    fn a_row_reads_as_its_cells_do() {
+        conformance::a_row_reads_as_its_cells_do::<GhosttyEngine>();
+    }
+
+    #[test]
     fn mouse_protocol_maps_through_the_model_enums() {
         conformance::mouse_protocol_maps_through_the_model_enums::<GhosttyEngine>();
     }
@@ -72,28 +77,17 @@ mod seam_contract {
         );
         let s = e.screen();
 
-        let mut via_rs = Frame::default();
-        assert!(
-            s.fill_from_render_state(&mut via_rs),
-            "the render state fill must succeed on a live viewport"
-        );
         let mut via_grid = Frame::default();
         s.fill_from_grid_ref(&mut via_grid);
-
-        assert_eq!(
-            (via_rs.rows, via_rs.cols),
-            (via_grid.rows, via_grid.cols),
-            "geometry"
+        let mut reader = Reader::new();
+        assert!(
+            reader.begin(s.t, s.geometry()).is_some(),
+            "the render state fill must succeed on a live viewport"
         );
-        assert_eq!(via_rs.styles, via_grid.styles, "cell styles");
-        assert_eq!(via_rs.wrapped, via_grid.wrapped, "row wrap flags");
-        let text_of = |f: &Frame| {
-            (0..f.rows)
-                .map(|r| row_string(f, r))
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        assert_eq!(text_of(&via_rs), text_of(&via_grid), "cell text");
+        let via_rs = reader.frame();
+
+        assert_eq!(via_rs.size(), via_grid.size(), "geometry");
+        assert_eq!(via_rs.rows, via_grid.rows, "styles and text");
     }
 
     /// A scrolled-back view reads history, and the offset clamps to what
@@ -298,6 +292,223 @@ mod htop_golden {
         let (rows, cols) = (24u16, 80);
         let buf = render::<super::super::GhosttyEngine>(&bytes, rows, cols);
         insta::assert_snapshot!("htop_through_the_pane_widget", describe(&buf, rows, cols));
+    }
+}
+
+/// How much of the engine a frame reads.
+#[cfg(test)]
+mod frame_cost {
+    use super::super::*;
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ratatui::widgets::Widget as _;
+
+    use crate::pane::PaneWidget;
+
+    /// A draw goes to the screen for a row, not for each cell of one.
+    #[test]
+    fn a_draw_goes_to_the_screen_once_a_row() {
+        let mut e = <GhosttyEngine as Engine>::new(10, 40, 0);
+        e.process("\x1b[31mred\x1b[0m \u{3042} plain".as_bytes());
+        let area = Rect::new(0, 0, 40, 10);
+        let mut buf = Buffer::empty(area);
+        let before = e.screen().frame_reads.get();
+        PaneWidget {
+            screen: e.screen(),
+            focused: true,
+            dimmed: false,
+            selection: None,
+        }
+        .render(area, &mut buf);
+        assert_eq!(e.screen().frame_reads.get() - before, 10);
+        assert_eq!(buf[(4, 0)].symbol(), "\u{3042}", "and it drew the row");
+    }
+
+    /// Output on one row has a frame read that row again, not the screen. The
+    /// engine may count the row the cursor left as changed too.
+    #[test]
+    fn a_changed_row_is_the_only_one_read_again() {
+        let mut e = <GhosttyEngine as Engine>::new(60, 200, 0);
+        for row in 1..=60 {
+            e.process(format!("\x1b[{row};1Hrow {row}").as_bytes());
+        }
+        assert!(e.screen().contents().contains("row 60"));
+        let before = e.screen().rows_read();
+        e.process(b"\x1b[8;1Hnew 8");
+        let text = e.screen().contents();
+        assert!(text.contains("new 8") && text.contains("row 60"));
+        let read = e.screen().rows_read() - before;
+        assert!((1..=2).contains(&read), "{read} rows read for one changed");
+    }
+
+    /// With no output since the last frame, the next reads nothing.
+    #[test]
+    fn a_quiet_screen_is_not_read_again() {
+        let mut e = <GhosttyEngine as Engine>::new(60, 200, 0);
+        e.process(b"at rest");
+        let _ = e.screen().contents();
+        let before = e.screen().rows_read();
+        let _ = e.screen().contents();
+        assert_eq!(e.screen().rows_read(), before);
+    }
+}
+
+/// A frame keeps the rows that didn't change. Whatever was done to the
+/// terminal, it must read as one filled whole by coordinate, which keeps
+/// nothing and uses no changed mark.
+#[cfg(test)]
+mod kept_rows {
+    use super::super::*;
+    use proptest::prelude::*;
+
+    /// A frame held through a synchronized update is an earlier screen's, and
+    /// isn't compared.
+    fn assert_as_filled_whole(e: &GhosttyEngine, after: &str) {
+        if e.screen().holding() {
+            return;
+        }
+        let mut whole = Frame::default();
+        e.screen().fill_from_grid_ref(&mut whole);
+        e.screen().read_wraps(&mut whole);
+        e.screen().with_frame(|kept| {
+            assert_eq!(kept.size(), whole.size(), "after {after}");
+            for (y, (k, w)) in kept.rows.iter().zip(&whole.rows).enumerate() {
+                assert_eq!(k, w, "row {y} after {after}");
+                let y = y as u16;
+                assert_eq!(kept.row_wrapped(y), whole.row_wrapped(y), "wrap of {y}");
+            }
+        });
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(400))]
+
+        #[test]
+        fn a_frame_kept_in_part_is_the_screen(
+            script in prop::collection::vec(any::<u8>(), 1..600),
+            steps in prop::collection::vec((0..6_u8, 1..12_u16, 1..40_u16), 1..40),
+        ) {
+            compare_at_every_step(&script, &steps);
+        }
+    }
+
+    fn compare_at_every_step(script: &[u8], steps: &[(u8, u16, u16)]) {
+        let mut e = <GhosttyEngine as Engine>::new(8, 30, 100);
+        let stream = crate::fuzz_support::escape_stream(script);
+        let mut chunks = stream.chunks(stream.len() / steps.len() + 1);
+        for &(what, a, b) in steps {
+            e.process(chunks.next().unwrap_or(b"\r\nx"));
+            match what {
+                // Read through history and back, as a pager opening does.
+                0 => {
+                    e.screen_mut().set_scrollback(usize::from(a));
+                    assert_as_filled_whole(&e, "a scroll");
+                    e.screen_mut().set_scrollback(0);
+                }
+                1 => e.screen_mut().set_size(a, b),
+                // Two changes between frames.
+                2 => continue,
+                _ => {}
+            }
+            assert_as_filled_whole(&e, "output");
+        }
+    }
+
+    /// libghostty can end a soft wrap without marking the row changed. A row
+    /// kept with the old flag would have a copy join two lines. The random
+    /// test found this one.
+    #[test]
+    fn a_wrap_ended_on_an_unmarked_row_is_seen() {
+        let script = [
+            11, 32, 103, 129, 0, 165, 0, 108, 60, 218, 0, 0, 15, 0, 0, 0, 0, 0, 15, 0, 0, 15, 27,
+            0, 2, 1, 0, 14, 0, 0, 1, 17, 0, 104, 0, 0, 0, 0, 0, 152, 0, 0, 87, 0, 141, 0, 228, 90,
+            0, 5, 127, 125, 12, 38, 71, 54, 32, 0, 0, 41, 1, 131, 32, 46, 0, 73, 0, 0, 164, 0, 0,
+            181, 225, 14, 217, 60, 0,
+        ];
+        let mut steps = [(0, 1, 1); 9];
+        steps[0] = (1, 3, 1);
+        for i in [2, 3, 5] {
+            steps[i] = (2, 1, 1);
+        }
+        steps[4] = (3, 1, 1);
+        compare_at_every_step(&script, &steps);
+    }
+
+    /// The programs recorded for the engine's spike, a read at a time.
+    #[test]
+    fn recorded_programs_read_as_the_screen_at_every_step() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("spikes/vt-engine/fixtures");
+        let mut frames = 0;
+        for name in [
+            "agent-claude",
+            "agent-codex",
+            "agent-agy",
+            "htop",
+            "heavy-redraw",
+            "shell-color",
+        ] {
+            let bytes = std::fs::read(dir.join(format!("{name}.bin"))).expect("a recording");
+            let mut e = <GhosttyEngine as Engine>::new(24, 80, 1_000);
+            for chunk in bytes.chunks(61) {
+                e.process(chunk);
+                assert_as_filled_whole(&e, name);
+                frames += usize::from(!e.screen().holding());
+            }
+        }
+        assert!(frames > 300, "{frames} frames compared");
+    }
+
+    /// A jar's snapshot brings another terminal of the same size: no row of
+    /// the one before it is kept.
+    #[test]
+    fn a_restored_terminal_keeps_no_row_of_the_last() {
+        let mut from = <GhosttyEngine as Engine>::new(4, 20, 100);
+        from.process(b"new");
+        let snapshot = from.encode_snapshot().expect("encodes");
+        let mut e = <GhosttyEngine as Engine>::new(4, 20, 100);
+        e.process(b"old\r\nold\r\nold\r\nold");
+        assert!(e.screen().contents().contains("old"));
+        assert!(e.restore_snapshot(&snapshot));
+        assert_eq!(e.screen().contents().trim_end(), "new");
+        assert_as_filled_whole(&e, "a restore");
+    }
+
+    /// The restored terminal has a reader of its own, so a frame of the last
+    /// one, still being read, neither changes nor is waited for.
+    #[test]
+    fn a_restored_terminal_is_read_beside_a_frame_of_the_last() {
+        let mut from = <GhosttyEngine as Engine>::new(4, 20, 100);
+        from.process(b"new");
+        let snapshot = from.encode_snapshot().expect("encodes");
+        let mut e = <GhosttyEngine as Engine>::new(4, 20, 100);
+        e.process(b"old");
+        assert_eq!(e.screen().contents().trim_end(), "old");
+        let last = Arc::clone(&e.screen().reader);
+        let mut being_read = lock(&last);
+        assert!(e.restore_snapshot(&snapshot));
+        assert!(
+            e.screen().reader.try_lock().is_ok(),
+            "a read of the restored terminal waits for a frame of the last"
+        );
+        assert_eq!(e.screen().contents().trim_end(), "new");
+        assert_eq!(being_read.frame().contents().trim_end(), "old");
+    }
+
+    /// A frame given another shape holds nothing of use, so it is read whole,
+    /// though the terminal has no row marked as changed.
+    #[test]
+    fn a_frame_given_another_shape_is_read_whole() {
+        let mut e = <GhosttyEngine as Engine>::new(6, 20, 100);
+        e.process(b"one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix");
+        let s = e.screen();
+        let mut whole = Frame::default();
+        s.fill_from_grid_ref(&mut whole);
+        let mut reader = Reader::new();
+        for rows in [3, 6] {
+            assert!(reader.begin(s.t, (rows, 20)).is_some());
+            assert_eq!(reader.frame().rows, whole.rows[..usize::from(rows)]);
+        }
     }
 }
 
