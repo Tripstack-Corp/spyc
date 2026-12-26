@@ -415,6 +415,9 @@ mod elsewhere {
             return None;
         }
         let there = std::fs::metadata(made).ok()?;
+        // A copy of a read-only file takes no attribute from its owner either.
+        let writable = std::os::unix::fs::PermissionsExt::from_mode(0o600);
+        let _ = std::fs::set_permissions(made, writable);
         if !had.iter().any(|name| name == ACL) && given.iter().any(|name| name == ACL) {
             let _ = removexattr(made, ACL);
         }
