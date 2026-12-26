@@ -650,15 +650,26 @@ fn a_jar_refuses_an_owner_unspecified_only_where_its_program_didnt_start() {
     // The third answers a detach, which only a welcomed owner sends.
     let conn = jar_source("jar/conn.rs");
     assert!(conn.contains("the owner wasn't detached: no thread for it"));
-    // The start's error is the spawn's own: nothing after it can fail.
-    let pty: String = jar_source("pty.rs")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    assert!(
-        pty.contains("let child = cmd.spawn().context(\"spawn the program\")?; Ok(child.id()) }"),
-        "a jar's start can fail once its program has a process"
-    );
+    // The start's error is the spawn's own: nothing after it can fail, in the
+    // spawn's function or in the one that calls it.
+    for (file, to_its_end) in [
+        (
+            "pty.rs",
+            "let child = cmd.spawn().context(\"spawn the program\")?; Ok(child.id()) }",
+        ),
+        (
+            "jar/mod.rs",
+            "let pid = crate::pty::start(&self.cfg, slave); drop(fds); let pid = pid?; \
+             self.child_pid.store(pid, Ordering::SeqCst); self.wake_held(st); Ok(Some(pid)) }",
+        ),
+    ] {
+        let source = jar_source(file);
+        let squashed: String = source.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            squashed.contains(to_its_end),
+            "{file}: a jar's start can fail once its program has a process"
+        );
+    }
 }
 
 /// #2091: "A jar's time limits" gives each limit `spyc_jar::limits`

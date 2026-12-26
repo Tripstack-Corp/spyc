@@ -436,8 +436,8 @@ pub fn host_in_fake_jar_at(pid: u32, head: u64) -> (FakeJar, PtyHost) {
 
 /// A [`FakeJar`] that names `pid` as its program and whose head is `head`,
 /// and its one owner, what `owner` makes of the jar's socket: a host, or a
-/// bare client a test drives itself. The owner asks for the jar's log from
-/// the start.
+/// bare client a test drives itself. The owner asks for the jar's log, from
+/// its head at the latest.
 pub fn fake_jar_with<T>(pid: u32, head: u64, owner: impl FnOnce(&Path) -> T) -> (FakeJar, T) {
     let dir = test_dir::TestDir::new("jf");
     let socket = dir.path().join("fake.sock");
@@ -535,10 +535,10 @@ pub fn fake_jar_with<T>(pid: u32, head: u64, owner: impl FnOnce(&Path) -> T) -> 
         _listener: listener,
         _dir: dir,
     };
-    assert_eq!(
-        jar.next(),
-        Msg::Replay { from: 0 },
-        "premise: the owner asks for its log"
+    let asked = jar.next();
+    assert!(
+        matches!(asked, Msg::Replay { from } if from <= head),
+        "premise: the owner asks for its log: {asked:?}"
     );
     (jar, owner)
 }
@@ -576,6 +576,11 @@ fn answered(m: &Msg, answer: &mut UnixStream, refuses: &Refusing, strays: &Stray
 /// takes a new one: its log asked for from the start. A jar whose head is
 /// `head` replays the bytes before it.
 pub fn host_at(socket: &Path, head: u64) -> PtyHost {
+    host_from(socket, 0, head)
+}
+
+/// [`host_at`], its log asked for from `from`, where a snapshot was taken.
+pub fn host_from(socket: &Path, from: u64, head: u64) -> PtyHost {
     let (client, welcome) =
         Client::connect(socket, Role::Owner, WAIT, b"token").expect("the fake jar answers");
     let Msg::Welcome { child_pid, .. } = welcome else {
@@ -583,8 +588,8 @@ pub fn host_at(socket: &Path, head: u64) -> PtyHost {
     };
     let fresh = Resume {
         pid: child_pid,
-        replay: 0,
-        offsets: offsets::Offsets::new(0),
+        replay: from,
+        offsets: offsets::Offsets::new(from),
         gate: if head == 0 {
             ReplayGate::open()
         } else {

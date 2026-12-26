@@ -142,3 +142,25 @@ pub(super) fn didnt_start(
     }
     anyhow::anyhow!("{name}'s jar didn't start: it exited ({status}){why}")
 }
+
+#[cfg(test)]
+mod tests {
+    /// Of a start its jar refused, only one whose directory has gone is said
+    /// to have none: any other says the jar's own words.
+    #[test]
+    fn a_refused_start_blames_its_directory_only_when_it_has_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let said = |cwd: &std::path::Path| {
+            let refusal = spyc_jar::client::Refusal {
+                reason: spyc_jar::proto::reason::UNSPECIFIED,
+                why: "the program didn't start: no process to spare".into(),
+            };
+            format!("{:#}", super::said_of_start(refusal.into(), cwd))
+        };
+        let there = said(dir.path());
+        assert!(there.contains("no process to spare"), "{there}");
+        assert!(!there.contains("isn't there"), "{there}");
+        let gone = said(&dir.path().join("gone"));
+        assert!(gone.ends_with("/gone, isn't there"), "{gone}");
+    }
+}
