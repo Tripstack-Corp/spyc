@@ -153,6 +153,38 @@ fn a_remote_tab_comes_back_to_the_spyc_it_left() {
     assert!(running::runs(first));
 }
 
+/// `:q` while the link stands still: the first line that says what it waits
+/// for says that `^c` leaves it. Left alone, it ends the program once the link
+/// moves.
+#[test]
+fn a_quit_in_a_stall_says_at_once_that_ctrl_c_leaves_it() {
+    let Some(host) = SshHost::start() else {
+        return;
+    };
+    let (_dir, root) = scratch();
+    let _ends = EndsSshs(&root);
+    let _noted = EndsNoted(&root);
+    let program = keeping(&root, "stays");
+    let spyc = Spyc::start(&root, &host);
+    spyc.wait_shown("\x1b[?2026l");
+    spyc.type_keys(format!(":tab @far {}\r", program.display()).as_bytes());
+    spyc.wait_shown("HERE-");
+    let pid = noted(&root)[0];
+    to_the_list(&spyc);
+    let stall = host.stall_link();
+    spyc.type_keys(b":q\r");
+    spyc.wait_shown("quit anyway?");
+    spyc.type_keys(b"y");
+    spyc.wait_shown("^c leaves");
+    let text = spyc.text();
+    let first = text.lines().find(|l| l.contains("spyc: waiting for"));
+    let first = first.expect("a line that says what it waits for");
+    assert!(first.contains("^c leaves"), "{first:?}");
+    drop(stall);
+    spyc.wait_shown(ENDED);
+    assert!(!running::runs(pid), "the quit left its program");
+}
+
 /// Two spycs with tabs on one host, and one quits: the other's tab goes on.
 #[test]
 fn a_spyc_that_quits_leaves_another_spycs_tab_on_that_host() {
