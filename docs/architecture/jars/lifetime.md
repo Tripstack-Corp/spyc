@@ -79,8 +79,9 @@ finds jars no spyc owns says how many, and offers to restore or discard them;
 
 ## How spyc outlives its terminal
 
-Decision B says spyc outlives its terminal; it leaves open how. Stage 2b of the
-spike compares two shapes on the same harness and recommends one.
+Decision B says spyc outlives its terminal. Stage 2b of the spike compared two
+shapes for it on the same harness, and the second was chosen: spyc runs in a jar
+of its own (`src/pane/jar/session.rs`).
 
 **Shape 1: a headless handover.** Detaching hands ownership of every pane jar
 to a spyc started with no terminal, and attaching hands it back: the
@@ -179,12 +180,10 @@ terminal reports Shift with a control key, as Ghostty, Kitty and WezTerm do
 through the kitty keyboard protocol, so neither can mean quit. `Q`, `ZZ` and
 `:q` quit on every terminal.
 
-**A detached project or tab still has an owner.** With decision B nothing is
-left ownerless except by a crash, so detaching a project or a tab hands its
-jars to a spyc started for it: in shape 2 a spyc in its own outer jar, in
-shape 1 a headless one. `:attach` takes them from that spyc, which ends once
-it owns nothing. Which spyc that is gets decided with the shape (stage 2b);
-moving a project is stage 6.
+**A detached project or tab still has an owner.** With decision B no pane's jar
+is left ownerless except by a crash, so detaching a project or a tab hands its
+jars to a spyc started for it in a jar of its own. `:attach` takes them from
+that spyc, which ends once it owns nothing.
 
 ## Projects
 
