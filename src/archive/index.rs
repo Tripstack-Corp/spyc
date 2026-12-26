@@ -803,6 +803,16 @@ mod tests {
         );
     }
 
+    /// So do two that differ only by how an accent is composed.
+    #[test]
+    fn names_that_differ_by_how_an_accent_is_composed_are_staged_apart() {
+        let (one, two) = ("caf\u{e9}", "cafe\u{301}");
+        let file = ArchiveEntryKind::File;
+        let (index, facts) = build(&[(one, file, 1), (two, file, 2)]);
+        let ranks = [one, two].map(|name| index.get(name).unwrap().case_rank);
+        assert_eq!((ranks, facts.case_collisions), ([0, 1], 1));
+    }
+
     #[test]
     fn distinct_names_never_collide() {
         let (_, facts) = build(&[

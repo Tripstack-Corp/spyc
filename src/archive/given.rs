@@ -141,4 +141,26 @@ mod tests {
         }
         assert!(Places::default().have_room(Path::new("a.txt"), "a.txt"));
     }
+
+    /// What APFS takes for one name, and what it doesn't.
+    #[test]
+    fn a_name_folds_as_a_disk_that_ignores_case_and_accents_composition_has_it() {
+        for (one, other) in [
+            ("K.txt", "k.txt"),
+            ("caf\u{e9}", "cafe\u{301}"),
+            ("CAF\u{c9}", "cafe\u{301}"),
+            // Two marks on one letter, in either order.
+            ("a\u{323}\u{302}", "a\u{302}\u{323}"),
+            // The Kelvin sign, a long s and a final sigma.
+            ("\u{212a}", "k"),
+            ("\u{17f}", "s"),
+            ("\u{39f}\u{3a3}", "\u{3bf}\u{3c2}"),
+            ("stra\u{df}e", "STRASSE"),
+        ] {
+            assert_eq!(folded(Path::new(one)), folded(Path::new(other)), "{one}");
+        }
+        for (one, other) in [("cafe", "caf\u{e9}"), ("a.txt", "b.txt"), ("a/b", "ab")] {
+            assert_ne!(folded(Path::new(one)), folded(Path::new(other)), "{one}");
+        }
+    }
 }

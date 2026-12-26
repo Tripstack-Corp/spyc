@@ -244,6 +244,7 @@ mod rebuilt;
 mod replaced;
 mod reread;
 mod resaved;
+mod same_to_a_disk;
 mod shell;
 mod unread;
 mod unsaid;
