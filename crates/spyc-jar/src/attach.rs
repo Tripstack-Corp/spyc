@@ -160,14 +160,10 @@ struct Connected {
 
 impl Connected {
     /// Look at the window, which `changed` since the last look or didn't, and
-    /// tell the jar what it must hear. What can't go is left for the next look.
+    /// tell the jar what it must hear.
     fn look_at_window(&mut self, changed: bool) {
-        let (window, tell) = self.window.looked_at(size(), changed);
-        self.window = if tell && self.tx.send(&window.resize()).is_err() {
-            self.window.untold(changed)
-        } else {
-            window
-        };
+        self.window
+            .look(size(), changed, |msgs| self.tx.send_all(msgs));
     }
 }
 
@@ -299,7 +295,7 @@ fn send_start(tx: &Outbox, written: &AtomicU64) -> std::io::Result<Window> {
     // The jar tells its program this owner attached (`attached`), and the
     // program repaints for it; this terminal's size is all it needs from here.
     let window = Window::starting(size());
-    tx.send(&window.resize())?;
+    tx.send(&window.first())?;
     Ok(window)
 }
 

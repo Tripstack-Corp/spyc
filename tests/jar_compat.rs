@@ -274,9 +274,9 @@ fn a_later_spyc_drives_a_released_jar() {
     jar.ends();
 }
 
-/// `spyc attach` tells a jar of a window that changed size and came back by its
-/// width in pixels alone (#1885): a released jar has its program told, as of
-/// any new size.
+/// `spyc attach` tells a jar of a window that changed size and came back by a
+/// width of 1 pixel and then 0, its rows and columns the same (#1885): a
+/// released jar has its program told, as of any new size.
 #[test]
 fn a_released_jar_tells_its_program_of_a_window_that_came_back() {
     let dir = tempfile::tempdir().expect("a directory");
@@ -287,24 +287,26 @@ fn a_released_jar_tells_its_program_of_a_window_that_came_back() {
     owner.until("the program to be ready", |m, s| {
         matches!(m, Msg::Output { .. }) && s.text().contains("ready")
     });
-    let mut want = String::new();
-    for px_w in [0, 1, 0] {
-        owner
-            .send(&Msg::Resize {
-                rows: 30,
-                cols: 100,
-                px_w,
-                px_h: 0,
-            })
-            .expect("resize");
-        want.push_str("30 100\n");
-        let told = || std::fs::read_to_string(&sizes).unwrap_or_default();
+    let told = || std::fs::read_to_string(&sizes).unwrap_or_default();
+    for (widths, times) in [(&[0][..], 1), (&[1, 0], 2)] {
+        for &px_w in widths {
+            owner
+                .send(&Msg::Resize {
+                    rows: 30,
+                    cols: 100,
+                    px_w,
+                    px_h: 0,
+                })
+                .expect("resize");
+        }
+        // The two may reach it as one signal.
         patience::until_seen(
             "the program to be told",
             READ_POLL,
-            || told() == want,
-            || format!("told {:?}, a width of {px_w} last", told()),
+            || told().lines().count() >= times,
+            || format!("told {:?}, the widths {widths:?} last", told()),
         );
+        assert!(told().lines().all(|size| size == "30 100"), "{:?}", told());
     }
     owner
         .send(&Msg::Signal {

@@ -137,7 +137,7 @@ stays out of the jar for good.
 
 | | Requirement | Verdict | Why | For |
 |---|---|---|---|---|
-| R7 | Set the size in rows and columns **and pixels** | v1 | Kitty graphics and sixel need the cell size. spyc passes zero pixels for a tab, and the attach client a width of 0 or 1 to say that a window changed and came back (`attach-window-back`), but a field added later would break the freeze. | all |
+| R7 | Set the size in rows and columns **and pixels** | v1 | Kitty graphics and sixel need the cell size. spyc passes zero pixels for a tab, and the attach client too, but for a width of 1 just before a 0, to say that a window changed and came back (`attach-window-back`), but a field added later would break the freeze. | all |
 | R8 | Relay every byte over the connection | v1, mandatory | A forwarded socket can't carry a file descriptor, so relaying is the one path that works everywhere. | all |
 | R8a | Hand the PTY master's file descriptor to a local owner | never | Relaying costs about 10 µs a hop at the median and under 80 µs at p99 for two hops (`PANE_JAR_SPIKE.md`, stage 0b), against 16 ms for a frame. Not worth a second path. | U1 |
 
