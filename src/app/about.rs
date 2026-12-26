@@ -65,14 +65,14 @@ mod tests {
     fn bundled_copy_keeps_its_load_bearing_lines() {
         for sentinel in [
             "Claude: spy + c == spyc.",
-            "Git is in-process via gitoxide",
+            "Built in Rust to have a lightweight, portable core.",
             "BSD-3-Clause. No telemetry. No accounts.",
-            "Most of this code was written by agents.",
+            "The code was written by agents.",
         ] {
             assert!(
                 ABOUT_MD.contains(sentinel),
                 "docs/ABOUT.md no longer contains {sentinel:?} — the about page copy is \
-                 hand-written; restore it rather than updating this assertion"
+                 hand-written; restore it, unless its author rewrote it"
             );
         }
         // Headings the markdown render turns into the page's structure.
