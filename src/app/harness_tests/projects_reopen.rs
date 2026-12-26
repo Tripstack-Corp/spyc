@@ -13,7 +13,7 @@ use super::manifest_v2::{
     write_manifest,
 };
 use super::projects_close::leader_from_pane;
-use super::projects_open::{Three, leader, open, with_three};
+use super::projects_open::{Three, leader, open, with_three_outside_jars as with_three};
 use super::*;
 use ratatui::style::Modifier;
 use serde_json::{Value, json};

@@ -285,6 +285,7 @@ impl Forget {
 
     /// The start's jar has ended, and no owner had asked it for its program,
     /// which a jar holds until one does (`jar::start_mark`): nothing ran.
+    /// Or that jar refused its first owner, unable to start the program.
     /// Written only once `jar::spawn` has reaped that jar
     /// (`only_a_welcome_or_a_spawns_pid_names_a_tabs_program`).
     pub(in crate::pane) fn never_asked(&self) {

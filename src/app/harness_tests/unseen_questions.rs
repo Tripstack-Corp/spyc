@@ -3,6 +3,7 @@
 //! answers it. A question the user's own key raised takes what was typed ahead.
 
 use super::claude_home::tick;
+use super::jar_start::short_dir;
 use super::*;
 
 /// Where the apps here list. A pass of the loop moves the process there, and
@@ -46,11 +47,11 @@ fn drawn(app: &mut App) {
 /// The question `raise` leaves for the loop's next pass, which says `says`,
 /// isn't answered by `code` typed before a frame shows it, and is after.
 fn only_once_drawn(raise: impl Fn(&mut App), says: &str, code: KeyCode) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = crate_dir();
-        let mut app = App::test_app(dir.clone());
-        assert!(app.open_pane_tab_in("cat", &dir));
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+        assert!(app.open_landed_tab_in("cat", &dir));
         app.state.mode = Mode::Normal;
         raise(&mut app);
         tick(&mut app, &mut RunCtx::for_test());
@@ -158,11 +159,11 @@ fn an_archives_question_waits_to_be_drawn() {
 /// the loop between the two keys changes nothing.
 #[test]
 fn a_question_the_users_key_raised_takes_a_key_typed_ahead() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = crate_dir();
-        let mut app = App::test_app(dir.clone());
-        assert!(app.open_pane_tab_in("cat", &dir));
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+        assert!(app.open_landed_tab_in("cat", &dir));
         app.quit_command();
         assert!(
             question(&app).is_some_and(|q| q.contains("quit anyway?")),
@@ -180,14 +181,14 @@ fn a_question_the_users_key_raised_takes_a_key_typed_ahead() {
 #[test]
 fn keys_typed_to_an_agent_before_its_question_is_drawn_are_the_agents() {
     use crate::state::sessions::AgentKind;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let root = std::fs::canonicalize(tmp.path()).unwrap();
     crate::state::with_state_root(&root.join("state"), || {
         crate::wiring::with_env(super::shell_agents::wiring_env(&root), || {
             let bin = super::shell_agents::fake_agents(&root);
-            let mut app = App::test_app(crate_dir());
+            let mut app = App::test_app_in_jars(crate_dir(), &tmp);
             app.view.mcp_running = true;
-            assert!(app.open_pane_tab_in("sh", &root));
+            assert!(app.open_landed_tab_in("sh", &root));
             let line = super::shell_agents::run_fake_agent(&bin.join("claude"));
             (app.runtime.project_mut().pane_tabs.as_mut().unwrap())
                 .active_mut()
@@ -221,6 +222,47 @@ fn keys_typed_to_an_agent_before_its_question_is_drawn_are_the_agents() {
                 crate::state::wiring_consent::answer(AgentKind::Claude),
                 Some(false)
             );
+        });
+    });
+}
+
+/// An agent found in a shell tab while a delete is asked about leaves that
+/// question up, for the user's next key to answer. The offer to wire the agent
+/// comes once nothing is asked, and waits to be drawn as any does.
+#[test]
+fn the_offer_to_wire_an_agent_waits_until_no_question_stands() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    crate::state::with_state_root(&root.join("state"), || {
+        crate::wiring::with_env(super::shell_agents::wiring_env(&root), || {
+            let mut app = App::test_app(crate_dir());
+            app.view.mcp_running = true;
+            let mut asked = None;
+            let found = super::shell_agents::looked_as(&mut app, &root, |app| {
+                app.state.refresh_listing();
+                app.apply(&Action::RemovePrompt(None)).unwrap();
+                asked = question(app);
+            });
+            assert!(found, "premise: the agent was found");
+            assert!(
+                asked.as_ref().is_some_and(|q| q.starts_with("remove ")),
+                "premise: the delete asks: {asked:?}"
+            );
+            assert_eq!(question(&app), asked, "the offer took its place");
+            let mut ctx = RunCtx::for_test();
+            tick(&mut app, &mut ctx);
+            assert_eq!(question(&app), asked, "the next pass put it up");
+            typed(&mut app, KeyCode::Char('n'));
+            assert_eq!(question(&app), None);
+
+            tick(&mut app, &mut ctx);
+            let offer = question(&app);
+            assert!(
+                offer.as_ref().is_some_and(|q| q.contains("live status")),
+                "the offer never came: {offer:?}"
+            );
+            typed(&mut app, KeyCode::Char('n'));
+            assert_eq!(question(&app), offer, "answered before it was drawn");
         });
     });
 }

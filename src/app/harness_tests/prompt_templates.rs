@@ -1,6 +1,7 @@
 //! Prompt templates against a real pane child: what the agent receives when a
 //! `prompt` binding fires.
 
+use super::jar_start::short_dir;
 use super::*;
 use crate::keymap::user::BoundAction;
 
@@ -10,7 +11,7 @@ fn cat_pane(app: &mut App, cwd: &std::path::Path, got: &std::path::Path) {
         "cat > {}",
         crate::shell::shell_quote(&got.to_string_lossy())
     );
-    assert!(app.open_pane_tab_in(&cmd, cwd));
+    assert!(app.open_landed_tab_in(&cmd, cwd));
     app.set_pane_focus(false);
 }
 
@@ -19,7 +20,7 @@ fn cat_pane(app: &mut App, cwd: &std::path::Path, got: &std::path::Path) {
 /// has the keyboard so Enter sends it.
 #[test]
 fn a_prompt_binding_types_the_template_into_the_pane() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let root = std::fs::canonicalize(tmp.path()).unwrap();
         let wt = root.join("wt");
@@ -28,7 +29,7 @@ fn a_prompt_binding_types_the_template_into_the_pane() {
         std::fs::write(&picked, "x").unwrap();
         let got = root.join("got.txt");
 
-        let mut app = App::test_app(root.clone());
+        let mut app = App::test_app_in_jars(root.clone(), &tmp);
         app.state
             .active_project_mut()
             .config
@@ -54,13 +55,13 @@ fn a_prompt_binding_types_the_template_into_the_pane() {
 /// A picked directory reaches the pane ending in `/`, read off a real listing.
 #[test]
 fn a_picked_directory_reaches_the_pane_with_a_trailing_slash() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let root = std::fs::canonicalize(tmp.path()).unwrap();
         std::fs::create_dir_all(root.join("sub")).unwrap();
         let got = root.join("got.txt");
 
-        let mut app = App::test_app(root.clone());
+        let mut app = App::test_app_in_jars(root.clone(), &tmp);
         app.state.active_project_mut().left.listing = crate::fs::Listing::read(&root).unwrap();
         app.state.rebuild_rows();
         app.state
@@ -83,10 +84,10 @@ fn a_picked_directory_reaches_the_pane_with_a_trailing_slash() {
 
 #[test]
 fn an_unknown_prompt_types_nothing() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let root = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = App::test_app(root.clone());
+        let mut app = App::test_app_in_jars(root.clone(), &tmp);
         cat_pane(&mut app, &root, &root.join("got.txt"));
 
         let effects = app.apply_user(&BoundAction::Prompt("nope".into())).unwrap();
@@ -147,11 +148,11 @@ fn bare_prompt_command_lists_the_templates() {
 /// as ONE paste: typed raw, its first newline would submit half a prompt.
 #[test]
 fn a_child_that_asked_for_bracketed_paste_gets_one_paste() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let root = std::fs::canonicalize(tmp.path()).unwrap();
         let got = root.join("got.txt");
-        let mut app = App::test_app(root.clone());
+        let mut app = App::test_app_in_jars(root.clone(), &tmp);
         app.state
             .active_project_mut()
             .config
@@ -162,7 +163,7 @@ fn a_child_that_asked_for_bracketed_paste_gets_one_paste() {
             crate::shell::shell_quote(&got.to_string_lossy())
         );
         let cmd = format!("sh -c {}", crate::shell::shell_quote(&script));
-        assert!(app.open_pane_tab_in(&cmd, &root));
+        assert!(app.open_landed_tab_in(&cmd, &root));
         let mut patience = crate::patience::Patience::new("the child to enable bracketed paste");
         loop {
             let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();

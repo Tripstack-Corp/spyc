@@ -3,9 +3,11 @@
 //! pending, so it is refused until the copy is done. One that fails part-way
 //! leaves nothing of the file to write.
 
-use super::read_back::{SPYC, a_frame_shows, pauses};
-use super::read_back_saves::{ZIP, in_zip, put};
+use super::archives::{archives, files_named};
+use super::read_back::{SPYC, a_frame_shows, pauses, wait_shown};
+use super::read_back_saves::{ZIP, in_zip, listed, put};
 use super::*;
+use rustix::process::Signal;
 
 const POINT: &str = "copy.begun";
 const TEXT: &str = "all of the file\n";
@@ -85,11 +87,50 @@ fn an_archive_isnt_written_while_a_file_is_copied_in() {
     a_write_waits_for_the_copy(true);
 }
 
+/// A spyc killed with `big.txt` still on its way in leaves a list for the next one
+/// to keep that says so of it.
+#[test]
+fn a_killed_spycs_list_says_which_copy_hadnt_finished() {
+    for by_c in [false, true] {
+        let dirs = Dirs::new();
+        let (mut spyc, _held) = on_its_way(&dirs, by_c);
+        eventually("the change is listed", || {
+            listed(&dirs).contains("added big.txt")
+        });
+        send_signal(spyc.child.process_id().expect("its pid"), Signal::KILL);
+        let _ = spyc.exit();
+        let mut next = Attached::start_program(&dirs, Path::new(SPYC), &[], &[]);
+        next.wait_for("it says what is kept", "unwritten changes to pkg.zip");
+        let list = files_named(&archives(&dirs), "changes.txt");
+        let list = std::fs::read_to_string(&list[0]).unwrap();
+        next.quit_spyc();
+        assert!(
+            list.contains("added big.txt (its copy hadn't finished when this was written)\n"),
+            "by_c: {by_c}: {list}"
+        );
+    }
+}
+
+#[test]
+fn a_list_says_nothing_of_a_copy_that_has_finished() {
+    let dirs = Dirs::new();
+    let (mut spyc, held) = on_its_way(&dirs, true);
+    eventually("the list says it is on its way", || {
+        listed(&dirs).contains("added big.txt (")
+    });
+    drop(held);
+    eventually("the list has it as any other", || {
+        listed(&dirs).contains("added big.txt\n")
+    });
+    send_signal(spyc.child.process_id().expect("its pid"), Signal::KILL);
+    let _ = spyc.exit();
+}
+
 /// The most a file may hold on the disk [`on_a_full_disk`] has.
 const ROOM: usize = 1 << 20;
 
 /// A spyc whose files can't grow past [`ROOM`], as on a disk that fills up.
-fn on_a_full_disk(dirs: &Dirs, env: &[(&str, &Path)]) -> Attached {
+pub fn on_a_full_disk(dirs: &Dirs, env: &[(&str, &Path)]) -> Attached {
     let script = format!("trap '' XFSZ; ulimit -f {}; exec \"$0\"", ROOM / 512);
     let args = ["-c", script.as_str(), SPYC];
     let spyc = Attached::start_program(dirs, Path::new("/bin/sh"), &args, env);
@@ -98,18 +139,18 @@ fn on_a_full_disk(dirs: &Dirs, env: &[(&str, &Path)]) -> Attached {
 }
 
 /// `big.txt`, more than there is [`ROOM`] for.
-fn too_big(dirs: &Dirs) {
+pub fn too_big(dirs: &Dirs) {
     let text = TEXT.repeat(4 * ROOM / TEXT.len());
     std::fs::write(dirs.project.join("big.txt"), text).unwrap();
 }
 
 /// `big.txt` is in the inventory, put there by a spyc with room for it.
-fn yanked(dirs: &Dirs) {
+pub fn yanked(dirs: &Dirs) {
     let mut spyc = Attached::start_program(dirs, Path::new(SPYC), &[], &[]);
     spyc.wait_drawn(&dirs.mark());
     eventually("on the file outside", || dirs.context_shows("big.txt"));
     spyc.type_keys(b"yy");
-    spyc.wait_for("the file is yanked", "yanked 1");
+    wait_shown(&spyc, "the file is yanked", "yanked 1");
     spyc.quit_spyc();
 }
 
@@ -216,7 +257,7 @@ fn a_copy_that_fails_part_way_keeps_the_file_it_was_to_replace() {
     spyc.quit_spyc();
 }
 
-/// A `p` of `big.txt` in an ordinary folder has made its file when `meanwhile` is
+/// A `p` of `big.txt` in an ordinary folder has begun its file when `meanwhile` is
 /// done there, and then has no room for all of it. What is at the name then.
 fn a_put_that_fails(meanwhile: impl FnOnce(&Dirs, &Path)) -> (Dirs, PathBuf) {
     let dirs = Dirs::new();
@@ -232,7 +273,7 @@ fn a_put_that_fails(meanwhile: impl FnOnce(&Dirs, &Path)) -> (Dirs, PathBuf) {
     let mut spyc = on_a_full_disk(&dirs, env);
     spyc.type_keys(b"p");
     let held = held_at(pauses.join(POINT));
-    assert_eq!(std::fs::read_to_string(&big).unwrap(), "", "the put's own");
+    assert!(!big.exists(), "a part of it has its name");
     meanwhile(&dirs, &big);
     drop(held);
     eventually("the put fails", || {
@@ -260,17 +301,46 @@ fn a_put_that_fails_leaves_the_file_another_program_saved_there() {
     assert_eq!(std::fs::read_to_string(big).ok().as_deref(), Some(THEIRS));
 }
 
-/// Another program moves the file and leaves a link to it at the name: the link
-/// is that program's, though it leads to the put's own file.
+/// A link another program made there is that program's, wherever it leads.
 #[test]
 fn a_put_that_fails_leaves_the_link_another_program_made_there() {
-    let (dirs, big) = a_put_that_fails(|dirs, big| {
-        let moved = dirs.root.path().join("moved");
-        std::fs::rename(big, &moved).unwrap();
-        std::os::unix::fs::symlink(moved, big).unwrap();
+    let (_dirs, big) = a_put_that_fails(|_, big| {
+        std::os::unix::fs::symlink("nowhere", big).unwrap();
     });
-    let to = std::fs::read_link(big).ok();
-    assert_eq!(to, Some(dirs.root.path().join("moved")), "the link");
+    assert_eq!(std::fs::read_link(big).ok(), Some("nowhere".into()));
+}
+
+/// Another program saves its own `big.txt` as a `p` copies one that there is room
+/// for: that file stays, and the item too.
+#[test]
+fn a_put_leaves_the_file_saved_there_as_it_copied_and_keeps_the_item() {
+    const THEIRS: &str = "another program's\n";
+    let dirs = Dirs::new();
+    let big = dirs.project.join("big.txt");
+    std::fs::write(&big, TEXT).unwrap();
+    yanked(&dirs);
+    std::fs::remove_file(&big).unwrap();
+    let pauses = pauses(&dirs, POINT);
+    let env: &[(&str, &Path)] = &[
+        ("SPYC_PAUSE", Path::new(POINT)),
+        ("SPYC_PAUSE_DIR", &pauses),
+    ];
+    let mut spyc = Attached::start_program(&dirs, Path::new(SPYC), &[], env);
+    spyc.wait_drawn(&dirs.mark());
+    spyc.type_keys(b"p");
+    let held = held_at(pauses.join(POINT));
+    let new = dirs.root.path().join("new");
+    std::fs::write(&new, THEIRS).unwrap();
+    std::fs::rename(new, &big).unwrap();
+    drop(held);
+    let shows = |what: &str| a_frame_shows(&spyc.text(), 0, what);
+    eventually("the put is answered", || {
+        shows("already exists") || shows("put 1 file(s)")
+    });
+    assert_eq!(std::fs::read_to_string(&big).unwrap(), THEIRS);
+    let kept = std::fs::read_dir(dirs.state.join("spyc/inventory")).unwrap();
+    assert_eq!(kept.count(), 2, "the item is in neither place");
+    spyc.quit_spyc();
 }
 
 /// `c` brings a `big.txt` in over the one a `p` still copies, which then has no

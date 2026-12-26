@@ -166,11 +166,15 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "tempfile::Builder::new()",
         "a 0700 folder beside the file a copy replaces, where the new one is made whole; it has to be on that file's disk",
     ),
-    ("src/fs/ops/apart.rs", ".tempdir_in(of)", "the same folder"),
     (
         "src/fs/ops/apart.rs",
         "",
         "the mark in that folder, made 0600 and new",
+    ),
+    (
+        "src/fs/ops/arrive.rs",
+        "fs::rename(from, to)?;",
+        "what was made in that folder, moved to its place among the user's files",
     ),
     (
         "src/archive/write.rs",

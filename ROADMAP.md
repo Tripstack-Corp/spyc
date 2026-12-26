@@ -4,7 +4,7 @@ The strategy layer — thesis, current state, the 2.2, 2.3 and 3.0 arcs,
 non-goals, and the decisions log. The per-item **backlog lives in [GitHub Issues](https://github.com/Tripstack-Corp/spyc/issues)**
 (organized on the [roadmap board](https://github.com/orgs/Tripstack-Corp/projects/1));
 `CHANGELOG.md` is the shipped history. Detailed designs for not-yet-started work
-live in `docs/drafts/*_PLAN.md`; shipped or parked plans are archived in
+live in `docs/drafts/`; shipped or parked plans are archived in
 `docs/archive/`.
 
 ## Thesis
@@ -280,7 +280,7 @@ and no binary state-replication ambitions — that is Superlogical's fight and
 zellij's category, and neither is ours. The protocol is private to spyc and
 froze at version 1 on 2026-11-24, after reopening on 2026-11-12 and 2026-11-15
 ([`docs/JAR_PROTOCOL.md`](docs/JAR_PROTOCOL.md), proved by
-[`docs/drafts/PANE_JAR_SPIKE.md`](docs/drafts/PANE_JAR_SPIKE.md),
+[`docs/archive/PANE_JAR_SPIKE.md`](docs/archive/PANE_JAR_SPIKE.md),
 [#1099](https://github.com/Tripstack-Corp/spyc/issues/1099)).
 
 The architecture already affords it. MVU's single message channel means every
@@ -330,7 +330,7 @@ labelled by `area:*` / `type:*` and organized on the **[roadmap board](https://g
 
 This file is the *strategy* layer — thesis, current state, the 2.2, 2.3, 2.4
 and 3.0 arcs, non-goals, and the decisions log. The per-item backlog lives in Issues;
-detailed designs for not-yet-started work are in `docs/drafts/*_PLAN.md`;
+detailed designs for not-yet-started work are in `docs/drafts/`;
 shipped or parked designs are archived under `docs/archive/`.
 
 ## Non-goals
@@ -777,13 +777,13 @@ so we don't re-litigate them. Full history in CHANGELOG.md.
   jar upgrading itself). The jar is spyc's own crate and binary, shipped with
   it, with a private protocol and no standalone tool. Version 1 froze on this
   date after a six-stage spike measured it on macOS and Linux
-  (`docs/JAR_PROTOCOL.md`, `docs/drafts/PANE_JAR_SPIKE.md`), reopened on
+  (`docs/JAR_PROTOCOL.md`, `docs/archive/PANE_JAR_SPIKE.md`), reopened on
   2026-11-15 for the upgrade step, and froze again on 2026-11-24. The
   competitive review's "resilient autosave, not a daemon" is superseded with
   it: the objection was a daemon fighting the single-process MVU core, and a
   jar leaves that core whole.
-- **3.0's goal and sorting rule** (2026-12-04). Jar protocol version 1 ships in 3.0 stable enough that it doesn't change for a long time, and everything else in 3.0 serves that: spyc can be replaced while its jars run, a released jar can't. An issue blocks rc.1 (3.0.x) if it touches the permanent surface of any process of ours that keeps running across a spyc upgrade and can't be replaced while the user's program runs (the jar, the MCP proxy in a jarred agent, the attach client), gets more expensive after the tag (a saved format, the first crates.io publish), can lose or duplicate a user's work, or is a test that fails under load (until it passes the loaded series, its cause shown first wherever it lies, and a cause in the test fixed, never excluded). Otherwise it goes to 3.0.1. 3.1 is for features and the removal of running without jars. No known gap on that permanent surface is accepted without the owner's ruling. Any change to version 1's bytes or its frozen text needs the owner's ruling first, and after rc.1 the protocol changes only for a defect an rc finds. `docs/drafts/RELEASE_3_0_CHECKLIST.md` has the rule in full.
-- **The documentation and comment sweep blocks rc.1** (2026-12-05). Before rc.1, the user pages and design docs are read against the code, and every comment is rewritten for a reader who wasn't there: it says what the code does and why, points only to a GitHub issue or PR, a `SPYC-TRAP` slug or a doc section, and carries no campaign label (S4, R30a, "slice X") or review history. A guard enforces it. `docs/drafts/RELEASE_3_0_CHECKLIST.md` has the item in full.
+- **3.0's goal and sorting rule** (2026-12-04). Jar protocol version 1 ships in 3.0 stable enough that it doesn't change for a long time, and everything else in 3.0 serves that: spyc can be replaced while its jars run, a released jar can't. An issue blocks rc.1 (3.0.x) if it touches the permanent surface of any process of ours that keeps running across a spyc upgrade and can't be replaced while the user's program runs (the jar, the MCP proxy in a jarred agent, the attach client), gets more expensive after the tag (a saved format, the first crates.io publish), can lose or duplicate a user's work, or is a test that fails under load (until it passes the loaded series, its cause shown first wherever it lies, and a cause in the test fixed, never excluded). Otherwise it goes to 3.0.1. 3.1 is for features and the removal of running without jars. No known gap on that permanent surface is accepted without the owner's ruling. Any change to version 1's bytes or its frozen text needs the owner's ruling first, and after rc.1 the protocol changes only for a defect an rc finds. `docs/archive/RELEASE_3_0_CHECKLIST.md` has the rule in full.
+- **The documentation and comment sweep blocks rc.1** (2026-12-05). Before rc.1, the user pages and design docs are read against the code, and every comment is rewritten for a reader who wasn't there: it says what the code does and why, points only to a GitHub issue or PR, a `SPYC-TRAP` slug or a doc section, and carries no campaign label (S4, R30a, "slice X") or review history. A guard enforces it. `docs/archive/RELEASE_3_0_CHECKLIST.md` has the item in full.
 
 ## Doc map
 
@@ -814,9 +814,9 @@ so we don't re-litigate them. Full history in CHANGELOG.md.
 | `docs/archive/AUTO_APPROVAL_PLAN.md` | Archived, not built — [#57](https://github.com/Tripstack-Corp/spyc/issues/57) closed as not planned once Claude Code shipped its own auto mode. |
 | `docs/drafts/PATH_HANDOFF_PLAN.md` | Split — Option A shipped for 2.2 ([#9](https://github.com/Tripstack-Corp/spyc/issues/9)); the rest stays exploration ([#59](https://github.com/Tripstack-Corp/spyc/issues/59)). |
 | [`docs/JAR_PROTOCOL.md`](docs/JAR_PROTOCOL.md) | The `spyc-jar` requirements and its protocol, version 1, frozen 2026-11-24 ([#1099](https://github.com/Tripstack-Corp/spyc/issues/1099)): use cases, a verdict per requirement, the wire format with byte fixtures, sharing, fuzzing, and the owner's decisions. |
-| [`docs/drafts/PANE_JAR_SPIKE.md`](docs/drafts/PANE_JAR_SPIKE.md) | Draft — the staged spike that proved the jar, stages 0b to 6, and the freeze. |
-| [`docs/drafts/JAR_PRODUCTION_PLAN.md`](docs/drafts/JAR_PRODUCTION_PLAN.md) | The plan that took the jar to production, approved 2026-11-12 and revised 2026-11-15 for the upgrade step, with the owner's decisions. |
-| [`docs/drafts/JAR_UPGRADE_BRIEF.md`](docs/drafts/JAR_UPGRADE_BRIEF.md) | The brief for the jar's upgrade step, built before version 1 froze again on 2026-11-24. |
+| [`docs/archive/PANE_JAR_SPIKE.md`](docs/archive/PANE_JAR_SPIKE.md) | Archived — the staged spike that proved the jar, stages 0b to 6, and the freeze. |
+| [`docs/archive/JAR_PRODUCTION_PLAN.md`](docs/archive/JAR_PRODUCTION_PLAN.md) | Archived — the plan that took the jar to production, approved 2026-11-12 and revised 2026-11-15 for the upgrade step, with the owner's decisions. |
+| [`docs/archive/JAR_UPGRADE_BRIEF.md`](docs/archive/JAR_UPGRADE_BRIEF.md) | Archived — the brief for the jar's upgrade step, built before version 1 froze again on 2026-11-24. |
 | `docs/archive/multi-question-bug-investigation.md` | Archived — the investigation record for an agent pane going deaf to input, an open bug tracked as [#1107](https://github.com/Tripstack-Corp/spyc/issues/1107). |
 | `docs/archive/LAUNCH_PLAN_2_0.md` | Archived — the 2.0 distribution/launch plan, every gate closed, plus what never shipped. |
 | `docs/archive/PANE_STARTUP_TABS_PLAN.md` | Archived design: startup pane tabs, shipped on `main` for 2.2 (#482, closing [#58](https://github.com/Tripstack-Corp/spyc/issues/58)). Its deferred half, true multi-split, stays deferred. |

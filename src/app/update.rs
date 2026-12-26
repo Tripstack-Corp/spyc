@@ -43,7 +43,7 @@ impl App {
         match msg {
             UiMsg::Action(action) => self.apply(&action),
             UiMsg::Bound(bound) => self.apply_user(&bound),
-            UiMsg::Prompt(prompt) => Ok(self.dispatch_prompt(prompt)),
+            UiMsg::Prompt(prompt) => Ok(self.answer_prompt(prompt)),
         }
     }
 }

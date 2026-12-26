@@ -8,9 +8,14 @@
 //! the draw pass reads, arming [`Deadline::Cooking`] only while cooking, so an
 //! idle spyc still wakes 0 times a second. A worker's guard may drop just
 //! after its wake; the next frame's tick notices.
+//!
+//! Work on the user's files ends with spyc's process, half done. Its guard says
+//! what it is ([`App::start_file_work`]), so that every way out with someone to ask
+//! asks first ([`App::files_cut_short`]).
 
-use std::sync::Arc;
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::App;
@@ -27,21 +32,64 @@ pub const COOKING_FRAME: Duration = Duration::from_millis(100);
 #[derive(Default)]
 pub struct Cooking {
     held: Arc<AtomicUsize>,
+    files: FileWork,
     /// When the loop saw cooking start; `None` while nothing cooks.
     since: Option<Instant>,
+}
+
+/// What each worker on the user's files does, by a number of its own, the first
+/// started first.
+#[derive(Default, Clone)]
+struct FileWork(Arc<Mutex<Vec<(usize, String)>>>);
+
+impl FileWork {
+    fn lock(&self) -> MutexGuard<'_, Vec<(usize, String)>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// One worker's share of [`Cooking`]: counted from [`Cooking::start`] until
 /// it drops, a panic's unwind included.
 #[must_use = "the work counts only while the guard is held"]
-pub struct CookingGuard(Arc<AtomicUsize>);
+pub struct CookingGuard {
+    held: Arc<AtomicUsize>,
+    files: Option<(FileWork, usize)>,
+}
 
 impl Cooking {
     /// Count a worker as cooking until the guard drops. Taken on the loop,
     /// before the spawn, so the loop sees the work at once.
     pub fn start(&self) -> CookingGuard {
         self.held.fetch_add(1, Ordering::Relaxed);
-        CookingGuard(Arc::clone(&self.held))
+        CookingGuard {
+            held: Arc::clone(&self.held),
+            files: None,
+        }
+    }
+
+    /// [`Self::start`] for work on the user's files, `what` in words.
+    fn start_on_files(&self, what: String) -> CookingGuard {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        self.files.lock().push((id, what));
+        let mut guard = self.start();
+        guard.files = Some((self.files.clone(), id));
+        guard
+    }
+
+    /// The same count, for what starts workers away from the [`App`].
+    pub fn share(&self) -> Self {
+        Self {
+            held: Arc::clone(&self.held),
+            files: self.files.clone(),
+            since: None,
+        }
+    }
+
+    /// How many workers are cooking.
+    #[cfg(test)]
+    pub fn count(&self) -> usize {
+        self.held.load(Ordering::Relaxed)
     }
 
     /// Whether any worker is cooking.
@@ -52,7 +100,10 @@ impl Cooking {
 
 impl Drop for CookingGuard {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::Relaxed);
+        if let Some((files, id)) = &self.files {
+            files.lock().retain(|(other, _)| other != id);
+        }
+        self.held.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -76,6 +127,33 @@ impl App {
     /// A guard counting one worker as cooking; move it into the worker.
     pub(super) fn start_cooking(&self) -> CookingGuard {
         self.runtime.cooking.start()
+    }
+
+    /// [`Self::start_cooking`] for work on the user's files that ends with spyc,
+    /// `what` in words: "the copy to dest".
+    pub(super) fn start_file_work(&self, what: String) -> CookingGuard {
+        self.runtime.cooking.start_on_files(what)
+    }
+
+    /// The work on the user's files that would end half done if spyc's process
+    /// went now, for a question or a refusal to say. A project that closes or
+    /// leaves has its work go on here.
+    pub(super) fn files_cut_short(&self) -> Option<String> {
+        let files = self.runtime.cooking.files.lock();
+        match &files[..] {
+            [] => None,
+            [(_, one)] => Some(format!("{one} is still running and would be cut short")),
+            [(_, first), rest @ ..] => Some(format!(
+                "{first} and {} more are still running and would be cut short",
+                rest.len()
+            )),
+        }
+    }
+
+    /// Where file work goes, as [`Self::files_cut_short`] names it.
+    pub(super) fn named_dest(&self, dest: &Path) -> String {
+        let dest = crate::paths::display_tilde(&self.shown_dest(dest));
+        spyc_jar::clean::shown_path(&dest, 40)
     }
 
     /// Advance the simmer while anything cooks and stop it when nothing does.
@@ -138,6 +216,26 @@ mod tests {
             next_frame_at(since, Some(3)),
             since + COOKING_GRACE + COOKING_FRAME * 4
         );
+    }
+
+    /// Work on files is named while it runs, the first started first; other work,
+    /// which only reads, isn't.
+    #[test]
+    fn work_on_files_is_named_while_it_runs() {
+        let app = App::test_app(std::path::PathBuf::from("/tmp/proj"));
+        let _reads = app.start_cooking();
+        assert_eq!(app.files_cut_short(), None);
+        let copy = app.start_file_work("the copy to dest".into());
+        let is = "the copy to dest is still running and would be cut short";
+        assert_eq!(app.files_cut_short().as_deref(), Some(is));
+        let put = app.start_file_work("the put to lib".into());
+        let are = "the copy to dest and 1 more are still running and would be cut short";
+        assert_eq!(app.files_cut_short().as_deref(), Some(are));
+        drop(copy);
+        let is = "the put to lib is still running and would be cut short";
+        assert_eq!(app.files_cut_short().as_deref(), Some(is));
+        drop(put);
+        assert_eq!(app.files_cut_short(), None);
     }
 
     /// The loop simmers the pepper only while a worker cooks past the grace,

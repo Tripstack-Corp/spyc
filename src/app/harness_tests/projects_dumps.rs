@@ -4,6 +4,7 @@
 //! Two projects in one `App`, `x` (opened first) and `y`, the user in `y`, each
 //! with a `claude` tab.
 
+use super::jar_start::short_dir;
 use super::project_tabs::agent_tab_in;
 use super::*;
 use crate::mcp_cmd::McpCommand;
@@ -21,14 +22,14 @@ struct Two {
 }
 
 fn with_two(test: impl FnOnce(&mut Two)) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let base = std::fs::canonicalize(tmp.path()).unwrap();
     let [state_dir, x_home, y_home] = ["state", "xproj", "yproj"].map(|d| base.join(d));
     for d in [&state_dir, &x_home, &y_home] {
         std::fs::create_dir_all(d).unwrap();
     }
     crate::state::with_state_root(&state_dir, || {
-        let mut app = App::test_app(x_home.clone());
+        let mut app = App::test_app_in_jars(x_home.clone(), &tmp);
         let x = app.state.active;
         app.ready_test_project(x, &x_home);
         let y = app.add_test_project(&y_home);
@@ -80,14 +81,14 @@ fn claim_for(app: &mut App, pane: &str) {
 /// project named anywhere.
 #[test]
 fn with_one_project_the_dumps_read_as_before() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let base = std::fs::canonicalize(tmp.path()).unwrap();
     let (state_dir, home) = (base.join("state"), base.join("xproj"));
     for d in [&state_dir, &home] {
         std::fs::create_dir_all(d).unwrap();
     }
     crate::state::with_state_root(&state_dir, || {
-        let mut app = App::test_app(home.clone());
+        let mut app = App::test_app_in_jars(home.clone(), &tmp);
         let x = app.state.active;
         app.ready_test_project(x, &home);
         let pane = agent_tab_in(&mut app, x, &home, "claude");

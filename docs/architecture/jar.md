@@ -53,7 +53,7 @@ killer's does (#2070): then the upgrade is busy (reason 5), and spyc asks
 again later.
 
 Removing the holder passes on Linux and on a quiet Mac. The spike measured it
-on macOS (`docs/drafts/PANE_JAR_SPIKE.md`): with a loop closing socketpairs in
+on macOS (`docs/archive/PANE_JAR_SPIKE.md`): with a loop closing socketpairs in
 the background, every upgrade failed in 10 runs of 10 without it and none in 10
 with it. `tests/jar_process.rs`'s
 `an_upgrade_survives_unix_sockets_closing_elsewhere` runs that loop, and is

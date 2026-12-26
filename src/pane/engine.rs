@@ -17,8 +17,11 @@
 //! for an engine that stores UTF-8 inline and does not for one that hands back
 //! codepoints needing assembly, so a borrowing accessor would quietly commit
 //! the seam to the incumbent's storage layout — the thing this module exists to
-//! stop. Appending also costs no allocation per cell: the render reuses one
-//! buffer, and the span merge appends straight into the span it is building.
+//! stop. Appending also costs no allocation per cell.
+//!
+//! A whole row goes through [`TerminalScreen::read_row`] instead, which lends
+//! each cell's text for the length of a call: an engine that has to assemble
+//! it does so in a buffer of its own.
 
 use super::modes::SharedModes;
 
@@ -189,6 +192,12 @@ pub trait TerminalScreen {
     /// Appends nothing for a blank cell, so a caller's blank-to-space policy
     /// stays the caller's.
     fn cell_text(&self, row: u16, col: u16, out: &mut String) -> bool;
+    /// Hand `cell` each cell of `row` from the left: its column, its style and
+    /// its text, empty for a blank one. Nothing for a row past the grid edge.
+    ///
+    /// For whoever reads whole rows: the screen is gone to once a row and not
+    /// for each cell.
+    fn read_row(&self, row: u16, cell: impl FnMut(u16, CellStyle, &str));
 
     /// Visible screen as plain text, one line per row.
     fn contents(&self) -> String;
@@ -328,6 +337,28 @@ pub mod conformance {
         let mut t = String::from("kept");
         assert!(!s.cell_text(0, 4, &mut t));
         assert_eq!(t, "kept", "a failed read must not disturb the buffer");
+    }
+
+    /// A row read whole is the row read cell by cell.
+    pub fn a_row_reads_as_its_cells_do<E: Engine>() {
+        let mut e = E::new(3, 9, 0);
+        e.process("\x1b[31mab\x1b[42m\u{3042}e\u{301}\x1b[K\r\n\r\nx".as_bytes());
+        let s = e.screen();
+        for row in 0..4 {
+            let mut whole = Vec::new();
+            s.read_row(row, |col, style, text| {
+                whole.push((col, style, text.to_owned()));
+            });
+            let cells: Vec<_> = (0..9)
+                .filter_map(|col| {
+                    let mut text = String::new();
+                    s.cell_text(row, col, &mut text);
+                    Some((col, s.cell_style(row, col)?, text))
+                })
+                .collect();
+            assert_eq!(whole, cells, "row {row}");
+            assert_eq!(whole.len(), if row < 3 { 9 } else { 0 });
+        }
     }
 
     /// Mouse mode and encoding round-trip through the model enums, since these

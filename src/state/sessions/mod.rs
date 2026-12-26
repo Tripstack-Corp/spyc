@@ -501,6 +501,7 @@ pub fn find_claude_sessions(
     home: &std::path::Path,
     cwd: &std::path::Path,
 ) -> Vec<ClaudeSessionInfo> {
+    crate::reads_here::reading();
     let Ok(entries) = std::fs::read_dir(home.join("sessions")) else {
         return Vec::new();
     };
@@ -681,6 +682,7 @@ fn newest_jsonl_for_cwd(
     cwd: &std::path::Path,
 ) -> Option<(std::time::SystemTime, String)> {
     let dir = home.join("projects").join(project_slug(cwd));
+    crate::reads_here::reading();
     let entries = std::fs::read_dir(&dir).ok()?;
     let mut best: Option<(std::time::SystemTime, String)> = None;
     for entry in entries.filter_map(Result::ok) {
@@ -868,6 +870,7 @@ pub fn parse_iso8601_to_epoch_secs(s: &str) -> Option<u64> {
 /// (`pub`, not `pub(crate)`: the enclosing `sessions` module is private, so
 /// clippy's `redundant_pub_crate` rejects `pub(crate)` here.)
 pub fn find_claude_session_name(home: &std::path::Path, session_id: &str) -> Option<String> {
+    crate::reads_here::reading();
     let projects_dir = home.join("projects");
     let entries = std::fs::read_dir(&projects_dir).ok()?;
 

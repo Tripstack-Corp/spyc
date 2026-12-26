@@ -78,6 +78,15 @@ impl CopiesIn {
         self.lock().iter().any(|file| file.staging == staging)
     }
 
+    /// The files on their way to the staging tree `staging` that aren't there whole.
+    pub(super) fn coming_to(&self, staging: &Path) -> Vec<PathBuf> {
+        let coming = |f: &&Coming| f.staging == staging && !f.there;
+        let files = self.lock();
+        let found = files.iter().filter(coming).map(|f| f.at.clone()).collect();
+        drop(files);
+        found
+    }
+
     /// The user took back what is at `at` in a staging tree, a file or a folder:
     /// nothing is copied there any more.
     pub(super) fn let_go(&self, at: &Path) {

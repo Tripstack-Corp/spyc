@@ -60,6 +60,7 @@ pub struct Member {
 /// Every process in group `pgid`.
 pub fn members(pgid: u32) -> Vec<Member> {
     use sysinfo_crate::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    crate::reads_here::reading();
     let pids: Vec<Pid> = group_pids(pgid).into_iter().map(Pid::from_u32).collect();
     if pids.is_empty() {
         return Vec::new();

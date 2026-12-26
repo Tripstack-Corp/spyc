@@ -18,11 +18,26 @@ use crate::ui::markdown::MermaidBlock;
 /// What going to the top says while lines are still to come above it.
 const MORE_ABOVE: &str = "the top so far: older lines are still loading";
 
+/// What a view with nothing in it yet says while lines are still to come.
+const NOTHING_YET: &str = "nothing yet: still loading older lines";
+
+/// Where the user is in a view: the line on the top row, both ends of a
+/// selection or the cursor placed for one, and the search hit they are at.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Place {
+    scroll: usize,
+    selection: Option<((usize, usize), (usize, usize))>,
+    cursor: Option<(usize, usize)>,
+    hit: Option<usize>,
+}
+
 impl PagerView {
     /// Put `lines` above the view's own, with their display-only `marks` and
     /// their `diagrams`, both numbered from the first of `lines`. The line at
     /// the top of the screen stays there, and a search and a selection stay on
-    /// their text; an active search finds its hits in `lines` too.
+    /// their text; an active search finds its hits in `lines` too. Lines that
+    /// left rows of the screen free are its last ones after, as they would have
+    /// been with `lines` there from the start.
     ///
     /// The line numbers' gutter grows when the count gains a digit, which
     /// narrows the text: a caller that knows how many lines are to come sets
@@ -39,6 +54,8 @@ impl PagerView {
         debug_assert!(self.picker_cursor.is_none());
         let n = lines.len();
         let top = self.top_line();
+        let short = top.is_some() && self.leaves_rows_free();
+        let to_the_top = self.is_going_to_the_top();
         if let Search::Active {
             query,
             matches,
@@ -70,6 +87,44 @@ impl PagerView {
         if let Some(top) = top {
             self.put_on_top_row(top + n);
         }
+        if short {
+            self.scroll_to_bottom(self.last_viewport_h.get());
+            // Away from the top the footer has no more to say of what is
+            // loading, and its row goes back to the text.
+            self.scroll_to_bottom(self.next_viewport_h());
+        }
+        self.top_wanted = to_the_top.then(|| self.place());
+    }
+
+    /// The text's height in the next frame, on a screen like the last one's.
+    fn next_viewport_h(&self) -> u16 {
+        let drawn = self.last_viewport_h.get() + u16::from(self.last_had_footer.get());
+        drawn.saturating_sub(u16::from(self.has_footer()))
+    }
+
+    fn place(&self) -> Place {
+        Place {
+            scroll: self.scroll,
+            selection: self
+                .visual
+                .map(|v| ((v.anchor, v.anchor_col), (v.cursor, v.cursor_col))),
+            cursor: self.placement.map(|p| (p.row, p.col)),
+            hit: self.current_match_line(),
+        }
+    }
+
+    /// Whether `g` asked for the first line before it was there, and the user
+    /// is still where that left them.
+    fn is_going_to_the_top(&self) -> bool {
+        self.top_wanted.is_some_and(|place| place == self.place())
+    }
+
+    /// Give up on the first line that `g` asked for if the user has moved
+    /// since. Called before each key, so that moving away and back counts.
+    pub fn forget_the_top_if_moved(&mut self) {
+        if !self.is_going_to_the_top() {
+            self.top_wanted = None;
+        }
     }
 
     /// The line on the top row: in several columns, the first column's that
@@ -97,18 +152,62 @@ impl PagerView {
     }
 
     /// Whether lines are still to come above the first one, which going to the
-    /// top then says ([`Self::go_top`]).
+    /// top then says ([`Self::go_top`]). Once none are, a user who went to the
+    /// top meanwhile and stayed there is taken to the first line.
     pub fn set_more_above(&mut self, more: bool) {
         self.more_above = more;
-        if !more && self.flash.as_deref() == Some(MORE_ABOVE) {
+        if more {
+            return;
+        }
+        if self.flash.as_deref() == Some(MORE_ABOVE) {
+            self.flash = None;
+        }
+        if self.is_going_to_the_top() {
+            self.go_top(self.last_viewport_h.get());
+        }
+        self.top_wanted = None;
+    }
+
+    /// Say that nothing has come to show yet, and that more is to come.
+    pub fn say_nothing_yet(&mut self) {
+        self.more_above = true;
+        self.flash = Some(NOTHING_YET.to_owned());
+    }
+
+    /// Take that back, now that something has.
+    pub fn unsay_nothing_yet(&mut self) {
+        if self.flash.as_deref() == Some(NOTHING_YET) {
             self.flash = None;
         }
     }
 
-    /// Say, after going to the top, that it isn't the last of it.
+    /// What the footer says with the first line there is on the top row, while
+    /// more is to come above it.
+    pub(super) fn top_so_far(&self) -> Option<&'static str> {
+        (self.more_above && self.scroll == 0).then_some(MORE_ABOVE)
+    }
+
+    /// Whether what `key` does has to wait for the first lines of a view being
+    /// filled, or for those still to come above, which it then says: it takes
+    /// the whole view, or counts from its first line.
+    pub fn waits_for_the_rest(&mut self, key: &str) -> bool {
+        let why = if self.streaming && self.lines.is_empty() {
+            "nothing is here yet"
+        } else if self.more_above {
+            "older lines are still loading"
+        } else {
+            return false;
+        };
+        self.flash = Some(format!("{key} waits: {why}"));
+        true
+    }
+
+    /// Say, after going to the top, that it isn't the last of it, and go on to
+    /// the first line once that has come.
     pub(super) fn say_if_more_above(&mut self) {
         if self.more_above {
             self.flash = Some(MORE_ABOVE.to_owned());
+            self.top_wanted = Some(self.place());
         }
     }
 }

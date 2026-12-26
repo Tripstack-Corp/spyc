@@ -1,4 +1,5 @@
 use super::agent_readiness::{dump, why_status};
+use super::jar_start::short_dir;
 use super::*;
 use crate::mcp_cmd::{McpCommand, McpResponse};
 use crate::pane::AgentActivity;
@@ -9,7 +10,7 @@ const COLLAPSED: &str = include_str!("../../../tests/fixtures/codex-questions/co
 const CLEAR: &str = "ANSWERED\n\n› Ask Codex to do anything\n\n100% context left | Vim: Insert";
 
 fn add_pane(app: &mut App, dir: &std::path::Path) {
-    assert!(app.open_pane_tab_in("sh -c 'stty raw -echo; printf READY; exec cat'", dir));
+    assert!(app.open_landed_tab_in("sh -c 'stty raw -echo; printf READY; exec cat'", dir));
     wait_screen(app, "READY");
     let entry = app
         .runtime
@@ -92,9 +93,9 @@ fn settle(app: &mut App, base: Instant) -> Vec<Effect> {
 
 #[test]
 fn codex_questions_native_view_requires_attention_during_work_and_retains_the_report() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         add_pane(&mut app, tmp.path());
         report(&mut app, "working");
         let original = app
@@ -162,9 +163,9 @@ fn codex_questions_native_view_requires_attention_during_work_and_retains_the_re
 
 #[test]
 fn codex_questions_latest_done_report_resumes_after_the_native_view_clears() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         add_pane(&mut app, tmp.path());
         paint(&mut app, OPEN, "enter submit");
         report(&mut app, "working");
@@ -198,9 +199,9 @@ fn codex_questions_latest_done_report_resumes_after_the_native_view_clears() {
 
 #[test]
 fn codex_questions_each_pane_keeps_its_own_unanswered_view() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         add_pane(&mut app, tmp.path());
         report(&mut app, "working");
         paint(&mut app, OPEN, "enter submit");
@@ -230,9 +231,9 @@ fn codex_questions_each_pane_keeps_its_own_unanswered_view() {
 
 #[test]
 fn codex_questions_a_semantic_block_cannot_erase_the_unanswered_view() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         add_pane(&mut app, tmp.path());
         report(&mut app, "working");
         paint(&mut app, OPEN, "enter submit");
@@ -273,9 +274,9 @@ fn codex_questions_a_semantic_block_cannot_erase_the_unanswered_view() {
 
 #[test]
 fn codex_questions_expired_reports_do_not_become_working_after_the_view_clears() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         add_pane(&mut app, tmp.path());
         let now = Instant::now();
         app.runtime

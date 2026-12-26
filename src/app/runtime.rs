@@ -168,9 +168,17 @@ pub(super) struct Continues {
 pub(super) struct ListingRefresh {
     pub(super) inflight: bool,
     pub(super) dirty: bool,
+    /// The column and the folder in it that the read in flight is of.
+    pub(super) of: Option<(
+        super::state::ProjectId,
+        super::state::Side,
+        std::path::PathBuf,
+    )>,
     /// The listings the watch worker said it watches; none from the moment it is
     /// asked for others until it says so of them.
     pub(super) listening: Vec<std::path::PathBuf>,
+    /// How many times the watch worker was asked for others: the last's number.
+    pub(super) watch_asked: u64,
     /// The folder reads that haven't landed, over every project
     /// (`App::let_out`), oldest first.
     pub(super) out: Vec<super::navigate::ReadOut>,
@@ -344,14 +352,8 @@ pub(super) struct Runtime {
     /// assigns session uuids to unpinned codex tabs.
     pub(super) codex_pin_pending: Landing<Vec<super::codex_pin::HomeSnapshot>>,
     pub(super) codex_scan_in_flight: bool,
-    /// Where off-thread graveyard ops (archive / restore / purge-all) land.
-    /// Each `Effect::Graveyard` worker lands its `GraveyardOutcome` here,
-    /// tagged with the project that started it, and wakes the loop with
-    /// `Message::Wake(Wake::Graveyard)`; `apply_graveyard_outcomes` drains it
-    /// every pre-recv scan. Concurrent ops each land their own outcome, so no
-    /// in-flight guard is needed.
-    pub(super) graveyard_results:
-        Landing<(super::state::ProjectId, graveyard_ops::GraveyardOutcome)>,
+    /// The graveyard's work off the loop: where it lands, and the counts out.
+    pub(super) graveyard: graveyard_ops::GraveyardWork,
     /// Where each `-r` picker session's worker lands what its jars said
     /// (`App::judge_sessions`), before waking the loop with
     /// `Wake::SessionsJudged`; `apply_sessions_judged` drains it every
@@ -360,10 +362,8 @@ pub(super) struct Runtime {
     /// The handover lock of the session a `:detach` moves out, by its saved
     /// id, held until its jars are let go (`state::handover_lock`).
     pub(super) handover_lock: Option<(u64, std::fs::File)>,
-    /// Where an agent-wiring worker (`App::start_wiring`) lands its outcome
-    /// before waking the loop with `Wake::Wiring`; `apply_wiring_outcomes`
-    /// drains it every pre-recv scan.
-    pub(super) wiring_results: Landing<super::wiring::WiringOutcome>,
+    /// What agent-wiring workers did, and the offers to wire that wait.
+    pub(super) wiring: super::wiring::WiringWork,
     /// Where the agent skill's worker (`App::start_skill_work`) lands what it
     /// did, before waking the loop with `Wake::Skill`; `apply_skill_outcomes`
     /// drains it every pre-recv scan.
@@ -372,7 +372,7 @@ pub(super) struct Runtime {
     /// (`Effect::RenderMermaid`) and an image file (`Effect::OpenImage`) share
     /// it. The worker lands an `ImageOutcome` here and wakes with
     /// `Message::Wake(Wake::Image)`; `apply_image_outcomes` drains it each pre-recv scan
-    /// and installs or flashes the result. Same shape as `graveyard_results`.
+    /// and installs or flashes the result. Same shape as `graveyard.results`.
     /// Each outcome is tagged with the project that started it
     /// (`App::spawn_image_work`).
     pub(super) image_results: Landing<(super::state::ProjectId, image_ops::ImageOutcome)>,
@@ -396,7 +396,7 @@ pub(super) struct Runtime {
     /// `apply_claim_looks`.
     pub(super) claim_looks: Landing<super::claimed_files::Looked>,
     /// Where off-thread archive ops (`Effect::Archive`) land: mount,
-    /// materialize, clean. Same shape as `graveyard_results` — the worker lands
+    /// materialize, clean. Same shape as `graveyard.results` — the worker lands
     /// and wakes with `Message::Wake(Wake::Archive)`, `apply_archive_outcomes` drains.
     /// Each outcome is tagged with the project that started it
     /// (`App::spawn_archive_op`).
@@ -488,6 +488,9 @@ pub(super) struct Runtime {
     /// The watcher's events a worker judges by the exclude files, and those
     /// it kept. Drained by `drop_gitignored_fs_events`.
     pub(super) ignored_events: super::sources::IgnoredEvents,
+    /// The looks for agents in shell tabs that a worker is taking. Drained by
+    /// `settle_shell_agents`.
+    pub(super) shell_looks: super::shell_agents::Looks,
     /// Where the switcher's closed rows land (`spawn_closed_rows`).
     /// Drained by `apply_closed_rows`, which keeps only the rows for
     /// `latest.closed_rows`, the switcher opened last.
@@ -537,17 +540,12 @@ pub(super) struct Runtime {
     /// Where a confirmed quit writes the browsed directory (`--cwd-file`,
     /// `App::write_cwd_file`).
     pub(super) cwd_file: Option<std::path::PathBuf>,
-    /// This run's stderr log (`crate::stderr_capture`); `None` when stderr
-    /// wasn't redirected.
-    pub(super) stderr_log: Option<std::path::PathBuf>,
+    /// This run's stderr log, and the worker following it.
+    pub(super) stderr_log: super::stderr_log::StderrLog,
     /// The writer of the session's event log, once `run` started it.
     pub(super) event_writer: Option<super::events::EventWriter>,
     /// The session's lines from before this spyc, read back by the writer.
     pub(super) events_earlier: Landing<crate::state::event_log::Earlier>,
-    /// The worker following `stderr_log`: it reads what is appended and wakes
-    /// the loop with `Wake::Stderr` (`App::apply_stderr`).
-    pub(super) stderr_follow:
-        Option<crate::agent::tail::watch::Subscription<super::state::StderrSnapshot>>,
 }
 
 /// The SSH agent a spyc's tabs reach through links of their own
@@ -632,8 +630,8 @@ impl Runtime {
             agent_status_refreshing: false,
             codex_pin_pending: Landing::default(),
             codex_scan_in_flight: false,
-            graveyard_results: Landing::default(),
-            wiring_results: Landing::default(),
+            graveyard: graveyard_ops::GraveyardWork::default(),
+            wiring: super::wiring::WiringWork::default(),
             skill_work: Landing::default(),
             sessions_judged: super::session_picker::Judging::default(),
             handover_lock: None,
@@ -672,6 +670,7 @@ impl Runtime {
             jarless: super::jarless::Jarless::default(),
             latest: Latest::default(),
             ignored_events: super::sources::IgnoredEvents::default(),
+            shell_looks: super::shell_agents::Looks::default(),
             closed_rows_results: Landing::default(),
             makefile_reads: super::make_menu::MakefileReads::default(),
             worktree_rows: super::worktree_picker::RowReads::default(),
@@ -684,10 +683,9 @@ impl Runtime {
             picker: None,
             shift_esc: false,
             cwd_file: None,
-            stderr_log: None,
+            stderr_log: super::stderr_log::StderrLog::default(),
             event_writer: None,
             events_earlier: Landing::default(),
-            stderr_follow: None,
         }
     }
 

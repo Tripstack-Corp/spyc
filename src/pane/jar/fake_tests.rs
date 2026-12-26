@@ -2,10 +2,9 @@
 
 use std::time::Duration;
 
-use spyc_jar::client::Client;
-use spyc_jar::proto::{JarSignal, Msg, Role};
+use spyc_jar::proto::{self, JarSignal, Msg};
 
-use super::fake::{WAIT, fake_jar_with, host_in_fake_jar};
+use super::fake::{fake_jar_with, host_at, host_in_fake_jar, welcomed_at};
 
 /// How long the bare outbox waits with nothing to send before it pings:
 /// past the test's run, so it writes only what the test sends.
@@ -14,6 +13,55 @@ const NO_PING: Duration = Duration::from_secs(3600);
 const STALL: Duration = Duration::from_secs(60);
 /// How often a test looks for the connection's end, under the hang guard.
 const LOOK_AGAIN: Duration = Duration::from_millis(10);
+/// How long another test's start of a program may hold the lock an accept
+/// takes (`fork_lock::accept_unforked`), as macOS's first look at a new
+/// program can on a loaded machine.
+const HELD_UP: Duration = Duration::from_secs(6);
+
+/// A fake jar's owner held up on its way is late, not silent.
+#[test]
+fn a_fake_jar_waits_for_an_owner_that_is_held_up() {
+    let (_jar, asked) = fake_jar_with(std::process::id(), 0, |socket| {
+        let (client, _welcome) = welcomed_at(socket);
+        let (rx, out) = client
+            .split_queued(NO_PING, STALL)
+            .expect("the connection's outbox");
+        std::thread::spawn(move || {
+            std::thread::sleep(HELD_UP);
+            out.send(&Msg::Replay { from: 0 })
+                .expect("the replay asked for");
+            (rx, out)
+        })
+    });
+    asked.join().expect("the owner's thread");
+}
+
+/// A fake jar held up before its welcome still gets its host.
+#[test]
+fn a_host_waits_for_a_fake_jar_that_is_held_up() {
+    let dir = super::test_dir::TestDir::new("jh");
+    let socket = dir.path().join("late.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).expect("bind the socket");
+    let jar = std::thread::spawn(move || {
+        let mut conn = crate::fork_lock::accept_unforked(&listener).expect("the host connects");
+        std::thread::sleep(HELD_UP);
+        let hello = proto::read_msg(&mut conn).expect("the host's hello");
+        assert!(matches!(hello, Some(Msg::Hello { .. })), "{hello:?}");
+        let welcome = Msg::Welcome {
+            version: proto::VERSION,
+            child_pid: std::process::id(),
+            head: 0,
+            base: 0,
+            rows: 24,
+            cols: 80,
+        };
+        proto::write_msg(&mut conn, &welcome).expect("the host still waits");
+        conn
+    });
+    let host = host_at(&socket, 0);
+    let _conn = jar.join().expect("the fake jar's thread");
+    drop(host);
+}
 
 /// #2187: a fake jar that vanished takes no frame its owner sends after, as
 /// a killed jar takes none: its connection is closed at every end, and the
@@ -23,8 +71,7 @@ const LOOK_AGAIN: Duration = Duration::from_millis(10);
 #[test]
 fn a_vanished_fake_jar_takes_no_frame_sent_after() {
     let (jar, (_rx, out)) = fake_jar_with(std::process::id(), 0, |socket| {
-        let (client, _welcome) =
-            Client::connect(socket, Role::Owner, WAIT, b"token").expect("the fake jar answers");
+        let (client, _welcome) = welcomed_at(socket);
         let (rx, out) = client
             .split_queued(NO_PING, STALL)
             .expect("the connection's outbox");

@@ -178,7 +178,7 @@ impl App {
             return true;
         }
         let label = self.active_tab_label();
-        self.state.mode = Mode::Prompting(Prompt::simple(
+        self.ask_of_active_tab(Prompt::simple(
             PromptKind::RestartPane,
             format!(
                 "restart '{label}'? Its {}: y ends it there, then starts it again [y/N] ",

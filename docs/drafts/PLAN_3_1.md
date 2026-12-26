@@ -181,6 +181,8 @@ D1, D2 and D3 can start together; D4, D5 and D6 follow in turn. Typing that fell
 | E7. A jar's scrollback and token stay out of core dumps | [#1855](https://github.com/Tripstack-Corp/spyc/issues/1855) | S | yes |
 | E8. spyc runs in a jar from the start, so closing the terminal never ends it. **Not in 3.1**: see [Left for 3.2](#left-for-32) | [#1847](https://github.com/Tripstack-Corp/spyc/issues/1847) | L, six slices | yes, each |
 | E9. By reading, a tab does inherit `CLAUDECODE`. One attended run shows what `claude` does with it, then close it or fix it | [#1815](https://github.com/Tripstack-Corp/spyc/issues/1815) | S | no |
+| E10. A map of the states a tab can be in, from starting to ended, with every combination of its flags that the code can reach and shouldn't. No code changes; each one found is shown by a test or a run | | M | no |
+| E11. A test that puts starts, exits, `^d`, attaches, crashes and restores in random orders and checks after each that no program ran twice, none is lost and no tab says something untrue. It uses E1's stand-in jar. One state type in place of the flags comes only after D4 and D5, in small steps | | M | yes |
 
 E1 can start at once, since it changes only tests. **E2 waits for D4 and D5**, because both rewrite how a tab starts. Nothing in the plan waits for E8.
 

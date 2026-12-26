@@ -6,6 +6,7 @@
 //! the run, and puts the process cwd back when it ends: anything that moves
 //! it moves it for every test running beside this one.
 
+use super::jar_start::short_dir;
 use super::*;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -130,15 +131,17 @@ fn entering_a_directory_leaves_the_process_cwd_to_the_settle() {
 #[test]
 fn a_capture_after_a_navigation_runs_in_the_column() {
     let _cwd = CwdGuard::save();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let target = crate_dir("docs/config");
         let mut app = app_in(&crate_dir("docs"));
+        app.take_stand_in_jars(&tmp);
         enter(&mut app, &target);
 
         press(&mut app, KeyCode::Char('!'));
         type_str(&mut app, "tail -f /dev/null");
         press(&mut app, KeyCode::Enter);
+        app.land_started_capture();
 
         let capture = app
             .runtime

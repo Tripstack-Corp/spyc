@@ -23,7 +23,7 @@ impl App {
     /// detach ([`Self::key_below_the_floor`]).
     pub(in crate::app) fn handle_input(&mut self, event: Event) -> Result<Vec<Effect>> {
         let below = self.frame_too_small();
-        match event {
+        let effects = match event {
             Event::Key(key) if below => self.key_below_the_floor(key),
             Event::Key(key) => self.handle_key(key),
             Event::Paste(_) if below => Ok(Vec::new()),
@@ -34,7 +34,10 @@ impl App {
             }
             Event::Mouse(mouse) => Ok(self.handle_mouse(mouse)),
             _ => Ok(Vec::new()),
-        }
+        };
+        // A prompt it opened is about the list the user sees now.
+        self.state.note_asked_on();
+        effects
     }
 
     /// A key or paste that arrived through [`Self::handle_input`] and was held

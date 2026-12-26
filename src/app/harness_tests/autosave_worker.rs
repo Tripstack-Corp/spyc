@@ -1,10 +1,12 @@
-//! The debounced autosave writes off the loop (#2101): a sync is as slow as
-//! the disk, and no key waits for one. The saves still reach the file in the
+//! The debounced autosave reads and writes off the loop (#2101): each is as slow
+//! as the disk, and no key waits for one. The saves still reach the file in the
 //! order they were made.
 
+use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
 use super::*;
+use crate::fork_lock::Fork;
 use crate::fs::atomic::steps_of;
 
 const ID: u64 = 991;
@@ -172,6 +174,74 @@ fn a_start_that_lands_as_an_autosave_is_in_flight_is_saved_right_after_it() {
         let manifests = crate::state::sessions::load_manifests();
         let session = manifests.iter().find(|m| m.id == ID).expect("a save");
         assert_eq!(session.projects[0].tabs.len(), 1, "the tab isn't saved");
+    });
+}
+
+/// A session with a claude tab no hook has named, whose conversation is looked
+/// for in a file that answers nothing until told to: a disk as slow as it can
+/// be.
+fn with_a_slow_disk(body: impl FnOnce(&mut App, std::thread::JoinHandle<()>, Sender<()>)) {
+    with_something_to_save(|app| {
+        let home = app.state.cur().listing.dir.join("claude");
+        std::fs::create_dir_all(home.join("sessions")).unwrap();
+        let record = home.join("sessions/1.json");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&record)
+            .fork_status();
+        assert!(made.unwrap().success());
+        app.state.active_project_mut().pane.agent_hud.claude_home = Some(home);
+        app.open_pane_tab("cat");
+        let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+        tabs.tabs_mut()[0].info.command = "claude".into();
+        let (answer, asked) = channel();
+        let disk = std::thread::spawn(move || {
+            asked.recv().unwrap();
+            // Opens once the reader has: only that read waits, not a later one.
+            let writer = std::fs::File::options().write(true).open(&record);
+            std::fs::remove_file(&record).unwrap();
+            drop(writer);
+        });
+        body(app, disk, answer);
+    });
+}
+
+/// The loop goes on while the disk doesn't answer an autosave, and a quit
+/// waits for it, so what the quit saves is the last word.
+#[test]
+fn a_quit_saves_over_an_autosave_the_disk_still_holds() {
+    with_a_slow_disk(|app, disk, answer| {
+        settle(app, &mut RunCtx::for_test());
+        assert_eq!(app.runtime.autosaves.awaited(), 1, "premise: in flight");
+        assert!(app.runtime.autosaves.is_empty(), "premise: it still reads");
+        set(app, "two");
+        answer.send(()).unwrap();
+        app.save_session();
+        disk.join().unwrap();
+        assert_eq!(app.runtime.autosaves.awaited(), 0, "the autosave is behind");
+        assert_eq!(saved(), "two");
+    });
+}
+
+/// A tab closed while an autosave reads is in what that one writes, as it was
+/// there when it was due, and the next one leaves it out.
+#[test]
+fn a_tab_closed_while_an_autosave_reads_is_left_out_of_the_next() {
+    with_a_slow_disk(|app, disk, answer| {
+        let tabs = || {
+            let manifests = crate::state::sessions::load_manifests();
+            let session = manifests.iter().find(|m| m.id == ID).expect("a save");
+            session.projects[0].tabs.len()
+        };
+        let mut ctx = RunCtx::for_test();
+        settle(app, &mut ctx);
+        app.close_active_tab_now();
+        answer.send(()).unwrap();
+        app.finish_autosave();
+        disk.join().unwrap();
+        assert_eq!(tabs(), 1, "premise: the draft had it");
+        settle(app, &mut ctx);
+        app.finish_autosave();
+        assert_eq!(tabs(), 0, "the closed tab stays saved");
     });
 }
 

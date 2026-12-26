@@ -2,6 +2,7 @@
 //! was saved, an agent tab where the agent started, which is where it finds its
 //! conversation.
 
+use super::jar_start::short_dir;
 use super::*;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -79,7 +80,7 @@ fn wait_until_moved(app: &App, to: &Path) {
 /// agent tab saves the one it started in.
 #[test]
 fn a_shell_tab_saves_where_its_shell_is_and_an_agent_tab_where_it_started() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let state_root = tmp.path().join("state");
     crate::state::with_state_root(&state_root, || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
@@ -101,8 +102,11 @@ fn a_shell_tab_saves_where_its_shell_is_and_an_agent_tab_where_it_started() {
             ],
             "active_tab": 1, "pane_height_pct": 50, "pane_focused": true
         }));
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         app.restore_session(&saved);
+        while app.jar_start_pending() {
+            app.land_started_pane();
+        }
         wait_until_moved(&app, &moved);
         app.save_session();
         let tabs = &read_saved(&state_root, saved.id).projects[0].tabs;

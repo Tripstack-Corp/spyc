@@ -11,6 +11,7 @@ use std::time::Instant;
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier};
 
+use super::jar_start::short_dir;
 use super::many_agents::{Many, SESSION, with_projects};
 use super::project_tabs::{agent_tab_in, now, program_says, report_at};
 use super::projects_open::leader;
@@ -86,14 +87,14 @@ fn title(app: &mut App) -> String {
 /// agents are doing.
 #[test]
 fn with_one_project_the_bar_and_title_read_as_before() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let base = std::fs::canonicalize(tmp.path()).unwrap();
     let (state_dir, home) = (base.join("state"), base.join("xproj"));
     for d in [&state_dir, &home] {
         std::fs::create_dir_all(d).unwrap();
     }
     crate::state::with_state_root(&state_dir, || {
-        let mut app = App::test_app(home.clone());
+        let mut app = App::test_app_in_jars(home.clone(), &tmp);
         let x = app.state.active;
         app.ready_test_project(x, &home);
         app.state.session_name = Some(SESSION.to_string());
@@ -378,14 +379,14 @@ fn the_switcher_shows_each_projects_glyph() {
 /// column, whatever its agents are doing.
 #[test]
 fn with_one_project_the_switcher_row_reads_as_before() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let base = std::fs::canonicalize(tmp.path()).unwrap();
     let (state_dir, home) = (base.join("state"), base.join("xproj"));
     for d in [&state_dir, &home] {
         std::fs::create_dir_all(d).unwrap();
     }
     crate::state::with_state_root(&state_dir, || {
-        let mut app = App::test_app(home.clone());
+        let mut app = App::test_app_in_jars(home.clone(), &tmp);
         let x = app.state.active;
         app.ready_test_project(x, &home);
         agent_tab_in(&mut app, x, &home, "claude");

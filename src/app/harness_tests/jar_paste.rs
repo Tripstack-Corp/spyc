@@ -213,11 +213,11 @@ fn a_key_that_may_be_lost_is_said_as_the_tab_is_taken_back() {
 #[test]
 fn a_paste_goes_in_a_tab_made_of_a_task_taken_back() {
     let replay = b"\x1b[?2004hready";
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut app = App::test_app_in_jars(tmp.path().to_path_buf(), &tmp);
         let (mut jar, host) = host_in_fake_jar_at(std::process::id(), replay.len() as u64);
-        app.start_capture("cat", "cat", "cat");
+        app.start_landed_capture("cat", "cat", "cat");
         app.runtime.pending_capture.as_mut().expect("runs").host = host;
         app.background_capture();
         jar.send(&Msg::Output {
