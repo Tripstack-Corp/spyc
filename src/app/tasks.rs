@@ -486,11 +486,8 @@ impl App {
 
         self.state.active_project_mut().focus = state::Focus::Pane;
         if let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() {
+            // It comes to the front, so the user lands looking at it.
             tabs.push(entry);
-            // Switch active tab to the promoted one so the user
-            // lands looking at it.
-            let last = tabs.len().saturating_sub(1);
-            tabs.switch_to(last);
         } else {
             self.runtime.project_mut().pane_tabs = Some(PaneTabs::new(entry));
         }
