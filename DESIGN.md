@@ -72,10 +72,35 @@ These are the names. Use them in code and when writing.
   cuts the label before it loses that `■`. Each step holds its width as
   the agents change: a glyph's place stays, blank, while there is nothing
   to show, so the segments after it never shift.
-- **List** — the file area. Vi-navigated. Each row: cursor bar,
-  pick check, take check, name, git marker, size/age (depending on
-  mode). The "central widget" — most operations resolve against the
+- **List** — the file area. Vi-navigated. Each row is a gutter of two
+  cells, then the name with its kind's suffix (`/`, `*`). The gutter holds
+  Git's pair, staged then unstaged, or `*` for a picked row or `+` for one
+  taken, which hide the pair. Harpoon has no mark here, and a symlink only
+  its colour. The "central widget" — most operations resolve against the
   cursor row or the picked set.
+  - **The claim mark** (#2443) is a third cell, left of the gutter: `=` for
+    a file an agent claimed, `#` when several did. On the left it never
+    touches a name, which may start with either character, and Git's pair, a
+    pick and a take all show beside it. A folder that holds a claimed file
+    has the mark too, `#` if several agents claimed files in it, so a claim
+    can be followed down.
+  - The cell is there only while a row of that list has a mark, and then on
+    every row and page of it, so the names line up and hold their place from
+    page to page. The other column doesn't widen with it. A list under 11
+    columns never has it: eight columns of the name come first.
+  - The two are different characters, so they read with no colour. In colour
+    `=` is lavender and `#` the bold red of a conflict; on the cursor's row
+    both take its text colour.
+
+  A list with nothing claimed, then with claims:
+
+  ```
+    docs/                 docs/
+   ~src/               = ~src/
+  * a.rs               #* a.rs
+  ~~b.rs               =~~b.rs
+   ?new.rs               ?new.rs
+  ```
 - **Prompt** — one row, anchored opposite the status bar. A
   prefix character indicates mode: `:` command line, `!` captured
   shell, `;` interactive shell, `$` interactive shell handoff, `/`
@@ -263,6 +288,8 @@ Used sparingly — every glyph below has a specific meaning.
 | `?` | git-untracked marker |
 | `-` | git-deleted marker |
 | `>` | git-renamed marker; a renamed archive member |
+| `=` | left of Git's marker in the list: an agent claimed the file, or one in the folder |
+| `#` | the same, claimed by several agents |
 | `↪` | live pane cwd has drifted from spawn cwd |
 | `↻` | when a plan window resets, on the agent strip |
 | `│` | dim, under the agent strip's activity dot: the rows that belong to it |
