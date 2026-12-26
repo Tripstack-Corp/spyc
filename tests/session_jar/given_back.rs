@@ -107,7 +107,7 @@ fn a_stopped_spyc_ended_gives_the_terminal_back() {
 fn a_spyc_ended_under_a_foreground_program_gives_the_terminal_back() {
     let dirs = Dirs::new();
     let mut spyc = drawn(&dirs, &[]);
-    spyc.type_keys(b";echo HE''LD; while kill -0 $PPID; do sleep 0.05; done 2>/dev/null\r");
+    spyc.type_keys(b";echo HE''LD; read line\r");
     spyc.wait_for("the program has it", "HELD");
     send_signal(pid(&spyc), Signal::TERM);
     let _ = spyc.exit();

@@ -104,7 +104,7 @@ const UPGRADE_WAIT: Duration = Duration::from_secs(20);
 const TAKEOVER_POLL: Duration = Duration::from_millis(50);
 
 /// How long a takeover leaves the old client to end on its SIGTERM before it
-/// sends SIGKILL: a client ends on it at once, its terminal or not
+/// sends SIGKILL: a client ends on it within a second, its terminal or not
 /// (SPYC-TRAP `restore-write-never-waits`), so one still attached by then
 /// isn't going to let go (#2189).
 const TERM_GRACE: Duration = Duration::from_secs(3);
