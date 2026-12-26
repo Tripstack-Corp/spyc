@@ -463,7 +463,7 @@ impl Slots {
         // status markers update on the parent directory row when a file is
         // added/modified in a subdirectory (e.g. touching `docs/foo.md` while
         // sitting at the repo root). Events under `.git/` are filtered to
-        // specific files (`index`, `HEAD`) by `is_listing_path` to avoid
+        // specific files (`index`, `HEAD`) by `listings_of` to avoid
         // `.git/objects` / pack / lockfile churn cascading into needless `git
         // status` calls. A tree too large to watch whole is watched at its top
         // alone (`Self::start_watch`).

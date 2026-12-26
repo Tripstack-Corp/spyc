@@ -443,7 +443,7 @@ impl App {
                 argv.push(resolved.to_string_lossy().into_owned());
                 super::spawn_foreground(program, argv, false)
             }
-            PromptKind::Command => self.dispatch_command(&prompt.buffer),
+            PromptKind::Command => self.run_typed_command(&prompt.buffer),
             // MakeDir / Worktree do unbounded blocking IO (`create_dir_all`,
             // in-process gix worktree ops — repo opens +
             // checkout writes), so the pure-domain

@@ -552,9 +552,10 @@ impl AppState {
         key: crossterm::event::KeyEvent,
     ) -> crate::keymap::ResolverOutcome {
         let mut resolver = std::mem::take(&mut self.resolver);
+        let removing = resolver.removal_begun().is_some();
         let outcome = resolver.feed(key, &self.active_project().user_keymap);
         self.resolver = resolver;
-        outcome
+        self.hold_to_first_d(removing, outcome)
     }
 
     /// Old `pane_focused` axis, derived from the active project's `focus`
@@ -922,6 +923,7 @@ impl AppState {
             restored_cursor: None,
             unread: false,
             unwatched: false,
+            heard: false,
             installs: 0,
             opening: None,
         };

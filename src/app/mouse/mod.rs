@@ -982,8 +982,12 @@ impl super::App {
             ChordEntry::Act(_, action) => {
                 let label = action.describe();
                 let name = action.canonical_name();
+                let may = self.state.may_click(&action);
                 let action = self.state.resolver.take_menu_action(action);
                 self.clear_chord_hint();
+                if !may {
+                    return Vec::new();
+                }
                 let fx = self
                     .update(super::update::UiMsg::Action(action))
                     .unwrap_or_else(|e| {

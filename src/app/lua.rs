@@ -312,6 +312,7 @@ impl App {
             }
             let on = self.runtime.lua_events.asked_on.take();
             let on = on.filter(|on| self.state.is_not_the_list(on));
+            let on = on.map(|on| Box::new(on.in_any_column()));
             effects.extend(self.answering(on, |app| app.apply_lua_requests(outcome.requests)));
             self.runtime.lua_events.asked_on = Some(Box::new(self.state.list_now()));
         }

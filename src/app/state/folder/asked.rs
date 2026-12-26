@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::app::state::AppState;
+use crate::app::state::{AppState, Side};
 use crate::app::{Mode, RowData};
 use crate::fs::EntryKind;
 use crate::shell::PanePath;
@@ -15,6 +15,8 @@ use crate::shell::PanePath;
 /// The focused column as a prompt was opened on it.
 #[derive(Debug, Clone)]
 pub struct AskedOn {
+    /// `None` for whichever has the keyboard.
+    side: Option<Side>,
     dir: PathBuf,
     selection: Vec<PanePath>,
     row: Option<AskedRow>,
@@ -33,6 +35,12 @@ pub struct AskedRow {
 impl AskedOn {
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// The same files, for a script: what it opens goes to the column with the
+    /// keyboard, which it may have moved itself.
+    pub fn in_any_column(self) -> Self {
+        Self { side: None, ..self }
     }
 }
 
@@ -56,6 +64,7 @@ impl AppState {
     /// What the user works on now, or in the prompt being answered.
     pub(in crate::app) fn list_now(&self) -> AskedOn {
         AskedOn {
+            side: Some(self.asked_side()),
             dir: self.asked_dir().to_path_buf(),
             selection: self.selection_pane_paths(),
             row: self.asked_row(),
@@ -96,6 +105,26 @@ impl AppState {
     pub(in crate::app::state) fn asked_selection(&self) -> Option<&[PanePath]> {
         let on = self.folders.answering.as_ref();
         on.map(|on| on.selection.as_slice())
+    }
+
+    /// The column the user works in: the focused one, or the one the prompt
+    /// being answered was opened on, if it is still open.
+    pub(in crate::app) fn asked_side(&self) -> Side {
+        self.side_of(self.folders.answering.as_deref())
+    }
+
+    fn side_of(&self, on: Option<&AskedOn>) -> Side {
+        on.and_then(|on| on.side)
+            .filter(|side| self.get_col(*side).is_some())
+            .unwrap_or_else(|| self.focused_side())
+    }
+
+    /// The column the question on screen was asked in.
+    pub(in crate::app) fn side_of_question(&self) -> Side {
+        match &self.mode {
+            Mode::Prompting(prompt) => self.side_of(prompt.asked_on.as_deref()),
+            Mode::Normal => self.focused_side(),
+        }
     }
 
     /// The folder the user works in: the focused column's, or the one the

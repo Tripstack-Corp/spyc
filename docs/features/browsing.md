@@ -15,7 +15,8 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
 - **e / v** descend into a directory, or open a file in `$EDITOR` (suspends TUI)
 - **dd / Ndd** remove the cursor entry (+ N-1 below) to the graveyard,
   confirming with `y` (bare `d` arms the chord, vim-style; any other key
-  cancels)
+  cancels). If what they would remove changes after the first `d`, nothing is
+  removed
 - **V** open `$EDITOR` in the top pane — bottom pane stays visible.
   Focus nav still works while it's open: `^a-j`/`^a-k` to/from the bottom
   pane, `^a-h`/`^a-l` between split columns (same workflow as `D` below);
@@ -148,8 +149,9 @@ it opens.
   in `a`.
 - **A prompt is about what you saw as you opened it.** If the list goes to
   another folder while you type, `c`, `M`, `!`, `;`, `:`, `+` and the others
-  still act on the files you had selected and in the folder you were in. A
-  pattern to pick by, or a `:` command of your own in Lua, then does nothing
+  still act on the files you had selected and in the folder you were in, and
+  `J` and `:cd` move the column you were in. A copy, a move or a removal ends the
+  picks it works on and leaves any others. A pattern to pick by, or a `:` command of your own in Lua, then does nothing
   and says so.
 - **A menu is for the entry it names.** If the list has changed under it, its
   next key does nothing but close it, and spyc says so.
@@ -203,8 +205,8 @@ second, complete file list, each column labelled `a` and `b`.
   root* (so `b` in a separate worktree searches its own tree, with its
   own pinned harpoon list). **g w** jumps the focused column to its
   worktree / repo root; `PROJECT_HOME` (jumped by `Space p`) stays the
-  overall anchor. Git markers in each column refresh on filesystem
-  events independently. Over a flow-control-sensitive SSH or serial link,
+  overall anchor. What changes on disk shows in both columns by itself,
+  files and git markers alike, whichever has the keyboard. Over a flow-control-sensitive SSH or serial link,
   `^s` (XOFF) may be caught before spyc sees it.
 - **W l** opens a **worktree picker** — `j`/`k` (or arrows) move the
   highlighted row, `gg` and `G` go to the first and last, `Enter`

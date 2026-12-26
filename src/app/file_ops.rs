@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::archive::CopyIn;
+use super::navigate::Reread;
 use super::state::folder::{FolderOpen, Found};
 use super::state::{PagerRequest, ProjectId, Side};
 use super::{App, Effect, PaneInput, PaneTarget, Wake, pager_handler};
@@ -613,7 +614,6 @@ impl App {
                     }
                     Err(e) => self.state.flash_error(format!("error: {e:#}")),
                 }
-                self.state.cur_mut().picks.clear();
                 // A copy-in lands in staging, which is where an addition's row
                 // gets its size — before the listing is rebuilt, not after.
                 self.record_staged_additions();
@@ -631,7 +631,6 @@ impl App {
                         .flash_info(format!("moved {count} item(s) to {}", dest.display())),
                     Err(e) => self.state.flash_error(format!("error: {e:#}")),
                 }
-                self.state.cur_mut().picks.clear();
                 self.state.refresh_listing();
             }
             FileOutcome::RenamedEach {
@@ -644,7 +643,6 @@ impl App {
                     Ok(()) => self.state.flash_info(format!("{verb} {count} item(s)")),
                     Err(e) => self.state.flash_error(format!("error: {e:#}")),
                 }
-                self.state.cur_mut().picks.clear();
                 // Files copied into an archive come this way too, when one goes
                 // over a member whose copy isn't at its name.
                 self.record_staged_additions();
@@ -768,13 +766,16 @@ impl App {
                 // The fs-driven refresh may have shifted cursor_file /
                 // git_branch — mirror the old inline `context_dirty`.
                 self.view.project_mut().context_dirty = true;
-            } else if self.state.focused_side() == side
-                && self.state.col(side).listing.dir == listing.dir
-            {
+            } else if (self.state.get_col(side)).is_some_and(|col| col.listing.dir == listing.dir) {
                 // Its rows were rebuilt meanwhile, by a git result or by a
-                // newer read, and nothing tells which. The change this read
-                // was for must be shown, so read the directory again.
-                self.runtime.listing_refresh.dirty = true;
+                // newer read, and nothing tells which, or the user has gone to
+                // the other column. The change this read was for must be shown,
+                // so read the directory again.
+                if self.state.focused_side() == side {
+                    self.runtime.listing_refresh.dirty = true;
+                } else {
+                    self.reread(side, Reread::Always);
+                }
             }
         }
         // A refresh requested while this read was in flight → re-spawn
@@ -790,20 +791,31 @@ impl App {
     /// is running just marks `dirty`, and the result handler re-spawns — so a
     /// burst of fs events can't pile up overlapping reads. The result is
     /// staleness-tagged with the focused column's `list_generation`.
+    ///
+    /// Behind a read of another folder than the focused column's, which may
+    /// never end, that column is read by itself ([`Self::reread`]).
     pub(crate) fn spawn_listing_refresh(&mut self) {
         self.state.check_columns();
-        if self.runtime.listing_refresh.inflight {
-            self.runtime.listing_refresh.dirty = true;
-            return;
-        }
         let side = self.state.focused_side();
         let dir = self.state.col(side).listing.dir.clone();
         let generation = self.state.col(side).list_generation;
-        // One never read is read by its opening, or by the look flagged above.
-        if self.state.col(side).unread {
+        let unread = self.state.col(side).unread;
+        let of = Some((self.state.active, side, dir.clone()));
+        let refresh = &mut self.runtime.listing_refresh;
+        if refresh.inflight {
+            if refresh.of.is_none() || refresh.of == of {
+                refresh.dirty = true;
+            } else if !unread && self.state.dir_on_disk(side).is_some() {
+                self.reread(side, Reread::Always);
+            }
             return;
         }
-        self.runtime.listing_refresh.inflight = true;
+        // One never read is read by its opening, or by the look flagged above.
+        if unread {
+            return;
+        }
+        refresh.inflight = true;
+        refresh.of = of;
         self.spawn_file_op(FileOp::RefreshListing {
             side,
             dir,
@@ -852,6 +864,10 @@ impl App {
                 Some(op) => op,
                 None => return,
             },
+            op @ (FileOp::Copy { .. } | FileOp::Move { .. } | FileOp::RenameEach { .. }) => {
+                self.state.unpick_worked_on();
+                op
+            }
             op => op,
         };
         let origin = self.state.active;

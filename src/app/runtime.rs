@@ -168,6 +168,12 @@ pub(super) struct Continues {
 pub(super) struct ListingRefresh {
     pub(super) inflight: bool,
     pub(super) dirty: bool,
+    /// The column and the folder in it that the read in flight is of.
+    pub(super) of: Option<(
+        super::state::ProjectId,
+        super::state::Side,
+        std::path::PathBuf,
+    )>,
     /// The listings the watch worker said it watches; none from the moment it is
     /// asked for others until it says so of them.
     pub(super) listening: Vec<std::path::PathBuf>,
