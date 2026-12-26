@@ -182,6 +182,120 @@ fn a_file_that_replaces_one_keeps_its_attributes() {
     }
 }
 
+/// What a copy has is what `std::fs::copy` gives one written in place, whatever the folder
+/// gives, the old file has and the file copied has.
+#[cfg(target_os = "linux")]
+mod on_linux {
+    use super::*;
+    use rustix::fs::{XattrFlags, getxattr, listxattr, setxattr};
+    use std::collections::BTreeMap;
+
+    const ACL: &str = "system.posix_acl_access";
+    const GIVEN: &str = "system.posix_acl_default";
+
+    /// An ACL: what its owner may, user 0, the group, the mask and everyone else.
+    fn acl(may: [u16; 5]) -> Vec<u8> {
+        let mut acl = vec![2, 0, 0, 0];
+        for ((tag, id), may) in [(1_u16, u32::MAX), (2, 0), (4, u32::MAX)]
+            .into_iter()
+            .chain([(16, u32::MAX), (32, u32::MAX)])
+            .zip(may)
+        {
+            acl.extend(tag.to_le_bytes());
+            acl.extend(may.to_le_bytes());
+            acl.extend(id.to_le_bytes());
+        }
+        acl
+    }
+
+    fn give(at: &Path, name: &str, value: &[u8]) {
+        setxattr(at, name, value, XattrFlags::empty()).unwrap();
+    }
+
+    /// The mode of `at`, and its attributes with what they hold.
+    fn has(at: &Path) -> (u32, BTreeMap<String, Vec<u8>>) {
+        let mut names = vec![0; 4096];
+        let len = listxattr(at, names.as_mut_slice()).unwrap();
+        let names = names[..len].split(|byte| *byte == 0);
+        let attributes = names.filter(|name| !name.is_empty()).map(|name| {
+            let mut value = vec![0; 4096];
+            let len = getxattr(at, name, value.as_mut_slice()).unwrap();
+            value.truncate(len);
+            (String::from_utf8_lossy(name).into_owned(), value)
+        });
+        let attributes = attributes.collect();
+        (fs::metadata(at).unwrap().permissions().mode(), attributes)
+    }
+
+    /// Whether the disk the tests' folders are on takes ACLs and attributes.
+    fn takes_them(tmp: &Path) -> bool {
+        let at = tmp.join("asked");
+        fs::write(&at, "").unwrap();
+        let takes =
+            |name: &str, value: &[u8]| setxattr(&at, name, value, XattrFlags::empty()).is_ok();
+        let both = takes("user.its.own", b"x") && takes(ACL, &acl([6, 4, 4, 4, 4]));
+        if !both {
+            eprintln!("not looked at: {} takes no ACL or attribute", tmp.display());
+        }
+        both
+    }
+
+    const FROM_THE_FOLDER: [Option<[u16; 5]>; 3] =
+        [None, Some([7, 7, 5, 7, 0]), Some([7, 4, 0, 5, 0])];
+    const MODES: [u32; 6] = [0o644, 0o444, 0o600, 0o755, 0o640, 0o400];
+
+    #[test]
+    fn a_copy_has_what_one_written_in_place_has() {
+        let mut failed = Vec::new();
+        for given in FROM_THE_FOLDER {
+            for own in [None, Some([6, 6, 0, 6, 0]), Some([7, 4, 4, 4, 4])] {
+                for (attribute, from_mode) in [true, false]
+                    .into_iter()
+                    .flat_map(|own| MODES.map(|mode| (own, mode)))
+                {
+                    let tmp = tempdir().unwrap();
+                    if !takes_them(tmp.path()) {
+                        return;
+                    }
+                    let (from, dest) = over_another(tmp.path());
+                    give(&from, "user.the.sources", b"the source's");
+                    let (at, plain) = (dest.join("a.txt"), dest.join("plain"));
+                    fs::write(&plain, OLD).unwrap();
+                    for old in [&at, &plain] {
+                        if attribute {
+                            give(old, "user.its.own", b"the old one's");
+                            give(old, "user.empty", b"");
+                        }
+                        if let Some(own) = own {
+                            give(old, ACL, &acl(own));
+                        }
+                    }
+                    if let Some(given) = given {
+                        give(&dest, GIVEN, &acl(given));
+                    }
+                    mode(&from, from_mode);
+                    let case = format!("{given:?} {own:?} {attribute} {from_mode:o}");
+                    fs::copy(&from, &plain).unwrap();
+                    copy_selection_to(&[&from], &dest).unwrap();
+                    if has(&at) != has(&plain) {
+                        failed.push(format!(
+                            "over one, {case}: {:?} {:?}",
+                            has(&at),
+                            has(&plain)
+                        ));
+                    }
+                    fs::copy(&from, dest.join("new plain")).unwrap();
+                    copy_selection_to(&[&from], &dest.join("new")).unwrap();
+                    if has(&dest.join("new")) != has(&dest.join("new plain")) {
+                        failed.push(format!("a new one, {case}"));
+                    }
+                }
+            }
+        }
+        assert!(failed.is_empty(), "{}", failed.join("\n"));
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod on_a_mac {
     use super::*;
