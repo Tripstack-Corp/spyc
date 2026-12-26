@@ -296,6 +296,7 @@ impl AppState {
                 let mut dir_count = 0u64;
                 let mut dir_files = 0u64;
                 for p in &paths {
+                    crate::reads_here::reading();
                     match std::fs::symlink_metadata(p) {
                         Ok(md) if md.is_dir() => {
                             dir_count += 1;

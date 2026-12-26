@@ -826,6 +826,7 @@ pub(super) fn count_files_in_dir_capped(dir: &Path, cap: u64) -> u64 {
         if n >= cap {
             break;
         }
+        crate::reads_here::reading();
         let Ok(rd) = std::fs::read_dir(&d) else {
             continue;
         };

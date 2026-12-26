@@ -52,6 +52,7 @@ pub mod perf;
 mod proc_cwd;
 mod proc_group;
 mod project_id;
+mod reads_here;
 mod running;
 mod shell;
 mod skill;
