@@ -10,6 +10,7 @@
 //! project, the tab, and the keyboard in its pane, which is brought into view
 //! first. [`rollup`] is a project's most urgent agent, its chip's glyph.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -104,25 +105,33 @@ pub(super) fn put_off(info: &TabInfo) -> bool {
 
 /// Why a tab that needs the user does, as the board, its menu and the flash
 /// on going to it say: what it is blocked on, by its kind, an error, or a turn
-/// that finished. An agent's own note isn't in it: a flash goes in the event
-/// log.
+/// that finished. An agent's own note isn't in it.
 pub(super) fn reason(info: &TabInfo) -> String {
+    reason_of(info, info.waiting_for())
+}
+
+/// [`reason`] as the event log has it, without what a blocked tool acts on:
+/// the log is kept.
+fn kept_reason(info: &TabInfo) -> String {
+    reason_of(info, info.blocked_on().map(Cow::Borrowed))
+}
+
+fn reason_of(info: &TabInfo, on: Option<Cow<'_, str>>) -> String {
     match info.activity {
         AgentActivity::Error => "error".to_owned(),
         AgentActivity::Blocked => {
-            blocked_why(info).unwrap_or_else(|| ProjectAttention::Blocked.words().to_owned())
+            blocked_why(info, on).unwrap_or_else(|| ProjectAttention::Blocked.words().to_owned())
         }
         _ => ProjectAttention::UnseenDone.words().to_owned(),
     }
 }
 
 /// What a blocked tab waits on, by its kind first: a question, a plan, a
-/// permission and what for, or the error its turn ended on. Its label is
+/// permission and what for (`on`), or the error its turn ended on. Its label is
 /// [`TabInfo::blocked_on`]'s: a kind by name, else the tool or the action a
 /// permission is asked for.
-fn blocked_why(info: &TabInfo) -> Option<String> {
-    let label = info.blocked_on()?;
-    let on = info.waiting_for()?;
+fn blocked_why(info: &TabInfo, on: Option<Cow<'_, str>>) -> Option<String> {
+    let (label, on) = (info.blocked_on()?, on?);
     Some(match label {
         "question" | "a question" | "plan" | "permission" | "sign-in" => {
             on.strip_prefix("a ").unwrap_or(&on).to_owned()
@@ -236,8 +245,9 @@ impl App {
         }
         let info = pane.map(PaneTabs::active_info);
         if let Some(info) = info.filter(|info| wants(info, false).is_some()) {
-            let why = reason(info);
-            self.state.flash_info(format!("tab {}: {why}", tab + 1));
+            let went = |why| format!("tab {}: {why}", tab + 1);
+            let (shown, kept) = (went(reason(info)), went(kept_reason(info)));
+            self.state.flash_info_noting(shown, &kept);
         }
     }
 

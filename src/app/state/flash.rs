@@ -61,14 +61,25 @@ impl AppState {
         self.flash_noted(EventKind::Info, text.into());
     }
 
+    /// Flash `text`, and note `kept` in the session's event log in its place:
+    /// what is shown may say more than is kept.
+    pub fn flash_info_noting(&mut self, text: String, kept: &str) {
+        self.flash_as(EventKind::Info, text, kept);
+    }
+
     /// Flash `text` as an error, and note it in the session's event log.
     pub fn flash_error<S: Into<String>>(&mut self, text: S) {
         self.flash_noted(EventKind::Error, text.into());
     }
 
     fn flash_noted(&mut self, kind: EventKind, text: String) {
+        let kept = text.clone();
+        self.flash_as(kind, text, &kept);
+    }
+
+    fn flash_as(&mut self, kind: EventKind, text: String, kept: &str) {
         let origin = self.origin();
-        self.events.note(kind, &text, &origin);
+        self.events.note(kind, kept, &origin);
         let kind = match kind {
             EventKind::Info => FlashKind::Info,
             EventKind::Error => FlashKind::Error,
