@@ -703,7 +703,7 @@ impl App {
                 } else if *n == 2 {
                     self.state.cur_mut().masks.toggle_mask2();
                 }
-                self.state.rebuild_rows();
+                self.state.rebuild_rows_keeping_cursor();
             }
         }
         let row_count = self.state.cur().rows.len();

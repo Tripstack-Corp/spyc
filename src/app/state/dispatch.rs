@@ -82,13 +82,13 @@ impl AppState {
         // `=git` / `=h` (the git-changes / harpoon filters), not literal globs.
         if input == "limit" || input == "limit " {
             if self.apply_limit_token("") {
-                self.rebuild_rows();
+                self.rebuild_rows_keeping_cursor();
             }
             return CommandResult::Handled;
         }
         if let Some(pat) = input.strip_prefix("limit ") {
             if self.apply_limit_token(pat.trim()) {
-                self.rebuild_rows();
+                self.rebuild_rows_keeping_cursor();
             }
             return CommandResult::Handled;
         }
@@ -327,7 +327,7 @@ impl AppState {
             }
             PromptKind::Limit => {
                 if self.apply_limit_token(buffer.trim()) {
-                    self.rebuild_rows();
+                    self.rebuild_rows_keeping_cursor();
                 }
                 PromptResult::Handled
             }

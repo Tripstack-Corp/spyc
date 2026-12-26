@@ -177,7 +177,7 @@ impl App {
         if changed || had_pending {
             // This result is for `side`, which is not necessarily the focused
             // column — rebuild the one that actually changed.
-            self.state.rebuild_rows_for(side);
+            self.state.rebuild_rows_keeping_cursor_for(side);
         }
         // The rows this walk lists are the ones a restored cursor waited for.
         self.state.col_mut(side).restored_cursor = None;

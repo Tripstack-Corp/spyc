@@ -247,7 +247,7 @@ impl AppState {
             }
             let changed = self.take_look(side, look);
             if changed {
-                self.rebuild_rows_for(side);
+                self.rebuild_rows_keeping_cursor_for(side);
             }
             any |= changed;
         }

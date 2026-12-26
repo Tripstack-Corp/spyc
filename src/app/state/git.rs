@@ -131,7 +131,7 @@ impl AppState {
         for side in self.active_sides() {
             let changed = self.refresh_git_state_for(side);
             if changed {
-                self.rebuild_rows_for(side);
+                self.rebuild_rows_keeping_cursor_for(side);
             }
             any |= changed;
         }
@@ -208,7 +208,7 @@ impl AppState {
             if !self.git_worker_available {
                 let changed = self.refresh_git_state_for(side);
                 if changed {
-                    self.rebuild_rows_for(side);
+                    self.rebuild_rows_keeping_cursor_for(side);
                 }
                 any |= changed;
             } else if self.awaits_a_look(side) || self.take_rewalk(side) {

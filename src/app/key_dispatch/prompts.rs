@@ -83,7 +83,7 @@ impl App {
             if is_search {
                 if !buffer.is_empty() {
                     self.state.cur_mut().temp_filter = Some(format!("{buffer}*"));
-                    self.state.rebuild_rows();
+                    self.state.rebuild_rows_keeping_cursor();
                 }
             } else if matches!(
                 &self.state.mode,
