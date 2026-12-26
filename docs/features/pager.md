@@ -155,7 +155,8 @@ conflict names each side's commit.
 - **gb** — blame the cursor file (selection ignored)
 - **|** inside a diff / show view toggles **side-by-side ⇄ unified**
   layout. Side-by-side is the default, falling back to unified when
-  the viewport is too narrow; a no-op for blame
+  the viewport is too narrow; a no-op for blame. Side by side, a line stops
+  after 512 rows and says so there; unified has all of it
 - All pager keys work: `/` search, `:N` jump, visual yank,
   buffer history
 - A view opens plain, its added and removed lines tinted, and its syntax
