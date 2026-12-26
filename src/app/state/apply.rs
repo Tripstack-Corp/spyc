@@ -433,11 +433,13 @@ impl AppState {
             Action::WorktreeDelete => {
                 // Refuse if the *other* column is open inside the worktree we'd
                 // remove — else it's left stranded on a deleted dir until its
-                // next chdir/refresh. The focused column is the target (it gets
-                // chdir'd to the parent on success); only the non-focused one
+                // next chdir/refresh. The focused column is in the target (it goes
+                // to the main checkout on success); only the non-focused one
                 // needs guarding. Mirrors the MCP `resolve_worktree_arg` check
                 // so the in-app key is no less safe than `remove_worktree`.
-                let target = self.cur().listing.dir.clone();
+                let dir = self.cur().listing.dir.clone();
+                let root = self.cur().git_cache.current_repo_root.clone();
+                let target = root.filter(|root| dir.starts_with(root)).unwrap_or(dir);
                 let other_inside = self
                     .get_col(self.focused_side().other())
                     .is_some_and(|c| c.listing.dir.starts_with(&target));

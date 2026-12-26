@@ -101,6 +101,8 @@ pub struct WorktreeJobResult {
     pub open_path: Option<std::path::PathBuf>,
     /// The tree a removal took away, by the path a column in it was at.
     pub removed: Option<std::path::PathBuf>,
+    /// Where `W d` leaves the column that was in `removed`.
+    pub leave_for: Option<std::path::PathBuf>,
     /// `Some(path)` on any `Create` success — the new worktree. The interactive
     /// `W n` completion chdirs the focused column here (the MCP completion
     /// ignores it and uses `open_path` / the response JSON).
@@ -139,6 +141,7 @@ const fn err_result(message: String) -> WorktreeJobResult {
         mutated: false,
         open_path: None,
         removed: None,
+        leave_for: None,
         created_path: None,
     }
 }
@@ -179,6 +182,7 @@ pub fn run_worktree_job(job: WorktreeJob) -> WorktreeJobResult {
                         // The main-thread reconcile opens `b` here (off-main can't).
                         open_path: open.then(|| path.clone()),
                         removed: None,
+                        leave_for: None,
                         created_path: Some(path),
                     }
                 }
@@ -199,6 +203,7 @@ pub fn run_worktree_job(job: WorktreeJob) -> WorktreeJobResult {
                         mutated: true,
                         open_path: None,
                         removed: Some(tree),
+                        leave_for: None,
                         created_path: None,
                     }
                 }
@@ -209,8 +214,11 @@ pub fn run_worktree_job(job: WorktreeJob) -> WorktreeJobResult {
     }
 }
 
-/// Remove `tree` for `W d`.
+/// Remove `tree` for `W d`, whose column goes to the repository's main
+/// checkout, or with none to the folder that held the tree.
 fn remove_clean(tree: std::path::PathBuf) -> WorktreeJobResult {
+    let leave_for = crate::git::worktree::main_checkout(&tree)
+        .or_else(|| tree.parent().map(std::path::Path::to_path_buf));
     let removal = match crate::git::worktree::remove(&tree) {
         Ok(removal) => removal,
         Err(e) => return err_result(format!("worktree remove: {e:#}")),
@@ -230,6 +238,7 @@ fn remove_clean(tree: std::path::PathBuf) -> WorktreeJobResult {
         mutated: true,
         open_path: None,
         removed: Some(tree),
+        leave_for,
         created_path: None,
     }
 }
@@ -379,6 +388,7 @@ impl App {
             mutated,
             open_path,
             removed: _,
+            leave_for: _,
             created_path: _,
         } = run_worktree_job(job);
         if mutated {
@@ -457,6 +467,7 @@ impl App {
                 mutated,
                 open_path,
                 removed,
+                leave_for,
                 created_path,
             } = result;
             let still_active = project == self.state.active;
@@ -500,8 +511,8 @@ impl App {
                     match (response, removed) {
                         (McpResponse::Ok { message }, Some(tree)) => {
                             self.state.flash_info(message);
-                            if still_active {
-                                self.leave_removed_tree(&tree);
+                            if still_active && let Some(to) = leave_for {
+                                self.leave_removed_tree(&tree, to);
                             }
                         }
                         (McpResponse::Error { message }, _) => self.state.flash_error(message),
@@ -514,17 +525,13 @@ impl App {
         true
     }
 
-    /// Take the focused column to the folder that held `tree`, unless the user
-    /// has gone, or is going, elsewhere since asking for its removal.
-    /// PROJECT_HOME stays: it anchors the project, not a worktree.
-    fn leave_removed_tree(&mut self, tree: &std::path::Path) {
+    /// Take the focused column out of the removed `tree` to the folder `to`,
+    /// unless the user has gone, or is going, elsewhere since asking for its
+    /// removal. PROJECT_HOME stays: it anchors the project, not a worktree.
+    fn leave_removed_tree(&mut self, tree: &std::path::Path, to: std::path::PathBuf) {
         let col = self.state.cur();
-        if col.opening.is_none()
-            && col.listing.dir.starts_with(tree)
-            && let Some(parent) = tree.parent()
-        {
-            let parent = parent.to_path_buf();
-            self.open_folder(Want::new(parent, Seek::Folder, "chdir"));
+        if col.opening.is_none() && col.listing.dir.starts_with(tree) {
+            self.open_folder(Want::new(to, Seek::Folder, "chdir"));
         }
     }
 

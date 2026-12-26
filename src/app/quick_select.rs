@@ -19,14 +19,16 @@ impl App {
     /// keys, and one could copy or open something.
     pub fn open_quick_select(&mut self) {
         use crate::pane::quick_select::{QuickSelect, assign_labels, build_patterns, scan};
-        if self.view.project().scroll_pager.is_some() {
-            self.state.flash_error(
-                "quick select labels the live pane: press Esc to leave the scrollback first",
-            );
-            return;
-        }
         if self.runtime.project().pane_tabs.is_some() && self.in_view_tab().is_none() {
             self.state.flash_error("quick select: the pane isn't shown");
+            return;
+        }
+        if self.view.project().scroll_pager.is_some() {
+            // `Esc` is the scrollback's only while the keyboard is on it.
+            let leave = if self.state.pane_focused() { "Esc" } else { "^a j, then Esc," };
+            self.state.flash_error(format!(
+                "quick select labels the live pane: press {leave} to leave the scrollback first"
+            ));
             return;
         }
         let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() else {
