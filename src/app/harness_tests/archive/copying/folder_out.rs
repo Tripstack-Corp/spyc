@@ -1,0 +1,609 @@
+//! A folder copied out of an archive arrives with everything in it, or the copy
+//! says what it left: by each key, out of each kind of archive.
+
+use super::*;
+
+/// A member of an archive a test builds.
+#[derive(Clone, Copy)]
+enum M {
+    File(&'static str, &'static str),
+    Dir(&'static str),
+    Link(&'static str, &'static str),
+    /// A tar's hard link.
+    Hard(&'static str, &'static str),
+}
+
+const KINDS: [&str; 3] = ["pkg.zip", "pkg.tar", "pkg.tar.gz"];
+
+/// The archive at `path`, of the kind its name says, with each file stored as it is.
+fn build(path: &Path, members: &[M]) {
+    let name = path.to_string_lossy();
+    if name.ends_with(".zip") {
+        std::fs::write(path, zip_of(members)).unwrap();
+    } else if name.ends_with(".gz") {
+        let mut w = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        w.write_all(&tar_of(members)).unwrap();
+        std::fs::write(path, w.finish().unwrap()).unwrap();
+    } else {
+        std::fs::write(path, tar_of(members)).unwrap();
+    }
+}
+
+fn zip_of(members: &[M]) -> Vec<u8> {
+    let mut buf = std::io::Cursor::new(Vec::new());
+    let mut w = zip::ZipWriter::new(&mut buf);
+    let opts = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Stored)
+        .unix_permissions(0o644);
+    for member in members {
+        match *member {
+            M::File(name, body) => {
+                w.start_file(name, opts).unwrap();
+                w.write_all(body.as_bytes()).unwrap();
+            }
+            M::Dir(name) => w.add_directory(name, opts).unwrap(),
+            M::Link(name, to) => w.add_symlink(name, to, opts).unwrap(),
+            M::Hard(..) => panic!("a zip has none"),
+        }
+    }
+    w.finish().unwrap();
+    buf.into_inner()
+}
+
+fn tar_of(members: &[M]) -> Vec<u8> {
+    let mut b = tar::Builder::new(Vec::new());
+    for member in members {
+        let (name, body, kind, to) = match *member {
+            M::File(name, body) => (name, body, tar::EntryType::Regular, ""),
+            M::Dir(name) => (name, "", tar::EntryType::Directory, ""),
+            M::Link(name, to) => (name, "", tar::EntryType::Symlink, to),
+            M::Hard(name, to) => (name, "", tar::EntryType::Link, to),
+        };
+        let mut h = tar::Header::new_gnu();
+        // Set as bytes: the crate won't write an unsafe name.
+        let gnu = h.as_gnu_mut().unwrap();
+        gnu.name[..name.len()].copy_from_slice(name.as_bytes());
+        gnu.linkname[..to.len()].copy_from_slice(to.as_bytes());
+        h.set_size(body.len() as u64);
+        h.set_mode(0o644);
+        h.set_mtime(1_000_000);
+        h.set_entry_type(kind);
+        h.set_cksum();
+        b.append(&h, body.as_bytes()).unwrap();
+    }
+    b.into_inner().unwrap()
+}
+
+/// Run `test` with the column at the root of the archive `name` of `members`,
+/// changed on disk by `spoil` before it is opened, and an empty folder `out`
+/// beside it.
+fn opened_with<R>(
+    name: &str,
+    members: &[M],
+    spoil: impl FnOnce(&Path),
+    test: impl FnOnce(&mut Fixture) -> R,
+) -> R {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let _cwd = CwdGuard;
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let archive = dir.join(name);
+        build(&archive, members);
+        spoil(&archive);
+        std::fs::create_dir(dir.join("out")).unwrap();
+        let mut app = App::test_app(dir.clone());
+        mount_inline(&mut app, &archive, &tmp.path().join("staging"));
+        let mut fx = Fixture { app, dir, archive };
+        let done = test(&mut fx);
+        let left: Vec<_> = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.starts_with("staging."))
+            .collect();
+        assert!(left.is_empty(), "spyc's own copies are left: {left:?}");
+        done
+    })
+}
+
+fn opened<R>(name: &str, members: &[M], test: impl FnOnce(&mut Fixture) -> R) -> R {
+    opened_with(name, members, |_| {}, test)
+}
+
+/// What is under `root`: `a/`, `a/f=body` and `a/l->target`.
+fn tree(root: &Path) -> Vec<String> {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let at = path.strip_prefix(root).unwrap().display().to_string();
+            if let Ok(to) = std::fs::read_link(&path) {
+                out.push(format!("{at}->{}", to.display()));
+            } else if path.is_dir() {
+                out.push(format!("{at}/"));
+                walk(root, &path, out);
+            } else {
+                let body = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
+                out.push(format!("{at}={body}"));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out);
+    out.sort();
+    out
+}
+
+impl Fixture {
+    fn out(&self) -> PathBuf {
+        self.dir.join("out")
+    }
+
+    /// `c` of the row `name` of the folder in view, under the cursor, to `dest` in
+    /// `out`.
+    fn copy(&mut self, name: &str, dest: &str) {
+        let dir = self.app.state.cur().listing.dir.clone();
+        self.app.state.focus_on_path(&dir.join(name));
+        self.copy_selected(dest);
+    }
+
+    fn copy_selected(&mut self, dest: &str) {
+        let dest = self.out().join(dest).display().to_string();
+        run_to(&mut self.app, "c", &dest);
+    }
+
+    fn told(&self) -> String {
+        told(&self.app)
+    }
+
+    /// Change `member` as an agent does, by its copy, which this is.
+    fn edit(&mut self, member: &str) -> PathBuf {
+        let archive = self.archive.clone();
+        let copy = super::super::replaced::opened(&mut self.app, &archive, member);
+        press(&mut self.app, "q");
+        std::fs::write(&copy, "edited").unwrap();
+        self.app.scan_archive_edits();
+        copy
+    }
+
+    /// The copy said it wasn't whole, naming each of `names`, and counted nothing
+    /// as copied.
+    fn assert_left(&self, names: &[&str], how: &str) {
+        let told = self.told();
+        assert!(!told.contains("copied 1"), "{how}: {told:?}");
+        assert!(told.contains("not copied"), "{how}: {told:?}");
+        for name in names {
+            assert!(told.contains(name), "{how}: {name} isn't named: {told:?}");
+        }
+    }
+}
+
+/// A folder with a file, a folder of files and an empty one, beside a file, each
+/// folder with a member of its own.
+const STORED: [M; 7] = [
+    M::Dir("in/"),
+    M::File("in/a.txt", "a"),
+    M::Dir("in/deep/"),
+    M::File("in/deep/b.txt", "b"),
+    M::Dir("in/deep/empty/"),
+    M::File("inside.txt", "not in it"),
+    M::File("top.txt", "top"),
+];
+const ITS_TREE: [&str; 5] = [
+    "in/",
+    "in/a.txt=a",
+    "in/deep/",
+    "in/deep/b.txt=b",
+    "in/deep/empty/",
+];
+
+/// The same, known only by its files' names.
+const IMPLIED: [M; 3] = [
+    M::File("in/a.txt", "a"),
+    M::File("in/deep/b.txt", "b"),
+    M::File("top.txt", "top"),
+];
+const IMPLIED_TREE: [&str; 4] = ["in/", "in/a.txt=a", "in/deep/", "in/deep/b.txt=b"];
+
+#[test]
+fn a_folder_under_the_cursor_comes_out_whole() {
+    for kind in KINDS {
+        for (members, whole) in [(&STORED[..], &ITS_TREE[..]), (&IMPLIED, &IMPLIED_TREE)] {
+            opened(kind, members, |fx| {
+                fx.copy("in", "");
+                assert_eq!(tree(&fx.out()), whole, "{kind}: {}", fx.told());
+                assert!(fx.told().starts_with("copied 1 item(s)"), "{}", fx.told());
+            });
+        }
+    }
+}
+
+#[test]
+fn a_folder_copied_to_a_new_name_is_whole_under_it() {
+    for kind in KINDS {
+        opened(kind, &IMPLIED, |fx| {
+            fx.copy("in", "renamed");
+            let whole = IMPLIED_TREE.map(|at| at.replacen("in", "renamed", 1));
+            assert_eq!(tree(&fx.out()), whole, "{kind}: {}", fx.told());
+        });
+    }
+}
+
+#[test]
+fn picked_folders_and_files_come_out_whole() {
+    let members = [&STORED[..], &[M::File("other/c.txt", "c")]].concat();
+    let whole = [&ITS_TREE[..], &["other/", "other/c.txt=c", "top.txt=top"]].concat();
+    for kind in KINDS {
+        opened(kind, &members, |fx| {
+            let archive = fx.archive.clone();
+            pick(&mut fx.app, &archive, &["in", "other", "top.txt"]);
+            fx.copy_selected("");
+            assert_eq!(tree(&fx.out()), whole, "{kind}: {}", fx.told());
+            assert!(fx.told().starts_with("copied 3 item(s)"), "{}", fx.told());
+        });
+    }
+}
+
+#[test]
+fn a_percent_copy_of_picked_folders_is_whole() {
+    for kind in KINDS {
+        opened(kind, &IMPLIED, |fx| {
+            let archive = fx.archive.clone();
+            pick(&mut fx.app, &archive, &["in", "top.txt"]);
+            fx.copy_selected("%.bak");
+            let mut whole = IMPLIED_TREE
+                .map(|at| at.replacen("in", "in.bak", 1))
+                .to_vec();
+            whole.push("top.txt.bak=top".into());
+            assert_eq!(tree(&fx.out()), whole, "{kind}: {}", fx.told());
+        });
+    }
+}
+
+#[test]
+fn a_folder_in_a_folder_and_an_empty_one_come_out() {
+    for kind in KINDS {
+        opened(kind, &STORED, |fx| {
+            let deep = fx.archive.join("in/deep");
+            fx.app.state.chdir(deep.parent().unwrap()).unwrap();
+            fx.copy("deep", "");
+            fx.app.state.chdir(&deep).unwrap();
+            fx.copy("empty", "");
+            let whole = ["deep/", "deep/b.txt=b", "deep/empty/", "empty/"];
+            assert_eq!(tree(&fx.out()), whole, "{kind}: {}", fx.told());
+        });
+    }
+}
+
+/// Some of the folder was read before, so it is extracted already.
+#[test]
+fn a_folder_partly_extracted_comes_out_whole() {
+    opened("pkg.zip", &STORED, |fx| {
+        fx.app.state.chdir(&fx.archive.join("in")).unwrap();
+        fx.app.state.focus_on_path(&fx.archive.join("in/a.txt"));
+        let effects = fx.app.apply(&Action::Take).unwrap();
+        settle(&mut fx.app, effects);
+        fx.app.state.chdir(&fx.archive).unwrap();
+        fx.copy("in", "");
+        assert_eq!(tree(&fx.out()), ITS_TREE, "{}", fx.told());
+    });
+}
+
+/// Out of an archive in an archive, and of one with an archive in it, entered.
+#[test]
+fn a_nested_archive_and_its_folders_come_out() {
+    opened("outer.zip", &IMPLIED, |fx| {
+        let inner = zip_of(&IMPLIED);
+        let mut w = zip::ZipWriter::new(std::fs::File::create(&fx.archive).unwrap());
+        let opts = zip::write::SimpleFileOptions::default();
+        w.start_file("sub/inner.zip", opts).unwrap();
+        w.write_all(&inner).unwrap();
+        w.finish().unwrap();
+        let effects = fx.app.cmd_archive("unmount");
+        settle(&mut fx.app, effects);
+        let staging = fx.dir.join("staging");
+        mount_inline(&mut fx.app, &fx.archive.clone(), &staging);
+        let sub = fx.archive.join("sub");
+        fx.app.state.chdir(&sub).unwrap();
+        fx.app.state.focus_on_path(&sub.join("inner.zip"));
+        let effects = fx.app.apply(&Action::EnterOrDisplay).unwrap();
+        settle(&mut fx.app, effects);
+        assert_eq!(
+            fx.app.state.cur().listing.dir,
+            sub.join("inner.zip"),
+            "premise"
+        );
+
+        fx.copy("in", "");
+        assert_eq!(tree(&fx.out()), IMPLIED_TREE, "{}", fx.told());
+        std::fs::remove_dir_all(fx.out().join("in")).unwrap();
+
+        // The archive itself, while it is open, and the folder that has it.
+        fx.app.state.chdir(&sub).unwrap();
+        fx.copy("inner.zip", "");
+        let got = std::fs::read(fx.out().join("inner.zip"));
+        assert_eq!(got.ok().as_ref(), Some(&inner), "{}", fx.told());
+        fx.app.state.chdir(&fx.archive.clone()).unwrap();
+        fx.copy("sub", "");
+        let got = std::fs::read(fx.out().join("sub/inner.zip"));
+        assert_eq!(got.ok(), Some(inner), "{}", fx.told());
+    });
+}
+
+/// The open archive in an archive is a file there, and yanked as one.
+#[test]
+fn an_open_nested_archive_is_yanked() {
+    opened("outer.zip", &IMPLIED, |fx| {
+        super::super::navigation::build_nested_zip(&fx.archive);
+        let effects = fx.app.cmd_archive("unmount");
+        settle(&mut fx.app, effects);
+        let staging = fx.dir.join("staging");
+        mount_inline(&mut fx.app, &fx.archive.clone(), &staging);
+        let bundle = fx.archive.join("bundle.zip");
+        fx.app.state.focus_on_path(&bundle);
+        let effects = fx.app.apply(&Action::EnterOrDisplay).unwrap();
+        settle(&mut fx.app, effects);
+        fx.app.state.chdir(&fx.archive.clone()).unwrap();
+        fx.app.state.focus_on_path(&bundle);
+        let effects = fx.app.apply(&Action::Take).unwrap();
+        settle(&mut fx.app, effects);
+        assert_eq!(fx.told(), "yanked 1 file(s) to inventory");
+    });
+}
+
+/// Give the member `name` of the zip at `path` a compression spyc doesn't read.
+fn unread(path: &Path, name: &str) {
+    let mut raw = std::fs::read(path).unwrap();
+    let at = raw
+        .windows(46 + name.len())
+        .position(|w| w.starts_with(b"PK\x01\x02") && w.ends_with(name.as_bytes()))
+        .expect("its record");
+    raw[at + 10] = 12;
+    std::fs::write(path, raw).unwrap();
+}
+
+/// Change `body`, stored in the archive at `path`, without its checksum.
+fn damage(path: &Path, body: &str) {
+    let mut raw = std::fs::read(path).unwrap();
+    let at = raw
+        .windows(body.len())
+        .position(|w| w == body.as_bytes())
+        .expect("its bytes");
+    raw[at] ^= 1;
+    std::fs::write(path, raw).unwrap();
+}
+
+const HARD_TO_READ: [M; 3] = [
+    M::File("in/good.txt", "all is well"),
+    M::File("in/deep/bad.txt", "what it says"),
+    M::File("top.txt", "top"),
+];
+
+#[test]
+fn a_member_that_cant_be_read_is_named_and_the_rest_comes_out() {
+    type Spoil = fn(&Path);
+    let ways: [(&str, Spoil); 2] = [
+        ("unread", |zip| unread(zip, "in/deep/bad.txt")),
+        ("damaged", |zip| damage(zip, "what it says")),
+    ];
+    for (how, spoil) in ways {
+        opened_with("pkg.zip", &HARD_TO_READ, spoil, |fx| {
+            fx.copy("in", "");
+            fx.assert_left(&["1 of 2", "in/deep/bad.txt"], how);
+            let come = ["in/", "in/deep/", "in/good.txt=all is well"];
+            assert_eq!(tree(&fx.out()), come, "{how}");
+
+            // By itself, and picked beside another.
+            fx.app.state.chdir(&fx.archive.join("in/deep")).unwrap();
+            fx.copy("bad.txt", "alone.txt");
+            fx.assert_left(&["in/deep/bad.txt"], how);
+            assert!(!fx.out().join("alone.txt").exists(), "{how}");
+        });
+    }
+}
+
+/// The last member's bytes stop short, as a download cut off does.
+#[test]
+fn a_tar_cut_short_says_what_did_not_come() {
+    let cut = |path: &Path| {
+        let raw = std::fs::read(path).unwrap();
+        let body = b"what it says";
+        let at = raw.windows(body.len()).position(|w| w == body).unwrap();
+        std::fs::write(path, &raw[..at + 4]).unwrap();
+    };
+    opened_with("pkg.tar", &HARD_TO_READ, cut, |fx| {
+        fx.copy("in", "");
+        fx.assert_left(&["in/deep/bad.txt"], "cut");
+        assert!(!fx.out().join("in/deep/bad.txt").exists());
+    });
+    // A header in the middle is damaged: nothing past it is known.
+    let header = |path: &Path| {
+        let mut raw = std::fs::read(path).unwrap();
+        let name = b"in/deep/bad.txt";
+        let at = raw.windows(name.len()).position(|w| w == name).unwrap();
+        raw[at + 148..at + 156].copy_from_slice(b"notasum\0");
+        std::fs::write(path, raw).unwrap();
+    };
+    opened_with("pkg.tar", &HARD_TO_READ, header, |fx| {
+        fx.copy("in", "");
+        let told = fx.told();
+        assert!(!told.starts_with("copied"), "{told:?}");
+        assert!(told.contains("damaged"), "{told:?}");
+    });
+}
+
+#[test]
+fn a_name_that_isnt_safe_and_a_link_out_are_named() {
+    let members = [
+        M::File("in/a.txt", "a"),
+        M::File("in/../../evil.txt", "evil"),
+        M::Link("in/out", "../../../etc"),
+    ];
+    for kind in KINDS {
+        opened(kind, &members, |fx| {
+            fx.copy("in", "");
+            fx.assert_left(&["2 of 3", "in/../../evil.txt", "in/out"], kind);
+            assert_eq!(tree(&fx.out()), ["in/", "in/a.txt=a"], "{kind}");
+            assert!(!fx.dir.join("evil.txt").exists(), "{kind}");
+        });
+    }
+}
+
+#[test]
+fn a_hard_link_is_named() {
+    let members = [M::File("in/a.txt", "a"), M::Hard("in/same.txt", "in/a.txt")];
+    for kind in ["pkg.tar", "pkg.tar.gz"] {
+        opened(kind, &members, |fx| {
+            fx.copy("in", "");
+            fx.assert_left(&["1 of 2", "in/same.txt"], kind);
+        });
+    }
+}
+
+#[test]
+fn a_link_in_a_folder_comes_out_a_link() {
+    let members = [
+        M::File("in/a.txt", "a"),
+        M::Link("in/l", "a.txt"),
+        M::Link("in/up", "../top.txt"),
+        M::File("top.txt", "top"),
+    ];
+    for kind in KINDS {
+        opened(kind, &members, |fx| {
+            fx.copy("in", "");
+            let whole = ["in/", "in/a.txt=a", "in/l->a.txt", "in/up->../top.txt"];
+            assert_eq!(tree(&fx.out()), whole, "{kind}: {}", fx.told());
+        });
+    }
+}
+
+/// Two names that differ only in case, whose copies spyc keeps apart.
+#[test]
+#[cfg(target_os = "linux")]
+fn names_that_differ_in_case_both_come_out() {
+    let members = [M::File("in/README", "one"), M::File("in/readme", "two")];
+    for kind in KINDS {
+        opened(kind, &members, |fx| {
+            fx.copy("in", "");
+            let whole = ["in/", "in/README=one", "in/readme=two"];
+            assert_eq!(tree(&fx.out()), whole, "{kind}: {}", fx.told());
+        });
+    }
+}
+
+/// What a folder has with its changes pending is what the listing shows.
+#[test]
+fn a_folder_comes_out_as_it_is_listed() {
+    for kind in KINDS {
+        opened(kind, &STORED, |fx| {
+            let inside = fx.archive.join("in");
+            fx.app.state.chdir(&inside).unwrap();
+            // One edited, one renamed with its folder, one brought in, one removed.
+            fx.edit("in/a.txt");
+            fx.app.state.focus_on_path(&inside.join("deep"));
+            run_to(&mut fx.app, "M", "low");
+            std::fs::write(fx.dir.join("new.txt"), "new").unwrap();
+            settle(
+                &mut fx.app,
+                vec![Effect::FileOp(crate::app::file_ops::FileOp::Copy {
+                    paths: vec![fx.dir.join("new.txt")],
+                    dest: inside.clone(),
+                })],
+            );
+            fx.app.state.chdir(&fx.archive.clone()).unwrap();
+            fx.copy("in", "");
+            let whole = [
+                "in/",
+                "in/a.txt=edited",
+                "in/low/",
+                "in/low/b.txt=b",
+                "in/low/empty/",
+                "in/new.txt=new",
+            ];
+            assert_eq!(tree(&fx.out()), whole, "{kind}: {}", fx.told());
+
+            fx.app.state.chdir(&inside).unwrap();
+            fx.app.state.focus_on_path(&inside.join("low"));
+            let effects = press(&mut fx.app, "dd");
+            settle(&mut fx.app, effects);
+            fx.app.state.chdir(&fx.archive.clone()).unwrap();
+            std::fs::remove_dir_all(fx.out().join("in")).unwrap();
+            fx.copy("in", "");
+            let whole = ["in/", "in/a.txt=edited", "in/new.txt=new"];
+            assert_eq!(tree(&fx.out()), whole, "{kind}: {}", fx.told());
+        });
+    }
+}
+
+/// The copy the user changed has gone: the archive's own text isn't it.
+#[test]
+fn an_edited_member_whose_copy_went_is_named() {
+    opened("pkg.zip", &STORED, |fx| {
+        let copy = fx.edit("in/a.txt");
+        std::fs::remove_file(copy).unwrap();
+        fx.copy("in", "");
+        fx.assert_left(&["1 of 2", "in/a.txt"], "gone");
+        assert!(!fx.out().join("in/a.txt").exists());
+    });
+}
+
+/// An archive another program changed since it was opened gives nothing.
+#[test]
+fn a_folder_of_an_archive_changed_on_disk_leaves_nothing() {
+    opened("pkg.zip", &STORED, |fx| {
+        build(&fx.archive, &IMPLIED);
+        fx.copy("in", "");
+        assert!(fx.told().contains("changed on disk"), "{}", fx.told());
+        assert!(tree(&fx.out()).is_empty(), "{:?}", tree(&fx.out()));
+    });
+}
+
+/// Several to a name that is no folder fail as they do on disk, though all but
+/// one can't be read.
+#[test]
+fn several_to_a_new_name_make_nothing() {
+    let spoil = |zip: &Path| unread(zip, "in/deep/bad.txt");
+    opened_with("pkg.zip", &HARD_TO_READ, spoil, |fx| {
+        fx.app.state.chdir(&fx.archive.clone()).unwrap();
+        let archive = fx.archive.clone();
+        pick(&mut fx.app, &archive, &["in", "top.txt"]);
+        fx.copy_selected("no-such");
+        assert!(fx.told().contains("existing directory"), "{}", fx.told());
+        assert!(tree(&fx.out()).is_empty(), "{:?}", tree(&fx.out()));
+    });
+}
+
+/// More members than spyc lists: what the folder hasn't isn't known.
+#[test]
+fn a_folder_of_a_listing_cut_off_says_so() {
+    let names: Vec<&'static str> = (0..1005)
+        .map(|n| &*Box::leak(format!("in/f{n:04}").into_boxed_str()))
+        .collect();
+    let mut members = vec![M::Dir("in/")];
+    members.extend(names.iter().map(|name| M::File(name, "x")));
+    opened("pkg.zip", &members, |fx| {
+        fx.copy("in", "");
+        let told = fx.told();
+        assert!(!told.starts_with("copied"), "{told:?}");
+        assert!(told.contains("max_entries"), "{told:?}");
+    });
+}
+
+/// A move out says what to do, and a yank that a folder isn't a file: neither
+/// makes or counts one.
+#[test]
+fn a_move_out_and_a_yank_of_a_folder_are_refused() {
+    for kind in KINDS {
+        opened(kind, &STORED, |fx| {
+            fx.app.state.focus_on_path(&fx.archive.join("in"));
+            let out = fx.out().display().to_string();
+            run_to(&mut fx.app, "M", &out);
+            assert!(fx.told().contains("copy, then delete"), "{}", fx.told());
+            assert!(tree(&fx.out()).is_empty());
+
+            fx.app.state.focus_on_path(&fx.archive.join("in"));
+            let effects = fx.app.apply(&Action::Take).unwrap();
+            settle(&mut fx.app, effects);
+            assert!(fx.told().contains("not a regular file"), "{}", fx.told());
+            assert_eq!(fx.app.state.inventory.items().count(), 0);
+        });
+    }
+}
