@@ -76,7 +76,13 @@ fn set_up(on: &mut Loop, b: bool, picks: bool, filter: bool) -> PathBuf {
         land_all(on);
         assert_eq!(on.app.state.focused_side(), Side::Right, "premise");
     }
-    for name in ["bystander1.txt", "bystander2.txt", "m.txt", "p.txt", "q.txt"] {
+    for name in [
+        "bystander1.txt",
+        "bystander2.txt",
+        "m.txt",
+        "p.txt",
+        "q.txt",
+    ] {
         std::fs::write(dir.join(name), "mine\n").unwrap();
         std::fs::write(on.other().join(name), "theirs\n").unwrap();
     }
@@ -122,20 +128,30 @@ fn each_answer_is_for_what_its_prompt_was_opened_on() {
     let mut wrong = Vec::new();
     let mut ran = 0;
     for how in CHANGES {
-        for (b, picks, filter) in [0, 1, 2, 3, 4, 5, 6, 7].map(|n| (n & 1 > 0, n & 2 > 0, n & 4 > 0))
+        for (b, picks, filter) in
+            [0, 1, 2, 3, 4, 5, 6, 7].map(|n| (n & 1 > 0, n & 2 > 0, n & 4 > 0))
         {
             for (keys, line) in [("c", "to"), ("M", "to"), ("M", "%.bak"), ("dd", "")] {
                 with_loop(|on| {
                     let m = set_up(on, b, picks, filter);
-                    let mut named: Vec<PathBuf> =
-                        on.app.state.selection_paths().iter().map(|p| p.to_path_buf()).collect();
+                    let mut named: Vec<PathBuf> = on
+                        .app
+                        .state
+                        .selection_paths()
+                        .iter()
+                        .map(|p| p.to_path_buf())
+                        .collect();
                     named.sort();
                     assert_eq!(named.len(), if picks { 2 } else { 1 }, "premise");
                     on.keys(keys);
                     assert!(matches!(on.app.state.mode, Mode::Prompting(_)), "premise");
                     change(on, how, &m);
                     on.keys(line);
-                    let code = if line.is_empty() { KeyCode::Char('y') } else { KeyCode::Enter };
+                    let code = if line.is_empty() {
+                        KeyCode::Char('y')
+                    } else {
+                        KeyCode::Enter
+                    };
                     let effects = key(on, code);
                     let (mut files, dest) = acts_on(&effects);
                     files.sort();
@@ -167,8 +183,13 @@ fn each_line_changes_only_what_it_was_opened_on() {
                 with_loop(|on| {
                     let m = set_up(on, b, picks, false);
                     let folder = m.parent().unwrap().to_path_buf();
-                    let named: Vec<PathBuf> =
-                        on.app.state.selection_paths().iter().map(|p| p.to_path_buf()).collect();
+                    let named: Vec<PathBuf> = on
+                        .app
+                        .state
+                        .selection_paths()
+                        .iter()
+                        .map(|p| p.to_path_buf())
+                        .collect();
                     let (first, rest) = line.split_at(1);
                     on.keys(first);
                     change(on, how, &m);
@@ -179,17 +200,20 @@ fn each_line_changes_only_what_it_was_opened_on() {
                     if line.contains("rm") && !gone_already {
                         crate::patience::until("the rm", Duration::from_millis(3), || {
                             on.pass();
-                            !named.iter().any(there)
-                                || !on.other().join("m.txt").exists()
+                            !named.iter().any(there) || !on.other().join("m.txt").exists()
                         });
                     } else if line.contains("rm") {
                         std::thread::sleep(Duration::from_millis(150));
                         on.pass();
                     }
                     for dir in [folder.clone(), on.other()] {
-                        for name in
-                            ["bystander1.txt", "bystander2.txt", "m.txt", "p.txt", "q.txt"]
-                        {
+                        for name in [
+                            "bystander1.txt",
+                            "bystander2.txt",
+                            "m.txt",
+                            "p.txt",
+                            "q.txt",
+                        ] {
                             let path = dir.join(name);
                             if named.contains(&path) || (how == Change::Vanishes && path == m) {
                                 continue;
@@ -301,7 +325,10 @@ fn a_script_that_picks_and_runs_a_command_names_its_picks() {
                 !x.exists() || !z.exists()
             });
             eprintln!("CHECK10 rm, {how}: x {} z {}", x.exists(), z.exists());
-            assert!(z.exists(), "{how}: z.txt, which the script never named, is gone");
+            assert!(
+                z.exists(),
+                "{how}: z.txt, which the script never named, is gone"
+            );
         });
     }
 }
@@ -336,7 +363,11 @@ fn a_question_a_script_asks_is_of_its_picks() {
             let Mode::Prompting(asks) = &on.app.state.mode else {
                 panic!("a question");
             };
-            eprintln!("CHECK10 asks, {how}: {} {:?}", asks.prefix, on.asked_to_delete());
+            eprintln!(
+                "CHECK10 asks, {how}: {} {:?}",
+                asks.prefix,
+                on.asked_to_delete()
+            );
             let (files, _) = acts_on(&key(on, KeyCode::Char('y')));
             assert!(!files.contains(&on.here.join("z.txt")), "{how}: {files:?}");
         });
@@ -355,6 +386,7 @@ fn the_second_d_is_for_the_file_the_first_was_typed_on() {
             on.keys("d");
             change(on, how, &m);
             let (files, _) = acts_on(&key(on, KeyCode::Char('d')));
+            eprintln!("CHECK10 d d, {how:?}: {files:?} {:?}", on.said());
             if !(files.is_empty() || files == [m]) {
                 wrong.push(format!("{how:?}: {files:?}"));
             }
@@ -379,7 +411,12 @@ fn gits_word_on_a_removed_file_leaves_the_cursor_on_its_file() {
         on.app.wire_git_worker();
         on.app.state.update_repo_root(Side::Left, &here);
         let walk = |on: &mut Loop| {
-            on.app.state.cur_mut().git_cache.pending_git_requests.clear();
+            on.app
+                .state
+                .cur_mut()
+                .git_cache
+                .pending_git_requests
+                .clear();
             on.app.state.cur_mut().git_cache.git_poll_cache = None;
             on.app.state.cur_mut().git_cache.git_status_cache = None;
             on.app.look_at_git();
@@ -418,7 +455,11 @@ fn many_slow_agents_leave_the_user_every_way_to_a_folder() {
         for n in 0..60 {
             let file = on.sub.join(format!("f{n:02}.txt"));
             std::fs::write(&file, "").unwrap();
-            let command = if n % 2 == 0 { navigate(&file) } else { worktree(&on.sub) };
+            let command = if n % 2 == 0 {
+                navigate(&file)
+            } else {
+                worktree(&on.sub)
+            };
             let answer = serve(on, command, None);
             on.pass();
             if let Ok(McpResponse::Error { message }) = answer.try_recv() {
@@ -430,7 +471,10 @@ fn many_slow_agents_leave_the_user_every_way_to_a_folder() {
         assert!(out <= 16, "{out}");
         let other = on.other();
         on.keys(&format!(":cd {}\n", other.display()));
-        land_all(on);
+        crate::patience::until("the user's folder", Duration::from_millis(1), || {
+            on.pass();
+            on.dir() == other || on.said().contains("haven't answered")
+        });
         assert_eq!(on.dir(), other, "{:?}", on.said());
         slow.let_go();
     });
