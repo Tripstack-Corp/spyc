@@ -3,7 +3,7 @@
 
 use super::{PagerView, PlacementCursor, Search, VisualKind, VisualSelection};
 
-use super::layout::{next_word_start, prev_word_start, visual_rows_capped};
+use super::layout::{char_at, next_word_start, prev_word_start, visual_rows_capped};
 
 impl PagerView {
     /// True while the user is selecting a line range with `V`.
@@ -485,14 +485,11 @@ impl PagerView {
             };
             if target < consumed + rows {
                 let wrapped_row = target - consumed;
-                let col = col_off - gutter_w + wrapped_row * body_w;
-                // Clamp into the line: clicking past end-of-line selects to the
-                // end rather than nothing, which is what every editor does.
-                let chars = line.spans.iter().flat_map(|s| s.content.chars());
-                let len = chars.take(col + 1).count();
-                #[cfg(test)]
-                super::layout::text_read::add(len);
-                return Some((offset, col.min(len.saturating_sub(1))));
+                // Past the end of the line it is the last character: that
+                // selects to the end rather than nothing, as every editor does.
+                let at = (wrapped_row, col_off - gutter_w);
+                let width = self.wrap.then_some(body_w);
+                return Some((offset, char_at(line, width, self.tab_width, at)));
             }
             consumed += rows;
         }

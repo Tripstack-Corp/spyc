@@ -10,6 +10,7 @@ use ratatui::style::Style;
 use ratatui::text::Span;
 
 mod above;
+mod hidden;
 mod scroll_cost;
 mod selection;
 mod selection_render;

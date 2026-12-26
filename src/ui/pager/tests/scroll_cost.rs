@@ -58,12 +58,13 @@ fn a_frame_reads_a_few_screens_of_a_megabyte_line() {
     let most = 12 * SCREEN;
     let ascii = || "let a = 1; ".repeat(100_000);
     type Set = fn(&mut PagerView);
-    let setups: [(&str, String, Set); 8] = [
+    let setups: [(&str, String, Set); 9] = [
         ("wrapped", ascii(), |_| {}),
         ("cut at the edge", ascii(), |v| v.wrap = false),
         ("bordered", ascii(), |v| v.full_width = false),
         ("wide characters", "漢字".repeat(170_000), |_| {}),
         ("tabs", "\tx".repeat(500_000), |_| {}),
+        ("hidden characters", "ab\u{200b}".repeat(200_000), |_| {}),
         ("whitespace marked", ascii(), |v| v.show_whitespace = true),
         ("a search hit", ascii(), |v| {
             v.begin_search();
@@ -106,4 +107,19 @@ fn a_pointer_and_a_cursor_read_one_screen_of_a_megabyte_line() {
         "the last line is only reached past the long one"
     );
     assert!(read <= 2 * SCREEN, "the cursor read {read}");
+}
+
+/// A line of hidden characters, whose marks a step and the pointer count,
+/// costs them screens too, and not the line.
+#[test]
+fn a_step_and_a_pointer_read_a_few_screens_of_hidden_characters() {
+    let mut view = drawn_view("ab\u{200b}".repeat(200_000));
+    let step = text_read::during(|| view.scroll_by(1, H));
+    view.scroll = 0;
+    let mut hit = None;
+    let pointer = text_read::during(|| hit = view.hit_test(5, 10));
+    assert!(matches!(hit, Some((1, _))), "{hit:?}");
+    for (what, read) in [("a step", step), ("the pointer", pointer)] {
+        assert!(read > 0 && read <= 12 * SCREEN, "{what} read {read}");
+    }
 }

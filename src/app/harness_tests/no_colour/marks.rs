@@ -419,6 +419,33 @@ fn harpoon(app: &mut App) -> Vec<Pair> {
     vec![(at(app, "slot-a"), at(app, "slot-b"), "the slot's row")]
 }
 
+/// A hidden character's mark, on a row and on one that is itself marked.
+fn hidden_mark(app: &mut App, select: bool) -> Vec<Pair> {
+    paged(app, &["ab\u{200b}cd", "hit\u{200b}cd", "end"], "hit");
+    if select {
+        pager(app).enter_visual();
+        pager(app).visual.as_mut().unwrap().cursor = 1;
+    }
+    let mark = "<U+200B>cd";
+    let ends: Vec<At> = all(app, mark).into_iter().take(2).collect();
+    ends.into_iter()
+        .flat_map(|start| {
+            [
+                (start, (start.0 - 1, start.1), "a mark and the text before"),
+                (right(start, 7), right(start, 8), "a mark and the text after"),
+            ]
+        })
+        .collect()
+}
+
+fn hidden_marks(app: &mut App) -> Vec<Pair> {
+    hidden_mark(app, false)
+}
+
+fn hidden_marks_selected(app: &mut App) -> Vec<Pair> {
+    hidden_mark(app, true)
+}
+
 /// The agent board (`Space b`) over three agents that need the user, with
 /// `query` searched for unless it's empty.
 fn board(app: &mut App, query: &str) -> Vec<Pair> {
@@ -490,6 +517,8 @@ const CASES: &[(&str, Case)] = &[
     ("`V` over rows", visual_line),
     ("`^v^v` over columns", visual_block),
     ("a drag over a hit", visual_chars_on_a_hit),
+    ("a hidden character's mark", hidden_marks),
+    ("a hidden character's mark under `V`", hidden_marks_selected),
     ("a drag over plain text", drag_plain),
     ("a drag over a painted screen", drag_painted),
     ("a drag over a background", drag_background),

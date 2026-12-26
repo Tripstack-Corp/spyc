@@ -38,6 +38,12 @@ fn long_lines() -> Vec<(&'static str, Line<'static>)> {
         ("sound marks", raw("ｶﾞ".repeat(300))),
         ("tabs", raw("\ta\t\tb".repeat(120))),
         ("tab spans", coloured(&["\t", "x\t", " "])),
+        ("hidden", raw("a\u{202e}b\u{200b}\u{200b}".repeat(150))),
+        (
+            "hidden over spans",
+            coloured(&["a", "\u{202e}", "b\r", "\u{200d}c"]),
+        ),
+        ("windows breaks", raw(format!("{}\r", "xy ".repeat(200)))),
         ("controls", raw("\u{7}a\u{7}\u{7}\r".repeat(150))),
         ("mostly controls", raw(format!("{}ab", "\u{7}".repeat(500)))),
         ("trailing spaces", raw(format!("ab{}", " ".repeat(700)))),
@@ -198,13 +204,15 @@ fn a_line_cut_to_what_shows_is_drawn_as_the_whole_line() {
 
 #[test]
 fn the_walk_that_stops_at_a_screen_finds_the_bottom_of_a_full_count() {
-    let text = |n: usize| match n % 7 {
+    let text = |n: usize| match n % 9 {
         0 => String::new(),
         1 => "x".repeat(n * 9),
         2 => "漢".repeat(n * 3),
         3 => "\t".repeat(n),
         4 => "ab ".into(),
         5 => "x".repeat(400),
+        6 => "a\u{200b}".repeat(n * 2),
+        7 => format!("{}\r", "x".repeat(n)),
         _ => format!("a{}", "漢b".repeat(n)),
     };
     for count in [0, 1, 2, 5, 14, 40] {
@@ -214,7 +222,7 @@ fn the_walk_that_stops_at_a_screen_finds_the_bottom_of_a_full_count() {
             view.last_body_w.set(w);
             for vh in [0u16, 1, 2, 3, 10, 14, 24, 200] {
                 let by_rows = wrap && w > 0 && vh > 0;
-                let rows = |l: &Line<'_>| {
+                let rows = |l: &Line<'static>| {
                     if by_rows {
                         visual_rows(l, w.into(), 4)
                     } else {
