@@ -801,6 +801,7 @@ mod dead;
 mod ends;
 mod gap;
 mod gone;
+mod joined;
 mod jumps;
 mod kept;
 mod links;
