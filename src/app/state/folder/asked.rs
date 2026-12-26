@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::app::state::{AppState, Side};
-use crate::app::{Mode, RowData};
+use crate::app::{Mode, Prompt, RowData};
 use crate::fs::EntryKind;
 use crate::shell::PanePath;
 
@@ -20,6 +20,8 @@ pub struct AskedOn {
     selection: Vec<PanePath>,
     row: Option<AskedRow>,
     repo_root: Option<PathBuf>,
+    /// The id of the tab a question is about.
+    of_tab: Option<String>,
 }
 
 /// The entry under the cursor.
@@ -34,6 +36,10 @@ pub struct AskedRow {
 impl AskedOn {
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    pub fn of_tab(&self) -> Option<&str> {
+        self.of_tab.as_deref()
     }
 }
 
@@ -62,6 +68,7 @@ impl AppState {
             selection: self.selection_pane_paths(),
             row: self.asked_row(),
             repo_root: self.asked_repo_root(),
+            of_tab: None,
         }
     }
 
@@ -91,6 +98,17 @@ impl AppState {
         let on = answering.unwrap_or_else(|| Box::new(self.list_now()));
         if let Mode::Prompting(prompt) = &mut self.mode {
             prompt.asked_on = Some(on);
+        }
+    }
+
+    /// Ask `prompt`, about the tab `id`.
+    pub(in crate::app) fn ask_of_tab(&mut self, prompt: Prompt, id: Option<String>) {
+        self.mode = Mode::Prompting(prompt);
+        self.note_asked_on();
+        if let Mode::Prompting(prompt) = &mut self.mode
+            && let Some(on) = prompt.asked_on.as_mut()
+        {
+            on.of_tab = id;
         }
     }
 

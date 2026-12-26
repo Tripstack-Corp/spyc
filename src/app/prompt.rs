@@ -173,9 +173,10 @@ pub enum PromptKind {
     },
     /// `^a x` on a tab whose child is still running — confirm before killing it
     /// (closing a live claude loses the session). Single-key: `y`/`Y` closes,
-    /// anything else keeps it. Always targets the active tab (the modal prompt
-    /// blocks tab switching), so it needs no index. An exited tab skips this,
-    /// unless its program's end wasn't seen and it may run (`unseen_ends`).
+    /// anything else keeps it. Closes the tab it asked about
+    /// (`AskedOn::of_tab`) or none, since that one may go before the answer. An
+    /// exited tab skips this, unless its program's end wasn't seen and it may run
+    /// (`unseen_ends`).
     ClosePane,
     /// `:q` while quitting would end a running process, or one that may still
     /// run (`unseen_ends`), or drop unwritten archive changes. Single-key: `y`/`Y` quits, anything else stays.

@@ -217,14 +217,17 @@ impl App {
     }
 
     /// Single-key confirmation for `^a x` on a tab whose child is still
-    /// running. `y`/`Y` closes it; anything else keeps it. Always the active
-    /// tab (the modal prompt blocks tab switching). An exited tab opens this
-    /// prompt only when its program may still run (`unseen_ends`).
+    /// running. `y`/`Y` closes it; anything else keeps it. A tab that
+    /// has gone since takes no other with it. An exited tab opens this prompt only
+    /// when its program may still run (`unseen_ends`).
     pub(super) fn handle_close_pane_confirm_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         let confirmed = matches!(key.code, KeyCode::Char('y' | 'Y'));
-        self.state.mode = Mode::Normal;
-        if confirmed {
+        let is_there = self.end_question_of_tab();
+        if confirmed && is_there {
             self.close_active_tab_now();
+        } else if confirmed {
+            self.state
+                .flash_info("the tab it asked about is no longer in front: nothing closed");
         } else {
             self.view.needs_full_repaint = true;
         }
@@ -339,9 +342,12 @@ impl App {
     /// `restart_active_tab`.
     pub(super) fn handle_restart_pane_confirm_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         let confirmed = matches!(key.code, KeyCode::Char('y' | 'Y'));
-        self.state.mode = Mode::Normal;
-        if confirmed {
+        let is_there = self.end_question_of_tab();
+        if confirmed && is_there {
             self.restart_active_tab_now();
+        } else if confirmed {
+            self.state
+                .flash_info("the tab it asked about is no longer in front: nothing restarted");
         } else {
             self.view.needs_full_repaint = true;
         }
