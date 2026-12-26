@@ -16,8 +16,10 @@ While the prompt row is idle, it shows a few keys of the view you are in: the
 file list, the inventory, the graveyard, the pane, or a pager beside them. A key
 you have rebound shows as you bound it, and `?` opens on the same keys, above the
 full reference. `:hints off` clears the row for the rest of the run, and
-`[ui] menu_hints = "off"` for good. Where the row has no room for the menu's
-key, the status bar ends with `. menu` until you first open a menu.
+`[ui] menu_hints = "off"` for good. A key that would do nothing just now is left
+out, such as `^a v` over a full-screen program that isn't an agent. Where the
+row has no room for the menu's key, the status bar ends with `. menu` until you
+first open a menu.
 
 ## Navigation
 

@@ -265,6 +265,17 @@ impl App {
             pane.catch_up();
             pane.with_screen_mut(crate::ui::scrollback::scrollback_len) > 0
         };
+        self.scroll_snapshot_with(has_terminal_capture)
+    }
+
+    /// Whether `^a v` has a history to open for the active tab, or only says
+    /// that there is none. What the terminal captured doesn't change that.
+    pub(super) fn pane_has_a_history(&self) -> bool {
+        self.scroll_snapshot_with(false)
+            .is_some_and(|snap| decide_scroll_source(snap) != ScrollSource::AltScreenDeadEnd)
+    }
+
+    fn scroll_snapshot_with(&self, has_terminal_capture: bool) -> Option<ScrollSnapshot> {
         let tabs = self.runtime.project().pane_tabs.as_ref()?;
         let is_alt_screen = tabs.active().is_alternate_screen();
         let spec = tabs.active_info().agent().transcript();
