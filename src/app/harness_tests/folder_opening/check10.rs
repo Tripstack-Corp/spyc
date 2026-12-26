@@ -108,15 +108,19 @@ fn key(on: &mut Loop, code: KeyCode) -> Vec<Effect> {
 
 /// What an answer changes: its files, and where they go.
 fn acts_on(effects: &[Effect]) -> (Vec<PathBuf>, Option<PathBuf>) {
-    match effects {
-        [Effect::FileOp(FileOp::Move { paths, dest } | FileOp::Copy { paths, dest })] => {
+    let changes = |e: &&Effect| {
+        let removes = matches!(e, Effect::Graveyard(GraveyardOp::Archive { .. }));
+        removes || matches!(e, Effect::FileOp(_))
+    };
+    match effects.iter().find(changes) {
+        Some(Effect::FileOp(FileOp::Move { paths, dest } | FileOp::Copy { paths, dest })) => {
             (paths.clone(), Some(dest.clone()))
         }
-        [Effect::FileOp(FileOp::RenameEach { pairs, .. })] => (
+        Some(Effect::FileOp(FileOp::RenameEach { pairs, .. })) => (
             pairs.iter().map(|(from, _)| from.clone()).collect(),
             pairs[0].1.parent().map(Path::to_path_buf),
         ),
-        [Effect::Graveyard(GraveyardOp::Archive { paths })] => (paths.clone(), None),
+        Some(Effect::Graveyard(GraveyardOp::Archive { paths })) => (paths.clone(), None),
         _ => (Vec::new(), None),
     }
 }
@@ -387,6 +391,7 @@ fn the_second_d_is_for_the_file_the_first_was_typed_on() {
             change(on, how, &m);
             let (files, _) = acts_on(&key(on, KeyCode::Char('d')));
             eprintln!("CHECK10 d d, {how:?}: {files:?} {:?}", on.said());
+            assert_eq!(files.is_empty(), !on.said().contains("removing"), "{how:?}");
             if !(files.is_empty() || files == [m]) {
                 wrong.push(format!("{how:?}: {files:?}"));
             }
@@ -463,7 +468,7 @@ fn many_slow_agents_leave_the_user_every_way_to_a_folder() {
             let answer = serve(on, command, None);
             on.pass();
             if let Ok(McpResponse::Error { message }) = answer.try_recv() {
-                refused += message.contains("haven't answered") as usize;
+                refused += usize::from(message.contains("haven't answered"));
             }
         }
         let out = on.app.runtime.listing_refresh.out.len();
