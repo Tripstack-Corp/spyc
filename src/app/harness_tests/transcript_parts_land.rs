@@ -116,7 +116,7 @@ fn copied(effects: &[Effect]) -> &str {
 }
 
 /// A line selection made with `V` while parts land copies the lines the user
-/// saw marked.
+/// saw marked, under the view's title.
 #[test]
 fn a_selection_made_while_parts_land_copies_what_it_marked() {
     loading(|app, parts, _| {
@@ -132,8 +132,26 @@ fn a_selection_made_while_parts_land_copies_what_it_marked() {
         // The selection's own count has the last row.
         assert_eq!(shown(app), rows[..rows.len() - 1]);
         let effects = press(app, KeyCode::Char('y'));
-        assert_eq!(copied(&effects), rows[1..3].join("\n"));
+        let title = &view(app).title;
+        let want = format!("# {title}\n\n{}", rows[1..3].join("\n"));
+        assert_eq!(copied(&effects), want);
         assert_whole(app);
+    });
+}
+
+/// `s`, `y`, `Y` and `v` before the first part has come say that nothing is
+/// there yet, and save and copy nothing.
+#[test]
+fn a_copy_before_anything_has_come_says_so() {
+    loading(|app, _, _| {
+        let _parts = app.hand_fed_transcript();
+        screen(app);
+        for key in ['s', 'y', 'Y', 'v'] {
+            let effects = press(app, KeyCode::Char(key));
+            assert!(effects.is_empty(), "{key}: {effects:?}");
+            let said = view(app).flash.as_deref();
+            assert_eq!(said, Some(&*format!("{key} waits: nothing is here yet")));
+        }
     });
 }
 
@@ -198,3 +216,6 @@ fn the_first_message_shows_once_it_is_there_after_g() {
 
 #[path = "check_view_2.rs"]
 mod check_view_2;
+
+#[path = "pager_help.rs"]
+mod pager_help;

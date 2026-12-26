@@ -1,5 +1,5 @@
 //! A checker's probes of what a user does while parts land: random keys, a
-//! search, a copy across the join, and the help on two tabs in turn.
+//! search and a copy across the join.
 
 use super::*;
 use crate::ui::pager::PagerView;
@@ -216,60 +216,5 @@ fn a_search_goes_on_into_what_has_come() {
                 .filter(|l| l.contains("00 of the"))
                 .collect::<Vec<_>>()
         );
-    });
-}
-
-/// `H` over one tab's conversation, then `^a v` and `H` on another's: what each
-/// tab shows when its help goes away.
-#[test]
-fn the_help_on_two_tabs_in_turn() {
-    for back_first in [false, true] {
-        loading(|app, _parts, _| {
-            press(app, KeyCode::Char('H'));
-            app.go_to_tab(|tabs| tabs.switch_to(1));
-            let other = app.hand_fed_transcript();
-            let mut doc = TranscriptDoc::default();
-            doc.lines
-                .extend((0..90).map(|i| format!("the other tab's {i}").into()));
-            land(
-                app,
-                &other,
-                TranscriptPart {
-                    doc,
-                    above: Some(0),
-                },
-            );
-            press(app, KeyCode::Char('H'));
-            if back_first {
-                press(app, KeyCode::Esc);
-            }
-            app.go_to_tab(|tabs| tabs.switch_to(0));
-            screen(app);
-            if app.view.project().scroll_pager.is_some() {
-                press(app, KeyCode::Esc);
-            }
-            let shown = screen(app);
-            println!(
-                "PROBE help on two tabs, the other's closed first {back_first}: this tab shows its own {}, the other's {}",
-                shown.contains("of the conversation"),
-                shown.contains("the other tab's")
-            );
-        });
-    }
-}
-
-/// `s` and `y` before the first part has come.
-#[test]
-fn a_copy_before_anything_has_come() {
-    loading(|app, _, _| {
-        let _parts = app.hand_fed_transcript();
-        screen(app);
-        for key in ['s', 'y'] {
-            let effects = press(app, KeyCode::Char(key));
-            println!(
-                "PROBE {key} with nothing in yet: {effects:?}, says {:?}",
-                view(app).flash
-            );
-        }
     });
 }

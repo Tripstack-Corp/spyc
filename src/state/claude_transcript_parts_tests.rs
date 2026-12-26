@@ -77,22 +77,26 @@ fn text_of(parts: &[TranscriptPart]) -> Vec<String> {
 }
 
 /// The newest part comes before the start of the file has been read: a prompt
-/// written over there as that part comes shows its new text.
+/// written over near it as that part comes shows its new text.
 #[test]
 fn the_newest_part_comes_before_the_oldest_records_are_read() {
-    let file = file_of(&prompts(20_000));
+    let jsonl = prompts(20_000);
+    let file = file_of(&jsonl);
+    // Past the file's opening bytes, which tell whether it is still the same.
+    let over = prompt(20, "PROMPT 000060");
+    let at = 60 * over.len() as u64;
+    assert_eq!(at, 60 * (jsonl.len() / 20_000) as u64);
     let first = Cell::new(true);
     let parts = parts_of(file.path(), &|| true, |part| {
         if first.replace(false) {
             assert!(part.doc.lines.len() >= 500 && part.above != Some(0));
-            let over = prompt(0, "PROMPT 000000");
-            file.as_file().write_all_at(over.as_bytes(), 0).unwrap();
+            file.as_file().write_all_at(over.as_bytes(), at).unwrap();
         }
     });
     let text = text_of(&parts);
     assert!(text.iter().any(|l| l == "❯ prompt 019999"));
     assert!(
-        text.iter().any(|l| l == "❯ PROMPT 000000"),
+        text.iter().any(|l| l == "❯ PROMPT 000060"),
         "the start was read before the newest part came: {:?}",
         &text[..5.min(text.len())]
     );
@@ -137,6 +141,38 @@ fn a_view_with_all_the_lines_it_holds_says_older_ones_are_left_out() {
         assert_eq!(oldest.display_only.text(i, &oldest.lines[i]), None);
     }
     assert_eq!(text.len(), MAX_LINES + 2);
+}
+
+/// A record too long to read leaves a line in its place that says so and that no
+/// copy takes, unless it is one that the view wouldn't render.
+#[test]
+fn a_record_too_long_to_read_says_so_in_its_place() {
+    let long = "x".repeat(17 << 20);
+    let log = json!({"type": "api-request", "body": long});
+    let jsonl = [
+        prompt(0, "before"),
+        prompt(1, &long),
+        prompt(2, "between"),
+        format!("{log}\n"),
+        prompt(3, "after"),
+    ];
+    let file = file_of(&jsonl.concat());
+    let parts = parts_of(file.path(), &|| true, |_| ());
+    let mut whole = TranscriptDoc::default();
+    for part in parts {
+        let newer = std::mem::replace(&mut whole, part.doc);
+        whole.append_doc(newer);
+    }
+    let text: Vec<String> = whole.lines.iter().map(ToString::to_string).collect();
+    let shown: Vec<&str> = text
+        .iter()
+        .map(String::as_str)
+        .filter(|l| l.starts_with(['❯', '[']))
+        .collect();
+    let said = "[… a message of 17M left out: it is too long to show …]";
+    assert_eq!(shown, ["❯ before", said, "❯ between", "❯ after"]);
+    let at = text.iter().position(|l| l == said).unwrap();
+    assert_eq!(whole.display_only.text(at, &whole.lines[at]), None);
 }
 
 /// Once the view is gone nothing more is read for it.
@@ -466,7 +502,8 @@ fn a_part_comes_after_so_much_is_read_though_it_shows_little() {
             } else {
                 prompt(9, last) + &wordless(1)
             };
-            let file = file_of(&[prompt(0, "at the start"), filler.clone(), end].concat());
+            let start = [&log, &*prompt(0, "at the start")].concat();
+            let file = file_of(&[start, filler.clone(), end].concat());
             let (theme, tz) = (Theme::default(), jiff::tz::TimeZone::UTC);
             let mut parts = Vec::new();
             render_parts(
@@ -479,7 +516,8 @@ fn a_part_comes_after_so_much_is_read_though_it_shows_little() {
                         assert_eq!(part.doc.is_empty(), last.is_empty(), "{name}");
                         assert_eq!(part.doc.display_only.has_times(), !last.is_empty());
                         let over = prompt(0, "AT THE START");
-                        file.as_file().write_all_at(over.as_bytes(), 0).unwrap();
+                        let at = log.len() as u64;
+                        file.as_file().write_all_at(over.as_bytes(), at).unwrap();
                     }
                     parts.push(part);
                 },

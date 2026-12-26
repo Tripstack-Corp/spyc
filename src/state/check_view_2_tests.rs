@@ -354,9 +354,10 @@ fn a_file_that_changes_as_it_is_read_shows_what_was_opened() {
 }
 
 /// The file is written over in place with a shorter one, as `>` does, and then
-/// grows past its old length. Says what the view then holds.
+/// grows past its old length, or with a longer one: nothing of the new one is
+/// put with the old, and the view says why older messages are missing.
 #[test]
-fn a_file_written_over_and_grown_again_is_told_or_not() {
+fn a_file_written_over_is_not_mixed_with_the_new_one() {
     let (theme, tz) = (Theme::default(), jiff::tz::TimeZone::UTC);
     let file: String = (0..30_000).map(|id| prompt(id, "the old one")).collect();
     let new: String = (50_000..90_000)
@@ -377,14 +378,14 @@ fn a_file_written_over_and_grown_again_is_told_or_not() {
         });
         let got = ids(&whole);
         let other = got.iter().filter(|&&id| id >= 50_000).count();
-        println!(
-            "PROBE written over, {kind}: {parts} parts, {other} messages of the other conversation, {} of the old, top {:?}",
-            got.len() - other,
-            whole.lines[0].to_string()
-        );
-        if kind == "shorter" {
-            assert_eq!(other, 0);
-            assert!(whole.lines[0].to_string().contains("cut short"));
-        }
+        assert_eq!(other, 0, "{kind}");
+        assert!(got.len() < 30_000 && got.last() == Some(&29_999), "{kind}");
+        let said = if kind == "shorter" {
+            "cut short"
+        } else {
+            "written over"
+        };
+        let top = whole.lines[0].to_string();
+        assert!(top.contains(said), "{kind}: {top}");
     }
 }
