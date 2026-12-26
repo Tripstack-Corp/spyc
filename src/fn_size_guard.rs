@@ -57,10 +57,6 @@ const FUNCTION: Rule = Rule {
         ("src/keymap/resolver/mod.rs::Resolver::feed", 386),
         ("src/lua/api.rs::install", 170),
         ("src/mcp/protocol.rs::handle_tools_call", 306),
-        (
-            "src/pane/engine_ghostty/mod.rs::GhosttyScreen::fill_from_render_state",
-            111,
-        ),
         ("src/ui/markdown/renderer.rs::Renderer::start_tag", 135),
     ],
 };

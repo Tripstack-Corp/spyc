@@ -177,11 +177,14 @@ mod checks {
         std::fs::create_dir(&copies).expect("a directory for copies");
         std::fs::create_dir(&stand_ins).expect("a directory for stand-ins");
         let source = super::super::test_dir::built_jar();
+        let (done, rounds) = mpsc::channel();
+        let also_done = done.clone();
         let warmer = std::thread::spawn(move || {
             for round in 0..ROUNDS {
                 let copy = copies.join(format!("jar-{round}"));
                 crate::fork_lock::copy_program(&source, &copy).expect("copy the jar");
                 super::super::warmed(copy);
+                let _ = done.send(());
             }
         });
         let writer = std::thread::spawn(move || {
@@ -190,27 +193,31 @@ mod checks {
                     &stand_ins.join(format!("stand-in-{round}")),
                     "SPYC_JAR_SOCKET_CHECK_MS=100",
                 );
+                let _ = also_done.send(());
             }
         });
-        let (done, finished) = mpsc::channel();
-        std::thread::spawn(move || {
-            let warmed = warmer.join().is_ok();
-            let written = writer.join().is_ok();
-            let _ = done.send(warmed && written);
-        });
-        let mut both = None;
-        crate::patience::until(
-            "every stand-in written and every copy warmed: a wait this long is two locks \
-             taken in opposite orders",
-            std::time::Duration::from_millis(50),
-            || {
-                if let Ok(b) = finished.try_recv() {
-                    both = Some(b);
-                }
-                both.is_some()
-            },
-        );
-        let both = both.unwrap_or_default();
-        assert!(both, "the warming or the writing thread panicked");
+        // Each round done is told, so the guard is on one round and not on how
+        // long this machine takes to start eighty new programs.
+        loop {
+            let mut told = None;
+            crate::patience::until(
+                "one more stand-in written or copy warmed: a wait this long is two locks \
+                 taken in opposite orders",
+                std::time::Duration::from_millis(5),
+                || {
+                    told = match rounds.try_recv() {
+                        Ok(()) => Some(true),
+                        Err(mpsc::TryRecvError::Disconnected) => Some(false),
+                        Err(mpsc::TryRecvError::Empty) => None,
+                    };
+                    told.is_some()
+                },
+            );
+            if told == Some(false) {
+                break;
+            }
+        }
+        warmer.join().expect("every copy warmed");
+        writer.join().expect("every stand-in written");
     }
 }

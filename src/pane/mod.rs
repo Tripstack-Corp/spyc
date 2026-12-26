@@ -96,9 +96,8 @@ pub struct Pane {
     /// v1.50.84: shared with the parser worker thread via Mutex.
     /// The worker thread (spawned in `adopt`) consumes bytes from
     /// the reader-thread channel and parses them into this state;
-    /// the main thread locks briefly during render to read the
-    /// grid. Lock contention is small because each lock window is
-    /// brief.
+    /// the main thread locks it to read the grid, and for a draw only
+    /// to copy out what changed ([`Pane::with_frame`]).
     parser: Arc<Mutex<PaneEngine>>,
     /// What the program asked of its terminal, as the engine behind `parser`
     /// last published it: read without its lock.
@@ -535,6 +534,14 @@ impl Pane {
     pub fn with_screen<R, F: FnOnce(&PaneScreen) -> R>(&self, f: F) -> R {
         let guard = self.lock_parser();
         f(engine::Engine::screen(&*guard))
+    }
+
+    /// Run `f` with the screen as it is now, for a draw. The parser is locked
+    /// while the rows that changed are copied out and not while `f` runs, so a
+    /// draw doesn't hold up the worker. `f` must not read this pane's screen
+    /// another way ([`engine_ghostty::read_frame`]).
+    pub fn with_frame<R>(&self, f: impl FnOnce(&engine_ghostty::Frame) -> R) -> R {
+        engine_ghostty::read_frame(self.lock_parser(), f)
     }
 
     /// Lock the parser, tolerating poison. The worker recovers a
@@ -1006,6 +1013,8 @@ fn preview_bytes(bytes: &[u8]) -> String {
     out
 }
 
+#[cfg(test)]
+mod frame_tests;
 #[cfg(test)]
 mod idle_tests;
 #[cfg(test)]

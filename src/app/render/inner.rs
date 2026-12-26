@@ -134,7 +134,7 @@ impl App {
             // output_dirty cleared in `prepare_panes`.
         }
         // Cursor placement for the bottom-pane branch is folded into the
-        // `with_screen` block above (single lock window for grid + cursor).
+        // `with_frame` block above (grid + cursor of one moment).
 
         if let Some(divider_rect) = layout.divider {
             self.render_pane_status_line(frame, divider_rect);
@@ -177,8 +177,8 @@ impl App {
     /// by all three top-region branches (file list, `D` TopPane pager, and the
     /// `;cmd`/`$EDITOR` overlay) so a top surface and a bottom scrollback
     /// coexist — routing it through here is what keeps `^a v` working under an
-    /// open overlay. Cursor placement folds into the pane's `with_screen` lock
-    /// (grid + cursor from one snapshot — no off-by-one tear during fast
+    /// open overlay. Cursor placement comes from the frame the pane was drawn
+    /// from (grid + cursor of one moment — no off-by-one tear during fast
     /// input). `suppress_cursor` hides the pty cursor even when the pane is
     /// focused — the overlay branch passes `overlay_awaiting_dismiss` so the
     /// "[process exited — press any key]" frame shows no stray cursor. A modal
@@ -219,7 +219,7 @@ impl App {
                 // live cursor placement resumes on release.
                 return;
             }
-            tabs.active().with_screen(|screen| {
+            tabs.active().with_frame(|screen| {
                 frame.render_widget(
                     PaneWidget {
                         screen,
@@ -536,7 +536,7 @@ impl App {
         let held = held?;
         let ordered = self.pane_selection_screen_coords()?;
         // A released highlight must still identify the bytes copied. Compare
-        // under the render's parser lock so output racing release cannot move it.
+        // with the frame being drawn, so output racing release cannot move it.
         (crate::pane::selection_text(held, ordered.0, ordered.1)
             == crate::pane::selection_text(screen, ordered.0, ordered.1))
         .then_some(ordered)
@@ -612,7 +612,7 @@ impl App {
                 // when `b` owns the keyboard (dims on `^a h` to `a`). Always
                 // auto-dismisses on exit (no "press any key" frame), so no
                 // dismiss-prompt branch here.
-                overlay.with_screen(|screen| {
+                overlay.with_frame(|screen| {
                     frame.render_widget(
                         PaneWidget {
                             screen,
@@ -802,7 +802,7 @@ impl App {
         let want_overlay_cursor = overlay_focused
             && !self.view.project().overlay_awaiting_dismiss
             && !self.modal_pager_open();
-        overlay.with_screen(|screen| {
+        overlay.with_frame(|screen| {
             frame.render_widget(
                 PaneWidget {
                     screen,
