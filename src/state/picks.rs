@@ -4,6 +4,19 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+#[cfg(test)]
+thread_local! {
+    static WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times `step` goes through a set of picks on this thread.
+#[cfg(test)]
+pub fn walks_of(step: impl FnOnce()) -> usize {
+    let before = WALKS.get();
+    step();
+    WALKS.get() - before
+}
+
 /// Per-directory multi-select. Path-keyed so it is resilient to the listing
 /// being re-read (new/removed entries do not desynchronize the selection).
 #[derive(Debug, Default, Clone)]
@@ -43,6 +56,8 @@ impl Picks {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &PathBuf> {
+        #[cfg(test)]
+        WALKS.set(WALKS.get() + 1);
         self.set.iter()
     }
 }

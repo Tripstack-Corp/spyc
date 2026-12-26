@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::app::graveyard_ops::{GraveyardOp, run_graveyard_op};
 use crate::reads_here::reads_of;
+use crate::state::picks::walks_of;
 
 fn in_a_folder(body: impl FnOnce(&mut App, &Path)) {
     let tmp = tempfile::tempdir().unwrap();
@@ -117,5 +118,41 @@ fn an_autosave_reads_nothing_on_the_loop() {
         assert_eq!(app.runtime.autosaves.awaited(), 1, "it saves");
         assert_eq!(reads, 0, "read on the loop");
         app.finish_autosave();
+    });
+}
+
+/// A column may hold 100,000 picks, and every pass asks whether the session
+/// changed: neither that nor a save's draft goes through them on the loop.
+#[test]
+fn neither_a_pass_nor_an_autosave_goes_through_the_picks_on_the_loop() {
+    in_a_folder(|app, dir| {
+        let picks = ["b", "a", "c"].map(|name| dir.join(name));
+        for pick in &picks {
+            app.state.cur_mut().picks.insert(pick);
+        }
+        assert!(app.open_pane_tab_in("cat", dir));
+        app.state.session_id = Some(1);
+        let at: Instant = app.view.started_at;
+        let mut ctx = RunCtx::for_test();
+        let walks = walks_of(|| {
+            app.settle_autosave(at, &mut ctx);
+            app.settle_autosave(at + Duration::from_secs(3), &mut ctx);
+        });
+        assert_eq!(app.runtime.autosaves.awaited(), 1, "it saves");
+        // One more, that the save in flight doesn't have and the next one does.
+        app.state.cur_mut().picks.insert(&dir.join("d"));
+        app.finish_autosave();
+        let saved = || {
+            let saved = crate::state::sessions::load_manifests().remove(0);
+            let picks = saved.projects[0].left_column.clone().unwrap().picks;
+            let names = picks.iter().filter_map(|pick| pick.file_name()?.to_str());
+            names.collect::<String>()
+        };
+        assert_eq!(saved(), "abc");
+        app.settle_autosave(at + Duration::from_secs(10), &mut ctx);
+        app.settle_autosave(at + Duration::from_secs(13), &mut ctx);
+        app.finish_autosave();
+        assert_eq!(saved(), "abcd");
+        assert_eq!(walks, 0, "went through them on the loop");
     });
 }
