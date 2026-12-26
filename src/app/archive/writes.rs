@@ -37,7 +37,7 @@ use crate::archive::index::STAGING_RESERVED;
 use crate::archive::journal::StagedStats;
 use crate::archive::mount::ArchiveMount;
 use crate::archive::write::Sums;
-use crate::fs::ops::{Apart, copy_tree_by};
+use crate::fs::ops::{Apart, Copies, copy_tree_by};
 use crate::state::private;
 
 /// Each file being copied into an archive, or whose copy ended and is still to
@@ -119,10 +119,11 @@ impl CopyIn {
         files: &[(PathBuf, PathBuf)],
         arrived: &mut Vec<PathBuf>,
     ) -> Result<(), String> {
-        let mut apart = Apart::unlocked();
+        let sources: Vec<&Path> = files.iter().map(|(from, _)| from.as_path()).collect();
+        let mut copies = Copies::of(&sources, Apart::unlocked(), "copy");
         for (i, (from, at)) in files.iter().enumerate() {
             let name = at.file_name().unwrap_or_default();
-            self.copy_one(from, at, &self.apart.join(name), &mut apart)
+            self.copy_one(from, at, &self.apart.join(name), &mut copies)
                 .map_err(|e| {
                     let more = match files.len() - i - 1 {
                         0 => String::new(),
@@ -141,12 +142,12 @@ impl CopyIn {
         from: &Path,
         at: &Path,
         made: &Path,
-        apart: &mut Apart,
+        copies: &mut Copies,
     ) -> std::io::Result<()> {
         // An archive closed since has no staging tree, and gets none back.
         private::look(at.parent().unwrap_or(at))?;
         private::make_dir(&self.apart)?;
-        copy_tree_by(from, made, apart)?;
+        copy_tree_by(from, made, copies)?;
         let mut files = self.copies.lock();
         let mut coming = files.iter_mut();
         if let Some(file) = coming.find(|f| f.copy == self.copy && f.at == at) {

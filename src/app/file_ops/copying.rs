@@ -2,15 +2,34 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{FileOp, FileOutcome};
+use super::{FileOp, FileOutcome, run_file_op};
 use crate::app::archive::CopyIn;
 use crate::fs::ops;
 
+/// Run `op`, a copy, unless it would write to one of `also` or to what it copies.
+pub(in crate::app) fn run_copy(op: FileOp, also: &[&Path]) -> FileOutcome {
+    match op {
+        FileOp::Copy { paths, dest } => copy(&paths, dest, also),
+        FileOp::RenameEach { pairs, is_move } => rename_each(&pairs, is_move, also),
+        op => run_file_op(op),
+    }
+}
+
 /// Copy `paths` to `dest`, up to the first that fails.
-pub(super) fn copy(paths: &[PathBuf], dest: PathBuf) -> FileOutcome {
-    let mut apart = ops::Apart::default();
+pub(super) fn copy(paths: &[PathBuf], dest: PathBuf, also: &[&Path]) -> FileOutcome {
     let sources: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
-    apart.spare(&sources);
+    let pairs: Vec<_> = sources.iter().map(|src| (*src, dest.as_path())).collect();
+    let mut copies = match ops::Copies::begin(&pairs, also, "copy") {
+        Ok(copies) => copies,
+        Err(e) => {
+            return FileOutcome::Copied {
+                count: paths.len(),
+                dest,
+                arrived: Vec::new(),
+                result: Err(e.to_string()),
+            };
+        }
+    };
     // Several go into a folder that is there, or nowhere.
     let at_once = if dest.is_dir() {
         1
@@ -20,7 +39,7 @@ pub(super) fn copy(paths: &[PathBuf], dest: PathBuf) -> FileOutcome {
     let mut arrived = Vec::new();
     let mut result = Ok(());
     for some in sources.chunks(at_once) {
-        if let Err(e) = ops::copy_selection_by(some, &dest, &mut apart) {
+        if let Err(e) = ops::copy_selection_by(some, &dest, &mut copies) {
             result = Err(e.to_string());
             break;
         }
@@ -35,21 +54,38 @@ pub(super) fn copy(paths: &[PathBuf], dest: PathBuf) -> FileOutcome {
 }
 
 /// Copy or move each of `pairs` to its own place, up to the first that fails.
-pub(super) fn rename_each(pairs: &[(PathBuf, PathBuf)], is_move: bool) -> FileOutcome {
+pub(super) fn rename_each(
+    pairs: &[(PathBuf, PathBuf)],
+    is_move: bool,
+    also: &[&Path],
+) -> FileOutcome {
+    let count = pairs.len();
     let mut result = Ok(());
     let mut arrived = Vec::new();
-    let mut apart = ops::Apart::default();
-    let sources: Vec<&Path> = pairs.iter().map(|(src, _)| src.as_path()).collect();
-    apart.spare(&sources);
+    let each: Vec<(&Path, &Path)> = (pairs.iter())
+        .map(|(src, dest)| (src.as_path(), dest.as_path()))
+        .collect();
+    let verb = if is_move { "move" } else { "copy" };
+    let mut copies = match ops::Copies::begin(&each, also, verb) {
+        Ok(copies) => copies,
+        Err(e) => {
+            return FileOutcome::RenamedEach {
+                count,
+                is_move,
+                arrived,
+                result: Err(e.to_string()),
+            };
+        }
+    };
     for (src, dest) in pairs {
         // `dispatch_selection` with a single source + non-existent dest
         // renames; with an existing dir it moves into it — either is a
         // sensible outcome for a per-file target.
         let one = [src.as_path()];
         let r = if is_move {
-            ops::move_selection_by(&one, dest, &mut apart)
+            ops::move_selection_by(&one, dest, &mut copies)
         } else {
-            ops::copy_selection_by(&one, dest, &mut apart)
+            ops::copy_selection_by(&one, dest, &mut copies)
         };
         if let Err(e) = r {
             result = Err(format!("{}: {e}", src.display()));
@@ -58,7 +94,7 @@ pub(super) fn rename_each(pairs: &[(PathBuf, PathBuf)], is_move: bool) -> FileOu
         arrived.push(src.clone());
     }
     FileOutcome::RenamedEach {
-        count: pairs.len(),
+        count,
         is_move,
         arrived,
         result,

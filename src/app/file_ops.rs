@@ -17,7 +17,7 @@ use crate::fs::listing::Listing;
 use crate::state::inventory::Inventory;
 use crate::ui::pager::PagerView;
 
-mod copying;
+pub mod copying;
 
 use copying::{copied, copies_to, run_copy_in};
 
@@ -369,7 +369,7 @@ fn relist(side: Side, dir: PathBuf, unless: Option<SystemTime>) -> FileOutcome {
 
 pub fn run_file_op(op: FileOp) -> FileOutcome {
     match op {
-        FileOp::Copy { paths, dest } => copying::copy(&paths, dest),
+        FileOp::Copy { paths, dest } => copying::copy(&paths, dest, &[]),
         FileOp::CopyOut(copy) => copy.copy_it_out(),
         FileOp::Move { paths, dest } => {
             let count = paths.len();
@@ -382,7 +382,7 @@ pub fn run_file_op(op: FileOp) -> FileOutcome {
                 result,
             }
         }
-        FileOp::RenameEach { pairs, is_move } => copying::rename_each(&pairs, is_move),
+        FileOp::RenameEach { pairs, is_move } => copying::rename_each(&pairs, is_move, &[]),
         FileOp::GitRestore {
             repo_root,
             rela_path,

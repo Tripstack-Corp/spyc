@@ -309,6 +309,8 @@ Picks feed into file operations and shell commands, where they become
   there stays a link, and the file it leads to is replaced. A read-only file,
   another user's file and a file in a folder you can't write to are not
   replaced, and spyc says why. The file's other hard links keep the old text.
+  If a link there leads back to what you copy, nothing is copied: `cannot copy
+  onto its own source`, with both paths.
   Until it is whole, the new file is in a hidden `.spyc-copy-` folder beside
   its place, which the list leaves out as it does every dotfile (`a`
   shows them). A copy runs in spyc itself, so it ends when you quit, when `^d`
@@ -321,7 +323,10 @@ Picks feed into file operations and shell commands, where they become
   restore of a file into the folder it is in removes it, but not one spyc was
   killed in the middle of making, which is yours to delete. One that another
   spyc is still copying into stays, and so does one you copy a file out of
-- **M** move selection to a destination
+- **M** move selection to a destination. One on another disk is a copy, refused
+  as above if a link there leads back, then a removal. Each source is removed only
+  once every file of it has one of its own there: if not, it all stays, and spyc
+  says which file and why.
 - **R** remove selection (with confirmation). The prompt counts
   files inside any selected directory and surfaces the total
   (`remove 2 file(s) + 1 dir(s) (recursive, 40 file(s))? (y/N):`) so the blast

@@ -8,9 +8,10 @@
 //! has a folder that isn't whole.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::sibling_of;
+use crate::app::file_ops::copying::run_copy;
 use crate::app::file_ops::{FileOp, FileOutcome, run_file_op};
 use crate::app::{App, Effect};
 use crate::archive::read::print::Origin;
@@ -117,7 +118,9 @@ impl CopyOut {
             }
         }
         let rows: Vec<&Row> = from.iter().flat_map(|from| &from.rows).collect();
-        let mut outcome = run_file_op(of_what_was_made(op, &made, &rows));
+        // They come from the archives too, which a link there may lead to.
+        let archives: Vec<&Path> = from.iter().map(|from| from.archive.as_path()).collect();
+        let mut outcome = run_copy(of_what_was_made(op, &made, &rows), &archives);
         if let FileOutcome::Copied {
             result, arrived, ..
         }

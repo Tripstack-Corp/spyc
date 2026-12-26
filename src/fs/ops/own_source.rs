@@ -1,0 +1,222 @@
+//! What an operation copies or moves is never what it writes to, though a link where
+//! it goes may lead back there. Each file and folder is known by its device and
+//! inode, so no way to the same place hides it. A copy is looked through before
+//! anything is written, then each step as it comes: the links of one source may be
+//! what the next one meets.
+//!
+//! A move to another disk removes its source only once every file of it is found in
+//! one of its own at the end ([`arrived`]).
+
+use super::apart::Apart;
+use super::{led_to, reject_self_or_nested};
+use std::cell::OnceCell;
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, Metadata};
+use std::io;
+use std::os::unix::fs::MetadataExt as _;
+use std::path::{Path, PathBuf};
+
+type Id = (u64, u64);
+
+fn id(of: &Metadata) -> Id {
+    (of.dev(), of.ino())
+}
+
+/// One operation's copies or moves.
+pub struct Copies {
+    pub(super) apart: Apart,
+    pub(super) sources: Sources,
+}
+
+impl Copies {
+    pub fn of(sources: &[&Path], mut apart: Apart, verb: &'static str) -> Self {
+        apart.spare(sources);
+        let roots = sources.iter().map(|at| at.to_path_buf()).collect();
+        let known = OnceCell::new();
+        let sources = Sources { roots, verb, known };
+        Self { apart, sources }
+    }
+
+    /// Those that bring each of `pairs` to its place, or into the folder there, if
+    /// none of them would write to a source or to one of `also`. A move on one disk
+    /// is left to the rename.
+    pub fn begin(pairs: &[(&Path, &Path)], also: &[&Path], verb: &'static str) -> io::Result<Self> {
+        let all: Vec<&Path> = (pairs.iter().map(|(src, _)| *src))
+            .chain(also.iter().copied())
+            .collect();
+        let copies = Self::of(&all, Apart::default(), verb);
+        for (src, dest) in pairs {
+            let name = src.file_name().filter(|_| dest.is_dir());
+            let dst = name.map_or_else(|| dest.to_path_buf(), |name| dest.join(name));
+            if verb == "move" && !on_two_disks(src, &dst) {
+                continue;
+            }
+            reject_self_or_nested(src, &dst, verb)?;
+            copies.sources.look_through(src, &dst)?;
+        }
+        Ok(copies)
+    }
+}
+
+fn on_two_disks(src: &Path, dst: &Path) -> bool {
+    let to = dst.parent().and_then(|folder| fs::metadata(folder).ok());
+    let from = fs::symlink_metadata(src).ok();
+    from.zip(to)
+        .is_some_and(|(from, to)| from.dev() != to.dev())
+}
+
+/// What is copied or moved, or copied from.
+pub(super) struct Sources {
+    roots: Vec<PathBuf>,
+    /// `copy` or `move`.
+    verb: &'static str,
+    known: OnceCell<Known>,
+}
+
+#[derive(Default)]
+struct Known {
+    /// Every folder in them.
+    folders: HashMap<Id, PathBuf>,
+    /// Each that is a file, with the folder it is in: a hard link elsewhere is
+    /// replaced, not written to.
+    files: HashMap<(Id, Id), PathBuf>,
+}
+
+impl Sources {
+    fn known(&self) -> &Known {
+        self.known.get_or_init(|| {
+            let mut known = Known::default();
+            for root in &self.roots {
+                known.add(root);
+            }
+            known
+        })
+    }
+
+    /// An error when to bring `src` to `dst` would write to one of these.
+    pub(super) fn look_through(&self, src: &Path, dst: &Path) -> io::Result<()> {
+        if let Some(folder) = dst.parent() {
+            self.not_a_folder(folder)?;
+        }
+        self.look_in(src, dst)
+    }
+
+    fn onto(&self, dst: &Path, source: &Path) -> io::Error {
+        let (verb, dst, source) = (self.verb, dst.display(), source.display());
+        let why = format!("cannot {verb} onto its own source: '{dst}' is '{source}'");
+        io::Error::new(io::ErrorKind::InvalidInput, why)
+    }
+
+    fn look_in(&self, src: &Path, dst: &Path) -> io::Result<()> {
+        // What can't be read, the copy says.
+        let Ok(there) = fs::symlink_metadata(src) else {
+            return Ok(());
+        };
+        if !there.is_dir() {
+            return self.not_at(src, dst);
+        }
+        self.not_a_folder(dst)?;
+        if !dst.is_dir() {
+            return Ok(());
+        }
+        for entry in fs::read_dir(src).into_iter().flatten().flatten() {
+            self.look_in(&entry.path(), &dst.join(entry.file_name()))?;
+        }
+        Ok(())
+    }
+
+    /// An error when `dst` is one of the folders.
+    pub(super) fn not_a_folder(&self, dst: &Path) -> io::Result<()> {
+        let there = fs::metadata(dst).ok();
+        let source = there.and_then(|there| self.known().folders.get(&id(&there)));
+        source.map_or(Ok(()), |source| Err(self.onto(dst, source)))
+    }
+
+    /// An error when the file `src`, written to `dst`, would be one of these or a new
+    /// file in one. The folder `dst` is in was looked at.
+    pub(super) fn not_at(&self, src: &Path, dst: &Path) -> io::Result<()> {
+        // A link is made at `dst` itself, which has to be free.
+        if fs::symlink_metadata(src).is_ok_and(|there| there.is_symlink()) {
+            return Ok(());
+        }
+        let Ok(at) = led_to(dst) else {
+            return Ok(());
+        };
+        let known = self.known();
+        if at == dst && known.files.is_empty() {
+            return Ok(());
+        }
+        let folder = at.parent().filter(|at| !at.as_os_str().is_empty());
+        let Ok(folder) = fs::metadata(folder.unwrap_or(Path::new("."))) else {
+            return Ok(());
+        };
+        if let Some(source) = known.folders.get(&id(&folder)) {
+            let name = at.file_name().unwrap_or_default();
+            return Err(self.onto(dst, &source.join(name)));
+        }
+        let file = fs::metadata(&at).ok();
+        let source = file.and_then(|file| known.files.get(&(id(&folder), id(&file))));
+        source.map_or(Ok(()), |source| Err(self.onto(dst, source)))
+    }
+}
+
+impl Known {
+    fn add(&mut self, root: &Path) {
+        let Ok(there) = fs::symlink_metadata(root) else {
+            return;
+        };
+        if !there.is_dir() {
+            let folder = root.parent().filter(|at| !at.as_os_str().is_empty());
+            if let Ok(folder) = fs::metadata(folder.unwrap_or(Path::new("."))) {
+                self.files
+                    .insert((id(&folder), id(&there)), root.to_path_buf());
+            }
+            return;
+        }
+        let mut folders = vec![(root.to_path_buf(), there)];
+        while let Some((at, there)) = folders.pop() {
+            for entry in fs::read_dir(&at).into_iter().flatten().flatten() {
+                // Of the entry itself: a link isn't followed.
+                if entry.file_type().is_ok_and(|kind| kind.is_dir())
+                    && let Ok(there) = entry.metadata()
+                {
+                    folders.push((entry.path(), there));
+                }
+            }
+            self.folders.insert(id(&there), at);
+        }
+    }
+}
+
+/// An error unless all that `src` holds is at `dst`, each file in one of its own.
+pub(super) fn arrived(src: &Path, dst: &Path) -> io::Result<()> {
+    all_there(src, dst, &mut HashSet::new())
+}
+
+fn all_there(src: &Path, dst: &Path, files: &mut HashSet<Id>) -> io::Result<()> {
+    let from = fs::symlink_metadata(src)?;
+    let there = if from.is_symlink() {
+        fs::read_link(dst)? == fs::read_link(src)?
+    } else {
+        let to = fs::metadata(dst).map_err(|e| kept(src, dst, &e.to_string()))?;
+        if from.is_dir() {
+            for entry in fs::read_dir(src)? {
+                let entry = entry?;
+                all_there(&entry.path(), &dst.join(entry.file_name()), files)?;
+            }
+            to.is_dir() && id(&to) != id(&from)
+        } else {
+            let its_own = id(&to) != id(&from) && files.insert(id(&to));
+            to.is_file() && to.len() == from.len() && its_own
+        }
+    };
+    if there {
+        return Ok(());
+    }
+    Err(kept(src, dst, "that isn't a whole copy of its own"))
+}
+
+fn kept(src: &Path, dst: &Path, why: &str) -> io::Error {
+    let (src, dst) = (src.display(), dst.display());
+    io::Error::other(format!("'{src}' is kept, for what is at '{dst}': {why}"))
+}

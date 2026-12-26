@@ -14,9 +14,11 @@
 mod apart;
 mod arrive;
 mod kept;
+mod own_source;
 
 pub use apart::{Apart, end_running, take_away_running, untimed};
 pub use arrive::{new_file, unpack_new};
+pub use own_source::Copies;
 
 use super::atomic;
 use std::fs;
@@ -161,21 +163,23 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
 /// Refuses, like `cp(1)`, when `dst` is the same file as `src` (else
 /// `fs::copy` would open it with `O_TRUNC` and silently zero it) or when
 /// `dst` lies inside the `src` tree (else the recursion re-discovers the
-/// directories it just created and descends until `ENAMETOOLONG`).
+/// directories it just created and descends until `ENAMETOOLONG`), and when a
+/// link in `dst` leads back into `src` ([`own_source`]).
 ///
 /// Each file arrives whole or not at all ([`copy_file`]). A folder isn't one step:
 /// what arrived before a failure stays.
 pub fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
-    copy_tree_by(src, dst, &mut Apart::default())
+    copy_tree_by(src, dst, &mut Copies::of(&[src], Apart::default(), "copy"))
 }
 
-/// [`copy_tree`], one of an operation's copies, which share `apart`.
-pub fn copy_tree_by(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
+/// [`copy_tree`], one of an operation's `copies`.
+pub fn copy_tree_by(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
     reject_self_or_nested(src, dst, "copy")?;
-    copy_tree_recursive(src, dst, apart)
+    copies.sources.look_through(src, dst)?;
+    copy_tree_recursive(src, dst, copies)
 }
 
-fn copy_tree_recursive(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
+fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
     let md = fs::symlink_metadata(src)?;
     if md.file_type().is_symlink() {
         #[cfg(unix)]
@@ -192,16 +196,18 @@ fn copy_tree_recursive(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<
         return Ok(());
     }
     if md.is_dir() {
+        copies.sources.not_a_folder(dst)?;
         fs::create_dir_all(dst)?;
         for entry in fs::read_dir(src)? {
             let entry = entry?;
             let child_src = entry.path();
             let child_dst = dst.join(entry.file_name());
-            copy_tree_recursive(&child_src, &child_dst, apart)?;
+            copy_tree_recursive(&child_src, &child_dst, copies)?;
         }
         return Ok(());
     }
-    copy_file(src, dst, apart)
+    copies.sources.not_at(src, dst)?;
+    copy_file(src, dst, &mut copies.apart)
 }
 
 /// Copy the file `src` to `dst`, following a link there. The copy takes the place
@@ -327,14 +333,15 @@ pub fn halfway(meanwhile: impl FnOnce() -> io::Result<()> + 'static) {
 
 /// Move `src` to `dst`. Tries a cheap `rename` first and falls back to
 /// `copy_tree` + `remove_tree` only when the rename fails with EXDEV
-/// (cross-filesystem). All other rename errors propagate — we never mask
-/// a permissions or destination-exists error with a sneaky copy.
+/// (cross-filesystem), and then removes `src` only once all of it is at `dst`. All
+/// other rename errors propagate — we never mask a permissions or
+/// destination-exists error with a sneaky copy.
 #[cfg(test)]
 pub fn move_tree(src: &Path, dst: &Path) -> io::Result<()> {
-    move_tree_by(src, dst, &mut Apart::default())
+    move_tree_by(src, dst, &mut Copies::of(&[src], Apart::default(), "move"))
 }
 
-fn move_tree_by(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
+fn move_tree_by(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
     // Refuse same-file / dir-into-itself up front, matching `mv(1)`.
     // (A bare `rename(src, src)` is a silent no-op and an EXDEV move into
     // the source's own subtree would fall through to `copy_tree`.)
@@ -342,7 +349,8 @@ fn move_tree_by(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
     match fs::rename(src, dst) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
-            copy_tree_by(src, dst, apart)?;
+            copy_tree_by(src, dst, copies)?;
+            own_source::arrived(src, dst)?;
             remove_tree(src)
         }
         Err(e) => Err(e),
@@ -437,36 +445,41 @@ fn canonical_target(path: &Path) -> Option<PathBuf> {
 ///   returns `InvalidInput`.
 #[cfg(test)]
 pub fn copy_selection_to(sources: &[&Path], dest: &Path) -> io::Result<()> {
-    copy_selection_by(sources, dest, &mut Apart::default())
+    let mut copies = Copies::begin(&each_to(sources, dest), &[], "copy")?;
+    copy_selection_by(sources, dest, &mut copies)
 }
 
-/// [`copy_selection_to`], one of an operation's copies, which share `apart`.
-pub fn copy_selection_by(sources: &[&Path], dest: &Path, apart: &mut Apart) -> io::Result<()> {
-    dispatch_selection(sources, dest, apart, copy_tree_by, "copy")
+fn each_to<'a>(sources: &[&'a Path], dest: &'a Path) -> Vec<(&'a Path, &'a Path)> {
+    sources.iter().map(|src| (*src, dest)).collect()
+}
+
+/// [`copy_selection_to`], some of an operation's `copies`.
+pub fn copy_selection_by(sources: &[&Path], dest: &Path, copies: &mut Copies) -> io::Result<()> {
+    dispatch_selection(sources, dest, copies, copy_tree_by, "copy")
 }
 
 /// Move semantics, same dispatch as `copy_selection_to` but using
 /// `move_tree` underneath.
 pub fn move_selection_to(sources: &[&Path], dest: &Path) -> io::Result<()> {
-    move_selection_by(sources, dest, &mut Apart::default())
+    let mut copies = Copies::begin(&each_to(sources, dest), &[], "move")?;
+    move_selection_by(sources, dest, &mut copies)
 }
 
-/// [`move_selection_to`], one of an operation's moves, which share `apart`.
-pub fn move_selection_by(sources: &[&Path], dest: &Path, apart: &mut Apart) -> io::Result<()> {
-    dispatch_selection(sources, dest, apart, move_tree_by, "move")
+/// [`move_selection_to`], some of an operation's moves.
+pub fn move_selection_by(sources: &[&Path], dest: &Path, copies: &mut Copies) -> io::Result<()> {
+    dispatch_selection(sources, dest, copies, move_tree_by, "move")
 }
 
 fn dispatch_selection(
     sources: &[&Path],
     dest: &Path,
-    apart: &mut Apart,
-    one: fn(&Path, &Path, &mut Apart) -> io::Result<()>,
+    copies: &mut Copies,
+    one: fn(&Path, &Path, &mut Copies) -> io::Result<()>,
     verb: &str,
 ) -> io::Result<()> {
     if sources.is_empty() {
         return Ok(());
     }
-    apart.spare(sources);
     let dest_exists = dest.exists();
     if dest_exists && dest.is_dir() {
         for src in sources {
@@ -476,12 +489,12 @@ fn dispatch_selection(
                     format!("cannot {verb}: source has no file name"),
                 ));
             };
-            one(src, &dest.join(name), apart)?;
+            one(src, &dest.join(name), copies)?;
         }
         return Ok(());
     }
     if !dest_exists && sources.len() == 1 {
-        return one(sources[0], dest, apart);
+        return one(sources[0], dest, copies);
     }
     Err(io::Error::new(
         io::ErrorKind::InvalidInput,
