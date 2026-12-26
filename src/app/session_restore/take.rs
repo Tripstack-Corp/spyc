@@ -140,17 +140,19 @@ impl App {
     /// `held` of it ([`Self::leave_the_rest_of`]), under the claim.
     pub(super) fn save_and_settle_claim(
         &mut self,
-        claim: Holding,
+        mut claim: Holding,
         (read, held): (&Manifest, &HashSet<PathBuf>),
         adopted: bool,
     ) {
         // A test holds a restore here, its tabs started and not yet saved.
         crate::pause::at("restore.started");
-        let leaves_some = !adopted && claim.0.is_some();
+        let leaves_some = !adopted && claim.claim.is_some();
         // First, or this spyc's own save could prune what the restore left.
         if leaves_some && let Err(e) = crate::state::sessions::touch_session(read.id) {
             crate::spyc_debug!("restore: the session it left part of isn't touched: {e:#}");
         }
+        let record = (claim.record.take().filter(|_| leaves_some))
+            .map(|record| self.names_what_runs(record, read));
         // Saved before the claim goes, so whoever wins it next reads the copy.
         let saved = self.save_what_a_restore_kept(leaves_some);
         if !(leaves_some && saved) {
@@ -159,8 +161,37 @@ impl App {
         }
         // A test holds a restore here, its claim still held (#1882).
         crate::pause::at("restore.saved");
-        self.leave_the_rest_of(read, held);
+        if let Some(record) = record {
+            self.leave_the_rest_of(read, &record, held);
+        }
         drop(claim);
+    }
+
+    /// `record`, the file `read` was read from, saved again with each program
+    /// that a start's mark names and it doesn't. This spyc's own save takes such
+    /// a mark, and a later restore of the record would then find the program
+    /// before it ended, and start another beside the one that runs.
+    ///
+    /// SPYC-TRAP(marks-into-the-record-first): only a program is written. That a
+    /// start began nothing stays in its mark: this restore's own start of the
+    /// tab makes it untrue.
+    fn names_what_runs(&mut self, mut record: Manifest, read: &Manifest) -> Manifest {
+        let mut behind = false;
+        for (tab, followed) in
+            (record.projects.iter_mut().flat_map(|p| &mut p.tabs)).zip(tabs(read))
+        {
+            if followed.jar_program.is_some() && followed.jar_program != tab.jar_program {
+                tab.clone_from(followed);
+                behind = true;
+            }
+        }
+        if behind && let Err(e) = crate::state::sessions::save_session(&record) {
+            self.state.note_error(&format!(
+                "{} doesn't name every program restored here: {e:#}",
+                shown_name(read)
+            ));
+        }
+        record
     }
 
     /// Save the session this spyc `read` and restored a part of again,
@@ -172,19 +203,23 @@ impl App {
     /// left in the record, its program would start a second time (#2481).
     /// Called only once this spyc's own session, which lists those tabs, is
     /// saved, so a crash between the two saves loses none.
-    fn leave_the_rest_of(&mut self, read: &Manifest, held: &HashSet<PathBuf>) {
+    fn leave_the_rest_of(&mut self, read: &Manifest, record: &Manifest, held: &HashSet<PathBuf>) {
         let mut taken = self.jars_taken_of(read);
         taken.extend(held.iter().cloned());
         if taken.is_empty() {
             return;
         }
         // One saved since, by a spyc that knows no claims, isn't this one's.
-        let now = crate::state::sessions::load_manifests()
-            .into_iter()
-            .find(|now| now.id == read.id && same_save(now, read));
-        let Some(now) = now else {
+        let now = crate::state::sessions::saved(read.id);
+        let Some(now) = now.filter(|now| same_save(now, record)) else {
             return;
         };
+        // The record may have a tab in the jar it had before.
+        let before: Vec<PathBuf> = (tabs(record).zip(tabs(read)))
+            .filter(|(_, read)| (read.jar_socket.as_ref()).is_some_and(|s| taken.contains(s)))
+            .filter_map(|(tab, _)| tab.jar_socket.clone())
+            .collect();
+        taken.extend(before);
         if let Err(e) = crate::state::sessions::save_session(&now.without_jars(&taken)) {
             self.state.note_error(&format!(
                 "{} still lists the tabs restored here: {e:#}",
@@ -269,23 +304,34 @@ impl App {
     }
 }
 
+/// The tabs of `session`'s open projects, in their order.
+fn tabs(session: &Manifest) -> impl Iterator<Item = &SavedTab> {
+    session.projects.iter().flat_map(|p| &p.tabs)
+}
+
 /// A restore's claim on the session it takes as its own, given up as it
 /// drops unless [`Holding::keep`] keeps it: a restore that stops before it
 /// acts leaves the session for another.
-pub(super) struct Holding(Option<claim::Claim>);
+#[derive(Default)]
+pub(super) struct Holding {
+    claim: Option<claim::Claim>,
+    /// The session's file as it was once claimed, with none of what the
+    /// starts' marks say since: the marks may go before it is written.
+    record: Option<Manifest>,
+}
 
 impl Holding {
     /// Keep the claim: the restore acted on the session. A spyc's own claim
     /// never refuses it (`claim`), and the next save of the session as this
     /// spyc's is a generation of its own.
     pub(super) fn keep(mut self) {
-        let _kept = self.0.take();
+        let _kept = self.claim.take();
     }
 }
 
 impl Drop for Holding {
     fn drop(&mut self) {
-        if let Some(claim) = self.0.take() {
+        if let Some(claim) = self.claim.take() {
             claim.give_up();
         }
     }
@@ -326,7 +372,7 @@ enum Claiming {
 pub(super) fn claimed(read: &Manifest, judged: &Judged) -> Result<Claimed, Box<Manifest>> {
     let ours = !read.saved_elsewhere() && judged.taken.is_none();
     let (judged, by, claim) = match ours.then(|| claim_to_restore(read)) {
-        None => (judged.clone(), None, Holding(None)),
+        None => (judged.clone(), None, Holding::default()),
         // Read after the claim is won, so no copy whose claim has gone,
         // saved before it went, is missed.
         Some(Claiming::Won(claim)) => (less_what_others_have(read, judged), None, claim),
@@ -336,7 +382,7 @@ pub(super) fn claimed(read: &Manifest, judged: &Judged) -> Result<Claimed, Box<M
                 taken,
                 ..judged.clone()
             };
-            (judged, Some(by), Holding(None))
+            (judged, Some(by), Holding::default())
         }
         Some(Claiming::SavedSince(now)) => return Err(now),
     };
@@ -435,16 +481,17 @@ pub(super) fn left_with(read: &Manifest, held: &HashSet<PathBuf>) -> Option<Stri
 /// other is the session its spyc left, which a restore of it claims.
 fn claim_to_restore(read: &Manifest) -> Claiming {
     if crate::state::sessions::sessions_dir().is_none() {
-        return Claiming::Won(Holding(None));
+        return Claiming::Won(Holding::default());
     }
     let claim = match claim::claim_session(read, &Shown::default()) {
         Ok(Ok(claim)) => claim,
-        Ok(Err(refused)) if is_this_spyc(&refused.who) => return Claiming::Won(Holding(None)),
+        Ok(Err(refused)) if is_this_spyc(&refused.who) => return Claiming::Won(Holding::default()),
         Ok(Err(refused)) => {
             return Claiming::Lost(format!("which {} took first", refused.who.named()));
         }
         Err(e) => return Claiming::Lost(format!("as no claim on it could be made: {e:#}")),
     };
+    let record = crate::state::sessions::saved(read.id);
     let now = crate::state::sessions::load_manifests()
         .into_iter()
         .find(|m| m.id == read.id);
@@ -459,7 +506,10 @@ fn claim_to_restore(read: &Manifest) -> Claiming {
                 |pid| format!("which the spyc in pid {pid} saved since it was read"),
             ))
         }
-        _ => Claiming::Won(Holding(Some(claim))),
+        _ => Claiming::Won(Holding {
+            claim: Some(claim),
+            record,
+        }),
     }
 }
 
@@ -505,7 +555,7 @@ mod tests {
             let taken = std::iter::once(dir.path().join("taken")).collect();
             let kept_after = |now: &Manifest| -> Vec<String> {
                 crate::state::sessions::save_session(now).expect("save the session");
-                App::test_app(dir.path().to_path_buf()).leave_the_rest_of(&read, &taken);
+                App::test_app(dir.path().to_path_buf()).leave_the_rest_of(&read, &read, &taken);
                 let kept = crate::state::sessions::load_manifests();
                 let tabs = kept.iter().flat_map(|m| &m.projects).flat_map(|p| &p.tabs);
                 tabs.map(|t| t.label.clone()).collect()
@@ -513,6 +563,75 @@ mod tests {
             assert_eq!(kept_after(&read), ["left"], "premise: the one read is");
             let since = ["taken", "left", "new"];
             assert_eq!(kept_after(&session(&since)), since);
+        });
+    }
+
+    /// SPYC-TRAP `marks-into-the-record-first`: a restore of part of a session
+    /// has the record name what a mark says runs before its own save takes that
+    /// mark, and never that a start began nothing.
+    #[test]
+    fn a_part_restores_record_names_what_runs_and_never_that_nothing_began() {
+        let dir = tempfile::tempdir().expect("a directory for the state");
+        crate::state::with_state_root(&dir.path().join("state"), || {
+            let tokens = crate::pane::jar::place::tokens_dir().expect("the tokens");
+            let jar = |id: &str| dir.path().join(format!("{id}.sock"));
+            let runs = crate::pane::jar::process_of(std::process::id());
+            assert!(runs.is_some(), "premise: this test's own start is read");
+            let tab = |id: &str, state: &str| {
+                serde_json::json!({
+                    "command": "sh", "label": id, "cwd": "/", "pane_id": id,
+                    "program_state": state,
+                })
+            };
+            let mut was = tab("was", "running");
+            was["jar_socket"] = jar("was").to_str().into();
+            was["jar_program"] = serde_json::json!({"pid": 4_000_000, "started": 5});
+            let both = [was, tab("waits", "starting")]
+                .map(|t| serde_json::from_value::<SavedTab>(t).expect("fixture"));
+            let session = Manifest::one_project(1, 1, "SAGE", dir.path(), both.to_vec());
+            crate::state::sessions::save_session(&session).expect("save the session");
+            let mark = |start: serde_json::Value| {
+                let mut said = serde_json::to_value(crate::proc_group::table::here()).unwrap();
+                said["pid"] = 4_000_000.into();
+                said["started"] = 5.into();
+                let path = tokens.join(format!(".{}.starting", start["tab"].as_str().unwrap()));
+                said["start"] = start;
+                crate::state::private::write(&path, said.to_string().as_bytes()).unwrap();
+            };
+            mark(serde_json::json!({
+                "tab": "again", "replaces": ["was"], "socket": jar("again"), "program": runs,
+            }));
+            mark(serde_json::json!({"tab": "waits", "socket": jar("waits"), "unasked": true}));
+
+            let loaded = crate::state::sessions::load_manifests();
+            let read = loaded.first().expect("the session");
+            let states = |m: &Manifest| -> Vec<_> {
+                (tabs(m).map(|t| (t.pane_id.clone(), t.program_state))).collect()
+            };
+            assert_eq!(
+                states(read),
+                [
+                    ("again".to_string(), SavedProgramState::Running),
+                    ("waits".to_string(), SavedProgramState::Ended),
+                ],
+                "premise: as the marks say"
+            );
+            let Claiming::Won(mut held) = claim_to_restore(read) else {
+                panic!("premise: the claim is won");
+            };
+            let mut app = App::test_app(dir.path().to_path_buf());
+            let record = app.names_what_runs(held.record.take().expect("the file"), read);
+            let saved = || crate::state::sessions::saved(1).expect("the record");
+            let named = [
+                ("again".to_string(), SavedProgramState::Running),
+                ("waits".to_string(), SavedProgramState::Starting),
+            ];
+            assert_eq!(states(&saved()), named, "before this spyc's own save");
+            for mark in std::fs::read_dir(&tokens).unwrap() {
+                std::fs::remove_file(mark.unwrap().path()).unwrap();
+            }
+            app.leave_the_rest_of(read, &record, &std::iter::once(jar("again")).collect());
+            assert_eq!(states(&saved()), named[1..], "once the marks have gone");
         });
     }
 }

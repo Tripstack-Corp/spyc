@@ -401,6 +401,14 @@ pub fn remove_session(id: u64) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The session saved under `id` as its file has it, its tabs as that save
+/// named them: [`load_manifests`] says what was started since.
+pub fn saved(id: u64) -> Option<Manifest> {
+    let path = sessions_dir()?.join(session_file_name(id));
+    let text = crate::state::private::read_to_string(&path).ok()?;
+    parse_manifest(serde_json::from_str(&text).ok()?)
+}
+
 /// The version of the file saved under `id`, when it is one spyc 2.x
 /// restores ([`manifest::version_2x_restores`]): a restore that adopts it
 /// saves it as this version, which 2.x skips.

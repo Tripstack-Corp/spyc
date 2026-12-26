@@ -3,8 +3,10 @@
 //! `:attach` and an `:upgrade`. None starts its program twice.
 
 use super::super::closes::Waiting;
+use super::super::detach_window::{Stopped, listed};
+use super::super::two_restores::session_file;
 use super::began_nothing::none_starts_beside;
-use super::chk_not_begun::{gated, marks, refused, waiting_with};
+use super::chk_not_begun::{end_all, gated, marks, owns, r_with, refused, shown, waiting_with};
 use super::not_begun::marks_of_waiting;
 use super::*;
 
@@ -201,4 +203,130 @@ fn an_attached_project_whose_tab_waits_starts_it_once() {
 #[test]
 fn attached_tabs_of_which_one_waits_start_it_once() {
     attached_as_a_tab_waits("tab");
+}
+
+/// Two tabs, one restarted since the save, spyc killed. `spyc -r` takes one
+/// back and keeps the other, the restarted one or not, whose jar doesn't
+/// answer, for a later restore, which starts nothing.
+fn restarted_and_part_restored(keeps_the_restarted: bool) {
+    let _turn = Turn::take();
+    let world = world_pausing_at("autosave");
+    let mut a = one_tab_in(&world, &world.home("ha", 2));
+    started(&world, 2, &a);
+    eventually(
+        "a save names both programs",
+        || {
+            let tabs = saved_tabs(&world);
+            tabs.len() == 2 && tabs.iter().all(|t| t["jar_program"].is_object())
+        },
+        || format!("{:?}\n{}", saved_tabs(&world), a.tail()),
+    );
+    let name = session_name(&world);
+    let save = fifo(&world, "autosave");
+    restart(&a);
+    started(&world, 3, &a);
+    let again = world.starts()[2].0;
+    marked_as_running(&world, again, &a);
+    let held = hold(&save, "the save that would name it stands");
+    crash(&mut a);
+    drop(held);
+    std::fs::remove_file(&save).unwrap();
+    let kept = *(running_programs(&world).iter())
+        .find(|p| (**p == again) == keeps_the_restarted)
+        .expect("both run on");
+    let taken = *(running_programs(&world).iter())
+        .find(|p| **p != kept)
+        .expect("the other");
+    let first = (world.jars().into_iter())
+        .find(|s| pid_of(s, "program_pid") == Some(kept))
+        .expect("the kept one's jar");
+    let stopped = Stopped::jars(std::slice::from_ref(&first));
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let (home, root) = (world.home("hk", 0), &world.root);
+    let mut k = Spyc::start(&world, spyc, (&home, root), &["-r"], None);
+    let number = listed(&k, &name);
+    k.type_keys(&[number]);
+    eventually(
+        "it has the one that answers",
+        || owns(&world, &k, taken),
+        || k.tail(),
+    );
+    eventually(
+        "the restore keeps the jar that didn't answer for a later one",
+        || squeezed(&k.text()).contains("keptsavedforalaterrestore"),
+        || k.tail(),
+    );
+    std::thread::sleep(Duration::from_secs(4));
+    shown(&world, &name, "restored but for the first");
+    drop(stopped);
+    starts_no_more(&world, &name, (3, 2), &mut k);
+}
+
+/// `spyc -r` of `name`, `k` having restored a part of it: `ran` programs were
+/// started in all, and so many run, before and after.
+fn starts_no_more(world: &World, name: &str, ran: (usize, usize), k: &mut Spyc) {
+    let (z, status, number) = spyc_r_row_in(world, name, "hz");
+    println!("row {status}");
+    z.type_keys(&[number]);
+    std::thread::sleep(Duration::from_secs(8));
+    shown(world, name, "after the later restore");
+    let seen = (world.starts().len(), running_programs(world).len());
+    let said = z.tail();
+    end_all(world);
+    let _ = k.child.kill();
+    println!("VERDICT (started, running) {seen:?}, expected {ran:?}");
+    assert_eq!(seen, ran, "(started, running) {said}");
+}
+
+#[test]
+fn a_tab_restarted_since_its_save_and_taken_back_isnt_started_by_a_later_restore() {
+    restarted_and_part_restored(false);
+}
+
+#[test]
+fn a_tab_restarted_since_its_save_and_kept_isnt_started_by_a_later_restore() {
+    restarted_and_part_restored(true);
+}
+
+/// `spyc -r` starts a tab whose program has ended, a project's directory away,
+/// and the program runs before the rest of the session is saved again: the
+/// record loses the tab all the same, and a later restore starts none.
+#[test]
+fn a_tab_a_part_restore_starts_at_once_isnt_started_by_a_later_restore() {
+    let _turn = Turn::take();
+    let world = world_pausing_at("none-such");
+    let mut a = one_tab(&world);
+    saved_as(&world, "running", &a);
+    let name = session_name(&world);
+    let program = world.starts()[0].0;
+    let jar = jar_of_program(&world, program);
+    crash(&mut a);
+    kill_now(jar);
+    eventually("its program ends", || !alive(program), String::new);
+    let file = session_file(&world, &name);
+    let text = std::fs::read_to_string(&file).unwrap();
+    let mut saved: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let first = saved["projects"][0].to_string();
+    let here = world.root.join("alpha").display().to_string();
+    let away = world.root.join("away").display().to_string();
+    let mut second: serde_json::Value = serde_json::from_str(&first.replace(&here, &away)).unwrap();
+    second["id"] = "01a2b32c-0000-7000-8000-000000000001".into();
+    let tab = &mut second["tabs"][0];
+    tab["pane_id"] = "01a2b32c-0000-7000-8000-000000000002".into();
+    tab["jar_socket"] = world.root.join("away.sock").to_str().unwrap().into();
+    saved["projects"].as_array_mut().unwrap().push(second);
+    std::fs::write(&file, saved.to_string()).unwrap();
+
+    let go = fifo(&world, "restore.saved");
+    let mut k = r_with(&world, "hk", &[("SPYC_PAUSE", "restore.saved")]);
+    let (_, number) = judged_row(&k, &name);
+    k.type_keys(&[number]);
+    let held = hold(&go, "the restore stands, its own session saved");
+    started(&world, 2, &k);
+    marked_as_running(&world, world.starts()[1].0, &k);
+    drop(held);
+    std::fs::remove_file(&go).unwrap();
+    std::thread::sleep(Duration::from_secs(4));
+    shown(&world, &name, "restored but for the project away");
+    starts_no_more(&world, &name, (2, 1), &mut k);
 }

@@ -673,8 +673,20 @@ record second, its own session saved first, and before it gives its claim up. Ki
 name the tabs, and the next restore goes by the jars. The record keeps the id,
 time and spyc it was saved by, so it still reads as the session that spyc left,
 and a restore that read it before finds other tabs in it once it has claimed
-it, and restores it as it is now. A record changed meanwhile isn't written. A
+it, and restores it as it is now. A record changed meanwhile isn't written: it
+is compared with the file as it was once claimed, not as the marks say, which
+this restore's own starts change. A
 tab with no jar stays in it, as nothing says that another spyc has it.
+
+<!-- SPYC-TRAP: marks-into-the-record-first -->
+What the marks say of a record's tabs goes with this spyc's own save, which
+takes the mark of each tab it lists, one it keeps for a later restore too. The
+record then named the program a restarted tab had before, which had ended, and
+the next restore started another beside the one that ran. So before its own save
+the restore has the record name each program that a mark does and it doesn't
+(`names_what_runs`). Only a program is written: it is true whatever is started
+next. A mark that says a start began nothing is untrue as soon as this restore
+starts the tab, so that stays in the mark, and the tab stays as it was saved.
 
 <!-- SPYC-TRAP: start-counts-from-a-kept-boot -->
 That start time is compared with one saved hours or a reboot earlier, so it
