@@ -207,6 +207,13 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
 /// isn't, does, and so does each function that calls it.
 pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     (
+        "src/pane/in_turn.rs",
+        "run",
+        false,
+        "looks at the repository a tab is in and answers its agent's `get_spyc_context` on \
+         a channel: no file",
+    ),
+    (
         "src/fs/ops/apart.rs",
         "end_running",
         false,
@@ -627,6 +634,13 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
 /// reaches; what it runs for a caller is this table's claim, read by a
 /// reviewer against the callers.
 pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
+    (
+        "src/pane/in_turn.rs",
+        "run",
+        "job",
+        "one tab's look at its repository, which it reads, and the answer it sends on a \
+         channel",
+    ),
     (
         "src/agent/tail/watch.rs",
         "start",
