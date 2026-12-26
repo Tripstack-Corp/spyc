@@ -16,12 +16,18 @@ With a jar between them, spyc can go and come back. The program keeps its
 process, its terminal and its output, and the next spyc takes it over, still
 running.
 
+**Your programs are in jars from the start.** You don't need to detach first to
+keep them through a crash. Detaching (`^d`) puts spyc itself in a jar too, so
+that spyc also stays when your terminal goes.
+
 ```text
- a plain spyc                       after ^d
+ from the start                     after ^d
 
  your terminal                      your terminal
       |                                  |
      spyc                           spyc attach
+      |                                  |
+ ---- close the window, and everything below this line runs on ----
       |                                  |
       +-- jar -- claude              session's jar -- spyc
       +-- jar -- zsh                                   |
@@ -29,6 +35,17 @@ running.
                                                        +-- jar -- zsh
                                                        +-- jar -- cargo test
 ```
+
+| What happens | From the start | After `^d` |
+|---|---|---|
+| The window closes or an ssh link drops | Your programs run on. `spyc -r` takes them back. | spyc and your programs run on. `spyc attach` takes you back. |
+| spyc crashes | Your programs run on. `spyc -r` takes them back. | The same: `spyc -r`. |
+| You quit with `:q` | Your programs end. | The same. |
+| The machine restarts | Your programs end. `spyc -r` opens your tabs again, and agents go on with their conversations where spyc knows which they were. | The same. |
+
+While no spyc runs, an agent works on without spyc's tools and nothing notifies
+you. After a crash you can lose the last two seconds or so of changes to spyc's
+own layout, such as a tab's place or a split's size.
 
 A jar holds its program by a terminal of its own. Everything else reaches the
 jar through a Unix socket, on the same machine.
