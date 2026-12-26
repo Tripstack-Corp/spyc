@@ -33,6 +33,7 @@ pub mod sessions;
 pub mod skill_prompt;
 pub mod tab_consent;
 pub mod transcript_images;
+pub mod transcript_parts;
 pub mod transcript_times;
 pub mod wiring_consent;
 

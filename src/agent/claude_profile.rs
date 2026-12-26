@@ -6,7 +6,7 @@ use std::path::Path;
 
 use super::{
     AgentProfile, ExitSummaryMode, ForkMode, RestorePlan, ResumeAction, StatusHookSupport,
-    TranscriptImageSpec, TranscriptSpec, chrome, closest_short_id, resume,
+    TranscriptImageSpec, TranscriptRender, TranscriptSpec, chrome, closest_short_id, resume,
 };
 use crate::pane::Pane;
 use crate::state::sessions::AgentKind;
@@ -111,7 +111,7 @@ impl AgentProfile for ClaudeProfile {
     fn transcript(&self) -> Option<TranscriptSpec> {
         Some(TranscriptSpec {
             resolve: crate::state::claude_transcript::resolve_active_jsonl,
-            render: crate::state::claude_transcript::render_transcript_doc,
+            render: TranscriptRender::InParts(crate::state::claude_transcript::render_parts),
             config_key: Some("claude_transcript_scrollback"),
             default_enabled: false,
             miss_message: None,

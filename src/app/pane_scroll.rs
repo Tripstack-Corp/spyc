@@ -6,8 +6,12 @@
 //! key-handler entry points are `pub` (called from `actions` /
 //! `key_dispatch`); `mount_scroll_pager` is internal.
 
+use std::sync::Arc;
+
 use super::pager_stream::{DrainOutcome, PagerStream, PagerStreamMount, RenderCtx};
 use super::{App, Effect, PaneTextKind, PaneTextSink, state};
+use crate::agent::TranscriptRender;
+use crate::state::transcript_parts::{MAX_LINES, TranscriptLook, TranscriptPart, newest_first};
 use crate::ui::pager::PagerView;
 
 /// What ends the title of `^a t`'s view, which `r`, `T` and `t` tell apart by.
@@ -391,6 +395,9 @@ impl App {
                 // are rendered; the worker re-runs `render` with the current
                 // value, so the toggle takes effect on the next mount / reload.
                 let show_tool_calls = self.view.transcript_show_tool_calls;
+                // The stream goes when its view does, which ends the worker.
+                let open = Arc::new(());
+                let view = Arc::downgrade(&open);
                 self.spawn_pager_stream(
                     PagerStreamMount::LowerPane { title },
                     move |tx| {
@@ -406,14 +413,35 @@ impl App {
                         // The local zone is read here, on the worker, as the
                         // transcript is.
                         let tz = jiff::tz::TimeZone::system();
-                        let doc = resolve(query).map_or_default(|path| {
-                            render(&path, &theme, width, show_tool_calls, &tz)
-                        });
-                        for part in newest_first(doc) {
+                        let Some(path) = resolve(query) else { return };
+                        let mut send = |part| {
                             let _ = tx.send(part);
+                        };
+                        match render {
+                            TranscriptRender::Whole(render) => {
+                                let doc = render(&path, &theme, width, show_tool_calls, &tz);
+                                newest_first(doc).for_each(send);
+                            }
+                            TranscriptRender::InParts(render) => {
+                                let look = TranscriptLook {
+                                    theme: &theme,
+                                    width,
+                                    show_tool_calls,
+                                    tz: &tz,
+                                };
+                                let open = || view.strong_count() > 0;
+                                render(&path, &look, &open, &mut send);
+                            }
                         }
                     },
-                    |id, rx| Box::new(TranscriptStream { id, rx, miss }),
+                    |id, rx| {
+                        Box::new(TranscriptStream {
+                            id,
+                            rx,
+                            miss,
+                            _open: open,
+                        })
+                    },
                 );
                 return;
             }
@@ -620,7 +648,14 @@ impl App {
                     let _ = tx.send(part);
                 }
             },
-            |id, rx| Box::new(TranscriptStream { id, rx, miss }),
+            |id, rx| {
+                Box::new(TranscriptStream {
+                    id,
+                    rx,
+                    miss,
+                    _open: Arc::default(),
+                })
+            },
         );
     }
 
@@ -795,28 +830,6 @@ fn retain_live_streams(
     parked.retain(|id, _| live.contains(id));
 }
 
-/// How many of a transcript's newest lines go to the view first, at least: more
-/// than any screen shows.
-const NEWEST_LINES: usize = 500;
-
-/// A piece of a rendered transcript, sent to the view above the ones before it.
-struct TranscriptPart {
-    doc: crate::state::TranscriptDoc,
-    /// How many lines are still to come above it: 0 for the last part.
-    above: usize,
-}
-
-/// `doc` as the view gets it: its newest lines, then those above them.
-fn newest_first(mut doc: crate::state::TranscriptDoc) -> impl Iterator<Item = TranscriptPart> {
-    let older = doc.take_older(NEWEST_LINES);
-    let above = older.lines.len();
-    let older = (above > 0).then_some(TranscriptPart {
-        doc: older,
-        above: 0,
-    });
-    std::iter::once(TranscriptPart { doc, above }).chain(older)
-}
-
 /// A [`PagerStream`] backing an agent-transcript scrollback view. The worker
 /// resolves + reads + renders the on-disk transcript off-thread and sends the
 /// rendered lines in parts, the newest first; this drain installs that one and
@@ -828,6 +841,8 @@ struct TranscriptStream {
     /// Flashed when the transcript resolves to nothing (no session on disk yet,
     /// or a parse that yielded no renderable turns).
     miss: String,
+    /// Held for the worker to see: it stops reading once this is dropped.
+    _open: Arc<()>,
 }
 
 impl PagerStream for TranscriptStream {
@@ -843,11 +858,13 @@ impl PagerStream for TranscriptStream {
                 Ok(part) if view.more_above => {
                     let doc = part.doc;
                     view.prepend(doc.lines, doc.display_only, doc.mermaid_blocks);
-                    view.set_more_above(part.above > 0);
+                    view.set_more_above(part.above != Some(0));
                 }
                 Ok(part) if !part.doc.is_empty() => {
-                    // The line numbers' gutter is as wide as all of it needs.
-                    view.line_count_hint = Some(part.above + part.doc.lines.len());
+                    // The line numbers' gutter is as wide as all of it needs,
+                    // or as the most it can hold.
+                    let above = part.above.unwrap_or(MAX_LINES);
+                    view.line_count_hint = Some(above + part.doc.lines.len());
                     view.lines = part.doc.lines.into();
                     // The lines are the rendered view (there's no source to toggle
                     // to), so `i` and `o` read the diagram ranges against them.
@@ -860,7 +877,7 @@ impl PagerStream for TranscriptStream {
                     // the empty pager (content arrives async), so without this the
                     // view stays at the top instead of the newest turn.
                     view.pending_scroll_to_bottom.set(true);
-                    view.set_more_above(part.above > 0);
+                    view.set_more_above(part.above != Some(0));
                 }
                 Err(TryRecvError::Empty) => return outcome,
                 // The worker died between two parts: what came is all there is.
@@ -1198,6 +1215,7 @@ mod transcript_yank_tests {
             id: 1,
             rx,
             miss: String::new(),
+            _open: std::sync::Arc::default(),
         };
         let mut view = PagerView::new_plain("transcript", Vec::<String>::new());
         let ctx = RenderCtx {
@@ -1317,6 +1335,7 @@ mod transcript_layout_tests {
             id: 1,
             rx,
             miss: String::new(),
+            _open: std::sync::Arc::default(),
         };
         let mut view = PagerView::new_plain("transcript", Vec::<String>::new());
         view.mount = crate::ui::pager::Mount::LowerPane;
@@ -1565,7 +1584,13 @@ mod transcript_parts_tests {
 
     fn drain(rx: Receiver<TranscriptPart>) -> impl FnMut(&mut PagerView) -> DrainOutcome {
         let miss = "nothing there".to_owned();
-        let mut stream = TranscriptStream { id: 1, rx, miss };
+        let _open = std::sync::Arc::default();
+        let mut stream = TranscriptStream {
+            id: 1,
+            rx,
+            miss,
+            _open,
+        };
         move |view| {
             let ctx = RenderCtx {
                 theme: crate::ui::theme::Theme::default(),

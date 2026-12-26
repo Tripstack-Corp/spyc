@@ -38,6 +38,7 @@ use ratatui::{
     text::{Line, Span},
 };
 
+use crate::state::transcript_parts::{TranscriptLook, TranscriptPart, newest_first};
 use crate::ui::theme::Theme;
 
 /// Resolve the conversation JSONL for the Claude session running in the pane.
@@ -117,46 +118,36 @@ pub fn render_transcript_doc(
         return crate::state::TranscriptDoc::default();
     };
     let keep = crate::state::MAX_TRANSCRIPT_LINES;
-    let mut page = Page {
+    let mut page = Page::new(&TranscriptLook {
         theme,
         width,
         show_tool_calls,
-        user_style: Style::default()
-            .fg(theme.prompt_prefix)
-            .add_modifier(Modifier::BOLD),
-        tool_style: Style::default().fg(theme.take),
-        // Muted via status_suffix's grey, NOT Modifier::DIM — DIM on top of it
-        // renders near-invisible on dark backgrounds.
-        dim_style: Style::default().fg(theme.status_suffix),
-        out: crate::state::TranscriptDoc::default(),
-        last_was_blank: true,
-        times: crate::state::transcript_times::TranscriptTimes::new(tz, theme),
-    };
+        tz,
+    });
 
     for record in records {
         // The newest lines win; trimming in batches keeps it linear.
         if page.out.lines.len() >= 2 * keep {
             page.out.drop_oldest(page.out.lines.len() - keep);
         }
-        let line = record.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let Ok(val) = serde_json::from_str::<serde_json::Value>(line) else {
-            continue;
-        };
-        let at = val["timestamp"].as_str();
-        match val["type"].as_str() {
-            Some("user") => page.push_user(&val["message"]["content"], at),
-            Some("assistant") => page.push_assistant(&val["message"]["content"], at),
-            _ => {}
-        }
+        page.push_record(&record);
     }
     let mut out = page.out;
     if out.lines.len() > keep {
         out.drop_oldest(out.lines.len() - keep);
     }
     out
+}
+
+/// [`render_transcript_doc`] for the view, its newest lines first.
+pub fn render_parts(
+    path: &Path,
+    look: &TranscriptLook<'_>,
+    _open: &dyn Fn() -> bool,
+    send: &mut dyn FnMut(TranscriptPart),
+) {
+    let doc = render_transcript_doc(path, look.theme, look.width, look.show_tool_calls, look.tz);
+    newest_first(doc).for_each(send);
 }
 
 /// The pager lines being built, and the state carried between records.
@@ -172,7 +163,40 @@ struct Page<'a> {
     times: crate::state::transcript_times::TranscriptTimes,
 }
 
-impl Page<'_> {
+impl<'a> Page<'a> {
+    fn new(look: &TranscriptLook<'a>) -> Self {
+        let theme = look.theme;
+        Self {
+            theme,
+            width: look.width,
+            show_tool_calls: look.show_tool_calls,
+            user_style: Style::default()
+                .fg(theme.prompt_prefix)
+                .add_modifier(Modifier::BOLD),
+            tool_style: Style::default().fg(theme.take),
+            // Muted via status_suffix's grey, NOT Modifier::DIM — DIM on top of
+            // it renders near-invisible on dark backgrounds.
+            dim_style: Style::default().fg(theme.status_suffix),
+            out: crate::state::TranscriptDoc::default(),
+            last_was_blank: true,
+            times: crate::state::transcript_times::TranscriptTimes::new(look.tz, theme),
+        }
+    }
+
+    /// One line of the file. A line that isn't a record adds nothing, nor does
+    /// one cut short as it is written.
+    fn push_record(&mut self, record: &str) {
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(record.trim()) else {
+            return;
+        };
+        let at = val["timestamp"].as_str();
+        match val["type"].as_str() {
+            Some("user") => self.push_user(&val["message"]["content"], at),
+            Some("assistant") => self.push_assistant(&val["message"]["content"], at),
+            _ => {}
+        }
+    }
+
     /// A `user` record's `content`, written at `at`: a typed prompt, or tool
     /// results (one-line dim previews, which show no time) interleaved with
     /// any block-form user text (a prompt that arrived alongside a pasted
