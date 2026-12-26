@@ -526,6 +526,7 @@ fn a_flash_from_another_project_names_it_cleaned() {
 
         app.drop_landing(other, "pipe dropped");
         shown_cleaned(&flash(&app));
+        app.state.note_flash_drawn();
 
         app.remove_test_project(other);
         app.land_closed(other, |app| app.state.flash_info("done"));

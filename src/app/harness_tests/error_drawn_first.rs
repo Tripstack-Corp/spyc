@@ -20,6 +20,7 @@ fn with_app(test: impl FnOnce(&mut App, &std::path::Path)) {
 /// A frame as the loop draws one. Returns what it shows.
 fn frame(app: &mut App) -> String {
     let buf = drawn(app);
+    app.note_flash_drawn();
     let cells = (0..buf.area.height).flat_map(|y| (0..buf.area.width).map(move |x| (x, y)));
     cells.map(|at| buf[at].symbol().to_owned()).collect()
 }
@@ -151,6 +152,19 @@ fn an_error_with_no_line_to_show_on_has_not_been_drawn() {
         app.state.flash_info("a notice");
         assert_eq!(app.flash_text(), Some(FAILED), "too small a terminal");
     });
+}
+
+/// An error too long for its row, or of two lines, is drawn all the same.
+#[test]
+fn an_error_cut_by_its_row_has_been_drawn() {
+    for error in [format!("{FAILED} {}", "x".repeat(300)), "a\nb".into()] {
+        with_app(|app, _| {
+            app.state.flash_error(error);
+            frame(app);
+            app.state.flash_info("a notice");
+            assert_eq!(app.flash_text(), Some("a notice"));
+        });
+    }
 }
 
 /// The next error takes an error's place at once, and a key clears one.

@@ -275,6 +275,37 @@ impl App {
             .map(PromptRow::Waiting)
     }
 
+    /// A frame was written: its flash has been drawn, unless something hid it.
+    pub(in crate::app) fn note_flash_drawn(&mut self) {
+        if self.flash_in_sight() {
+            self.state.note_flash_drawn();
+        }
+    }
+
+    /// Whether the flash was in the last frame: on its row, with no pager or
+    /// image over that.
+    fn flash_in_sight(&self) -> bool {
+        let Some(PromptRow::Flash(flash)) = self.prompt_row() else {
+            return false;
+        };
+        let rows = self.view.chrome_rows.borrow();
+        let holds = |row: &&crate::app::mouse::ChromeRow| {
+            matches!(&row.line.spans[..], [text] if text.content == flash.text)
+        };
+        let Some(row) = rows.iter().find(holds) else {
+            return false;
+        };
+        let (width, height) = self.view.term_size;
+        let covers = |pager: &pager::PagerView| {
+            let frame = ratatui::layout::Rect::new(0, 0, width, height);
+            let over = pager::pager_inner_area(frame, pager);
+            (over.y..over.y + over.height).contains(&row.y)
+        };
+        let pager = self.view.project().pager.as_ref();
+        self.view.image_view.is_none()
+            && !pager.is_some_and(|pager| self.modal_pager_open() && covers(pager))
+    }
+
     /// Where the prompt row goes while a full-screen `V` editor or `D` pager
     /// paints over it: the pane's tab bar, which gives way as the status bar
     /// does for a zoomed pane, so the surface's own text is never covered; with

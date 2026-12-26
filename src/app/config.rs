@@ -43,7 +43,7 @@ impl App {
             .as_ref()
             .is_some_and(|f| matches!(f.kind, FlashKind::Error));
         if let Some(problem) = problem.filter(|_| !users_problem) {
-            self.state.flash = Some(problem);
+            self.state.raise(problem);
         }
         // The rebuilt keymaps dropped the synthetic `@map:` entries, so re-run
         // `init.lua` to re-register them (silent when there's no `init.lua` —
@@ -146,7 +146,7 @@ impl App {
             if id == self.state.active {
                 self.reload_project_config(&files, false);
             } else if let Some(flash) = self.reload_elsewhere(id, &files, false) {
-                self.state.flash = Some(flash);
+                self.state.raise(flash);
             }
         }
         read
