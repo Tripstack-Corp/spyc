@@ -689,6 +689,32 @@ mod tests {
         assert!(woken.load(Ordering::Relaxed) <= 2, "no second piece");
     }
 
+    /// The colours leave the loop half of the cores, so it never waits for one:
+    /// a view of many files is coloured by at most as many workers.
+    #[test]
+    fn half_of_the_cores_are_left_to_the_loop() {
+        use std::collections::HashSet;
+        use std::sync::Mutex;
+        let view = Arc::new(rust_files(64, 400));
+        let cooking = Cooking::default();
+        let workers = Arc::new(Mutex::new(HashSet::new()));
+        let wake: PaneWake = {
+            let workers = Arc::clone(&workers);
+            Arc::new(move || {
+                let me = std::thread::current().id();
+                workers.lock().unwrap().insert(me);
+            })
+        };
+        let laid = view.lay_out(a_look(), &BuildProgress::default());
+        let run = Run::start(&view, a_look(), laid, 0, &cooking, &wake);
+        until("the colours to be found", || !cooking.any());
+        drop(run);
+        let cores = std::thread::available_parallelism().unwrap().get();
+        let workers = workers.lock().unwrap().len();
+        assert!(workers >= 1);
+        assert!(workers <= (cores / 2).max(1), "{workers} of {cores} cores");
+    }
+
     /// What landed while the loop was elsewhere goes in over several passes,
     /// each asking for the next, and only rows on the screen ask for a frame.
     #[test]

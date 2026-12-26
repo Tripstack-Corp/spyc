@@ -599,6 +599,40 @@ mod tests {
         })
     }
 
+    /// A file whose only change is its line endings, or the newline at its end,
+    /// is listed in each scope it differs in, and one whose last line has no
+    /// newline says so below it, in the side it is on.
+    #[test]
+    fn a_change_of_line_ends_alone_is_drawn_in_every_scope() {
+        const NONE: &str = "\\ No newline at end of file";
+        let (_t, root) = empty_repo();
+        std::fs::write(root.join("ends.txt"), "a\r\nb\r\n").unwrap();
+        std::fs::write(root.join("last.txt"), "a\nb\n").unwrap();
+        run_git(&root, &["add", "."]);
+        run_git(&root, &["commit", "-q", "-m", "c1"]);
+        run_git(&root, &["checkout", "-q", "-b", "work"]);
+        std::fs::write(root.join("ends.txt"), "a\nb\n").unwrap();
+        std::fs::write(root.join("last.txt"), "a\nb").unwrap();
+        let ends = "-a\r\n-b\r\n+a\n+b\n";
+        let last = format!(" a\n-b\n+b\n{NONE}");
+        let [staged, unstaged, working, base] = every_scope_drawn(&root);
+        assert_eq!(staged, "No changes.");
+        for drawn in [&unstaged, &working, &base] {
+            assert!(drawn.contains(ends) && drawn.ends_with(&last), "{drawn:?}");
+        }
+        run_git(&root, &["add", "."]);
+        let [staged, unstaged, ..] = every_scope_drawn(&root);
+        assert_eq!((staged, unstaged.as_str()), (working, "No changes."));
+
+        use crate::ui::{diff_render, theme::Theme};
+        let model = diff_cached(&root, &["last.txt".into()]).unwrap();
+        let layout = diff_render::DiffLayout::SideBySide;
+        let rows = diff_render::render_diff(&model, &Theme::default(), layout, 101);
+        let row = rows.last().unwrap().to_string();
+        let (left, right) = row.split_once('\u{2502}').unwrap();
+        assert_eq!((left.trim(), right.trim()), ("", NONE));
+    }
+
     /// #2510: a submodule both branches moved, each its own way, is in
     /// conflict after the merge, and every scope says so and names both
     /// commits, wherever the submodule itself is at.

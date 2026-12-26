@@ -1154,3 +1154,59 @@ fn split_layout_unchanged_for_space_indented_content() {
         );
     }
 }
+
+/// Side by side a cell takes 512 rows at most. A line cut there says so in
+/// its own cell, below what is shown of it; one that just fits says nothing,
+/// and unified has every line whole.
+#[test]
+fn a_line_cut_side_by_side_says_so_in_its_place() {
+    const NOTE: &str = "the line goes on";
+    let theme = Theme::default();
+    let text = |line: &Line<'_>| line.to_string();
+    // 60 columns: 28 to a cell, 22 of them the text's.
+    for (width, note) in [(60, "\u{2026} cut: | shows all"), (120, NOTE)] {
+        let cell = (width - 3) / 2;
+        let fits = (cell - 6) * 512;
+        let (old, new) = ("o".repeat(fits), "n".repeat(fits + 1));
+        let model = |lines| DiffModel {
+            files: vec![FileDiff {
+                old_path: Some("f.txt".into()),
+                new_path: Some("f.txt".into()),
+                status: FileStatus::Modified,
+                lang_hint: "txt".into(),
+                kind: DiffKind::Text(vec![Hunk {
+                    old_start: 1,
+                    old_lines: 1,
+                    new_start: 1,
+                    new_lines: 1,
+                    lines,
+                }]),
+            }],
+            truncated: false,
+        };
+        let changed = model(vec![rem(&old), add(&new)]);
+        let split: Vec<String> = render_diff(&changed, &theme, DiffLayout::SideBySide, width)
+            .iter()
+            .map(text)
+            .collect();
+        assert_eq!(split.len(), 2 + 513, "the header, the hunk's and the cell");
+        let (left, right) = split.last().unwrap().split_once('\u{2502}').unwrap();
+        assert_eq!(left.trim(), "", "the old line is whole");
+        assert!(right.contains(note), "{width}: {right:?}");
+        assert_eq!(
+            crate::ui::display_width(split.last().unwrap()),
+            cell * 2 + 3
+        );
+        let context = render_diff(
+            &model(vec![ctx(&new)]),
+            &theme,
+            DiffLayout::SideBySide,
+            width,
+        );
+        let last = text(context.last().unwrap());
+        assert_eq!(last.matches(note).count(), 2, "both cells: {last:?}");
+
+        let unified = render_diff(&changed, &theme, DiffLayout::Unified, width);
+        assert_eq!(text(unified.last().unwrap()), format!("+{new}"));
+    }
+}
