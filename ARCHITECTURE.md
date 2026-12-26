@@ -9,6 +9,7 @@ For a per-module file index, see `AGENTS.md`. For forward plans, see
 - [Panes](docs/architecture/panes.md): a hosted program's PTY and engine.
 - [The jar](docs/architecture/jar.md): the `spyc-jar` process.
 - [Jarred tabs](docs/architecture/jarred-tabs.md): spyc's side of a jar.
+- [Tab states](docs/architecture/tab-states.md): a tab's states and what `^a R`, `^a x`, `:q`, `^d` and a crash do in each.
 - [Sessions](docs/architecture/sessions.md): save, restore, prune, process identity, and jars no spyc owns.
 - [Handover](docs/architecture/handover.md): `^d`, `:upgrade`, `:detach`, `:attach`, `spyc attach`, and a crash.
 - [MCP](docs/architecture/mcp.md): spyc's MCP server and its proxy.

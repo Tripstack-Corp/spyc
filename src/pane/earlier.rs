@@ -13,6 +13,9 @@
 //! start's welcome or its spawn's pid names the next one. One that refuses
 //! started nothing, so the tab looks for the same program again (#1910), and
 //! so did one that failed before it looked (#2494).
+//!
+//! Every state a tab can be in, and what each move does to it:
+//! `docs/architecture/tab-states.md`.
 
 use std::path::{Path, PathBuf};
 
