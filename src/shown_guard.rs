@@ -230,8 +230,10 @@ pub fn ident(c: char) -> bool {
 /// Where `needle` starts in `hay`, each place.
 pub fn find_all(hay: &[char], needle: &str) -> Vec<usize> {
     let needle: Vec<char> = needle.chars().collect();
+    // The first char alone first: most places fail there, and a debug build is
+    // slow to compare two slices.
     (0..hay.len().saturating_sub(needle.len() - 1))
-        .filter(|&at| hay[at..at + needle.len()] == needle[..])
+        .filter(|&at| hay[at] == needle[0] && hay[at..at + needle.len()] == needle[..])
         .collect()
 }
 
