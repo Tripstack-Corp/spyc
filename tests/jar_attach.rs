@@ -254,6 +254,11 @@ fn a_jar_says_why_its_owner_left() {
     assert_eq!(owner_gone("closed"), "closed");
 }
 
+/// The file a client of the jar at `socket` reads its token from.
+fn token_file(socket: &std::path::Path) -> PathBuf {
+    socket.with_file_name("token")
+}
+
 /// `spyc-jar attach` on a PTY of the test's own, which reads what the client
 /// writes to it unless paused, as a terminal that has stopped reading.
 struct Attached {
@@ -282,9 +287,26 @@ impl Attached {
     }
 
     /// [`Self::owning`], on a terminal that reads as `rows` and `cols`.
-    fn owning_sized(jar: &Jar, env: &[(&str, &std::ffi::OsStr)], (rows, cols): (u16, u16)) -> Self {
-        let token_file = jar.dir.path().join("token");
-        std::fs::write(&token_file, TOKEN).unwrap();
+    fn owning_sized(jar: &Jar, env: &[(&str, &std::ffi::OsStr)], size: (u16, u16)) -> Self {
+        let mut cmd = pty_command(env!("CARGO_BIN_EXE_spyc-jar"));
+        cmd.args(["attach"]);
+        cmd.arg(&jar.socket);
+        cmd.arg(token_file(&jar.socket));
+        Self::becoming(jar, cmd, env, size)
+    }
+
+    /// A client of `jar`, which `cmd` becomes, on a terminal that reads as
+    /// `rows` and `cols`.
+    fn becoming(
+        jar: &Jar,
+        mut cmd: portable_pty::CommandBuilder,
+        env: &[(&str, &std::ffi::OsStr)],
+        (rows, cols): (u16, u16),
+    ) -> Self {
+        std::fs::write(token_file(&jar.socket), TOKEN).unwrap();
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
         let pair = native_pty_system()
             .openpty(PtySize {
                 rows,
@@ -294,13 +316,6 @@ impl Attached {
             })
             .unwrap();
         let keys = pair.master.take_writer().unwrap();
-        let mut cmd = pty_command(env!("CARGO_BIN_EXE_spyc-jar"));
-        cmd.args(["attach"]);
-        cmd.arg(&jar.socket);
-        cmd.arg(&token_file);
-        for (k, v) in env {
-            cmd.env(k, v);
-        }
         let client = spawn_on(&*pair.slave, cmd).unwrap();
         drop(pair.slave);
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -1238,6 +1253,85 @@ fn a_window_back_at_its_size_between_two_looks_is_told_to_the_program() {
     term.resize(24, 80);
     program.wait_told(&["24 80", "30 100", "24 80"]);
     assert_eq!(program.pixels(), (0, 0), "after each new size");
+}
+
+/// A window back at its size before a new connection is in use, once its size
+/// was sent there, is told of by that connection: a look with none to send on
+/// leaves the change for the next.
+#[test]
+fn a_window_back_at_its_size_before_its_connection_is_in_use_is_told_later() {
+    let pauses = Pauses::new(&["attach-linking"]);
+    let program = NotesSizes::ready_in(pauses.dir.path());
+    let points = "attach-linking,attach-size-look,attach-size-looked";
+    let term = Attached::owning(&program.jar, &pauses.env(points));
+    let linking = pauses.reached("attach-linking");
+    // It takes the change's signal while its next look waits here.
+    pauses.make("attach-size-look");
+    let look = pauses.reached("attach-size-look");
+    term.resize(24, 40);
+    term.resize(24, 80);
+    pauses.make("attach-size-looked");
+    drop(look);
+    drop(pauses.reached("attach-size-looked"));
+    drop(linking);
+    program.wait_told(&["24 80"]);
+}
+
+/// Set to a jar's socket, [`becomes_a_client_that_blocks_window_changes`]
+/// attaches to that jar.
+const BLOCKED: &str = "SPYC_TEST_BLOCKED_CLIENT";
+
+/// Run by [`a_client_started_with_window_changes_blocked_hears_them`]: a
+/// process's blocked signals stay blocked in what it becomes.
+#[test]
+#[ignore = "run by a_client_started_with_window_changes_blocked_hears_them"]
+fn becomes_a_client_that_blocks_window_changes() {
+    use nix::sys::signal::{SigSet, SigmaskHow, Signal, pthread_sigmask};
+    use std::os::unix::process::CommandExt;
+    let Some(socket) = std::env::var_os(BLOCKED).map(PathBuf::from) else {
+        return;
+    };
+    let mut change = SigSet::empty();
+    change.add(Signal::SIGWINCH);
+    pthread_sigmask(SigmaskHow::SIG_BLOCK, Some(&change), None).unwrap();
+    let failed = Command::new(env!("CARGO_BIN_EXE_spyc-jar"))
+        .arg("attach")
+        .arg(&socket)
+        .arg(token_file(&socket))
+        .exec();
+    panic!("no client: {failed}");
+}
+
+/// A client whose starter blocked `SIGWINCH`, as some do, hears of a window
+/// back at its size all the same.
+#[test]
+fn a_client_started_with_window_changes_blocked_hears_them() {
+    let pauses = Pauses::new(&[]);
+    let program = NotesSizes::ready_in(pauses.dir.path());
+    let mut cmd = pty_command(std::env::current_exe().unwrap());
+    cmd.args([
+        "--exact",
+        "becomes_a_client_that_blocks_window_changes",
+        "--ignored",
+        "--nocapture",
+    ]);
+    cmd.env(BLOCKED, &program.jar.socket);
+    let env = pauses.env("attach-size-look");
+    let term = Attached::becoming(&program.jar, cmd, &env, (24, 80));
+    #[cfg(target_os = "linux")]
+    {
+        let status = std::fs::read_to_string(format!("/proc/{}/status", term.pid())).unwrap();
+        let set = status.lines().find_map(|l| l.strip_prefix("SigBlk:"));
+        let set = u64::from_str_radix(set.unwrap().trim(), 16).unwrap();
+        let change = nix::sys::signal::Signal::SIGWINCH as i32;
+        assert_ne!(set & (1 << (change - 1)), 0, "premise: it blocks");
+    }
+    pauses.make("attach-size-look");
+    let look = pauses.reached("attach-size-look");
+    term.resize(24, 40);
+    term.resize(24, 80);
+    drop(look);
+    program.wait_told(&["24 80"]);
 }
 
 /// A terminal that has never been given a size (a serial console, a
