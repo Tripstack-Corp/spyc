@@ -403,6 +403,7 @@ mod real {
         /// Watch `dir` as the listing, and wait until the worker has.
         fn show(&mut self, dir: &Path) {
             let _ = self.tx.send(WatchCommand::SyncListing {
+                number: 0,
                 dir: dir.to_path_buf(),
                 gitdir: None,
                 dir_right: None,

@@ -85,6 +85,8 @@ pub enum WatchCommand {
     /// onto `preview`'s parent dir (unwatching the previous targets). Sent
     /// whenever the listing cwd OR the open vertical-split preview changes.
     SyncListing {
+        /// Which this is of those asked, for the word that it is done.
+        number: u64,
         dir: PathBuf,
         gitdir: Option<PathBuf>,
         /// The **second** commander's (column `b`) listing dir + gitdir,
@@ -143,7 +145,11 @@ impl App {
         let Some(tx) = ctx.watch_tx.as_ref().filter(|_| !unchanged) else {
             return;
         };
+        let refresh = &mut self.runtime.listing_refresh;
+        refresh.listening.clear();
+        refresh.watch_asked += 1;
         let _ = tx.send(WatchCommand::SyncListing {
+            number: refresh.watch_asked,
             dir: dir.clone(),
             gitdir: self
                 .state
@@ -161,7 +167,6 @@ impl App {
                 .and_then(|c| c.git_cache.current_gitdir.clone()),
             preview: preview.clone(),
         });
-        self.runtime.listing_refresh.listening.clear();
         ctx.watched_listing = Some(dir);
         ctx.watched_preview = preview;
         ctx.watched_listing_right = dir_right;
@@ -196,8 +201,13 @@ impl App {
                     ));
                     true
                 }
-                WatchNote::Listening(listed) => {
-                    self.runtime.listing_refresh.listening = listed;
+                // Word of listings asked for before the last ones says nothing
+                // of these.
+                WatchNote::Listening { number, listed } => {
+                    let refresh = &mut self.runtime.listing_refresh;
+                    if number == refresh.watch_asked {
+                        refresh.listening = listed;
+                    }
                     false
                 }
             };
@@ -222,9 +232,9 @@ pub enum WatchNote {
     Reach(WatchReach),
     /// The first listing watched at its top alone; said once a run.
     TooLarge(PathBuf),
-    /// These listings, the last asked for, are watched now, as far as they
-    /// can be.
-    Listening(Vec<PathBuf>),
+    /// The listings [`WatchCommand::SyncListing`] `number` asked for are
+    /// watched now, as far as they can be.
+    Listening { number: u64, listed: Vec<PathBuf> },
 }
 
 /// How long events gather before the loop is given more of them.
@@ -305,7 +315,10 @@ pub fn spawn_watch_worker(
         // loop tracks the last-requested targets separately, only to avoid
         // sending redundant commands.
         while let Ok(cmd) = cmd_rx.recv() {
-            let listing = matches!(cmd, WatchCommand::SyncListing { .. });
+            let listing = match &cmd {
+                WatchCommand::SyncListing { number, .. } => Some(*number),
+                _ => None,
+            };
             match cmd {
                 WatchCommand::SyncListing {
                     dir,
@@ -313,6 +326,7 @@ pub fn spawn_watch_worker(
                     dir_right,
                     gitdir_right,
                     preview,
+                    ..
                 } => slots.sync_listing(
                     &mut watcher,
                     &dir,
@@ -331,8 +345,9 @@ pub fn spawn_watch_worker(
                     }
                 }
             }
-            if listing {
-                let _ = notes.send(WatchNote::Listening(slots.listed.clone()));
+            if let Some(number) = listing {
+                let listed = slots.listed.clone();
+                let _ = notes.send(WatchNote::Listening { number, listed });
             }
             let reach = slots.reach();
             if reach != last && (reach.any_flat() || last.any_flat()) {
@@ -790,6 +805,7 @@ mod tests {
         let notes = super::WakingSender::new(say, std::sync::Arc::new(|| {}));
         let worker = super::spawn_watch_worker(&heard, Vec::new(), notes).expect("a watcher");
         let asked = super::WatchCommand::SyncListing {
+            number: 7,
             dir: tmp.path().to_path_buf(),
             gitdir: None,
             dir_right: None,
@@ -799,7 +815,10 @@ mod tests {
         worker.send(asked).unwrap();
         // The worker ends with its last command's note sent.
         drop(worker);
-        let listed = super::WatchNote::Listening(vec![tmp.path().to_path_buf()]);
+        let listed = super::WatchNote::Listening {
+            number: 7,
+            listed: vec![tmp.path().to_path_buf()],
+        };
         assert!(said.iter().any(|note| note == listed));
     }
 

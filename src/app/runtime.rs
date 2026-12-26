@@ -157,6 +157,8 @@ pub(super) struct ListingRefresh {
     /// The listings the watch worker said it watches; none from the moment it is
     /// asked for others until it says so of them.
     pub(super) listening: Vec<std::path::PathBuf>,
+    /// How many times the watch worker was asked for others: the last's number.
+    pub(super) watch_asked: u64,
     /// The folder reads that haven't landed, over every project
     /// (`App::let_out`), oldest first.
     pub(super) out: Vec<super::navigate::ReadOut>,

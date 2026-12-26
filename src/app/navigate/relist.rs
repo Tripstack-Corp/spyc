@@ -5,11 +5,12 @@
 //! That last gap is there each time a column goes to a folder outside the one
 //! it was in, since the watch follows the column and may take a while to walk a
 //! large tree. So the watcher says when it listens
-//! ([`WatchNote::Listening`](crate::app::watch::WatchNote::Listening)), and the
-//! worker then compares the folder's own time with the one it had before it was
-//! read, and reads the names again only where the two differ. An edit to a file
-//! there leaves the folder's time as it was: the new size shows at the next
-//! refresh.
+//! ([`WatchNote::Listening`](crate::app::watch::WatchNote::Listening)), by the
+//! number it was asked with, as its word on a folder may come after the column
+//! has left it and gone back. A worker then compares the folder's own time with
+//! the one it had before it was read, and reads the names again only where the
+//! two differ. An edit to a file there leaves the folder's time as it was: the
+//! new size shows at the next refresh.
 //!
 //! One read of a folder is out at a time, so a disk that doesn't answer has one
 //! thread waiting on it however often it is asked for.

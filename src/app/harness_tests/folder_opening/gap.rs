@@ -25,7 +25,8 @@ pub(super) fn with_a_watcher(on: &mut Loop) {
 /// The watcher says that the folder on screen is watched now.
 fn watched(on: &mut Loop) {
     let listed = vec![on.dir().to_path_buf()];
-    let note = WatchNote::Listening(listed);
+    let number = on.app.runtime.listing_refresh.watch_asked;
+    let note = WatchNote::Listening { number, listed };
     on.app.runtime.watch_notes.land(note);
     on.pass();
 }

@@ -205,8 +205,11 @@ fn an_agent_on_a_dead_disk_leaves_the_user_their_folders() {
 pub(super) fn all_watched(on: &mut Loop) {
     let state = &on.app.state;
     let sides = state.active_sides();
-    let listed = sides.map(|side| state.col(side).listing.dir.clone());
-    let note = WatchNote::Listening(listed.collect());
+    let listed = sides
+        .map(|side| state.col(side).listing.dir.clone())
+        .collect();
+    let number = on.app.runtime.listing_refresh.watch_asked;
+    let note = WatchNote::Listening { number, listed };
     on.app.runtime.watch_notes.land(note);
     on.pass();
 }
@@ -334,20 +337,23 @@ fn a_late_word_on_a_folder_left_does_not_stand_for_its_next_watch() {
             on.app.sync_watch(&mut on.ctx);
         }
         assert_eq!(on.dir(), root, "premise");
-        let listens = |on: &mut Loop, dir: &Path| {
-            let note = WatchNote::Listening(vec![dir.to_path_buf()]);
+        // The first was asked for the folder it started in.
+        let listens = |on: &mut Loop, number: u64, dir: &Path| {
+            let listed = vec![dir.to_path_buf()];
+            let note = WatchNote::Listening { number, listed };
             on.app.runtime.watch_notes.land(note);
             on.pass();
         };
-        listens(on, &other);
+        listens(on, 2, &other);
         on.keys(&format!(":cd {}\n", other.display()));
         land_all(on);
         refresh_until(on, start, 1..6, |_| false);
         on.app.sync_watch(&mut on.ctx);
 
         std::fs::write(other.join("0late.txt"), "").unwrap();
-        listens(on, &root);
-        listens(on, &other);
+        assert_eq!(on.app.runtime.listing_refresh.watch_asked, 4, "premise");
+        listens(on, 3, &root);
+        listens(on, 4, &other);
         refresh_until(on, start, 6..15, |_| false);
         let names = names(on, Side::Left);
         assert!(names.contains(&"0late.txt".to_owned()), "{names:?}");
