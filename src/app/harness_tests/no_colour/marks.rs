@@ -3,7 +3,7 @@
 
 use super::super::clicks::{drawn, listing, mouse};
 use super::super::many_agents::with_projects;
-use super::super::project_tabs::{agent_tab_in, report_at};
+use super::super::project_tabs::{agent_tab_in, now, report_at};
 use super::super::projects_open::leader;
 use super::*;
 use crate::app::mouse::{ChromeSelection, ListSelection};
@@ -63,10 +63,7 @@ fn pager(app: &mut App) -> &mut PagerView {
 fn program(app: &mut App, bytes: &str) {
     use crate::pane::engine::TerminalScreen as _;
     let dir = app.state.cur().listing.dir.clone();
-    app.open_pane_tab(&format!(
-        "/bin/sh -c 'until [ -e {0}/go ]; do sleep 0.02; done; . {0}/go; exec tail -f /dev/null'",
-        dir.display()
-    ));
+    app.open_pane_tab(&crate::test_programs::runs_once_written(&dir.join("go")));
     drawn(app);
     std::fs::write(
         dir.join("ready"),
@@ -453,7 +450,7 @@ fn board(app: &mut App, query: &str) -> Vec<Pair> {
     for tab in 0..3 {
         agent_tab_in(app, id, &home, "claude");
         let blocked = crate::pane::AgentActivity::Blocked;
-        report_at(app, id, tab, blocked, std::time::Instant::now());
+        report_at(app, id, tab, blocked, now());
     }
     leader(app, 'b');
     if !query.is_empty() {
