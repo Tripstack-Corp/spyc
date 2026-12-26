@@ -57,7 +57,7 @@ pub(super) fn navigate(path: &Path) -> McpCommand {
     McpCommand::NavigateTo { path }
 }
 
-fn open_in_b(path: &Path) -> McpCommand {
+pub(super) fn open_in_b(path: &Path) -> McpCommand {
     let path = path.display().to_string();
     McpCommand::OpenWorktree { path }
 }
