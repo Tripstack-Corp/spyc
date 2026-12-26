@@ -32,7 +32,14 @@ ships a default; `.spycrc.toml`'s `[colors]` table overrides them.
 
 **Mono mode** (`C` toggle) drops to default terminal colours with
 modifiers (BOLD, DIM, REVERSED) carrying the structural information.
-Anything new must read in mono — no role-only-by-colour.
+Anything new must read in mono — no role-only-by-colour. So an agent's
+state has a shape of its own there: `●` working, `○` waiting, `■` needs
+you, `✕` failed, `·` idle, and `◊` finished, which in colour is a teal
+`■`. The marks of the states a project's chip shows and their words
+(`needs you`, `finished`) have one source, `ui/project_chips.rs`, for the
+tab bar, the chips, the agent board and the notifications. A new mark is one
+column wide wherever it is drawn: `◊` is, while `□` or `◇` takes two in a
+terminal set to draw East Asian ambiguous characters wide.
 
 ## Component vocabulary
 

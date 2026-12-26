@@ -46,13 +46,28 @@ pub struct ProjectChips {
     pub pulse: Color,
 }
 
-/// The glyph for `attention`, the tab dots' own, in mono too: a red `■`
-/// blocked, a teal `■` a done not yet seen, a `●` in `pulse` working and a
-/// hollow `○` waiting, which never pulses and is uncoloured in mono.
+impl ProjectAttention {
+    /// What it says in words, on the agent board and in a notification alike.
+    pub const fn words(self) -> &'static str {
+        match self {
+            Self::Waiting => "waiting",
+            Self::Working => "working",
+            Self::UnseenDone => "finished",
+            Self::Blocked => "needs you",
+        }
+    }
+}
+
+/// The glyph for `attention`, wherever an agent's state is drawn, its tab's dot
+/// included: a red `■` blocked, a teal `■` a done, a `●` in `pulse` working and a
+/// hollow `○` waiting, which never pulses and is uncoloured in mono. Mono
+/// can't tell red from teal, so there a done is a `◊`, which isn't one of the
+/// characters some terminals draw two columns wide.
 pub fn glyph(attention: ProjectAttention, pulse: Color, theme: &Theme) -> Span<'static> {
     let bold = |fg| Style::default().fg(fg).add_modifier(Modifier::BOLD);
     match attention {
         ProjectAttention::Blocked => Span::styled("\u{25a0}", bold(BLOCKED_RED)),
+        ProjectAttention::UnseenDone if theme.mono => Span::styled("\u{25ca}", bold(theme.take)),
         ProjectAttention::UnseenDone => Span::styled("\u{25a0}", bold(theme.take)),
         ProjectAttention::Working => Span::styled("\u{25cf}", bold(pulse)),
         ProjectAttention::Waiting if theme.mono => Span::raw("\u{25cb}"),

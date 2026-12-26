@@ -67,20 +67,22 @@ fn why(info: &TabInfo, group: Group, closed: bool) -> String {
         said.and_then(|r| r.note.as_deref())
     };
     let needed = matches!(group, Group::NeedsYou | Group::Later);
+    let with_note = |attention: ProjectAttention, note: Option<&str>| {
+        let words = attention.words();
+        note.map_or_else(|| words.to_owned(), |n| format!("{words}: {n}"))
+    };
     let word = match info.activity {
         AgentActivity::Blocked if needed && info.blocked_on().is_none() => {
-            return note(AgentActivity::Blocked)
-                .map_or_else(|| "needs you".to_owned(), |n| format!("needs you: {n}"));
+            return with_note(ProjectAttention::Blocked, note(AgentActivity::Blocked));
         }
         _ if needed => return attention::reason(info),
         _ if closed => "ended",
         _ if info.suspended => "suspended",
         AgentActivity::Waiting => {
-            return note(AgentActivity::Waiting)
-                .map_or_else(|| "waiting".to_owned(), |n| format!("waiting: {n}"));
+            return with_note(ProjectAttention::Waiting, note(AgentActivity::Waiting));
         }
-        AgentActivity::Working => "working",
-        AgentActivity::Done => "finished",
+        AgentActivity::Working => ProjectAttention::Working.words(),
+        AgentActivity::Done => ProjectAttention::UnseenDone.words(),
         AgentActivity::Error => "error",
         _ => "idle",
     };

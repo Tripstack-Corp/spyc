@@ -80,7 +80,7 @@ one that fails on its first request turns the tab from `waiting` to `blocked`.
 | quiet `·` | **idle** |
 | steady **red** square `■` | **blocked** — waiting on you ("needs me") |
 | steady **red** cross `✕` | **error** — a program reported that it failed (OSC 7501); pings as blocked does, and stays until you settle the tab |
-| calm **teal** square `■` | **done** — finished a turn; one that landed while its tab was out of view stays teal until the tab is in view |
+| calm **teal** square `■`, a `◊` in mono | **done** — finished a turn; one that landed while its tab was out of view stays teal until the tab is in view |
 | steady **blue** hollow circle `○` | **waiting** — turn over, but background work the agent started will wake it |
 | `💤` | `^z`-suspended |
 
