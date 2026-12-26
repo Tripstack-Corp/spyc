@@ -1,7 +1,8 @@
 //! A transcript handed to its view in parts, the newest first, so `^a v` can
 //! show the end of a long conversation before the rest of it is read:
-//! [`RecordsFromEnd`] reads a JSONL file backwards and [`Sizes`] says how much
-//! of it goes in a part.
+//! [`RecordsFromEnd`] reads a JSONL file backwards, an agent's [`Renderer`]
+//! turns records into lines, and [`send_parts`] cuts the parts, as much in
+//! each as [`Sizes`] says.
 
 use std::fs::File;
 use std::os::unix::fs::FileExt as _;
@@ -57,7 +58,7 @@ pub const WRITTEN_OVER: &str =
 
 /// Said in the place of a message of `bytes` that is longer than a record may
 /// be ([`crate::state::MAX_TRANSCRIPT_RECORD_BYTES`]).
-pub fn too_long(bytes: usize) -> String {
+fn too_long(bytes: usize) -> String {
     let size = crate::ui::format_size(bytes as u64);
     format!("[… a message of {size} left out: it is too long to show …]")
 }
@@ -284,9 +285,235 @@ fn start_of(file: &File, len: u64) -> std::io::Result<Vec<u8>> {
     Ok(start)
 }
 
+/// Where [`send_parts`] gets its records, the newest first.
+pub trait Records {
+    /// The record above the last one handed on. `None` at the conversation's
+    /// start, where no more can be read ([`Self::stopped`]), once `open` says
+    /// nobody is waiting, and at a pause ([`Self::pause_after`]).
+    fn next(&mut self, open: &dyn Fn() -> bool) -> Option<Record>;
+    /// Read `bytes` more, and pause.
+    fn pause_after(&mut self, bytes: u64);
+    /// Whether reading has paused, with more above.
+    fn paused(&self) -> bool;
+    /// What to say if the start couldn't be reached.
+    fn stopped(&self) -> Option<&'static str>;
+}
+
+impl Records for RecordsFromEnd {
+    fn next(&mut self, open: &dyn Fn() -> bool) -> Option<Record> {
+        Self::next(self, open)
+    }
+    fn pause_after(&mut self, bytes: u64) {
+        Self::pause_after(self, bytes);
+    }
+    fn paused(&self) -> bool {
+        Self::paused(self)
+    }
+    fn stopped(&self) -> Option<&'static str> {
+        Self::stopped(self)
+    }
+}
+
+/// What is known of what comes above the records to render.
+#[derive(Clone, Copy)]
+pub enum Above<'a> {
+    /// Nothing does: they are the conversation's first.
+    Nothing,
+    /// Something does that hasn't been read. The first of them shows its time
+    /// and its date, though it may share them with the one before it.
+    Unread,
+    /// This record does.
+    Record(&'a Record),
+}
+
+/// Records as lines, and what the lines below them need to know.
+pub struct Rendered {
+    pub doc: TranscriptDoc,
+    /// The last line shown is blank.
+    pub ends_blank: bool,
+}
+
+/// How an agent's records become lines.
+pub trait Renderer {
+    /// Whether the records below `record` show the same whatever is above it:
+    /// it shows a time, which settles the blank line, the time and the date
+    /// line of the next one.
+    fn settles(&mut self, record: &Record) -> bool;
+    /// `records`, the newest first, as they show below what is `above` them,
+    /// whose own lines aren't given. Asked for the newest ones first.
+    fn render(&mut self, above: Above<'_>, records: &[Record]) -> Rendered;
+}
+
+/// Render the conversation in `records` and hand it to `send` in parts, the
+/// newest messages first and each part in chronological order. The parts one
+/// above the other are what one read from the start would show, the newest
+/// [`Sizes::most`] lines of it, but that where little of what is read shows, a
+/// message can have a time and a date line though it shares them with the one
+/// above. The first part is empty when nothing shows in the end that was read
+/// for it. Sends nothing when there is nothing to show, and ends once `open`
+/// says the view has closed.
+pub fn send_parts(
+    records: impl Records,
+    renderer: impl Renderer,
+    theme: &Theme,
+    sizes: Sizes,
+    open: &dyn Fn() -> bool,
+    send: &mut dyn FnMut(TranscriptPart),
+) {
+    let mut batches = Batches {
+        records,
+        renderer,
+        sizes,
+        held: Vec::new(),
+        held_bytes: 0,
+        owes_blank: false,
+        ended: false,
+    };
+    let mut room = sizes.most;
+    // Nothing to show has been sent yet, and that has been said.
+    let (mut first, mut said) = (true, false);
+    loop {
+        // One part: batches until it has its lines, the newest first.
+        let mut docs = Vec::new();
+        let (mut lines, mut timed) = (0, false);
+        let want = if first { sizes.newest } else { sizes.part };
+        batches.records.pause_after(sizes.read_most);
+        loop {
+            let batch = batches.next(open);
+            let paused = batch.is_none();
+            // The first part has the time gutter if the view is to have one,
+            // which would move the text if it came later.
+            let doc = match batch {
+                None if first && (lines == 0 || !timed) => batches.render_held(false),
+                batch => batch.unwrap_or_default(),
+            };
+            lines += doc.lines.len();
+            timed |= doc.display_only.has_times();
+            docs.push(doc);
+            if batches.ended || paused || (lines >= want.min(room) && (!first || timed)) {
+                break;
+            }
+        }
+        if !open() {
+            return;
+        }
+        let more = !batches.ended;
+        if lines == 0 && (first || more) {
+            if !more {
+                return;
+            }
+            if first && !std::mem::replace(&mut said, true) {
+                let doc = TranscriptDoc::default();
+                send(TranscriptPart { doc, above: None });
+            }
+            continue;
+        }
+        let mut doc = TranscriptDoc::default();
+        for newer in docs.into_iter().rev() {
+            doc.append_doc(newer);
+        }
+        let full = lines > room;
+        doc.drop_oldest(lines.saturating_sub(room));
+        room -= doc.lines.len();
+        if full {
+            say_at_the_top(&mut doc, LEFT_OUT, theme);
+        } else if let Some(why) = batches.records.stopped() {
+            say_at_the_top(&mut doc, why, theme);
+        }
+        let above = (full || !more).then_some(0);
+        send(TranscriptPart { doc, above });
+        if above.is_some() {
+            return;
+        }
+        first = false;
+    }
+}
+
+/// A conversation's records rendered some at a time, from its end.
+struct Batches<R, V> {
+    records: R,
+    renderer: V,
+    sizes: Sizes,
+    /// The records read and not rendered yet, the newest first, and their size.
+    held: Vec<Record>,
+    held_bytes: usize,
+    /// The lines handed on last have a blank line above them once there is
+    /// something above it.
+    owes_blank: bool,
+    /// Everything has been handed on.
+    ended: bool,
+}
+
+impl<R: Records, V: Renderer> Batches<R, V> {
+    /// The next records up, rendered as they show below those above them.
+    /// `None` at a pause in the reading, where what was read is held.
+    ///
+    /// Whether a message has a blank line, a time and a date line above it
+    /// depends on the messages before it. So a batch is cut below a record
+    /// that settles all of that and is rendered after it; that record opens
+    /// the next batch.
+    fn next(&mut self, open: &dyn Fn() -> bool) -> Option<TranscriptDoc> {
+        while let Some(record) = self.records.next(open) {
+            let cut = self.held_bytes >= self.sizes.batch
+                && (self.held_bytes >= self.sizes.batch_most || self.renderer.settles(&record));
+            let doc = cut.then(|| self.render(Above::Record(&record)));
+            self.held_bytes += record.held_bytes();
+            self.held.push(record);
+            if doc.is_some() {
+                return doc;
+            }
+        }
+        if self.records.paused() {
+            return None;
+        }
+        self.ended = true;
+        Some(self.render_held(true))
+    }
+
+    /// The records that are held, rendered as the conversation's first if
+    /// `at_start`, or else with what is above them unread.
+    fn render_held(&mut self, at_start: bool) -> TranscriptDoc {
+        if at_start {
+            return self.render(Above::Nothing);
+        }
+        let mut doc = self.render(Above::Unread);
+        let blank = |line: &Line<'_>| line.spans.iter().all(|s| s.content.is_empty());
+        if doc.lines.first().is_some_and(blank) {
+            doc.drop_oldest(1);
+            self.owes_blank = true;
+        }
+        doc
+    }
+
+    /// The records that are held, rendered below what is `above`.
+    fn render(&mut self, above: Above<'_>) -> TranscriptDoc {
+        let held = std::mem::take(&mut self.held);
+        self.held_bytes = 0;
+        let Rendered {
+            mut doc,
+            ends_blank,
+        } = self.renderer.render(above, &held);
+        if self.owes_blank && !doc.is_empty() {
+            self.owes_blank = false;
+            if !ends_blank {
+                doc.lines.push(Line::from(""));
+            }
+        }
+        doc
+    }
+}
+
+/// Put a line that a record of `bytes` is too long to show in the record's
+/// place, which copies leave out.
+pub fn say_too_long(doc: &mut TranscriptDoc, bytes: usize, style: Style) {
+    doc.display_only.add_line(doc.lines.len());
+    let said = Span::styled(too_long(bytes), style);
+    doc.lines.push(Line::from(said));
+}
+
 /// Put the line `why` at the top of `doc`, which says why no older messages are
 /// above it and which copies leave out.
-pub fn say_at_the_top(doc: &mut TranscriptDoc, why: &str, theme: &Theme) {
+fn say_at_the_top(doc: &mut TranscriptDoc, why: &str, theme: &Theme) {
     let style = Style::default().fg(theme.status_suffix);
     let said = Line::from(Span::styled(why.to_owned(), style));
     doc.insert_lines(0, vec![said, Line::from("")]);

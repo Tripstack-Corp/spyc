@@ -39,8 +39,8 @@ use ratatui::{
 };
 
 use crate::state::transcript_parts::{
-    LEFT_OUT, Record, RecordsFromEnd, Sizes, TranscriptLook, TranscriptPart, say_at_the_top,
-    too_long,
+    self, Above, Record, RecordsFromEnd, Rendered, Renderer, Sizes, TranscriptLook, TranscriptPart,
+    say_too_long,
 };
 use crate::ui::theme::Theme;
 
@@ -102,16 +102,11 @@ fn unrendered_record(line: &[u8]) -> bool {
 }
 
 /// Render a Claude conversation's JSONL into styled pager lines and hand them
-/// to `send` in parts, the newest messages first and each part in
-/// chronological order, reading the file from its end. The parts one above the
-/// other are what one read from the start would show, the newest
-/// [`MAX_LINES`](crate::state::transcript_parts::MAX_LINES) lines of it, but
-/// that where little of what is read shows, a message can have a time and a
-/// date line though it shares them with the one above. The first part is empty
-/// when nothing shows in the end of the file that was read for it. Sends
-/// nothing when the file can't be read or has nothing to show, and ends once
-/// `open` says the view has closed. Assistant prose is rendered through the
-/// Markdown viewer; user prompts and tool calls stay plain, agent-styled.
+/// to `send` in parts, as
+/// [`send_parts`](crate::state::transcript_parts::send_parts) does, reading the
+/// file from its end. Sends nothing when the file can't be read. Assistant
+/// prose is rendered through the Markdown viewer; user prompts and tool calls
+/// stay plain, agent-styled.
 pub fn render_parts(
     path: &Path,
     look: &TranscriptLook<'_>,
@@ -134,151 +129,38 @@ fn send_parts(
     else {
         return;
     };
-    let mut batches = Batches {
-        records,
-        look,
-        sizes,
-        held: Vec::new(),
-        held_bytes: 0,
-        owes_blank: false,
-        ended: false,
-    };
-    let mut room = sizes.most;
-    // Nothing to show has been sent yet, and that has been said.
-    let (mut first, mut said) = (true, false);
-    loop {
-        // One part: batches until it has its lines, the newest first.
-        let mut docs = Vec::new();
-        let (mut lines, mut timed) = (0, false);
-        let want = if first { sizes.newest } else { sizes.part };
-        batches.records.pause_after(sizes.read_most);
-        loop {
-            let batch = batches.next(open);
-            let paused = batch.is_none();
-            // The first part has the time gutter if the view is to have one,
-            // which would move the text if it came later.
-            let doc = match batch {
-                None if first && (lines == 0 || !timed) => batches.render_held(false),
-                batch => batch.unwrap_or_default(),
-            };
-            lines += doc.lines.len();
-            timed |= doc.display_only.has_times();
-            docs.push(doc);
-            if batches.ended || paused || (lines >= want.min(room) && (!first || timed)) {
-                break;
-            }
-        }
-        if !open() {
-            return;
-        }
-        let more = !batches.ended;
-        if lines == 0 && (first || more) {
-            if !more {
-                return;
-            }
-            if first && !std::mem::replace(&mut said, true) {
-                let doc = crate::state::TranscriptDoc::default();
-                send(TranscriptPart { doc, above: None });
-            }
-            continue;
-        }
-        let mut doc = crate::state::TranscriptDoc::default();
-        for newer in docs.into_iter().rev() {
-            doc.append_doc(newer);
-        }
-        let full = lines > room;
-        doc.drop_oldest(lines.saturating_sub(room));
-        room -= doc.lines.len();
-        if full {
-            say_at_the_top(&mut doc, LEFT_OUT, look.theme);
-        } else if let Some(why) = batches.records.stopped() {
-            say_at_the_top(&mut doc, why, look.theme);
-        }
-        let above = (full || !more).then_some(0);
-        send(TranscriptPart { doc, above });
-        if above.is_some() {
-            return;
-        }
-        first = false;
-    }
+    let pages = Pages { look };
+    transcript_parts::send_parts(records, pages, look.theme, sizes, open, send);
 }
 
-/// A conversation's records rendered some at a time, from its end.
-struct Batches<'a> {
-    records: RecordsFromEnd,
+/// Claude's records as lines.
+struct Pages<'a> {
     look: &'a TranscriptLook<'a>,
-    sizes: Sizes,
-    /// The records read and not rendered yet, the newest first, and their size.
-    held: Vec<Record>,
-    held_bytes: usize,
-    /// The lines handed on last have a blank line above them once there is
-    /// something above it.
-    owes_blank: bool,
-    /// Everything has been handed on.
-    ended: bool,
 }
 
-impl Batches<'_> {
-    /// The next records up, rendered as they show below those above them.
-    /// `None` at a pause in the reading, where what was read is held.
-    ///
-    /// Whether a message has a blank line, a time and a date line above it
-    /// depends on the messages before it. So a batch is cut below a record
-    /// that shows a time, which settles all of that, and is rendered after it;
-    /// that record's own lines are then dropped, since it opens the next batch.
-    fn next(&mut self, open: &dyn Fn() -> bool) -> Option<crate::state::TranscriptDoc> {
-        while let Some(record) = self.records.next(open) {
-            if self.held_bytes >= self.sizes.batch {
-                let mut before = Page::new(self.look);
-                before.push(&record);
-                if before.times.any_shown() || self.held_bytes >= self.sizes.batch_most {
-                    let doc = self.render_after(before);
-                    self.held_bytes = record.held_bytes();
-                    self.held.push(record);
-                    return Some(doc);
-                }
-            }
-            self.held_bytes += record.held_bytes();
-            self.held.push(record);
-        }
-        if self.records.paused() {
-            return None;
-        }
-        self.ended = true;
-        Some(self.render_held(true))
-    }
-
-    /// The records that are held, rendered as the conversation's first if
-    /// `at_start`. Otherwise the messages above aren't known yet, and the
-    /// first one here shows its time and its date, though it may share them
-    /// with the one before it.
-    fn render_held(&mut self, at_start: bool) -> crate::state::TranscriptDoc {
+impl Renderer for Pages<'_> {
+    fn settles(&mut self, record: &Record) -> bool {
         let mut page = Page::new(self.look);
-        page.last_was_blank = at_start;
-        let mut doc = self.render_after(page);
-        let blank = |line: &Line<'_>| line.spans.iter().all(|s| s.content.is_empty());
-        if !at_start && doc.lines.first().is_some_and(blank) {
-            doc.drop_oldest(1);
-            self.owes_blank = true;
-        }
-        doc
+        page.push(record);
+        page.times.any_shown()
     }
 
-    /// The records that are held, rendered after what `page` has.
-    fn render_after(&mut self, mut page: Page<'_>) -> crate::state::TranscriptDoc {
+    fn render(&mut self, above: Above<'_>, records: &[Record]) -> Rendered {
+        let mut page = Page::new(self.look);
+        match above {
+            Above::Nothing => {}
+            Above::Unread => page.last_was_blank = false,
+            Above::Record(record) => page.push(record),
+        }
         let before = page.out.lines.len();
-        for record in self.held.drain(..).rev() {
-            page.push(&record);
+        for record in records.iter().rev() {
+            page.push(record);
         }
-        self.held_bytes = 0;
         page.out.drop_oldest(before);
-        if self.owes_blank && !page.out.is_empty() {
-            self.owes_blank = false;
-            if !page.last_was_blank {
-                page.out.lines.push(Line::from(""));
-            }
+        Rendered {
+            doc: page.out,
+            ends_blank: page.last_was_blank,
         }
-        page.out
     }
 }
 
@@ -344,9 +226,7 @@ impl<'a> Page<'a> {
         match record {
             Record::Text(text) => self.push_record(text),
             Record::TooLong(bytes) => {
-                self.out.display_only.add_line(self.out.lines.len());
-                let said = Span::styled(too_long(*bytes), self.dim_style);
-                self.out.lines.push(Line::from(said));
+                say_too_long(&mut self.out, *bytes, self.dim_style);
                 self.last_was_blank = false;
             }
         }
