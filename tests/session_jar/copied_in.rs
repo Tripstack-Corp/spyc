@@ -111,6 +111,21 @@ fn a_killed_spycs_list_says_which_copy_hadnt_finished() {
     }
 }
 
+#[test]
+fn a_list_says_nothing_of_a_copy_that_has_finished() {
+    let dirs = Dirs::new();
+    let (mut spyc, held) = on_its_way(&dirs, true);
+    eventually("the list says it is on its way", || {
+        listed(&dirs).contains("added big.txt (")
+    });
+    drop(held);
+    eventually("the list has it as any other", || {
+        listed(&dirs).contains("added big.txt\n")
+    });
+    send_signal(spyc.child.process_id().expect("its pid"), Signal::KILL);
+    let _ = spyc.exit();
+}
+
 /// The most a file may hold on the disk [`on_a_full_disk`] has.
 const ROOM: usize = 1 << 20;
 

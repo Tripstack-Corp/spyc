@@ -695,15 +695,18 @@ impl App {
 
     /// What quitting would lose, for a confirm to name: unwritten archive
     /// changes, else the processes it ends (every project's tabs and tasks),
-    /// then the programs it ends that may still run (`unseen_ends`), and that
+    /// then the work on files it cuts short (`files_cut_short`), then the
+    /// programs it ends that may still run (`unseen_ends`), and that
     /// `^d` keeps them when it would (#1846). `None` when nothing would be
     /// lost.
     pub(super) fn what_quitting_ends(&mut self) -> Option<String> {
-        let unseen = self.unseen_everywhere();
-        let what = match (self.what_quitting_loses(), unseen) {
-            (Some(loses), Some(unseen)) => format!("{loses}; {unseen}"),
-            (loses, unseen) => loses.or(unseen)?,
-        };
+        let loses = self.what_quitting_loses();
+        let what = [loses, self.files_cut_short(), self.unseen_everywhere()];
+        let what: Vec<String> = what.into_iter().flatten().collect();
+        if what.is_empty() {
+            return None;
+        }
+        let what = what.join("; ");
         Some(if self.detach_keeps_everything() {
             format!("{what}; ^d detaches and keeps everything running")
         } else {

@@ -481,6 +481,9 @@ last showed and how it ended aren't kept. `^a R` starts it. So it is with `:upgr
 Changes to an archive you haven't written don't come along either, so with some it asks before
 it detaches (`[y/N]`): answer no, and `:archive write` keeps them. In its own jar spyc keeps them
 through every `^d`, and asks nothing.
+Nor does a copy, a move or other work on files that is still running: it runs in this spyc, and
+would be cut short. It asks about that too; answer no, and detach once it is done. In its own jar
+spyc goes on with it.
 It asks the same way, naming the tab, when a program hasn't read all of a long paste: its
 jar holds what the program's terminal has no room for, and drops it as this spyc goes. Answer
 yes, and spyc gives the program up to 40 seconds to read the rest. A program that reads nothing
@@ -512,7 +515,8 @@ or a package update), and says so when there's none. In a session that runs in i
 spyc restarts in place: your terminal stays attached, with a line saying so until the new spyc
 draws, your tabs come back with their programs untouched, and what `spyc -r` doesn't keep starts
 afresh. In a plain spyc, `:upgrade` is a `^d` whose jar runs the new spyc. Either way it asks
-first when an archive has unwritten changes, or a program input it hasn't read, which it would drop.
+first when an archive has unwritten changes, or a program input it hasn't read, which it would drop,
+or when a copy, a move or other work on files is still running, which it would cut short.
 
 If the spyc installed is older than the one running, as after you put an earlier release back,
 `:upgrade` says so and asks before it moves the session to it. Only `y` moves it; any other key
@@ -529,7 +533,7 @@ the one installed where it runs from, and asks whether to upgrade it before you 
 one installed is the older of the two, it says so, and no is the default; otherwise yes,
 the default, is an `:upgrade`. When that spyc can't upgrade (no newer spyc where it runs from,
 a tab outside a jar, a tab just moved there and still being taken back from its jar, an
-archive with unwritten changes, or a program that hasn't read all its input), `spyc attach` says why and attaches to it as it is; `:upgrade`
+archive with unwritten changes, a copy or other work on files still running, or a program that hasn't read all its input), `spyc attach` says why and attaches to it as it is; `:upgrade`
 there refuses for such a tab too, and works once it is back. When that spyc doesn't answer in time, it may be upgrading
 all the same: `spyc attach` says so and leaves without attaching, and `spyc attach NAME` a moment
 later reaches it. When it can't reach the session's spyc while the session runs it, or that spyc
@@ -554,14 +558,15 @@ session. While the new session's spyc starts, keys are dropped, as they are for 
 it can't start, spyc says why and the project stays, its tabs with it, and its agents' spyc
 calls are answered here again. The only project open
 stays (`^d` detaches all of spyc), and so does one with a tab outside a jar, a tab still
-starting, an editor open, or a program that hasn't read all its input.
+starting, an editor open, or a program that hasn't read all its input. A copy or other work on
+files that the project started goes on here, and spyc says how it went.
 
 `:attach` lists the other sessions running, each with its projects and whether a terminal is
 attached to it. `:attach project NAME` brings that session's projects into this spyc, beside
 yours, their tabs running on and their claims and waiting agents with them, and that session
 ends: a terminal attached to it is let go, told where the session went. It's refused while one of its projects is open here
 too, or while it has a tab outside a jar, a tab still starting, an editor open, a program that hasn't
-read all its input, or an archive with unwritten changes (`:archive write` or `:archive discard` there first). When that
+read all its input, a copy or other work on files still running, or an archive with unwritten changes (`:archive write` or `:archive discard` there first). When that
 session's spyc can't confirm that its answer reached yours, it keeps its session, every tab
 still running in it, and says the handover wasn't confirmed; yours takes nothing and says why,
 and `:attach project NAME` can ask again. Until yours has taken the session, `spyc -r` marks it
@@ -582,7 +587,8 @@ the rest.
 starting or being taken back from its jar is ended too, which spyc says on the terminal. The
 programs of a `!` command that joins several (`make && ./run`) aren't asked when your shell is
 bash or zsh: they are killed after that moment. The program of a tab closed just before is waited
-for the same way, by `^d` and `:upgrade` too, and spyc names one it couldn't see end. While
+for the same way, by `^d` and `:upgrade` too, and spyc names one it couldn't see end. They
+ask about a copy, a move or other work on files that is still running too, which would be cut short. While
 something would end, their warning says that `^d` detaches and keeps everything running, when it
 would. `spyc shutdown` does the same
 from outside the session, attached or not: it picks the session as `spyc attach` does, lists

@@ -463,6 +463,7 @@ fn dispatch_selection(
     if sources.is_empty() {
         return Ok(());
     }
+    apart.spare(sources);
     let dest_exists = dest.exists();
     if dest_exists && dest.is_dir() {
         for src in sources {

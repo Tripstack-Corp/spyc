@@ -80,7 +80,8 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   agent saving a member while it waits or while spyc ends, isn't dropped: spyc
   says on the terminal which folder it moved its extracted files to, the earlier
   changes among them, under `~/.local/state/spyc/archives/`, with a list of the
-  changes in its `changes.txt`. The changes of a spyc that was killed, crashed
+  changes in its `changes.txt`, which says of a file still being copied in that
+  its copy hadn't finished. The changes of a spyc that was killed, crashed
   or lost its terminal are kept there by the next spyc you start, and so is what
   you had saved in an editor still open on a member. Every start says so, and
   `:events` says where, until you delete the folder: copy out what you need

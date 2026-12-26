@@ -178,7 +178,10 @@ cleared, and an archive with any other state by then moves, whole, to
 `archives/unwritten-*`, a name no spyc's sweep of dead processes' trees reads as
 a process id, an older spyc's included. A spyc killed by a signal runs nothing
 more, so the list of an archive's unwritten changes is written beside its tree
-as they are made (`<pid>-<hash>.changed`) and removed with them, and the next
+as they are made (`<pid>-<hash>.changed`) and removed with them. A file still being
+copied in is on it from the start, since the list is what keeps the tree and the
+file may arrive just before the kill; its line says that its copy hadn't finished.
+The next
 start's sweep moves a dead spyc's tree with such a list to a kept folder instead
 of deleting it. An editor's private copy is out of that list's sight while `e`
 stops the loop, so a note beside its folder (`edits/<pid>-<id>.note`), written

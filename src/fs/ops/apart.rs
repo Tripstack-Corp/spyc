@@ -45,6 +45,8 @@ const MARK: &str = "spyc-copies-here";
 pub struct Apart {
     now: Option<Folder>,
     looked: HashSet<PathBuf>,
+    /// Folders a killed spyc left that are copied, or copied from: device and inode.
+    spared: HashSet<(u64, u64)>,
     /// A copy is left without what [`kept`] takes off: for spyc's own use.
     pub(super) unlocked: bool,
 }
@@ -58,13 +60,27 @@ impl Apart {
         }
     }
 
+    /// `sources` are copied next: a folder that a killed spyc left stays when it is
+    /// one of them, or holds one.
+    pub fn spare(&mut self, sources: &[&Path]) {
+        for from in sources {
+            for at in [Some(*from), from.parent()].into_iter().flatten() {
+                if at.file_name().is_some_and(named_as_spycs)
+                    && let Ok(there) = fs::symlink_metadata(at)
+                {
+                    self.spared.insert((there.dev(), there.ino()));
+                }
+            }
+        }
+    }
+
     /// The folder to make a file in that goes to `folder`.
     pub(super) fn inside(&mut self, folder: &Path) -> io::Result<&Path> {
         unless_ending()?;
         if self.now.as_ref().is_none_or(|now| now.of != folder) {
             self.now = None;
             if self.looked.insert(folder.to_path_buf()) {
-                take_what_was_left(folder);
+                take_what_was_left(folder, &self.spared);
             }
             self.now = Some(Folder::made_in(folder)?);
         }
@@ -177,11 +193,11 @@ fn remove(at: &Path) -> io::Result<()> {
     fs::remove_dir(at)
 }
 
-/// Remove from `folder` what a killed spyc's copies left there.
-fn take_what_was_left(folder: &Path) {
+/// Remove from `folder` what a killed spyc's copies left there, but for `spared`.
+fn take_what_was_left(folder: &Path, spared: &HashSet<(u64, u64)>) {
     for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
         if named_as_spycs(&entry.file_name()) {
-            let _ = take_if_left(&entry.path());
+            let _ = take_if_left(&entry.path(), spared);
         }
     }
 }
@@ -192,9 +208,12 @@ fn named_as_spycs(name: &OsStr) -> bool {
 }
 
 /// Remove `at` if it is a folder of spyc's whose copy no longer runs.
-fn take_if_left(at: &Path) -> io::Result<()> {
+fn take_if_left(at: &Path, spared: &HashSet<(u64, u64)>) -> io::Result<()> {
     let there = fs::symlink_metadata(at)?;
-    if !there.is_dir() || there.uid() != rustix::process::getuid().as_raw() {
+    if !there.is_dir()
+        || there.uid() != rustix::process::getuid().as_raw()
+        || spared.contains(&(there.dev(), there.ino()))
+    {
         return Ok(());
     }
     for entry in fs::read_dir(at)? {
