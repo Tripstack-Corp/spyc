@@ -312,7 +312,7 @@ What `spyc -r` does with a tab saved as it started, naming no program:
 | The start's mark | The tab |
 |---|---|
 | says it got no further, and its spyc has gone | starts, once |
-| the same, its spyc replaced in its process by an `:upgrade` | starts, once |
+| the same, its spyc replaced in its process by an `:upgrade` | comes back ended, as a handover starts no tab: `^a R` starts it |
 | the same, its spyc not known to have gone (it was another machine's, say) | refused |
 | names a jar that was never asked, and has gone | starts, once |
 | says its jar was asked, and names no program | taken back from that jar, or refused |

@@ -429,7 +429,7 @@ does then depends on the program the tab had before:
   ended, and the tab's screen says it can't be restarted. That is a tab
   restored from a save that names no program (unless spyc noted that the
   start had begun nothing, as while a slow `spyc-jar` kept it waiting: then
-  `spyc -r` starts the tab), or one whose jar, not the one its
+  `spyc -r` starts the tab, and after an `:upgrade` `^a R` does), or one whose jar, not the one its
   session recorded, still ran as `spyc -r` began and had gone before spyc could
   take it back. The way out is `^a x`, which closes the tab, then `^a c` with
   the same command.

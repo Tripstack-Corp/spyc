@@ -152,7 +152,7 @@ impl App {
             crate::spyc_debug!("restore: the session it left part of isn't touched: {e:#}");
         }
         let record = (claim.record.take().filter(|_| leaves_some))
-            .map(|record| self.names_what_runs(record, read));
+            .map(|record| self.names_what_runs(*record, read));
         // Saved before the claim goes, so whoever wins it next reads the copy.
         let saved = self.save_what_a_restore_kept(leaves_some);
         if !(leaves_some && saved) {
@@ -317,7 +317,7 @@ pub(super) struct Holding {
     claim: Option<claim::Claim>,
     /// The session's file as it was once claimed, with none of what the
     /// starts' marks say since: the marks may go before it is written.
-    record: Option<Manifest>,
+    record: Option<Box<Manifest>>,
 }
 
 impl Holding {
@@ -508,7 +508,7 @@ fn claim_to_restore(read: &Manifest) -> Claiming {
         }
         _ => Claiming::Won(Holding {
             claim: Some(claim),
-            record,
+            record: record.map(Box::new),
         }),
     }
 }
@@ -620,7 +620,7 @@ mod tests {
                 panic!("premise: the claim is won");
             };
             let mut app = App::test_app(dir.path().to_path_buf());
-            let record = app.names_what_runs(held.record.take().expect("the file"), read);
+            let record = app.names_what_runs(*held.record.take().expect("the file"), read);
             let saved = || crate::state::sessions::saved(1).expect("the record");
             let named = [
                 ("again".to_string(), SavedProgramState::Running),

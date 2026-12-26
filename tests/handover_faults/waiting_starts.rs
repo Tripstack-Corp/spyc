@@ -104,6 +104,12 @@ fn a_project_whose_tab_waits_stays_and_its_tab_starts_once() {
     a.type_keys(b"\x01k n\x15");
     a.type_keys(format!("{}\r", beta.display()).as_bytes());
     a.wait_drawn("beta-files.txt");
+    // Opened, it may have the keys.
+    eventually(
+        "beta's own tab waits too",
+        || marks_of_waiting(&world).len() == 2,
+        || a.tail(),
+    );
     a.type_keys(b"\x01k:detach project alpha\r");
     a.wait_drawn("still starting");
     std::fs::write(&go, "").unwrap();
