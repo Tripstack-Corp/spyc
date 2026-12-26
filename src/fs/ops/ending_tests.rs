@@ -105,13 +105,17 @@ fn end_it(case: &str, dest: PathBuf) {
             one_more_in(&dest);
             signal(SIGHUP);
             std::thread::sleep(crate::patience::HANG_GUARD);
-            Ok(())
+            panic!("the signal waits for good");
         }),
         "never goes, a quit" => halfway(move || {
             one_more_in(&dest);
-            end_running();
-            // SAFETY: `_exit` runs nothing more.
-            unsafe { libc::_exit(0) }
+            std::thread::spawn(|| {
+                end_running();
+                // SAFETY: `_exit` runs nothing more.
+                unsafe { libc::_exit(0) }
+            });
+            std::thread::sleep(crate::patience::HANG_GUARD);
+            panic!("the quit waits for good");
         }),
         "a child" => halfway(move || {
             let before = folders(&dest);
