@@ -44,6 +44,7 @@ impl PagerView {
             picker_edit_cursor: None,
             streaming: false,
             more_above: false,
+            top_wanted: None,
             eof_in_content: false,
             wrap: true,
             alt_lines: None,

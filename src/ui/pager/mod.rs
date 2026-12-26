@@ -285,6 +285,8 @@ pub struct PagerView {
     pub streaming: bool,
     /// Lines are still to come above the first one ([`Self::set_more_above`]).
     pub more_above: bool,
+    /// Where `g` left the user before the first line had come.
+    top_wanted: Option<above::Place>,
     /// True when the last line of `lines` is already an EOF marker
     /// (appended by the capture-finish / task-viewer paths). When
     /// set, the render-time `[EOF]` push is suppressed so it doesn't

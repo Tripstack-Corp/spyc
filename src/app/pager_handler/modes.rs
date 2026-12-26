@@ -73,7 +73,11 @@ impl App {
                         // Flash inside the pager itself, not on the
                         // file-list status bar -- the user is looking
                         // at the pager, the message belongs there.
-                        view.flash = Some("no matches".into());
+                        view.flash = Some(if view.more_above {
+                            "no matches so far: older lines are still loading".into()
+                        } else {
+                            "no matches".into()
+                        });
                     } else if view.picker == Some(PickerKind::History)
                         && let Some(ref mut editor) = self.view.pending_history_pick
                     {
@@ -150,7 +154,7 @@ impl App {
                         let clamped = target.min(max);
                         view.picker_cursor = Some(clamped);
                         view.scroll = clamped.saturating_sub(2);
-                    } else {
+                    } else if !view.waits_for_the_rest(":N") {
                         // Regular pager: jump to line N, clamped to the
                         // last line — a jump past EOF would otherwise leave
                         // `scroll` past the end and blank the viewport.

@@ -628,6 +628,8 @@ mod tab_cwd;
 mod thinking_history;
 mod tiny_terminal_input;
 mod transcript_mermaid;
+mod transcript_newest_first;
+mod transcript_parts_land;
 mod unseen_ends;
 mod unseen_questions;
 mod upgrade_answers;

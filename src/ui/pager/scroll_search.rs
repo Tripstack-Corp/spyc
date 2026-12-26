@@ -190,6 +190,15 @@ impl PagerView {
         }
     }
 
+    /// Whether the last frame had more rows than the lines take, drawn from the
+    /// first one.
+    pub(super) fn leaves_rows_free(&self) -> bool {
+        let rows = self.last_viewport_h.get();
+        // A line takes a row at least, so a long view isn't measured.
+        let few = self.lines.len() < usize::from(rows);
+        self.columns <= 1 && few && !self.content_end(rows).fills
+    }
+
     fn clamp_scroll(&mut self, viewport_height: u16) {
         let max_scroll = self.scroll_max(viewport_height);
         if self.scroll > max_scroll {
@@ -618,7 +627,7 @@ impl PagerView {
             });
         }
         match &self.search {
-            Search::Off => None,
+            Search::Off => self.top_so_far().map(str::to_owned),
             Search::Typing { query, backward } => {
                 Some(format!("{}{query}_", search_sigil(*backward)))
             }
