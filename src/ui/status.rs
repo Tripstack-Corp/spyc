@@ -1136,6 +1136,124 @@ mod tests {
         assert!(shown && hidden, "shown={shown} hidden={hidden}");
     }
 
+    /// Three projects, the second in view, with these labels.
+    fn three_chips(labels: [&str; 3]) -> ProjectChips {
+        use crate::ui::project_chips::ProjectChip;
+        let chip = |i: usize| ProjectChip {
+            label: labels[i].into(),
+            attention: None,
+            active: i == 1,
+        };
+        ProjectChips {
+            chips: (0..3).map(chip).collect(),
+            pulse: Color::Red,
+        }
+    }
+
+    const LONG_PATH: &str = "/home/someone/src/a/long/path/to/somewhere";
+
+    /// A bar with every segment, its projects `chips`, `width` columns wide.
+    fn full_bar(chips: &ProjectChips, mono: bool, width: u16) -> StatusLine {
+        let theme = Theme {
+            mono,
+            ..Theme::default()
+        };
+        StatusBar {
+            project_home: Some("spyc"),
+            session_name: Some("SAFFRON_CUMIN"),
+            projects: Some(chips),
+            path: LONG_PATH,
+            suffix: "[picks:1]",
+            suffix_short: Some("[p:1]"),
+            git_info: Some("main*"),
+            agent_info: Some("claude:76422c62"),
+            theme: &theme,
+            plain_logo: true,
+            stderr_notice: None,
+            cooking: None,
+            teach_menu: false,
+        }
+        .build(Rect::new(0, 0, width, 1))
+    }
+
+    /// The labels are cut only once the bar is full: wherever the whole bar
+    /// fits, every segment is whole, and as it narrows the session, the long
+    /// suffix and the path's middle give way before any label does. The label
+    /// in view is whole until the others are at their shortest. Mono, which
+    /// has no place for them, leaves out git and the agent and keeps the
+    /// session.
+    #[test]
+    fn the_labels_are_whole_until_the_bar_is_full() {
+        let labels = ["water_cooler_cloud", "tripstack_platform", "fika"];
+        let chips = three_chips(labels);
+        for mono in [false, true] {
+            let widest = full_bar(&chips, mono, 400);
+            let need = widest.segments.last().expect("segments").end;
+            let (mut whole, mut cut) = (0, 0);
+            for width in (60..=400u16).rev() {
+                let text = line_text(&full_bar(&chips, mono, width).line);
+                let at = format!("mono={mono} width={width}: {text}");
+                let all = labels.iter().all(|l| text.contains(l));
+                if usize::from(width) >= need {
+                    whole += 1;
+                    assert!(all, "{at}");
+                    for part in ["SAFFRON_CUMIN", LONG_PATH, "[picks:1]"] {
+                        assert!(text.contains(part), "{part}: {at}");
+                    }
+                } else if !all {
+                    cut += 1;
+                    assert!(mono || !text.contains("SAFFRON_CUMIN"), "{at}");
+                    assert!(!text.contains("[picks:1]"), "{at}");
+                    assert!(!text.contains(LONG_PATH), "{at}");
+                    let path = text
+                        .split(['\u{e0b0}', ' '])
+                        .rfind(|s| s.contains("..."))
+                        .map_or(0, dw);
+                    assert!(path <= PATH_FLOOR, "{at}");
+                    let shortest = !text.contains("fika") || text.contains("w\u{2026}ud");
+                    assert!(text.contains(labels[1]) || shortest, "{at}");
+                }
+            }
+            assert!(whole > 0 && cut > 0, "mono={mono} whole={whole} cut={cut}");
+        }
+    }
+
+    /// At every width each chip's click area holds that chip's label and no
+    /// other, and a label of wide characters is cut between two of them.
+    #[test]
+    fn a_chips_click_area_is_where_its_label_is_drawn() {
+        use ratatui::buffer::Buffer;
+        let labels = ["日本語の仕事", "今日は雨です", "web-api-server"];
+        let chips = three_chips(labels);
+        let mut seen = 0;
+        for mono in [false, true] {
+            for width in 60..=300u16 {
+                let bar = full_bar(&chips, mono, width);
+                let area = Rect::new(0, 0, width, 1);
+                let mut buffer = Buffer::empty(area);
+                ratatui::widgets::Widget::render(Paragraph::new(bar.line), area, &mut buffer);
+                for span in &bar.segments {
+                    let StatusSegment::ProjectLabel(i) = span.segment else {
+                        continue;
+                    };
+                    let mut drawn = String::new();
+                    let mut x = span.start;
+                    while x < span.end {
+                        let symbol = buffer[(u16::try_from(x).expect("a column"), 0)].symbol();
+                        drawn.push_str(symbol);
+                        x += dw(symbol).max(1);
+                    }
+                    let drawn = drawn.trim();
+                    let (head, tail) = drawn.split_once('\u{2026}').unwrap_or((drawn, ""));
+                    let fits = labels[i].starts_with(head) && labels[i].ends_with(tail);
+                    assert!(fits && !drawn.is_empty(), "width={width} chip {i}: {drawn}");
+                    seen += 1;
+                }
+            }
+        }
+        assert!(seen > 1000, "{seen}");
+    }
+
     /// Mono draws the session first too: `SAFFRON_CUMIN web | spyc: path`.
     #[test]
     fn mono_draws_the_session_before_the_chips() {

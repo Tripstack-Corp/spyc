@@ -514,11 +514,11 @@ mod tests {
     }
 
     /// Where every chip doesn't fit whole, each keeps its chip, the longer
-    /// labels cut to one length in the middle, so siblings sharing a start
-    /// stay told apart; only below a cut of `MIN_CUT` columns do the chips
-    /// collapse, the label in view cut to fit.
+    /// labels cut in the middle, so siblings sharing a start stay told apart,
+    /// the one in view last; only below a cut of `MIN_CUT` columns do the
+    /// chips collapse, the label in view cut to fit.
     #[test]
-    fn a_middle_width_cuts_every_label_to_one_length() {
+    fn a_middle_width_cuts_the_label_in_view_last() {
         let theme = Theme::default();
         let c = chips(&[
             ("spyc", Some(Blocked), false),
@@ -539,8 +539,13 @@ mod tests {
             ("web-app", None, true),
             ("docs", None, false),
         ]);
-        let cut = text(&siblings.spans(25, 100, &theme));
-        assert_eq!(cut, format!("w\u{2026}pi   {t} w\u{2026}pp   {t} docs  "));
+        let at = |room| text(&siblings.spans(room, 100, &theme));
+        assert_eq!(at(28), format!("w\u{2026}api   {t} web-app   {t} docs  "));
+        assert_eq!(at(27), format!("w\u{2026}pi   {t} web-app   {t} docs  "));
+        assert_eq!(
+            at(25),
+            format!("w\u{2026}pi   {t} w\u{2026}app   {t} docs  ")
+        );
     }
 
     /// Projects are parted by a chevron, powerline's own between the parts of

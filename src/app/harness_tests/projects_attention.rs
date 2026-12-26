@@ -269,17 +269,19 @@ fn narrowing(t: &mut Four) {
     t.agent(3);
 }
 
-/// The chips get a third of the bar, all of them while they fit. Where they
+/// All the chips show while they fit beside the rest of the bar. Where they
 /// don't, none is dropped for another with something to say: they collapse
 /// together, so the segment's width doesn't follow its agents.
 #[test]
 fn a_narrow_bar_collapses_the_chips_together() {
     with_four(|t| {
         narrowing(t);
-        let wide = bar(&mut t.app, 120);
-        let every = "xproj ■ \u{e0b0} yproj   \u{e0b0} zproj ● \u{e0b1} vproj";
-        assert!(wide.contains(every), "{wide}");
-        let text = bar(&mut t.app, 100);
+        for width in [120, 80] {
+            let wide = bar(&mut t.app, width);
+            let every = "xproj ■ \u{e0b0} yproj   \u{e0b0} zproj ● \u{e0b1} vproj";
+            assert!(wide.contains(every), "{wide}");
+        }
+        let text = bar(&mut t.app, 60);
         assert!(text.contains("yproj 2/4 ■"), "{text}");
         assert!(!text.contains("vproj") && !text.contains("+1"), "{text}");
     });
