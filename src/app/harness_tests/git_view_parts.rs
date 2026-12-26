@@ -8,7 +8,6 @@ use crate::ui::diff_render::ROWS_LAID;
 
 use ratatui::style::Color;
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 const LINES: usize = 900;
 
@@ -17,8 +16,10 @@ fn source(version: usize) -> String {
         .map(|i| match i % 5 {
             0 => format!("/// Reads part {i}.\n"),
             1 => format!("pub fn part_{i}(limit_{version}: usize) -> usize {{\n"),
-            2 => "    let words = \"one, two and three words that make a line wrap in its half\";\n"
-                .to_owned(),
+            2 => {
+                "    let words = \"one, two and three words that make a line wrap in its half\";\n"
+                    .to_owned()
+            }
             3 => format!("    words.len() * {}\n", i * (version + 1)),
             _ => "}\n".to_owned(),
         })
@@ -74,28 +75,27 @@ fn step(app: &mut App) -> bool {
     app.drain_pending_git_view() | app.drain_pager_stream()
 }
 
-fn wait_until(what: &str, mut is: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while !is() {
-        assert!(Instant::now() < deadline, "{what}");
-        std::thread::sleep(Duration::from_millis(1));
-    }
+fn wait_until(what: &str, is: impl FnMut() -> bool) {
+    crate::patience::until(what, std::time::Duration::from_millis(1), is);
 }
 
 /// Open `kind` and take in its first rows, and nothing that lands after them.
 fn open(app: &mut App, kind: GitViewKind) {
     app.open_git_view(kind, "a view".into());
-    wait_until("the view never landed", || app.drain_pending_git_view());
+    wait_until("the view to land", || app.drain_pending_git_view());
     assert!(app.runtime.project().pager_stream.is_some());
 }
 
 /// Take in what lands until nothing more comes.
 fn finish(app: &mut App) {
-    wait_until("the colours never landed", || {
+    wait_until("the colours to land", || {
         let cooking = app.runtime.cooking.any();
         !step(app) && !cooking
     });
-    while step(app) {}
+    // One pass takes in no more than so many rows.
+    for _ in 0..20 {
+        step(app);
+    }
 }
 
 fn text(app: &App) -> Vec<String> {
@@ -171,5 +171,28 @@ fn a_part_that_lands_moves_no_place_selection_or_search() {
         finish(app);
         assert_eq!((place(app), text(app)), before);
         assert_ne!(colours(app), first, "the colours landed meanwhile");
+    });
+}
+
+/// A view whose colours are all in is laid out anew with them: `|` shows no
+/// plain rows on the way.
+#[test]
+fn a_new_layout_of_a_coloured_view_has_its_colours_at_once() {
+    with_repo(|app, root| {
+        open(app, diff(root));
+        finish(app);
+        let split = colours(app);
+        for unified in [true, false] {
+            let before = colours(app);
+            app.handle_key(key('|')).unwrap();
+            wait_until("the new layout to land", || {
+                step(app);
+                colours(app) != before
+            });
+            let at_once = colours(app);
+            finish(app);
+            assert_eq!(colours(app), at_once);
+            assert_eq!(at_once == split, !unified);
+        }
     });
 }

@@ -44,6 +44,14 @@ impl Cooking {
         CookingGuard(Arc::clone(&self.held))
     }
 
+    /// The same count, for what starts workers away from the [`App`].
+    pub fn share(&self) -> Self {
+        Self {
+            held: Arc::clone(&self.held),
+            since: None,
+        }
+    }
+
     /// Whether any worker is cooking.
     pub fn any(&self) -> bool {
         self.held.load(Ordering::Relaxed) > 0

@@ -12,11 +12,12 @@
 //! * [`DiffLayout::SideBySide`] — old on the left, new on the right, paired
 //!   and aligned; needs a viewport width to size its columns.
 //!
-//! Syntax highlighting reuses [`crate::ui::syntax::highlight_to_lines`]
-//! (syntect) — highlighted **once per side** (syntect is stateful across
-//! lines, so per-line calls would break multi-line strings/comments), then
-//! each line gets its `+`/`-` gutter and a non-destructive row-background
-//! tint overlaid (syntect sets only `fg`, so language colours survive).
+//! Syntax highlighting is [`crate::ui::syntax`]'s, **once per side** and from
+//! the top (syntect is stateful across lines, so a multi-line string or comment
+//! needs what is above it); each line gets its `+`/`-` gutter and a
+//! non-destructive row-background tint overlaid (syntect sets only `fg`, so
+//! language colours survive). It is slow, so a view is laid out plain first and
+//! its colours follow [piece by piece](pieces), in the same rows.
 //!
 //! Pure: `model + &Theme → lines`, no IO, no gix, no `&mut self`. Wired into
 //! the pager via the git-view session in `app/git_view_session.rs`.
@@ -27,11 +28,14 @@ use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
 use crate::config::Intraline;
-use crate::git::model::{CommitMeta, DiffKind, DiffModel, FileDiff, FileStatus, Hunk, LineOrigin};
+use crate::git::model::{CommitMeta, DiffKind, DiffModel, FileDiff, FileStatus, Hunk};
 use crate::ui::theme::Theme;
 
 mod intraline;
+pub mod pieces;
 mod split;
+
+use pieces::{FileColours, FilePlan, Look, Side, Unit};
 
 #[cfg(test)]
 thread_local! {
@@ -41,10 +45,14 @@ thread_local! {
 }
 
 /// Count one row laid out by this thread, for a test.
+#[cfg(test)]
 pub fn count_row() {
-    #[cfg(test)]
     ROWS_LAID.with(|n| n.set(n.get() + 1));
 }
+
+/// Only a test counts rows.
+#[cfg(not(test))]
+pub const fn count_row() {}
 
 /// How a diff is laid out in the pager.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,73 +63,38 @@ pub enum DiffLayout {
     SideBySide,
 }
 
-/// A diff's syntax highlight, computed once and reused across every
-/// layout/width re-render. syntect (in [`highlight_side`]) is by far the most
-/// expensive part of rendering a diff, and it depends only on the model — not
-/// on the theme (syntect carries its own palette; the diff wash/word colours are
-/// overlaid later) nor the width/layout. So the `|` layout toggle, `f`
-/// full-width toggle, and a terminal resize re-lay-out from this cache instead
-/// of re-highlighting up to [`crate::git::diff_model::MAX_DIFF_LINES`] lines
-/// each time. Index-aligned with `model.files`. Built from each file's
-/// [`highlight_file`]; the git-view worker highlights the files in parallel.
+/// Every file's colours, found in full: what a whole diff is laid out from at
+/// once, by the tests and the probe. A view finds them piece by piece.
 pub struct DiffHighlight {
-    files: Vec<FileHighlight>,
+    files: Vec<std::sync::Mutex<FileColours>>,
 }
 
 impl DiffHighlight {
     /// Assemble a highlight from each file's [`highlight_file`], in
     /// `model.files` order.
-    pub const fn from_files(files: Vec<FileHighlight>) -> Self {
-        Self { files }
-    }
-
-    /// Whether no file was highlighted.
-    #[cfg(test)]
-    pub const fn is_empty(&self) -> bool {
-        self.files.is_empty()
+    pub fn from_files(files: Vec<FileColours>) -> Self {
+        Self {
+            files: files.into_iter().map(std::sync::Mutex::new).collect(),
+        }
     }
 }
 
-/// One file's cached per-side highlight (`None` per side for an unknown
-/// language or a non-text kind — callers fall back to flat `+`/`-` text).
-pub struct FileHighlight {
-    new_hl: Option<Vec<Line<'static>>>,
-    old_hl: Option<Vec<Line<'static>>>,
-}
-
-/// Syntax-highlight every file in `model`, one after another, into a
-/// [`DiffHighlight`]: the tests' reference for the parallel build.
+/// Syntax-highlight every file in `model`, one after another.
 #[cfg(test)]
 pub fn highlight_diff(model: &DiffModel) -> DiffHighlight {
-    DiffHighlight {
-        files: model.files.iter().map(highlight_file).collect(),
-    }
+    DiffHighlight::from_files(model.files.iter().map(highlight_file).collect())
 }
 
-/// Highlight one file's two sides. Non-text kinds (binary / submodule / error)
-/// carry no highlight — the layout pass renders their one-line explanation.
-/// This is the expensive (syntect) half of rendering; [`render_diff_highlighted`]
-/// is the cheap width-dependent layout half that consumes the result. Files are
-/// independent, so a caller may highlight several at once.
-pub fn highlight_file(file: &FileDiff) -> FileHighlight {
-    let DiffKind::Text(hunks) = &file.kind else {
-        return FileHighlight {
-            new_hl: None,
-            old_hl: None,
-        };
-    };
-    let (new_text, old_text) = side_texts(hunks);
-    FileHighlight {
-        new_hl: highlight_side(file_name(file), &new_text),
-        old_hl: highlight_side(file_name(file), &old_text),
-    }
+/// Find all the colours of one file, at the default granularity.
+pub fn highlight_file(file: &FileDiff) -> FileColours {
+    let mut colours = FileColours::new(file, Intraline::default());
+    colours.find_all(file);
+    colours
 }
 
 /// Render-time knobs the app threads in from config. Bundled rather than passed
-/// as loose parameters: `render_show_highlighted` was already at seven
-/// arguments, so a second scalar would have pushed the whole chain over
-/// `clippy::too_many_arguments`.
-#[derive(Debug, Clone, Copy)]
+/// as loose parameters: a renderer has enough of those.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DiffOpts {
     /// `[pager] tab_width` — columns a `\t` expands to.
     pub tab_width: usize,
@@ -196,7 +169,7 @@ pub fn render_diff_opts(
 
 /// Lay out a diff at `width`/`layout` using a precomputed [`DiffHighlight`].
 /// `hl` must be `model`'s own highlight (index-aligned with
-/// `model.files`); a mismatched/short entry falls back to unhighlighted text.
+/// `model.files`); a missing entry falls back to unhighlighted text.
 pub fn render_diff_highlighted(
     model: &DiffModel,
     hl: &DiffHighlight,
@@ -205,37 +178,57 @@ pub fn render_diff_highlighted(
     width: usize,
     opts: DiffOpts,
 ) -> Vec<Line<'static>> {
+    let look = Look {
+        theme: theme.clone(),
+        layout,
+        width,
+        opts,
+    };
     let mut out = Vec::new();
+    lay_out_diff(model, &look.theme, &mut out, |i, file, out| {
+        let colours = hl.files.get(i).map(|colours| {
+            let mut colours = colours
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            colours.at(opts.intraline);
+            colours.find_all(file);
+            colours
+        });
+        pieces::lay_out_file(file, colours.as_deref(), &look, || false, out)
+    });
+    out
+}
+
+/// Lay out `model` below what `out` holds: `each` lays out one file, by its
+/// place in the diff, and stops the rest with `None`.
+pub fn lay_out_diff(
+    model: &DiffModel,
+    theme: &Theme,
+    out: &mut Vec<Line<'static>>,
+    mut each: impl FnMut(usize, &FileDiff, &mut Vec<Line<'static>>) -> Option<FilePlan>,
+) -> Option<Vec<FilePlan>> {
     if model.files.is_empty() {
         out.push(Line::styled("No changes.", theme.diff_meta_style()));
-        return out;
     }
+    let mut plans = Vec::with_capacity(model.files.len());
     for (i, file) in model.files.iter().enumerate() {
         if i > 0 {
             out.push(Line::default()); // blank separator between files
         }
-        let fhl = hl.files.get(i);
-        match layout {
-            DiffLayout::Unified => render_file_unified(file, fhl, theme, opts, &mut out),
-            DiffLayout::SideBySide => {
-                split::render_file_split(file, fhl, theme, width, opts, &mut out);
-            }
-        }
+        plans.push(each(i, file, out)?);
     }
-    if model.truncated {
+    if model.truncated && !model.files.is_empty() {
         out.push(Line::default());
         out.push(Line::styled(
             "… diff truncated (too large to display in full) …",
             theme.diff_meta_style(),
         ));
     }
-    out
+    Some(plans)
 }
 
 /// Render `git show <rev>`: the commit-metadata header block followed by the
-/// commit's diff in the chosen `layout`. A test convenience that highlights
-/// inline; production splits the highlight (once, off-thread) from
-/// [`render_show_highlighted`] (the cached-highlight variant).
+/// commit's diff in the chosen `layout`.
 #[cfg(test)]
 pub fn render_show(
     meta: &CommitMeta,
@@ -244,36 +237,13 @@ pub fn render_show(
     layout: DiffLayout,
     width: usize,
 ) -> Vec<Line<'static>> {
-    render_show_highlighted(
-        meta,
-        model,
-        &highlight_diff(model),
-        theme,
-        layout,
-        width,
-        DiffOpts::default(),
-    )
-}
-
-/// Lay out `git show <rev>` using a precomputed [`DiffHighlight`].
-pub fn render_show_highlighted(
-    meta: &CommitMeta,
-    model: &DiffModel,
-    hl: &DiffHighlight,
-    theme: &Theme,
-    layout: DiffLayout,
-    width: usize,
-    opts: DiffOpts,
-) -> Vec<Line<'static>> {
     let mut out = commit_header(meta, theme);
-    out.extend(render_diff_highlighted(
-        model, hl, theme, layout, width, opts,
-    ));
+    out.extend(render_diff(model, theme, layout, width));
     out
 }
 
 /// The `commit / Author / Date / message` header block for `show`.
-fn commit_header(meta: &CommitMeta, theme: &Theme) -> Vec<Line<'static>> {
+pub fn commit_header(meta: &CommitMeta, theme: &Theme) -> Vec<Line<'static>> {
     let mut out = vec![Line::styled(
         format!("commit {}", meta.id),
         theme.diff_file_style(),
@@ -306,65 +276,57 @@ fn commit_header(meta: &CommitMeta, theme: &Theme) -> Vec<Line<'static>> {
 
 // ── unified layout ──────────────────────────────────────────────────────
 
-fn render_file_unified(
-    file: &FileDiff,
-    hl: Option<&FileHighlight>,
+/// The unified rows of some of a file's `units`, plain where `colours` is
+/// `None`.
+fn unified_rows(
+    hunks: &[Hunk],
+    units: &[Unit],
+    colours: Option<&FileColours>,
     theme: &Theme,
-    opts: DiffOpts,
     out: &mut Vec<Line<'static>>,
 ) {
-    let Some(prep) = prepare_file(file, hl, theme, out) else {
-        return;
-    };
-    let (new_ref, old_ref) = (prep.new_hl, prep.old_hl);
-
-    let (mut oi, mut ni) = (0usize, 0usize);
-    for h in prep.hunks {
-        out.push(hunk_header_line(h, theme));
-        let intra = compute_intra(&h.lines, opts.intraline);
-        for (j, line) in h.lines.iter().enumerate() {
-            let row = match line.origin {
-                LineOrigin::Context => {
-                    let content =
-                        styled_content(pick(new_ref, ni, &line.text, theme, None), None, None);
-                    ni += 1;
-                    oi += 1;
-                    unified_row(' ', Style::default(), None, content)
-                }
-                LineOrigin::Add => {
-                    let word = word_hl(&intra[j], theme.diff_word_bg(true));
-                    let content = styled_content(
-                        pick(new_ref, ni, &line.text, theme, Some(true)),
-                        theme.diff_row_bg(true),
-                        word,
-                    );
-                    ni += 1;
-                    unified_row(
-                        '+',
-                        theme.diff_gutter_style(true),
-                        theme.diff_row_bg(true),
-                        content,
-                    )
-                }
-                LineOrigin::Remove => {
-                    let word = word_hl(&intra[j], theme.diff_word_bg(false));
-                    let content = styled_content(
-                        pick(old_ref, oi, &line.text, theme, Some(false)),
-                        theme.diff_row_bg(false),
-                        word,
-                    );
-                    oi += 1;
-                    unified_row(
-                        '-',
-                        theme.diff_gutter_style(false),
-                        theme.diff_row_bg(false),
-                        content,
-                    )
-                }
-            };
-            out.push(row);
-        }
+    for unit in units {
+        let row = match *unit {
+            Unit::Header(h) => hunk_header_line(&hunks[h as usize], theme),
+            Unit::Context { new, .. } => {
+                let content = side_content(hunks, new, false, None, colours, theme);
+                unified_row(' ', Style::default(), None, content)
+            }
+            Unit::Change { old, new } => {
+                let is_add = old.is_none();
+                let Some(side) = old.or(new) else { continue };
+                let content = side_content(hunks, side, !is_add, Some(is_add), colours, theme);
+                unified_row(
+                    if is_add { '+' } else { '-' },
+                    theme.diff_gutter_style(is_add),
+                    theme.diff_row_bg(is_add),
+                    content,
+                )
+            }
+        };
+        out.push(row);
     }
+}
+
+/// The styled text of `side`, a line of the old side or the new: in its syntax
+/// colours, else flat ones; washed, and its changed words marked, when it was
+/// added or removed (`change` is `Some(is_add)`).
+fn side_content(
+    hunks: &[Hunk],
+    side: Side,
+    is_old: bool,
+    change: Option<bool>,
+    colours: Option<&FileColours>,
+    theme: &Theme,
+) -> Vec<Span<'static>> {
+    let line = colours.and_then(|c| c.line(side, is_old));
+    let content = pick(line, side.text(hunks), theme, change);
+    let changed = colours.map_or(&[][..], |c| c.changed(side));
+    let (wash, word) = change.map_or((None, None), |is_add| {
+        let word = word_hl(changed, theme.diff_word_bg(is_add));
+        (theme.diff_row_bg(is_add), word)
+    });
+    styled_content(content, wash, word)
 }
 
 /// One unified row: a `marker` gutter glyph (in `row_bg`) + the already-styled
@@ -387,28 +349,14 @@ fn unified_row(
 
 // ── shared helpers ────────────────────────────────────────────────────────
 
-/// A text file's hunks plus borrowed references into the cached per-side
-/// highlight, ready for layout.
-struct PreparedFile<'a> {
-    hunks: &'a [Hunk],
-    /// New-side syntax highlight (context + adds), `None` if syntect didn't
-    /// recognize the language — callers fall back to flat `+`/`-` text.
-    new_hl: Option<&'a [Line<'static>]>,
-    /// Old-side syntax highlight (context + removes).
-    old_hl: Option<&'a [Line<'static>]>,
-}
-
 /// Shared prologue for both layouts: push the file header, then resolve the
 /// hunks. The non-text kinds (binary / submodule / error) push their
-/// one-line explanation and return `None`, signalling the caller to stop. The
-/// per-side highlight comes from the precomputed `hl` (see [`highlight_file`]);
-/// a missing entry falls back to unhighlighted `+`/`-` text.
+/// one-line explanation and return `None`, signalling the caller to stop.
 fn prepare_file<'a>(
     file: &'a FileDiff,
-    hl: Option<&'a FileHighlight>,
     theme: &Theme,
     out: &mut Vec<Line<'static>>,
-) -> Option<PreparedFile<'a>> {
+) -> Option<&'a [Hunk]> {
     out.push(file_header(file, theme));
     let hunks = match &file.kind {
         DiffKind::Text(hunks) => hunks,
@@ -442,55 +390,19 @@ fn prepare_file<'a>(
             return None;
         }
     };
-    Some(PreparedFile {
-        hunks,
-        new_hl: hl.and_then(|h| h.new_hl.as_deref()),
-        old_hl: hl.and_then(|h| h.old_hl.as_deref()),
-    })
+    Some(hunks)
 }
 
-/// Collect the new-side (context + adds) and old-side (context + removes)
-/// line texts across all hunks, in order — the inputs we highlight once each.
-fn side_texts(hunks: &[Hunk]) -> (Vec<&str>, Vec<&str>) {
-    let mut new_text = Vec::new();
-    let mut old_text = Vec::new();
-    for h in hunks {
-        for line in &h.lines {
-            match line.origin {
-                LineOrigin::Context => {
-                    new_text.push(line.text.as_str());
-                    old_text.push(line.text.as_str());
-                }
-                LineOrigin::Add => new_text.push(line.text.as_str()),
-                LineOrigin::Remove => old_text.push(line.text.as_str()),
-            }
-        }
-    }
-    (new_text, old_text)
-}
-
-/// Syntax-highlight one side's reconstructed text, returning one styled line
-/// per input line. `None` when syntect doesn't recognize the language (the
-/// caller then falls back to flat `+`/`-` coloured text).
-fn highlight_side(filename: &str, lines: &[&str]) -> Option<Vec<Line<'static>>> {
-    if lines.is_empty() {
-        return Some(Vec::new());
-    }
-    crate::ui::syntax::highlight_to_lines(filename, &lines.join("\n"))
-}
-
-/// The highlighted spans for logical line `idx` on a side, or a flat fallback
-/// span (using the +/- text colour for `kind = Some(is_add)`, plain for context
-/// `None`) when highlighting was unavailable or the index is past the end (the
-/// trailing-empty-line case).
+/// A line's highlighted spans, or a flat fallback span (using the +/- text
+/// colour for `kind = Some(is_add)`, plain for context `None`) when it has no
+/// highlighting: an unknown language, or one whose colours have yet to land.
 fn pick(
-    hl: Option<&[Line<'static>]>,
-    idx: usize,
+    hl: Option<&Line<'static>>,
     fallback: &str,
     theme: &Theme,
     kind: Option<bool>,
 ) -> Vec<Span<'static>> {
-    if let Some(line) = hl.and_then(|lines| lines.get(idx)) {
+    if let Some(line) = hl {
         return line.spans.clone();
     }
     let style = kind.map_or_else(Style::default, |is_add| theme.diff_text_style(is_add));
@@ -572,40 +484,6 @@ const fn word_hl(ranges: &[Range<usize>], bg: Option<Color>) -> Option<(&[Range<
         Some(c) if !ranges.is_empty() => Some((ranges, c)),
         _ => None,
     }
-}
-
-/// Per-line changed byte-ranges for a hunk: for each modified line (a removed
-/// line paired with its added counterpart within a change region), the byte
-/// ranges that differ in *that line's own text* — one per changed word, so an
-/// unchanged token between two changed ones stays unhighlighted. Context and
-/// unpaired add/remove lines get an empty list. Drives the word-level highlight.
-fn compute_intra(lines: &[crate::git::model::DiffLine], mode: Intraline) -> Vec<Vec<Range<usize>>> {
-    let mut out = vec![Vec::new(); lines.len()];
-    let mut i = 0;
-    while i < lines.len() {
-        if lines[i].origin == LineOrigin::Context {
-            i += 1;
-            continue;
-        }
-        let r_lo = i;
-        while i < lines.len() && lines[i].origin == LineOrigin::Remove {
-            i += 1;
-        }
-        let r_hi = i;
-        let a_lo = i;
-        while i < lines.len() && lines[i].origin == LineOrigin::Add {
-            i += 1;
-        }
-        let a_hi = i;
-        // Pair removes with adds 1:1; only paired lines get word ranges.
-        for k in 0..(r_hi - r_lo).min(a_hi - a_lo) {
-            let (old_r, new_r) =
-                intraline::intra_change_ranges(&lines[r_lo + k].text, &lines[a_lo + k].text, mode);
-            out[r_lo + k] = old_r;
-            out[a_lo + k] = new_r;
-        }
-    }
-    out
 }
 
 /// The path to use for syntax detection: the new path, else the old.

@@ -10,10 +10,13 @@
 //! Pure: `model + &Theme → lines`, no IO, no gix. Wired into the pager by
 //! PR 8b (via the git-view session in `app/git_view_session.rs`).
 
+use std::ops::Range;
+
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use crate::git::model::{BlameLine, BlameModel};
+use crate::ui::syntax::Highlighter;
 use crate::ui::theme::Theme;
 use crate::ui::{display_pad_right, display_truncate};
 
@@ -33,64 +36,90 @@ const BLAME_PALETTE: [Color; 6] = [
     Color::Rgb(0xf7, 0x76, 0x8e), // red
 ];
 
-/// Syntax-highlight a blame's file content once, into one styled line per file
-/// line — the expensive (syntect) half of rendering a blame. `None` when syntect
-/// doesn't recognize the language (callers fall back to flat text). Depends only
-/// on the model, so a re-render (`f` / resize) reuses it instead of re-running
-/// syntect; the git-view worker builds it off the main thread.
-pub fn highlight_blame(model: &BlameModel) -> Option<Vec<Line<'static>>> {
-    if model.lines.is_empty() {
-        return None;
-    }
-    // Highlight the full file once (syntect is stateful across lines).
-    let content = model
-        .lines
-        .iter()
-        .map(|l| l.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    crate::ui::syntax::highlight_to_lines(&model.path, &content)
-}
-
 /// Render a whole-file blame to styled lines: one line per file line, each a
-/// `short-id author date │ <highlighted content>` row. A test convenience that
-/// highlights inline; the git-view session splits [`highlight_blame`] (once,
-/// off-thread) from [`render_blame_highlighted`] so `f` / resize re-renders
-/// don't re-run syntect.
+/// `short-id author date │ <highlighted content>` row. A view lays its rows
+/// out plain first ([`blame_rows`]) and again as its colours are found.
 #[cfg(test)]
 pub fn render_blame(model: &BlameModel, theme: &Theme) -> Vec<Line<'static>> {
-    render_blame_highlighted(model, highlight_blame(model).as_deref(), theme)
+    let mut colours = BlameColours::new(model);
+    let all = 0..model.lines.len();
+    colours.advance(model, all.end);
+    let mut out = blame_rows(model, all, Some(&colours), theme);
+    out.extend(blame_note(model, theme));
+    out
 }
 
-/// Lay out a blame using a precomputed [`highlight_blame`] result. `hl` must be
-/// index-aligned with `model.lines` (one styled line per file line); a missing
-/// or short entry falls back to the raw line text.
-pub fn render_blame_highlighted(
-    model: &BlameModel,
-    hl: Option<&[Line<'static>]>,
-    theme: &Theme,
-) -> Vec<Line<'static>> {
-    if model.lines.is_empty() {
-        return vec![Line::styled("No blame data.", theme.diff_meta_style())];
+/// A blame's syntax colours, found from its first line on: syntect is stateful
+/// across lines.
+pub struct BlameColours {
+    /// `None` when syntect doesn't know the language, or has failed on a line.
+    highlighter: Option<Highlighter>,
+    lines: Vec<Line<'static>>,
+}
+
+impl BlameColours {
+    pub fn new(model: &BlameModel) -> Self {
+        let first = model.lines.first().map(|l| l.text.as_str());
+        Self {
+            highlighter: Highlighter::for_file(&model.path, first),
+            lines: Vec::new(),
+        }
     }
 
-    let mut out = Vec::with_capacity(model.lines.len());
-    for (i, bl) in model.lines.iter().enumerate() {
+    /// Find the colours of the lines before the `upto`th. `false` when syntect
+    /// fails on one: the file is then plain, the lines coloured already too.
+    pub fn advance(&mut self, model: &BlameModel, upto: usize) -> bool {
+        let Some(highlighter) = self.highlighter.as_mut() else {
+            return true;
+        };
+        for bl in model.lines.iter().take(upto).skip(self.lines.len()) {
+            let Some(line) = highlighter.line(&bl.text) else {
+                self.highlighter = None;
+                self.lines = Vec::new();
+                return false;
+            };
+            self.lines.push(line);
+        }
+        true
+    }
+
+    /// Whether every colour of the lines before the `upto`th is known.
+    pub const fn reach(&self, upto: usize) -> bool {
+        self.highlighter.is_none() || self.lines.len() >= upto
+    }
+}
+
+/// The rows of the file lines `range`, one each, plain where `colours` is
+/// `None`.
+pub fn blame_rows(
+    model: &BlameModel,
+    range: Range<usize>,
+    colours: Option<&BlameColours>,
+    theme: &Theme,
+) -> Vec<Line<'static>> {
+    let rows = range.map(|i| {
         super::diff_render::count_row();
+        let bl = &model.lines[i];
         let mut spans = vec![blame_gutter(bl, theme)];
-        match hl.and_then(|lines| lines.get(i)) {
+        match colours.and_then(|c| c.lines.get(i)) {
             Some(line) => spans.extend(line.spans.iter().cloned()),
             None => spans.push(Span::raw(bl.text.clone())),
         }
-        out.push(Line::from(spans));
-    }
-    if model.truncated {
-        out.push(Line::styled(
-            "… blame truncated (file too large to display in full)",
-            theme.diff_meta_style(),
-        ));
-    }
-    out
+        Line::from(spans)
+    });
+    rows.collect()
+}
+
+/// What a blame says below its lines: that there are none, or not all.
+pub fn blame_note(model: &BlameModel, theme: &Theme) -> Option<Line<'static>> {
+    let note = if model.lines.is_empty() {
+        "No blame data."
+    } else if model.truncated {
+        "… blame truncated (file too large to display in full)"
+    } else {
+        return None;
+    };
+    Some(Line::styled(note, theme.diff_meta_style()))
 }
 
 /// The fixed-width `short-id author date │ ` gutter span for one blame line.
