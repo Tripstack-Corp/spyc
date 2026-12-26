@@ -314,6 +314,7 @@ fn gallery_worker_miss_keeps_unsent_images_and_reports_only_for_its_live_popup()
         app.apply_image_outcomes();
         assert!(app.view.image_gallery.is_none());
         assert!(app.flash_text().unwrap().contains("no transcript"));
+        app.state.note_flash_drawn();
         app.state.flash_info("keep this status");
         app.file_image_outcome(image_ops::index_transcript(missing));
         app.apply_image_outcomes();

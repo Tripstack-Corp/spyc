@@ -807,7 +807,7 @@ fn a_ping_from_another_project_keeps_no_detail() {
         app.as_project(asking, |app| {
             hook(app, "blocked", &asking_with("Bash", input));
         });
-        app.settle_agent_activity(std::time::Instant::now(), &mut RunCtx::for_test());
+        ping(&mut app);
         let shown = app.flash_text().unwrap_or_default().to_owned();
         assert!(shown.contains("private-description"), "premise: {shown:?}");
         app.settle_events();
