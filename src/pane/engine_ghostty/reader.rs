@@ -8,13 +8,15 @@
 //! it was at `begin`.
 //!
 //! The terminal keeps one set of changed marks and `begin` clears them, so a
-//! terminal has one reader and a new terminal gets a new one.
+//! terminal has one reader and a new terminal gets a new one. A row whose soft
+//! wrap ended isn't always marked, so the wraps are not taken from here:
+//! `GhosttyScreen::read_wraps` has them from the terminal, each time.
 
 use super::super::engine::{CellStyle, Wide};
 use super::frame::Frame;
 use super::{
-    CellData, CellsData, RowData, RsData, RsRowData, content_tag_bg, default_style, ffi,
-    style_from, wide_from_raw,
+    CellData, CellsData, RsData, RsRowData, content_tag_bg, default_style, ffi, style_from,
+    wide_from_raw,
 };
 
 /// `rs`, `it` and `rc` are null if their constructor failed, which every
@@ -153,19 +155,6 @@ impl Reader {
         // filled from it and read. Every out pointer is a local of the type its
         // tag names.
         unsafe {
-            let mut raw: ffi::GhosttyRow = 0;
-            if ffi::ghostty_render_state_row_get(
-                self.it,
-                RsRowData::GHOSTTY_RENDER_STATE_ROW_DATA_RAW,
-                (&raw mut raw).cast(),
-            ) == spyc_vt_sys::SUCCESS
-            {
-                let _ = ffi::ghostty_row_get(
-                    raw,
-                    RowData::GHOSTTY_ROW_DATA_WRAP,
-                    (&raw mut row.wrapped).cast(),
-                );
-            }
             let mut rc = self.rc;
             if ffi::ghostty_render_state_row_get(
                 self.it,

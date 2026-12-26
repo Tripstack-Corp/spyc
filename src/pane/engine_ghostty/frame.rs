@@ -10,8 +10,6 @@ pub(super) struct Row {
     styles: Vec<CellStyle>,
     pub text: String,
     ends: Vec<usize>,
-    /// Does it continue into the next one (a soft wrap)?
-    pub wrapped: bool,
 }
 
 impl Row {
@@ -19,7 +17,6 @@ impl Row {
         self.styles.clear();
         self.text.clear();
         self.ends.clear();
-        self.wrapped = false;
     }
 
     /// The next cell, whose text is what `text` gained since the last.
@@ -55,6 +52,8 @@ impl Row {
 pub struct Frame {
     pub(super) rows: Vec<Row>,
     pub(super) cols: u16,
+    /// Per row: does it continue into the next one (a soft wrap)?
+    pub(super) wrapped: Vec<bool>,
     pub(super) cursor: (u16, u16),
     pub(super) cursor_hidden: bool,
     pub(super) modes: Modes,
@@ -150,7 +149,7 @@ impl TerminalScreen for Frame {
                 push_cell(&mut out, style, text);
             }
             // A soft wrap continues the line; only a hard end breaks it.
-            if r != er && !row.wrapped {
+            if r != er && !self.row_wrapped(r) {
                 out.push('\n');
             }
         }
@@ -158,7 +157,7 @@ impl TerminalScreen for Frame {
     }
 
     fn row_wrapped(&self, row: u16) -> bool {
-        self.rows.get(usize::from(row)).is_some_and(|r| r.wrapped)
+        self.wrapped.get(usize::from(row)).is_some_and(|w| *w)
     }
 
     // A frame is its visible rows only, with no history to move in.

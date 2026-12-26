@@ -87,7 +87,7 @@ mod seam_contract {
         let via_rs = reader.frame();
 
         assert_eq!(via_rs.size(), via_grid.size(), "geometry");
-        assert_eq!(via_rs.rows, via_grid.rows, "styles, text and wraps");
+        assert_eq!(via_rs.rows, via_grid.rows, "styles and text");
     }
 
     /// A scrolled-back view reads history, and the offset clamps to what
@@ -369,6 +369,7 @@ mod kept_rows {
         }
         let mut whole = Frame::default();
         e.screen().fill_from_grid_ref(&mut whole);
+        e.screen().read_wraps(&mut whole);
         e.screen().with_frame(|kept| {
             assert_eq!(kept.size(), whole.size(), "after {after}");
             for (y, (k, w)) in kept.rows.iter().zip(&whole.rows).enumerate() {

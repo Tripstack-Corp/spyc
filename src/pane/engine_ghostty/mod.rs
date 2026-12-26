@@ -382,7 +382,6 @@ impl GhosttyScreen {
         for (r, row) in frame.rows.iter_mut().enumerate() {
             let y = u32::try_from(base + r).unwrap_or(u32::MAX);
             row.clear();
-            row.wrapped = self.row_wrapped_at(y);
             for c in 0..cols {
                 let mut gr = empty_grid_ref();
                 // SAFETY: `t` is live, and `gr` is a writable grid ref.
@@ -437,16 +436,27 @@ impl GhosttyScreen {
         }
     }
 
-    fn row_wrapped_at(&self, y: u32) -> bool {
+    /// Read each row's soft wrap from the terminal. It is short: the wraps are
+    /// read under the pane's lock with every frame that changed.
+    fn read_wraps(&self, frame: &mut Frame) {
+        let (tag, base) = if self.view == 0 {
+            (GhosttyPointTag::GHOSTTY_POINT_TAG_ACTIVE, 0)
+        } else {
+            let base = self.history_rows_raw().saturating_sub(self.view);
+            (GhosttyPointTag::GHOSTTY_POINT_TAG_SCREEN, base)
+        };
+        let row = |r| u32::try_from(base + r).unwrap_or(u32::MAX);
+        frame.wrapped.clear();
+        frame
+            .wrapped
+            .extend((0..frame.rows.len()).map(|r| self.row_wrapped_at(point(tag, 0, row(r)))));
+    }
+
+    fn row_wrapped_at(&self, at: GhosttyPoint) -> bool {
         let mut gr = empty_grid_ref();
         // SAFETY: `t` is live, and `gr` is a writable grid ref.
-        if unsafe {
-            ffi::ghostty_terminal_grid_ref(
-                self.t,
-                point(GhosttyPointTag::GHOSTTY_POINT_TAG_SCREEN, 0, y),
-                &raw mut gr,
-            )
-        } != spyc_vt_sys::SUCCESS
+        if unsafe { ffi::ghostty_terminal_grid_ref(self.t, at, &raw mut gr) }
+            != spyc_vt_sys::SUCCESS
         {
             return false;
         }
@@ -485,6 +495,7 @@ impl GhosttyScreen {
             self.fill_from_grid_ref(frame);
             frame
         };
+        self.read_wraps(frame);
         frame.cursor = self.live_cursor_position();
         frame.cursor_hidden = self.live_hide_cursor();
         frame.modes = self.modes(false);
