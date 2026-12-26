@@ -2,8 +2,11 @@
 //! jar, so it ends half done. Every way out with someone to ask says so first, and
 //! one that another spyc asks for is refused.
 
+use std::path::{Path, PathBuf};
+
 use super::*;
 use crate::app::file_ops::FileOp;
+use crate::app::inventory_ops::{InventoryOp, YankSource};
 use crate::fork_lock::Fork as _;
 use crate::mcp_cmd::{McpResponse, ReleaseAnswer};
 
@@ -157,5 +160,115 @@ fn another_spyc_is_refused_while_a_copy_runs() {
                 "{told:?}"
             );
         }
+    });
+}
+
+const EXTRACTS: &str = "still running and would be cut short";
+
+fn copy_of(member: PathBuf, dest: PathBuf) -> Effect {
+    Effect::FileOp(FileOp::Copy {
+        paths: vec![member],
+        dest,
+    })
+}
+
+fn yank_of(member: PathBuf, _: PathBuf) -> Effect {
+    Effect::Inventory(InventoryOp::Yank {
+        sources: vec![YankSource::plain(member)],
+    })
+}
+
+/// An app with `pkg.zip` open, and an empty folder `dest` beside it.
+fn with_an_archive(check: impl FnOnce(&mut App, &Path)) {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    crate::state::with_state_root(&state, || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let archive = dir.join("pkg.zip");
+        std::fs::create_dir(dir.join("dest")).unwrap();
+        super::archive::build_zip(&archive);
+        let mut app = App::test_app(dir);
+        app.state.session_name = Some("ANISE".into());
+        super::archive::mount_inline(&mut app, &archive, &state.join("staging"));
+        check(&mut app, &archive);
+    });
+}
+
+/// Start `effect` of a member of `archive` and of `dest`, as the loop does.
+fn start(app: &mut App, archive: &Path, effect: fn(PathBuf, PathBuf) -> Effect) {
+    let effect = effect(archive.join("README.md"), archive.with_file_name("dest"));
+    match app.screen_archive_effect(effect) {
+        Some(Effect::FileOp(op)) => app.spawn_file_op(op),
+        Some(Effect::Archive(op)) => app.spawn_archive_op(op),
+        other => panic!("nothing runs: {other:?}"),
+    }
+}
+
+/// A copy or a yank out of an archive is that from its first member read on. The
+/// archive here is a pipe by then, which its worker waits for a writer of.
+#[test]
+fn each_way_out_asks_while_an_archive_is_read_for_a_copy_or_a_yank() {
+    type Started = fn(PathBuf, PathBuf) -> Effect;
+    let started: [(&str, Started); 2] = [("the copy to ", copy_of), ("the yank ", yank_of)];
+    for (what, effect) in started {
+        with_an_archive(|app, archive| {
+            std::fs::remove_file(archive).unwrap();
+            let made = std::process::Command::new(crate::fork_lock::tool("mkfifo"))
+                .arg(archive)
+                .fork_status();
+            assert!(made.unwrap().success(), "mkfifo");
+            let installed = archive.with_file_name("installed");
+            std::fs::write(&installed, "").unwrap();
+            app.runtime.started_from = crate::app::detach::BinaryStamp::of(&installed);
+            app.agree_to_installed();
+            start(app, archive, effect);
+
+            let mut asked = Vec::new();
+            let ways: [fn(&mut App); 3] = [App::quit_command, App::detach, App::upgrade];
+            for way in ways {
+                way(app);
+                asked.push(question(app));
+                app.state.mode = Mode::Normal;
+            }
+            let went = app.state.should_quit;
+            drop(
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(archive)
+                    .unwrap(),
+            );
+            crate::patience::until("it ends", std::time::Duration::from_millis(5), || {
+                app.apply_file_outcomes();
+                app.apply_archive_outcomes();
+                !app.runtime.cooking.any()
+            });
+            assert!(!went, "{what}: cut short unasked");
+            for asked in asked {
+                assert!(asked.starts_with(what), "{what}: {asked:?}");
+                assert!(asked.contains(EXTRACTS), "{what}: {asked:?}");
+            }
+            app.quit_command();
+            assert!(app.state.should_quit, "{what}: {:?}", question(app));
+        });
+    }
+}
+
+/// What a yank needed is out of the archive, and the loop hasn't seen so yet: the
+/// yank itself is still to come.
+#[test]
+fn a_quit_asks_between_a_yanks_extraction_and_its_save() {
+    with_an_archive(|app, archive| {
+        start(app, archive, yank_of);
+        let results = &mut app.runtime.archive_results;
+        crate::patience::until("the member", std::time::Duration::from_millis(1), || {
+            results.any(|_| true)
+        });
+        app.quit_command();
+        assert!(
+            question(app).starts_with("the yank "),
+            "{:?}",
+            question(app)
+        );
+        assert!(!app.state.should_quit);
     });
 }
