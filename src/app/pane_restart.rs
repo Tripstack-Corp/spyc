@@ -2,8 +2,11 @@
 //! picks its conversation back up, so updating an agent in a running tab is one
 //! key. The conversation is the one a session save records for the tab, and the
 //! command the one `spyc -r` rebuilds from that record, so a restart and a
-//! restore agree on both. A shell running an agent restarts as its shell: the
-//! agent's conversation isn't the shell's to resume.
+//! restore agree on both, but for a codex tab whose conversation spyc never
+//! learned (#2680): a restore has `codex resume --last` go on in the last one
+//! written, and a restart, beside the tabs that may have written it, starts
+//! fresh. A shell running an agent restarts as its shell: the agent's
+//! conversation isn't the shell's to resume.
 
 use super::pane_starts::Record;
 use super::pane_tabs::{TabSlot, between_read_and_start};
@@ -209,6 +212,8 @@ impl App {
         }
         let saved = self.saved_as_a_save_would(idx).ok_or("that tab is gone")?;
         let own_home = self.own_claude_home();
+        // `--last` is whichever tab's was written last (#2680).
+        let unlearned = kind == AgentKind::Codex && saved.agent_session_id.is_none();
         let plan =
             crate::agent::resume::reconstruct_saved_tab(&saved, &saved.cwd, own_home.as_deref());
         Ok(match plan.resume {
@@ -235,15 +240,21 @@ impl App {
                 fresh_because: None,
             },
             ResumeAction::None => {
-                let resumes = plan.command != crate::agent::resume::fresh_command(&saved);
+                let fresh = crate::agent::resume::fresh_command(&saved);
+                let resumes = plan.command != fresh && !unlearned;
+                let fresh_because = if resumes {
+                    None
+                } else if wraps {
+                    Some("it runs through its own command, which spyc adds no resume to")
+                } else {
+                    unlearned.then_some("spyc can't tell which conversation was its own")
+                };
                 Restart {
-                    command: plan.command,
+                    command: if resumes { plan.command } else { fresh },
                     claude_resume: None,
                     agent: true,
                     resumes,
-                    fresh_because: (!resumes && wraps).then(|| {
-                        "it runs through its own command, which spyc adds no resume to".into()
-                    }),
+                    fresh_because: fresh_because.map(Into::into),
                 }
             }
         })

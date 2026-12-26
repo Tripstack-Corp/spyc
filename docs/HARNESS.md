@@ -322,7 +322,7 @@ conversation started inside a shell isn't the shell's to resume.
 | agent | resume mechanism |
 |---|---|
 | **claude** | spyc spawns fresh, then **types `/resume <id>` into stdin** once the banner settles. The `--resume` CLI flag has a mount-crash regression, so the stdin route is deliberate, not a workaround for convenience. |
-| **codex** | baked into the spawn command — `codex resume <uuid>`, or `resume --last`. The uuid comes from the tab's *pinned* rollout claim, not from codex's exit banner, so a tab that was still running at quit resumes exactly too. |
+| **codex** | baked into the spawn command — `codex resume <uuid>`, or `resume --last`. The uuid comes from the tab's *pinned* rollout claim, not from codex's exit banner, so a tab that was still running at quit resumes exactly too. With no uuid a restore uses `--last`, the directory's last conversation, and `^a R` starts fresh, since that one may be another tab's. |
 | **agy** | baked into the spawn command — `--conversation <uuid>` for the conversation pinned to the tab: the one its status hook reported, or the one a `--conversation` launch named. With no pin, or a conversation agy never wrote, the tab restores as a fresh `agy`: `--continue` would resume the workspace's newest conversation, which another tab may own. |
 | **zot** | `--continue`. spyc doesn't capture a specific session path yet, so restore always continues the most recent. |
 
