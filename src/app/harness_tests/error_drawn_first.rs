@@ -63,6 +63,17 @@ fn the_notice_that_did_not_show_is_in_the_event_log() {
     });
 }
 
+/// An error still up as the loop starts is noted once.
+#[test]
+fn an_error_from_the_start_is_in_the_event_log_once() {
+    with_app(|app, _| {
+        app.state.flash_error(FAILED);
+        app.state.flash_info("a notice");
+        app.start_event_log();
+        assert_eq!(noted(app), [FAILED, "a notice"]);
+    });
+}
+
 /// The notices #2677 names, as the loop raises them.
 #[test]
 fn the_named_notices_leave_the_error() {
