@@ -93,32 +93,69 @@ fn the_newest_messages_show_however_long_the_conversation_is() {
     });
 }
 
-/// A reload while the old conversation loads ends that reading, and none of
-/// it lands in the new view. Nothing is left to wake an idle spyc.
+/// Read again (`r`) or with tool calls off (`t`) while the old conversation
+/// loads, the view ends that reading, and none of it lands in the new one.
+/// Nothing is left to wake an idle spyc.
 #[test]
 fn a_reload_takes_nothing_from_the_reading_it_replaces() {
+    for key in ['r', 't'] {
+        with_app(|app, dir| {
+            endless_conversation(app, dir);
+            open(app);
+            let path = conversation_file(dir);
+            let new = path.with_extension("new");
+            std::fs::write(&new, format!("{}\n", claude_user("a fresh start"))).unwrap();
+            std::fs::rename(&new, &path).unwrap();
+
+            press(app, KeyCode::Char(key));
+            drain_until(app, "both readings to end", |app| {
+                !app.runtime.cooking.any()
+            });
+            app.drain_pager_stream();
+            let lines = scrollback(app).lines.iter();
+            let lines: Vec<String> = lines.map(ToString::to_string).collect();
+            assert_eq!(lines, ["❯ a fresh start"], "{key}");
+            assert!(!scrollback(app).more_above);
+            assert!(app.runtime.project().scroll_stream.is_none());
+            assert!(!app.drain_pager_stream());
+        });
+    }
+}
+
+/// `T` to the terminal's own lines while the transcript loads ends that
+/// reading, and `T` back shows the newest messages again. With no such lines
+/// it says so, and the loading goes on.
+#[test]
+fn the_other_source_ends_the_reading_and_comes_back_to_it() {
     with_app(|app, dir| {
         endless_conversation(app, dir);
         open(app);
-        let path = conversation_file(dir);
-        let new = path.with_extension("new");
-        std::fs::write(&new, format!("{}\n", claude_user("a fresh start"))).unwrap();
-        std::fs::rename(&new, &path).unwrap();
+        press(app, KeyCode::Char('T'));
+        assert!(app.runtime.project().scroll_stream.is_some());
+        assert!(scrollback(app).more_above);
 
-        app.reload_pane_scroll_pager();
-        drain_until(app, "both readings to end", |app| {
-            !app.runtime.cooking.any()
-        });
-        app.drain_pager_stream();
-        let lines: Vec<String> = scrollback(app)
-            .lines
-            .iter()
-            .map(ToString::to_string)
-            .collect();
-        assert_eq!(lines, ["❯ a fresh start"]);
-        assert!(!scrollback(app).more_above);
+        let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+        let pane = tabs.active_mut();
+        pane.send_bytes("typed\r".repeat(60).as_bytes()).unwrap();
+        let mut patience = crate::patience::Patience::new("the terminal's lines");
+        while pane.with_screen_mut(crate::ui::scrollback::scrollback_len) == 0 {
+            pane.catch_up();
+            patience.tick(|| "nothing scrolled off the screen".to_owned());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        press(app, KeyCode::Char('T'));
+        // What the loop does once the pane has settled.
+        app.mount_terminal_scrollback();
+        drain_until(app, "the reading to end", |app| !app.runtime.cooking.any());
         assert!(app.runtime.project().scroll_stream.is_none());
-        assert!(!app.drain_pager_stream());
+        assert!(!scrollback(app).more_above);
+        assert!(!screen(app).contains("❯ prompt"));
+
+        press(app, KeyCode::Char('T'));
+        drain_until(app, "the newest messages to land", |app| {
+            !scrollback(app).streaming
+        });
+        assert!(screen(app).contains("❯ prompt 1999"));
     });
 }
 

@@ -845,6 +845,26 @@ struct TranscriptStream {
     _open: Arc<()>,
 }
 
+#[cfg(test)]
+impl App {
+    /// Mount `^a v`'s view with a worker's end in the test's hands, so that a
+    /// part lands just when the test sends it.
+    pub(super) fn hand_fed_transcript(&mut self) -> std::sync::mpsc::Sender<TranscriptPart> {
+        let id = self.runtime.next_stream_id;
+        self.runtime.next_stream_id += 1;
+        let title = " claude (transcript)".to_owned();
+        self.mount_stream_pager(PagerStreamMount::LowerPane { title }, id);
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.runtime.project_mut().scroll_stream = Some(Box::new(TranscriptStream {
+            id,
+            rx,
+            miss: "no transcript".to_owned(),
+            _open: Arc::default(),
+        }));
+        tx
+    }
+}
+
 impl PagerStream for TranscriptStream {
     fn id(&self) -> u32 {
         self.id
@@ -1682,5 +1702,54 @@ mod transcript_parts_tests {
         drop(tx);
         assert!(matches!(drain(&mut view), DrainOutcome::Finished));
         assert!(!view.lines.is_empty() && !view.more_above);
+    }
+
+    fn part(lines: &[&str], above: Option<usize>) -> TranscriptPart {
+        let mut doc = TranscriptDoc::default();
+        let lines = lines.iter().map(|line| (*line).to_owned().into());
+        doc.lines.extend(lines);
+        TranscriptPart { doc, above }
+    }
+
+    /// Nothing to show in what has been read: the view says so and waits, then
+    /// shows the first messages that come. When none do it closes.
+    #[test]
+    fn an_empty_first_part_says_that_older_lines_are_loading() {
+        for found in [true, false] {
+            let (mut view, tx, mut drain) = mounted();
+            tx.send(part(&[], None)).unwrap();
+            assert!(matches!(drain(&mut view), DrainOutcome::Changed));
+            let shown = screen(&view).concat();
+            assert!(shown.contains("still loading"), "{shown}");
+            assert!(!shown.contains("[EOF]"), "{shown}");
+            if found {
+                tx.send(part(&["a prompt"], Some(0))).unwrap();
+                assert!(matches!(drain(&mut view), DrainOutcome::Finished));
+                let shown = screen(&view).concat();
+                assert!(shown.contains("a prompt"), "{shown}");
+                assert!(!shown.contains("still loading"), "{shown}");
+            }
+            drop(tx);
+            if !found {
+                assert!(matches!(drain(&mut view), DrainOutcome::CloseInfo(_)));
+            }
+        }
+    }
+
+    /// A first part shorter than the screen leaves rows free, which the lines
+    /// above it then fill: the newest line stays at the bottom.
+    #[test]
+    fn older_lines_fill_the_screen_that_the_newest_left_free() {
+        let (mut view, tx, mut drain) = mounted();
+        tx.send(part(&["the newest"], None)).unwrap();
+        drain(&mut view);
+        screen(&view);
+        let older: Vec<String> = (0..50).map(|i| format!("older {i}")).collect();
+        let older: Vec<&str> = older.iter().map(String::as_str).collect();
+        tx.send(part(&older, Some(0))).unwrap();
+        assert!(matches!(drain(&mut view), DrainOutcome::Finished));
+        let shown = screen(&view);
+        assert!(shown[0].starts_with("older 3"), "{shown:#?}");
+        assert!(shown[18].starts_with("the newest"), "{shown:#?}");
     }
 }

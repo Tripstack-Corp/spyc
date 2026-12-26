@@ -387,3 +387,63 @@ fn records_come_whole_from_the_end() {
     }
     assert!(RecordsFromEnd::open(Path::new("/nonexistent/x.jsonl"), 1, 1, |_| false).is_none());
 }
+
+/// What an agent does for a long time without a word, `mb` of it: results
+/// written in minute 5 of the day, which a view with tool calls off (`t`)
+/// doesn't show.
+fn wordless(mb: usize) -> String {
+    let result = json!([{"type": "tool_result", "content": "x".repeat(4000)}]);
+    blocks("user", Some("2026-12-18T00:05:00Z"), result).repeat(mb * 256)
+}
+
+/// However much there is that the view doesn't show, the first part comes
+/// before the start of the file has been read: with the newest messages, or
+/// empty when none was among what has been read.
+#[test]
+fn a_part_comes_after_so_much_is_read_though_it_shows_little() {
+    let log = format!(
+        "{}\n",
+        json!({"type": "api-request", "body": "x".repeat(4000)})
+    );
+    let one_line = format!("{}\n", "x".repeat(24 << 20));
+    let fillers = [
+        ("results", wordless(24)),
+        ("records of no message", log.repeat(24 * 256)),
+        ("one long line", one_line),
+    ];
+    for (name, filler) in &fillers {
+        for last in ["", "last words"] {
+            let end = if last.is_empty() {
+                String::new()
+            } else {
+                prompt(9, last) + &wordless(1)
+            };
+            let file = file_of(&[prompt(0, "at the start"), filler.clone(), end].concat());
+            let (theme, tz) = (Theme::default(), jiff::tz::TimeZone::UTC);
+            let mut parts = Vec::new();
+            render_parts(
+                file.path(),
+                &look(&theme, &tz, false),
+                &|| true,
+                &mut |part| {
+                    if parts.is_empty() {
+                        assert_eq!(part.above, None, "{name}, {last:?}");
+                        assert_eq!(part.doc.is_empty(), last.is_empty(), "{name}");
+                        assert_eq!(part.doc.display_only.has_times(), !last.is_empty());
+                        let over = prompt(0, "AT THE START");
+                        file.as_file().write_all_at(over.as_bytes(), 0).unwrap();
+                    }
+                    parts.push(part);
+                },
+            );
+            assert!(parts.len() < 10, "{name}: {} parts", parts.len());
+            let mut text = text_of(&parts);
+            text.retain(|line| line.starts_with('❯'));
+            let mut want = vec!["❯ AT THE START".to_owned()];
+            if !last.is_empty() {
+                want.push(format!("❯ {last}"));
+            }
+            assert_eq!(text, want, "{name}");
+        }
+    }
+}
