@@ -9,7 +9,7 @@ use super::jumps::{land_all, navigate, open_b, serve};
 use super::ninth::{two_worktrees, worktree};
 use super::*;
 use crate::app::file_ops::FileOp;
-use crate::app::graveyard_ops::GraveyardOp;
+use crate::app::graveyard_ops::{GraveyardOp, run_graveyard_op};
 use crate::app::state::Side;
 use crate::app::worktree_ops::WorktreeAnswer;
 use crate::app::{Mode, View};
@@ -268,6 +268,17 @@ fn agent_picks(on: &mut Loop, pattern: &str) {
     serve(on, McpCommand::PickFiles { patterns }, None);
 }
 
+/// Answer a removal's question, and remove on this thread: a worker has no
+/// graveyard in a test.
+fn yes(on: &mut Loop) {
+    let yes = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::empty());
+    for effect in on.app.handle_input(Event::Key(yes)).unwrap() {
+        if let Effect::Graveyard(op) = effect {
+            on.app.file_graveyard_outcome(run_graveyard_op(op));
+        }
+    }
+}
+
 /// A copy, a move and a removal of what is picked in `a` end once an agent's
 /// `b` has the keyboard, with a pick of its own. Only `a`'s go.
 #[test]
@@ -280,7 +291,11 @@ fn an_operation_ends_the_picks_it_worked_on_and_no_others() {
             assert_eq!(picked(on, Side::Left), ["z.txt"], "premise");
             on_z_then_other(on, worktree, keys);
             agent_picks(on, "o.txt");
-            on.keys(answer);
+            if answer == "y" {
+                yes(on);
+            } else {
+                on.keys(answer);
+            }
             crate::patience::until("the operation", Duration::from_millis(5), || {
                 on.pass();
                 to.join("z.txt").exists() || !on.here.join("z.txt").exists()
@@ -364,7 +379,9 @@ fn removed_after(count: &str, gone: Option<&str>) -> (Vec<String>, String) {
             std::fs::remove_file(on.here.join(gone)).unwrap();
             on.app.state.refresh_listing();
         }
-        let names = match &d(on)[..] {
+        let mut effects = d(on);
+        effects.retain(|effect| !matches!(effect, Effect::SaveLearned(_)));
+        let names = match &effects[..] {
             [Effect::Graveyard(GraveyardOp::Archive { paths })] => {
                 let names = paths.iter().filter_map(|path| path.file_name());
                 let names = names.map(|name| name.to_string_lossy().into_owned());
