@@ -419,8 +419,8 @@ fn a_script_picks_in_the_folder_it_opened_though_b_is_opening() {
         // Never read, so it goes on opening.
         let mut want = Want::new(on.here.clone(), Seek::Folder, "");
         want.agents = true;
-        let state = &mut on.app.state;
-        let _read = state.begin_opening(Side::Right, want, std::time::Instant::now(), false);
+        let read = on.app.ask_for_folder_in(Side::Right, want);
+        assert!(read.is_some(), "premise");
         on.keys(":mine\n");
         let mut effects = ended(on);
         crate::patience::until("the folder", Duration::from_millis(1), || {
