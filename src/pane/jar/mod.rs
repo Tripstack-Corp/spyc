@@ -837,10 +837,10 @@ fn set_last_record_aside(socket: &Path, watch: Option<&Watch>) {
 /// inherits it does), saying on `:stderr` a jar that ended other than well,
 /// with its record (#1427). That line doesn't count as the record shown: the
 /// user may never open `:stderr`, so the record stays until a tab's note or
-/// `spyc --jars` names it.
+/// `spyc --jars` names it. With no thread to be had it is left to spyc's exit.
 fn reap(mut jar: spyc_jar::spawn::Child, socket: PathBuf) -> Option<JarProcess> {
     let process = process_of(jar.id());
-    std::thread::spawn(move || {
+    let _ = crate::threads::refusable(std::thread::Builder::new()).spawn(move || {
         if let Ok(status) = jar.wait()
             && !status.success()
         {

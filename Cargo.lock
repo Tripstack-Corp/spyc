@@ -4403,6 +4403,7 @@ dependencies = [
  "toml_edit",
  "trash",
  "two-face",
+ "unicode-normalization",
  "unicode-segmentation",
  "unicode-truncate",
  "unicode-width",

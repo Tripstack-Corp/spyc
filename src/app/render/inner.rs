@@ -12,9 +12,7 @@ use crate::ui::list_view::ListView;
 use crate::ui::pager;
 use crate::ui::status::StatusBar;
 
-use crate::app::{
-    App, FlashKind, FlashMessage, FrameLayout, Mode, View, path_basename_display, state,
-};
+use crate::app::{App, FlashKind, FlashMessage, FrameLayout, Mode, path_basename_display, state};
 
 /// What the prompt row shows: the open prompt, else a flash, else the
 /// chord-arming hint or a folder slow to open.
@@ -273,6 +271,35 @@ impl App {
         arming
             .or_else(|| self.folder_notice())
             .map(PromptRow::Waiting)
+    }
+
+    /// A frame was written: its flash has been drawn, unless something hid it.
+    pub(in crate::app) fn note_flash_drawn(&mut self) {
+        if self.flash_in_sight() {
+            self.state.note_flash_drawn();
+        }
+    }
+
+    /// Whether the flash was in the last frame: on its row, with no pager or
+    /// image over that.
+    fn flash_in_sight(&self) -> bool {
+        let Some(PromptRow::Flash(flash)) = self.prompt_row() else {
+            return false;
+        };
+        let rows = self.view.chrome_rows.borrow();
+        let holds = |row: &&crate::app::mouse::ChromeRow| matches!(&row.line.spans[..], [text] if text.content == flash.text);
+        let Some(row) = rows.iter().find(holds) else {
+            return false;
+        };
+        let (width, height) = self.view.term_size;
+        let covers = |pager: &pager::PagerView| {
+            let frame = ratatui::layout::Rect::new(0, 0, width, height);
+            let over = pager::pager_inner_area(frame, pager);
+            (over.y..over.y + over.height).contains(&row.y)
+        };
+        let pager = self.view.project().pager.as_ref();
+        self.view.image_view.is_none()
+            && !pager.is_some_and(|pager| self.modal_pager_open() && covers(pager))
     }
 
     /// Where the prompt row goes while a full-screen `V` editor or `D` pager
@@ -568,7 +595,7 @@ impl App {
                 rows: &self.view.project().cached_rows,
                 cursor: self.state.active_project().left.cursor.index,
                 view_top: self.state.active_project().left.cursor.view_top,
-                empty_marker: self.state.active_project().left.view == View::Dir,
+                empty_marker: self.state.active_project().left.lists_a_read_folder(),
                 focused: list_focused,
                 theme: &self.view.theme,
                 selection: self.list_selection_for(state::Side::Left),
@@ -643,7 +670,7 @@ impl App {
                         rows: &self.view.project().right_cached_rows,
                         cursor: right.cursor.index,
                         view_top: right.cursor.view_top,
-                        empty_marker: right.view == View::Dir,
+                        empty_marker: right.lists_a_read_folder(),
                         focused,
                         theme: &self.view.theme,
                         selection: self.list_selection_for(state::Side::Right),

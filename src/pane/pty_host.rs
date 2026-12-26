@@ -19,12 +19,12 @@ use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::thread;
 
 use portable_pty::{MasterPty, PtySize};
 use spyc_jar::proto::JarSignal;
 
 use super::PaneWake;
+use super::in_hand::InHand;
 
 #[cfg(test)]
 mod closed_tests;
@@ -265,6 +265,7 @@ impl PtyHost {
         // A test's program runs in the run's slot (`crate::test_jars`).
         #[cfg(test)]
         crate::test_jars::take_slot();
+        let reads = Self::reads()?;
         let (shell, mut shell_args) = crate::shell::pane_invocation(
             spec.command,
             spec.exec_replace,
@@ -316,7 +317,8 @@ impl PtyHost {
             }
             None => (None, spawn_unless_held(&spec, &argv, &env)?),
         };
-        let mut host = Self::running(spawned, (spec.rows, spec.cols), spec.debug_dump);
+        let size = (spec.rows, spec.cols);
+        let mut host = Self::running(reads, spawned, size, spec.debug_dump);
         host.launch_env = launch_env;
         host.forget = spec.forget.clone();
         if let Some(jar) = jar {
@@ -346,8 +348,9 @@ impl PtyHost {
 
     /// A host around a program already running in a jar, or a stand-in's.
     pub(crate) fn around_jar(j: super::jar::Jarred, size: (u16, u16)) -> anyhow::Result<Self> {
+        let reads = Self::reads()?;
         let (jar, spawned) = jar_parts(j)?;
-        let mut host = Self::running(spawned, size, false);
+        let mut host = Self::running(reads, spawned, size, false);
         if let Some(jar) = jar {
             host.set_jar(jar);
         }
@@ -384,8 +387,16 @@ impl PtyHost {
             })
     }
 
-    /// The host of a running program, its reader thread started.
+    /// The thread a host's reader will run on.
+    fn reads() -> anyhow::Result<InHand<Reads>> {
+        InHand::start(|(reader, tx, closed, no_taker, wake)| {
+            reader_loop(reader, &tx, &closed, &no_taker, &wake);
+        })
+    }
+
+    /// The host of a running program, its reader given to the thread `reads`.
     fn running(
+        reads: InHand<Reads>,
         (master, reader, input, child): Spawned,
         size: (u16, u16),
         debug_dump: bool,
@@ -406,7 +417,7 @@ impl PtyHost {
         let wake_reader = Arc::clone(&wake);
         let untaken = Arc::new(AtomicBool::new(false));
         let no_taker = Arc::clone(&untaken);
-        thread::spawn(move || reader_loop(reader, &tx, &closed_flag, &no_taker, &wake_reader));
+        reads.give((reader, tx, closed_flag, no_taker, wake_reader));
         Self {
             launch_env: None,
             jar: None,
@@ -877,6 +888,15 @@ type Spawned = (
     Box<dyn Read + Send>,
     InputWriter,
     Box<dyn portable_pty::Child + Send + Sync>,
+);
+
+/// What [`reader_loop`] works on.
+type Reads = (
+    Box<dyn Read + Send>,
+    Arc<mpsc::SyncSender<PtyEvent>>,
+    Arc<AtomicBool>,
+    Arc<AtomicBool>,
+    Arc<Mutex<Option<Wake>>>,
 );
 
 /// What a host keeps of its program's jar.

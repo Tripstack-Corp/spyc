@@ -846,6 +846,7 @@ fn created_worktree_outcome(
             mutated: true,
             open_path: open.then(|| path.to_path_buf()),
             removed: None,
+            leave_for: None,
             created_path: Some(path.to_path_buf()),
         },
         completion,

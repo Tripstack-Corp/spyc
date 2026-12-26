@@ -231,8 +231,7 @@ pub fn start_store() -> anyhow::Result<()> {
         rustix::process::getuid().as_raw(),
     );
     let sockets = dirs.last().cloned().unwrap_or_default();
-    super::store::start(root, source, sockets);
-    Ok(())
+    super::store::start(root, source, sockets)
 }
 
 /// The socket directories for these values of `XDG_RUNTIME_DIR` and

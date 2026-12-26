@@ -458,6 +458,7 @@ impl App {
             .inputs_read
             .load(std::sync::atomic::Ordering::Acquire);
         self.note_frame_drawn(inputs_seen);
+        self.note_flash_drawn();
         if self.view.show_activity && !activity_only {
             self.view.activity.live.draws += 1;
             self.view.activity.live.bytes +=

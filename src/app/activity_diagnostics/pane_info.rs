@@ -20,6 +20,7 @@ use crate::app::mcp_routing::PaneInfoScope;
 use crate::app::{App, Effect, Wake};
 use crate::mcp_cmd::McpResponse;
 use crate::state::sessions::AgentKind;
+use crate::threads;
 use crate::ui::pager::PagerView;
 
 /// What spyc knows of a tab without asking anything.
@@ -267,10 +268,14 @@ fn read_within(probes: Vec<Option<Probe>>, wait: Duration) -> Vec<Answer> {
         answers.push(match probe {
             Some(probe) => {
                 let tx = tx.clone();
-                std::thread::spawn(move || {
+                let thread = threads::refusable(std::thread::Builder::new());
+                let asked = thread.spawn(move || {
                     let _ = tx.send((index, read(&probe)));
                 });
-                Answer::Late(wait)
+                match asked {
+                    Ok(_) => Answer::Late(wait),
+                    Err(e) => Answer::Failed(threads::refused(&e)),
+                }
             }
             None => Answer::Unknown,
         });
@@ -427,7 +432,9 @@ impl App {
             return;
         }
         let cooking = self.start_cooking();
-        std::thread::spawn(move || {
+        let refusal = reply.clone();
+        let thread = threads::refusable(std::thread::Builder::new());
+        let started = thread.spawn(move || {
             let _cooking = cooking;
             let (facts, probes): (Vec<Facts>, Vec<Option<Probe>>) = asked.into_iter().unzip();
             let answers = read_within(probes, crate::mcp_cmd::PANE_INFO_WAIT);
@@ -435,6 +442,10 @@ impl App {
                 message: mcp_answer(&facts, &answers),
             });
         });
+        if let Err(e) = started {
+            let message = threads::refused(&e);
+            let _ = refusal.send(McpResponse::Error { message });
+        }
     }
 
     /// Pre-recv drain: fill in the `:pane-info` pager a landed read was for,

@@ -722,6 +722,107 @@ fn with_detail_on_it_stays_out_of_the_diagnostics() {
     });
 }
 
+/// Every file under `dir`, and what each holds.
+fn files_under(dir: &std::path::Path) -> Vec<(std::path::PathBuf, String)> {
+    let mut held = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            held.extend(files_under(&path));
+        } else {
+            let bytes = std::fs::read(&path).unwrap_or_default();
+            held.push((path, String::from_utf8_lossy(&bytes).into_owned()));
+        }
+    }
+    held
+}
+
+/// The message shows what the tool acts on, and nothing that is kept holds it:
+/// not `:events`, its log, the saved session or any other file of spyc's. The
+/// log says what kind of thing it was, and for which tool.
+#[test]
+fn with_detail_on_it_is_shown_and_never_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    crate::state::with_state_root(&state, || {
+        let mut app = detailed_claude(tmp.path());
+        app.state.session_name = Some("QUIET_NAME".into());
+        app.start_event_log();
+        let input = json!({"description":"private-description"});
+        hook(&mut app, "blocked", &asking_with("Bash", input));
+        let pinged = ping(&mut app).unwrap_or_default();
+        assert_eq!(pinged, "claude needs you: Bash · private-description");
+
+        app.state.active_project_mut().focus = state::Focus::FileList;
+        app.handle_key(key(' ')).unwrap();
+        app.handle_key(key('!')).unwrap();
+        let went = "tab 1: permission: Bash · private-description";
+        assert_eq!(app.flash_text(), Some(went), "Space ! shows it");
+        app.state.flash = None;
+        app.go_to_agent(app.state.active, 0);
+        assert_eq!(
+            app.flash_text(),
+            Some(went),
+            "and so does the board's Enter"
+        );
+
+        app.flush_events();
+        app.save_session();
+        app.write_context();
+        app.dispatch_command("events");
+        let events: Vec<String> = app.state.events.iter().map(|e| e.text.clone()).collect();
+        for said in ["claude needs you: Bash", "tab 1: permission: Bash"] {
+            assert!(events.iter().any(|e| e == said), "{said:?}: {events:#?}");
+        }
+        let pager = app.view.project().pager.as_ref().expect(":events is open");
+        let shown: Vec<String> = pager.lines.iter().map(ToString::to_string).collect();
+        assert!(!shown.join("\n").contains("private-"), "{shown:#?}");
+        let files = files_under(&state);
+        let log = files
+            .iter()
+            .find(|(path, _)| path.ends_with("events/QUIET_NAME.log"));
+        let (_, log) = log.expect("premise: the event log is written");
+        assert!(log.contains("claude needs you: Bash"), "{log}");
+        for (path, held) in &files {
+            assert!(!held.contains("private-"), "{}: {held}", path.display());
+        }
+        let context = std::fs::read_to_string(&app.view.project().context_path);
+        assert!(!context.unwrap_or_default().contains("private-"));
+    });
+}
+
+/// From another project the tab bar's note and its bell show it, and the log
+/// holds neither.
+#[test]
+fn a_ping_from_another_project_keeps_no_detail() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let mut app = detailed_claude(tmp.path());
+        let (asking, other) = (app.state.active, tmp.path().join("other"));
+        app.state.active_project_mut().config.notify.visual = true;
+        std::fs::create_dir(&other).unwrap();
+        let elsewhere = app.add_test_project(&other);
+        app.make_active(elsewhere);
+        let input = json!({"description":"private-description"});
+        app.as_project(asking, |app| {
+            hook(app, "blocked", &asking_with("Bash", input));
+        });
+        ping(&mut app);
+        let shown = app.flash_text().unwrap_or_default().to_owned();
+        assert!(shown.contains("private-description"), "premise: {shown:?}");
+        app.settle_events();
+        let events: Vec<String> = app.state.events.iter().map(|e| e.text.clone()).collect();
+        assert!(
+            events.iter().any(|e| e.contains("needs you: Bash")),
+            "{events:#?}"
+        );
+        assert!(
+            !events.iter().any(|e| e.contains("private-")),
+            "{events:#?}"
+        );
+    });
+}
+
 /// No tool input is held but the detail the option asks for: with it off, as
 /// by default, none on the tab's reports; on or off, none in its hook history.
 #[test]

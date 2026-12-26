@@ -428,7 +428,7 @@ impl Unwritten {
 fn unwritten_now(mount: &ArchiveMount) -> Vec<String> {
     let change_state = |change: &Change| {
         let at = match change {
-            Change::Added { inner } => Some(mount.staging_root.join(inner)),
+            Change::Added { inner } => Some(mount.staging_root.join(mount.journal.place_of(inner))),
             Change::Replaced { inner } => mount.index.get(inner).map(|e| mount.staging_path(e)),
             Change::Deleted { .. } | Change::Renamed { .. } => None,
         };
@@ -501,14 +501,16 @@ pub(super) fn note_of(archive: &Path, changes: &[Change]) -> String {
     lines.join("\n") + "\n"
 }
 
-/// The same of `mount`'s changes. One to a member extracted somewhere other than
-/// at its own name says where.
+/// The same of `mount`'s changes. One whose file is somewhere other than at its own
+/// name says where.
 fn note_in(mount: &ArchiveMount) -> String {
     let mut lines = vec![mount.archive().display().to_string(), String::new()];
     lines.extend(mount.journal.changes().iter().map(|change| {
         let said = said_change(change);
         let place = match change {
-            Change::Replaced { inner } => Some(mount.place_of(inner)).filter(|at| at != inner),
+            Change::Added { inner } | Change::Replaced { inner } => {
+                Some(mount.place_of(inner)).filter(|at| at != inner)
+            }
             _ => None,
         };
         place.map_or(said.clone(), |at| format!("{said} (in {})", at.display()))
