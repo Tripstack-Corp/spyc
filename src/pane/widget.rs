@@ -261,6 +261,23 @@ mod attribute_tests {
         }
     }
 
+    /// The block marks the cursor's cell and no other, and only on a focused
+    /// pane whose program shows its cursor on the main screen.
+    #[test]
+    fn the_cursor_block_is_on_the_cursors_cell_only() {
+        let reversed = |bytes: &[u8], focused| {
+            let buf = rendered(bytes, 3, 8, focused);
+            (0..3)
+                .flat_map(|y| (0..8).map(move |x| (x, y)))
+                .filter(|&(x, y)| modifiers_at(&buf, x, y).contains(Modifier::REVERSED))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(reversed(b"ab\r\ncd", true), [(2, 1)]);
+        assert_eq!(reversed(b"ab\r\ncd", false), []);
+        assert_eq!(reversed(b"ab\r\ncd\x1b[?25l", true), []);
+        assert_eq!(reversed(b"\x1b[?1049hab", true), []);
+    }
+
     /// SGR 2 reaches the buffer as `Modifier::DIM`.
     ///
     /// The adapter once read the attribute and dropped it (#452), so a child's
