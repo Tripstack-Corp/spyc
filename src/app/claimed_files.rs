@@ -153,9 +153,9 @@ fn before_glob(path: &Path) -> (PathBuf, PathBuf) {
     (before, after)
 }
 
-/// Read what a claim on `paths` covers, by an agent working in `cwd`. A
-/// relative path starts at its checkout's root, unless it is only in `cwd`. One
-/// still to be made is wherever its folder is, which may be both.
+/// Read what a claim on `paths` covers, by an agent working in `cwd`. Nothing
+/// says whether a relative path starts there or at the checkout's root, so it
+/// is wherever [`bases`] finds it, which may be both.
 fn covers(paths: &[String], cwd: &Path) -> Vec<Cover> {
     let cwd = real(cwd);
     let root = find_repo_root(&cwd).unwrap_or_else(|| cwd.clone());
@@ -170,35 +170,55 @@ fn covers(paths: &[String], cwd: &Path) -> Vec<Cover> {
             PathBuf::from(path)
         };
         let (before, glob) = before_glob(&path);
-        let only_in_cwd = |path: &Path| !root.join(path).exists() && cwd.join(path).exists();
-        let has_folder = |base: &PathBuf| base.join(&path).parent().is_some_and(Path::is_dir);
-        let one_name = |name| before_glob(Path::new(name)).1.as_os_str().is_empty();
-        let to_make = path.file_name().is_some_and(one_name) && !root.join(&path).exists();
-        let bases = if only_in_cwd(&path) || only_in_cwd(&before) {
-            vec![&cwd]
-        } else if to_make && has_folder(&cwd) {
-            let bases = [&root, &cwd].into_iter();
-            bases.filter(|base| has_folder(base)).collect()
-        } else {
-            vec![&root]
-        };
-        // The name as given first: a glob's characters may be a file's own, as
-        // in `app/[id]/page.tsx`.
-        for base in bases {
+        for base in bases(&path, &before, &root, &cwd) {
+            // The name as given first: a glob's characters may be a file's own,
+            // as in `app/[id]/page.tsx`.
             let named = base.join(&path);
-            for at in [real_name(&named), real(&named)] {
-                let place = Place::read(at);
-                let cover = place.whole_checkout().unwrap_or(Cover::Under(place));
+            let places = [real_name(&named), real(&named)].map(Place::read);
+            let mut own: Vec<Cover> = places
+                .into_iter()
+                .map(|place| place.whole_checkout().unwrap_or(Cover::Under(place)))
+                .collect();
+            if !glob.as_os_str().is_empty() {
+                own.extend(glob_cover(&Place::read(real(&base.join(&before))), &glob));
+            }
+            // The whole checkout holds what `cwd` would add, and is on no other
+            // worktree, as a folder of it would be.
+            let whole = own.contains(&Cover::Checkout(root.clone()));
+            for cover in own {
                 if !out.contains(&cover) {
                     out.push(cover);
                 }
             }
-            if !glob.as_os_str().is_empty() {
-                out.extend(glob_cover(&Place::read(real(&base.join(&before))), &glob));
+            if whole {
+                break;
             }
         }
     }
     out
+}
+
+/// The directories, of a checkout's `root` and the agent's `cwd`, that `path`
+/// may start from: those it is in, else, for one still to be made, those its
+/// folder is in, else those that have `before`, its part before a glob. The
+/// root when neither has any.
+fn bases<'a>(path: &Path, before: &Path, root: &'a Path, cwd: &'a Path) -> Vec<&'a Path> {
+    if path.is_absolute() || root == cwd {
+        return vec![root];
+    }
+    let having = |has: &dyn Fn(&Path) -> bool| -> Vec<&'a Path> {
+        [root, cwd].into_iter().filter(|base| has(base)).collect()
+    };
+    let is_glob = |name| !before_glob(Path::new(name)).1.as_os_str().is_empty();
+    let to_make = path.file_name().is_some_and(|name| !is_glob(name));
+    let mut found = having(&|base| base.join(path).exists());
+    if found.is_empty() && to_make {
+        found = having(&|base| base.join(path).parent().is_some_and(Path::is_dir));
+    }
+    if found.is_empty() {
+        found = having(&|base| base.join(before).exists());
+    }
+    if found.is_empty() { vec![root] } else { found }
 }
 
 /// What `glob` covers under `dir`. Every file of a checkout is the checkout.
