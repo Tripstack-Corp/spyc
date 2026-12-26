@@ -155,40 +155,6 @@ fn open(app: &mut App, root: &Path, what: What) {
     );
 }
 
-/// Which step of `show_model` fails on HEAD, by gix's own words.
-fn why(root: &Path) -> String {
-    let steps = || -> Result<(), Box<dyn std::error::Error>> {
-        let repo = gix::open(root)?;
-        let id = repo.rev_parse_single(gix::bstr::BStr::new("HEAD"))?;
-        let commit = repo.find_commit(id)?;
-        commit.author()?;
-        commit.message()?;
-        let tree = commit.tree()?;
-        let opts =
-            gix::diff::Options::default().with_rewrites(Some(gix::diff::Rewrites::default()));
-        repo.diff_tree_to_tree(None, Some(&tree), opts)?;
-        repo.diff_resource_cache_for_tree_diff()?;
-        Ok(())
-    };
-    steps().map_or_else(|e| format!("{e:?}"), |()| "every step works now".into())
-}
-
-/// HEAD's commit. Says so when the first look at it fails and a later one doesn't.
-fn shown_commit(root: &Path) -> (crate::git::model::CommitMeta, crate::git::model::DiffModel) {
-    for look in 0..20 {
-        if let Some(found) = diff_model::show_model(root, "HEAD") {
-            if look > 0 {
-                println!("CV3 HEAD was shown at look {look} only");
-            }
-            return found;
-        }
-        println!("CV3 HEAD can't be shown: {}", why(root));
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    let log = run_git(root, &["log", "-3", "--stat=60"]);
-    panic!("HEAD can't be shown; git says {log}")
-}
-
 /// What the whole view is when it is laid out and coloured at once.
 fn whole(app: &App, root: &Path, what: What, split: bool, full: bool) -> Vec<Line<'static>> {
     let theme = app.view.theme.clone();
@@ -215,7 +181,7 @@ fn whole(app: &App, root: &Path, what: What, split: bool, full: bool) -> Vec<Lin
     match what {
         What::Diff => diff(&diff_model::diff_head_to_worktree(root, &[]).unwrap()),
         What::Show => {
-            let (meta, model) = shown_commit(root);
+            let (meta, model) = diff_model::show_model(root, "HEAD").expect("HEAD is there");
             let mut out = commit_header(&meta, &theme);
             out.extend(diff(&model));
             out
@@ -317,7 +283,7 @@ fn check_view_3_random_keys_leave_the_view_whole() {
             app.handle_key(key('q')).unwrap();
             assert!(app.view.project().pager.is_none());
         }
-        println!("CV3 random: {views} views, {steps} steps, all whole");
+        assert!(views == 60 && steps > 600, "{views} views, {steps} steps");
     });
 }
 
@@ -345,87 +311,5 @@ fn check_view_3_one_view_after_another_is_never_mixed() {
         assert_eq!(shown(app), whole[0]);
         assert!(app.runtime.project().pager_stream.is_some());
         assert!(!app.runtime.cooking.any(), "nothing works at rest");
-    });
-}
-
-/// `|`, then a selection begun before the new layout lands: which rows does the
-/// copy have? Prints, since the base laid out at once and had no such time.
-#[test]
-fn check_view_3_a_selection_begun_before_the_new_layout() {
-    with_repo(|app, root| {
-        open(app, root, What::Diff);
-        finish(app);
-        for c in "GkkkkkVV".chars() {
-            app.handle_key(key(c)).unwrap();
-        }
-        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
-            .unwrap();
-        for c in "|VVj".chars() {
-            app.handle_key(key(c)).unwrap();
-        }
-        let marked = |app: &App| {
-            let view = pager(app);
-            let v = view.visual.as_ref().unwrap();
-            let rows = shown(app);
-            let to = (v.anchor.max(v.cursor) + 1).min(rows.len());
-            let from = v.anchor.min(v.cursor).min(to);
-            (v.anchor, rows.len(), plain(&rows[from..to]))
-        };
-        let before = marked(app);
-        finish(app);
-        let after = marked(app);
-        println!("CV3 selection before {before:?}\n    after {after:?}");
-        println!("CV3 selection keeps its text: {}", before.2 == after.2);
-    });
-}
-
-/// `/` before the new layout lands: does the match still hold the word?
-#[test]
-fn check_view_3_a_search_begun_before_the_new_layout() {
-    with_repo(|app, root| {
-        open(app, root, What::Diff);
-        finish(app);
-        for late in [false, true] {
-            let search = |app: &mut App| {
-                for c in "/only_here".chars() {
-                    app.handle_key(key(c)).unwrap();
-                }
-                let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
-                app.handle_key(enter).unwrap();
-                for _ in 0..9 {
-                    app.handle_key(key('n')).unwrap();
-                }
-            };
-            if late {
-                app.handle_key(key('|')).unwrap();
-                search(app);
-            } else {
-                search(app);
-                app.handle_key(key('|')).unwrap();
-            }
-            finish(app);
-            let at = pager(app).current_match_line().unwrap();
-            let row = plain(&shown(app)).get(at).cloned().unwrap_or_default();
-            println!(
-                "CV3 search {} the |: its line has the word {}",
-                if late { "after" } else { "before" },
-                row.contains("only_here")
-            );
-        }
-    });
-}
-
-/// Whether a commit that is there can always be shown, one look after another.
-#[test]
-fn check_view_3_a_commit_is_shown_every_time() {
-    with_repo(|_, root| {
-        let failed = (0..300).filter(|_| {
-            let none = diff_model::show_model(root, "HEAD").is_none();
-            if none {
-                println!("CV3 HEAD can't be shown: {}", why(root));
-            }
-            none
-        });
-        println!("CV3 show failed {} times of 300", failed.count());
     });
 }
