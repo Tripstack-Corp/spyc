@@ -71,19 +71,25 @@ fn class_of(c: char) -> Class {
 /// Byte ranges of `s`'s tokens, contiguous and covering, so a token-index range
 /// maps back to a byte range exactly.
 ///
+/// It stops one past [`max_tokens`], as such a line gets no highlight.
+///
 /// [`Intraline::Char`] yields one range per grapheme cluster;
 /// [`Intraline::Word`] yields runs of word chars, runs of whitespace, and one
 /// range per punctuation char.
 fn tokenize(s: &str, mode: Intraline) -> Vec<Range<usize>> {
+    let most = max_tokens(mode) + 1;
     if mode == Intraline::Char {
         return s
             .grapheme_indices(true)
+            .take(most)
             .map(|(i, g)| i..i + g.len())
             .collect();
     }
     let mut out = Vec::new();
     let mut it = s.char_indices().peekable();
-    while let Some((start, c)) = it.next() {
+    while out.len() < most
+        && let Some((start, c)) = it.next()
+    {
         let class = class_of(c);
         let mut end = start + c.len_utf8();
         if class != Class::Punct {

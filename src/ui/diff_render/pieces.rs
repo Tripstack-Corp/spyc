@@ -171,8 +171,15 @@ impl SideColours {
     }
 
     /// Colour this side's lines before its `upto`th. `false` when syntect
-    /// fails on one: the side is then plain, those coloured already too.
-    fn advance(&mut self, hunks: &[Hunk], old: bool, upto: usize) -> bool {
+    /// fails on one: the side is then plain, those coloured already too. Also
+    /// `false` once `stopped`, which keeps those.
+    fn advance(
+        &mut self,
+        hunks: &[Hunk],
+        old: bool,
+        upto: usize,
+        stopped: &dyn Fn() -> bool,
+    ) -> bool {
         let Some(highlighter) = self.highlighter.as_mut() else {
             return true;
         };
@@ -184,6 +191,9 @@ impl SideColours {
                 self.next = (self.next.0 + 1, 0);
                 continue;
             };
+            if stopped() {
+                return false;
+            }
             self.next.1 += 1;
             if !on_side(line.origin, old) {
                 continue;
@@ -245,16 +255,21 @@ impl FileColours {
     /// Find every colour of `file`, whose colours these are.
     pub fn find_all(&mut self, file: &FileDiff) {
         let units = units(hunks(file), DiffLayout::Unified);
-        if !self.advance(hunks(file), &units) {
+        if !self.advance(hunks(file), &units, &|| false) {
             // A side that failed is plain now, which leaves the other.
-            self.advance(hunks(file), &units);
+            self.advance(hunks(file), &units, &|| false);
         }
     }
 
     /// Find the colours of `units`, and of all before them. `false` when
-    /// syntect failed on a side, whose lines are then plain from the first.
-    fn advance(&mut self, hunks: &[Hunk], units: &[Unit]) -> bool {
+    /// syntect failed on a side, whose lines are then plain from the first, or
+    /// once `stopped`, asked before each line: a piece of long lines takes
+    /// seconds.
+    fn advance(&mut self, hunks: &[Hunk], units: &[Unit], stopped: &dyn Fn() -> bool) -> bool {
         for &unit in units {
+            if stopped() {
+                return false;
+            }
             if let Unit::Change { old, new } = unit {
                 for (side, is_old) in [(old, true), (new, false)] {
                     if let Some(side) = side {
@@ -264,8 +279,8 @@ impl FileColours {
             }
         }
         let (old, new) = reach(units);
-        let old = self.old.advance(hunks, true, old);
-        let new = self.new.advance(hunks, false, new);
+        let old = self.old.advance(hunks, true, old, stopped);
+        let new = self.new.advance(hunks, false, new, stopped);
         old && new
     }
 
@@ -395,16 +410,18 @@ pub fn lay_out_file(
 
 /// The rows of `file`'s piece `at` in its colours, which `colours` is taken as
 /// far as. `None` when syntect failed on the way: the file's pieces before
-/// this one have colours that no longer stand.
+/// this one have colours that no longer stand. Also `None` once `stopped`,
+/// with the colours found so far kept.
 pub fn colour_piece(
     file: &FileDiff,
     plan: &FilePlan,
     at: usize,
     colours: &mut FileColours,
     look: &Look,
+    stopped: &dyn Fn() -> bool,
 ) -> Option<Vec<Line<'static>>> {
     let units = plan.pieces[at].units.clone();
-    if !colours.advance(hunks(file), &plan.units[units.clone()]) {
+    if !colours.advance(hunks(file), &plan.units[units.clone()], stopped) {
         return None;
     }
     let mut out = Vec::with_capacity(plan.pieces[at].rows.len());
@@ -540,7 +557,8 @@ mod tests {
                 let mut colours = FileColours::new(file, look.opts.intraline);
                 for (at, piece) in plan.pieces.iter().enumerate() {
                     assert!(!piece.coloured);
-                    let rows = colour_piece(file, plan, at, &mut colours, &look).unwrap();
+                    let rows =
+                        colour_piece(file, plan, at, &mut colours, &look, &|| false).unwrap();
                     assert_eq!(rows.len(), piece.rows.len(), "{look:?}");
                     view.splice(piece.rows.clone(), rows);
                     first += 1;
@@ -572,7 +590,7 @@ mod tests {
         let look = looks.next().unwrap();
         let mut colours = FileColours::new(file, look.opts.intraline);
         let plan = lay_out_file(file, None, &look, || false, &mut Vec::new()).unwrap();
-        assert!(colour_piece(file, &plan, 0, &mut colours, &look).is_some());
+        assert!(colour_piece(file, &plan, 0, &mut colours, &look, &|| false).is_some());
         for look in std::iter::once(look).chain(looks) {
             let mut rows = Vec::new();
             let plan = lay_out_file(file, Some(&colours), &look, || false, &mut rows).unwrap();
@@ -584,7 +602,8 @@ mod tests {
         }
         let mut word = FileColours::new(file, Intraline::Word);
         word.at(Intraline::Word);
-        assert!(colour_piece(file, &plan, 0, &mut word, &looks_at(Intraline::Word)).is_some());
+        let by_word = looks_at(Intraline::Word);
+        assert!(colour_piece(file, &plan, 0, &mut word, &by_word, &|| false).is_some());
         assert!(word.changed.iter().any(Option::is_some));
         word.at(Intraline::Char);
         assert!(word.changed.iter().all(Option::is_none));
@@ -602,9 +621,69 @@ mod tests {
         };
         let mut colours = FileColours::new(&file, Intraline::Char);
         let plan = lay_out(&colours);
-        assert!(colour_piece(&file, &plan, 0, &mut colours, &look).is_some());
+        assert!(colour_piece(&file, &plan, 0, &mut colours, &look, &|| false).is_some());
         let coloured = lay_out(&colours).pieces.into_iter().map(|p| p.coloured);
         assert_eq!(coloured.collect::<Vec<_>>(), [true, false, false]);
+    }
+
+    /// A closed view's worker stops at the next line and not at the next piece,
+    /// and what it found holds: gone on with, the piece comes out whole.
+    #[test]
+    fn a_stopped_piece_ends_at_its_next_line() {
+        let changed: Vec<String> = (0..PIECE_UNITS)
+            .map(|i| format!("{}let v{i} = \"{i}\";", ["-", "+"][i % 2]))
+            .collect();
+        let file = file("long.rs", vec![hunk(&changed)]);
+        let look = looks_at(Intraline::Char);
+        let plan = lay_out_file(&file, None, &look, || false, &mut Vec::new()).unwrap();
+        let mut colours = FileColours::new(&file, Intraline::Char);
+        let asked = std::cell::Cell::new(0);
+        // Past the changed words of the piece, which are found first.
+        let stopped = || {
+            asked.set(asked.get() + 1);
+            asked.get() > PIECE_UNITS + 10
+        };
+        assert!(colour_piece(&file, &plan, 0, &mut colours, &look, &stopped).is_none());
+        assert_eq!(
+            asked.get(),
+            PIECE_UNITS + 12,
+            "once more for the other side"
+        );
+        let found = colours.old.lines.len();
+        assert!((1..=10).contains(&found), "{found} lines");
+        assert!(colours.old.highlighter.is_some(), "it didn't fail");
+
+        let mut calm = FileColours::new(&file, Intraline::Char);
+        let calm = colour_piece(&file, &plan, 0, &mut calm, &look, &|| false);
+        let rest = colour_piece(&file, &plan, 0, &mut colours, &look, &|| false);
+        assert!(calm.is_some() && rest == calm);
+        let at_once = colour_piece(&file, &plan, 0, &mut colours, &look, &|| true);
+        assert!(at_once.is_none());
+    }
+
+    /// A minified file's one line is text and no more: no colours, no changed
+    /// words, and no stop inside it that a closed view would wait for.
+    #[test]
+    fn a_line_of_thousands_of_words_stays_plain_in_a_diff() {
+        let long = |name: &str| format!("let {name} = [1, 2, 3]; ").repeat(1_000);
+        let hunk = hunk(&[
+            "-let a = 1;".to_owned(),
+            format!("-{}", long("a")),
+            "+let a = 2;".to_owned(),
+            format!("+{}", long("b")),
+        ]);
+        let file = file("min.js", vec![hunk]);
+        let look = looks_at(Intraline::Char);
+        let plan = lay_out_file(&file, None, &look, || false, &mut Vec::new()).unwrap();
+        let mut colours = FileColours::new(&file, Intraline::Char);
+        let rows = colour_piece(&file, &plan, 0, &mut colours, &look, &|| false).unwrap();
+        // The hunk's header, then a gutter and the text's spans.
+        let spans: Vec<usize> = rows[1..].iter().map(|r| r.spans.len()).collect();
+        assert!(
+            spans[0] > 3 && spans[2] > 3,
+            "a short line has colours: {spans:?}"
+        );
+        assert_eq!((spans[1], spans[3]), (2, 2));
     }
 
     fn looks_at(intraline: Intraline) -> Look {

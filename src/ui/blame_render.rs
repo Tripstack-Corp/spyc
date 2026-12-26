@@ -43,7 +43,7 @@ const BLAME_PALETTE: [Color; 6] = [
 pub fn render_blame(model: &BlameModel, theme: &Theme) -> Vec<Line<'static>> {
     let mut colours = BlameColours::new(model);
     let all = 0..model.lines.len();
-    colours.advance(model, all.end);
+    colours.advance(model, all.end, &|| false);
     let mut out = blame_rows(model, all, Some(&colours), theme);
     out.extend(blame_note(model, theme));
     out
@@ -68,11 +68,15 @@ impl BlameColours {
 
     /// Find the colours of the lines before the `upto`th. `false` when syntect
     /// fails on one: the file is then plain, the lines coloured already too.
-    pub fn advance(&mut self, model: &BlameModel, upto: usize) -> bool {
+    /// Also `false` once `stopped`, asked before each line, which keeps those.
+    pub fn advance(&mut self, model: &BlameModel, upto: usize, stopped: &dyn Fn() -> bool) -> bool {
         let Some(highlighter) = self.highlighter.as_mut() else {
             return true;
         };
         for bl in model.lines.iter().take(upto).skip(self.lines.len()) {
+            if stopped() {
+                return false;
+            }
             let Some(line) = highlighter.line(&bl.text) else {
                 self.highlighter = None;
                 self.lines = Vec::new();

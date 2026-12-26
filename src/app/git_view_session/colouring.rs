@@ -211,8 +211,14 @@ impl GitView {
 
     /// The rows of `file`'s piece `at` in their colours. `None` when syntect
     /// failed on the way, which leaves the file's earlier pieces to be laid
-    /// out again.
-    fn colour(&self, laid: &Laid, file: usize, at: usize) -> Option<Vec<Line<'static>>> {
+    /// out again, or once `stopped`.
+    fn colour(
+        &self,
+        laid: &Laid,
+        file: usize,
+        at: usize,
+        stopped: &dyn Fn() -> bool,
+    ) -> Option<Vec<Line<'static>>> {
         let mut colours = self.colours_of(file);
         let look = &laid.look;
         let model = match &self.content {
@@ -227,7 +233,7 @@ impl GitView {
                 };
                 let rows = pieces[at].rows.clone();
                 return colours
-                    .advance(model, rows.end)
+                    .advance(model, rows.end, stopped)
                     .then(|| blame_render::blame_rows(model, rows, Some(&**colours), &look.theme));
             }
         };
@@ -239,7 +245,7 @@ impl GitView {
             unreachable!("a diff's colours and plans are a diff's")
         };
         colours.at(intraline);
-        pieces::colour_piece(diff, plan, at, colours, look)
+        pieces::colour_piece(diff, plan, at, colours, look, stopped)
     }
 }
 
@@ -410,7 +416,7 @@ impl Run {
 }
 
 impl Drop for Run {
-    /// A view closed, or laid out anew: the workers stop at their next piece.
+    /// A view closed, or laid out anew: the workers stop at their next line.
     fn drop(&mut self) {
         self.progress.cancel();
         let landed = std::mem::replace(&mut self.landed, mpsc::channel().1);
@@ -464,7 +470,7 @@ fn colour(
             let taken = locked().take(shown.load(Ordering::Relaxed));
             // The worker that has a file takes its next piece too.
             let Some((file, at)) = taken else { break };
-            let next = match view.colour(laid, file, at) {
+            let next = match view.colour(laid, file, at, &|| progress.cancelled()) {
                 Some(rows) => {
                     let at_row = laid.files[file].piece(at).0.start;
                     if parts.send(Landed::Piece { at: at_row, rows }).is_err() {
