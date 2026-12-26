@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::app::state::AppState;
+use crate::app::state::{AppState, Side};
 use crate::app::{Mode, RowData};
 use crate::fs::EntryKind;
 use crate::shell::PanePath;
@@ -15,6 +15,7 @@ use crate::shell::PanePath;
 /// The focused column as a prompt was opened on it.
 #[derive(Debug, Clone)]
 pub struct AskedOn {
+    side: Side,
     dir: PathBuf,
     selection: Vec<PanePath>,
     row: Option<AskedRow>,
@@ -56,6 +57,7 @@ impl AppState {
     /// What the user works on now, or in the prompt being answered.
     pub(in crate::app) fn list_now(&self) -> AskedOn {
         AskedOn {
+            side: self.asked_side(),
             dir: self.asked_dir().to_path_buf(),
             selection: self.selection_pane_paths(),
             row: self.asked_row(),
@@ -96,6 +98,15 @@ impl AppState {
     pub(in crate::app::state) fn asked_selection(&self) -> Option<&[PanePath]> {
         let on = self.folders.answering.as_ref();
         on.map(|on| on.selection.as_slice())
+    }
+
+    /// The column the user works in: the focused one, or the one the prompt
+    /// being answered was opened on, if it is still open.
+    pub(in crate::app) fn asked_side(&self) -> Side {
+        let on = self.folders.answering.as_ref();
+        on.map(|on| on.side)
+            .filter(|side| self.get_col(*side).is_some())
+            .unwrap_or_else(|| self.focused_side())
     }
 
     /// The folder the user works in: the focused column's, or the one the

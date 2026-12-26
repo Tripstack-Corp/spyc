@@ -38,6 +38,24 @@ const fn runs_a_program(effect: &Effect) -> bool {
     matches!(effect, Effect::ForegroundExec { .. })
 }
 
+/// The folder an [`Effect::ChangeDir`] asks for; `None` for any other.
+fn folder_wanted(effect: Effect) -> Option<Want> {
+    let Effect::ChangeDir {
+        path,
+        focus,
+        on_ok,
+        err_prefix,
+    } = effect
+    else {
+        return None;
+    };
+    Some(Want {
+        focus,
+        on_ok,
+        ..Want::new(path, Seek::Folder, err_prefix)
+    })
+}
+
 /// `why` a folder didn't open, after what the asker wants said first.
 fn failure(prefix: &str, why: &str) -> String {
     if prefix.is_empty() {
@@ -55,10 +73,28 @@ fn refused_for(opening: &Opening) -> McpResponse {
 }
 
 impl App {
-    /// Move the focused column to a folder: the read to run on a worker, or
-    /// `None` for a folder of a mounted archive, which is open at once.
+    /// Move the focused column to a folder, or the one the prompt being answered
+    /// was opened on: the read to run on a worker, or `None` for a folder of a
+    /// mounted archive, which is open at once.
     pub(in crate::app) fn ask_for_folder(&mut self, want: Want) -> Option<FileOp> {
-        self.ask_for_folder_in(self.state.focused_side(), want)
+        self.ask_for_folder_in(self.state.asked_side(), want)
+    }
+
+    /// Run a `:` command line on what its prompt was opened on. A folder it
+    /// goes to opens in that column, though another has the focus by now.
+    pub(in crate::app) fn run_typed_command(&mut self, line: &str) -> Vec<Effect> {
+        let effects = self.dispatch_command(line);
+        if self.state.asked_side() == self.state.focused_side() {
+            return effects;
+        }
+        let there = |effect| match effect {
+            Effect::ChangeDir { .. } => {
+                let op = self.ask_for_folder(folder_wanted(effect)?)?;
+                Some(Effect::FileOp(op))
+            }
+            effect => Some(effect),
+        };
+        effects.into_iter().filter_map(there).collect()
     }
 
     /// [`Self::ask_for_folder`], in `side`.
@@ -128,19 +164,8 @@ impl App {
     /// Execute an [`Effect::ChangeDir`]. Whether the folder is still opening,
     /// so that the effects after it are to wait ([`Self::after_folder`]).
     pub(in crate::app) fn change_folder(&mut self, effect: Effect) -> bool {
-        let Effect::ChangeDir {
-            path,
-            focus,
-            on_ok,
-            err_prefix,
-        } = effect
-        else {
+        let Some(want) = folder_wanted(effect) else {
             return false;
-        };
-        let want = Want {
-            focus,
-            on_ok,
-            ..Want::new(path, Seek::Folder, err_prefix)
         };
         let Some(op) = self.ask_for_folder(want) else {
             return false;

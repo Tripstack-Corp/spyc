@@ -441,7 +441,7 @@ impl App {
                 app.run_captured_shell(&cmd, &cmd);
                 Vec::new()
             }
-            EditedHistory::Command => app.dispatch_command(&cmd),
+            EditedHistory::Command => app.run_typed_command(&cmd),
         })
     }
 
