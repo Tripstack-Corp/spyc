@@ -428,7 +428,7 @@ fn a_project_is_not_offered_a_home_inside_an_archive() {
 fn the_collapsed_count_opens_the_project_list_and_the_projects_menu() {
     with_mouse(|base| {
         let names = ["alpha", "bravo", "charlie", "delta"];
-        let (mut app, ids) = projects(base, &names, 60);
+        let (mut app, ids) = projects(base, &names, 50);
         let count = on_bar(&mut app, "1/4");
 
         right_click(&mut app, count);
