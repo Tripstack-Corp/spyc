@@ -38,7 +38,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::Failure;
-use super::own_session::{self, Leader, Place};
+use super::own_session::{self, Leader, NoPlace, Place};
 
 /// How the master notices a dead link: a keepalive every `interval_secs`,
 /// given up after `count` unanswered.
@@ -399,12 +399,13 @@ impl Master {
             .map_err(|e| Failure::Other(format!("a file for ssh: {e}")))?;
         let mut command = ssh.master_command(alias, &control, foreground);
         command.stdout(Stdio::null()).stderr(theirs);
-        let place = Place::take().ok_or_else(|| {
-            Failure::CantConnect(format!(
-                "spyc keeps {} connections at most",
-                own_session::MOST
-            ))
+        let place = Place::take().map_err(|why| {
+            Failure::CantConnect(match why {
+                NoPlace::Full => format!("spyc keeps {} connections at most", own_session::MOST),
+                NoPlace::Ending => "spyc is ending".into(),
+            })
         })?;
+        place.signals_as_before(&mut command);
         let child = crate::fork_lock::forking(|| command.spawn())
             .map_err(|e| Failure::CantConnect(format!("run {}: {e}", ssh.program.display())))?;
         crate::pause::at("remote.master-started");
