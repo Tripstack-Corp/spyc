@@ -13,8 +13,12 @@ use std::time::Duration;
 const CASE: &str = "SPYC_ENDING_COPY";
 const AT: &str = "SPYC_ENDING_COPY_AT";
 
-/// Long enough for a handler that doesn't wait to have ended the process, and well
-/// short of the second it waits at most.
+/// Has the process wait for its folder for as long as it takes, but in a case that is
+/// about the second it waits at most.
+const UNTIMED: &str = "SPYC_END_UNTIMED";
+const NEVER_GOES: &str = "never goes";
+
+/// Long enough for a handler that doesn't wait to have ended the process.
 const A_WHILE: Duration = Duration::from_millis(100);
 
 /// To the process: any of its threads takes it.
@@ -46,13 +50,19 @@ fn folders(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// A file more in the copy's folder, which can't go then.
+fn one_more_in(dest: &Path) -> (PathBuf, PathBuf) {
+    let folder = folders(dest).pop().expect("a copy runs");
+    let more = folder.join("more");
+    fs::write(&more, "").unwrap();
+    (folder, more)
+}
+
 /// Signals sent while the folder can't go, since a file more is in it, which goes
 /// at last.
 fn while_it_cant_go(dest: &Path, signals: &[libc::c_int]) {
     let _elsewhere = SignalsElsewhere::now();
-    let folder = folders(dest).pop().expect("a copy runs");
-    let more = folder.join("more");
-    fs::write(&more, "").unwrap();
+    let (folder, more) = one_more_in(dest);
     signal(signals[0]);
     crate::patience::until("the handler is at it", Duration::from_millis(1), || {
         !folder.join("spyc-copies-here").exists()
@@ -89,6 +99,19 @@ fn end_it(case: &str, dest: PathBuf) {
         "more signals" => halfway(move || {
             while_it_cant_go(&dest, &[SIGHUP, SIGTERM, SIGHUP, SIGTERM]);
             Ok(())
+        }),
+        "never goes, a signal" => halfway(move || {
+            let _elsewhere = SignalsElsewhere::now();
+            one_more_in(&dest);
+            signal(SIGHUP);
+            std::thread::sleep(crate::patience::HANG_GUARD);
+            Ok(())
+        }),
+        "never goes, a quit" => halfway(move || {
+            one_more_in(&dest);
+            end_running();
+            // SAFETY: `_exit` runs nothing more.
+            unsafe { libc::_exit(0) }
         }),
         "a child" => halfway(move || {
             let before = folders(&dest);
@@ -176,6 +199,7 @@ fn left_by_a_restore(case: &str) -> (Vec<String>, Option<i32>) {
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "fs::ops::ending_tests::a_restoring_process"])
         .args(["--nocapture", "--test-threads=1"])
+        .env(UNTIMED, "1")
         .env(CASE, case)
         .env(AT, tmp.path())
         .fork_output()
@@ -241,6 +265,7 @@ fn left_by(case: &str) -> (Vec<PathBuf>, Option<i32>) {
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "fs::ops::ending_tests::a_copying_process"])
         .args(["--nocapture", "--test-threads=1"])
+        .envs((!case.starts_with(NEVER_GOES)).then_some((UNTIMED, "1")))
         .env(CASE, case)
         .env(AT, tmp.path())
         .fork_output()
@@ -281,6 +306,18 @@ fn a_folder_being_dropped_goes_with_a_closed_terminal() {
 #[test]
 fn a_folder_that_cant_go_yet_goes_once_it_can() {
     assert_eq!(left_by("one signal"), (vec![], BY_HANGUP));
+}
+
+/// A disk that doesn't answer holds up neither a signal nor a quit for good.
+#[test]
+fn a_folder_that_never_goes_is_left_after_a_second() {
+    for (case, status) in [
+        ("never goes, a signal", BY_HANGUP),
+        ("never goes, a quit", Some(0)),
+    ] {
+        let (left, ended) = left_by(case);
+        assert_eq!((left.len(), ended), (1, status), "{case}");
+    }
 }
 
 /// A closed window sends more than one, and a logout `SIGTERM` too.

@@ -23,8 +23,9 @@ fn names(dir: &Path) -> Vec<String> {
 /// How spyc ends: by a signal, or, with none, by a quit agreed to.
 const ENDS: [Option<Signal>; 3] = [Some(Signal::HUP), Some(Signal::TERM), None];
 
-/// End `spyc`, and wait until it is at it: it has given its terminal back.
-fn end(spyc: &Attached, how: Option<Signal>) {
+/// End `spyc`, and wait until it is at it: it has given its terminal back, or has
+/// gone, as a signal that comes while it draws may not get to give that back.
+fn end(spyc: &mut Attached, how: Option<Signal>) {
     if let Some(signal) = how {
         send_signal(spyc.child.process_id().expect("its pid"), signal);
     } else {
@@ -32,17 +33,31 @@ fn end(spyc: &Attached, how: Option<Signal>) {
         eventually("it asks", || a_frame_shows(&spyc.text(), 0, CUT_SHORT));
         spyc.type_keys(b"y");
     }
-    spyc.wait_for("it gives its terminal back", "\x1b[?1049l");
+    eventually("it ends", || {
+        spyc.text().contains("\x1b[?1049l") || spyc.child.try_wait().unwrap().is_some()
+    });
+}
+
+/// How long spyc has for the clean-up as it ends.
+#[derive(Clone, Copy, PartialEq)]
+enum Has {
+    /// The second that a user's spyc has, which a busy disk may outlast.
+    ASecond,
+    /// As long as it takes.
+    TheTime,
 }
 
 /// A spyc that `keys` bring to `point`, held there.
-fn at(dirs: &Dirs, point: &str, keys: &[u8]) -> (Attached, spyc_jar::pause::Gate) {
+fn at(dirs: &Dirs, point: &str, keys: &[u8], has: Has) -> (Attached, spyc_jar::pause::Gate) {
     let pauses = pauses(dirs, point);
-    let env: &[(&str, &Path)] = &[
+    let mut env = vec![
         ("SPYC_PAUSE", Path::new(point)),
-        ("SPYC_PAUSE_DIR", &pauses),
+        ("SPYC_PAUSE_DIR", &*pauses),
     ];
-    let spyc = Attached::start_program(dirs, Path::new(SPYC), &[], env);
+    if has == Has::TheTime {
+        env.push(("SPYC_END_UNTIMED", Path::new("1")));
+    }
+    let spyc = Attached::start_program(dirs, Path::new(SPYC), &[], &env);
     spyc.wait_drawn(&dirs.mark());
     spyc.type_keys(keys);
     (spyc, held_at(pauses.join(point)))
@@ -55,8 +70,8 @@ fn a_put_cut_short_leaves_no_part_and_keeps_the_item() {
         too_big(&dirs);
         yanked(&dirs);
         std::fs::remove_file(dirs.project.join("big.txt")).unwrap();
-        let (mut spyc, _held) = at(&dirs, PUT, b"p");
-        end(&spyc, how);
+        let (mut spyc, _held) = at(&dirs, PUT, b"p", Has::TheTime);
+        end(&mut spyc, how);
         let _ = spyc.exit();
         assert_eq!(names(&dirs.project), [] as [&str; 0], "{how:?}");
         assert_eq!(names(&dirs.state.join("spyc/inventory")).len(), 2);
@@ -106,35 +121,75 @@ fn removed(dirs: &Dirs, at: &Path) {
     assert!(!at.exists(), "premise");
 }
 
-fn an_undo_cut_short(many: bool) {
-    for how in ENDS {
+/// The next spyc's undo brings all of `thing`, and takes along what one that ended
+/// left there.
+fn undone(dirs: &Dirs, thing: &Path, many: bool, len: u64) {
+    let name = thing.file_name().unwrap().to_string_lossy();
+    let mut spyc = Attached::start_program(dirs, Path::new(SPYC), &[], &[]);
+    spyc.wait_drawn(&dirs.mark());
+    spyc.type_keys(b":undo\r");
+    eventually("it is restored", || {
+        a_frame_shows(&spyc.text(), 0, &format!("undo: restored {name}"))
+    });
+    assert_eq!(names(&dirs.project), [name]);
+    assert!(is_whole(thing, many, len));
+    spyc.quit_spyc();
+}
+
+/// A spyc that ends in the middle of an undo leaves all of the thing or, with it
+/// still in the graveyard, none. Beside it there is nothing, or, when spyc had but a
+/// second, what the undo made its files in, which goes with the next one.
+fn an_undo_cut_short(many: bool, has: Has) {
+    // A signal may stop spyc's loop with a lock that the undo's thread then waits for,
+    // which only the second ends. `fs::ops`' own tests have a signal with no such loop.
+    let ends = match has {
+        Has::ASecond => &ENDS[..],
+        Has::TheTime => &[None],
+    };
+    for &how in ends {
         let dirs = Dirs::new();
         let thing = thing(&dirs, many);
         let len = std::fs::metadata(&thing).unwrap().len();
         removed(&dirs, &thing);
-        let (mut spyc, held) = at(&dirs, UNDO, b":undo\r");
-        end(&spyc, how);
+        let (mut spyc, held) = at(&dirs, UNDO, b":undo\r", has);
+        end(&mut spyc, how);
         drop(held);
         let _ = spyc.exit();
-        let left = names(&dirs.project);
+        let (apart, left): (Vec<_>, Vec<_>) = names(&dirs.project)
+            .into_iter()
+            .partition(|name| name.starts_with(".spyc-copy-"));
+        let allowed = usize::from(has == Has::ASecond);
+        assert!(apart.len() <= allowed, "{how:?}: {apart:?} is left");
         if left.is_empty() {
             assert_eq!(names(&dirs.state.join("spyc/graveyard")).len(), 2);
         } else {
             let name = thing.file_name().unwrap().to_string_lossy();
             assert_eq!(left, [name], "{how:?}");
             assert!(is_whole(&thing, many, len), "{how:?}: a part of it is left");
+            removed(&dirs, &thing);
         }
+        undone(&dirs, &thing, many, len);
     }
 }
 
 #[test]
 fn an_undo_of_a_large_file_cut_short_leaves_all_of_it_or_none() {
-    an_undo_cut_short(false);
+    an_undo_cut_short(false, Has::ASecond);
 }
 
 #[test]
 fn an_undo_of_a_folder_cut_short_leaves_all_of_it_or_none() {
-    an_undo_cut_short(true);
+    an_undo_cut_short(true, Has::ASecond);
+}
+
+#[test]
+fn a_quit_given_the_time_takes_an_undo_of_a_large_file_along() {
+    an_undo_cut_short(false, Has::TheTime);
+}
+
+#[test]
+fn a_quit_given_the_time_takes_an_undo_of_a_folder_along() {
+    an_undo_cut_short(true, Has::TheTime);
 }
 
 /// What a killed spyc's undo had of a folder goes with the next one, which
@@ -144,7 +199,7 @@ fn the_next_undo_there_takes_what_a_killed_spyc_left() {
     let dirs = Dirs::new();
     let thing = thing(&dirs, true);
     removed(&dirs, &thing);
-    let (mut spyc, _held) = at(&dirs, UNDO, b":undo\r");
+    let (mut spyc, _held) = at(&dirs, UNDO, b":undo\r", Has::ASecond);
     send_signal(spyc.child.process_id().expect("its pid"), Signal::KILL);
     let _ = spyc.exit();
     assert!(!thing.exists(), "a part of it is left");
@@ -153,15 +208,7 @@ fn the_next_undo_there_takes_what_a_killed_spyc_left() {
         left.len() == 1 && left[0].starts_with(".spyc-copy-"),
         "premise: {left:?}"
     );
-    let mut spyc = Attached::start_program(&dirs, Path::new(SPYC), &[], &[]);
-    spyc.wait_drawn(&dirs.mark());
-    spyc.type_keys(b":undo\r");
-    eventually("it is restored", || {
-        a_frame_shows(&spyc.text(), 0, "undo: restored many")
-    });
-    assert_eq!(names(&dirs.project), ["many"]);
-    assert!(is_whole(&thing, true, 0));
-    spyc.quit_spyc();
+    undone(&dirs, &thing, true, 0);
 }
 
 /// An undo with no room for the file says so, and leaves nothing of it.

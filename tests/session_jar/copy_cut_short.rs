@@ -36,12 +36,14 @@ fn started(dirs: &Dirs, env: &[(&str, &Path)]) -> Attached {
 }
 
 /// A spyc whose `c` of `big.txt` over the one in `dest` has its file copied, and
-/// not yet in place.
+/// not yet in place. Told to end, it waits for the copy's folder to go, however long
+/// that takes.
 fn copying(dirs: &Dirs) -> (Attached, spyc_jar::pause::Gate) {
     let pauses = pauses(dirs, POINT);
     let env: &[(&str, &Path)] = &[
         ("SPYC_PAUSE", Path::new(POINT)),
         ("SPYC_PAUSE_DIR", &pauses),
+        ("SPYC_END_UNTIMED", Path::new("1")),
     ];
     let spyc = started(dirs, env);
     // Folders are listed first.

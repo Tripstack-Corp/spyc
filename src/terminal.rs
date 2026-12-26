@@ -443,7 +443,8 @@ extern "C" fn signal_terminate(sig: libc::c_int) {
 
 /// The signal [`signal_terminate`] ends spyc for.
 static ENDED_BY: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
-/// Set once the alarm that bounds [`signal_terminate`]'s wait is.
+/// Set once the alarm that bounds [`signal_terminate`]'s wait is, and from the start
+/// when a test asks for none (`fs::ops::untimed`).
 static ENDED_IN_TIME: AtomicBool = AtomicBool::new(false);
 
 /// `SIGALRM` once [`signal_terminate`] has waited long enough: die without the rest.
@@ -495,6 +496,10 @@ extern "C" fn signal_late(_: libc::c_int) {
 /// jarred program's by its jar (SPYC-TRAP `jar-program-ttou-default`). A tab
 /// without a jar runs with it ignored.
 pub fn install_signal_handlers() {
+    // Here, since the handler can't ask.
+    if crate::fs::ops::untimed() {
+        ENDED_IN_TIME.store(true, Ordering::SeqCst);
+    }
     // Signal handler installation is not exposed safely through `rustix` /
     // `signal-hook` for our exact need (SIG_IGN inheritance for SIGTTOU) — see
     // the function-level doc above.

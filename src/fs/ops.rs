@@ -15,7 +15,7 @@ mod apart;
 mod arrive;
 mod kept;
 
-pub use apart::{Apart, end_running, take_away_running};
+pub use apart::{Apart, end_running, take_away_running, untimed};
 pub use arrive::{new_file, unpack_new};
 
 use super::atomic;

@@ -462,6 +462,18 @@ pub fn take_away_running() {
     }
 }
 
+/// Whether spyc, as it ends, waits for its copies' folders for as long as it takes, with
+/// no second to do it in: a test of what goes then, on a machine of any speed.
+#[cfg(debug_assertions)]
+pub fn untimed() -> bool {
+    spyc_jar::knobs::var("SPYC_END_UNTIMED").is_ok_and(|asked| asked == "1")
+}
+
+#[cfg(not(debug_assertions))]
+pub const fn untimed() -> bool {
+    false
+}
+
 /// [`take_away_running`] for a quit, which a disk that doesn't answer holds up for a
 /// second at most.
 pub fn end_running() {
@@ -470,7 +482,12 @@ pub fn end_running() {
         take_away_running();
         let _ = done.send(());
     });
-    if taking.is_ok() {
+    if taking.is_err() {
+        return;
+    }
+    if untimed() {
+        let _ = gone.recv();
+    } else {
         let _ = gone.recv_timeout(std::time::Duration::from_secs(1));
     }
 }
