@@ -169,8 +169,9 @@ rather than create a new modal type.
   message when it has one; a row that opens the `:` line names nothing, as
   the line shows its command. The hint fades for an action once the user has
   fired it by its key three times (`[ui] menu_hints`); a click never counts,
-  and the menus themselves never fade. Until the first menu opens, the
-  status bar ends with `. menu`.
+  and the menus themselves never fade. The key that opens a menu is named in
+  one place: among the view keys, or, until the first menu opens, by `. menu`
+  at the end of the status bar where the prompt row can't show it.
 - **View keys** — an idle prompt row names a few keys of the view that has
   the keyboard, `?` always last (`^a Space ?` from the pane, `H` in a
   pager). Anything the row has to say takes their place. `?` opens on the

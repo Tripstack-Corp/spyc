@@ -68,8 +68,9 @@ impl App {
             .names_the_key(self.state.learned.count(name))
     }
 
-    /// Whether the status bar still shows `. menu`: no object's menu has ever
-    /// opened, and the menus teach.
+    /// Whether the menu's key is still to be learned: no object's menu has ever
+    /// opened, and the menus teach. The status bar then shows `. menu` where the
+    /// prompt row's keys don't (`bar_names_the_menu_key`).
     pub(super) fn teaches_the_menu_key(&self) -> bool {
         !self.state.learned.menu_seen && self.key_hints().teaches()
     }

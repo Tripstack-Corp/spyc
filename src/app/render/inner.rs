@@ -102,7 +102,7 @@ impl App {
             return;
         }
 
-        self.render_status_bar(frame, layout.status);
+        self.render_status_bar(frame, &layout);
 
         // When the right column is zoomed (`^a z` on the preview), the preview
         // fills the body instead of the list — the pane is collapsed exactly
@@ -408,12 +408,13 @@ impl App {
         }
     }
 
-    /// Paint the top status bar into `rect`. Yields the row to the
+    /// Paint the status bar into `layout.status`. Yields the row to the
     /// prompt/flash/arming line when the bottom pane is zoomed (they share the
     /// single top row, per `compute_layout`'s `pane_pct >= 100` branch). Called
     /// by the default draw and — when a vsplit keeps the status row free above a
     /// column-scoped overlay — by the overlay / TopPane-pager branches.
-    fn render_status_bar(&self, frame: &mut Frame, rect: ratatui::layout::Rect) {
+    fn render_status_bar(&self, frame: &mut Frame, layout: &FrameLayout) {
+        let rect = layout.status;
         let prompt_row_occupied = matches!(self.state.mode, Mode::Prompting(_))
             || self.state.flash.is_some()
             || self.state.resolver.pending_display().is_some()
@@ -433,6 +434,7 @@ impl App {
         let agent_info = self.active_agent_status();
         let chips = self.project_chips(self.spicy_pulse_color(self.view.agent_anim_frame));
         let stderr_notice = crate::ui::status::stderr_notice(self.state.stderr.unread());
+        let teach_menu = self.bar_names_the_menu_key(layout.prompt.width);
         let bar = |suffix: &crate::ui::status_flags::Suffix| {
             StatusBar {
                 project_home: project_label.as_deref(),
@@ -451,7 +453,7 @@ impl App {
                     .view
                     .cooking_frame
                     .map(|frame| self.spicy_pulse_color(frame)),
-                teach_menu: self.teaches_the_menu_key(),
+                teach_menu,
             }
             .build(rect)
         };
@@ -591,7 +593,7 @@ impl App {
         // single overlay slot (`top_overlay` / `view.pager`), which always scopes
         // to the left column — so the RIGHT column shows beside it (its list /
         // preview, or its OWN `V`/`D` overlay when both columns have one).
-        self.render_status_bar(frame, layout.status);
+        self.render_status_bar(frame, layout);
         self.render_right_split(frame, layout);
     }
 
