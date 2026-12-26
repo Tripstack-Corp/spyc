@@ -4,7 +4,7 @@
 //! leaves nothing of the file to write.
 
 use super::archives::{archives, files_named};
-use super::read_back::{SPYC, a_frame_shows, pauses};
+use super::read_back::{SPYC, a_frame_shows, pauses, wait_shown};
 use super::read_back_saves::{ZIP, in_zip, listed, put};
 use super::*;
 use rustix::process::Signal;
@@ -150,7 +150,7 @@ pub fn yanked(dirs: &Dirs) {
     spyc.wait_drawn(&dirs.mark());
     eventually("on the file outside", || dirs.context_shows("big.txt"));
     spyc.type_keys(b"yy");
-    spyc.wait_for("the file is yanked", "yanked 1");
+    wait_shown(&spyc, "the file is yanked", "yanked 1");
     spyc.quit_spyc();
 }
 

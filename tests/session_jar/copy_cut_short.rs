@@ -1,7 +1,7 @@
 //! A spyc that ends, or is killed, while its `c` runs: what is left where the copy
 //! was going.
 
-use super::read_back::{SPYC, pauses};
+use super::read_back::{SPYC, pauses, wait_shown};
 use super::*;
 use rustix::process::Signal;
 
@@ -104,10 +104,10 @@ fn a_detach_asks_and_a_no_lets_the_copy_finish() {
     let (dirs, dest) = project();
     let (mut spyc, held) = copying(&dirs);
     spyc.type_keys(b"\x04");
-    spyc.wait_for("it asks", CUT_SHORT);
+    wait_shown(&spyc, "it asks", CUT_SHORT);
     spyc.type_keys(b"n");
     drop(held);
-    spyc.wait_for("the copy is done", "copied 1 item");
+    wait_shown(&spyc, "the copy is done", "copied 1 item");
     assert_eq!(names(&dest), ["big.txt"]);
     assert_eq!(std::fs::read_to_string(dest.join("big.txt")).unwrap(), NEW);
     spyc.quit_spyc();
@@ -120,7 +120,7 @@ fn a_detach_agreed_to_takes_its_copys_folder_along() {
     let (mut spyc, _held) = copying(&dirs);
     assert!(made_in(&dest).is_some(), "premise");
     spyc.type_keys(b"\x04");
-    spyc.wait_for("it asks", CUT_SHORT);
+    wait_shown(&spyc, "it asks", CUT_SHORT);
     spyc.type_keys(b"y");
     assert!(spyc.exit().success(), "{:?}", spyc.text());
     only_the_old_file(&dest);
@@ -158,7 +158,7 @@ fn the_next_copy_there_takes_what_a_killed_spyc_left() {
     spyc.type_keys(b"j");
     eventually("on the file", || dirs.context_shows("big.txt"));
     spyc.type_keys(b"cdest\r");
-    spyc.wait_for("the copy is done", "copied 1 item");
+    wait_shown(&spyc, "the copy is done", "copied 1 item");
     assert_eq!(names(&dest), ["big.txt"]);
     assert_eq!(std::fs::read_to_string(dest.join("big.txt")).unwrap(), NEW);
     spyc.quit_spyc();
@@ -175,11 +175,11 @@ fn a_copy_there_leaves_what_another_spyc_is_still_writing() {
     second.type_keys(b"jj");
     eventually("on the other file", || dirs.context_shows("other.txt"));
     second.type_keys(b"cdest\r");
-    second.wait_for("the copy is done", "copied 1 item");
+    wait_shown(&second, "the copy is done", "copied 1 item");
     assert_eq!(made_in(&dest), Some(running.clone()));
     assert_eq!(names(&running), had);
     drop(held);
-    first.wait_for("the first is done", "copied 1 item");
+    wait_shown(&first, "the first is done", "copied 1 item");
     assert_eq!(names(&dest), ["big.txt", "other.txt"]);
     assert_eq!(std::fs::read_to_string(dest.join("big.txt")).unwrap(), NEW);
     second.quit_spyc();

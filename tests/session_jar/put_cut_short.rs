@@ -3,7 +3,7 @@
 //! the graveyard.
 
 use super::copied_in::{on_a_full_disk, too_big, yanked};
-use super::read_back::{SPYC, a_frame_shows, pauses};
+use super::read_back::{SPYC, a_frame_shows, pauses, wait_shown};
 use super::*;
 use rustix::process::Signal;
 
@@ -114,9 +114,9 @@ fn removed(dirs: &Dirs, at: &Path) {
     // The only thing there, so the cursor is on it.
     spyc.wait_drawn(&at.file_name().unwrap().to_string_lossy());
     spyc.type_keys(b"R");
-    spyc.wait_for("it asks", "(y/N)");
+    wait_shown(&spyc, "it asks", "(y/N)");
     spyc.type_keys(b"y");
-    spyc.wait_for("it is removed", "recoverable: gy");
+    wait_shown(&spyc, "it is removed", "recoverable: gy");
     spyc.quit_spyc();
     assert!(!at.exists(), "premise");
 }
