@@ -159,6 +159,18 @@ whole answer went never leaves the loop without its word and keeping a session
 the asker took. A release the socket thread has already given up on when the loop takes
 it (it stopped waiting for the loop) is refused before anything is saved.
 
+The session closes in the terminal that has it, so `:attach project` and
+`:attach tab` ask the user before they ask its spyc
+(`src/app/project_move/take_ask.rs`). The worker looks, by `spyc attach`'s rule
+(`src/pane/jar/attach/takeover.rs`): a client that detached, closed its
+connection or whose process has ended frees the session, one the jar dropped
+for silence has it still, and a jar that doesn't say frees nothing. The look is
+the last thing before `spyc/release`, under the session's handover lock, and is
+made again after a `y`: that yes holds for the spyc, the terminal and the
+numbers of projects and tabs the question showed, or for that same spyc once no
+terminal has it. A terminal that attaches between the look and the request isn't
+seen, as the request doesn't say what was; it is told where its session went.
+
 <!-- SPYC-TRAP: handover-ready-before-release -->
 `^d` in a plain spyc and `:upgrade` (`src/app/detach.rs`) do the same before
 they let a jar go: the session is saved as no running spyc's, synced to disk

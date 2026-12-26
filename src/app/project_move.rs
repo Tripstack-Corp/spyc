@@ -27,7 +27,8 @@
 //!
 //! `:attach project NAME` is the way back: another running session's projects
 //! come into this spyc. `:attach` lists the sessions there are. This spyc asks
-//! that session's spyc to let its session go (`spyc/release`), which saves it
+//! that session's spyc to let its session go (`spyc/release`), once the user
+//! has agreed where a terminal has it (`take_ask`). That spyc saves its session
 //! as no running spyc's, synced to disk, before it lets any jar go, answers
 //! with the file, and quits without saving again or signalling a program. This
 //! spyc then opens each of the file's projects beside its own, taking their
@@ -45,13 +46,14 @@
 
 mod moved_tab;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use super::landing::{Landing, spawn_worker};
 
 mod moved_start;
+mod take_ask;
 use super::detach::{Unjarred, not_in_its_conversation, unread_tab};
 use super::message::Wake;
 use super::state::ProjectId;
@@ -308,20 +310,38 @@ impl Taking {
     }
 }
 
-/// Another session's spyc, asked to let its session go: the file it saved,
-/// and that session's handover lock.
+/// What came of asking another session's spyc to let its session go, or why
+/// nothing did.
 pub(super) struct Released {
     name: String,
     taking: Taking,
-    session: Result<(u64, Option<handover_lock::Taking>), String>,
+    session: Result<Outcome, String>,
+}
+
+/// What came of looking at another session, to take it.
+enum Outcome {
+    /// Its spyc let it go: the file it saved, and that session's handover lock.
+    LetGo(u64, Option<handover_lock::Taking>),
+    /// Its spyc wasn't asked: the user is, first.
+    Asks(take_ask::Question),
 }
 
 /// What sessions' spycs, asked to let them go, answered ([`Released`]).
 #[derive(Default)]
 pub(super) struct Releases {
     landing: Landing<Released>,
-    /// The sessions so asked, by name, until their answers are taken in.
+    /// The sessions so asked, by name, until their answers are taken in, or
+    /// the user leaves one where it is.
     asked: Vec<String>,
+    /// Those the user is asked about first, the one in question at the front.
+    questions: VecDeque<take_ask::Asked>,
+}
+
+impl Releases {
+    /// Session `name` is asked for no more.
+    fn answered(&mut self, name: &str) {
+        self.asked.retain(|asked| asked != name);
+    }
 }
 
 impl App {
@@ -379,15 +399,22 @@ impl App {
         let Some((name, socket)) = self.session_to_take(name, Taking::Projects) else {
             return;
         };
-        let name = name.as_str();
-        if let Some(open) = self.open_here_too(name) {
-            self.state.flash_error(format!(
-                "attach project: {name}'s project {open} is open here too; \
-                 `:attach tab {name}` brings its tabs into the project in view"
-            ));
-            return;
+        if !self.refused_as_open_here(&name) {
+            self.ask_release(&name, socket, Taking::Projects);
         }
-        self.ask_release(name, socket, Taking::Projects);
+    }
+
+    /// Whether session `name`'s projects can't come here, one being open here
+    /// too; flashed when so.
+    fn refused_as_open_here(&mut self, name: &str) -> bool {
+        let Some(open) = self.open_here_too(name) else {
+            return false;
+        };
+        self.state.flash_error(format!(
+            "attach project: {name}'s project {open} is open here too; \
+             `:attach tab {name}` brings its tabs into the project in view"
+        ));
+        true
     }
 
     /// `:attach tab NAME`: ask session `name`'s spyc to let its session go,
@@ -457,9 +484,10 @@ impl App {
         }
     }
 
-    /// Ask session `name`'s spyc, on a worker, to let its session go for this
-    /// one to take: once, as this spyc's own request holds the session's
-    /// handover lock, and a second would be told another spyc is taking it.
+    /// Ask session `name`'s spyc to let its session go for this one to take, the
+    /// user first where a terminal has it: once, as this spyc's own request
+    /// holds the session's handover lock, and a second would be told another
+    /// spyc is taking it.
     fn ask_release(&mut self, name: &str, socket: PathBuf, taking: Taking) {
         let word = taking.word();
         let asked = &mut self.runtime.attach_releases.asked;
@@ -471,6 +499,18 @@ impl App {
         asked.push(name.to_string());
         self.state
             .note_event(&format!("attaching {name}'s {word}s"));
+        self.send_release(name, socket, taking, None);
+    }
+
+    /// Look at the session `name`, on a worker, and ask its spyc to let it go
+    /// ([`release`]). `agreed` is what the user said yes to, if asked.
+    fn send_release(
+        &self,
+        name: &str,
+        socket: PathBuf,
+        taking: Taking,
+        agreed: Option<take_ask::Seen>,
+    ) {
         let results = self
             .runtime
             .attach_releases
@@ -480,11 +520,11 @@ impl App {
         let saved = crate::state::sessions::sessions_dir();
         spawn_worker(
             results,
-            move || Released {
+            crate::state::on_this_root(move || Released {
                 name: for_work,
                 taking,
-                session: release(&socket, saved.as_deref()),
-            },
+                session: release(socket, saved.as_deref(), agreed.as_ref()),
+            }),
             move |why| Released {
                 name: named,
                 taking,
@@ -522,8 +562,20 @@ impl App {
             session,
         } in landed
         {
-            let asked = &mut self.runtime.attach_releases.asked;
-            asked.retain(|asked| *asked != name);
+            let releases = &mut self.runtime.attach_releases;
+            let session = match session {
+                Ok(Outcome::Asks(question)) => {
+                    releases.questions.push_back(take_ask::Asked {
+                        name,
+                        taking,
+                        question,
+                    });
+                    continue;
+                }
+                Ok(Outcome::LetGo(id, held)) => Ok((id, held)),
+                Err(why) => Err(why),
+            };
+            releases.answered(&name);
             // Held until its jars are taken and its file is gone (#2102).
             let (manifest, _held) = match session {
                 Ok((id, held)) => {
@@ -727,27 +779,45 @@ impl App {
 }
 
 /// Ask the spyc session jar `socket` runs to let its session go: the file it
-/// saved, in `saved`, and that session's handover lock.
+/// saved, in `saved`, and that session's handover lock. One a terminal has, or
+/// may have, is the user's to say first ([`take_ask`]): with nothing `agreed`,
+/// it comes back as the question, and one that has changed since they agreed is
+/// left where it is.
 ///
 /// The lock is held from before the ask (#2102): once it has answered, that
 /// spyc lets its jars go and quits, and only the lock then says to a
 /// `spyc -r` that the session is this spyc's to take. A session it hadn't
 /// saved yet is locked as soon as its answer names it.
 fn release(
-    socket: &std::path::Path,
+    socket: PathBuf,
     saved: Option<&std::path::Path>,
-) -> Result<(u64, Option<handover_lock::Taking>), String> {
-    let pid = crate::pane::jar::shutdown::program_pid(socket)
+    agreed: Option<&take_ask::Seen>,
+) -> Result<Outcome, String> {
+    let pid = crate::pane::jar::shutdown::program_pid(&socket)
         .and_then(|p| u32::try_from(p).ok())
-        .ok_or("its jar names no spyc")?;
+        .ok_or_else(|| match agreed {
+            Some(_) => take_ask::stays("its jar stopped naming its spyc"),
+            None => "its jar names no spyc".into(),
+        })?;
     let token =
-        crate::pane::jar::session::token_of(socket).ok_or("no token is kept for it here")?;
+        crate::pane::jar::session::token_of(&socket).ok_or("no token is kept for it here")?;
     let its_own = saved.and_then(|dir| {
         crate::state::sessions::load_manifests_in(dir)
             .into_iter()
             .find(|m| m.pid == Some(pid))
     });
-    let held = its_own.map_or(Ok(None), |m| hold_handover_of(saved, m.id))?;
+    let held = (its_own.as_ref()).map_or(Ok(None), |m| hold_handover_of(saved, m.id))?;
+    // The last thing before its spyc is asked: a terminal can attach meanwhile.
+    let seen = take_ask::Seen::at(&socket, pid, its_own.as_ref(), agreed.is_some());
+    match agreed {
+        None if !seen.is_free() => {
+            return Ok(Outcome::Asks(take_ask::Question { socket, seen }));
+        }
+        Some(agreed) if let Some(what) = agreed.changed(&seen) => {
+            return Err(take_ask::stays(what));
+        }
+        _ => {}
+    }
     // Its jars may still name it a moment after it answers: they are waited
     // for, not taken for another spyc's (#1549).
     crate::pane::jar::took_over_from(pid);
@@ -756,7 +826,7 @@ fn release(
         None => hold_handover_of(saved, id)?,
         held => held,
     };
-    Ok((id, held))
+    Ok(Outcome::LetGo(id, held))
 }
 
 /// The handover lock of the session saved under `id` in `saved`, or why

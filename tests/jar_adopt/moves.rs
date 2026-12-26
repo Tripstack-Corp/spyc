@@ -8,8 +8,8 @@ use super::*;
 /// starts, and the spyc it left runs on without it. The agent's MCP proxy
 /// follows its jar there, its scope claim goes with it, and so does the
 /// `blocked` it reported before the move, which it won't report again. Then
-/// `:attach project NAME` brings it all back, the session's spyc gone and its
-/// file with it.
+/// `:attach project NAME` asks, as a terminal has that session, and a yes brings
+/// it all back, the session's spyc gone and its file with it.
 #[test]
 fn detach_project_moves_a_project_and_its_agent_into_a_session_of_its_own() {
     let probe = tempfile::NamedTempFile::new_in("/tmp").unwrap();
@@ -175,7 +175,23 @@ fn detach_project_moves_a_project_and_its_agent_into_a_session_of_its_own() {
         squeezed(&first.since_last_screen()).contains(&format!("{name}attached"))
     });
     first.type_keys(b"q");
+    // A terminal has it, so spyc asks first; any key but `y` leaves it there.
+    let asked = squeezed(&format!("{name} is open in another terminal"));
+    let times = |said: &str| squeezed(&first.since_last_screen()).matches(said).count();
     first.type_keys(format!(":attach project {name}\r").as_bytes());
+    first.eventually("spyc asks before it takes the session", || {
+        times(&asked) == 1
+    });
+    first.type_keys(b"n");
+    first.eventually("the session stays", || times("stayswhereitis") == 1);
+    assert_eq!(
+        described(&tab_socket, "owner_pid").as_deref(),
+        Some(moved_spyc.as_str()),
+        "the tab left a session the user said no to"
+    );
+    first.type_keys(format!(":attach project {name}\r").as_bytes());
+    first.eventually("spyc asks again", || times(&asked) == 2);
+    first.type_keys(b"y");
     let first_pid = first.pid().to_string();
     first.eventually("this spyc owns the tab's jar again", || {
         described(&tab_socket, "owner_pid").as_deref() == Some(first_pid.as_str())

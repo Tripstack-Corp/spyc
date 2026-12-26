@@ -636,7 +636,16 @@ the same command again goes ahead.
 `:attach` lists the other sessions running, each with its projects and whether a terminal is
 attached to it. `:attach project NAME` brings that session's projects into this spyc, beside
 yours, their tabs running on and their claims and waiting agents with them, and that session
-ends: a terminal attached to it is let go, told where the session went. It's refused while one of its projects is open here
+ends.
+
+A detached session comes at once. When another terminal has the session, or spyc can't tell,
+spyc asks first and says how many projects and tabs it holds. `y` brings it here, and that
+terminal is let go, told where the session went; any other key leaves it there. A terminal whose
+computer sleeps or whose SSH connection hangs still has its session. If the session changes while
+the question is up, as when yet another terminal takes it, a `y` brings nothing and spyc says why;
+the same command asks again.
+
+`:attach project` is refused while one of its projects is open here
 too, or while it has a tab outside a jar, a tab still starting, an editor open, a program that hasn't
 read all its input, or an archive with unwritten changes (`:archive write` or `:archive discard` there first). When that
 session's spyc can't confirm that its answer reached yours, it keeps its session, every tab
@@ -650,7 +659,7 @@ agent's tools, its scope claims and whether it was waiting on you, and its proje
 Its agent's first spyc call after the move is answered there, with no error.
 The session holds a copy of the project with that tab alone, so `spyc attach NAME` shows it
 where it was. `:attach tab NAME` brings that session's tabs into the project you're in, after
-your own, and the session ends. A tab outside a jar, still starting or already ended, or whose program hasn't read all its
+your own, and the session ends; it asks first as `:attach project` does. A tab outside a jar, still starting or already ended, or whose program hasn't read all its
 input, can't be detached, and `:attach tab` takes only a session with one project: `:attach project` brings
 the rest.
 

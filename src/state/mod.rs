@@ -576,6 +576,22 @@ pub fn with_state_root<R>(root: &std::path::Path, body: impl FnOnce() -> R) -> R
     body()
 }
 
+/// `work` for a worker thread: in a test it runs with the root
+/// [`with_state_root`] pinned on this one.
+#[cfg(test)]
+pub fn on_this_root<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
+    let root = state_root();
+    move || match root {
+        Some(root) => with_state_root(&root, work),
+        None => work(),
+    }
+}
+
+#[cfg(not(test))]
+pub const fn on_this_root<T, F: FnOnce() -> T>(work: F) -> F {
+    work
+}
+
 /// Test-only: run `body` with `config_root()` pinned to `root`. The
 /// override is unwound when `body` returns *or panics* (RAII guard).
 /// Mirrors [`with_state_root`].

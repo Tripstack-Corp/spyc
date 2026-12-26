@@ -46,7 +46,7 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 54] = [
+    const SHORTER: [(&str, &str, &str); 55] = [
         (
             "src/pane/jar/remote/pace.rs",
             "FIRST",
@@ -76,6 +76,11 @@ mod checks {
             "src/pane/jar/attach.rs",
             "TAKEOVER_POLL",
             "how often a takeover looks at the jar, not a wait",
+        ),
+        (
+            "src/pane/jar/attach/who_has.rs",
+            "LOOK_AGAIN",
+            "a client just detached given a moment to go, not a jar's answer: one still named is asked about",
         ),
         (
             "src/pane/jar/described.rs",

@@ -122,6 +122,12 @@ fn attached_to(world: &World, name: &str) -> Spyc {
     client
 }
 
+/// The user says yes, once `a` asks, to taking a session a terminal has.
+fn yes_take_it(a: &Spyc) {
+    a.wait_drawn("another");
+    a.type_keys(b"y");
+}
+
 /// The attached terminal `client` ends saying that its session `name` moved
 /// into another spyc, and not that `spyc -r` brings it back.
 fn says_only_that_it_moved(client: &mut Spyc, name: &str) {
@@ -149,6 +155,7 @@ fn a_terminal_that_ends_mid_attach(what: &str) {
     let (a, _giver, name, gave, before) = giver_and_asker(&world, None);
     let mut client = attached_to(&world, &name);
     a.type_keys(format!(":attach {what} {name}\r").as_bytes());
+    yes_take_it(&a);
     let gate = hold(&go, "the giving spyc's socket thread holds its answer");
     let taker = Stopped::pids(vec![a.pid()]);
     drop(gate);
@@ -185,6 +192,7 @@ fn a_terminal_whose_session_another_spyc_has_isnt_told_to_restore_it() {
     let mut client = attached_to(&world, &name);
     make_fifo(&ended);
     a.type_keys(format!(":attach project {name}\r").as_bytes());
+    yes_take_it(&a);
     let gate = hold(
         &answering,
         "the giving spyc's socket thread holds its answer",

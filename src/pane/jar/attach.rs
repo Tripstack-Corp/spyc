@@ -82,12 +82,15 @@ use crate::state::sessions::Manifest;
 
 mod offer;
 mod restart;
+mod takeover;
 mod way_on;
+pub mod who_has;
 
 pub(super) use restart::between_images;
 #[cfg(test)]
 use restart::{OutOfReach, spyc_runs_by};
 use restart::{Wait, after_restart, out_of_reach, spyc_runs, waited_for_restart};
+use takeover::client_of;
 
 /// How long a takeover waits for the old client to let go: past the longest
 /// a jar is silent, parked for an upgrade (asserted in `super`), so a busy
@@ -656,6 +659,12 @@ fn unless_met<T>(answer: anyhow::Result<T>) -> anyhow::Result<Option<T>> {
 /// When a process started: in epoch seconds, and exactly (#1708).
 type Identity = (u64, crate::proc_group::Exact);
 
+/// Whether no process has `pid`: one whose start can't be read just now has.
+fn no_process(pid: i32) -> bool {
+    let read = |pid| crate::proc_group::read_of(pid).start;
+    u32::try_from(pid).is_ok_and(|pid| matches!(read(pid), crate::proc_group::Start::Gone))
+}
+
 /// When process `pid` started, in epoch seconds and exactly: two reads
 /// name one process only when they are equal, so a pid reused within the
 /// same second is told apart. It names a process and doesn't say whether a
@@ -667,20 +676,6 @@ fn identity(pid: u32) -> Option<Identity> {
         crate::proc_group::Start::At(secs) => Some((secs, read.exact)),
         crate::proc_group::Start::Gone | crate::proc_group::Start::Unreadable => None,
     }
-}
-
-/// The pid of the client attached to the jar at `socket`, as it describes it.
-fn client_of(socket: &Path) -> anyhow::Result<Option<i32>> {
-    let fields = super::place::describe(socket)?;
-    let field = |key: &str| {
-        fields
-            .iter()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v.as_str())
-    };
-    Ok((field("owner") == Some("connected"))
-        .then(|| field("owner_pid")?.parse().ok())
-        .flatten())
 }
 
 /// Which of `running` `name` means: `Ok(None)` when there are several and

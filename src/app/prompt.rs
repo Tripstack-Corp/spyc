@@ -221,6 +221,10 @@ pub enum PromptKind {
     /// `:upgrade` found an older spyc installed (`detach::upgrade_ask`): move
     /// the session to it? Only `y` does; any other key stays.
     OlderUpgrade,
+    /// `:attach project` or `:attach tab` of a session a terminal has
+    /// (`project_move::take_ask`): take it? Only `y` does; any other key leaves
+    /// it there.
+    TakeSession,
     /// Jars no spyc owns were found at the start (`app::orphan_jars`): `r`
     /// restores them, a lowercase `d` asks [`Self::OrphanJarsDiscard`], `Esc` leaves
     /// them running; any other key re-raises it. A letter with `Ctrl` or
@@ -265,6 +269,7 @@ impl PromptKind {
                 | Self::ProjectTabsConsent { .. }
                 | Self::JarlessFallback
                 | Self::OlderUpgrade
+                | Self::TakeSession
                 | Self::OrphanJars
                 | Self::OrphanJarsDiscard { .. }
         )
