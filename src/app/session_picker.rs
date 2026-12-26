@@ -7,18 +7,16 @@
 //! a worker of its own, the row says `checking` until its answers land, and
 //! a pick made meanwhile waits for them, the picker drawn throughout (#2037).
 //! A jar that doesn't answer is asked again for as long as a live jar can be
-//! silent (#2225), the row still `checking`. A pick of a row whose answers
-//! held the session back, a spyc taking it or owning a jar of it, asks its
-//! jars again before it restores anything: that spyc may have died since the
-//! picker opened (#2225). So does a pick of a session with a task a running
-//! spyc's session names: that spyc may have taken it since (#2339). A record
-//! saved again since the picker read it, by a spyc that has gone, is read and
-//! its jars asked afresh (#1882).
+//! silent (#2225), the row still `checking`.
 //!
-//! A restore keeps a jar that didn't answer, so what the picker heard as it
-//! opened isn't enough for one: a jar silent then may answer by the pick, and
-//! another spyc's look offer it. The pick asks again, this spyc's mark beside
-//! each jar first, which every look and discard leaves alone (#2360).
+//! A pick asks the session's jars again before it restores anything, as what
+//! the picker heard may be old: a spyc that held the session back may have
+//! died (#2225), another may have taken a task of it (#2339) or be ending a
+//! jar of it, and a jar that was silent, which a restore keeps, may answer by
+//! then, for another spyc's look to offer (#2360). This spyc's mark goes beside
+//! each jar first, and every look and discard elsewhere leaves a marked jar
+//! alone. A record saved again since the picker read it, by a spyc that has
+//! gone, is read and its jars asked afresh (#1882).
 
 use super::landing::spawn_worker;
 use super::{App, Effect, Wake};
@@ -126,13 +124,6 @@ pub(super) fn row_status(judged: Option<&Judged>) -> &'static str {
         Some(j) if !j.unanswered.is_empty() => "no answer",
         Some(_) => "",
     }
-}
-
-/// Whether `judged` holds its session back from a restore that takes its
-/// jars: another spyc has it, or owns a jar of it. A pick acts on that only
-/// once its jars were asked after the pick (#2225).
-fn holds_back(judged: &Judged) -> bool {
-    judged.taken.is_some() || !judged.held.is_empty() || !judged.on_its_way.is_empty()
 }
 
 /// The `-r` picker's lines: `[n] new session`, then a row per session.
@@ -307,8 +298,8 @@ impl App {
             move || {
                 #[cfg(test)]
                 assert!(!stops, "a test's fault: the worker stops");
-                let marks = tokens.map_or_else(AskedMarks::default, |dir| {
-                    mark_asked(&dir, manifest.jar_sockets())
+                let marks = tokens.as_ref().map_or_else(AskedMarks::default, |dir| {
+                    mark_asked(dir, manifest.jar_sockets())
                 });
                 let all = all.unwrap_or_else(|| {
                     let read = saved
@@ -322,7 +313,12 @@ impl App {
                     saved: saved.as_deref(),
                     all: &all,
                 };
-                said(manifest.judge_asking_again(around), marks)
+                let judged = manifest.judge_asking_again(around);
+                // A jar another spyc's pick had marked, given up since.
+                let marks = tokens.map_or_else(AskedMarks::default, |dir| {
+                    marks.and(mark_asked(&dir, manifest.jar_sockets()))
+                });
+                said(judged, marks)
             },
             // A worker that stopped asked nothing.
             move |_| said(Judged::none_asked(&stopped), AskedMarks::default()),
@@ -414,13 +410,10 @@ impl App {
     }
 
     /// Restore the session on the picker's row `row` once its jars have
-    /// answered; until then the pick waits, said in a flash, and the picker
-    /// stays. Answers given before the pick are asked for again, this spyc's
-    /// marks beside the jars, when they held the session back (#2225), are of a
-    /// session with a task a running spyc's names (#2339), or lack one that
-    /// the restore would keep a jar for (#2360). The restore looks again at the
-    /// jars they found there too, to name the program of one gone by the pick
-    /// as ended (#2380). `None` when there is no such row.
+    /// answered this pick, this spyc's marks beside them (#2360); until then the
+    /// pick waits, said in a flash, and the picker stays. The restore looks
+    /// again at the jars the picker found there too, to name the program of
+    /// one gone by the pick as ended (#2380). `None` when there is no such row.
     pub(super) fn pick_session(&mut self, row: usize) -> Option<Vec<Effect>> {
         let session = self.state.pending_sessions.as_ref()?.get(row)?.clone();
         let mut asked_first = match self.state.session_pick.take() {
@@ -428,15 +421,9 @@ impl App {
             _ => None,
         };
         let mut verdict = self.state.session_verdicts.get(row).cloned().flatten();
-        let ask_first = |now: &Judged| {
-            holds_back(now) || !now.unanswered.is_empty() || Self::another_names_a_task_of(&session)
-        };
         // One saved elsewhere is a question first, and asked once it is this
         // spyc's.
-        if session.saved_where().is_none()
-            && !self.runtime.sessions_judged.asked_for_a_pick(row)
-            && verdict.as_ref().is_none_or(ask_first)
-        {
+        if session.saved_where().is_none() && !self.runtime.sessions_judged.asked_for_a_pick(row) {
             if let Some(first) = &verdict {
                 let found = asked_first.get_or_insert_default();
                 found.extend(first.asked(&session));

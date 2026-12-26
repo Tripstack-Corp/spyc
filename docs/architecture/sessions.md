@@ -442,7 +442,7 @@ starting a jar saves it and stops.
   restore neither took nor kept, or of a pick dropped, is put back as it was;
   and a killed spyc's names no running spyc, so it hides nothing. A
   `spyc -r` picker asks with no marks, as an open list of sessions is no
-  claim, so a pick asks again, marks first, whenever a jar hadn't answered.
+  claim, so a pick asks again, marks first, whatever the picker heard.
   `d`'s `Y` asks again too before it ends
   anything: it reads the saved sessions again and asks each running spyc
   whose session lists the jar, as the look does, and leaves running a jar
