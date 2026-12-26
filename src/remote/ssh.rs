@@ -180,6 +180,17 @@ fn ssh_command(program: &Path, args: &[OsString], env: &[(OsString, Option<OsStr
     command
 }
 
+/// `ssh -O exit` to the master at `control`, which needs only that socket, so it
+/// reads no configuration; the host it wants named reaches nothing.
+pub(super) fn exit_command(ssh: &Ssh, control: &Path) -> Command {
+    let mut command = ssh_command(&ssh.program, &[], &ssh.env);
+    command
+        .args(["-F", "/dev/null", "-S"])
+        .arg(as_ssh_path(control))
+        .args(["-O", "exit", "left"]);
+    command
+}
+
 /// `path` for an `ssh` that expands it, as it does a `ControlPath` and a
 /// `-S`: each `%` doubled, so ssh reads none as one of its tokens.
 fn as_ssh_path(path: &Path) -> OsString {
@@ -828,6 +839,7 @@ impl Hosts {
             )?);
             masters.insert(name.to_string(), Arc::clone(&master));
             drop(masters);
+            control::end_left(ssh);
             (master, true)
         };
         if !started {
@@ -935,30 +947,7 @@ mod tests {
         assert_eq!(ssh.control_path("a"), ssh.control_path("a"));
         assert_ne!(ssh.control_path("a"), ssh.control_path("b"));
         let name = ssh.control_path("a");
-        assert_eq!(name.file_name().map(std::ffi::OsStr::len), Some(16));
-    }
-
-    /// A control socket's name is the one the incremental hash that named it
-    /// before gave, so a host's socket is where it was: one value pinned,
-    /// and the name agrees with the name's bytes and the pid's hashed in two
-    /// updates.
-    #[test]
-    fn a_control_sockets_name_is_the_hash_of_the_host_and_the_pid() {
-        use sha2::{Digest, Sha256};
-        use std::fmt::Write as _;
-        assert_eq!(control::name("far", 1234), "5ec13042d5820d6b");
-        let mut hasher = Sha256::new();
-        hasher.update(b"buildbox");
-        hasher.update(4_000_000u32.to_le_bytes());
-        let hex = hasher
-            .finalize()
-            .iter()
-            .take(8)
-            .fold(String::new(), |mut s, b| {
-                let _ = write!(s, "{b:02x}");
-                s
-            });
-        assert_eq!(control::name("buildbox", 4_000_000), hex);
+        assert_eq!(name.file_name().map(std::ffi::OsStr::len), Some(18));
     }
 
     /// A forward's request is `ssh` with no configuration, through the

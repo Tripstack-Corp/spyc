@@ -76,8 +76,12 @@ the terminal reaches it, spyc itself ends it in each of these:
   that restores the terminal signals each group first, from a fixed table of
   atomics, as it can take no lock.
 
-A spyc ended by `SIGKILL` leaves its masters running until their links end
-(#2278). A jump host's own master that the user's `ControlPersist` keeps has
+A spyc ended by `SIGKILL` leaves its masters running. The next spyc to make a
+connection ends them (`remote/control.rs`): a control socket's name holds the pid of its
+spyc and a hash of that spyc's process table, and a master whose spyc has gone from
+this table is asked to exit over that socket, with `ssh -O exit`. No pid is signalled,
+and what a pid could name wrongly, a container's spyc or a later program with the
+number, is left alone. A jump host's own master that the user's `ControlPersist` keeps has
 taken itself out of the group, and stays as the user asked.
 
 ## The far store

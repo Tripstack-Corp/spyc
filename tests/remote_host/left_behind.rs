@@ -27,6 +27,43 @@ fn wait_no_ssh(root: &Path) {
     );
 }
 
+/// A spyc killed outright can end no master. The next one to connect ends what it
+/// left, and leaves alone the master of a spyc that runs.
+#[test]
+fn a_killed_spycs_master_is_ended_by_the_next_spyc() {
+    let Some(host) = SshHost::start() else { return };
+    let (_dir, root) = scratch();
+    let _ends = EndsMasters(&root);
+    let own = own_copy(&root);
+    let connects = |spyc: Spyc| {
+        let before = masters_under(&root);
+        spyc.wait_shown("\x1b[?2026l");
+        spyc.type_keys(b":remote connect far\r");
+        spyc.wait_shown("ready, ");
+        let made = masters_under(&root);
+        let made: Vec<u32> = made.into_iter().filter(|m| !before.contains(m)).collect();
+        let [made] = made.as_slice() else {
+            panic!("premise: a master of its own: {made:?}");
+        };
+        (spyc, *made)
+    };
+    let (_runs, its) = connects(Spyc::start(&root, &host));
+    let (_killed, left) = connects(Spyc::start_as(&root, &host, "", "", &own, &[]));
+    let _ = rustix::process::kill_process(spycs_pid(&own), rustix::process::Signal::KILL);
+    assert!(masters_under(&root).contains(&left), "premise: it is left");
+    let (_next, _) = connects(Spyc::start(&root, &host));
+    patience::until_seen(
+        "the master left to end",
+        Duration::from_millis(50),
+        || !masters_under(&root).contains(&left),
+        || format!("{:?}", masters_under(&root)),
+    );
+    assert!(
+        masters_under(&root).contains(&its),
+        "a running spyc's ended"
+    );
+}
+
 /// spyc connected to its host, `far`, with one master.
 fn connected(spyc: &Spyc, root: &Path) {
     spyc.wait_shown("\x1b[?2026l");

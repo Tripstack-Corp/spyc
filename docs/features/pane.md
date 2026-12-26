@@ -666,8 +666,9 @@ buildbox = "buildbox"
 
 `:remote connect buildbox` connects and readies it. spyc keeps one ssh connection to the
 host while it runs, and ends it when it quits, when its window closes or when a plain `kill`
-ends it. After a `kill -9` the connection stays until you end its `ssh` or the link drops. It asks the host what system it runs, and puts
-its own `spyc-jar` and `spyc` for that system in spyc's state directory there
+ends it. After a `kill -9` the connection stays until the next spyc on this machine connects
+to a host, or the link drops. spyc asks the host what system it runs, and puts its own
+`spyc-jar` and `spyc` for that system in spyc's state directory there
 (`~/.local/state/spyc/jar-bin`), unless this build is there already. The status line, and
 `:events` after it, says how it went:
 

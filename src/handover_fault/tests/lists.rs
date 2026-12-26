@@ -231,6 +231,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "writes spyc's output to its terminal, standard output: no file",
     ),
     (
+        "src/remote/control.rs",
+        "end_left",
+        false,
+        "asks the ssh masters a killed spyc left to exit, and removes their sockets",
+    ),
+    (
         "src/agent/tail/native.rs",
         "start",
         false,
@@ -1703,6 +1709,12 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "src/pane/jar/ending.rs",
         "clear_for_start",
         "clears a tab's last jar's socket and token before that tab's jar starts, which no handover does: it starts only the session's own (session::start_in, which tells)",
+    ),
+    (
+        "src/remote/control.rs",
+        "end_at",
+        "removes the control socket of an ssh master whose spyc was killed: no session, token, \
+         session jar or jar connection",
     ),
     (
         "src/remote/ssh.rs",
