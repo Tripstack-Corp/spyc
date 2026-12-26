@@ -164,8 +164,10 @@ newline has `\ No newline at end of file` below it.
 - A view opens plain, its added and removed lines tinted, and its syntax
   colours and changed-word marks follow a part at a time, the part on the
   screen first. You can move, search, select and copy meanwhile: a part
-  that lands moves nothing. A view closed before it has all its colours
-  comes back from the buffer history (`[b`, `gp`) as it was
+  that lands moves nothing. A new layout (`|`, `f`, another size of the
+  terminal) waits for a selection you have begun, which keeps the lines it
+  was begun on, and shows once that is over. A view closed before it has all
+  its colours comes back from the buffer history (`[b`, `gp`) as it was
 - A view that takes more than a quarter second to build opens on a
   loader: a large pepper with heat running along it, what the build is
   doing ("reading the changes", then "laying out 312 / 1204 files" with

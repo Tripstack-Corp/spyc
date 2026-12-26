@@ -1247,6 +1247,7 @@ mod transcript_yank_tests {
             full_width: true,
             tab_width: 8,
             intraline: crate::config::Intraline::default(),
+            dragging: false,
         };
         assert!(matches!(
             stream.drain(&mut view, &ctx),
@@ -1371,6 +1372,7 @@ mod transcript_layout_tests {
             full_width: true,
             tab_width: 4,
             intraline: crate::config::Intraline::default(),
+            dragging: false,
         };
         assert!(matches!(
             stream.drain(&mut view, &ctx),
@@ -1620,6 +1622,7 @@ mod transcript_parts_tests {
                 full_width: false,
                 tab_width: 4,
                 intraline: crate::config::Intraline::default(),
+                dragging: false,
             };
             stream.drain(view, &ctx)
         }

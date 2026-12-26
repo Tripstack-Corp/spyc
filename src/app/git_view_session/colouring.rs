@@ -377,8 +377,10 @@ impl Run {
     }
 
     /// Put what landed into `view`. Whether that shows, and whether the run is
-    /// over.
-    pub fn drain(&mut self, view: &mut PagerView) -> (bool, bool) {
+    /// over. New rows wait while the user marks some of those there (with the
+    /// mouse if `dragging`), since a selection goes by its rows' places: the
+    /// key or the button that ends it is followed by the next drain.
+    pub fn drain(&mut self, view: &mut PagerView, dragging: bool) -> (bool, bool) {
         self.shown.store(view.scroll, Ordering::Relaxed);
         self.backlog.extend(self.landed.try_iter());
         // A row of the view takes one of the screen or more.
@@ -386,7 +388,13 @@ impl Run {
         let (mut changed, mut room) = (false, ROWS_PER_PASS);
         while let Some(landed) = self.backlog.pop_front() {
             match landed {
+                rows @ Landed::Rows(..) if view.is_marking(dragging) => {
+                    self.backlog.push_front(rows);
+                    break;
+                }
                 Landed::Rows(manner, rows) => {
+                    // A drag that is over, whose rows are gone.
+                    view.cancel_visual();
                     show(view, manner, rows);
                     changed = true;
                 }

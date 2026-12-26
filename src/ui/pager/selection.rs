@@ -12,6 +12,14 @@ impl PagerView {
         self.visual.is_some()
     }
 
+    /// Whether the user is marking rows of this view: they placed a cursor or
+    /// opened a selection, or are `dragging` one. A drag that is over was
+    /// copied as it ended.
+    pub fn is_marking(&self, dragging: bool) -> bool {
+        let open = |v: VisualSelection| dragging || v.kind != VisualKind::Char;
+        self.placement.is_some() || self.visual.is_some_and(open)
+    }
+
     /// Start a line visual selection immediately at the top visible
     /// line, skipping the placement-arm step. Test-only: the `V` key
     /// arms a line placement first (see [`Self::enter_placement_line`]),

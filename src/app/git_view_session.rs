@@ -257,11 +257,11 @@ impl PagerStream for GitViewStream {
         true
     }
 
-    fn drain(&mut self, view: &mut PagerView, _ctx: &RenderCtx) -> DrainOutcome {
+    fn drain(&mut self, view: &mut PagerView, ctx: &RenderCtx) -> DrainOutcome {
         let Some(run) = self.run.as_mut() else {
             return DrainOutcome::Idle;
         };
-        let (changed, over) = run.drain(view);
+        let (changed, over) = run.drain(view, ctx.dragging);
         if over {
             self.run = None;
         }
@@ -750,7 +750,7 @@ mod tests {
         let mut before = 0;
         for pass in 0.. {
             woken.store(0, Ordering::Relaxed);
-            let (changed, over) = run.drain(&mut pager);
+            let (changed, over) = run.drain(&mut pager, false);
             assert_eq!(changed, pass == 0, "the screen is at the top");
             let now = coloured(&pager);
             assert!(now - before <= 1_200, "{} rows in a pass", now - before);

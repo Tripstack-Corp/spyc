@@ -66,6 +66,8 @@ pub struct RenderCtx {
     pub tab_width: usize,
     /// Granularity of the diff's intra-line highlight (`[diff] intraline`).
     pub intraline: crate::config::Intraline,
+    /// A pager's text is being selected with the mouse, the button still down.
+    pub dragging: bool,
 }
 
 /// An in-pager command routed to a retained stream (via
@@ -353,6 +355,10 @@ impl App {
             full_width,
             tab_width: config.pager.tab_width,
             intraline: config.diff.intraline,
+            dragging: matches!(
+                self.view.mouse_selection,
+                Some(super::mouse::MouseDragTarget::Pager(_))
+            ),
         }
     }
 
