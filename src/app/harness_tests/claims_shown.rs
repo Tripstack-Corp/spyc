@@ -229,6 +229,26 @@ fn a_renewed_claim_stays_on_the_bar() {
     });
 }
 
+/// An agent elsewhere claims the same words: until its claim is read it is on
+/// no file, though the first agent's, which has all it names, is known.
+#[test]
+fn a_claim_starts_with_nothing_of_another_agents() {
+    files(|t| {
+        t.agent(0);
+        t.agent(1);
+        claims(t, 0, 0, &["src/a.rs"]);
+        let first = said(t);
+        assert_eq!(first.as_deref(), Some("claimed:claude@1"), "premise");
+        claims(t, 1, 0, &["src/a.rs", "src/b.rs"]);
+        t.app.settle_claimed_files();
+        assert!(!t.app.claims_are_known(), "premise: not read yet");
+        t.app.prepare_claimers();
+        let at_once = t.app.claimed_field().map(|(words, _)| words);
+        assert_eq!(at_once, first, "before it is read");
+        assert_eq!(said(t), first, "once it is read");
+    });
+}
+
 /// The loop's own steps read a claim and name its agent, with no other call.
 /// They move the process to the column's directory, so it is one of this
 /// crate's, which outlives the run.
