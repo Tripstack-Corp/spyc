@@ -44,7 +44,8 @@ clipboard writes. How it answers:
 - **^z** suspend/resume the pane's program — an agent (claude/codex/…) or any
   other command (`htop`, `vim`, a long build) — with 💤 on the divider while
   it's stopped. If the program can't be told, the tab stays as it was and spyc
-  says why. spyc stops it itself rather than passing the key on, because a
+  says why. Detaching, `:upgrade` and `spyc -r` leave it stopped and the tab
+  says so when it comes back, so `^z` wakes it. spyc stops it itself rather than passing the key on, because a
   full-screen program ignores a forwarded `^z`. The one exception is a
   **shell** tab (`zsh`, `bash`, `sh`): its `^z` goes to the shell, so job
   control still backgrounds the foreground job

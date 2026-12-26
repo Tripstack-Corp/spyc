@@ -160,7 +160,7 @@ pub use end_held::{GoneFirst, GoneUnseen, OwnLink, ToldToEnd, end_held, wait_to_
 pub use end_left::LeftJar;
 pub use exit_watch::ExitWatch;
 pub use facts::JarFacts;
-pub use kitty_owner::{KittyOwnerAnswer, KittyWake};
+pub use kitty_owner::{KittyOwnerAnswer, KittyWake, SuspendedAnswer};
 pub use link::bytes_of;
 pub use link::{EXIT_UNKNOWN, Lost};
 pub use place::Place;
@@ -369,7 +369,11 @@ pub struct Adoption {
     /// The jar's answer to who turned the kitty keyboard flags on, asked off
     /// the take-back (`kitty_owner.rs`).
     pub kitty_owner: KittyOwnerAnswer,
-    /// Wakes the loop once that answer has come: set when the pane is built.
+    /// Its word on whether its program was stopped, asked with it. The host
+    /// takes it.
+    pub suspended: Option<SuspendedAnswer>,
+    /// Wakes the loop once those answers have come: set when the pane is built,
+    /// or the task's host lands.
     pub kitty_wake: KittyWake,
 }
 
@@ -472,8 +476,24 @@ impl Signals {
         self.0.answer_upgrade(UpgradeAnswer::NoAnswer);
     }
 
+    /// Ask the jar to signal its program, which it is told of when that stops
+    /// or continues it, for the spyc that takes it back ([`kitty_owner`]): of a
+    /// stop first and of a continue after, so a spyc that dies between the two
+    /// leaves a program shown stopped that runs, which one `^z` mends. Shown
+    /// running while stopped, it would take two.
     pub fn send(&self, signal: JarSignal) -> std::io::Result<()> {
-        self.0.signal(signal)
+        let suspended = |word| self.tell(&[(kitty_owner::SUSPENDED, word)]);
+        if signal == JarSignal::Stop {
+            suspended("yes");
+        }
+        let sent = self.0.signal(signal);
+        if matches!(
+            (signal, &sent),
+            (JarSignal::Continue, Ok(())) | (JarSignal::Stop, Err(_))
+        ) {
+            suspended("");
+        }
+        sent
     }
 
     /// The program's output is wanted no more: it is read and dropped up to

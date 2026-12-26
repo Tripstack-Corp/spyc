@@ -196,6 +196,9 @@ pub struct PtyHost {
     pub forget: super::earlier::Forget,
     /// A program taken back from its jar, until the pane takes its snapshot.
     adoption: Option<super::jar::Adoption>,
+    /// Its jar's word, once it comes, on whether its program was stopped
+    /// ([`Self::found_suspended`]).
+    suspended: Option<super::jar::SuspendedAnswer>,
     adopted: bool,
     /// Taken back from its jar by a start not finished yet (`finish_start`):
     /// one that panics leaves the program there.
@@ -360,6 +363,7 @@ impl PtyHost {
         self.adopted = jar.adoption.is_some();
         self.taking_back = self.adopted;
         self.adoption = jar.adoption;
+        self.suspended = (self.adoption.as_mut()).and_then(|a| a.suspended.take());
     }
 
     /// The adoption's snapshot, once: the pane's engine starts from it.
@@ -413,6 +417,7 @@ impl PtyHost {
             start: None,
             forget: super::earlier::Forget::default(),
             adoption: None,
+            suspended: None,
             adopted: false,
             taking_back: false,
             unfinished: super::jar::start_mark::Unfinished::NONE,

@@ -274,6 +274,55 @@ fn a_later_spyc_drives_a_released_jar() {
     jar.ends();
 }
 
+/// A `^z` is told to a released jar as it is to this build's: the jar keeps
+/// the word when its owner goes, for the spyc that takes the program back, and
+/// drops it when that one wakes the program.
+#[test]
+fn a_released_jar_keeps_that_its_program_was_stopped() {
+    let mut jar = OldJar::start();
+    let word = |jar: &OldJar| {
+        let fields = jar.describe().into_iter();
+        fields
+            .filter(|(k, _)| k == "suspended")
+            .map(|(_, v)| v)
+            .collect::<Vec<_>>()
+    };
+    let tell = |owner: &Owner, value: &str| {
+        let (key, value) = ("suspended".into(), value.into());
+        owner.send(&Msg::SetInfo { key, value }).expect("set_info");
+    };
+    let signal = |owner: &mut Owner, signal: JarSignal| {
+        let signal = signal as i32;
+        owner.send(&Msg::Signal { signal }).expect("signal");
+        owner.send(&Msg::Ping { n: 9 }).expect("ping");
+        owner.until("the pong", |m, _| match m {
+            Msg::Refused { reason, why } => panic!("refused ({reason}): {why}"),
+            m => matches!(m, Msg::Pong { n: 9 }),
+        });
+    };
+    let mut owner = jar.owner();
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    tell(&owner, "yes");
+    signal(&mut owner, JarSignal::Stop);
+    drop(owner);
+    assert_eq!(word(&jar), ["yes"], "its owner has gone");
+
+    let mut owner = jar.owner();
+    owner.send(&Msg::Replay { from: 0 }).expect("replay");
+    signal(&mut owner, JarSignal::Continue);
+    tell(&owner, "");
+    owner.input(b"woken\n");
+    owner.until("its program's answer", |m, s| {
+        matches!(m, Msg::Output { .. }) && s.text().contains("got=woken")
+    });
+    assert!(!word(&jar).contains(&"yes".to_string()), "it runs again");
+    let signal = JarSignal::Terminate as i32;
+    owner.send(&Msg::Signal { signal }).expect("signal");
+    owner.until("the program's exit", |m, _| matches!(m, Msg::Exited { .. }));
+    owner.send(&Msg::AckExit).expect("ack the exit");
+    jar.ends();
+}
+
 /// `spyc attach` tells a jar of a window that changed size and came back by a
 /// width of 1 pixel and then 0, its rows and columns the same (#1885): a
 /// released jar has its program told, as of any new size.

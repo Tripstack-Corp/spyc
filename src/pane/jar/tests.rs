@@ -236,13 +236,19 @@ fn bystander() -> std::process::Child {
 }
 
 /// Shutting a jarred pane down asks its jar, and never signals the pid the
-/// jar reported, which may be someone else's by then.
+/// jar reported, which may be someone else's by then. The jar is told that its
+/// program is stopped before it is, and that it runs once it does.
 #[test]
 fn every_signal_goes_through_the_jar() {
     let mut other = bystander();
     let (mut jar, mut host) = host_in_fake_jar(other.id());
 
+    let told = |value: &str| Msg::SetInfo {
+        key: "suspended".into(),
+        value: value.into(),
+    };
     host.suspend(false).unwrap();
+    assert_eq!(jar.next(), told("yes"));
     assert_eq!(
         jar.next(),
         Msg::Signal {
@@ -256,6 +262,7 @@ fn every_signal_goes_through_the_jar() {
             signal: JarSignal::Continue as i32
         }
     );
+    assert_eq!(jar.next(), told(""));
     let jar = std::thread::spawn(move || jar.exit_on_signal());
     host.shutdown(Duration::from_millis(250));
     assert_eq!(jar.join().unwrap(), JarSignal::Terminate as i32);

@@ -62,7 +62,7 @@ fn a_jar_that_went_is_told_each_thing_once() {
     let signals = host.jar_signals().expect("premise: a jar");
     jar.vanish();
     crate::patience::until("the connection's writer to end", LOOK_AGAIN, || {
-        signals.send(JarSignal::Continue).is_err()
+        signals.send(JarSignal::Interrupt).is_err()
     });
     for _ in 0..100 {
         host.tell_jar(&[("label", "renamed")]);

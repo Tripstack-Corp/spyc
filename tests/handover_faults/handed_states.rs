@@ -42,6 +42,16 @@ fn a_handover_starts_no_tab_whose_failed_start_was_told_to_end() {
     );
 }
 
+/// The jar of tab `n`, from 0, that spyc `own` has saved as its own.
+fn saved_jar(world: &World, own: i32, n: usize) -> PathBuf {
+    let jar = || {
+        let saved = world.saved().into_iter().find(|s| s.pid == Some(own))?;
+        saved.tabs.get(n).cloned()
+    };
+    eventually("the tab is saved", || jar().is_some(), String::new);
+    jar().expect("just saved")
+}
+
 /// A session in its own jar whose first tab is being taken back, its jar let
 /// go by a stall and silent since, typed into, with a newer spyc installed and
 /// the keys in the files: the session's spyc, its socket, a terminal, the
@@ -50,8 +60,7 @@ fn typed_as_taken_back(world: &World) -> (i32, PathBuf, Terminal, PathBuf, detac
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let (installed, socket, _) = upgrade::moved_into_its_jar(world);
     let own = answered_pid(&socket, "program_pid");
-    let saved = world.saved().into_iter().find(|s| s.pid == Some(own));
-    let jar = saved.expect("the session saved").tabs[0].clone();
+    let jar = saved_jar(world, own, 0);
     let stalled = detach_window::Stopped::pids(vec![own]);
     eventually(
         "the tab's jar lets the stalled spyc go",
@@ -104,4 +113,63 @@ fn an_upgrade_asks_about_what_was_typed_into_a_tab_being_taken_back() {
     );
     assert_eq!(upgrade::images(&world, own), 1, "it upgraded all the same");
     no_check_fired(&world, "after the upgrade was put off");
+}
+
+/// A tab `^z` stopped is still shown so once `:upgrade` has replaced spyc,
+/// and one `^z` wakes its program.
+#[test]
+fn a_stopped_tab_says_so_after_an_upgrade_and_one_ctrl_z_wakes_it() {
+    let _turn = Turn::take();
+    let world = World::new();
+    CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
+    let (installed, socket, _) = upgrade::moved_into_its_jar(&world);
+    let own = answered_pid(&socket, "program_pid");
+    let terminal = Terminal::attach(&world, &socket);
+    // The session's jar lets a terminal go that says nothing for 10 s.
+    let text = || {
+        let _ = terminal.tx.send(&Msg::Ping { n: 1 });
+        terminal.text()
+    };
+    // A tab of no shell, which `^z` would go to.
+    terminal.type_keys(b"\x01c\x15cat\r");
+    eventually(
+        "the tab's start has landed",
+        || {
+            text();
+            let tabs = saved_tabs(&world);
+            tabs.get(TABS)
+                .is_some_and(|t| t["program_state"] == "running")
+        },
+        || format!("{:?}", saved_tabs(&world)),
+    );
+    let jar = saved_jar(&world, own, TABS);
+    let word = || described(&jar, "suspended").unwrap_or_default();
+    terminal.type_keys(b"\x1a");
+    eventually(
+        "^z stops the tab's program",
+        || text().contains('💤') && word() == "yes",
+        || format!("{:?}\n{}", word(), terminal.text()),
+    );
+    upgrade::newer_install(&installed);
+    ended_tab::to_files(&terminal.seen, |keys| terminal.type_keys(keys));
+    terminal.type_keys(b":upgrade\r");
+    let since = || {
+        let text = text();
+        let (_, since) = text.rsplit_once("[upgrading to the spyc at")?;
+        Some(since.to_string())
+    };
+    eventually(
+        "the upgraded spyc shows the tab as stopped",
+        || since().is_some_and(|s| s.contains('💤')),
+        || format!("{:?}\n{}", word(), terminal.text()),
+    );
+    assert_eq!(upgrade::images(&world, own), 2, "premise: it upgraded");
+    terminal.type_keys(b"\x013\x1awoken-once\r");
+    eventually(
+        "one ^z wakes its program, which gets what is typed",
+        || since().is_some_and(|s| squeezed(&s).contains("woken-once")),
+        || terminal.text(),
+    );
+    assert_eq!(word(), "", "its jar is told");
+    no_check_fired(&world, "after the tab woke");
 }

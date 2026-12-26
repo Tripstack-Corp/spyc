@@ -186,6 +186,34 @@ impl PtyHost {
         }
     }
 
+    /// Whether its jar has just said that its program was stopped by the spyc
+    /// that had it before. Its word is taken once, and a signal sent since is
+    /// later than that.
+    pub fn found_suspended(&mut self) -> bool {
+        use std::sync::mpsc::TryRecvError;
+        let said = self
+            .suspended
+            .as_ref()
+            .map(std::sync::mpsc::Receiver::try_recv);
+        if !matches!(said, Some(Err(TryRecvError::Empty))) {
+            self.suspended = None;
+        }
+        said == Some(Ok(true))
+    }
+
+    /// The user has stopped or continued the program here.
+    pub fn suspended_here(&mut self) {
+        self.suspended = None;
+    }
+
+    /// Fire `wake` once its jar has said what it knows of the program, for a
+    /// host no pane is made of.
+    pub fn wake_on_its_jars_word(&self, wake: PaneWake) {
+        if let Some(adoption) = &self.adoption {
+            let _ = adoption.kitty_wake.set(wake);
+        }
+    }
+
     /// Whether the program was taken back from its jar rather than started.
     pub const fn adopted(&self) -> bool {
         self.adopted

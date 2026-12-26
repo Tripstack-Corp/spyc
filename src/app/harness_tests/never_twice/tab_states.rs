@@ -40,6 +40,15 @@ fn program(pid: i32) -> rustix::process::Pid {
     rustix::process::Pid::from_raw(pid).unwrap()
 }
 
+/// Wait for the active tab's jar to have `word` of its program being stopped.
+fn says_suspended(app: &mut App, word: &str) {
+    let socket = tabs(app).active().jar_socket().unwrap().to_path_buf();
+    eventually("its jar to have the word", || {
+        let fields = spyc_jar::client::describe(&socket).unwrap_or_default();
+        (fields.iter()).any(|(k, v)| k == "suspended" && v == word)
+    });
+}
+
 /// A tab `^z` stopped, taken back by the next spyc: its program is still
 /// stopped, and the tab must say so.
 fn a_stopped_program_taken_back(handover: bool) {
@@ -61,22 +70,25 @@ fn a_stopped_program_taken_back(handover: bool) {
         land(&mut app);
         assert!(tabs(&mut app).active().adopted(), "premise: taken back");
         assert_eq!(starts(dir.path()), vec![first], "premise: nothing started");
-        assert_eq!(
-            tabs(&mut app).active_info().suspended,
-            stopped(program(first)),
-            "whether the tab says its program is stopped, and whether it is"
-        );
+        says_suspended(&mut app, "yes");
+        eventually("the tab to say that its program is stopped", || {
+            app.settle_stopped_programs();
+            tabs(&mut app).active_info().suspended
+        });
+        assert!(stopped(program(first)), "the program runs");
+        ctrl_z(&mut app);
+        eventually("one ^z to wake it", || !stopped(program(first)));
+        assert!(!tabs(&mut app).active_info().suspended);
+        says_suspended(&mut app, "");
     });
 }
 
 #[test]
-#[ignore = "red until a tab taken back says that its program is stopped"]
 fn a_stopped_tab_handed_over_says_it_is_stopped() {
     a_stopped_program_taken_back(true);
 }
 
 #[test]
-#[ignore = "red until a tab taken back says that its program is stopped"]
 fn a_stopped_tab_restored_after_a_crash_says_it_is_stopped() {
     a_stopped_program_taken_back(false);
 }
@@ -279,7 +291,6 @@ fn an_upgrade_names_the_input_held_for_a_tab_being_taken_back() {
 
 /// A paused task handed over says that it is paused, so `:resume` can wake it.
 #[test]
-#[ignore = "red until a task taken back says that its program is stopped"]
 fn a_paused_task_handed_over_says_it_is_paused() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
@@ -307,10 +318,14 @@ fn a_paused_task_handed_over_says_it_is_paused() {
         app.restore_tasks(&saved.tasks);
         super::super::jar_captures::land(&mut app);
         assert_eq!(starts(dir.path()), vec![first], "premise: nothing started");
-        assert_eq!(
-            app.runtime.background_tasks.tasks[0].paused,
-            stopped(program(first)),
-            "whether the task says its program is stopped, and whether it is"
-        );
+        eventually("the task to say that its program is stopped", || {
+            app.settle_stopped_programs();
+            app.runtime.background_tasks.tasks[0].paused
+        });
+        assert!(stopped(program(first)), "the program runs");
+        let fx = app.resume_task(None);
+        run(&mut app, fx);
+        eventually("one :resume to wake it", || !stopped(program(first)));
+        assert!(!app.runtime.background_tasks.tasks[0].paused);
     });
 }

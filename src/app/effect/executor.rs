@@ -140,7 +140,10 @@ impl App {
                         .tasks
                         .iter_mut()
                         .find(|t| t.id == on_ok.task_id());
-                    match task.map(|t| t.host.signal(sig).map(|()| t)) {
+                    match task.map(|t| {
+                        t.host.suspended_here();
+                        t.host.signal(sig).map(|()| t)
+                    }) {
                         Some(Ok(t)) => {
                             t.paused = on_ok.paused();
                             self.state.flash_info(on_ok.message());
@@ -252,6 +255,7 @@ impl App {
         else {
             return;
         };
+        entry.pane.host.suspended_here();
         if let Err(e) = entry.pane.suspend(resume) {
             entry.info.suspended = resume;
             let (label, still) = (

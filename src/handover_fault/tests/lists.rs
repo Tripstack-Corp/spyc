@@ -536,7 +536,7 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     ),
     (
         "src/pane/jar/take.rs",
-        "ask_kitty_owner",
+        "ask_jar",
         false,
         "asks a jar to describe itself: it reads, and writes nothing",
     ),

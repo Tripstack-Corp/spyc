@@ -172,11 +172,11 @@ pub struct TabInfo {
     /// clears it ([`PaneTabs::mark_exited`]). Every tab but a shell
     /// one reaches this (a shell's `^z` is forwarded for its own job control).
     ///
-    /// **Not persisted.** `SavedTab` has no counterpart, so a suspended tab
-    /// restores running — correctly: a `SIGSTOP` is a property of a process that
-    /// no longer exists after a restart, and re-creating the flag would show 💤
-    /// over a live child nothing had stopped. Pinned by
-    /// `a_restored_tab_is_not_suspended`.
+    /// **Not in the saved session.** A tab restored with a new program runs:
+    /// the `SIGSTOP` was the old one's, and re-creating the flag would show 💤
+    /// over a live child nothing had stopped (`a_restored_tab_is_not_suspended`).
+    /// A program taken back from its jar is still stopped, and its jar says so
+    /// (`App::settle_stopped_programs`).
     pub suspended: bool,
     /// Latest semantic self-report from the agent (`report_status` MCP tool),
     /// or `None`. Overrides output timing per the [`ReportedStatus`] authority
@@ -939,9 +939,10 @@ mod tests {
         tabs
     }
 
-    /// A `^z`-suspended tab comes back running, and nothing carries the flag.
+    /// A `^z`-suspended tab started again runs, and the saved session doesn't
+    /// carry the flag: a program taken back is its jar's to say.
     ///
-    /// `SIGSTOP` is a property of a process that doesn't survive the restart, so
+    /// `SIGSTOP` is a property of a process that a new one doesn't have, so
     /// re-creating `suspended` on restore would paint 💤 over a live child
     /// nothing had stopped. That is the right call and it was undocumented and
     /// unpinned — the same decision `a_restored_pane_starts_in_normal_cursor_mode`
