@@ -109,6 +109,10 @@ pub enum Deadline {
     /// When to say that starts wait for a slow `spyc-jar`
     /// (`app::pane_starts`). Armed only while one does. PRE-recv.
     StoreNotice,
+    /// When a `^d`, `:upgrade` or another spyc's request stops waiting for a
+    /// tab that is starting (`app/detach/start_wait.rs`). Armed only while one
+    /// waits. PRE-recv.
+    StartWait,
     /// When to say in the prompt row that a folder is still opening
     /// (`app/navigate/opening.rs`). Armed only while one is and it isn't said.
     /// PRE-recv.

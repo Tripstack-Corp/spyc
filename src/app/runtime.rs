@@ -139,6 +139,9 @@ pub(super) struct HandoverState {
     pub(super) name_hold: Option<crate::state::name_hold::NameHold>,
     /// A handover, for `lib.rs` once the loop ends.
     pub(super) handover: Option<super::detach::Handover>,
+    /// The `^d`, `:upgrade` or other spyc's request that waits for a start
+    /// under way.
+    pub(super) start_wait: super::detach::StartWait,
     /// `:upgrade`'s look at the installed spyc.
     pub(super) upgrade_ask: super::detach::UpgradeAsk,
     /// The closed tabs' and captures' programs still ending, which a handover

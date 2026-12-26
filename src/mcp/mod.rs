@@ -477,6 +477,7 @@ pub use hooks::{
     merged_status_hooks_json, spyc_binary,
 };
 pub use moved::{panes_moved, panes_returned};
+pub use protocol::held_at_most;
 pub use server::{cleanup_socket, record_roots, start_socket_server, sweep_orphan_root_markers};
 
 use proxy::{Alone, Start};

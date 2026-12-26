@@ -108,6 +108,17 @@ const AUTHORIZE_WAIT: Duration = Duration::from_secs(5);
 /// archives have unwritten changes: a look, nothing started.
 const UPGRADE_ANSWER_WAIT: Duration = Duration::from_secs(5);
 
+/// How long the loop may hold `command`, a control request, before it answers
+/// it: half of what its socket thread waits, so that what the answer needs, a
+/// release's save above all, has the rest. `None` for one that isn't held.
+pub fn held_at_most(command: &McpCommand) -> Option<Duration> {
+    match command {
+        McpCommand::Upgrade => Some(UPGRADE_ANSWER_WAIT / 2),
+        McpCommand::Release { .. } => Some(loop_wait() / 2),
+        _ => None,
+    }
+}
+
 /// Whether `method` may be acted on, carrying `params`' token; why not,
 /// when it may not. The loop names its session jar, or refuses; the jar then
 /// says whether the token is its own (`session::admits`), never the token

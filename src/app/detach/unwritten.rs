@@ -20,7 +20,7 @@ pub enum Leaving {
 }
 
 impl Leaving {
-    const fn verb(self) -> &'static str {
+    pub(super) const fn verb(self) -> &'static str {
         match self {
             Self::Detach => "detach",
             Self::Upgrade => "upgrade",

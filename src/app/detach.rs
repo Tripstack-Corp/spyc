@@ -32,11 +32,13 @@
 
 mod adopted_name;
 mod argv;
+mod start_wait;
 mod unjarred;
 mod unread;
 mod unwritten;
 pub(super) use argv::handover_argv;
 use argv::{HANDED_OVER_BY, HANDED_OVER_SESSION};
+pub(super) use start_wait::StartWait;
 pub(super) use unjarred::Unjarred;
 #[cfg(test)]
 pub(super) use unread::READ_WAIT;
@@ -141,14 +143,21 @@ impl App {
             self.runtime.detach_pending = true;
             return;
         }
+        if self.waits_for_starts(Leaving::Detach) {
+            return;
+        }
         if self.handover_refusal().is_some() || !self.asks_about_unwritten(Leaving::Detach) {
             self.detach_answered();
         }
     }
 
     /// `^d` in a plain spyc, with nothing left to ask: ask the loop for the
-    /// handover, or say why there can be none.
+    /// handover, or say why there can be none. A tab opened while a question
+    /// was up is waited for.
     fn detach_answered(&mut self) {
+        if self.waits_for_starts(Leaving::Detach) {
+            return;
+        }
         if let Some(why) = self.handover_refusal() {
             self.state.flash_error(why);
             return;
@@ -157,12 +166,13 @@ impl App {
         self.runtime.handover_state.asked = true;
     }
 
-    /// Why `^d` in a plain spyc would be refused, when it would.
+    /// Why `^d` in a plain spyc would be refused, when it would. What is still
+    /// starting is waited for instead ([`Self::waits_for_starts`]).
     fn handover_refusal(&mut self) -> Option<String> {
-        if let Some(what) = self.unjarred() {
+        if let Some(what) = self.ends_in_place() {
             return Some(format!(
                 "can't detach: {}",
-                what.said(" and would end with spyc", "; try again in a moment")
+                what.said(" and would end with spyc", "")
             ));
         }
         self.state
@@ -180,6 +190,7 @@ impl App {
     pub(super) fn detach_keeps_everything(&mut self) -> bool {
         self.runtime.own_jar.is_some()
             || (self.handover_refusal().is_none()
+                && self.unjarred().is_none()
                 && self.dirty_mounts().is_empty()
                 && self.runtime.archive_held.is_empty()
                 && self.unread_input().is_none())
@@ -498,8 +509,7 @@ impl App {
             self.state.flash_error(format!("can't upgrade: {why}"));
             return;
         }
-        if let Some(why) = self.upgrade_too_soon() {
-            self.state.flash_error(format!("upgrade: {why}"));
+        if self.waits_for_starts(Leaving::Upgrade) {
             return;
         }
         // One refused anyway asks nothing.

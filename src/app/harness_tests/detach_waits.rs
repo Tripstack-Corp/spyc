@@ -1,0 +1,406 @@
+//! #2414: `^d`, `:upgrade` and another spyc's request that this one let its
+//! session go wait for the tabs still starting, then go on by themselves; what
+//! gives the wait up, what it takes in meanwhile and how it ends. Each jar is
+//! held on a file, never by timing, and the wait's end is told to the step.
+
+use super::jar_start::{built_jar, end, eventually, jar_app, land, short_dir, tabs};
+use super::*;
+use crate::mcp_cmd::{McpCommand, McpResponse, ReleaseAnswer};
+use crate::pane::jar::place::HOLD;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::{Duration, Instant};
+
+/// Past any end a wait has.
+const LONG: Duration = Duration::from_hours(1);
+
+/// A `spyc-jar` that runs `jar` once `dir/name` exists.
+fn gate(dir: &Path, name: &str, jar: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(format!("{name}-jar"));
+    let body = crate::test_programs::gated_jar(None, &dir.join(name), jar);
+    crate::fork_lock::write_file(&path, body).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+/// Open gate `name`.
+fn open(dir: &Path, name: &str) {
+    std::fs::write(dir.join(name), "").unwrap();
+}
+
+/// Start the tabs opened from now on with `binary`.
+fn jars_by(app: &mut App, binary: PathBuf) {
+    app.runtime.jar_place.as_mut().unwrap().binary = binary;
+}
+
+/// A plain spyc with a tab whose jar waits for gate `a`.
+fn with_a_starting_tab(test: impl FnOnce(&mut App, &Path)) {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), gate(dir.path(), "a", &built_jar()), HOLD);
+        app.state.session_name = Some("ANISE".into());
+        assert!(app.open_pane_tab_in("cat", dir.path()));
+        assert!(tabs(&mut app).active().starting(), "premise: it starts");
+        test(&mut app, dir.path());
+    });
+}
+
+/// End every tab in view.
+fn end_all(app: &mut App) {
+    for entry in tabs(app).tabs_mut() {
+        entry
+            .pane
+            .shutdown_reporting(Duration::from_millis(500), || {});
+    }
+}
+
+/// The loop's step, `later` from now.
+fn settle(app: &mut App, later: Duration) {
+    app.settle_start_wait(Instant::now() + later, &mut RunCtx::for_test());
+}
+
+fn asked(app: &App) -> bool {
+    app.runtime.handover_state.asked
+}
+
+fn notice(app: &App) -> String {
+    app.start_wait_notice().unwrap_or_default()
+}
+
+fn flash(app: &App) -> String {
+    app.flash_text().unwrap_or_default().to_owned()
+}
+
+fn ctrl(c: char) -> KeyEvent {
+    KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
+}
+
+fn focus_pane(app: &mut App, pane: bool) {
+    app.state.active_project_mut().focus = if pane {
+        state::Focus::Pane
+    } else {
+        state::Focus::FileList
+    };
+}
+
+const ESC: KeyEvent = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+
+/// `^d` says what it waits for, asks nothing of the loop before the tab has
+/// landed, takes a second `^d` for nothing new, and goes on by itself.
+#[test]
+fn a_detach_waits_for_a_starting_tab_and_goes_on_by_itself() {
+    with_a_starting_tab(|app, dir| {
+        app.detach();
+        assert!(!asked(app), "it went without the tab");
+        assert!(
+            notice(app).starts_with("detach (Esc stops): waiting for the tab ")
+                && notice(app).ends_with("jar to start"),
+            "{:?}",
+            notice(app)
+        );
+        let said = (notice(app), flash(app));
+        app.detach();
+        settle(app, Duration::ZERO);
+        assert_eq!((notice(app), flash(app)), said, "a second ^d did something");
+        assert!(!asked(app));
+        open(dir, "a");
+        land(app);
+        settle(app, Duration::ZERO);
+        end(app);
+        assert!(asked(app), "it didn't go on: {:?}", flash(app));
+        assert_eq!(notice(app), "", "the row still says it waits");
+    });
+}
+
+/// A plain spyc's `:upgrade` waits the same, then asks the loop for itself.
+/// Typed during a `^d`'s wait it takes its place.
+#[test]
+fn an_upgrade_waits_for_a_starting_tab_and_goes_on_by_itself() {
+    with_a_starting_tab(|app, dir| {
+        let older = dir.join("older");
+        std::fs::write(&older, "").unwrap();
+        app.runtime.started_from = crate::app::detach::BinaryStamp::of(&older);
+        app.detach();
+        app.upgrade();
+        assert!(notice(app).starts_with("upgrade (Esc"), "{}", notice(app));
+        assert!(!asked(app) && !app.runtime.upgrade_pending);
+        open(dir, "a");
+        land(app);
+        settle(app, Duration::ZERO);
+        end(app);
+        assert!(app.runtime.upgrade_pending, "{:?}", flash(app));
+        assert!(!asked(app), "the ^d went on too");
+    });
+}
+
+/// `Esc` and `^c` give the wait up, from the list and from the pane, and
+/// nothing goes on once the tab has started. With no wait they are the
+/// user's.
+#[test]
+fn esc_and_ctrl_c_give_the_wait_up() {
+    for key in [ESC, ctrl('c')] {
+        for in_pane in [false, true] {
+            with_a_starting_tab(|app, dir| {
+                focus_pane(app, in_pane);
+                assert!(!app.input_held_for_handover(Some(&key)), "none waits");
+                app.detach();
+                assert!(!app.input_held_for_handover(Some(&super::key('j'))));
+                assert!(app.input_held_for_handover(Some(&key)), "{key:?}");
+                assert_eq!(flash(app), "detach: stopped waiting; spyc stays");
+                assert_eq!(notice(app), "");
+                assert!(!app.input_held_for_handover(Some(&key)), "taken twice");
+                open(dir, "a");
+                land(app);
+                settle(app, Duration::ZERO);
+                end(app);
+                assert!(!asked(app), "it went on after {key:?}");
+            });
+        }
+    }
+}
+
+/// A prompt keeps its `Esc`, and is answered before the wait goes on.
+#[test]
+fn an_open_prompt_keeps_its_esc_and_is_answered_first() {
+    with_a_starting_tab(|app, dir| {
+        app.detach();
+        app.state.mode = Mode::Prompting(Prompt::shell(PromptKind::Command, ":"));
+        assert!(!app.input_held_for_handover(Some(&ESC)), "its Esc went");
+        open(dir, "a");
+        land(app);
+        settle(app, Duration::ZERO);
+        assert!(!asked(app), "it went on over the prompt");
+        app.state.mode = Mode::Normal;
+        settle(app, Duration::ZERO);
+        end(app);
+        assert!(asked(app), "it didn't go on: {:?}", flash(app));
+    });
+}
+
+/// A tab opened, and one restarted, while `^d` waits are waited for too.
+#[test]
+fn a_tab_opened_or_restarted_during_the_wait_is_waited_for() {
+    for restarted in [false, true] {
+        let dir = short_dir();
+        crate::state::with_state_root(dir.path(), || {
+            let dir = dir.path();
+            let mut app = jar_app(dir, built_jar(), HOLD);
+            let app = &mut app;
+            app.state.session_name = Some("ANISE".into());
+            assert!(app.open_pane_tab_in("cat", dir));
+            land(app);
+            jars_by(app, gate(dir, "a", &built_jar()));
+            assert!(app.open_pane_tab_in("cat", dir));
+            app.detach();
+            jars_by(app, gate(dir, "b", &built_jar()));
+            if restarted {
+                app.restart_tab_now(0);
+            } else {
+                assert!(app.open_pane_tab_in("cat", dir));
+            }
+            open(dir, "a");
+            land(app);
+            settle(app, Duration::ZERO);
+            assert!(!asked(app), "it went without the later tab");
+            assert!(notice(app).starts_with("detach (Esc"), "{}", notice(app));
+            open(dir, "b");
+            land(app);
+            settle(app, Duration::ZERO);
+            end_all(app);
+            assert!(asked(app), "it didn't go on: {:?}", flash(app));
+        });
+    }
+}
+
+/// A tab closed while `^d` waits for it holds it up no more.
+#[test]
+fn a_tab_closed_during_the_wait_ends_it() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), HOLD);
+        app.state.session_name = Some("ANISE".into());
+        assert!(app.open_pane_tab_in("cat", dir.path()));
+        land(&mut app);
+        jars_by(&mut app, gate(dir.path(), "a", &built_jar()));
+        assert!(app.open_pane_tab_in("cat", dir.path()));
+        app.detach();
+        settle(&mut app, Duration::ZERO);
+        assert!(!asked(&app));
+        app.close_active_tab_now();
+        settle(&mut app, Duration::ZERO);
+        let went = asked(&app);
+        open(dir.path(), "a");
+        app.end_closed_starts("detach");
+        end(&mut app);
+        assert!(went, "it waits for a closed tab: {:?}", notice(&app));
+    });
+}
+
+/// A tab starting in a project out of view is waited for.
+#[test]
+fn a_tab_starting_in_a_project_out_of_view_is_waited_for() {
+    with_a_starting_tab(|app, dir| {
+        let x = app.state.active;
+        let home = dir.join("yproj");
+        std::fs::create_dir_all(&home).unwrap();
+        let y = app.add_test_project(&home);
+        app.make_active(y);
+        app.detach();
+        settle(app, Duration::ZERO);
+        assert!(!asked(app), "it went without the other project's tab");
+        assert_ne!(notice(app), "");
+        open(dir, "a");
+        land(app);
+        settle(app, Duration::ZERO);
+        let went = asked(app);
+        app.make_active(x);
+        end(app);
+        assert!(went, "it didn't go on: {:?}", flash(app));
+    });
+}
+
+/// A start that fails ends the wait for its tab: once the tab reads as ended
+/// the session goes, that tab in it as it would have been, and `^d` is never
+/// refused for the moment between.
+#[test]
+fn a_start_that_fails_during_the_wait_ends_it() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let binary = gate(dir.path(), "a", Path::new("/usr/bin/false"));
+        let mut app = jar_app(dir.path(), binary, HOLD);
+        app.state.session_name = Some("ANISE".into());
+        assert!(app.open_pane_tab_in("cat", dir.path()));
+        app.detach();
+        open(dir.path(), "a");
+        land(&mut app);
+        settle(&mut app, Duration::ZERO);
+        assert!(
+            !flash(&app).contains("can't detach"),
+            "refused for a tab that has ended: {:?}",
+            flash(&app)
+        );
+        app.state.mode = Mode::Normal;
+        eventually("the detach to go on", || {
+            app.drain_pane_output();
+            settle(&mut app, Duration::ZERO);
+            asked(&app)
+        });
+        assert!(
+            tabs(&mut app).active().is_closed(),
+            "it went before its end"
+        );
+        assert_eq!(
+            app.build_manifest().projects[0].tabs.len(),
+            1,
+            "the tab is lost"
+        );
+    });
+}
+
+/// A start that never answers holds `^d` no longer than the wait's end: spyc
+/// stays, says so, and may be asked again.
+#[test]
+fn the_wait_has_an_end_and_spyc_stays() {
+    with_a_starting_tab(|app, dir| {
+        app.detach();
+        settle(app, Duration::from_secs(50));
+        assert_ne!(notice(app), "", "it ended early");
+        settle(app, LONG);
+        assert!(
+            flash(app).starts_with("detach: waited 60 s for the tab ")
+                && flash(app).ends_with("spyc stays: ask again, or close it first"),
+            "{:?}",
+            flash(app)
+        );
+        assert_eq!(notice(app), "");
+        let went = asked(app);
+        app.detach();
+        assert_ne!(notice(app), "", "asked again, it doesn't wait");
+        open(dir, "a");
+        land(app);
+        end(app);
+        assert!(!went, "the clock let the session go");
+    });
+}
+
+/// What runs outside a jar is refused at once: no wait changes it.
+#[test]
+fn a_tab_outside_a_jar_is_refused_without_a_wait() {
+    with_a_starting_tab(|app, dir| {
+        app.state.active_project_mut().config.pane.jars = false;
+        assert!(app.open_pane_tab_in("cat", dir));
+        app.detach();
+        let (said, row) = (flash(app), notice(app));
+        open(dir, "a");
+        land(app);
+        end_all(app);
+        assert!(said.contains("can't detach") && said.contains("outside a jar"));
+        assert_eq!(row, "", "it waits");
+    });
+}
+
+/// The session in its own jar, a tab starting, and another spyc's request to
+/// let it go, as its socket sends it.
+fn with_a_release_asked(test: impl FnOnce(&mut App, &Path, &Receiver<McpResponse>)) {
+    with_a_starting_tab(|app, dir| {
+        app.runtime.own_jar = Some(crate::pane::jar::session::OwnJar::named(
+            "ANISE",
+            dir.join("ANISE.sock"),
+        ));
+        let (tx, rx) = channel();
+        let answer = ReleaseAnswer::written();
+        app.serve_mcp(McpCommand::Release { answer }, tx);
+        settle(app, Duration::ZERO);
+        assert_eq!(rx.try_recv().unwrap_err(), TryRecvError::Empty);
+        assert!(notice(app).starts_with("another spyc's :attach (Esc"));
+        test(app, dir, &rx);
+        assert_eq!(notice(app), "");
+    });
+}
+
+/// It is answered once the tab has started, and the session let go.
+#[test]
+fn another_spycs_request_waits_and_is_then_granted() {
+    with_a_release_asked(|app, dir, rx| {
+        open(dir, "a");
+        land(app);
+        settle(app, Duration::ZERO);
+        end(app);
+        let answer = rx.try_recv();
+        assert!(matches!(answer, Ok(McpResponse::Ok { .. })), "{answer:?}");
+        assert!(app.runtime.released, "it wasn't let go");
+    });
+}
+
+/// At the end of its wait, given up, or at a quit, it is refused and the
+/// session is kept.
+#[test]
+fn another_spycs_request_is_refused_at_its_end_at_esc_and_at_a_quit() {
+    /// What the refusal says, and what brings it.
+    type Ending = (&'static str, fn(&mut App));
+    let ends: [Ending; 3] = [
+        ("starting", |app| settle(app, LONG)),
+        ("its user kept it", |app| {
+            focus_pane(app, true);
+            assert!(!app.input_held_for_handover(Some(&ESC)), "the pane's Esc");
+            focus_pane(app, false);
+            assert!(app.input_held_for_handover(Some(&ESC)));
+        }),
+        ("leaving", App::refuse_held_requests),
+    ];
+    for (why, ended) in ends {
+        with_a_release_asked(|app, dir, rx| {
+            ended(app);
+            let answer = rx.try_recv();
+            open(dir, "a");
+            land(app);
+            end(app);
+            assert!(
+                matches!(&answer, Ok(McpResponse::Error { message }) if message.contains(why)),
+                "{why}: {answer:?}"
+            );
+            assert!(!app.runtime.released, "it was let go");
+        });
+    }
+}

@@ -48,7 +48,7 @@ mod held;
 mod in_flight;
 mod left;
 mod still_there;
-mod store_wait;
+pub(super) mod store_wait;
 mod taking;
 mod unseen;
 

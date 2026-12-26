@@ -215,8 +215,9 @@ then the tab waits instead of saying who owns it. The spyc a `:detach` leaves
 runs on, and owns a moved jar again only through an `:attach`, which has the
 moved spyc let its jars go first. An `:upgrade` in the session's own jar drops
 the pid: the binary installed may be an older build, and is run with none of
-these flags. So it is refused while a tab or task is still being taken back
-from its jar and a spyc the session came from runs (`App::upgrade_too_soon`),
+these flags. So it waits (`app/detach/start_wait.rs`), and `spyc/upgrade` is
+refused after a moment, while a tab or task is still being taken back from its
+jar and a spyc the session came from runs (`App::upgrade_too_soon`),
 or the new image would read a jar that spyc still names as another's and leave
 the tab detached (#2153). Once that spyc has gone the new image knows it for
 gone, so a jar that never answers holds no upgrade up.

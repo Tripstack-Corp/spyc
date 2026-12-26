@@ -57,7 +57,7 @@ impl App {
                     "detach: that wait has ended, so ^d did nothing; ^d again detaches spyc",
                 );
             }
-            return spent;
+            return spent || key.is_some_and(|key| self.gives_up_start_wait(key));
         }
         if self.runtime.handover_state.moving {
             self.drop_key_while_moving(ctrl_d);

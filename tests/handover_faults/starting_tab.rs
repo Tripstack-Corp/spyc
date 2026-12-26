@@ -118,7 +118,12 @@ fn a_detach_while_a_tabs_jar_starts_waits_for_it_and_goes_on_by_itself() {
                 );
                 drawn.contains(what)
             },
-            || format!("drawn since, words run together: {}", drawn_since(&seen, at)),
+            || {
+                format!(
+                    "drawn since, words run together: {}",
+                    drawn_since(&seen, at)
+                )
+            },
         );
     };
     says(b"\x04", WAITS);

@@ -559,6 +559,11 @@ is left after 2 seconds, and so may one be that reads slowly, such as a shell ru
 commands you pasted one by one. spyc names on the terminal each program that hadn't finished, and
 what it hadn't read may be lost. A few lines typed ahead of a busy program are kept, and it
 doesn't ask about them. From its own jar `^d` loses none of it, and asks nothing.
+A tab still starting needs no second `^d`: `^d` and `:upgrade` wait for it, the status line saying
+for which, then go on by themselves. `Esc` or `^c` stops the wait, and nothing has changed. You
+can work on meanwhile: a tab you open or restart is waited for too, one you close isn't, and one
+that fails to start comes along ended. A question on the screen is answered first, and `:q` quits.
+After 60 s spyc stops waiting, stays as it was and names the tab: close it, or ask again.
 When spyc can't save the session or start its jar, `^d` says why and spyc stays as it was, its
 tabs with it; `:upgrade` does the same when it can't save the session.
 After that, detaching and attaching don't change anything in spyc. Every tab must run in a jar
@@ -600,8 +605,8 @@ the one installed where it runs from, and asks whether to upgrade it before you 
 one installed is the older of the two, it says so, and no is the default; otherwise yes,
 the default, is an `:upgrade`. When that spyc can't upgrade (no newer spyc where it runs from,
 a tab outside a jar, a tab just moved there and still being taken back from its jar, an
-archive with unwritten changes, or a program that hasn't read all its input), `spyc attach` says why and attaches to it as it is; `:upgrade`
-there refuses for such a tab too, and works once it is back. When that spyc doesn't answer in time, it may be upgrading
+archive with unwritten changes, or a program that hasn't read all its input), `spyc attach` says why and attaches to it as it is. A tab still being taken back is waited for a
+moment first, and `:upgrade` there waits for it as above. When that spyc doesn't answer in time, it may be upgrading
 all the same: `spyc attach` says so and leaves without attaching, and `spyc attach NAME` a moment
 later reaches it. When it can't reach the session's spyc while the session runs it, or that spyc
 doesn't answer, which happens as it restarts, it says so and waits for it before it attaches, whatever spyc you attach from.
@@ -631,8 +636,10 @@ starting, an editor open, or a program that hasn't read all its input.
 attached to it. `:attach project NAME` brings that session's projects into this spyc, beside
 yours, their tabs running on and their claims and waiting agents with them, and that session
 ends: a terminal attached to it is let go, told where the session went. It's refused while one of its projects is open here
-too, or while it has a tab outside a jar, a tab still starting, an editor open, a program that hasn't
-read all its input, or an archive with unwritten changes (`:archive write` or `:archive discard` there first). When that
+too, or while it has a tab outside a jar, an editor open, a program that hasn't
+read all its input, or an archive with unwritten changes (`:archive write` or `:archive discard` there first).
+A tab still starting there is waited for, up to 10 s, then refused for too; its status line says
+so, and `Esc` in its file list refuses. When that
 session's spyc can't confirm that its answer reached yours, it keeps its session, every tab
 still running in it, and says the handover wasn't confirmed; yours takes nothing and says why,
 and `:attach project NAME` can ask again. Until yours has taken the session, `spyc -r` marks it

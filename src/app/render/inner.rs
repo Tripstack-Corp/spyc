@@ -266,6 +266,11 @@ impl App {
         if let Mode::Prompting(p) = &self.state.mode {
             return (!p.kind.draws_as_popup()).then_some(PromptRow::Prompt(p));
         }
+        // What a `^d` waits for shows for as long as it does, but for an error.
+        let waits = self.start_wait_notice();
+        if let Some(waits) = waits.filter(|_| !self.state.error_shows()) {
+            return Some(PromptRow::Waiting(waits));
+        }
         if let Some(flash) = &self.state.flash {
             return Some(PromptRow::Flash(flash));
         }
@@ -418,7 +423,8 @@ impl App {
         let prompt_row_occupied = matches!(self.state.mode, Mode::Prompting(_))
             || self.state.flash.is_some()
             || self.state.resolver.pending_display().is_some()
-            || self.folder_notice().is_some();
+            || self.folder_notice().is_some()
+            || self.start_wait_notice().is_some();
         if self.state.active_project().pane.zoom == state::ZoomTarget::BottomPane
             && prompt_row_occupied
         {

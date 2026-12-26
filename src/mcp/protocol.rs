@@ -15,6 +15,7 @@ use commands::{
     create_worktree_command, register_scope_command, report_status_command,
     wait_for_scope_clear_command,
 };
+pub use control::held_at_most;
 pub(super) use control::{
     LOOP_DIDNT_ANSWER, RELEASE_METHOD, SHUTDOWN_METHOD, UNWRITTEN_METHOD, UPGRADE_METHOD, archives,
 };

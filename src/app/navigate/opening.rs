@@ -380,7 +380,7 @@ impl App {
     }
 
     /// What takes a key typed now.
-    pub(super) fn keys_go_to(&mut self) -> InputSink {
+    pub(in crate::app) fn keys_go_to(&mut self) -> InputSink {
         self.snapshot_pane_routing();
         route_input(self.route_snapshot(), InputKind::Paste)
     }

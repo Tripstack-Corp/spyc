@@ -97,7 +97,7 @@ fn started_and_ended(world: &World, pid: i32, names: &[&str], ended: usize) {
         || names.iter().all(|n| runs(world, n) == 1) && ends_seen(world, pid) >= ended,
         || format!("{:?}\n{:?}", every_run(world), noted_by(world, pid)),
     );
-    // A `^d` is refused while a tab's jar is still starting.
+    // A `^d` waits while a tab's jar is still starting.
     came_back(world, pid, names.len());
 }
 
