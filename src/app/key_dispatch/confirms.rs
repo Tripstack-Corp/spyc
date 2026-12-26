@@ -60,7 +60,7 @@ impl App {
     const fn confirm_answer(kind: &PromptKind) -> Option<Answer> {
         let answer: Answer = match kind {
             PromptKind::RemoveConfirm => Self::handle_remove_confirm_key,
-            PromptKind::GraveyardPurgeAllConfirm => Self::handle_graveyard_purge_all_confirm,
+            PromptKind::GraveyardPurgeAllConfirm(_) => Self::handle_graveyard_purge_all_confirm,
             PromptKind::HookConsent { .. } => Self::handle_hook_consent_key,
             PromptKind::SkillUpdate { .. } => Self::handle_skill_update_key,
             PromptKind::ProjectTabsConsent { .. } => Self::handle_project_tabs_consent_key,
@@ -204,11 +204,17 @@ impl App {
     /// graveyard-view refresh land via `apply_graveyard_outcomes`.
     pub(super) fn handle_graveyard_purge_all_confirm(&mut self, key: KeyEvent) -> Vec<Effect> {
         let confirmed = matches!(key.code, KeyCode::Char('y' | 'Y'));
-        self.state.mode = Mode::Normal;
+        let prev = std::mem::replace(&mut self.state.mode, Mode::Normal);
+        let Mode::Prompting(Prompt {
+            kind: PromptKind::GraveyardPurgeAllConfirm(entries),
+            ..
+        }) = prev
+        else {
+            return Vec::new();
+        };
         if !confirmed {
             return Vec::new();
         }
-        let entries = self.state.graveyard.clone();
         if entries.is_empty() {
             self.state.flash_info("graveyard: nothing to purge");
             return Vec::new();

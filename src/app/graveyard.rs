@@ -7,7 +7,19 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use super::state::{ProjectId, Side};
 use super::{App, Effect, Mode, Prompt, PromptKind};
+
+/// The first `d` of a `dd`, and the entry it was typed on: a folder landing or
+/// another spyc's change to the graveyard may bring another under the cursor,
+/// which the second `d` doesn't purge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct HalfPurge {
+    project: ProjectId,
+    side: Side,
+    /// Its id; none with no entry there.
+    entry: Option<String>,
+}
 
 impl App {
     /// Key dispatcher for `View::Graveyard`. Bindings:
@@ -22,8 +34,8 @@ impl App {
     ///                          (single-key confirm: `y` to commit)
     ///   `Esc`                — close the view, return to dir
     ///
-    /// `dd` arming uses a per-instance bool; first `d` arms, any
-    /// other key (including a second non-`d`) clears it.
+    /// The first `d` arms `dd` for the entry it was typed on ([`HalfPurge`]),
+    /// and any other key clears it.
     pub fn handle_graveyard_view_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         // Confirm-purge-all is a transient inline confirm. We
         // signal it via a one-shot Mode::Prompting; routed there
@@ -46,31 +58,31 @@ impl App {
                 // overlay coexists fine with the underlying
                 // graveyard view — Esc on the help returns to the
                 // same cursor position.
-                self.view.graveyard_pending_d = false;
+                self.view.graveyard_pending_d = None;
                 self.view.graveyard_pending_g = false;
                 self.open_help();
             }
             KeyCode::Esc => {
-                self.state.open_graveyard_view(); // toggle off
+                self.toggle_graveyard_view();
             }
             KeyCode::Char('j') | KeyCode::Down => {
                 // Navigation clears the pending chord arming — the documented
                 // contract is "any other key clears it". Without this, `d` then
                 // `j` then `d` would purge the *freshly-navigated-to* entry (a
                 // surprise purge), and `g` then `j` then `g` would jump to top.
-                self.view.graveyard_pending_d = false;
+                self.view.graveyard_pending_d = None;
                 self.view.graveyard_pending_g = false;
                 let (rpc, len) = self.cursor_extent();
                 self.state.cursor_move_vertical(1, rpc, len);
             }
             KeyCode::Char('k') | KeyCode::Up => {
-                self.view.graveyard_pending_d = false;
+                self.view.graveyard_pending_d = None;
                 self.view.graveyard_pending_g = false;
                 let (rpc, len) = self.cursor_extent();
                 self.state.cursor_move_vertical(-1, rpc, len);
             }
             KeyCode::Char('g') => {
-                self.view.graveyard_pending_d = false;
+                self.view.graveyard_pending_d = None;
                 if self.view.graveyard_pending_g {
                     self.state.cur_mut().cursor.index = 0;
                     self.view.graveyard_pending_g = false;
@@ -79,7 +91,7 @@ impl App {
                 }
             }
             KeyCode::Char('G') => {
-                self.view.graveyard_pending_d = false;
+                self.view.graveyard_pending_d = None;
                 self.view.graveyard_pending_g = false;
                 let (_, len) = self.cursor_extent();
                 if len > 0 {
@@ -87,43 +99,60 @@ impl App {
                 }
             }
             KeyCode::Char('p') if bare => {
-                self.view.graveyard_pending_d = false;
+                self.view.graveyard_pending_d = None;
                 self.view.graveyard_pending_g = false;
                 self.graveyard_restore(false);
             }
             KeyCode::Char('P') if bare => {
-                self.view.graveyard_pending_d = false;
+                self.view.graveyard_pending_d = None;
                 self.view.graveyard_pending_g = false;
                 self.graveyard_restore(true);
             }
             KeyCode::Char('x') if bare => {
-                self.view.graveyard_pending_d = false;
+                self.view.graveyard_pending_d = None;
                 self.view.graveyard_pending_g = false;
                 self.graveyard_purge_cursor_entry();
             }
             KeyCode::Char('d') if bare => {
                 self.view.graveyard_pending_g = false;
-                if self.view.graveyard_pending_d {
-                    self.view.graveyard_pending_d = false;
+                let half = self.half_purge();
+                if self.view.graveyard_pending_d.take().as_ref() == Some(&half) {
                     self.graveyard_purge_cursor_entry();
                 } else {
-                    self.view.graveyard_pending_d = true;
+                    self.view.graveyard_pending_d = Some(half);
                 }
             }
             KeyCode::Char('Z') if bare => {
-                self.view.graveyard_pending_d = false;
+                self.view.graveyard_pending_d = None;
                 self.view.graveyard_pending_g = false;
                 self.state.mode = Mode::Prompting(Prompt::simple(
-                    PromptKind::GraveyardPurgeAllConfirm,
+                    PromptKind::GraveyardPurgeAllConfirm(self.state.graveyard.clone()),
                     "purge ALL graveyard entries to system trash? (y/N): ",
                 ));
             }
             _ => {
-                self.view.graveyard_pending_d = false;
+                self.view.graveyard_pending_d = None;
                 self.view.graveyard_pending_g = false;
             }
         }
         Vec::new()
+    }
+
+    /// Open the graveyard view, or close it. A half-typed `dd` or `gg` ends
+    /// with the view it was typed in.
+    pub(super) fn toggle_graveyard_view(&mut self) {
+        self.view.graveyard_pending_d = None;
+        self.view.graveyard_pending_g = false;
+        self.state.open_graveyard_view();
+    }
+
+    /// The first `d` of a `dd` typed now.
+    fn half_purge(&self) -> HalfPurge {
+        HalfPurge {
+            project: self.state.active,
+            side: self.state.focused_side(),
+            entry: self.graveyard_cursor_entry().map(|entry| entry.id),
+        }
     }
 
     /// The focused column's rows-per-grid-column and row count: the graveyard
@@ -211,19 +240,19 @@ mod tests {
 
         app.handle_graveyard_view_key(bare('d'));
         assert!(
-            app.view.graveyard_pending_d,
+            app.view.graveyard_pending_d.is_some(),
             "first `d` should arm the purge"
         );
         app.handle_graveyard_view_key(bare('j'));
         assert!(
-            !app.view.graveyard_pending_d,
+            app.view.graveyard_pending_d.is_none(),
             "`j` must clear the `dd` arming (else `d j d` is a surprise purge)"
         );
 
         app.handle_graveyard_view_key(bare('d'));
         app.handle_graveyard_view_key(bare('k'));
         assert!(
-            !app.view.graveyard_pending_d,
+            app.view.graveyard_pending_d.is_none(),
             "`k` must clear the `dd` arming"
         );
     }

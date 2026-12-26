@@ -393,8 +393,9 @@ pub struct ViewState {
     pub(super) chord_hint_due: Option<std::time::Instant>,
     /// Active Quick Select picker (`^a u`).
     pub(super) quick_select: Option<crate::pane::quick_select::QuickSelect>,
-    /// `dd` arming for the graveyard view (first `d` arms, second deletes).
-    pub(super) graveyard_pending_d: bool,
+    /// `dd` arming for the graveyard view: what the first `d` was typed on, which
+    /// the second deletes.
+    pub(super) graveyard_pending_d: Option<super::graveyard::HalfPurge>,
     /// `gg` arming for the graveyard view (jump to top).
     pub(super) graveyard_pending_g: bool,
     /// TTL cache for the active pane's status-line session short-id.
@@ -646,7 +647,7 @@ impl ViewState {
             chord_hint: None,
             chord_hint_due: None,
             quick_select: None,
-            graveyard_pending_d: false,
+            graveyard_pending_d: None,
             graveyard_pending_g: false,
             agent_status_cache: None,
             pending_history_pick: None,

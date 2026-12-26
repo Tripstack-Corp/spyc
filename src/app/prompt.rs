@@ -111,8 +111,9 @@ pub enum PromptKind {
     /// Confirm purge-all from the graveyard view (cascade
     /// everything to system trash). Same single-key shape as
     /// RemoveConfirm; routed separately because the verb and
-    /// destination are different.
-    GraveyardPurgeAllConfirm,
+    /// destination are different. Holds the entries there were as it asked:
+    /// one buried since is kept.
+    GraveyardPurgeAllConfirm(Vec<crate::state::graveyard::Entry>),
     SetEnv,
     /// `!` — capture command output with ANSI colours, show in in-app pager.
     ShellCmdCaptured,

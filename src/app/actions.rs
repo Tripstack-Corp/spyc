@@ -375,8 +375,8 @@ impl App {
             Action::OpenImageGallery => return Ok(self.open_image_gallery()),
             Action::OpenThinkingHistory => self.open_thinking_history(),
             Action::OpenGraveyardView => {
-                self.state.open_graveyard_view();
-                // Discoverability hint on entry only — open_graveyard_view
+                self.toggle_graveyard_view();
+                // Discoverability hint on entry only — toggle_graveyard_view
                 // toggles, so check the post-call view to distinguish
                 // enter vs exit. Justin reported being unable to figure
                 // out the restore chord from inside the view; the flash

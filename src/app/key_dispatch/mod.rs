@@ -313,7 +313,7 @@ impl App {
                 return Some(self.handle_graveyard_view_key(key));
             }
             // Any other key clears a half-typed `dd` or `gg`.
-            self.view.graveyard_pending_d = false;
+            self.view.graveyard_pending_d = None;
             self.view.graveyard_pending_g = false;
         }
         None
