@@ -1,6 +1,7 @@
 //! `spyc-jar`: the process that holds one spyc pane's program and its PTY,
-//! relays its bytes to the spyc that owns it, and outlives that spyc. It never
-//! parses terminal output. The design is `docs/JAR_PROTOCOL.md`, whose
+//! relays its bytes to the spyc that owns it, and outlives that spyc. Of the
+//! program's output it follows only the kitty keyboard flags, to know who
+//! turned them on (`jar/kitty.rs`). The design is `docs/JAR_PROTOCOL.md`, whose
 //! version 1 is frozen.
 //!
 //! Internal to spyc: this crate's Rust API isn't a public interface. Its

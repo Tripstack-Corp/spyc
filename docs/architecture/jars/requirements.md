@@ -31,17 +31,20 @@ version 1 does it, leaves room for it, or never does it.
 - **Mechanism in the jar, policy in spyc.** The jar does what it's told: how
   big the ring is, what to do when it fills, how long it lingers alone. spyc
   decides all of them.
-- **The jar never understands terminal content.** It doesn't parse VT, doesn't
-  know what an agent is, and stores spyc's engine snapshot as opaque bytes.
-  Everything that changes often stays in spyc.
+- **The jar doesn't interpret terminal content,** with one exception: it
+  follows the codes that turn the kitty keyboard flags on and off, to remember
+  which program did (`crates/spyc-jar/src/jar/kitty.rs`). It keeps no screen,
+  doesn't know what an agent is and stores spyc's engine snapshot as opaque
+  bytes. Everything that changes often stays in spyc.
 - **The jar keeps the program alive, not its tools.** spyc's MCP server, the
   socket the status hooks report to, and the scope registry all live in spyc.
   While no spyc is the owner, an agent in a jar keeps running but has no spyc
   tools and reports no status. So **spyc outlives its terminal** (decision B,
-  decided): detaching never leaves a jar without an owner, and a jar is
-  ownerless only between a spyc dying and the next one arriving. How spyc
-  outlives its terminal is open between two shapes
-  ([below](lifetime.md#how-spyc-outlives-its-terminal)).
+  decided): it runs on in a jar of its own, the session's, from the first
+  detach ([how](lifetime.md#how-spyc-outlives-its-terminal)). A pane's jar is
+  without an owner only between one spyc going and the next one taking it back,
+  after a crash or for the moment of a handover. The session's own jar has none
+  while no terminal is attached.
 - **One program per jar.** A jar is born with its program and ends with it.
   Restarting a program, or running several, is spyc's business.
 - **A jar is local and same-user, forever.** It holds a PTY, and writing to a
@@ -174,7 +177,7 @@ in the output.
 | R31 | A jar describes itself: id, instance, created time, jar version, child PID, overflow mode, linger policy | v1 | `spyc --jars` lists them, and a spyc after a crash finds them. Built in stage 4 as `key`, `value` pairs, so a newer jar adds keys an older spyc can still show; its instance and start time survive an upgrade. | U2, U10 |
 | R32 | A stale socket (its jar gone) is recognized and removed, and a live jar whose socket has gone makes it again | v1 | A crash of the jar itself mustn't leave a path that looks alive. macOS removes what's left untouched in `$TMPDIR` for days, and nothing touches a listening socket's file. Built before the freeze: a jar checks that its path is there, and binds a new socket at it, in a `0700` directory, when it isn't; since #1425 once a minute, and every 2 s while it can't put its socket or lock file back (R32b). | U2 |
 | R32b | **A lock that tells busy from gone:** a jar holds an `fcntl` lock on `<socket>.lock` for its whole life, and a client reads it without connecting: held, the jar runs; free, it is gone; no file, nothing can be told | v1 | macOS refuses a connection to a full backlog as it does one to a socket nothing listens on, so a jar that wasn't accepting (parked for an upgrade, stopped, starved) looked gone, and spyc deleted its socket and its token, which can't be undone. Built: the lock is taken before the socket is bound and crosses every upgrade's `exec` (old image, part 9); nothing a jar starts holds it; a deleted lock file is made again on the socket's check, once a minute, locked before it has its name, so it is never there unlocked; and that check sets the socket's and the lock file's times to now, so a cleaner of `$TMPDIR` never finds them old. A check that can't put the socket or the lock file back (a logout took its directory) is followed by another in 2 s until it can. A jar held after a failed resume checks its files the same way. | U2 |
-| R32a | **A linger policy per pane:** how long the jar keeps its program running with no owner: until an owner returns, for a set time, or not at all | v1 | With decision B, no owner means a crash. Each pane says whether its program should wait for a new spyc or end with the old one. Built in stage 4: at the end of its linger the program gets `SIGHUP`, as from a closed terminal, then `SIGKILL` two seconds later. A jar with a finite linger gives its first owner ten seconds to connect. | U2 |
+| R32a | **A linger policy per pane:** how long the jar keeps its program running with no owner: until an owner returns, for a set time, or not at all | v1 | With decision B, a pane's jar with no owner means a crash. Each pane says whether its program should wait for a new spyc or end with the old one. Built in stage 4: at the end of its linger the program gets `SIGHUP`, as from a closed terminal, then `SIGKILL` two seconds later. A jar with a finite linger gives its first owner ten seconds to connect. | U2 |
 
 ### The jar itself
 
@@ -186,8 +189,10 @@ in the output.
 
 ### Never in the jar
 
-Parsing terminal output. Answering terminal queries. Knowing about agents,
-hooks or MCP. Drawing anything. Reading a config file. Listening on the
-network (SSH does that). Accepting a connection from another user. Sending
-a program anything a client didn't send it, keep-alive bytes included. Logging
-output by default.
+Interpreting terminal output, but for the codes that turn the kitty keyboard
+flags on and off, so that a spyc that takes the pane back knows which program
+turned them on. Answering terminal queries. Knowing about agents, hooks or MCP.
+Drawing anything. Reading a config file. Listening on the network (SSH does
+that). Accepting a connection from another user. Typing anything a client didn't
+send, keep-alive bytes included, but for the end of a bracketed paste whose
+owner went in the middle of it (#1843). Logging output by default.
