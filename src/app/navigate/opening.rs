@@ -275,18 +275,26 @@ impl App {
     }
 
     /// `side` is in a folder. If it is a `b` that opens, what it covers is its
-    /// to give back, and an `agents` one is where its next calls go.
+    /// to give back, and an `agents` one is where its next calls go. A user who
+    /// opens a folder in `a` stays there, with the keys typed for it, and the
+    /// agent's next calls go there too.
     fn settle_in(&mut self, side: Side, agents: bool) {
         if side == Side::Right {
             let opened = self.b_is_theirs();
+            let moves = opened && agents && !self.user_waits_in_a();
             let split = self.state.active_project_mut().vsplit.as_mut();
-            if let Some(split) = split.filter(|_| opened && agents) {
+            if let Some(split) = split.filter(|_| moves) {
                 split.focus = Side::Right;
             }
         }
         if agents {
             self.end_chord_of(side);
         }
+    }
+
+    /// Whether the user opens a folder in `a`, or the keys typed for one wait.
+    fn user_waits_in_a(&self) -> bool {
+        self.folder_is_opening(Side::Left) || self.state.folders.typed_ahead.is_some()
     }
 
     /// `opening` has landed in `side`, unless it led to a file (not a
