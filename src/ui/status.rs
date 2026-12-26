@@ -283,6 +283,12 @@ impl StatusBar<'_> {
         (dw(self.path) + padding).min(PATH_FLOOR)
     }
 
+    /// The columns a suffix leaves the path: [`SUFFIX_PATH_FLOOR`], or the whole
+    /// path when shorter.
+    fn suffix_floor(&self) -> usize {
+        dw(self.path).min(SUFFIX_PATH_FLOOR)
+    }
+
     /// The suffix to draw in `room` columns, given what a suffix costs there
     /// and what the uncut path needs: the full one, unless it would cut the path
     /// and a short form exists. Whether it is the short one, too.
@@ -426,7 +432,7 @@ impl StatusBar<'_> {
         let room = avail.saturating_sub(emoji_w + project_w + session_w + git_w + agent_w + 1);
         let cost = |s: &str| if s.is_empty() { 0 } else { dw(s) + 3 };
         let (suffix, short) = self.fitting_suffix(room, cost, dw(self.path) + 2);
-        let suffix_text = whole_suffix(suffix, room);
+        let suffix_text = whole_suffix(suffix, room, self.suffix_floor());
         let suffix_w = width_of(&suffix_text);
 
         // path_budget = avail − (emoji + optional segments + path-sep).
@@ -562,7 +568,7 @@ impl StatusBar<'_> {
         let suffix_w = cost(suffix);
 
         let path_budget = avail.saturating_sub(pre_w + suffix_w);
-        let (path_disp, suffix_disp) = if path_budget >= SUFFIX_PATH_FLOOR {
+        let (path_disp, suffix_disp) = if path_budget >= self.suffix_floor() {
             (truncate_middle(self.path, path_budget), suffix.to_string())
         } else {
             let budget = avail.saturating_sub(pre_w);
@@ -610,12 +616,12 @@ impl StatusBar<'_> {
     }
 }
 
-/// The suffix's segment, ` suffix `, when it fits whole in `room` with the
-/// path's padded text keeping [`SUFFIX_PATH_FLOOR`] columns beside it, as in
-/// mono; otherwise none, so the terminal's edge never cuts it short.
-fn whole_suffix(suffix: &str, room: usize) -> Option<String> {
+/// The suffix's segment, ` suffix `, when it fits whole in `room` with `floor`
+/// columns and their padding left for the path, as in mono; otherwise none, so
+/// the terminal's edge never cuts it short.
+fn whole_suffix(suffix: &str, room: usize, floor: usize) -> Option<String> {
     let text = format!(" {suffix} ");
-    let need = dw(&text) + 1 + SUFFIX_PATH_FLOOR + 2;
+    let need = dw(&text) + 1 + floor + 2;
     (!suffix.is_empty() && room >= need).then_some(text)
 }
 
@@ -1238,6 +1244,46 @@ mod tests {
             }
             assert!(whole > 0 && cut > 0, "mono={mono} whole={whole} cut={cut}");
         }
+    }
+
+    /// A path shorter than the columns kept beside a suffix needs no more than
+    /// its own: the short suffix is there at every width, and no label is cut
+    /// beside blank columns.
+    #[test]
+    fn a_short_path_leaves_no_blank_beside_a_cut_label() {
+        let labels = ["warehouse_in_cloud", "inventory_platform", "docs"];
+        let chips = three_chips(labels);
+        let mut cut = 0;
+        for mono in [false, true] {
+            let theme = Theme {
+                mono,
+                ..Theme::default()
+            };
+            for width in 70..=130u16 {
+                let bar = StatusBar {
+                    project_home: Some("spyc"),
+                    session_name: None,
+                    projects: Some(&chips),
+                    path: "/tmp",
+                    suffix: "[picks:1]",
+                    suffix_short: Some("[p:1]"),
+                    git_info: Some("main*"),
+                    agent_info: None,
+                    theme: &theme,
+                    plain_logo: true,
+                    stderr_notice: None,
+                    cooking: None,
+                    teach_menu: false,
+                }
+                .build(Rect::new(0, 0, width, 1));
+                let text = line_text(&bar.line);
+                let at = format!("mono={mono} width={width}: {text}");
+                assert!(text.contains("[p:1]") || text.contains("[picks:1]"), "{at}");
+                assert!(text.contains("/tmp"), "{at}");
+                cut += usize::from(!labels.iter().all(|l| text.contains(l)));
+            }
+        }
+        assert!(cut > 0, "no width cut a label");
     }
 
     /// At every width each chip's click area holds that chip's label and no
