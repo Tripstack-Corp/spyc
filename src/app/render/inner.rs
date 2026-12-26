@@ -12,9 +12,7 @@ use crate::ui::list_view::ListView;
 use crate::ui::pager;
 use crate::ui::status::StatusBar;
 
-use crate::app::{
-    App, FlashKind, FlashMessage, FrameLayout, Mode, View, path_basename_display, state,
-};
+use crate::app::{App, FlashKind, FlashMessage, FrameLayout, Mode, path_basename_display, state};
 
 /// What the prompt row shows: the open prompt, else a flash, else the
 /// chord-arming hint or a folder slow to open.
@@ -597,7 +595,7 @@ impl App {
                 rows: &self.view.project().cached_rows,
                 cursor: self.state.active_project().left.cursor.index,
                 view_top: self.state.active_project().left.cursor.view_top,
-                empty_marker: self.state.active_project().left.view == View::Dir,
+                empty_marker: self.state.active_project().left.lists_a_read_folder(),
                 focused: list_focused,
                 theme: &self.view.theme,
                 selection: self.list_selection_for(state::Side::Left),
@@ -672,7 +670,7 @@ impl App {
                         rows: &self.view.project().right_cached_rows,
                         cursor: right.cursor.index,
                         view_top: right.cursor.view_top,
-                        empty_marker: right.view == View::Dir,
+                        empty_marker: right.lists_a_read_folder(),
                         focused,
                         theme: &self.view.theme,
                         selection: self.list_selection_for(state::Side::Right),

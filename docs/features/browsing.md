@@ -133,9 +133,10 @@ slot, `gf`, the `F` and worktree pickers, a project you open or go back to, an
 agent's `navigate_to` and the folder spyc starts in, whose list is empty until
 it opens.
 
-- **Column `b`** shows at once, empty, and fills once its folder has opened. If
+- **Column `b`** shows at once, blank, and fills once its folder has opened. If
   it can't be opened, or you press `Esc`, what was there before comes back: one
   column, a preview or the `b` you had.
+- **`<Empty>`** is said only of a folder that was read and holds nothing.
 - **`gf`, `gF` and a path opened from `^a u`** take the keyboard to the list. If
   no path is found, it goes back to the pane.
 - **To ask for another folder** before the first has opened, press `Esc` first:
