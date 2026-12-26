@@ -75,6 +75,35 @@ fn while_it_cant_go(dest: &Path, signals: &[libc::c_int]) {
     std::thread::sleep(crate::patience::HANG_GUARD);
 }
 
+/// Any lock that spyc's threads share, the one for memory among them.
+static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The signal comes to a thread that has a lock, halfway in the restore, which wants
+/// it next.
+fn with_a_lock_held() {
+    let (halfway, at_it) = std::sync::mpsc::channel();
+    let (locked, held) = std::sync::mpsc::channel();
+    // Started here, where nothing keeps the signals off.
+    std::thread::spawn(move || {
+        at_it.recv().unwrap();
+        let has_it = LOCK.lock().unwrap();
+        locked.send(()).unwrap();
+        signal_here(SIGHUP);
+        drop(has_it);
+    });
+    std::thread::spawn(|| {
+        std::thread::sleep(crate::patience::HANG_GUARD);
+        eprintln!("panicked: the restore waits for good");
+        // SAFETY: `_exit` runs nothing more.
+        unsafe { libc::_exit(1) }
+    });
+    meanwhile("restore.halfway", move || {
+        halfway.send(()).unwrap();
+        held.recv().unwrap();
+        drop(LOCK.lock().unwrap());
+    });
+}
+
 /// Have the copy of `case` end spyc as it gets to a moment.
 fn end_it(case: &str, dest: PathBuf) {
     match case {
@@ -144,6 +173,7 @@ fn end_it(case: &str, dest: PathBuf) {
             signal(SIGHUP);
             std::thread::sleep(A_WHILE);
         }),
+        "restoring, a lock held" => with_a_lock_held(),
         "restoring, itself" => meanwhile("restore.halfway", || signal_here(SIGHUP)),
         "restored" => meanwhile("copy.folder-going", || {
             signal(SIGHUP);
@@ -220,6 +250,14 @@ fn left_by_a_restore(case: &str) -> (Vec<String>, Option<i32>) {
 #[test]
 fn a_restore_cut_short_leaves_nothing() {
     assert_eq!(left_by_a_restore("restoring"), (vec![], BY_HANGUP));
+}
+
+/// The handler leaves the end to the restore, so that the thread it stopped goes on and
+/// lets its lock go.
+#[test]
+fn a_restore_cut_short_never_waits_for_the_thread_the_signal_stopped() {
+    let left = left_by_a_restore("restoring, a lock held");
+    assert_eq!(left, (vec![], BY_HANGUP));
 }
 
 /// The handler would wait there for the thread it stopped: the signal waits instead,

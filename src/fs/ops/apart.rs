@@ -19,9 +19,12 @@
 //! gone does nothing, so the copy and a handler may each do it.
 //!
 //! A put from the inventory makes its file here too, and a restore from the graveyard
-//! the tree it unpacks ([`super::arrive`]). No handler can list a tree to remove it, so
-//! it waits for the restore's own thread to: that one keeps the signals off itself for
-//! as long as it has the folder, and [`UntilEnding`] stops what it unpacks.
+//! the tree it unpacks ([`super::arrive`]). No handler can list a tree to remove it: the
+//! restore's own thread does, which keeps the signals off itself for as long as it has
+//! the folder, and [`UntilEnding`] stops what it unpacks. To remove a tree takes
+//! memory, whose lock the thread that a signal stopped may have, so the handler doesn't
+//! wait for it there: it returns, and the last restore to go ends spyc
+//! ([`end_with_the_last`]).
 
 use super::kept;
 use std::collections::HashSet;
@@ -33,7 +36,7 @@ use std::os::unix::fs::{
     DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _,
 };
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, Ordering};
 
 use crate::signals_elsewhere::SignalsElsewhere;
 use rustix::fs::{FlockOperation, OFlags, flock};
@@ -321,6 +324,10 @@ fn unless_ending() -> io::Result<()> {
     Ok(())
 }
 
+/// What spyc exits with once the last folder has gone, 0 until a signal's handler
+/// leaves the end to that ([`end_with_the_last`]).
+static THEN_EXIT: AtomicI32 = AtomicI32::new(0);
+
 /// The folders of this process's copies, for [`take_away_now`], which may run in
 /// a signal handler: no lock, and each path ready to hand to the system. A copy has
 /// one at a time, so there is room for more than ever run; a folder there is none for
@@ -402,16 +409,26 @@ impl Drop for Place {
             // was set, so no one else has it.
             drop(unsafe { Box::from_raw(self.0) });
         }
+        let status = THEN_EXIT.load(Ordering::SeqCst);
+        if status != 0 && !any_there() {
+            // SAFETY: `_exit` runs nothing more: a signal has ended spyc but for this.
+            unsafe { libc::_exit(status) };
+        }
     }
 }
 
+/// Whether a copy has its folder yet.
+fn any_there() -> bool {
+    let there = |slot: &AtomicPtr<Going>| !slot.load(Ordering::SeqCst).is_null();
+    GOING.iter().any(there)
+}
+
 impl Going {
-    /// Remove the folder. Whether to try again: it is about to be made, its copy
-    /// made a file in it meanwhile, one at most once [`ENDING`] is set, or it holds a
-    /// tree, which goes with its place. The mark stays with a file that can't go, for
-    /// the next copy there.
+    /// Remove the folder. Whether to try again: it is about to be made, or its copy
+    /// made a file in it meanwhile, one at most once [`ENDING`] is set. The mark stays
+    /// with a file that can't go, for the next copy there.
     fn take_away(&self) -> bool {
-        if !self.made.load(Ordering::SeqCst) || self.tree.load(Ordering::SeqCst) {
+        if !self.made.load(Ordering::SeqCst) {
             return true;
         }
         let failed = |done: libc::c_int| {
@@ -439,29 +456,52 @@ impl Going {
 /// and what it was to replace stays. It waits on the disk, and for a folder that is
 /// being made, for as long as it takes: the caller has the clock.
 fn take_away_running() {
-    while take_away_now() {
+    while take_away_now() != Left::Nothing {
         // SAFETY: `poll` of nothing, which reads and writes no memory.
         unsafe { libc::poll(std::ptr::null_mut(), 0, 1) };
     }
 }
 
-/// [`take_away_running`] without the wait: whether any is left, to be asked again.
+/// What is left of the folders, of those that take the longest.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Left {
+    Nothing,
+    /// Trees, each its own thread's to remove, which goes with its place.
+    Trees,
+    /// One to be asked for again.
+    Folders,
+}
+
+/// [`take_away_running`] without the wait: what is left.
 ///
 /// `terminal`'s signal handler calls this (SPYC-TRAP `signal-teardown-precomputed`), so
 /// it allocates nothing, frees nothing and takes no lock.
-pub fn take_away_now() -> bool {
+pub fn take_away_now() -> Left {
     ENDING.store(true, Ordering::SeqCst);
     if std::process::id() != OURS.load(Ordering::SeqCst) {
-        return false;
+        return Left::Nothing;
     }
-    let mut again = false;
+    let mut left = Left::Nothing;
     for slot in &GOING {
         // SAFETY: null, or from `Box::into_raw` in `Place::take`, and, there with
         // `ENDING` set, never freed.
-        let going = unsafe { slot.load(Ordering::SeqCst).as_ref() };
-        again |= going.is_some_and(Going::take_away);
+        let Some(going) = (unsafe { slot.load(Ordering::SeqCst).as_ref() }) else {
+            continue;
+        };
+        if going.tree.load(Ordering::SeqCst) {
+            left = left.max(Left::Trees);
+        } else if going.take_away() {
+            left = Left::Folders;
+        }
     }
-    again
+    left
+}
+
+/// For a signal's handler with only trees left: the last of their threads ends spyc,
+/// with `status`. Whether there is one, which looks for this as its folder has gone.
+pub fn end_with_the_last(status: i32) -> bool {
+    THEN_EXIT.store(status, Ordering::SeqCst);
+    any_there()
 }
 
 /// Whether spyc, as it ends, waits for its copies' folders for as long as it takes, with
