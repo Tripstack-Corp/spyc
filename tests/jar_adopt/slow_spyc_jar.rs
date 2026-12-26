@@ -64,7 +64,7 @@ fn a_second_ctrl_d_ends_the_wait_for_a_spyc_jar_that_never_answers() {
     std::fs::write(dirs.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
     let mut left = Leftovers(Vec::new());
     let (mut spyc, _) = beside_a_silent_spyc_jar(&dirs, &mut left);
-    spyc.eventually("spyc draws", || spyc.shows(". menu"));
+    spyc.eventually("spyc draws", || spyc.shows("<Empty>"));
     spyc.type_keys(b"\x04");
     spyc.eventually("the ^d says what ends its wait", || {
         screen(&spyc).contains("^d again stops waiting")
