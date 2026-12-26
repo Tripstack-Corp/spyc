@@ -169,7 +169,7 @@ fn read_forward(path: &Path, tools: bool) -> TranscriptDoc {
         look: &look(&theme, &tz, tools),
         open: &|| true,
         path,
-        full: None,
+        full: std::cell::OnceCell::new(),
         newest: 0,
         above: None,
     };

@@ -103,7 +103,7 @@ fn two_codex_tabs_each_keep_their_own_loading_view() {
         tabs.switch_to(0);
 
         let words = ["❯ prompt 1999", "❯ other 1999"];
-        for tab in 0..2 {
+        for (tab, word) in words.iter().enumerate() {
             app.go_to_tab(|tabs| tabs.switch_to(tab));
             open(app);
             press(app, KeyCode::Char('T'));
@@ -113,7 +113,7 @@ fn two_codex_tabs_each_keep_their_own_loading_view() {
                 said(app)
             );
             press(app, KeyCode::Char('H'));
-            assert!(!screen(app).contains(words[tab]), "the help shows");
+            assert!(!screen(app).contains(word), "the help shows");
         }
         for tab in [0, 1, 0, 1] {
             app.go_to_tab(|tabs| tabs.switch_to(tab));

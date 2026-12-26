@@ -38,7 +38,7 @@ impl HistoryFromEnd {
             block_bytes,
             skip,
             seen: HashSet::from([path.to_path_buf()]),
-            left: 0,
+            left: u64::MAX,
         })
     }
 

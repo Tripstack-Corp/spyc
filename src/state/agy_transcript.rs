@@ -116,7 +116,7 @@ fn send_parts(
         look,
         open,
         path,
-        full: None,
+        full: std::cell::OnceCell::new(),
         newest: sizes.newest,
         above: None,
     };
@@ -130,7 +130,7 @@ struct Pages<'a> {
     open: &'a dyn Fn() -> bool,
     path: &'a Path,
     /// The full file, once a record needed it; `None` in it where there is none.
-    full: Option<Option<FullRecords>>,
+    full: std::cell::OnceCell<Option<FullRecords>>,
     /// How many lines are still to be rendered of the first part, which doesn't
     /// wait for more than [`MAX_FULL_SCAN_BYTES`] of the full file.
     newest: usize,
@@ -160,8 +160,8 @@ impl Pages<'_> {
         }
         let lowest = steps().map(|(step, _)| step).min().unwrap_or(0);
         let path = self.path;
-        let full = self.full.get_or_insert_with(|| FullRecords::beside(path));
-        if let Some(full) = full {
+        self.full.get_or_init(|| FullRecords::beside(path));
+        if let Some(Some(full)) = self.full.get_mut() {
             let window = if self.newest > 0 {
                 MAX_FULL_SCAN_BYTES
             } else {
