@@ -439,7 +439,15 @@ pub fn drop_off_loop<T: Send + 'static>(value: T) {
     let _ = std::thread::Builder::new().spawn(move || drop(value));
 }
 
-/// Colour what `laid` left plain, on every core, until it is done or stopped.
+/// How many workers colour `files` files: half of the cores at most. The loop
+/// shares the cores with them, and with only one left it still waited up to
+/// 30 ms for its turn, a key pressed meanwhile with it.
+fn workers(files: usize) -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    (cores / 2).max(1).min(files)
+}
+
+/// Colour what `laid` left plain, on several cores, until it is done or stopped.
 fn colour(
     view: &GitView,
     laid: &Laid,
@@ -448,8 +456,7 @@ fn colour(
     parts: &WakingSender<Landed>,
 ) {
     let queue = Queue::new(laid);
-    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
-    let workers = cores.min(queue.waiting());
+    let workers = workers(queue.waiting());
     let queue = Mutex::new(queue);
     let locked = || queue.lock().unwrap_or_else(PoisonError::into_inner);
     let work = || {
