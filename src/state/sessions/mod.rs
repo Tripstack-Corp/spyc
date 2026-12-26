@@ -464,6 +464,7 @@ pub fn load_manifests_in(dir: &std::path::Path) -> Vec<Manifest> {
     for session in &mut sessions {
         started_since::follow(session, &starts);
     }
+    started_since::follow_each_other(&mut sessions);
     sessions.sort_by_key(|s| std::cmp::Reverse(s.epoch_secs));
     // No dedup: every saved session is a distinct restore point (its own
     // `<id>.json` with its own agent transcripts / vsplit), so collapsing by

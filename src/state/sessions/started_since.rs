@@ -6,6 +6,14 @@
 //! with the marks: a tab restarted since is the restarted one, one saved as it
 //! started names the program that start began, and one whose program has ended
 //! names what a restore started in its place.
+//!
+//! A save takes the marks it says as much as, so an older save of the same tab
+//! has only that later one to go by: one whose program has ended is read with
+//! the program that runs now ([`follow_each_other`], #2571). A tab `^a R` gave
+//! a new id since is linked to its old one by the mark alone, so once a save
+//! has taken that, nothing tells an older save in another file of it.
+
+use std::collections::HashMap;
 
 use crate::pane::earlier::Earlier;
 use crate::pane::jar::start_mark::{Start, mid_start};
@@ -14,10 +22,59 @@ use crate::state::sessions::{Manifest, SavedProgramState, SavedTab};
 /// `manifest` with each tab `starts` says was started since it was saved
 /// named as that start left it.
 pub(super) fn follow(manifest: &mut Manifest, starts: &[Start]) {
-    let closed = manifest.closed_projects.iter_mut().map(|c| &mut c.project);
-    for tab in (manifest.projects.iter_mut().chain(closed)).flat_map(|p| &mut p.tabs) {
+    for tab in tabs_of(manifest) {
         if let Some(start) = since(tab, starts) {
             name(tab, start);
+        }
+    }
+}
+
+fn tabs_of(session: &mut Manifest) -> impl Iterator<Item = &mut SavedTab> {
+    let closed = (session.closed_projects.iter_mut()).map(|c| &mut c.project);
+    (session.projects.iter_mut().chain(closed)).flat_map(|p| &mut p.tabs)
+}
+
+/// `sessions` with each tab whose program has ended named as another of them,
+/// its spyc gone, names it, where that one's program runs: a restore keeps a
+/// tab's id, so both are the one tab, started again since the older save. A
+/// copy of a tab another spyc runs is no such tab. A spyc that runs has its
+/// tabs itself: a restore beside it finds a jar of theirs at the id's own
+/// socket, and starts a copy of a tab with none, as it always did.
+pub(super) fn follow_each_other(sessions: &mut [Manifest]) {
+    let follows = |tab: &SavedTab| {
+        let copy = tab.copy_of.is_some() || tab.program_state == SavedProgramState::Fresh;
+        !tab.pane_id.is_empty() && !copy
+    };
+    let mut named: HashMap<String, Vec<(usize, SavedTab)>> = HashMap::new();
+    for (at, session) in sessions.iter_mut().enumerate() {
+        for tab in tabs_of(session).filter(|t| follows(t)) {
+            let of_id = named.entry(tab.pane_id.clone()).or_default();
+            of_id.push((at, tab.clone()));
+        }
+    }
+    let gone = |at: usize| {
+        let session = &sessions[at];
+        session.pid != Some(std::process::id()) && !session.running()
+    };
+    let runs =
+        |tab: &SavedTab| tab.jar_program.is_some() && Earlier::of_saved(tab).shown_ended().is_err();
+    // Few tabs are in two sessions, and only theirs are looked for.
+    let running: HashMap<String, SavedTab> = (named.into_iter())
+        .filter(|(_, tabs)| tabs.len() > 1)
+        .filter_map(|(id, tabs)| {
+            let one = (tabs.into_iter()).find(|(at, tab)| runs(tab) && gone(*at))?;
+            Some((id, one.1))
+        })
+        .collect();
+    for tab in sessions.iter_mut().flat_map(tabs_of).filter(|t| follows(t)) {
+        if let Some(runs) = running.get(&tab.pane_id)
+            && Earlier::of_saved(tab).shown_ended().is_ok()
+        {
+            tab.jar_socket.clone_from(&runs.jar_socket);
+            tab.jar_process = runs.jar_process;
+            tab.jar_program = runs.jar_program;
+            tab.program_state = runs.program_state;
+            tab.unopened = false;
         }
     }
 }
@@ -277,6 +334,29 @@ mod tests {
         drop(runs);
         let (tab, _, program, _) = read(running, &older);
         assert_eq!((tab.as_str(), program), ("b", Some(20)));
+    }
+
+    /// #2571: an older save of a tab, its program ended, is read with the
+    /// program a later session's save names, while that runs. A copy keeps to
+    /// itself, and so does a save whose own program runs.
+    #[test]
+    fn an_old_save_is_read_with_the_program_a_later_one_names() {
+        let (runs, later) = running();
+        let read = |old: serde_json::Value| {
+            let mut sessions = [session(later.clone()), session(old)];
+            follow_each_other(&mut sessions);
+            let program = |s: &Manifest| s.projects[0].tabs[0].jar_program.map(|p| p.pid);
+            assert_eq!(program(&sessions[0]), Some(runs.0.id()), "the later one");
+            program(&sessions[1])
+        };
+        assert_eq!(read(ran("a")), Some(runs.0.id()));
+        assert_eq!(read(ran("b")), Some(10), "another tab");
+        let mut copy = ran("a");
+        copy["copy_of"] = "elsewhere".into();
+        assert_eq!(read(copy), Some(10), "a copy");
+        let (other, mut own) = running();
+        own["pane_id"] = "a".into();
+        assert_eq!(read(own), Some(other.0.id()), "its own runs");
     }
 
     /// #2563: a start its spyc marked and got no further with, that spyc gone,

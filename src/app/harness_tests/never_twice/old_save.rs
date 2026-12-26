@@ -16,9 +16,11 @@ fn app_marking(dir: &Path) -> App {
 }
 
 /// Save `app`'s session as `id`, one of `tab` alone where one is given, as
-/// spyc's own save does: a mark it says as much as goes.
+/// spyc's own save does: a mark it says as much as goes. The spyc it was saved
+/// by will have gone, and this process, which hasn't, isn't named.
 fn save_as(app: &mut App, id: u64, tab: Option<&SavedTab>) -> Manifest {
     let mut session = app.build_manifest();
+    session.pid = None;
     session.id = id;
     session.epoch_secs = id;
     if let Some(tab) = tab {

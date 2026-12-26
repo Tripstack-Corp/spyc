@@ -271,7 +271,12 @@ setting alike: nothing decides what a build does by its version
   its mark says, which such a save therefore never removes
   (`restart-read-with-marks`). So a restore looks for the program named, and
   where none is, nothing can tell what the start began, and it starts nothing
-  (`Earlier::of_saved`). A 3.0.0 spyc refuses both. Only a
+  (`Earlier::of_saved`). A 3.0.0 spyc refuses both. An older save of a tab a
+  later session started again, whose own program has ended, is read with the
+  program the later save names while that runs and the later spyc doesn't, since
+  that save took the start's mark (`started_since::follow_each_other`, #2571).
+  A tab `^a R` gave a new id has no such link once a save has taken its mark: an
+  older save of it in another file starts a second copy. Only a
   file written before the field, which leaves it out, restores a tab naming
   nothing as one that had no program.
   A start names only what it starts (#1792, the owner's option 1, after
