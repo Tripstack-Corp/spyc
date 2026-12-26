@@ -857,11 +857,12 @@ impl PaneTabs {
 
     /// The frame's look at *every* tab (`Pane::catch_up`), which leaves the
     /// loop's drain its own. Sets `has_activity` on background tabs that
-    /// received new output.
+    /// received new output of their programs: what a tab says while its jar
+    /// starts is spyc's.
     pub fn drain_all(&mut self) {
         for (i, entry) in self.tabs.iter_mut().enumerate() {
             let had_bytes = entry.pane.catch_up();
-            if had_bytes && i != self.active {
+            if had_bytes && i != self.active && !entry.pane.starting() {
                 entry.info.has_activity = true;
             }
         }
