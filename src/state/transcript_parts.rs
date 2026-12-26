@@ -51,6 +51,10 @@ pub const LEFT_OUT: &str =
 pub const NOT_READ: &str =
     "[… older messages not read: the file was cut short, r reads it again …]";
 
+/// The same of a file that another was written over.
+pub const WRITTEN_OVER: &str =
+    "[… older messages not read: the file was written over, r reads it again …]";
+
 /// Said in the place of a message of `bytes` that is longer than a record may
 /// be ([`crate::state::MAX_TRANSCRIPT_RECORD_BYTES`]).
 pub fn too_long(bytes: usize) -> String {
@@ -112,11 +116,17 @@ impl Record {
     }
 }
 
+/// How much of the start of a file tells whether it is still the same one: an
+/// agent only adds to the end of its transcript, and a first record has its
+/// session's id or a time in it.
+const START_BYTES: usize = 1024;
+
 /// How much of the start of a line too long to keep is kept for `skip`.
 const OPENING_BYTES: usize = 64;
 
 /// A JSONL file's lines, the last first. The file is read as it was when
-/// opened: what is written after its end then isn't looked at. A line `skip`
+/// opened: what is written after its end then isn't looked at, and once it is
+/// shorter or starts with something else no more of it is read. A line `skip`
 /// rejects from its bytes, of which it may get only the first
 /// [`OPENING_BYTES`], is passed over without being decoded.
 pub struct RecordsFromEnd {
@@ -135,8 +145,10 @@ pub struct RecordsFromEnd {
     tail_bytes: usize,
     max_record_bytes: usize,
     skip: fn(&[u8]) -> bool,
-    /// The start of the file couldn't be reached.
-    cut_short: bool,
+    /// The file's first bytes when it was opened.
+    start: Vec<u8>,
+    /// Why the start of the file couldn't be reached, as the view says it.
+    stopped: Option<&'static str>,
     /// Where reading pauses: 0 for not before the start.
     pause_at: u64,
 }
@@ -151,6 +163,7 @@ impl RecordsFromEnd {
     ) -> Option<Self> {
         let file = File::open(path).ok()?;
         let len = file.metadata().ok()?.len();
+        let start = start_of(&file, len).ok()?;
         Some(Self {
             file,
             len,
@@ -161,13 +174,14 @@ impl RecordsFromEnd {
             tail_bytes: 0,
             max_record_bytes,
             skip,
-            cut_short: false,
+            start,
+            stopped: None,
             pause_at: 0,
         })
     }
 
     /// The line above the last one handed on. `None` at the start of the file,
-    /// where it can't be read any more ([`Self::cut_short`]), once `open` says
+    /// where it can't be read any more ([`Self::stopped`]), once `open` says
     /// nobody is waiting, and at a pause ([`Self::pause_after`]).
     pub fn next(&mut self, open: &dyn Fn() -> bool) -> Option<Record> {
         loop {
@@ -202,10 +216,10 @@ impl RecordsFromEnd {
         self.from > 0 && self.from <= self.pause_at
     }
 
-    /// Whether the file got shorter, or couldn't be read, before its start was
-    /// reached.
-    pub const fn cut_short(&self) -> bool {
-        self.cut_short
+    /// What to say if the file got shorter, was written over or couldn't be
+    /// read before its start was reached.
+    pub const fn stopped(&self) -> Option<&'static str> {
+        self.stopped
     }
 
     /// Keep `piece`, which goes before what is held of its line.
@@ -242,19 +256,32 @@ impl RecordsFromEnd {
     }
 
     /// Read the block above the last one. False when the file is shorter than
-    /// it was: what is there now may be anything.
+    /// it was or starts with something else: what is there now may be
+    /// anything. Looked at after the block is read, so that a block of another
+    /// file whose start was there by then is never handed on.
     fn read_block(&mut self) -> bool {
         let from = self.from.saturating_sub(self.block_bytes as u64);
         let mut block = vec![0; (self.from - from) as usize];
         let read = self.file.read_exact_at(&mut block, from);
         if read.is_err() || self.file.metadata().is_ok_and(|now| now.len() < self.len) {
-            self.cut_short = true;
+            self.stopped = Some(NOT_READ);
+            return false;
+        }
+        if !start_of(&self.file, self.len).is_ok_and(|now| now == self.start) {
+            self.stopped = Some(WRITTEN_OVER);
             return false;
         }
         self.block = block;
         self.from = from;
         true
     }
+}
+
+/// The first [`START_BYTES`] of `file`, or all of its `len`.
+fn start_of(file: &File, len: u64) -> std::io::Result<Vec<u8>> {
+    let mut start = vec![0; START_BYTES.min(len as usize)];
+    file.read_exact_at(&mut start, 0)?;
+    Ok(start)
 }
 
 /// Put the line `why` at the top of `doc`, which says why no older messages are

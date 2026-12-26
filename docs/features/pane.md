@@ -212,7 +212,9 @@ clipboard writes. How it answers:
     newest messages show at once however long it is, and the view goes back
     to the first one; past 100,000 lines the oldest are left out, and the top
     of the view says so. A message of more than 16 MiB leaves a line in its
-    place that says how big it is. While older lines are still loading, the bottom row
+    place that says how big it is, and a file that is cut short or written
+    over while it loads leaves what was read, with a line at the top that says
+    so. While older lines are still loading, the bottom row
     says so when you are at the top, a search that finds nothing says "so
     far", lines show no number, and `:N`, `y`, `Y`, `s` and `v`, which need
     the whole view, ask you to wait, as they do before the first line is

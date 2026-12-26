@@ -39,8 +39,8 @@ use ratatui::{
 };
 
 use crate::state::transcript_parts::{
-    LEFT_OUT, NOT_READ, Record, RecordsFromEnd, Sizes, TranscriptLook, TranscriptPart,
-    say_at_the_top, too_long,
+    LEFT_OUT, Record, RecordsFromEnd, Sizes, TranscriptLook, TranscriptPart, say_at_the_top,
+    too_long,
 };
 use crate::ui::theme::Theme;
 
@@ -191,8 +191,8 @@ fn send_parts(
         room -= doc.lines.len();
         if full {
             say_at_the_top(&mut doc, LEFT_OUT, look.theme);
-        } else if batches.records.cut_short() {
-            say_at_the_top(&mut doc, NOT_READ, look.theme);
+        } else if let Some(why) = batches.records.stopped() {
+            say_at_the_top(&mut doc, why, look.theme);
         }
         let above = (full || !more).then_some(0);
         send(TranscriptPart { doc, above });

@@ -475,7 +475,7 @@ fn records_come_whole_from_the_end() {
             got.push(record);
         }
         assert_eq!(got, want, "blocks of {block}");
-        assert!(!records.cut_short());
+        assert_eq!(records.stopped(), None);
     }
     assert!(RecordsFromEnd::open(Path::new("/nonexistent/x.jsonl"), 1, 1, |_| false).is_none());
 }
