@@ -518,6 +518,21 @@ mod tests {
         }
     }
 
+    /// What a view leaves behind is freed on another thread than the loop's.
+    #[test]
+    fn a_views_leavings_are_freed_off_the_loop() {
+        use std::thread::ThreadId;
+        struct Told(mpsc::Sender<ThreadId>);
+        impl Drop for Told {
+            fn drop(&mut self) {
+                let _ = self.0.send(std::thread::current().id());
+            }
+        }
+        let (tx, freed_on) = mpsc::channel();
+        drop_off_loop(Told(tx));
+        assert_ne!(freed_on.recv().unwrap(), std::thread::current().id());
+    }
+
     /// The file on the screen goes first, whichever that is by the time a
     /// worker is free, then those below it, then the nearest above.
     #[test]

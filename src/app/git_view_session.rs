@@ -763,6 +763,70 @@ mod tests {
         assert!(before >= 10_000, "{before} rows are coloured");
     }
 
+    /// Syntect failing on a line leaves its file plain, the rows it had coloured
+    /// by then too: they are laid out again, from the first.
+    #[test]
+    fn a_file_whose_syntax_fails_is_plain_from_its_first_row() {
+        use crate::git::model::DiffKind;
+        let mut file = rust_file("f.rs", PIECE_UNITS * 4);
+        let DiffKind::Text(hunks) = &mut file.kind else {
+            unreachable!("it is text")
+        };
+        let text = &mut hunks[0].lines[PIECE_UNITS * 2 + 10].text;
+        text.push_str(crate::ui::syntax::FAILS);
+        let view = Arc::new(GitView::new(GitViewContent::Diff(DiffModel {
+            files: vec![file],
+            truncated: false,
+        })));
+        let mut pager = PagerView::new_plain("a view", Vec::<String>::new());
+        let mut laid = view.lay_out(a_look(), &BuildProgress::default()).unwrap();
+        colouring::show_laid(&mut pager, &mut laid);
+        let plain = pager.lines.clone();
+        let (cooking, wake): (_, PaneWake) = (Cooking::default(), Arc::new(|| {}));
+        let mut run = Run::start(&view, a_look(), Some(laid), 0, &cooking, &wake);
+        until("the run to end", || run.drain(&mut pager, false).1);
+        let off = pager.lines.iter().zip(&plain).position(|(a, b)| a != b);
+        assert_eq!(off, None, "the first row left in colour");
+    }
+
+    /// A run that is over is let go, and a resize or `f` that would lay the
+    /// view out as it is starts none.
+    #[test]
+    fn a_view_at_rest_has_no_run_and_the_same_look_starts_none() {
+        let mut ctx = RenderCtx {
+            theme: crate::ui::theme::Theme::default(),
+            full_width: false,
+            tab_width: 4,
+            intraline: crate::config::Intraline::default(),
+            dragging: false,
+        };
+        let view = Arc::new(rust_files(2, 300));
+        let (layout, width) = (DiffLayout::SideBySide, git_view_body_width(false));
+        let mut stream = GitViewStream {
+            id: 1,
+            layout,
+            look: colouring::look(&view.content, layout, width, &ctx),
+            view,
+            run: None,
+            wake: Arc::new(|| {}),
+            cooking: Cooking::default(),
+        };
+        let mut pager = PagerView::new_plain("a view", Vec::<String>::new());
+        stream.start_run(None, 0);
+        until("the run's workers to end", || !stream.cooking.any());
+        for _ in 0..50 {
+            stream.drain(&mut pager, &ctx);
+        }
+        assert!(pager.lines.len() >= 600, "premise: the rows landed");
+        assert!(stream.run.is_none(), "it is over");
+
+        stream.on_pager_command(PagerStreamCmd::Rerender, &mut pager, &ctx);
+        assert!(stream.run.is_none(), "nothing changed");
+        ctx.theme = ctx.theme.toggled();
+        stream.on_pager_command(PagerStreamCmd::Rerender, &mut pager, &ctx);
+        assert!(stream.run.is_some(), "another theme is another look");
+    }
+
     /// Closing the loader stops a build that hasn't got to its files: a blame
     /// whose loader was closed builds nothing.
     #[test]
@@ -863,6 +927,82 @@ mod tests {
     fn pending_git_view_noop_when_none() {
         with_app(|app| {
             assert!(!app.drain_pending_git_view());
+        });
+    }
+
+    /// Mount `files` with rows the worker laid out `width` columns wide.
+    fn mount_laid_at(app: &mut App, files: Vec<crate::git::model::FileDiff>, width: usize) {
+        let ctx = app.render_ctx(false);
+        let truncated = false;
+        let view = GitView::new(GitViewContent::Diff(DiffModel { files, truncated }));
+        let look = colouring::look(&view.content, DiffLayout::SideBySide, width, &ctx);
+        let laid = view.lay_out(look, &BuildProgress::default()).unwrap();
+        let title = None;
+        let built = GitViewPayload::Built(Box::new(Built { title, view, laid }));
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(built).unwrap();
+        app.runtime.project_mut().pending_git_view = Some(PendingGitView::for_test(1, rx));
+        assert!(app.drain_pending_git_view());
+    }
+
+    fn pager(app: &mut App) -> &mut PagerView {
+        app.view.project_mut().pager.as_mut().expect("a view")
+    }
+
+    /// The terminal was resized between the worker's layout and the mount: the
+    /// rows are laid out anew for the width there is.
+    #[test]
+    fn rows_laid_out_for_another_width_are_laid_out_anew() {
+        with_app(|app| {
+            let split_rows = |app: &mut App| -> Vec<usize> {
+                let rows = pager(app).lines.iter().map(ToString::to_string);
+                let rows = rows.filter(|row| row.contains('\u{2502}'));
+                rows.map(|row| crate::ui::display_width(&row)).collect()
+            };
+            let both = |width: usize| (width - 3) / 2 * 2 + 3;
+            let width = git_view_body_width(false);
+            assert_ne!(both(width), both(60), "premise: another width");
+            mount_laid_at(app, vec![rust_file("f.rs", 30)], 60);
+            assert!(split_rows(app).iter().all(|w| *w == both(60)));
+            settle(app);
+            let now = split_rows(app);
+            assert!(
+                now.len() > 30 && now.iter().all(|w| *w == both(width)),
+                "{now:?}"
+            );
+        });
+    }
+
+    /// Unified has a row for each side of a changed line, side by side one for
+    /// both: a place near unified's end is past the other's, which would show
+    /// nothing.
+    #[test]
+    fn a_shorter_layout_keeps_the_scroll_within_it() {
+        use crate::git::model::{DiffKind, LineOrigin};
+        with_app(|app| {
+            let mut file = rust_file("f.rs", 400);
+            let DiffKind::Text(hunks) = &mut file.kind else {
+                unreachable!("it is text")
+            };
+            for (i, line) in hunks[0].lines.iter_mut().enumerate().skip(1) {
+                line.text = format!("line {i}");
+                if i <= 200 {
+                    line.origin = LineOrigin::Remove;
+                }
+            }
+            mount_laid_at(app, vec![file], git_view_body_width(false));
+            settle(app);
+            let split = pager(app).lines.len();
+            app.dispatch_pager_command(PagerStreamCmd::ToggleLayout);
+            settle(app);
+            let end = pager(app).lines.len() - 1;
+            assert!(end > split, "premise: unified is longer");
+            pager(app).scroll = end;
+            app.dispatch_pager_command(PagerStreamCmd::ToggleLayout);
+            settle(app);
+            let view = pager(app);
+            assert_eq!(view.lines.len(), split);
+            assert!(view.scroll <= view.scroll_max(40), "{}", view.scroll);
         });
     }
 

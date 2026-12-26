@@ -147,11 +147,20 @@ impl Highlighter {
     }
 }
 
+/// Syntect fails on a line with this in it, in a test: on no text does it with
+/// the grammars there are.
+#[cfg(test)]
+pub const FAILS: &str = "syntect fails here";
+
 /// `line`, the next of `lines`, in its colours and without its break; plain
 /// when it is too long to be [coloured](LONGEST_COLOURED).
 fn styled(lines: &mut HighlightLines<'static>, line: &str) -> Option<Line<'static>> {
     if line.len() > LONGEST_COLOURED {
         return Some(Line::from(line.trim_end_matches('\n').to_string()));
+    }
+    #[cfg(test)]
+    if line.contains(FAILS) {
+        return None;
     }
     let ranges = lines.highlight_line(line, &SYNTAX_SET).ok()?;
     let spans: Vec<Span<'static>> = ranges
