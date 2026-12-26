@@ -115,6 +115,7 @@ impl App {
         };
         // Clear any one-shot flash message from the previous keypress.
         view.flash = None;
+        view.forget_the_top_if_moved();
 
         if let Some(r) = self.handle_pager_ctrl_c(key) {
             return r;

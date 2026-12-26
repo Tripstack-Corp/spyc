@@ -190,6 +190,13 @@ impl PagerView {
         }
     }
 
+    /// Whether the last frame had more rows than the lines take, drawn from the
+    /// first one.
+    pub(super) fn leaves_rows_free(&self) -> bool {
+        let rows = self.last_viewport_h.get();
+        self.columns <= 1 && rows > 0 && !self.content_end(rows).fills
+    }
+
     fn clamp_scroll(&mut self, viewport_height: u16) {
         let max_scroll = self.scroll_max(viewport_height);
         if self.scroll > max_scroll {

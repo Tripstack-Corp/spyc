@@ -214,7 +214,9 @@ clipboard writes. How it answers:
     of the view says so. While older lines are still loading, the bottom row
     says so when you are at the top, a search that finds nothing says "so
     far", lines show no number, and `:N`, `y`, `Y`, `s` and `v`, which need
-    the whole view, ask you to wait. **`r`** reloads
+    the whole view, ask you to wait. `g` goes to the oldest line there is,
+    then on to the first message once it is there, unless you move
+    meanwhile. **`r`** reloads
     it, since the agent keeps appending while you read. If no transcript
     exists yet (brand-new session), spyc flashes a hint.
   - **The transcript wins whenever the terminal has nothing.** An
