@@ -144,8 +144,9 @@ it opens.
   in `a`.
 - **A prompt is about what you saw as you opened it.** If the list goes to
   another folder while you type, `c`, `M`, `!`, `;`, `:`, `+` and the others
-  still act on the files you had selected and in the folder you were in. A
-  pattern to pick by, or a `:` command of your own in Lua, then does nothing
+  still act on the files you had selected and in the folder you were in, and
+  `J` and `:cd` move the column you were in. A copy, a move or a removal ends the
+  picks it works on and leaves any others. A pattern to pick by, or a `:` command of your own in Lua, then does nothing
   and says so.
 - **A menu is for the entry it names.** If the list has changed under it, its
   next key does nothing but close it, and spyc says so.

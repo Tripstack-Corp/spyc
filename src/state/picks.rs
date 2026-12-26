@@ -30,6 +30,10 @@ impl Picks {
         self.set.insert(path.to_path_buf());
     }
 
+    pub fn remove(&mut self, path: &Path) {
+        self.set.remove(path);
+    }
+
     pub fn contains(&self, path: &Path) -> bool {
         self.set.contains(path)
     }

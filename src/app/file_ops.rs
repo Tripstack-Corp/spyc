@@ -572,7 +572,6 @@ impl App {
                     }
                     Err(e) => self.state.flash_error(format!("error: {e:#}")),
                 }
-                self.state.cur_mut().picks.clear();
                 // A copy-in lands in staging, which is where an addition's row
                 // gets its size — before the listing is rebuilt, not after.
                 self.record_staged_additions();
@@ -590,7 +589,6 @@ impl App {
                         .flash_info(format!("moved {count} item(s) to {}", dest.display())),
                     Err(e) => self.state.flash_error(format!("error: {e:#}")),
                 }
-                self.state.cur_mut().picks.clear();
                 self.state.refresh_listing();
             }
             FileOutcome::RenamedEach {
@@ -603,7 +601,6 @@ impl App {
                     Ok(()) => self.state.flash_info(format!("{verb} {count} item(s)")),
                     Err(e) => self.state.flash_error(format!("error: {e:#}")),
                 }
-                self.state.cur_mut().picks.clear();
                 // Files copied into an archive come this way too, when one goes
                 // over a member whose copy isn't at its name.
                 self.record_staged_additions();
@@ -790,6 +787,10 @@ impl App {
                 Some(op) => op,
                 None => return,
             },
+            op @ (FileOp::Copy { .. } | FileOp::Move { .. } | FileOp::RenameEach { .. }) => {
+                self.state.unpick_worked_on();
+                op
+            }
             op => op,
         };
         let origin = self.state.active;

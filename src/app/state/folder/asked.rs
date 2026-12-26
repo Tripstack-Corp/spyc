@@ -103,10 +103,21 @@ impl AppState {
     /// The column the user works in: the focused one, or the one the prompt
     /// being answered was opened on, if it is still open.
     pub(in crate::app) fn asked_side(&self) -> Side {
-        let on = self.folders.answering.as_ref();
+        self.side_of(self.folders.answering.as_deref())
+    }
+
+    fn side_of(&self, on: Option<&AskedOn>) -> Side {
         on.map(|on| on.side)
             .filter(|side| self.get_col(*side).is_some())
             .unwrap_or_else(|| self.focused_side())
+    }
+
+    /// The column the question on screen was asked in.
+    pub(in crate::app) fn side_of_question(&self) -> Side {
+        match &self.mode {
+            Mode::Prompting(prompt) => self.side_of(prompt.asked_on.as_deref()),
+            Mode::Normal => self.focused_side(),
+        }
     }
 
     /// The folder the user works in: the focused column's, or the one the

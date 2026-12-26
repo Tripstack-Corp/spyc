@@ -9,7 +9,7 @@ use crate::state::{Cursor, Mark};
 
 use crate::app::View;
 
-use super::AppState;
+use super::{AppState, Side};
 
 impl AppState {
     /// The files a command acts on: the picks, else the entry under the
@@ -42,6 +42,25 @@ impl AppState {
         };
         let rows = self.cur().rows.iter().skip(self.cur().cursor.index);
         rows.take(n).map(|row| row.path.clone()).collect()
+    }
+
+    /// End the picks of `paths` in `side`: an operation works on them now.
+    pub(in crate::app) fn unpick(&mut self, side: Side, paths: &[PathBuf]) {
+        let col = self.col_mut(side);
+        for path in paths {
+            col.picks.remove(path);
+        }
+        col.list_generation = col.list_generation.wrapping_add(1);
+    }
+
+    /// [`Self::unpick`] what the copy or move that starts works on.
+    pub(in crate::app) fn unpick_worked_on(&mut self) {
+        if let Some((project, side, paths)) = self.folders.worked_on.take()
+            && project == self.active
+            && self.get_col(side).is_some()
+        {
+            self.unpick(side, &paths);
+        }
     }
 
     /// What the `d` just typed would remove with a second one, if one was.

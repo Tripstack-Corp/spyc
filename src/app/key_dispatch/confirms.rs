@@ -111,6 +111,7 @@ impl App {
     /// the cheap prep (which paths) happens here.
     pub fn handle_remove_confirm_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         let confirmed = matches!(key.code, KeyCode::Char('y' | 'Y'));
+        let side = self.state.side_of_question();
         self.state.mode = Mode::Normal;
         // The paths named as it asked: the selection may have changed under the
         // question. Owned, so they can move onto the worker.
@@ -122,10 +123,9 @@ impl App {
         if paths.is_empty() {
             return Vec::new();
         }
-        // The picks are the items being removed — clear them now (they're
-        // gone from the user's intent); the listing still shows the files
+        // They are gone from the user's intent; the listing still shows the files
         // until the worker unlinks them and the refresh lands.
-        self.state.cur_mut().picks.clear();
+        self.state.unpick(side, &paths);
         // Optimistically ghost the removed rows so they don't momentarily
         // vanish before the off-thread `git status` re-adds a tracked file as a
         // struck-through ghost (the post-`R` list "bounce"). Only with a git
@@ -136,7 +136,7 @@ impl App {
         // authoritative status lands. (Files in subdirs of a removed dir aren't
         // ghosted — only the dir's own row is, and a dir never ghosts.)
         let (worker, in_repo, dir) = {
-            let col = self.state.cur();
+            let col = self.state.col(side);
             (
                 self.state.git_worker_available,
                 col.git_cache.current_repo_root.is_some(),
@@ -150,14 +150,14 @@ impl App {
                 .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
                 .filter(|name| {
                     self.state
-                        .cur()
+                        .col(side)
                         .git
                         .files
                         .get(name)
                         .is_none_or(|st| !st.untracked)
                 })
                 .collect();
-            self.state.cur_mut().pending_ghosts.extend(names);
+            self.state.col_mut(side).pending_ghosts.extend(names);
         }
         self.state
             .flash_info(format!("removing {} item(s)…", paths.len()));
