@@ -81,6 +81,7 @@ impl Cooking {
     pub fn share(&self) -> Self {
         Self {
             held: Arc::clone(&self.held),
+            files: self.files.clone(),
             since: None,
         }
     }

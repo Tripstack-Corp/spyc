@@ -548,17 +548,12 @@ pub(super) struct Runtime {
     /// Where a confirmed quit writes the browsed directory (`--cwd-file`,
     /// `App::write_cwd_file`).
     pub(super) cwd_file: Option<std::path::PathBuf>,
-    /// This run's stderr log (`crate::stderr_capture`); `None` when stderr
-    /// wasn't redirected.
-    pub(super) stderr_log: Option<std::path::PathBuf>,
+    /// This run's stderr log, and the worker following it.
+    pub(super) stderr_log: super::stderr_log::StderrLog,
     /// The writer of the session's event log, once `run` started it.
     pub(super) event_writer: Option<super::events::EventWriter>,
     /// The session's lines from before this spyc, read back by the writer.
     pub(super) events_earlier: Landing<crate::state::event_log::Earlier>,
-    /// The worker following `stderr_log`: it reads what is appended and wakes
-    /// the loop with `Wake::Stderr` (`App::apply_stderr`).
-    pub(super) stderr_follow:
-        Option<crate::agent::tail::watch::Subscription<super::state::StderrSnapshot>>,
 }
 
 /// The SSH agent a spyc's tabs reach through links of their own
@@ -696,10 +691,9 @@ impl Runtime {
             picker: None,
             shift_esc: false,
             cwd_file: None,
-            stderr_log: None,
+            stderr_log: super::stderr_log::StderrLog::default(),
             event_writer: None,
             events_earlier: Landing::default(),
-            stderr_follow: None,
         }
     }
 

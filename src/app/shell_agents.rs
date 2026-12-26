@@ -69,18 +69,22 @@ pub struct Looks {
 }
 
 #[cfg(test)]
-impl Looks {
-    /// Wait for the batch that is out to land, for the next settle to apply.
-    pub fn wait(&mut self) {
-        assert!(self.out, "no look is out");
-        self.landed.wait_for_one();
-    }
+mod for_tests {
+    use super::{Looks, Wake};
 
-    /// A batch that is out until the caller lands it, seeing nothing.
-    pub fn hold(&mut self) -> impl FnOnce() + use<> {
-        self.out = true;
-        let batch = self.landed.sender(None, Wake::ShellAgents);
-        move || drop(batch.send(Vec::new()))
+    impl Looks {
+        /// Wait for the batch that is out to land, for the next settle to apply.
+        pub fn wait(&mut self) {
+            assert!(self.out, "no look is out");
+            self.landed.wait_for_one();
+        }
+
+        /// A batch that is out until the caller lands it, seeing nothing.
+        pub fn hold(&mut self) -> impl FnOnce() + use<> {
+            self.out = true;
+            let batch = self.landed.sender(None, Wake::ShellAgents);
+            move || drop(batch.send(Vec::new()))
+        }
     }
 }
 
@@ -196,12 +200,13 @@ impl App {
             }
         }
         // With no loop to wake (the test harness) they are taken here.
-        if let Some(wake) = self.runtime.pane_wake_tx.clone()
-            && !looks.is_empty()
-        {
+        if self.runtime.pane_wake_tx.is_some() && !looks.is_empty() {
             self.runtime.shell_looks.out = true;
             spawn_worker(
-                (self.runtime.shell_looks.landed).sender(Some(wake), Wake::ShellAgents),
+                self.runtime
+                    .shell_looks
+                    .landed
+                    .sender(self.runtime.pane_wake_tx.clone(), Wake::ShellAgents),
                 move || looks.into_iter().map(Look::take).collect(),
                 // Each tab's next output has it looked at again.
                 |_| Vec::new(),

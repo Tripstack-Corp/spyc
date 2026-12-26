@@ -155,10 +155,9 @@ impl App {
                 Some(format!("the restore of {name}"))
             }
             GraveyardOp::PurgeAll { .. } => Some("the emptying of the graveyard".to_string()),
-            // It only reads.
-            GraveyardOp::Count { .. } => None,
-            // spyc's own, at its start: the next one goes on with it.
-            GraveyardOp::CascadeToCap { .. } => None,
+            // A count only reads. The trimming is spyc's own, at its start: the
+            // next one goes on with it.
+            GraveyardOp::Count { .. } | GraveyardOp::CascadeToCap { .. } => None,
         };
         let cooking = what.map_or_else(|| self.start_cooking(), |what| self.start_file_work(what));
         std::thread::spawn(move || {

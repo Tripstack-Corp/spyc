@@ -76,7 +76,7 @@ fn a_look_for_an_agent_reads_nothing_on_the_loop() {
         // A loop to wake: without one, looks are taken where they are due.
         let (wake, _woken) = std::sync::mpsc::channel();
         app.runtime.pane_wake_tx = Some(wake);
-        assert!(app.open_pane_tab_in("sh -ic 'sleep 600; :'", dir));
+        assert!(app.open_pane_tab_in("sh -ic 'tail -f /dev/null; :'", dir));
         let mut patience = crate::patience::Patience::new("the shell's job in front");
         let front = |app: &App| {
             let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();

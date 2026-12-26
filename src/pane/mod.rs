@@ -9,6 +9,7 @@
 //! The pane is deliberately a generic pty host; agent-specific defaults
 //! (claude, send-selection) live in higher layers.
 
+mod byte_debug;
 pub mod engine;
 pub mod engine_ghostty;
 pub mod input;
@@ -63,13 +64,13 @@ pub type PaneScreen = <PaneEngine as engine::Engine>::Screen;
 // A few call sites reach the engine by method syntax, so the seam's traits
 // must be in scope.
 use crate::pane::engine::Engine as _;
-use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 use crate::pane::pty_host::{Bell, PtyEvent, PtyHost, Wake};
 use crate::ui::scrollback::{last_lines_with_text, plain_text, tail_lines_from_scrollback};
+use byte_debug::{append_pty_debug, preview_bytes};
 use waits::LOOK_AGAIN;
 #[cfg(test)]
 use waits::Waits;
@@ -664,18 +665,6 @@ impl Pane {
     }
 }
 
-/// Append raw pty bytes to the `SPYC_PTY_DEBUG` dump. Owner-only in the
-/// state dir — never the old world-readable, symlink-followable
-/// `/tmp/spyc_pty_debug.bin` (raw pty bytes can carry secrets the child
-/// printed). One helper so the two dump sites (this worker and
-/// `PtyHost::drain`) can't drift: the /tmp→state-dir hardening once
-/// landed in `drain` but missed the copy in `parser_worker`.
-fn append_pty_debug(bytes: &[u8]) {
-    if let Some(mut f) = crate::state::open_state_file_append("spyc_pty_debug.bin") {
-        let _ = f.write_all(bytes);
-    }
-}
-
 /// Replace a torn parser with a fresh one at its CURRENT size — NOT a captured
 /// adopt-time size. (The worker's `catch_unwind` calls this when `process`
 /// panics; `Cargo.toml`'s `[profile.release]` says why that net stays.)
@@ -976,42 +965,6 @@ impl Pane {
 // `Pane` doesn't own the pty kernel directly, so the safety-net SIGKILL and
 // the byte-pump thread live with the kernel. PtyHost::Drop fires when a Pane
 // is dropped (PtyHost is the only field that owns the child).
-
-/// Human-readable preview of bytes for `key_trace::log_tx`. ASCII
-/// printables stay as-is; controls render with `^X` notation
-/// (CR → `^M`, ESC → `^[`, etc.). Truncated past 32 bytes so a
-/// large paste doesn't dump the whole buffer into the log.
-fn preview_bytes(bytes: &[u8]) -> String {
-    const MAX: usize = 32;
-    let slice = &bytes[..bytes.len().min(MAX)];
-    let mut out = String::with_capacity(slice.len() * 2 + 2);
-    out.push('"');
-    for &b in slice {
-        match b {
-            0x20..=0x7e if b != b'"' && b != b'\\' => out.push(b as char),
-            b'"' => out.push_str("\\\""),
-            b'\\' => out.push_str("\\\\"),
-            b'\r' => out.push_str("^M"),
-            b'\n' => out.push_str("^J"),
-            b'\t' => out.push_str("^I"),
-            0x1b => out.push_str("^["),
-            0x00..=0x1f => {
-                use std::fmt::Write;
-                let _ = write!(out, "^{}", (b + b'@') as char);
-            }
-            _ => {
-                use std::fmt::Write;
-                let _ = write!(out, "\\x{b:02x}");
-            }
-        }
-    }
-    out.push('"');
-    if bytes.len() > MAX {
-        use std::fmt::Write;
-        let _ = write!(out, "+{}", bytes.len() - MAX);
-    }
-    out
-}
 
 #[cfg(test)]
 mod frame_tests;
