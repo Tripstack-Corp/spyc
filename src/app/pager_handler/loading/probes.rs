@@ -154,6 +154,7 @@ fn a_drag_over_the_last_line_in_copies_no_cut_line() {
             "premise: the last line is cut"
         );
         let area = pager(app).last_content_area.get();
+        crate::set_mouse_capture_for_test(true);
         let mut mouse = |kind, column, row| {
             app.handle_mouse(MouseEvent {
                 kind,
@@ -166,6 +167,7 @@ fn a_drag_over_the_last_line_in_copies_no_cut_line() {
         mouse(MouseEventKind::Down(left), area.x + 8, bottom - 1);
         mouse(MouseEventKind::Drag(left), area.x + area.width - 1, bottom);
         let effects = mouse(MouseEventKind::Up(left), area.x + area.width - 1, bottom);
+        crate::set_mouse_capture_for_test(false);
         eprintln!(
             "PROBE drag: area {area:?}, selection {:?}",
             pager(app).visual
@@ -361,6 +363,10 @@ fn run(name: &str, bytes: &[u8], seed: u64) -> Option<String> {
                 while pager(app).is_visual() || pager(app).is_placement() {
                     keys(app, "\u{1b}");
                 }
+                // `V` does nothing in an empty view, and then `Esc` closes it.
+                if k.starts_with("VV") && pager(app).lines.is_empty() {
+                    continue;
+                }
                 let before = place(app);
                 let effects = match k.as_str() {
                     "RESIZE" => {
@@ -418,7 +424,12 @@ fn run(name: &str, bytes: &[u8], seed: u64) -> Option<String> {
             for (i, line) in lines.iter().enumerate() {
                 let (have, want) = (line.to_string(), texts.get(i));
                 let right = if i + 1 == n && pager(app).more_below() {
-                    want.is_some_and(|want| want.starts_with(have.trim_end_matches('\r')))
+                    {
+                        // Past the limit a line that is only begun shows until the
+                        // next piece takes it away.
+                        limits.lines == i
+                            || want.is_some_and(|w| w.starts_with(have.trim_end_matches('\r')))
+                    }
                 } else {
                     want == Some(&have)
                 };
