@@ -94,7 +94,13 @@ pub fn render_parts(
     open: &dyn Fn() -> bool,
     send: &mut dyn FnMut(TranscriptPart),
 ) {
-    send_parts(path, look, Sizes::VIEW, open, send);
+    // Few of its bytes are in records that show, and those are dense: a smaller
+    // batch keeps the first part from waiting for megabytes of tool results.
+    let sizes = Sizes {
+        batch: 32 * 1024,
+        ..Sizes::VIEW
+    };
+    send_parts(path, look, sizes, open, send);
 }
 
 /// [`render_parts`], by `sizes`.
