@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::jar_start::short_dir;
 use super::*;
 use crate::mcp::test_support::Conn;
 use crate::mcp_cmd::{McpCommand, McpResponse};
@@ -33,7 +34,7 @@ struct Projects {
 }
 
 fn with_projects(test: impl FnOnce(&mut Projects)) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let base = std::fs::canonicalize(tmp.path()).unwrap();
     let (state_dir, a_home, b_home) = (base.join("state"), base.join("a"), base.join("b"));
     for d in [&state_dir, &a_home, &b_home] {
@@ -42,7 +43,7 @@ fn with_projects(test: impl FnOnce(&mut Projects)) {
     std::fs::write(a_home.join("in_a.rs"), "").unwrap();
     std::fs::write(b_home.join("in_b.rs"), "").unwrap();
     crate::state::with_state_root(&state_dir, || {
-        let mut app = App::test_app(a_home.clone());
+        let mut app = App::test_app_in_jars(a_home.clone(), &tmp);
         let a = app.state.active;
         app.ready_test_project(a, &a_home);
         let b = app.add_test_project(&b_home);

@@ -562,6 +562,7 @@ pub(super) fn scrolled_down(
 #[cfg(test)]
 mod tests {
     use super::super::super::App;
+    use crate::pane::jar::test_dir::TestDir;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     fn down() -> KeyEvent {
@@ -578,12 +579,12 @@ mod tests {
     /// it just closes. Without it the user is parked at `[EOF]` hunting for `Esc`.
     #[test]
     fn scrolling_past_the_end_of_a_scrollback_returns_to_the_live_pane() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
             let dir = tmp.path().join("work");
             std::fs::create_dir(&dir).unwrap();
-            let mut app = App::test_app(dir);
-            app.open_pane_tab("cat");
+            let mut app = App::test_app_in_jars(dir, &tmp);
+            app.open_landed_tab("cat");
             app.install_lower_pane_scroll_view(" pane (history)".to_string(), fifty_lines(), None);
             assert!(
                 app.view.project().scroll_pager.is_some(),

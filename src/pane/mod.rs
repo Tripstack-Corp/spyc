@@ -743,12 +743,15 @@ fn parser_worker(
             (wake.fire)();
         }
     };
-    let publish = || {
+    // `printed` where there are bytes, or a frame, for the loop to show.
+    let publish = |printed: bool| {
         // Publish the grid (UNCHANGED Release edge; pairs with
         // `drain_output`'s Acquire gen load). MUST stay BEFORE the
         // wake so a woken loop that Acquire-loads the gen always
         // sees these bytes.
-        parser_gen.fetch_add(1, Ordering::Release);
+        if printed {
+            parser_gen.fetch_add(1, Ordering::Release);
+        }
         // Wake the loop only on the 0→1 edge, so a byte storm collapses to
         // one channel message. The loop clears the flag (clear-before-read)
         // before its gen load, so a chunk racing the clear re-arms and
@@ -822,7 +825,7 @@ fn parser_worker(
                     sync_opened.get_or_insert_with(std::time::Instant::now);
                 } else {
                     sync_opened = None;
-                    publish();
+                    publish(true);
                 }
             }
             Ok(PtyEvent::Closed) => {
@@ -846,8 +849,8 @@ fn parser_worker(
             }
         }
         if let Some(s) = &mut opts.snapshots {
-            if s.note_replay(&parser) {
-                publish();
+            if let Some(reached) = s.note_replay(&parser) {
+                publish(reached > 0);
             }
             s.tick(&parser, sync_opened.is_none());
         }
@@ -858,7 +861,7 @@ fn parser_worker(
             engine::Engine::end_synchronized_update(&mut *p);
             drop(p);
             sync_opened = None;
-            publish();
+            publish(true);
         }
     }
 }

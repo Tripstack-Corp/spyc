@@ -148,17 +148,17 @@ mod checks {
     #[test]
     fn only_a_close_after_the_hello_is_the_jar_ending() {
         let closed = anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::UnexpectedEof));
-        assert!(super::super::super::closed_after_hello(&closed));
+        assert!(super::super::super::welcome::closed_after_hello(&closed));
         let reset = anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::ConnectionReset))
             .context("start a jar");
-        assert!(super::super::super::closed_after_hello(&reset));
+        assert!(super::super::super::welcome::closed_after_hello(&reset));
         let no_hello = anyhow::anyhow!("connect /x.sock: Connection refused (os error 61)");
-        assert!(!super::super::super::closed_after_hello(&no_hello));
+        assert!(!super::super::super::welcome::closed_after_hello(&no_hello));
         let refused = anyhow::Error::from(spyc_jar::client::Refusal {
             reason: spyc_jar::proto::reason::OWNER_PRESENT,
             why: "the jar already has an owner".into(),
         });
-        assert!(!super::super::super::closed_after_hello(&refused));
+        assert!(!super::super::super::welcome::closed_after_hello(&refused));
     }
 
     /// A `spyc-jar` in `dir` slow to start, as a loaded machine or macOS's

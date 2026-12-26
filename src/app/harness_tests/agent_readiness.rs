@@ -1,11 +1,13 @@
+use super::jar_start::short_dir;
 use super::*;
 use crate::mcp_cmd::{McpCommand, McpResponse};
 use crate::pane::AgentActivity;
+use crate::pane::jar::test_dir::TestDir;
 use std::time::Duration;
 
-pub(super) fn agent_app(dir: &std::path::Path, name: &str) -> App {
-    let mut app = App::test_app(dir.to_path_buf());
-    assert!(app.open_pane_tab_in("cat", dir));
+pub(super) fn agent_app(jars: &TestDir, dir: &std::path::Path, name: &str) -> App {
+    let mut app = App::test_app_in_jars(dir.to_path_buf(), jars);
+    assert!(app.open_landed_tab_in("cat", dir));
     app.runtime
         .project_mut()
         .pane_tabs
@@ -79,10 +81,10 @@ fn pager_text(app: &mut App, command: &str) -> String {
 /// flipping to the timing guess.
 #[test]
 fn a_codex_or_claude_idle_report_survives_the_redraw_after_it() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         for name in ["codex", "claude"] {
-            let mut app = agent_app(tmp.path(), name);
+            let mut app = agent_app(&tmp, tmp.path(), name);
             report(&mut app, "idle");
             let at = app
                 .runtime
@@ -127,9 +129,9 @@ fn a_codex_or_claude_idle_report_survives_the_redraw_after_it() {
 /// post-cancel prompt flush.
 #[test]
 fn an_agy_idle_report_survives_the_redraw_after_it() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "agy");
+        let mut app = agent_app(&tmp, tmp.path(), "agy");
         report(&mut app, "idle");
         let at = app
             .runtime
@@ -169,10 +171,10 @@ fn an_agy_idle_report_survives_the_redraw_after_it() {
 
 #[test]
 fn codex_and_claude_reports_survive_output_and_quiet_tool_waits() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         for name in ["codex", "claude"] {
-            let mut app = agent_app(tmp.path(), name);
+            let mut app = agent_app(&tmp, tmp.path(), name);
             report(&mut app, "working");
             let at = app
                 .runtime
@@ -318,9 +320,9 @@ fn report_at(app: &mut App, status: &str) -> std::time::Instant {
 /// window, leave its `working` report standing.
 #[test]
 fn agy_working_survives_redraws_and_a_brief_pause() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "agy");
+        let mut app = agent_app(&tmp, tmp.path(), "agy");
         let at = report_at(&mut app, "working");
         tab_mut(&mut app).last_output_at = Some(at + Duration::from_secs(1));
         app.settle_agent_activity(at + Duration::from_secs(5), &mut RunCtx::for_test());
@@ -331,9 +333,9 @@ fn agy_working_survives_redraws_and_a_brief_pause() {
 /// Output during the turn restarts the quiet window.
 #[test]
 fn agy_working_quiet_window_restarts_on_later_output() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "agy");
+        let mut app = agent_app(&tmp, tmp.path(), "agy");
         let at = report_at(&mut app, "working");
         tab_mut(&mut app).last_output_at = Some(at + Duration::from_secs(20));
         app.settle_agent_activity(at + Duration::from_secs(25), &mut RunCtx::for_test());
@@ -345,9 +347,9 @@ fn agy_working_quiet_window_restarts_on_later_output() {
 /// dropped, output timing says idle, and nothing stays armed to pulse the dot.
 #[test]
 fn agy_working_yields_to_timing_after_the_quiet_window() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "agy");
+        let mut app = agent_app(&tmp, tmp.path(), "agy");
         let at = report_at(&mut app, "working");
         tab_mut(&mut app).last_output_at = Some(at + Duration::from_secs(20));
         let mut ctx = RunCtx::for_test();
@@ -365,9 +367,9 @@ fn agy_working_yields_to_timing_after_the_quiet_window() {
 /// survive the redraws after `Stop`, and `done` ends at its TTL.
 #[test]
 fn agy_waiting_and_done_survive_post_stop_redraws() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "agy");
+        let mut app = agent_app(&tmp, tmp.path(), "agy");
         for (status, expected) in [
             ("waiting", AgentActivity::Waiting),
             ("done", AgentActivity::Done),
@@ -394,9 +396,9 @@ fn agy_waiting_and_done_survive_post_stop_redraws() {
 /// at 60 s. The post-answer grace counts from the answer, not from the draw.
 #[test]
 fn agy_working_grace_counts_from_the_answer_not_the_dialog_draw() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "agy");
+        let mut app = agent_app(&tmp, tmp.path(), "agy");
         let at = report_at(&mut app, "working");
         let mut ctx = RunCtx::for_test();
         {
@@ -430,9 +432,9 @@ fn agy_working_grace_counts_from_the_answer_not_the_dialog_draw() {
 
 #[test]
 fn agy_working_why_status_reports_quiet_expiry_alongside_ttl_backstop() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "agy");
+        let mut app = agent_app(&tmp, tmp.path(), "agy");
         report(&mut app, "working");
         let at = app
             .runtime
@@ -462,9 +464,9 @@ fn agy_working_why_status_reports_quiet_expiry_alongside_ttl_backstop() {
 
 #[test]
 fn agy_working_approval_override_preserves_post_answer_quiet_grace() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "agy");
+        let mut app = agent_app(&tmp, tmp.path(), "agy");
         report(&mut app, "working");
         let at = app
             .runtime
@@ -543,10 +545,10 @@ fn agy_working_approval_override_preserves_post_answer_quiet_grace() {
 
 #[test]
 fn codex_report_history_is_pane_local_and_not_carried_into_a_restart() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = agent_app(&dir, "codex");
+        let mut app = agent_app(&tmp, &dir, "codex");
         let first = app
             .runtime
             .project()
@@ -556,7 +558,7 @@ fn codex_report_history_is_pane_local_and_not_carried_into_a_restart() {
             .active_info()
             .id
             .clone();
-        assert!(app.open_pane_tab_in("cat", &dir));
+        assert!(app.open_landed_tab_in("cat", &dir));
         app.runtime
             .project_mut()
             .pane_tabs
@@ -602,6 +604,7 @@ fn codex_report_history_is_pane_local_and_not_carried_into_a_restart() {
 
         let command = fake_agent(&dir, "codex").display().to_string();
         assert!(app.spawn_agent_into_tab(0, &command, &dir, None));
+        app.land_started_pane();
         assert!(
             app.runtime.project().pane_tabs.as_ref().unwrap().tabs()[0]
                 .info
@@ -613,10 +616,10 @@ fn codex_report_history_is_pane_local_and_not_carried_into_a_restart() {
 
 #[test]
 fn status_hook_event_history_is_bounded_pane_local_and_cleared_on_restart() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = agent_app(&dir, "codex");
+        let mut app = agent_app(&tmp, &dir, "codex");
         let first = app
             .runtime
             .project()
@@ -626,7 +629,7 @@ fn status_hook_event_history_is_bounded_pane_local_and_cleared_on_restart() {
             .active_info()
             .id
             .clone();
-        assert!(app.open_pane_tab_in("cat", &dir));
+        assert!(app.open_landed_tab_in("cat", &dir));
         for index in 0..10 {
             let event = crate::agent::status_hook::StatusHookEvent::from_value(&serde_json::json!({
                 "hook_event_name":"PermissionRequest", "tool_name":"Bash", "turn_id":format!("turn-{index}"),
@@ -672,6 +675,7 @@ fn status_hook_event_history_is_bounded_pane_local_and_cleared_on_restart() {
 
         let command = fake_agent(&dir, "codex").display().to_string();
         assert!(app.spawn_agent_into_tab(0, &command, &dir, None));
+        app.land_started_pane();
         assert!(
             app.runtime.project().pane_tabs.as_ref().unwrap().tabs()[0]
                 .info
@@ -683,10 +687,10 @@ fn status_hook_event_history_is_bounded_pane_local_and_cleared_on_restart() {
 
 #[test]
 fn status_hook_event_metadata_does_not_infer_permission_answers_or_hook_trust() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         crate::state::wiring_consent::set(crate::state::sessions::AgentKind::Codex, Some(true));
-        let mut app = agent_app(tmp.path(), "codex");
+        let mut app = agent_app(&tmp, tmp.path(), "codex");
         let event = crate::agent::status_hook::StatusHookEvent::from_value(&serde_json::json!({
             "hook_event_name":"PostToolUse", "tool_name":"Bash", "turn_id":"turn-1", "tool_use_id":"unrelated-call"
         })).unwrap();
@@ -766,9 +770,9 @@ fn question_report(app: &mut App, signal: &str, event: &str, call: &str) {
 
 #[test]
 fn codex_question_recovery_matches_the_call_and_survives_quiet_after_answer() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "codex");
+        let mut app = agent_app(&tmp, tmp.path(), "codex");
         question_report(&mut app, "codex-question-start", "PreToolUse", "call-1");
         question_report(
             &mut app,
@@ -810,9 +814,9 @@ fn codex_question_recovery_matches_the_call_and_survives_quiet_after_answer() {
 
 #[test]
 fn codex_question_recovery_waits_for_completion_instead_of_enter() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "codex");
+        let mut app = agent_app(&tmp, tmp.path(), "codex");
         question_report(&mut app, "codex-question-start", "PreToolUse", "call-1");
         let input = crate::app::effect::PaneInput::Key(KeyEvent::new(
             KeyCode::Enter,
@@ -846,9 +850,9 @@ fn codex_question_recovery_waits_for_completion_instead_of_enter() {
 
 #[test]
 fn codex_question_recovery_ignores_old_reporters_and_other_panes() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "codex");
+        let mut app = agent_app(&tmp, tmp.path(), "codex");
         assert!(matches!(
             app.execute_mcp_command(McpCommand::ReportStatus {
                 pane_id: None,
@@ -875,7 +879,7 @@ fn codex_question_recovery_ignores_old_reporters_and_other_panes() {
         );
         assert!(dump(&mut app).contains("not applied: question hook requires"));
         question_report(&mut app, "codex-question-start", "PreToolUse", "call-1");
-        assert!(app.open_pane_tab_in("cat", tmp.path()));
+        assert!(app.open_landed_tab_in("cat", tmp.path()));
         app.runtime
             .project_mut()
             .pane_tabs
@@ -898,9 +902,9 @@ fn codex_question_recovery_ignores_old_reporters_and_other_panes() {
 
 #[test]
 fn codex_question_recovery_prunes_a_replaced_pane_without_carrying_its_wait() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "codex");
+        let mut app = agent_app(&tmp, tmp.path(), "codex");
         question_report(&mut app, "codex-question-start", "PreToolUse", "call-1");
         let old = app
             .runtime
@@ -913,6 +917,7 @@ fn codex_question_recovery_prunes_a_replaced_pane_without_carrying_its_wait() {
             .clone();
         let command = fake_agent(tmp.path(), "codex").display().to_string();
         assert!(app.spawn_agent_into_tab(0, &command, tmp.path(), None));
+        app.land_started_pane();
         let new = app
             .runtime
             .project()
@@ -941,9 +946,9 @@ fn codex_question_recovery_prunes_a_replaced_pane_without_carrying_its_wait() {
 
 #[test]
 fn answered_codex_permission_does_not_poison_the_next_question_in_the_same_turn() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "codex");
+        let mut app = agent_app(&tmp, tmp.path(), "codex");
         report(&mut app, "blocked");
         let id = app
             .runtime
@@ -988,9 +993,9 @@ fn answered_codex_permission_does_not_poison_the_next_question_in_the_same_turn(
 #[test]
 fn typing_or_pasting_does_not_retire_an_unanswered_codex_permission() {
     use crate::app::effect::{PaneInput, clear_blocked_for_input};
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "codex");
+        let mut app = agent_app(&tmp, tmp.path(), "codex");
         for input in [
             PaneInput::Key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::empty())),
             PaneInput::Bytes(b"answer\r".to_vec()),
@@ -1015,9 +1020,9 @@ fn typing_or_pasting_does_not_retire_an_unanswered_codex_permission() {
 
 #[test]
 fn invalid_question_start_cannot_supersede_a_generic_block() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "codex");
+        let mut app = agent_app(&tmp, tmp.path(), "codex");
         for event in [
             None,
             crate::agent::status_hook::StatusHookEvent::from_value(
@@ -1055,11 +1060,11 @@ fn accepted_interrupt_retires_working_reports_without_touching_the_other_tab() {
             KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
             KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
         ] {
-            let tmp = tempfile::tempdir().unwrap();
+            let tmp = short_dir();
             crate::state::with_state_root(tmp.path(), || {
-                let mut app = agent_app(tmp.path(), name);
+                let mut app = agent_app(&tmp, tmp.path(), name);
                 report(&mut app, "working");
-                assert!(app.open_pane_tab_in("cat", tmp.path()));
+                assert!(app.open_landed_tab_in("cat", tmp.path()));
                 app.runtime
                     .project_mut()
                     .pane_tabs
@@ -1107,9 +1112,9 @@ fn accepted_interrupt_retires_working_reports_without_touching_the_other_tab() {
 #[test]
 fn ordinary_input_keeps_a_working_report() {
     use crate::app::effect::{PaneInput, PaneTarget};
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "claude");
+        let mut app = agent_app(&tmp, tmp.path(), "claude");
         for input in [
             PaneInput::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
             PaneInput::Bytes(b"\x1b[A".to_vec()),
@@ -1138,9 +1143,9 @@ fn ordinary_input_keeps_a_working_report() {
 
 #[test]
 fn report_ttl_is_bounded_at_dispatch_even_for_the_largest_u64() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "claude");
+        let mut app = agent_app(&tmp, tmp.path(), "claude");
         for ttl in [300_001, u64::MAX] {
             let result = app.execute_mcp_command(McpCommand::ReportStatus {
                 pane_id: None,
@@ -1171,9 +1176,9 @@ fn report_ttl_is_bounded_at_dispatch_even_for_the_largest_u64() {
 
 #[test]
 fn a_closed_agent_pane_retires_reports_and_rejects_late_reports() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent_app(tmp.path(), "claude");
+        let mut app = agent_app(&tmp, tmp.path(), "claude");
         report(&mut app, "blocked");
         let pid = app
             .runtime
@@ -1258,10 +1263,10 @@ fn wire_codex(app: &mut App) {
 
 #[test]
 fn codex_dump_distinguishes_definitions_from_reports_and_retains_last_report() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         crate::wiring::with_env(wiring_env(tmp.path()), || {
-            let mut app = agent_app(tmp.path(), "codex");
+            let mut app = agent_app(&tmp, tmp.path(), "codex");
             wire_codex(&mut app);
             let before = dump(&mut app);
             assert!(before.contains("restart needed"), "{before}");
@@ -1297,15 +1302,15 @@ fn codex_dump_distinguishes_definitions_from_reports_and_retains_last_report() {
 
 #[test]
 fn codex_hooks_installed_before_spawn_still_require_review_not_assumed_readiness() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let dir = std::fs::canonicalize(tmp.path()).unwrap();
     crate::state::with_state_root(&dir.join("state"), || {
         crate::wiring::with_env(wiring_env(&dir), || {
             let command = fake_agent(&dir, "codex").display().to_string();
-            let mut app = App::test_app(dir.clone());
+            let mut app = App::test_app_in_jars(dir.clone(), &tmp);
             app.view.mcp_running = true;
             wire_codex(&mut app);
-            assert!(app.open_pane_tab_in(&command, &dir));
+            assert!(app.open_landed_tab_in(&command, &dir));
             let lines = dump(&mut app);
             assert!(lines.contains("\n      present at launch\n"), "{lines}");
             assert!(!lines.contains("not present at launch"), "{lines}");
@@ -1337,14 +1342,14 @@ fn codex_hooks_installed_before_spawn_still_require_review_not_assumed_readiness
 
 #[test]
 fn first_codex_consent_explains_restart_and_review_without_authorizing_hooks() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let dir = std::fs::canonicalize(tmp.path()).unwrap();
     crate::state::with_state_root(&dir.join("state"), || {
         crate::wiring::with_env(wiring_env(&dir), || {
             let command = fake_agent(&dir, "codex").display().to_string();
-            let mut app = App::test_app(dir.clone());
+            let mut app = App::test_app_in_jars(dir.clone(), &tmp);
             app.view.mcp_running = true;
-            assert!(app.open_pane_tab_in(&command, &dir));
+            assert!(app.open_landed_tab_in(&command, &dir));
             let Mode::Prompting(prompt) = &app.state.mode else {
                 panic!("first launch should ask for consent")
             };
@@ -1377,8 +1382,8 @@ fn first_codex_consent_explains_restart_and_review_without_authorizing_hooks() {
 /// tab's dot moves rather than staying where it was.
 #[test]
 fn a_report_of_a_state_this_spyc_doesnt_know_counts_as_working() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = agent_app(dir.path(), "claude");
+    let dir = short_dir();
+    let mut app = agent_app(&dir, dir.path(), "claude");
     let activity = |app: &App| {
         app.runtime
             .project()

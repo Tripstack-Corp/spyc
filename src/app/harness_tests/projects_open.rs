@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use super::jar_start::short_dir;
 use super::*;
 use crossterm::event::KeyCode;
 
@@ -23,7 +24,7 @@ pub(super) struct Three {
 }
 
 pub(super) fn with_three(test: impl FnOnce(&mut Three)) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let base = std::fs::canonicalize(tmp.path()).unwrap();
     let [state_dir, home, x_home, y_home, z_home] =
         ["state", "home", "xproj", "yproj", "zproj"].map(|d| base.join(d));
@@ -33,7 +34,7 @@ pub(super) fn with_three(test: impl FnOnce(&mut Three)) {
     std::fs::write(z_home.join("in_z.txt"), "z\n").unwrap();
     crate::state::with_state_root(&state_dir, || {
         crate::config::with_home_root(&home, || {
-            let mut app = App::test_app(x_home.clone());
+            let mut app = App::test_app_in_jars(x_home.clone(), &tmp);
             let x = app.state.active;
             app.ready_test_project(x, &x_home);
             let y = app.add_test_project(&y_home);
@@ -47,6 +48,16 @@ pub(super) fn with_three(test: impl FnOnce(&mut Three)) {
                 z_home,
             });
         });
+    });
+}
+
+/// [`with_three`], the tabs outside a jar.
+pub(super) fn with_three_outside_jars(test: impl FnOnce(&mut Three)) {
+    with_three(|t| {
+        for project in &mut t.app.state.projects {
+            project.config.pane.jars = false;
+        }
+        test(t);
     });
 }
 
@@ -259,9 +270,14 @@ fn space_n_records_the_new_projects_root_for_discovery() {
 #[test]
 fn space_n_starts_the_new_projects_startup_tabs() {
     with_three(|t| {
-        std::fs::write(t.home.join(".spycrc.toml"), "[pane]\ntabs = [\"cat\"]\n").unwrap();
+        std::fs::write(
+            t.home.join(".spycrc.toml"),
+            "[pane]\njars = true\ntabs = [\"cat\"]\n",
+        )
+        .unwrap();
         let app = &mut t.app;
         open(app, &t.z_home);
+        app.land_started_pane();
         let tabs: Vec<String> = app
             .runtime
             .project()

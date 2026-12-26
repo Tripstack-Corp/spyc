@@ -1,3 +1,4 @@
+use super::jar_start::short_dir;
 use super::*;
 use crate::app::tasks::TaskStatus;
 
@@ -12,14 +13,14 @@ use crate::app::tasks::TaskStatus;
 /// been browsed to, and moves focus into the pane.
 #[test]
 fn open_pane_tab_worktree_root_anchors_there_and_focuses_pane() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let root = tmp.path().join("repo");
         let browsed = tmp.path().join("repo/src/app");
         std::fs::create_dir_all(&browsed).unwrap();
         // Browsing has moved the list deep into the tree, but the pane must
         // anchor to the worktree root (wherever `gw` would jump).
-        let mut app = App::test_app(browsed.clone());
+        let mut app = App::test_app_in_jars(browsed.clone(), &tmp);
         app.state.active_project_mut().config.pane.new_tab_cwd =
             crate::config::NewTabCwd::WorktreeRoot;
         app.state
@@ -28,7 +29,7 @@ fn open_pane_tab_worktree_root_anchors_there_and_focuses_pane() {
             .git_cache
             .current_repo_root = Some(root.clone());
         assert!(app.runtime.project().pane_tabs.is_none());
-        app.open_pane_tab("cat");
+        app.open_landed_tab("cat");
         let tabs = app
             .runtime
             .project()
@@ -50,12 +51,12 @@ fn open_pane_tab_worktree_root_anchors_there_and_focuses_pane() {
 /// has been browsed to.
 #[test]
 fn open_pane_tab_defaults_to_project_home() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let home = tmp.path().join("proj");
         let browsed = tmp.path().join("proj/sub");
         std::fs::create_dir_all(&browsed).unwrap();
-        let mut app = App::test_app(browsed.clone());
+        let mut app = App::test_app_in_jars(browsed.clone(), &tmp);
         app.state.active_project_mut().config.pane.new_tab_cwd =
             crate::config::PaneConfig::default().new_tab_cwd;
         app.state.active_project_mut().home = Some(home.clone());
@@ -65,7 +66,7 @@ fn open_pane_tab_defaults_to_project_home() {
             .left
             .git_cache
             .current_repo_root = Some(browsed.clone());
-        app.open_pane_tab("cat");
+        app.open_landed_tab("cat");
         let tabs = app
             .runtime
             .project()
@@ -81,16 +82,16 @@ fn open_pane_tab_defaults_to_project_home() {
 /// spawns in the focused column's current listing dir, ignoring PROJECT_HOME.
 #[test]
 fn open_pane_tab_browse_dir_uses_listing_dir() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let home = tmp.path().join("proj");
         let browsed = tmp.path().join("proj/sub");
         std::fs::create_dir_all(&browsed).unwrap();
-        let mut app = App::test_app(browsed.clone());
+        let mut app = App::test_app_in_jars(browsed.clone(), &tmp);
         app.state.active_project_mut().home = Some(home);
         app.state.active_project_mut().config.pane.new_tab_cwd =
             crate::config::NewTabCwd::BrowseDir;
-        app.open_pane_tab("cat");
+        app.open_landed_tab("cat");
         let tabs = app
             .runtime
             .project()
@@ -105,18 +106,18 @@ fn open_pane_tab_browse_dir_uses_listing_dir() {
 /// list has been browsed to since.
 #[test]
 fn open_pane_tab_falls_back_to_the_start_dir_without_project_home() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("work");
         let browsed = dir.join("sub");
         std::fs::create_dir_all(&browsed).unwrap();
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         app.state.active_project_mut().config.pane.new_tab_cwd =
             crate::config::PaneConfig::default().new_tab_cwd;
         assert!(app.state.active_project().home.is_none());
         assert_eq!(app.state.active_project().start_dir, dir);
         app.state.cur_mut().listing.dir = browsed;
-        app.open_pane_tab("cat");
+        app.open_landed_tab("cat");
         let tabs = app
             .runtime
             .project()
@@ -134,12 +135,12 @@ fn open_pane_tab_falls_back_to_the_start_dir_without_project_home() {
 /// pane" bug), and `pane_height_pct` is preserved across the round-trip.
 #[test]
 fn zoom_targets_the_active_region() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("work");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.open_pane_tab("cat");
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.open_landed_tab("cat");
         let pct_before = app.state.active_project().pane.pane_height_pct;
 
         // List focused → zoom the list; focus stays on the list.
@@ -193,12 +194,12 @@ fn zoom_targets_the_active_region() {
 /// focus the collapsed/off-screen region; only `^a z` exits the zoom.
 #[test]
 fn focus_switch_is_inert_while_zoomed() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("work");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.open_pane_tab("cat");
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.open_landed_tab("cat");
 
         // Zoom the pane (pane focused → BottomPane).
         app.state.active_project_mut().focus = state::Focus::Pane;
@@ -231,12 +232,12 @@ fn focus_switch_is_inert_while_zoomed() {
 /// new pane would be created off-screen behind a fullscreen list.
 #[test]
 fn new_pane_reveals_a_list_zoomed_session() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("work");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.open_pane_tab("cat");
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.open_landed_tab("cat");
         // List focused → zoom the list (pane collapses to its tab bar).
         app.state.active_project_mut().focus = state::Focus::FileList;
         app.toggle_pane_zoom();
@@ -246,7 +247,7 @@ fn new_pane_reveals_a_list_zoomed_session() {
         );
 
         // Creating another pane clears the list-zoom so the pane is visible.
-        app.open_pane_tab("cat");
+        app.open_landed_tab("cat");
         assert_eq!(
             app.state.active_project().pane.zoom,
             state::ZoomTarget::None,
@@ -260,13 +261,13 @@ fn new_pane_reveals_a_list_zoomed_session() {
 /// views via the bottom tab bar.
 #[test]
 fn pane_index_fullscreens_from_list_zoom() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("work");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.open_pane_tab("cat");
-        app.open_pane_tab("cat"); // two tabs
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.open_landed_tab("cat");
+        app.open_landed_tab("cat"); // two tabs
         app.state.active_project_mut().focus = state::Focus::FileList;
         app.toggle_pane_zoom();
         assert_eq!(
@@ -291,12 +292,12 @@ fn pane_index_fullscreens_from_list_zoom() {
 /// rather than trap the user in an empty, un-scrollable pager.
 #[test]
 fn empty_scrollback_flashes_hint_and_stays_live() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("work");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.open_pane_tab("cat"); // fresh cat: no output → empty scrollback
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.open_landed_tab("cat"); // fresh cat: no output → empty scrollback
         app.open_pane_scroll_pager();
         // The snapshot is deferred by `SCROLL_SETTLE` so the wait happens on the
         // event loop rather than in a sleep; `settle_pane_scroll` is what calls
@@ -542,12 +543,12 @@ fn a_streamed_transcript_scrollback_follows_the_pager_config() {
 /// silently is what sent a user hunting through the config in the first place.
 #[test]
 fn capital_t_on_a_plain_pane_names_the_missing_source() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("work");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.open_pane_tab("cat"); // plain child — no transcript spec
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.open_landed_tab("cat"); // plain child — no transcript spec
         app.flip_scrollback_source();
         assert_eq!(app.flash_text(), Some("no agent transcript for this pane"));
     });
@@ -584,12 +585,12 @@ fn t_toggles_transcript_tool_calls_on_an_agent_pane() {
 /// calls in terminal scrollback to toggle.
 #[test]
 fn toggle_tool_calls_on_a_plain_pane_is_a_hinted_noop() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("work");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.open_pane_tab("cat"); // plain shell — no transcript spec
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.open_landed_tab("cat"); // plain shell — no transcript spec
         let before = app.view.transcript_show_tool_calls;
         app.toggle_scrollback_tool_calls();
         assert_eq!(
@@ -612,14 +613,14 @@ fn toggle_tool_calls_on_a_plain_pane_is_a_hinted_noop() {
 /// reproduce; this at least locks the synchronous routing.)
 #[test]
 fn rapid_pane_next_prev_chords_each_switch_tabs() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("w");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.open_pane_tab("cat");
-        app.open_pane_tab("cat");
-        app.open_pane_tab("cat"); // 3 tabs; pane focused
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.open_landed_tab("cat");
+        app.open_landed_tab("cat");
+        app.open_landed_tab("cat"); // 3 tabs; pane focused
         // Ctrl held through the second key — the real fast-typing case
         // (`^a ^n` / `^a ^p`), which used to be eaten by the generic Ctrl
         // block. End-to-end guard through the full handle_key path.
@@ -668,7 +669,7 @@ fn rapid_pane_next_prev_chords_each_switch_tabs() {
 #[test]
 fn a_captured_dot_slash_percent_runs_the_selected_script() {
     use std::os::unix::fs::PermissionsExt;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let root = std::fs::canonicalize(tmp.path()).unwrap();
         let dir = root.join("w");
@@ -685,7 +686,7 @@ fn a_captured_dot_slash_percent_runs_the_selected_script() {
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         app.state.active_project_mut().left.listing = crate::fs::Listing::read(&dir).unwrap();
         app.state.rebuild_rows();
         app.run_captured_shell("./%", "./%");
@@ -697,6 +698,7 @@ fn a_captured_dot_slash_percent_runs_the_selected_script() {
             patience.tick(|| "./% never ran the script".to_string());
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
+        app.land_unlanded_capture();
     });
 }
 
@@ -705,12 +707,12 @@ fn a_captured_dot_slash_percent_runs_the_selected_script() {
 /// the list.
 #[test]
 fn capture_backgrounds_with_ctrl_z_then_foregrounds_with_fg() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("w");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.start_capture("cat", "cat", "cat"); // real running capture
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.start_landed_capture("cat", "cat", "cat"); // real running capture
         assert!(app.runtime.pending_capture.is_some(), "capture is live");
         assert!(
             app.view.project().pager.is_some(),
@@ -762,12 +764,12 @@ fn capture_backgrounds_with_ctrl_z_then_foregrounds_with_fg() {
 #[cfg(unix)]
 #[test]
 fn capture_ctrl_c_signals_the_group_not_the_byte() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("w");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.start_capture("cat", "cat", "cat");
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.start_landed_capture("cat", "cat", "cat");
         let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
         let fx = app.handle_key(ctrl_c).unwrap();
         assert_eq!(
@@ -791,12 +793,12 @@ fn capture_ctrl_c_signals_the_group_not_the_byte() {
 /// spyc-managed.
 #[test]
 fn capture_plain_key_forwards_bytes() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("w");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.start_capture("cat", "cat", "cat");
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.start_landed_capture("cat", "cat", "cat");
         let y = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::empty());
         let fx = app.handle_key(y).unwrap();
         assert!(
@@ -810,12 +812,12 @@ fn capture_plain_key_forwards_bytes() {
 /// is dropped.
 #[test]
 fn capture_ctrl_backslash_tears_down() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("w");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.start_capture("cat", "cat", "cat");
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.start_landed_capture("cat", "cat", "cat");
         let ctrl_bs = KeyEvent::new(KeyCode::Char('\\'), KeyModifiers::CONTROL);
         app.handle_key(ctrl_bs).unwrap();
         assert!(
@@ -839,12 +841,12 @@ fn capture_ctrl_backslash_tears_down() {
 /// and the pager tracks its id.
 #[test]
 fn open_task_viewer_views_without_taking_ownership() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("w");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.start_capture("cat", "cat", "cat");
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.start_landed_capture("cat", "cat", "cat");
         app.background_capture();
         // Mark unread so we can prove the view clears it.
         app.runtime.background_tasks.tasks[0].has_unread_output = true;
@@ -872,14 +874,14 @@ fn open_task_viewer_views_without_taking_ownership() {
 /// each without taking ownership.
 #[test]
 fn cycle_task_viewer_wraps_across_tasks() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("w");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.start_capture("cat", "cat", "cat");
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.start_landed_capture("cat", "cat", "cat");
         app.background_capture(); // task #1
-        app.start_capture("cat", "cat", "cat");
+        app.start_landed_capture("cat", "cat", "cat");
         app.background_capture(); // task #2
         assert_eq!(app.runtime.background_tasks.tasks.len(), 2);
 
@@ -1029,13 +1031,13 @@ fn quick_select_two_letter_uppercase_first_arms_open_intent() {
 /// (An exited tab closes silently, so it never reaches this prompt.)
 #[test]
 fn closing_a_running_tab_confirms_first() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("work");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.open_pane_tab("cat"); // cat blocks on stdin → the tab stays live
-        app.open_pane_tab("cat"); // two live tabs
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.open_landed_tab("cat"); // cat blocks on stdin → the tab stays live
+        app.open_landed_tab("cat"); // two live tabs
         let count = |app: &App| {
             app.runtime
                 .project()
@@ -1071,12 +1073,12 @@ fn closing_a_running_tab_confirms_first() {
 /// `R` is one shift away from `r` (rename). `n` keeps it, `y` restarts it.
 #[test]
 fn restarting_a_running_tab_confirms_first() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("work");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.open_pane_tab("cat"); // cat blocks on stdin → the tab stays live
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.open_landed_tab("cat"); // cat blocks on stdin → the tab stays live
         let pane_id = |app: &App| {
             app.runtime
                 .project()
@@ -1118,13 +1120,13 @@ fn restarting_a_running_tab_confirms_first() {
 /// over; the `SPYC_PANE_ID` does not (it's a new process).
 #[test]
 fn restarting_a_tab_keeps_its_number() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("work");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         for _ in 0..3 {
-            app.open_pane_tab("cat");
+            app.open_landed_tab("cat");
         }
         let ids = |app: &App| {
             app.runtime
@@ -1192,12 +1194,12 @@ fn restarting_a_tab_keeps_its_number() {
 /// against a restarted `rmatrix` still tagged "exited 0" while animating).
 #[test]
 fn restarting_an_exited_tab_drops_the_exit_suffix() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("work");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.open_pane_tab("cat");
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.open_landed_tab("cat");
 
         // Exactly what `mark_exited` writes once the reader sees EOF.
         let tabs = app
@@ -1229,12 +1231,12 @@ fn restarting_an_exited_tab_drops_the_exit_suffix() {
 /// suffix still restores its base, so the two rules compose.
 #[test]
 fn restarting_a_renamed_exited_tab_keeps_the_rename() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("work");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.open_pane_tab("cat");
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.open_landed_tab("cat");
         let tabs = app
             .runtime
             .project_mut()
@@ -1269,12 +1271,12 @@ fn restarting_a_renamed_exited_tab_keeps_the_rename() {
 /// nothing — swallowed by the same gate that blocks `^a c`/`^a x`/etc.
 #[test]
 fn pane_focus_switch_still_works_while_v_editor_is_open() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("work");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir.clone());
-        app.open_pane_tab("cat"); // the bottom pane, visible beside V
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+        app.open_landed_tab("cat"); // the bottom pane, visible beside V
 
         // Simulate `V`: a live top-overlay pty + Focus::Overlay. `apply_inner`'s
         // gate only reads `state.focus`, so this is a faithful stand-in.
@@ -1358,12 +1360,12 @@ fn open_v_editor(app: &mut App, dir: &std::path::Path) {
 /// `[y/N]` there, so a `y` typed for the agent closed the tab.
 #[test]
 fn the_prompt_row_shows_over_a_full_screen_v_editor() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("work");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir.clone());
-        app.open_pane_tab("cat");
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+        app.open_landed_tab("cat");
         open_v_editor(&mut app, &dir);
         let screen = |app: &mut App| screen_rows(app, 80, 24).join("\n");
 
@@ -1397,14 +1399,14 @@ fn the_prompt_row_shows_over_a_full_screen_v_editor() {
 #[test]
 fn the_prompt_row_borrows_the_tab_bar_and_gives_it_back() {
     let _lock = crate::mouse_test_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("work");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         app.view.term_size = (80, 24);
-        app.open_pane_tab("cat");
-        app.open_pane_tab("cat");
+        app.open_landed_tab("cat");
+        app.open_landed_tab("cat");
         open_v_editor(&mut app, &dir);
         let layout = app.frame_layout(ratatui::layout::Rect::new(0, 0, 80, 24));
         let divider = layout.divider.expect("a pane is open");
@@ -1478,13 +1480,13 @@ fn the_prompt_row_borrows_the_tab_bar_and_gives_it_back() {
 #[test]
 fn a_right_click_on_the_borrowed_tab_bar_opens_the_leader() {
     let _lock = crate::mouse_test_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("work");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         app.view.term_size = (80, 24);
-        app.open_pane_tab("cat");
+        app.open_landed_tab("cat");
         open_v_editor(&mut app, &dir);
         app.apply(&Action::PaneFocusDown).unwrap();
         app.state.flash_info("from the pane");
@@ -1527,12 +1529,12 @@ fn a_right_click_on_the_borrowed_tab_bar_opens_the_leader() {
 /// under it.
 #[test]
 fn the_prompt_row_shows_over_a_full_screen_d_pager() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("work");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.open_pane_tab("cat");
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.open_landed_tab("cat");
         let mut pv = crate::ui::pager::PagerView::new_plain("t", vec!["a".to_string()]);
         pv.mount = crate::ui::pager::Mount::TopPane;
         app.install_top_pager(pv);
@@ -1553,12 +1555,12 @@ fn the_prompt_row_shows_over_a_full_screen_d_pager() {
 /// is the prompt's, not a pager key.
 #[test]
 fn a_close_asked_from_a_d_pager_takes_its_answer() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("work");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.open_pane_tab("cat");
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.open_landed_tab("cat");
         let mut pv = crate::ui::pager::PagerView::new_plain("t", vec!["a".to_string()]);
         pv.mount = crate::ui::pager::Mount::TopPane;
         app.install_top_pager(pv);
@@ -1753,23 +1755,23 @@ fn open_help_over(app: &mut App) {
 /// the editor or the pane it is drawn over, in either column.
 #[test]
 fn a_modal_pager_hides_the_cursor_of_what_it_covers() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("work");
         std::fs::create_dir(&dir).unwrap();
 
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         open_v_editor(&mut app, &dir);
         open_help_over(&mut app);
         assert!(!cursor_shows(&mut app), "the editor's cursor shows");
 
-        let mut app = App::test_app(dir.clone());
-        app.open_pane_tab("cat");
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+        app.open_landed_tab("cat");
         assert!(app.state.pane_focused());
         open_help_over(&mut app);
         assert!(!cursor_shows(&mut app), "the pane's cursor shows");
 
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         app.open_second_commander_at(&dir);
         assert_eq!(app.focused_side(), state::Side::Right);
         let wake = app.make_pane_wake();
@@ -1902,12 +1904,12 @@ fn closing_help_over_a_v_editor_keeps_the_editor_column_pinned() {
 /// along. What matters is that the call returns promptly.
 #[test]
 fn opening_the_scrollback_pager_does_not_sleep_on_the_loop() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("work");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.open_pane_tab("cat");
+        let mut app = App::test_app_in_jars(dir, &tmp);
+        app.open_landed_tab("cat");
 
         let started = std::time::Instant::now();
         app.open_pane_scroll_pager();
@@ -1935,7 +1937,7 @@ fn opening_the_scrollback_pager_does_not_sleep_on_the_loop() {
 /// letter the user aimed somewhere else.
 #[test]
 fn typing_into_a_fresh_agent_pane_is_not_eaten_by_the_consent_prompt() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let env = crate::wiring::Env {
         home: tmp.path().join("home"),
         claude_config_dir: None,
@@ -1968,7 +1970,7 @@ fn typing_into_a_fresh_agent_pane_is_not_eaten_by_the_consent_prompt() {
         .unwrap();
             std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-            let mut app = App::test_app(proj.clone());
+            let mut app = App::test_app_in_jars(proj.clone(), &tmp);
             app.state
                 .active_project_mut()
                 .left
@@ -1977,7 +1979,7 @@ fn typing_into_a_fresh_agent_pane_is_not_eaten_by_the_consent_prompt() {
             // The consent offer is gated on MCP running; without this the pane
             // spawns with no prompt and the bug cannot appear.
             app.view.mcp_running = true;
-            app.open_pane_tab(claude.to_str().unwrap());
+            app.open_landed_tab(claude.to_str().unwrap());
             assert!(
                 matches!(
                     app.state.mode,
@@ -2071,13 +2073,13 @@ fn typing_into_a_fresh_agent_pane_is_not_eaten_by_the_consent_prompt() {
 /// was when it reached `tail` as a literal `%`.
 #[test]
 fn a_new_tab_command_expands_percent_from_the_tabs_directory() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let work = tmp.path().canonicalize().unwrap().join("work");
         let sub = work.join("sub");
         std::fs::create_dir_all(&sub).unwrap();
         std::fs::write(sub.join("notes.txt"), "x\n").unwrap();
-        let mut app = App::test_app(sub.clone());
+        let mut app = App::test_app_in_jars(sub.clone(), &tmp);
         app.state.refresh_listing(); // `test_app` doesn't list its dir
         let cur = app.state.cur();
         assert_eq!(cur.rows[cur.cursor.index].path, sub.join("notes.txt"));

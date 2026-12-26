@@ -974,12 +974,13 @@ mod confirm_tests {
 mod suspend_action_tests {
     use crate::app::App;
     use crate::app::tasks::menu_action_tests::{bind, key};
+    use crate::pane::jar::test_dir::TestDir;
 
-    fn app_with_tab(tmp: &std::path::Path, cmd: &str) -> App {
+    fn app_with_tab(tmp: &TestDir, cmd: &str) -> App {
         let dir = tmp.join("work");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir);
-        app.open_pane_tab(cmd);
+        let mut app = App::test_app_in_jars(dir, tmp);
+        app.open_landed_tab(cmd);
         app.set_pane_focus(false);
         bind(&mut app, "map X pane_toggle_suspend");
         app
@@ -997,9 +998,9 @@ mod suspend_action_tests {
 
     #[test]
     fn a_key_bound_to_pane_toggle_suspend_suspends_then_resumes_the_tab() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = app_with_tab(tmp.path(), "tail -f /dev/null");
+            let mut app = app_with_tab(&tmp, "tail -f /dev/null");
 
             let fx = app.handle_key(key('X')).unwrap();
             assert!(suspended(&app), "the tab is suspended");
@@ -1018,9 +1019,9 @@ mod suspend_action_tests {
     /// running and says why.
     #[test]
     fn pane_toggle_suspend_leaves_a_shell_tab_running() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
-            let mut app = app_with_tab(tmp.path(), "sh");
+            let mut app = app_with_tab(&tmp, "sh");
 
             app.handle_key(key('X')).unwrap();
 

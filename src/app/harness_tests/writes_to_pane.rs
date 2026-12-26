@@ -4,6 +4,7 @@
 //! and pressed in an App with a running pane tab and something to send, and
 //! one whose effects type at a child must be on the list.
 
+use super::jar_start::short_dir;
 use super::*;
 use crate::keymap::user::{BoundAction, KeyChord, NamedKey, UserBinding, UserKeymap};
 
@@ -35,7 +36,7 @@ const KEY: KeyCode = KeyCode::F(12);
 /// a picked file, holds a file in its inventory, and has a running `cat` tab,
 /// with the file list focused.
 fn press_bound(action: &Action) -> Vec<Effect> {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let root = std::fs::canonicalize(tmp.path()).unwrap();
     let work = root.join("work");
     std::fs::create_dir(&work).unwrap();
@@ -44,14 +45,14 @@ fn press_bound(action: &Action) -> Vec<Effect> {
     crate::state::with_state_root(&root.join("state"), || {
         crate::state::with_config_root(&root.join("config"), || {
             crate::config::with_home_root(&root.join("home"), || {
-                let mut app = App::test_app(work.clone());
+                let mut app = App::test_app_in_jars(work.clone(), &tmp);
                 app.state.refresh_listing();
                 app.state.toggle_pick_cursor();
                 app.state
                     .inventory
                     .yank(&work.join("todo.txt"))
                     .expect("the inventory takes a file");
-                assert!(app.open_pane_tab_in("cat", &work), "the pane tab starts");
+                assert!(app.open_landed_tab_in("cat", &work), "the pane tab starts");
                 app.state.active_project_mut().focus = state::Focus::FileList;
                 app.state.active_project_mut().user_keymap =
                     UserKeymap::from_bindings(vec![UserBinding {

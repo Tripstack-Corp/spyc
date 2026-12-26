@@ -5,11 +5,12 @@
 //! already armed finishes as that chord, and the view's own keys act only when
 //! none is.
 
+use super::jar_start::short_dir;
 use super::*;
 use crate::app::View;
 use crate::app::effect::{PaneInput, PaneTarget};
+use crate::pane::jar::test_dir::TestDir;
 use crate::state::graveyard::Graveyard;
-use std::path::Path;
 
 fn ctrl(c: char) -> KeyEvent {
     KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
@@ -45,22 +46,22 @@ fn closing_a_tab(app: &App) -> bool {
 
 /// A spyc in `dir` with two running pane tabs, the second active, and
 /// `one.txt` and `two.txt` in the inventory.
-fn spyc_with_two_tabs(dir: &Path) -> App {
-    let mut app = App::test_app(dir.to_path_buf());
+fn spyc_with_two_tabs(dir: &TestDir) -> App {
+    let mut app = App::test_app_in_jars(dir.to_path_buf(), dir);
     app.state.refresh_listing();
     for name in ["one.txt", "two.txt"] {
         let file = dir.join(name);
         std::fs::write(&file, name).unwrap();
         app.state.inventory.yank(&file).unwrap();
     }
-    assert!(app.open_pane_tab_in("tail -f /dev/null", dir));
-    assert!(app.open_pane_tab_in("tail -f /dev/null", dir));
+    assert!(app.open_landed_tab_in("tail -f /dev/null", dir));
+    assert!(app.open_landed_tab_in("tail -f /dev/null", dir));
     assert_eq!(active_tab(&app), 1);
     app
 }
 
 /// The inventory view open in the column, the keyboard in the pane.
-fn inventory_open(dir: &Path) -> App {
+fn inventory_open(dir: &TestDir) -> App {
     let mut app = spyc_with_two_tabs(dir);
     app.state.toggle_inventory_view();
     assert_eq!(app.state.cur().view, View::Inventory);
@@ -73,9 +74,9 @@ fn inventory_open(dir: &Path) -> App {
 /// rather than dropping the cursor's item or putting the inventory here.
 #[test]
 fn pane_chords_close_and_step_tabs_with_the_inventory_open() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = inventory_open(tmp.path());
+        let mut app = inventory_open(&tmp);
 
         let fx = press(&mut app, &[ctrl('a'), key('x')]);
         assert!(
@@ -98,9 +99,9 @@ fn pane_chords_close_and_step_tabs_with_the_inventory_open() {
 /// `^a Esc` sends a plain `Esc` to the pane and leaves the inventory open.
 #[test]
 fn ctrl_a_esc_sends_esc_with_the_inventory_open() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = inventory_open(tmp.path());
+        let mut app = inventory_open(&tmp);
         let fx = press(&mut app, &[ctrl('a'), esc()]);
         assert!(
             fx.iter().any(|e| matches!(
@@ -120,9 +121,9 @@ fn ctrl_a_esc_sends_esc_with_the_inventory_open() {
 /// `^a d` and `^a t` are pane chords too: neither drops nor tags an item.
 #[test]
 fn ctrl_a_d_and_t_never_drop_or_tag_an_item() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = inventory_open(tmp.path());
+        let mut app = inventory_open(&tmp);
         for second in ['d', 't'] {
             let fx = press(&mut app, &[ctrl('a'), key(second)]);
             assert!(
@@ -142,9 +143,9 @@ fn ctrl_a_d_and_t_never_drop_or_tag_an_item() {
 /// the inventory.
 #[test]
 fn a_file_chord_finishes_with_the_inventory_open() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = inventory_open(tmp.path());
+        let mut app = inventory_open(&tmp);
         app.set_pane_focus(false);
         let fx = press(&mut app, &[key('y'), key('p')]);
         assert!(!touches_the_inventory(&fx), "yp put the inventory: {fx:?}");
@@ -154,9 +155,9 @@ fn a_file_chord_finishes_with_the_inventory_open() {
 /// The inventory's own keys, with no chord armed, act on it as before.
 #[test]
 fn the_inventorys_own_keys_still_act_on_it() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = inventory_open(tmp.path());
+        let mut app = inventory_open(&tmp);
         app.set_pane_focus(false);
         for drop in ['x', 'd'] {
             let fx = press(&mut app, &[key(drop)]);
@@ -178,14 +179,14 @@ fn the_inventorys_own_keys_still_act_on_it() {
 /// one, and neither key reaches the program.
 #[test]
 fn pane_chords_finish_while_the_graveyard_is_open() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let buried = tmp.path().join("buried");
         std::fs::create_dir_all(&buried).unwrap();
         let file = buried.join("gone.txt");
         std::fs::write(&file, "gone").unwrap();
         Graveyard::write_entry(&file).unwrap();
-        let mut app = spyc_with_two_tabs(tmp.path());
+        let mut app = spyc_with_two_tabs(&tmp);
         app.state.open_graveyard_view();
         assert!(matches!(app.state.cur().view, View::Graveyard));
         app.set_pane_focus(true);
@@ -209,14 +210,14 @@ fn pane_chords_finish_while_the_graveyard_is_open() {
 /// any other key does, so a later `d` arms again rather than purging.
 #[test]
 fn a_chord_disarms_a_half_typed_graveyard_dd() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let buried = tmp.path().join("buried");
         std::fs::create_dir_all(&buried).unwrap();
         let file = buried.join("kept.txt");
         std::fs::write(&file, "kept").unwrap();
         Graveyard::write_entry(&file).unwrap();
-        let mut app = spyc_with_two_tabs(tmp.path());
+        let mut app = spyc_with_two_tabs(&tmp);
         app.state.open_graveyard_view();
         app.set_pane_focus(false);
 

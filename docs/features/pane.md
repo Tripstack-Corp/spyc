@@ -424,8 +424,9 @@ does then depends on the program the tab had before:
 
 A live tab whose program `^a R` has ended, and whose new jar then can't start,
 says why too, and `^a R` starts it again. So does a tab whose jar ended before
-spyc asked it for its program, and one whose start spyc couldn't note in its
-state folder, as on a full disk: it isn't started until that can be written.
+spyc asked it for its program, one whose directory isn't there when its program
+is started, and one whose start spyc couldn't note in its state folder, as on a
+full disk: it isn't started until that can be written.
 
 You can quit while tabs are still coming back or starting: the quit ends
 their programs, and the next `spyc -r` starts each tab again. A tab or a task

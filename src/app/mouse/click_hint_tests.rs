@@ -13,20 +13,26 @@ use super::status_menu_tests::{esc, on_bar, project_list_open, projects, read_gi
 use super::tests::{FRAME, centre, click, drawn_row, press};
 use crate::app::state::ZoomTarget;
 use crate::app::{App, Effect, Mode};
+use crate::pane::jar::test_dir::TestDir;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::path::Path;
 
 /// Run `body` over a fresh state root, in a canonical temp dir, with mouse
 /// reporting on, as a click needs it.
 fn with_mouse(body: impl FnOnce(&Path)) {
+    with_mouse_and_jars(|base, _| body(base));
+}
+
+/// [`with_mouse`], with the directory its tabs' stand-in jars go in.
+fn with_mouse_and_jars(body: impl FnOnce(&Path, &TestDir)) {
     let _lock = crate::mouse_test_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = TestDir::new("js");
     let base = std::fs::canonicalize(tmp.path()).unwrap();
     let state = base.join("state");
     std::fs::create_dir_all(&state).unwrap();
     crate::state::with_state_root(&state, || {
         crate::set_mouse_capture_for_test(true);
-        body(&base);
+        body(&base, &tmp);
         crate::set_mouse_capture_for_test(false);
     });
 }
@@ -131,8 +137,8 @@ const SUSPEND: &str = "suspend / resume pane tab";
 /// suspends or resumes, and names `^z` no more.
 #[test]
 fn the_panes_ctrl_z_counts_toward_its_hint_fading() {
-    with_mouse(|base| {
-        let mut app = app_with_tab(base, "tail -f /dev/null");
+    with_mouse_and_jars(|_, jars| {
+        let mut app = app_with_tab(jars, "tail -f /dev/null");
         let ctrl_z = |app: &mut App| key(app, KeyCode::Char('z'), KeyModifiers::CONTROL);
         let fx = ctrl_z(&mut app);
         assert!(
@@ -177,8 +183,8 @@ fn restart_by_key(app: &mut App) {
 /// it, two `^a R` presses don't, and the third does.
 #[test]
 fn the_restart_hint_fades_after_three_presses_and_never_after_clicks() {
-    with_mouse(|base| {
-        let mut app = app_with_tab(base, "tail -f /dev/null");
+    with_mouse_and_jars(|_, jars| {
+        let mut app = app_with_tab(jars, "tail -f /dev/null");
         for n in 1..=5 {
             click_tab_row(&mut app, RESTART);
             assert!(names(&app, "^a R"), "click {n}: {:?}", flash(&app));
@@ -290,8 +296,8 @@ fn arrows_and_enter_fire_the_session_menus_row() {
 /// The pane divider's `pane tabs` menu: `Enter` on "zoom pane" zooms it.
 #[test]
 fn arrows_and_enter_fire_the_pane_tabs_menus_rows() {
-    with_mouse(|base| {
-        let mut app = app_with_tabs(base, 1);
+    with_mouse_and_jars(|_, jars| {
+        let mut app = app_with_tabs(jars, 1);
         let point = past_the_tabs(&mut app);
         right_click(&mut app, point);
 
@@ -309,8 +315,8 @@ fn arrows_and_enter_fire_the_pane_tabs_menus_rows() {
 /// The split's menu: `Enter` on its height row flips the split.
 #[test]
 fn arrows_and_enter_fire_the_split_menus_rows() {
-    with_mouse(|base| {
-        let mut app = app_with_split(base);
+    with_mouse_and_jars(|_, jars| {
+        let mut app = app_with_split(jars);
         let shape = split_mode(&app);
         let point = on_the_split(&mut app);
         right_click(&mut app, point);
