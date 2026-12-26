@@ -1,6 +1,7 @@
-//! A new image that can't resume contains it (`JAR_UPGRADE_BRIEF.md` → "4.
-//! The new image's parts"): it holds the program it was handed, keeps its
-//! PTY drained and its connections answered, and ends the holder at once.
+//! A new image that can't resume contains it
+//! (`docs/archive/JAR_UPGRADE_BRIEF.md` → "4. The new image's parts"): it
+//! holds the program it was handed, keeps its PTY drained and its
+//! connections answered, and ends the holder at once.
 //! `SPYC_JAR_RESUME_FAULT` makes a debug build's resume fail as asked.
 
 use std::path::{Path, PathBuf};

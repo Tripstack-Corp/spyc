@@ -91,7 +91,7 @@ We use GitHub pull requests. The target branch is `main`.
 
 ## Campaigns
 
-A campaign is a run of PRs toward one larger change, planned in slices: the jar's S1 to S6 (#1099) was one. Two rules come from what the pre-3.0 review cost. The jar work landed 195 commits in 15 days that only their authors had read; the review then found 4 highs and 31 mediums ([`SYNTHESIS.md`](docs/drafts/review-3.0/SYNTHESIS.md)), and closing them took 86 PRs. Most of those findings were of kinds that a check made while the code was written catches for less than a review at the end.
+A campaign is a run of PRs toward one larger change, planned in slices: the jar's S1 to S6 (#1099) was one. Two rules come from what the pre-3.0 review cost. The jar work landed 195 commits in 15 days that only their authors had read; the review then found 4 highs and 31 mediums ([`SYNTHESIS.md`](docs/archive/review-3.0/SYNTHESIS.md)), and closing them took 86 PRs. Most of those findings were of kinds that a check made while the code was written catches for less than a review at the end.
 
 ### A refuter checks each risky PR
 
@@ -118,7 +118,7 @@ A campaign's first slice builds the tools its later tests need, before any featu
 - **The OS's refusals, as tests.** A thread or process refused (`RLIMIT_NPROC`), descriptors run out, a read interrupted (`EINTR`), a peer gone (`SIGPIPE`), a process stopped and continued. Each gets a test in the slice that first makes such a call.
 - **Waits on state.** A test waits for the state a deadline bounds, never a fixed sleep, and a guard like `no_fixed_wait_concludes_a_jar_test` covers the campaign's test files from the first one.
 - **Clean test processes.** Every process a test starts ends with its scratch directory, and a child's standard error is kept and printed when the test fails.
-- **A loaded run.** The campaign's tests also run under CPU load on both platforms, so a test that passes only on an idle machine is found when it lands. The review's scripts are the starting point: `docs/drafts/review-3.0/evidence/B/mac_load.sh` and `docs/drafts/review-3.0/evidence/B/linux/load.sh`.
+- **A loaded run.** The campaign's tests also run under CPU load on both platforms, so a test that passes only on an idle machine is found when it lands. The review's scripts are the starting point: [`mac_load.sh`](https://github.com/Tripstack-Corp/spyc/blob/v3.0.2/docs/drafts/review-3.0/evidence/B/mac_load.sh) runs the tests beside busy loops, and [`load.sh`](https://github.com/Tripstack-Corp/spyc/blob/v3.0.2/docs/drafts/review-3.0/evidence/B/linux/load.sh) runs them beside `stress-ng` on Linux. Both are in the `v3.0.2` tag, and each names the test binaries of the review's own build, so put yours in first.
 
 In 3.0 these tools came during the remediation (slice A and the handover fault tests), after the jar's code had been written without them, and 9 of the 26 issues the remediation filed were tests that failed intermittently, 7 of them under load.
 

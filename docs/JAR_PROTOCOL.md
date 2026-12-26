@@ -6,12 +6,12 @@ built every v1 verdict below. It reopened on 2026-11-12 for three changes an
 external review found it needed (decision K), and froze again with them made
 and tested. It reopened on 2026-11-15 for the upgrade step (decision L), and
 froze again once the conditions in
-[`JAR_PRODUCTION_PLAN.md`](drafts/JAR_PRODUCTION_PLAN.md) → "Refreezing" held. No
+[`JAR_PRODUCTION_PLAN.md`](archive/JAR_PRODUCTION_PLAN.md) → "Refreezing" held. No
 byte of any frame and nothing in the blob's layout changed in that last
 reopening; [Version 1 on the wire](#version-1-on-the-wire) is the format, byte
 for byte.
 **Tracks:** [#1099](https://github.com/Tripstack-Corp/spyc/issues/1099).
-**Tested by:** [`PANE_JAR_SPIKE.md`](drafts/PANE_JAR_SPIKE.md), which builds a minimal
+**Tested by:** [`PANE_JAR_SPIKE.md`](archive/PANE_JAR_SPIKE.md), which builds a minimal
 jar, measures it, and reports which of these requirements survive.
 
 A `spyc-jar` runs one pane's program, owns its PTY, and outlives spyc. A jar
@@ -62,7 +62,7 @@ stages measured, once they had all reported:
   - **if the jar machinery fails,** the tab says why and ends
     `[not started]`, and spyc offers, once a session, to run tabs without
     jars; it never starts a program another way unasked (decision 6 of
-    [`JAR_PRODUCTION_PLAN.md`](drafts/JAR_PRODUCTION_PLAN.md), which this
+    [`JAR_PRODUCTION_PLAN.md`](archive/JAR_PRODUCTION_PLAN.md), which this
     line contradicted until 2026-11-24);
   - **the new verbs** (`spyc attach`, `:detach`, sharing) cost nothing until
     someone uses them.
@@ -177,7 +177,7 @@ in the output.
 | R17 | A snapshot slot holding opaque bytes, a **format tag**, the offset it was taken at, and the **rows and columns at capture** | v1 | A snapshot has to say what it is and what size it describes before anything can load it. | U1, U2, U11 |
 | R17a | Two formats: libghostty's **binary snapshot**, valid only for the same build and pin, and its **VT formatter emit**, portable across versions | v1 | The engine spike settled that snapshots are "transport-only — same binary, same pin — and never at-rest persistence across an upgrade". At 1.0.0 both are exact over the engine spike's 26-case corpus: 100% of rows, cell text, attributes and scrollback (`docs/archive/VT_ENGINE_SPIKE.md` → "Rehydration: both mechanisms are now exact"). The formatter's one-row offset and 99.9% scrollback belonged to the earlier `1f5bb576` pin. An exact portable form is what makes an upgrade across a pin bump lossless. The corpus didn't exercise everything: R17c lists what the raw emit misses. | U1, U11 |
 | R17b | **Every snapshot stores both forms,** in every jar with an engine behind it: the binary one taken under the pane's parser lock, the portable one made from it in a scratch engine, off the lock. A restoring spyc loads the binary one when its build decodes it, else the portable one | v1 | Decision I. A crash followed by a build change otherwise leaves a pane empty, and the user did nothing wrong. Off the lock, the portable form costs the pane's own thread about 40 ms at a full scrollback, and the lock is held only for the binary encode, about 6 ms. | U1, U2, U11 |
-| R17c | The portable form is the formatter's emit **plus what its extras don't carry:** the primary screen and its history under a full-screen program (the formatter writes only the screen showing), soft wraps (an unwrapped emit, so the restoring engine wraps again), the saved cursor (DECSC), a cursor shape other than the default, and the title. It is checked against the binary form as a control, case by case | v1 | Measured on the spike (`PANE_JAR_SPIKE.md` → "Decision I: what a portable snapshot costs and loses"): with these, 24 of 26 cases come back exact. The two that don't are kitty keyboard flags below the top of their stack and DECSCA protection, and spyc reads neither. | U1, U11 |
+| R17c | The portable form is the formatter's emit **plus what its extras don't carry:** the primary screen and its history under a full-screen program (the formatter writes only the screen showing), soft wraps (an unwrapped emit, so the restoring engine wraps again), the saved cursor (DECSC), a cursor shape other than the default, and the title. It is checked against the binary form as a control, case by case | v1 | Measured on the spike (`docs/archive/PANE_JAR_SPIKE.md` → "Decision I: what a portable snapshot costs and loses"): with these, 24 of 26 cases come back exact. The two that don't are kitty keyboard flags below the top of their stack and DECSCA protection, and spyc reads neither. | U1, U11 |
 | R17d | Panes **take turns snapshotting:** a few at a time, not every pane at once | v1 | Thirty full panes snapshotting together held each pane's lock for 46 to 62 ms against 6 ms alone, enough to drop a frame. The spike lets two run at once. | all |
 | R17e | **A snapshot every five seconds while output flows,** as well as after a second of quiet | v1 | Decided by the owner after stage 4. Through a long stream the snapshot under a gap (R12c) would otherwise predate the stream, losing its start and any mode it changed. Each costs the pane's lock about 6 ms; the spike showed none during a 14-second stream without it, and one every five seconds with it. | U2 |
 | R18 | A small key/value store the owner writes: pane id, title, agent kind, session id, project, and whether it's a pane, a task or a capture | v1 | After a crash, a spyc learns what a jar is from the jar, even when the session manifest is stale. Stage 6 found it needed for a jar no session describes. Built before the freeze: spyc writes `is`, `label`, `agent`, `project` and `project_home` (and, since S2c, `command` and `pane_id`) as it opens a tab, the jar keeps them when its owner goes, and after a `kill -9` of spyc, `spyc --jars` names an orphaned tab `zsh (other in work)` rather than by its launch command. | U2, U10, U12 |
@@ -218,7 +218,7 @@ in the output.
 
 | | Requirement | Verdict | Why | For |
 |---|---|---|---|---|
-| R33 | **Upgrade in place:** the jar asks the new binary to validate a versioned handover blob, and only if it accepts does the jar `exec` it, keeping its PID, child, PTY and connections. The blob, the listener, the PTY master and every connection cross as descriptors over a socketpair that becomes the new image's standard input, while the new binary, started as a **holder**, keeps copies of every socket until the new image has its own | v1, and only v1 | The escape hatch for every change this document gets wrong. A validation that fails leaves the old jar running. Stage 3 built it (`PANE_JAR_SPIKE.md` → "Stage 3: the jar upgrades itself"). The holder came before the freeze: on macOS an upgrade under load cut every connection, because the kernel flushes a unix socket whose every reference is in flight ("Before the freeze" there). The validator's and the holder's command lines are part of what freezes, since an old jar runs the new binary's. Since the review the holder also carries the blob, through a pipe, and a validator reads it from a socket, so one that refuses without reading can't raise `SIGPIPE` in the jar. It can't arrive later: a jar that doesn't know the request can never be upgraded, so the first released jar has to carry it. | all |
+| R33 | **Upgrade in place:** the jar asks the new binary to validate a versioned handover blob, and only if it accepts does the jar `exec` it, keeping its PID, child, PTY and connections. The blob, the listener, the PTY master and every connection cross as descriptors over a socketpair that becomes the new image's standard input, while the new binary, started as a **holder**, keeps copies of every socket until the new image has its own | v1, and only v1 | The escape hatch for every change this document gets wrong. A validation that fails leaves the old jar running. Stage 3 built it (`docs/archive/PANE_JAR_SPIKE.md` → "Stage 3: the jar upgrades itself"). The holder came before the freeze: on macOS an upgrade under load cut every connection, because the kernel flushes a unix socket whose every reference is in flight ("Before the freeze" there). The validator's and the holder's command lines are part of what freezes, since an old jar runs the new binary's. Since the review the holder also carries the blob, through a pipe, and a validator reads it from a socket, so one that refuses without reading can't raise `SIGPIPE` in the jar. It can't arrive later: a jar that doesn't know the request can never be upgraded, so the first released jar has to carry it. | all |
 | R33a | **An upgrade that can't hurt the program:** the jar runs only a file in its store, copying in anything else once, the validator proves it read the blob, and the new image is told the image it replaced | v1, and only v1 | Decision L. Whatever the old image does during an upgrade is fixed for every upgrade from it, so each of these is in the first released jar or never. | all |
 | R34 | A `hello` that lists capabilities, and messages flagged critical or ancillary ([below](#how-the-protocol-grows)) | v1 | How every later requirement arrives without a new version. Stage 3 found the first `hello` already reads the fields it knows and ignores what follows, so capabilities can follow them; that rule is part of what freezes. Since R26 the token comes first, length-prefixed, and capabilities after it. Since the review a `welcome`'s first field, `refused`'s reason and the start's `--wire` are in what freezes too ([Meeting another version](#meeting-another-version)). At the freeze the `hello`'s version became the highest its client speaks, and the `welcome`'s the one the connection speaks, so a later spyc meets an older jar without a refusal. | all |
 
@@ -320,7 +320,7 @@ SSH connection that dies kills only its relay. Panes are jars, and spyc is a
 jar of jars. **Decided after stage 2b: this shape, entered lazily.** A bare
 launch stays a plain spyc in its terminal; the first detach hands spyc over,
 once, to a spyc running in an outer jar, through the manifest and the
-pane-jar adoption stage 2 proved (`PANE_JAR_SPIKE.md` → "Stage 2b: how spyc
+pane-jar adoption stage 2 proved (`docs/archive/PANE_JAR_SPIKE.md` → "Stage 2b: how spyc
 outlives its terminal" has the measurements).
 
 What shape 2 has to get right:
@@ -1024,7 +1024,7 @@ starting from it. Whatever descriptors came are held:
 No frame or blob changes for any of it.
 
 The store, the jar's copy and what each of them closes are in
-`JAR_PRODUCTION_PLAN.md` → "The jar binary store".
+`docs/archive/JAR_PRODUCTION_PLAN.md` → "The jar binary store".
 
 ### The rest of version 1
 
@@ -1465,7 +1465,7 @@ Open unless marked decided:
     Nine parts run in the old image and so ship in the first release,
     the store's layout and how the jar writes a copy among them.
   - **spyc keeps a store of jar binaries** by content hash, under its state
-    directory, and starts every jar from it (`JAR_PRODUCTION_PLAN.md` →
+    directory, and starts every jar from it (`docs/archive/JAR_PRODUCTION_PLAN.md` →
     "The jar binary store"). A jar's store is the directory two levels above
     the entry it runs from, when a marker file there says so, so neither the
     start's flags nor the blob need to carry it. The jar never hashes: spyc
@@ -1473,7 +1473,7 @@ Open unless marked decided:
     unique private name.
   - **Not refrozen in the same change.** Version 1 freezes again once the
     store's design has merged, `fake` and `swap` pass, and the jar built to
-    differ passes in both directions (`JAR_PRODUCTION_PLAN.md` →
+    differ passes in both directions (`docs/archive/JAR_PRODUCTION_PLAN.md` →
     "Refreezing").
 
   No frame's bytes change and the blob keeps its layout: the parts change the
@@ -1498,7 +1498,7 @@ Open unless marked decided:
   isn't accepted before the program has started (reason 5), so the blob
   always has a program to describe.
 - **N. Decided: version 1 freezes again** (2026-11-24). The conditions in
-  `JAR_PRODUCTION_PLAN.md` → "Refreezing" all hold on `main`:
+  `docs/archive/JAR_PRODUCTION_PLAN.md` → "Refreezing" all hold on `main`:
   - the store's design has merged (`src/pane/jar/store.rs`);
   - `fake` and `swap` pass, the program surviving each
     (`tests/jar_process/upgrade.rs`);
