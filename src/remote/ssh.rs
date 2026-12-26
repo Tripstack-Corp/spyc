@@ -407,6 +407,7 @@ impl Master {
         })?;
         let child = crate::fork_lock::forking(|| command.spawn())
             .map_err(|e| Failure::CantConnect(format!("run {}: {e}", ssh.program.display())))?;
+        crate::pause::at("remote.master-started");
         Ok(Self {
             alias: alias.to_string(),
             control,
