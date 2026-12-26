@@ -60,15 +60,36 @@ read the terminal itself (a probe, a foreground program, the way out) first
 waits for the writer (`term_out::drain`).
 
 <!-- SPYC-TRAP: restore-write-never-waits -->
-The SIGTERM/SIGHUP teardown (`signal_terminate`, `src/terminal.rs`) writes its
-restore through a descriptor of its own on the terminal, opened non-blocking
-(`RESTORE_OUT`), never standard output. A terminal that has stopped reading
-takes what fits, and the handler goes on to its `_exit`. Written to standard
-output, the handler waited in the write with the process's end pending, so a
-takeover's SIGTERM never ended a `spyc attach` whose SSH client had stalled
-(#2189). The descriptor is opened again by the terminal's path rather than
-flagged in place: standard output's description is the login shell's too,
-and a shell handed a non-blocking terminal fails its reads.
+The SIGTERM/SIGHUP teardown (`src/terminal/signal_end.rs`) writes its restore
+through a descriptor of its own on the terminal, opened non-blocking
+(`RESTORE_OUT`), never standard output. Written to standard output, the handler
+waited in the write with the process's end pending, so a takeover's SIGTERM
+never ended a `spyc attach` whose SSH client had stalled (#2189). The
+descriptor is opened again by the terminal's path rather than flagged in place:
+standard output's description is the login shell's too, and a shell handed a
+non-blocking terminal fails its reads.
+
+A write that never waits may be refused, or cut short, and tried once it left
+the shell with the mouse, the other screen and raw mode. Linux refuses it while
+another write to the terminal is under way, room or none, so a signal that came
+as the writer thread sent a frame lost the whole restore. So the handler goes on:
+
+- It takes the terminal's last word (`spyc_jar::last_word`). The writer says that
+  it begins, then looks whether it is over; the handler says that it is over, then
+  looks whether the writer has begun. One of the two sees the other, so nothing
+  the writer sends comes after the restore. `spyc attach`'s output relay writes
+  through the same, and what sets raw mode does as it does: spyc continued after a
+  stop sets it again, while its signal may be another thread's.
+- It waits for what was begun, a millisecond at a time, and after about a fifth of
+  a second has it end at the next 4 KiB: an image over a slow link would take the
+  whole second. The restore begins with a string's end (`ESC \`), for a title or
+  an image cut there.
+- It writes on from where the last write ended until the terminal has it all.
+
+An `alarm` ends spyc after a second, the terminal's settings put back whatever its
+screen took: a clock bounds the wait and never says that the terminal was given
+back. The writer and the relay keep both signals off their threads, since the
+handler would wait there for the thread it stopped.
 
 ## No live cursor reads (the SSH rule)
 
@@ -352,8 +373,8 @@ different: there the stopped program keeps its tab (💤) and `^z` continues
 it, and `$`'s subshell puts its own jobs aside itself.
 
 <!-- SPYC-TRAP: signal-teardown-precomputed -->
-`signal_terminate` (SIGTERM / SIGHUP) restores the terminal from a string built
-in `setup_terminal` — `RESTORE_SEQ` — and from a `termios` captured there before
+`signal_terminate` (SIGTERM / SIGHUP, `src/terminal/signal_end.rs`) restores the
+terminal from a string built in `setup_terminal` — `RESTORE_SEQ` — and from a `termios` captured there before
 `enable_raw_mode`. Neither may be produced inside the handler.
 
 A signal handler may only call async-signal-safe functions. Building the restore
@@ -362,24 +383,24 @@ string runs crossterm's formatting (allocates) and reads `$TMUX` via `getenv`
 and `exit` runs atexit handlers and flushes stdio. Any of those in a handler is
 a latent deadlock or corruption that shows up only when a signal lands at the
 wrong instant — the hardest possible thing to reproduce. So the handler is
-`write` + `tcsetattr`, then the folder of each `c` or `p` still running removed
-(`unlink`, `rmdir`), then `_exit`, and everything it needs is computed before
+`write`, `poll` of nothing between two, `tcsetattr`, the folder of each `c` or `p`
+still running removed (`unlink`, `rmdir`), then `_exit`, and everything it needs is computed before
 the signal can arrive: a copy puts its folder's paths in a fixed array of
 atomic pointers before it makes the folder, and takes them out once the folder
 has gone (`fs/ops/apart.rs`). The handler sets a flag, after which no copy makes
 a folder, and tries each folder there until it is gone, waiting for one that is
 being made. Three things make that safe. A copy keeps SIGTERM and SIGHUP off its
 own thread while it makes the folder, or the handler could wait there for the
-thread it stopped. To remove a folder that has gone does nothing, so a second
-signal's handler does all of it again instead of finding nothing to do and
-ending spyc under the first. And what the handler may be reading is never freed
+thread it stopped. The handler keeps both off its own from its start, and one that
+comes to another thread meanwhile returns there: the first alone ends spyc. And what the handler may be reading is never freed
 once the flag is set. A restore from the graveyard has a whole tree in its
 folder, which a handler can't list: the handler waits for the restore's own
 thread, which sees the flag at its next read and removes the tree itself, and
 which keeps both signals off itself for as long as it has the folder. That
-removal is the only step that waits, on a copy and its disk, so it comes last,
-with an `alarm` that ends spyc after a second: the folder may stay then, as a
-killed spyc's does.
+removal waits on a copy and its disk, as the restore waits on the terminal (above),
+and one `alarm` ends spyc after a second of both: the folder may stay then, as a
+killed spyc's does. A program that spyc starts is a copy of it until its `exec`,
+and a signal to that one ends it alone.
 
 Load-bearing because the failure is *someone else's* terminal, after spyc is
 gone: without the restore, `pkill spyc` or a closed terminal leaves the shell on

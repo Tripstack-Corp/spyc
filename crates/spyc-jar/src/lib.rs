@@ -28,6 +28,7 @@
 //! - [`attach`]: the attach client, a raw relay to a real terminal.
 //! - [`cli`]: the `spyc-jar` command line.
 //! - `awaited`: a reader that looks for input before each read (#2582).
+//! - [`last_word`]: the terminal's writer, and the signal handler that writes after it.
 //! - `threads`: every thread the crate starts, the OS's refusal an error.
 //! - [`pause`]: a debug build's pause points, the jar's and spyc's, for
 //!   tests.
@@ -71,6 +72,7 @@ mod held;
 mod holder;
 pub mod jar;
 pub mod knobs;
+pub mod last_word;
 pub mod limits;
 pub mod lock;
 pub mod panic_at;

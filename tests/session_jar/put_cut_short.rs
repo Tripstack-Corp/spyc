@@ -24,7 +24,7 @@ fn names(dir: &Path) -> Vec<String> {
 const ENDS: [Option<Signal>; 3] = [Some(Signal::HUP), Some(Signal::TERM), None];
 
 /// End `spyc`, and wait until it is at it: it has given its terminal back, or has
-/// gone, as a signal that comes while it draws may not get to give that back.
+/// gone, its second over before the terminal had taken that.
 fn end(spyc: &mut Attached, how: Option<Signal>) {
     if let Some(signal) = how {
         send_signal(spyc.child.process_id().expect("its pid"), signal);
@@ -73,6 +73,10 @@ fn a_put_cut_short_leaves_no_part_and_keeps_the_item() {
         let (mut spyc, _held) = at(&dirs, PUT, b"p", Has::TheTime);
         end(&mut spyc, how);
         let _ = spyc.exit();
+        assert!(
+            spyc.text().contains("\x1b[?1049l"),
+            "{how:?}: not given back"
+        );
         assert_eq!(names(&dirs.project), [] as [&str; 0], "{how:?}");
         assert_eq!(names(&dirs.state.join("spyc/inventory")).len(), 2);
     }
