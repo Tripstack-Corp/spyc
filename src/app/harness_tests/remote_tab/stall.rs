@@ -2,15 +2,18 @@
 //! owner, its ssh connection living on: each jar there lets spyc go, and spyc
 //! takes its tab back by itself (#2182).
 
+use spyc_jar::client::{Client, Outbox, Receiver};
+use spyc_jar::proto::Role;
+
 use super::*;
 
 /// The jar of the active tab, on this machine as its host is.
-fn far_socket(app: &mut App) -> PathBuf {
+pub(super) fn far_socket(app: &mut App) -> PathBuf {
     let far = tabs(app).active_info().far.as_ref().expect("a remote tab");
     far.jar().socket.into()
 }
 
-fn says(socket: &std::path::Path, key: &str) -> Option<String> {
+pub(super) fn jar_says(socket: &std::path::Path, key: &str) -> Option<String> {
     let fields = spyc_jar::client::describe(socket).ok()?;
     let said = fields.into_iter().find(|(k, _)| k == key);
     said.map(|(_, value)| value)
@@ -20,9 +23,18 @@ fn says(socket: &std::path::Path, key: &str) -> Option<String> {
 pub(super) fn let_go(app: &mut App) -> PathBuf {
     let socket = far_socket(app);
     eventually("the jar to let its silent owner go", || {
-        says(&socket, spyc_jar::state::OWNER_LEFT).as_deref() == Some("silent")
+        jar_says(&socket, spyc_jar::state::OWNER_LEFT).as_deref() == Some("silent")
     });
     socket
+}
+
+/// A terminal takes the active tab's program from the jar at `socket`, as
+/// `spyc attach` does: what it reads, and what it sends by.
+pub(super) fn taken_by_a_terminal(app: &mut App, socket: &std::path::Path) -> (Receiver, Outbox) {
+    let far = tabs(app).active_info().far.clone().expect("a remote tab");
+    let wait = Duration::from_secs(20);
+    let (client, _) = Client::connect(socket, Role::Owner, wait, &far.token()).unwrap();
+    client.split_queued(Duration::from_secs(1), wait).unwrap()
 }
 
 /// What the loop does each time round.
@@ -124,25 +136,17 @@ fn a_program_taken_while_the_link_stood_still_is_left_to_its_owner() {
     scene.run(|scene| {
         let mut app = scene.app();
         let (pid, typed) = keeping(scene, &mut app);
-        let token = tabs(&mut app).active_info().far.as_ref().unwrap().token();
         let link = scene.ssh.stall_link();
         let socket = let_go(&mut app);
-        let (_reads, other) = spyc_jar::client::Client::connect(
-            &socket,
-            spyc_jar::proto::Role::Owner,
-            Duration::from_secs(20),
-            &token,
-        )
-        .unwrap()
-        .0
-        .split_queued(Duration::from_secs(1), Duration::from_secs(20))
-        .unwrap();
+        let (_reads, other) = taken_by_a_terminal(&mut app, &socket);
         drop(link);
         eventually("the tab to say that another has its program", || {
             turn(&mut app);
             shown(&mut app).contains("has this tab's program on rt-stall-taken")
         });
         assert!(!tabs(&mut app).active().jarred());
+        let asks = app.unseen_everywhere().unwrap_or_default();
+        assert!(!asks.contains("unavailable"), "its host answers: {asks}");
         let input = b"theirs\r".to_vec();
         other
             .send(&spyc_jar::proto::Msg::Input { bytes: input })

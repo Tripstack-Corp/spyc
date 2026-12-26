@@ -320,6 +320,13 @@ impl super::tabs::TabEntry {
             .then_some(far.host.as_str())
     }
 
+    /// [`Self::may_run_unseen_on`], when it is the link to that host that dropped.
+    pub(crate) fn out_of_reach_on(&mut self) -> Option<&str> {
+        let far = self.info.far.as_ref()?;
+        let dropped = self.pane.host.link_dropped() || far.jar().link_dropped();
+        self.may_run_unseen_on().filter(|_| dropped)
+    }
+
     /// End the closed tab's program off the loop, named by its label.
     pub(super) fn end_off_loop(self, closes: &Closes) {
         let what = format!("tab {}", self.info.shown_label());

@@ -99,6 +99,8 @@ pub struct FarJar {
     asked_about: Option<Doubt>,
     /// Why spyc last failed to reach it while its host said it ran.
     trouble: String,
+    /// The link dropped as its program was being taken back.
+    dropped: bool,
     /// Nothing more is started for this pane of the tab: it closed, or
     /// another took its place.
     closed: bool,
@@ -110,6 +112,11 @@ impl FarJar {
     /// Whether its program may run there now.
     pub const fn may_run(&self) -> bool {
         !self.socket.is_empty() && !self.gone
+    }
+
+    /// Whether the link dropped as its program was being taken back.
+    pub const fn link_dropped(&self) -> bool {
+        self.dropped
     }
 
     /// The name its start was sent under.
@@ -423,6 +430,7 @@ impl FarStart<'_> {
         if self.reason != Why::New {
             self.tab.read_mark(&self.place);
         }
+        self.tab.lock().dropped = false;
         if self.reason == Why::Stalled {
             self.tab.lock().trouble.clear();
         }
@@ -441,6 +449,7 @@ impl FarStart<'_> {
             let (link, at) = match self.reach_host() {
                 Ok(reached) => reached,
                 Err(_) if self.reason == Why::Stalled => {
+                    self.tab.lock().dropped = true;
                     return Ok(self.left(&dropped(&self.tab.host)));
                 }
                 Err(e) => {

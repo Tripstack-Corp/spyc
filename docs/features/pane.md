@@ -743,9 +743,11 @@ the terminal's type.
   says nothing of that.
 - **`:q`** ends it, and `spyc -r` starts the tab on its host again. Where a host can't be
   reached, the quit says that the host was unavailable and likely still has running jars, and
-  for which tabs; `spyc -r` takes such a program back rather than start another. While a link
-  stands still the quit waits, and says for what. `^c` then leaves the other hosts be, and says
-  the same of them; what runs here is ended all the same.
+  for which tabs; `spyc -r` takes such a program back rather than start another. Once a tab's link
+  has dropped, `:q` and `Space x` say that much as they ask: a yes ends the program only if its
+  host can be reached again. While a link stands still the quit waits, and says for what, and that
+  `^c` leaves the other hosts be. Press it at any time: spyc then says of them that they were
+  unavailable; what runs here is ended all the same.
 - **A link that stands still** for ten seconds or more, ssh itself holding on, has the
   `spyc-jar` there let spyc go. spyc takes the tab back by itself once the link moves again,
   its program the same one. What you typed meanwhile is sent then, once; what was on its way as

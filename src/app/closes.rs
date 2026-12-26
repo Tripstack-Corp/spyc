@@ -7,6 +7,9 @@
 use super::App;
 use crate::pane::closes::{Closes, Unseen};
 
+/// Said where a quit waits for another host.
+const LEAVES_FAR: &str = " (^c leaves what runs on another host running)";
+
 /// How often a quit looks whether another host's jars have their queues.
 const FAR_QUEUE_POLL: std::time::Duration = std::time::Duration::from_millis(20);
 
@@ -25,7 +28,7 @@ impl App {
             let going = going.join(", ");
             let leave = if self.closes().any_far() && self.runtime.handover_state.quit_at.is_some()
             {
-                " (^c leaves what runs on another host running)"
+                LEAVES_FAR
             } else {
                 ""
             };
@@ -123,7 +126,8 @@ impl App {
     }
 }
 
-/// Says on the terminal that a quit waits for `host`'s program, `what`.
+/// Says on the terminal that a quit waits for `host`'s program, `what`, and
+/// that `^c` leaves it when that is another host's: the wait may be long.
 pub(super) fn says_it_waits(
     what: &str,
     host: &crate::pane::pty_host::PtyHost,
@@ -131,8 +135,9 @@ pub(super) fn says_it_waits(
     let what = host
         .process_id()
         .map_or_else(|| what.to_string(), |pid| format!("{what} (pid {pid})"));
+    let leave = if host.runs_far() { LEAVES_FAR } else { "" };
     move || {
-        crate::stderr_capture::say(format_args!("spyc: waiting for {what} to exit…"));
+        crate::stderr_capture::say(format_args!("spyc: waiting for {what} to exit…{leave}"));
     }
 }
 

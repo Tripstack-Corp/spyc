@@ -4,8 +4,10 @@
 //! naming the program and saying it is ended: `^a x` and the tab's menu,
 //! `:pane-to-task`, which closes a tab whose terminal has closed, `Space x`,
 //! and `:q`. A program whose end was seen is asked about by none of them. A tab
-//! that lost its link to another host, whose program may run on there, is
-//! asked about the same (`remote_tabs`).
+//! on another host that shows no program, while its own may run on there, is
+//! asked about the same (`remote_tabs`); once its link has dropped, `Space x`
+//! and `:q` say that the host was unavailable, as they end only what they can
+//! reach.
 //!
 //! Such a tab looks ended, so the user expects no question: only input read
 //! after the frame that first showed the question answers it ([`AnsweredBy`]).
@@ -13,6 +15,8 @@
 //! So it is with every question a pass of the loop raises from what landed or
 //! came due rather than from a key ([`App::hold_raised_question`]): the user
 //! was typing something else, or no terminal was there to show it.
+
+use std::collections::BTreeSet;
 
 use super::{App, Mode, PaneTabs, Prompt, PromptKind};
 use crate::pane::tabs::strip_exit_suffix;
@@ -52,21 +56,54 @@ impl AnsweredBy {
 /// What closing `tabs` would end unseen, for a question to say: `None` when
 /// each program still runs on its terminal or was seen to end.
 fn said_of<'a>(tabs: impl Iterator<Item = &'a mut PaneTabs>) -> Option<String> {
-    let names: Vec<String> = tabs
-        .flat_map(|t| t.tabs_mut().iter_mut())
-        .filter_map(|t| {
-            (t.pane.outlived_its_terminal() || t.may_run_unseen_on().is_some())
-                .then(|| strip_exit_suffix(&t.info.shown_label()))
-        })
-        .collect();
-    match names.as_slice() {
-        [] => None,
-        [one] => Some(format!("'{one}' may still run, and this ends it")),
-        [first, rest @ ..] => Some(format!(
-            "'{first}' and {} more may still run, and this ends them",
-            rest.len()
-        )),
+    let (mut unseen, mut hosts, mut away) = (Vec::new(), BTreeSet::new(), Vec::new());
+    for tab in tabs.flat_map(|t| t.tabs_mut().iter_mut()) {
+        let label = strip_exit_suffix(&tab.info.shown_label());
+        if let Some(host) = tab.out_of_reach_on() {
+            hosts.insert(host.to_string());
+            away.push(label);
+        } else if tab.pane.outlived_its_terminal() || tab.may_run_unseen_on().is_some() {
+            unseen.push(label);
+        }
     }
+    let said = [ends_unseen(&unseen), out_of_reach(&hosts, &away)];
+    let said: Vec<String> = said.into_iter().flatten().collect();
+    (!said.is_empty()).then(|| said.join("; "))
+}
+
+/// The first of `names`, and how many more there are.
+fn named(names: &[String]) -> Option<String> {
+    let (first, rest) = names.split_first()?;
+    Some(match rest.len() {
+        0 => format!("'{first}'"),
+        more => format!("'{first}' and {more} more"),
+    })
+}
+
+/// The programs of `tabs` that may still run, which the close ends.
+fn ends_unseen(tabs: &[String]) -> Option<String> {
+    let them = if tabs.len() == 1 { "it" } else { "them" };
+    Some(format!(
+        "{} may still run, and this ends {them}",
+        named(tabs)?
+    ))
+}
+
+/// The tabs whose link to one of `hosts` dropped: the close ends only what it
+/// can reach.
+fn out_of_reach(hosts: &BTreeSet<String>, tabs: &[String]) -> Option<String> {
+    let (s, was, has) = if hosts.len() == 1 {
+        ("", "was", "has")
+    } else {
+        ("s", "were", "have")
+    };
+    let hosts = hosts.iter().map(String::as_str).collect::<Vec<_>>();
+    Some(format!(
+        "remote host{s} {} {was} unavailable and likely still {has} running jars: {} (ended only \
+         if reached)",
+        hosts.join(", "),
+        named(tabs)?
+    ))
 }
 
 impl App {
@@ -132,7 +169,35 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::AnsweredBy;
+    use super::{AnsweredBy, ends_unseen, out_of_reach};
+
+    #[test]
+    fn a_host_out_of_reach_is_named_with_its_tabs_and_near_ones_as_before() {
+        let of = |names: &[&str]| -> Vec<String> { names.iter().map(|&n| n.into()).collect() };
+        let away = |hosts: &[&str], tabs: &[&str]| {
+            out_of_reach(&of(hosts).into_iter().collect(), &of(tabs)).unwrap_or_default()
+        };
+        assert_eq!(
+            away(&["basil"], &["a", "b", "c"]),
+            "remote host basil was unavailable and likely still has running jars: 'a' and 2 more \
+             (ended only if reached)"
+        );
+        assert_eq!(
+            away(&["mint", "basil"], &["a", "b"]),
+            "remote hosts basil, mint were unavailable and likely still have running jars: 'a' and \
+             1 more (ended only if reached)"
+        );
+        assert_eq!(away(&[], &[]), "");
+        assert_eq!(ends_unseen(&[]), None);
+        assert_eq!(
+            ends_unseen(&of(&["a"])).as_deref(),
+            Some("'a' may still run, and this ends it")
+        );
+        assert_eq!(
+            ends_unseen(&of(&["a", "b"])).as_deref(),
+            Some("'a' and 1 more may still run, and this ends them")
+        );
+    }
 
     #[test]
     fn only_input_sent_after_the_first_frame_that_showed_it_answers() {
