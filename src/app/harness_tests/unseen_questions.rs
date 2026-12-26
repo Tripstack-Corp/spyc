@@ -238,6 +238,7 @@ fn the_offer_to_wire_an_agent_waits_until_no_question_stands() {
             app.view.mcp_running = true;
             let mut asked = None;
             let found = super::shell_agents::looked_as(&mut app, &root, |app| {
+                app.state.refresh_listing();
                 app.apply(&Action::RemovePrompt(None)).unwrap();
                 asked = question(app);
             });
