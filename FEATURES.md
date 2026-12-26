@@ -43,12 +43,12 @@ prompt row names its key, until you have typed that key three times
 (`[ui] menu_hints`; `:hints` lists what you have learned). It's spyc's
 on-demand answer to "what can I do from here?", modelled on Neovim's which-key.
 
-- The delay is `[layout] chord_hint_delay_ms` (default **300** ms). Set
-  it to **0** to disable the popup entirely.
+- The delay is `[layout] chord_hint_delay_ms` (default **300** ms);
+  **0** turns the popup off.
 - The popup shows the keys as they are bound now, yours included.
-- **An idle prompt row shows a few keys of the view you are in**, as you have
-  them bound; `:hints off` clears it for this run. `?` (or `F1`) opens the full,
-  searchable key list, led by the same keys.
+- **An idle prompt row shows a few keys of the view you are in**
+  ([which, and how to hide them](docs/KEYBINDINGS.md#keys-of-the-view-you-are-in)).
+- `?` (or `F1`) opens the full, searchable key reference, those keys first.
 - **`.` opens the same kind of menu for the entry under the cursor**, and
   **`^a .` for the active pane tab**: what you can do to that one thing, each
   row with its key. The arrows and `Enter` pick a row, `Esc` closes, and any
