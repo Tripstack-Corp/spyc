@@ -26,7 +26,12 @@ fn named() -> FarTab {
         instance: "5d41402abc4b2a76".into(),
         socket: SOCKET.into(),
     };
-    FarTab::from_saved("tab", &saved, Path::new("~/src"))
+    FarTab::from_saved(
+        "tab",
+        &saved,
+        Path::new("~/src"),
+        SavedProgramState::Running,
+    )
 }
 
 /// A tab starts in the far home unless it names a directory there, one under
@@ -136,4 +141,19 @@ fn a_remote_program_gets_no_variable_of_this_machines() {
         .map(|(k, _)| k.to_string_lossy().into_owned())
         .collect();
     assert_eq!(names, ["TERM", "COLORTERM"]);
+}
+
+/// A start's name says which boot of which machine it was sent to, and a save
+/// that saw its program end names none to ask after.
+#[test]
+fn a_remote_starts_name_says_where_it_was_sent() {
+    let name = new_name("9e107d").expect("a name");
+    assert_eq!(name.len(), 16, "{name}");
+    assert!(name.starts_with("9e107d"), "{name}");
+    assert_ne!(name, new_name("9e107d").expect("another"));
+    let saved = named().saved();
+    let ended = FarTab::from_saved("tab", &saved, Path::new("~"), SavedProgramState::Ended);
+    assert!(!ended.jar().may_run());
+    let started = FarTab::from_saved("tab", &saved, Path::new("~"), SavedProgramState::Starting);
+    assert!(started.jar().may_run());
 }

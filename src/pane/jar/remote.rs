@@ -12,7 +12,10 @@
 //! link leaves something to ask the host about (`remote::far_jar`). From then
 //! on [`FarStart::run_far_start`] asks, for as long as the tab is open: it takes
 //! the jar while it runs, and starts another only on the host's word that the
-//! last one never was or has gone (SPYC-TRAP `remote-start-once`).
+//! last one never was or has gone (SPYC-TRAP `remote-start-once`). A host that
+//! can't say so of a program that ran, as another machine behind its name
+//! can't, leaves the tab in doubt ([`Doubt`]), and only the user's word
+//! starts another.
 //!
 //! Nothing this machine shows of a forward says whether the jar behind it
 //! runs, and no pid of another host is read or signalled here: the program is
@@ -21,7 +24,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use spyc_jar::client::{Client, Refusal};
@@ -33,10 +36,13 @@ use crate::handover_fault::{self, Point};
 use crate::pane::pty_host::PtyHost;
 use crate::remote::far_jar::{self, Began, Word};
 use crate::remote::{Failure, ForwardRequest, ForwardSpec, Link, Ready, ssh};
-use crate::state::sessions::SavedRemote;
+use crate::state::sessions::{SavedProgramState, SavedRemote};
 
+mod doubt;
 mod forwards;
 mod mark;
+
+pub use doubt::{Doubt, HAS_ITS_PROMPT};
 
 /// A tab whose program runs on another host.
 #[derive(Debug, Clone)]
@@ -52,6 +58,16 @@ pub struct FarTab {
     /// place: a test's.
     pub place: Option<Place>,
     jar: Arc<Mutex<FarJar>>,
+    /// The connection its start has made, until the tab's pane has it.
+    made: Arc<Mutex<Made>>,
+}
+
+/// A start's connection to its jar, and whether the tab has been let go to
+/// another spyc.
+#[derive(Debug, Default)]
+struct Made {
+    let_go: bool,
+    link: Weak<link::Link>,
 }
 
 /// The jar a remote tab's last start named.
@@ -66,6 +82,11 @@ pub struct FarJar {
     /// spyc has asked it to run its program, or may have: a jar no owner
     /// asks ends having run nothing.
     asked: bool,
+    /// Its jar was heard, or a save says its program ran: a host with no
+    /// record of it has lost it, not never had it.
+    heard: bool,
+    /// Why its host couldn't say that it has gone.
+    pub doubt: Option<Doubt>,
     /// Why spyc last failed to reach it while its host said it ran.
     trouble: String,
     /// Nothing more is started for this pane of the tab: it closed, or
@@ -88,6 +109,12 @@ impl FarJar {
             .map_or(self.socket.as_str(), |(_, file)| file)
             .trim_end_matches(".sock")
     }
+
+    /// Whether its start was sent to this boot of this machine, as its name
+    /// says ([`new_name`]).
+    fn was_sent_to(&self, at: &Ready) -> bool {
+        self.name().starts_with(&at.here)
+    }
 }
 
 /// The directory a remote tab starts in when none is named: the far home.
@@ -104,17 +131,20 @@ impl FarTab {
                 .map_or_else(|| FAR_HOME.to_string(), str::to_string),
             place: None,
             jar: Arc::default(),
+            made: Arc::default(),
         }
     }
 
     /// The tab `id` a saved session records as `saved`, in the far directory
-    /// `cwd`.
-    pub fn from_saved(id: &str, saved: &SavedRemote, cwd: &Path) -> Self {
+    /// `cwd`, its program `ran` so.
+    pub fn from_saved(id: &str, saved: &SavedRemote, cwd: &Path, ran: SavedProgramState) -> Self {
         let tab = Self::new(id, &saved.host, cwd.to_str());
         *tab.lock() = FarJar {
             socket: saved.socket.clone(),
             instance: saved.instance.clone(),
+            gone: ran == SavedProgramState::Ended,
             asked: true,
+            heard: ran == SavedProgramState::Running || !saved.instance.is_empty(),
             ..FarJar::default()
         };
         tab
@@ -152,8 +182,45 @@ impl FarTab {
         drop(jar);
         Self {
             jar: Arc::new(Mutex::new(next)),
+            made: Arc::default(),
             ..self.clone()
         }
+    }
+
+    /// The tab is another spyc's from here on: its start sends nothing more,
+    /// and what that start has just taken is let go, now or as it is made.
+    /// Whether a connection was ended here.
+    pub fn lets_far_start_go(&self) -> bool {
+        let _ = self.pass_on();
+        let mut made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
+        made.let_go = true;
+        let link = made.link.upgrade();
+        drop(made);
+        link.map(|link| super::Signals(link).sever()).is_some()
+    }
+
+    /// Its start has made `jarred`, which goes at once if the tab has.
+    fn far_start_made(&self, jarred: &Jarred) {
+        let Some(signals) = &jarred.signals else {
+            return;
+        };
+        let mut made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
+        made.link = Arc::downgrade(&signals.0);
+        if made.let_go {
+            let _step = handover_fault::step();
+            signals.sever();
+            handover_fault::reached(Point::StartForgotten);
+        }
+    }
+
+    /// Whether a start of it was kept here and not yet known to have
+    /// gone: a program its save doesn't name may run on its host.
+    pub fn start_kept(&self) -> bool {
+        let tokens = match &self.place {
+            Some(place) => Ok(place.tokens.clone()),
+            None => place::tokens_dir(),
+        };
+        tokens.is_ok_and(|tokens| mark::beside(&tokens, &self.id, &self.host).is_some())
     }
 
     /// The tab closes: nothing is started for it from here on. What it may
@@ -195,8 +262,9 @@ impl FarTab {
         mark::forget(place, &self.id, &self.host, &socket);
     }
 
-    /// Its jar has gone, as the tab has it now: the jar's socket there.
-    fn jar_gone(&self) -> String {
+    /// Its jar has gone, as the tab has it now: the jar's socket there. What
+    /// is kept of it on disk goes with the tab's next start.
+    pub fn jar_gone(&self) -> String {
         let mut jar = self.lock();
         jar.gone = true;
         jar.socket.clone()
@@ -283,9 +351,13 @@ pub enum Why {
     /// A restored one: its jar is taken back while it runs, else its program
     /// starts again there.
     Restored,
-    /// One a handover gave this spyc while its program ran: it is taken back,
-    /// and nothing is started in its place once it has gone.
+    /// One a handover gave this spyc: its program is taken back, and nothing
+    /// is started in its place once it has gone. A start the last spyc never
+    /// got to is made.
     TakenOver,
+    /// A restored one whose command gives its agent a prompt: taken back while
+    /// it runs, and never started, which would send the prompt again.
+    OnlyBack,
     /// `^a R`: its program is ended there, and starts again.
     Again,
 }
@@ -365,10 +437,15 @@ impl FarStart<'_> {
         if self.reason != Why::New {
             self.tab.read_mark(&self.place);
         }
-        let mut next = if self.tab.jar().may_run() {
-            Next::Ask
-        } else {
-            Next::Start
+        let jar = self.tab.jar();
+        if jar.gone && !jar.socket.is_empty() {
+            self.tab.forget_far_jar(&self.place);
+        }
+        let mut next = match self.instead_of_starting(jar.heard) {
+            _ if jar.may_run() => Next::Ask,
+            // Its host isn't needed to say so.
+            Some(left) => return Ok(left),
+            None => Next::Start,
         };
         loop {
             wanted(self.watch)?;
@@ -419,6 +496,19 @@ impl FarStart<'_> {
                     Next::Ask
                 }
             };
+        }
+    }
+
+    /// The stand-in for a tab whose program isn't started once it has gone;
+    /// `ran` when it is known to have run.
+    fn instead_of_starting(&self, ran: bool) -> Option<Jarred> {
+        match self.reason {
+            Why::TakenOver if ran => {
+                let why = doubt::ended_before(&self.tab.host);
+                Some(super::ended_unknown(&why, self.size))
+            }
+            Why::OnlyBack => Some(super::ended(HAS_ITS_PROMPT, Lost::Unstarted, self.size)),
+            _ => None,
         }
     }
 
@@ -504,16 +594,19 @@ impl Reached<'_> {
         let tab = self.start.tab;
         // Refused before anything is named or kept.
         let cwd = tab.far_dir(&self.at.home)?;
-        let name = new_name()?;
+        let name = new_name(&self.at.here)?;
         let socket = format!("{}/{name}.sock", self.at.sockets.trim_end_matches('/'));
         let forward = self.forward_of(&socket)?;
         let token = tokens::new()?;
         self.keep_named(&socket, &forward, &token)?;
-        let input = self.start_bytes(&socket, token, cwd);
+        let input = self.start_bytes(&name, &socket, token, cwd);
         crate::pause::at("remote.start-named");
         match far_jar::start(&self.link, &self.at, &name, &input) {
             Began::Ready(instance) => {
-                tab.lock().instance = instance;
+                let mut jar = tab.lock();
+                jar.instance = instance;
+                jar.heard = true;
+                drop(jar);
                 crate::pause::at("remote.started");
                 self.take_far_jar(true)
             }
@@ -547,7 +640,7 @@ impl Reached<'_> {
     }
 
     /// The start `spyc-jar --wire 1 --detach --env` reads.
-    fn start_bytes(&self, socket: &str, token: Vec<u8>, cwd: PathBuf) -> Vec<u8> {
+    fn start_bytes(&self, name: &str, socket: &str, token: Vec<u8>, cwd: PathBuf) -> Vec<u8> {
         let (rows, cols) = self.start.size;
         let command = if self.start.command.trim().is_empty() {
             LOGIN_SHELL
@@ -564,7 +657,7 @@ impl Reached<'_> {
             cols,
             hold: Some(self.start.place.hold),
             exit_linger: None,
-            argv: vec!["/bin/sh".into(), "-c".into(), command.to_string()],
+            argv: far_jar::noting_itself(&self.at, name, command),
         }
         .encode();
         input.extend(spyc_jar::cli::Start::env_bytes(&far_env()));
@@ -579,6 +672,13 @@ impl Reached<'_> {
             .map_err(|e| Unsettled::Unknown(e.to_string()))?;
         match word {
             Word::Unknown(why) => Err(Unsettled::Unknown(shown(&why))),
+            Word::Left(pid) => Ok(self.in_doubt(Doubt::Left(pid), jar.doubt)),
+            Word::Elsewhere => Ok(self.in_doubt(Doubt::Elsewhere, jar.doubt)),
+            // SPYC-TRAP(remote-gone-on-evidence): no record of a program that
+            // ran, or of a start sent to another machine or boot, isn't its end.
+            Word::Never if jar.heard || !jar.was_sent_to(&self.at) => {
+                Ok(self.in_doubt(Doubt::NoRecord, jar.doubt))
+            }
             Word::Runs(instance) => {
                 if let (Some(instance), false) = (&instance, jar.instance.is_empty())
                     && *instance != jar.instance
@@ -589,10 +689,16 @@ impl Reached<'_> {
                         jar.socket, self.start.tab.host
                     )))));
                 }
+                let mut now = self.start.tab.lock();
                 if let Some(instance) = instance {
-                    self.start.tab.lock().instance = instance;
+                    now.instance = instance;
                 }
-                if self.start.reason == Why::Again && !own {
+                now.heard = true;
+                now.doubt = None;
+                drop(now);
+                // One in doubt that runs after all is taken back: the user
+                // was asked about another, not about ending this one.
+                if self.start.reason == Why::Again && !own && jar.doubt.is_none() {
                     return if jar.asked {
                         self.end_far_program()
                     } else {
@@ -604,20 +710,13 @@ impl Reached<'_> {
                 }
                 self.take_far_jar(own)
             }
-            Word::Gone | Word::Never => {
+            word @ (Word::Gone | Word::Never) => {
                 // SPYC-TRAP(remote-gone-on-evidence): the host's word, and
                 // only it, lets the jar and its token go.
                 self.start.tab.forget_far_jar(&self.start.place);
-                if self.start.reason == Why::TakenOver {
-                    return Ok(Next::Done(Box::new(super::ended_unknown(
-                        &format!(
-                            "This tab's program on {} ended before this spyc took the tab over, \
-                             so it wasn't started again.\n^a R starts it again; ^a x closes this \
-                             tab.",
-                            self.start.tab.host
-                        ),
-                        self.start.size,
-                    ))));
+                let ran = word == Word::Gone;
+                if !own && let Some(left) = self.start.instead_of_starting(ran) {
+                    return Ok(Next::Done(Box::new(left)));
                 }
                 if own && jar.asked {
                     let trouble = if jar.trouble.is_empty() {
@@ -638,6 +737,23 @@ impl Reached<'_> {
                 Ok(Next::Start)
             }
         }
+    }
+
+    /// Its host can't say that its last program has gone: the tab stays, still
+    /// naming that program, unless the user has said yes to just this doubt.
+    fn in_doubt(&self, doubt: Doubt, before: Option<Doubt>) -> Next {
+        let tab = self.start.tab;
+        if self.start.reason == Why::Again && before.is_some_and(|said| said.same(doubt)) {
+            tab.forget_far_jar(&self.start.place);
+            return Next::Start;
+        }
+        tab.lock().doubt = Some(doubt);
+        let why = doubt.screen(&tab.host);
+        Next::Done(Box::new(super::ended(
+            &why,
+            Lost::Unreached,
+            self.start.size,
+        )))
     }
 
     /// Take the tab's jar as its owner; `own` when this start sent for it,
@@ -664,7 +780,7 @@ impl Reached<'_> {
             Ok(answered) => answered,
             Err(e) => return self.not_taken(&e, &forward),
         };
-        if self.start.reason == Why::Restored
+        if matches!(self.start.reason, Why::Restored | Why::OnlyBack)
             && !own
             && quit_ended::ended_by_quit(&mut client, 0).map_err(|e| unanswered(&e))?
         {
@@ -673,6 +789,7 @@ impl Reached<'_> {
         let jarred = self
             .connected(client, welcome, &forward, own)
             .map_err(|e| unanswered(&e))?;
+        tab.far_start_made(&jarred);
         Ok(Next::Done(Box::new(jarred)))
     }
 
@@ -777,9 +894,9 @@ impl Reached<'_> {
 /// What a tab's screen says once the connection to its jar on `host` has gone.
 pub(super) fn dropped(host: &str) -> String {
     format!(
-        "\n[spyc: the link to {host} dropped. This tab's program runs on there, and nothing of it \
-         is lost: ^d detaches this spyc, and spyc -r takes it back. ^a R ends it there and starts \
-         it again; ^a x ends it and closes the tab.]\n"
+        "\n[spyc: the link to {host} dropped. Unless this tab's program has ended, it runs on \
+         there: ^d detaches this spyc, and spyc -r takes it back. ^a R ends it there and starts it \
+         again; ^a x ends it and closes the tab.]\n"
     )
 }
 
@@ -810,11 +927,12 @@ fn far_env() -> Vec<(OsString, OsString)> {
         .collect()
 }
 
-/// A start's name: 16 hex digits no other start has.
-fn new_name() -> anyhow::Result<String> {
+/// A start's name: 16 hex digits no other start has, `here`, the boot of the
+/// machine it is sent to (`Ready::here`), first.
+fn new_name(here: &str) -> anyhow::Result<String> {
     let mut random = tokens::new()?;
-    random.truncate(16);
-    Ok(String::from_utf8(random)?)
+    random.truncate(16 - here.len());
+    Ok(format!("{here}{}", String::from_utf8(random)?))
 }
 
 /// How many times a closed tab's host is asked again while it can't say.
@@ -833,6 +951,8 @@ pub fn end_there(tab: &FarTab) -> Result<(), String> {
         place,
         watch: None,
     };
+    // A yes to it was to another program's start, not to forgetting this one.
+    tab.lock().doubt = None;
     let mut pace = Pace::new();
     let mut why = String::new();
     for _ in 0..END_TRIES {
@@ -846,7 +966,10 @@ pub fn end_there(tab: &FarTab) -> Result<(), String> {
             // Gone, which would start it again.
             Ok(Next::Start) => return Ok(()),
             Ok(Next::Ask) => {}
-            Ok(Next::Done(_)) => return Err("its jar there didn't take this spyc".into()),
+            Ok(Next::Done(_)) => {
+                let refused = || "its jar there didn't take this spyc".to_string();
+                return Err(tab.jar().doubt.map_or_else(refused, Doubt::unended));
+            }
             Err(Unsettled::Unknown(e)) => why = e,
             Err(Unsettled::Fails(e)) => return Err(format!("{e:#}")),
         }

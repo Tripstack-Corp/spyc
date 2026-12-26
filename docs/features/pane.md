@@ -724,19 +724,30 @@ the terminal's type.
 
 - **`^a x`** ends the program there. **`^a R`** ends it and starts it on the host again,
   and starts one that has ended. **`^a F`** opens another tab on the host with the same
-  command.
-- **`^d`** leaves it running, and the session takes it back.
+  command, unless that command gives an agent a prompt, which the copy would be sent again.
+- **`^d`**, `:upgrade`, `:detach project` and `:detach tab` leave it running, and the session
+  that has it next takes it back, a tab still waiting for its host included.
 - **`:q`** ends it, and `spyc -r` starts the tab on its host again. Where a host can't be
   reached, the quit says which tab it leaves there and on which host, and `spyc -r` takes
   that program back rather than start another.
-- **A link that drops** is said on the tab's screen. The program runs on there. `^d` and
-  `spyc -r` take it back; `^a R` starts it afresh once the host answers.
+- **A link that drops** is said on the tab's screen. Unless the program has ended, it runs on
+  there. `^d` and `spyc -r` take it back; `^a R` starts it afresh once the host answers.
 - **A host that can't be reached** as a tab is restored or restarted: the tab says so and
   tries again, for as long as it is open, and nothing is started in its place. A new tab says
   why and stays `[not started]`.
 - **A start whose answer is lost** with the link may have gone through, so the tab says its
   program may be running there and asks the host. It takes that program once the host says it
   runs, and starts another only once the host says it never ran or has gone.
+- **A host that can't say what became of the program** starts nothing. The tab ends
+  `[jar unreachable]` and says why: the host has no record of the program, as when its name
+  reaches another machine or its files are gone; it is another machine that shares the first
+  one's home directory; or the `spyc-jar` there was killed and the program runs on without
+  it. `^a R` then asks before it starts another copy, which may run beside the first. While
+  you don't, `spyc -r` looks again each time, and takes the program back if the host has it
+  after all. A host that has only restarted starts the tab again as `spyc -r` does any other.
+- **An agent given a prompt** on its command line gets it once, as it does here
+  ([details](projects.md)): a tab whose program has gone comes back unstarted, and `^a R`
+  starts it, sending any prompt again. This holds for codex too.
 
 Nothing of a remote tab ever runs on this machine, whatever state it is in. Its paths are
 the host's, so `gf`, `gF` and `J` don't read them here, and spyc's own tools for agents

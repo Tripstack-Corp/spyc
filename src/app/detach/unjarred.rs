@@ -143,7 +143,8 @@ impl Unjarred {
 
     /// [`Self::tab_of`] the tabs of one project, named already.
     pub(in crate::app) fn tab_in(tabs: &mut [TabEntry]) -> Option<Self> {
-        Self::tab_of(tabs.iter_mut().map(|e| ((), e)), |()| "the".into())
+        let tabs = tabs.iter_mut().filter(|e| !e.waits_for_its_host());
+        Self::tab_of(tabs.map(|e| ((), e)), |()| "the".into())
     }
 }
 
@@ -172,9 +173,7 @@ impl App {
             .runtime
             .every_tab_set_mut()
             .flat_map(|(id, tabs)| tabs.tabs_mut().iter_mut().map(move |e| (id, e)))
-            // A start on another host holds up no handover, as that host may
-            // never answer: the next spyc asks it for that start.
-            .filter(|(_, e)| e.info.far.is_none() || !e.pane.starting());
+            .filter(|(_, e)| !e.waits_for_its_host());
         Unjarred::tab_of(tabs, |id| whose(state, id))
     }
 

@@ -11,7 +11,7 @@ use crate::pane::jar::remote::{FarStart, FarTab, Why};
 fn note(why: Why, host: &str) -> String {
     match why {
         Why::New => format!("Starting this tab on {host}…"),
-        Why::Restored | Why::TakenOver => {
+        Why::Restored | Why::TakenOver | Why::OnlyBack => {
             format!("Taking this tab's program back from its jar on {host}…")
         }
         Why::Again => format!("Ending this tab's program on {host}, then starting it there again…"),

@@ -563,6 +563,8 @@ impl App {
         } else {
             Vec::new()
         };
+        let far_ended: Vec<_> =
+            (far.iter().map(|(id, _, far)| (id.clone(), far.clone()))).collect();
         let ending = if self.runtime.released {
             Vec::new()
         } else {
@@ -590,6 +592,7 @@ impl App {
         }
         // Last: each tab's own end above ran beside these.
         self.see_closes_out("quit");
+        self.save_far_ends(&far_ended);
         self.close_event_log();
     }
 

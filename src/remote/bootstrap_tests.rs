@@ -5,8 +5,7 @@ use std::path::Path;
 
 use super::*;
 
-const LINUX: &str =
-    "uname=Linux x86_64\nuid=1000\nruntime=/run/user/1000\ntmpdir=\nstate=\nhome=/home/me\n";
+const LINUX: &str = "uname=Linux x86_64\nuid=1000\nruntime=/run/user/1000\ntmpdir=\nstate=\nhome=/home/me\nboot=b1 pid:[1]\n";
 
 /// Every script goes to the far side's login shell inside single quotes, so
 /// none holds a quote, a backslash, a `!` or a line's end.
@@ -14,7 +13,7 @@ const LINUX: &str =
 fn scripts_hold_nothing_a_login_shell_would_read() {
     let wanted = wanted();
     for script in [
-        PROBE.to_string(),
+        probe_script(),
         found_script(&wanted),
         push_script(&wanted, "spyc-jar", 42),
     ] {
@@ -46,6 +45,7 @@ fn a_far_side_says_its_target_and_directories() {
             sockets: "/run/user/1000/spyc/jars".into(),
             state: "/home/me/.local/state/spyc".into(),
             home: "/home/me".into(),
+            here: Far::parse(LINUX).expect("read").here,
         })
     );
 }
@@ -54,11 +54,13 @@ fn a_far_side_says_its_target_and_directories() {
 /// `$TMPDIR`, the runtime directory is `/tmp/spyc-<uid>`, as locally.
 #[test]
 fn the_far_directories_follow_the_local_rules() {
-    let said = "uname=Darwin arm64\nuid=501\nruntime=\ntmpdir=\nstate=/s\nhome=/Users/me\n";
+    let said =
+        "uname=Darwin arm64\nuid=501\nruntime=\ntmpdir=\nstate=/s\nhome=/Users/me\nboot=b2 \n";
     let far = Far::parse(said).expect("read");
     assert_eq!(far.state, "/s/spyc");
     assert_eq!(far.runtime, "/tmp/spyc-501");
-    let said = "uname=Darwin arm64\nuid=501\nruntime=\ntmpdir=/var/t\nstate=\nhome=/Users/me\n";
+    let said =
+        "uname=Darwin arm64\nuid=501\nruntime=\ntmpdir=/var/t\nstate=\nhome=/Users/me\nboot=b2 \n";
     assert_eq!(Far::parse(said).expect("read").runtime, "/var/t/spyc");
 }
 

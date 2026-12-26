@@ -89,7 +89,9 @@ impl App {
             }
         };
         let entry = &tabs.tabs()[index];
-        let why = if entry.pane.starting() {
+        let why = if entry.waits_for_its_host() {
+            return Some(index);
+        } else if entry.pane.starting() {
             "it's still starting"
         } else if entry.pane.is_closed() {
             "its program has ended"
@@ -142,6 +144,9 @@ impl App {
         };
         let users = tabs.active_info().id.clone();
         tabs.switch_to(index);
+        if tabs.tabs()[index].lets_far_go() {
+            handover_fault::reached(Point::MoveTabReleased);
+        }
         tabs.active().host.sever_jar();
         handover_fault::reached(Point::MoveTabReleased);
         // Severed first, so what closing the tab sends its jar goes nowhere;

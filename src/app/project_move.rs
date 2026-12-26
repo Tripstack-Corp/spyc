@@ -150,7 +150,7 @@ impl App {
     }
 
     /// What in project `id` would end, or not come along, if it moved: an
-    /// editor, a tab that runs outside a jar, or may, or hasn't started yet, or
+    /// editor, a tab that runs outside a jar, or may, or hasn't started yet here, or
     /// what a tab's program hasn't read.
     pub(super) fn what_cant_move(&mut self, id: ProjectId) -> Option<String> {
         self.in_project(id, |app| {
@@ -159,7 +159,10 @@ impl App {
                 return Some("its editor would end; quit it first".into());
             }
             let tabs = project.pane_tabs.as_mut()?.tabs_mut();
-            if let Some(e) = tabs.iter().find(|e| e.pane.starting()) {
+            if let Some(e) = tabs
+                .iter()
+                .find(|e| e.pane.starting() && !e.waits_for_its_host())
+            {
                 return Some(format!(
                     "the tab {} is still starting",
                     e.info.shown_label()
@@ -249,6 +252,9 @@ impl App {
             tabs.map_or(&[][..], |t| t.tabs())
                 .iter()
                 .map(|e| {
+                    if e.lets_far_go() {
+                        handover_fault::reached(Point::MoveReleased);
+                    }
                     e.pane.host.sever_jar();
                     handover_fault::reached(Point::MoveReleased);
                     e.info.id.clone()

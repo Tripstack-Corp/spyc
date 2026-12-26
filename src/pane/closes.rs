@@ -213,6 +213,28 @@ impl Closes {
 }
 
 impl super::tabs::TabEntry {
+    /// The tab goes to another spyc, its program running on: one on another
+    /// host starts nothing more there from here on, and its close ends nothing
+    /// there. Whether that ended a connection its start had just made; the
+    /// caller ends a landed pane's, once what is queued for it has gone.
+    pub(crate) fn lets_far_go(&self) -> bool {
+        let Some(far) = &self.info.far else {
+            return false;
+        };
+        if self.pane.starting() {
+            far.lets_far_start_go()
+        } else {
+            let _ = far.pass_on();
+            false
+        }
+    }
+
+    /// Whether it waits for its host, which may never answer: that holds up
+    /// no handover and no move, as the next spyc asks the host for it.
+    pub(crate) const fn waits_for_its_host(&self) -> bool {
+        self.info.far.is_some() && self.pane.starting()
+    }
+
     /// End the closed tab's program off the loop, named by its label.
     pub(super) fn end_off_loop(self, closes: &Closes) {
         let what = format!("tab {}", self.info.shown_label());

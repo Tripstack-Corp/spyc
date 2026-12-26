@@ -14,6 +14,7 @@ fn at() -> Ready {
         jar_sha256: "0123456789ab".repeat(5) + "0123",
         sockets: "/run/user/1000/spyc/jars".into(),
         home: "/home/me".into(),
+        here: "9e107d".into(),
         pushed: false,
     }
 }
@@ -79,7 +80,17 @@ fn an_unknown_answer_tells_nothing() {
     assert_eq!(read_ask("runs \n"), Word::Runs(None));
     assert_eq!(read_ask("gone\n"), Word::Gone);
     assert_eq!(read_ask("never\n"), Word::Never);
-    for said in ["", "failed no room", "unknown busy", "nohash", "held"] {
+    assert_eq!(read_ask("left 42\n"), Word::Left(42));
+    assert_eq!(read_ask("elsewhere\n"), Word::Elsewhere);
+    for said in [
+        "",
+        "failed no room",
+        "unknown busy",
+        "nohash",
+        "held",
+        "left",
+        "left x",
+    ] {
         assert!(matches!(read_ask(said), Word::Unknown(_)), "{said:?}");
     }
 }

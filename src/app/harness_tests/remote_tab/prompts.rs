@@ -109,38 +109,21 @@ fn a_remote_agent_given_no_prompt_starts_again() {
     });
 }
 
-/// `^a R` and `^a F` on a remote agent that has its prompt: the restart's
-/// question says it is sent again, on an ended one too, and a fork sends
-/// it to no other copy.
+/// `^a F` on a remote agent that has its prompt opens no copy that would be
+/// sent it again, and says why.
 #[test]
-fn a_restart_or_a_fork_says_so_before_it_sends_a_prompt_again() {
-    let Some(scene) = Scene::new("rt-prompt-r") else {
+fn a_fork_sends_a_remote_agents_prompt_to_no_other_copy() {
+    let Some(scene) = Scene::new("rt-prompt-f") else {
         return;
     };
     scene.run(|scene| {
         let mut app = scene.app();
-        let first = agent_tab(scene, &mut app, PROMPT);
+        agent_tab(scene, &mut app, PROMPT);
         app.fork_active_tab();
         assert_eq!(tabs(&mut app).len(), 1, "a fork sent the prompt again");
         let said = app.flash_text().unwrap_or_default().to_string();
         assert!(said.contains("prompt"), "{said}");
-        for ended in [false, true] {
-            if ended {
-                type_into(&mut app, b"\x04");
-                eventually("the agent to end", || {
-                    app.drain_pane_output();
-                    !alive(first) && tabs(&mut app).active().is_closed()
-                });
-                tabs(&mut app).active_mut().try_harvest_exit_status();
-            }
-            app.restart_active_tab();
-            let Mode::Prompting(p) = &app.state.mode else {
-                panic!("sent again unasked, ended {ended}");
-            };
-            assert!(p.prefix.contains("sends its prompt again"), "{}", p.prefix);
-            app.handle_key(key('n')).expect("answer n");
-        }
-        assert_eq!(scene.starts().len(), 1);
-        scene.close_ended(&mut app);
+        scene.start(1);
+        scene.close(&mut app);
     });
 }

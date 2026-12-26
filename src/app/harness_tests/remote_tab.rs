@@ -192,13 +192,6 @@ impl Scene {
         self.all_ended();
     }
 
-    /// Close the active tab, whose program has ended.
-    fn close_ended(&self, app: &mut App) {
-        app.close_active_tab_now();
-        app.see_closes_out("test");
-        self.all_ended();
-    }
-
     /// No program the host ever ran for the tab runs.
     fn all_ended(&self) {
         for (pid, _, _) in self.starts() {

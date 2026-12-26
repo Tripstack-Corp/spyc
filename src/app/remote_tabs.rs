@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use super::pane_tabs::TabSlot;
 use super::{App, Effect, Mode, Prompt, PromptKind, TabEntry, TabInfo, state};
-use crate::pane::jar::remote::{FarTab, Why};
+use crate::pane::jar::remote::{FarTab, HAS_ITS_PROMPT, Why};
 use crate::state::sessions::{SavedProgramState, SavedTab};
 
 const USAGE: &str = "usage: :tab @<host> [command]";
@@ -62,7 +62,13 @@ impl App {
         let mut info = TabInfo::new(command, Path::new(""));
         info.relabel(&label_of(command, host));
         info.far = Some(self.far_tab(FarTab::new(&info.id, host, cwd)));
-        self.open_far(info, Why::New, TabSlot::Append)
+        let opened = self.open_far(info, Why::New, TabSlot::Append);
+        // Before the program runs there: a spyc killed ahead of its next
+        // save would leave nothing here that names the tab.
+        if opened && self.state.session_id.is_some() {
+            self.autosave_now();
+        }
+        opened
     }
 
     fn far_tab(&self, mut far: FarTab) -> FarTab {
@@ -125,12 +131,18 @@ impl App {
     /// restart, whatever the tab shows.
     pub(super) fn restarts_far(&mut self, idx: usize, label: &str) -> bool {
         let tabs = self.runtime.project().pane_tabs.as_ref();
-        let Some(was) = tabs.and_then(|t| t.tabs().get(idx)).map(|e| &e.info) else {
+        let Some((was, pane)) = tabs
+            .and_then(|t| t.tabs().get(idx))
+            .map(|e| (&e.info, &e.pane))
+        else {
             return false;
         };
         let Some(far) = &was.far else {
             return false;
         };
+        if pane.host.saw_program_end() {
+            far.jar_gone();
+        }
         let mut info = TabInfo::new(&was.command, Path::new(""));
         info.id.clone_from(&was.id);
         info.claim_owner.clone_from(&was.claim_owner);
@@ -148,7 +160,8 @@ impl App {
     }
 
     /// `^a R` on the active tab when it is on another host and shows no
-    /// program: asked when one may still run there, which `y` ends. `None` for
+    /// program: asked when one may still run there, which `y` ends, or where
+    /// nobody can reach it, beside which `y` starts another. `None` for
     /// a local tab, else whether it was asked; a live tab is left to the usual
     /// confirm.
     pub(super) fn asked_to_restart_far(&mut self) -> Option<bool> {
@@ -168,9 +181,14 @@ impl App {
             return Some(true);
         }
         let label = spyc_jar::clean::shown_name(&self.active_tab_label());
-        let question = format!(
-            "restart '{label}'? Its program may still run on {host}: y ends it there, then starts \
-             it again [y/N] "
+        let question = far.jar().doubt.map_or_else(
+            || {
+                format!(
+                    "restart '{label}'? Its program may still run on {host}: y ends it there, \
+                     then starts it again [y/N] "
+                )
+            },
+            |doubt| doubt.question(&self.active_tab_label(), host),
         );
         self.state.mode = Mode::Prompting(Prompt::simple(PromptKind::RestartPane, question));
         Some(true)
@@ -194,7 +212,8 @@ impl App {
     }
 
     /// `^a F` on a tab on another host: another tab there, running the same
-    /// command in the directory it started in. Whether the active tab is one.
+    /// command in the directory it started in, unless that sends a prompt again.
+    /// Whether the active tab is one.
     pub(super) fn forks_far(&mut self) -> bool {
         let tabs = self.runtime.project().pane_tabs.as_ref();
         let Some(info) = tabs.map(crate::pane::PaneTabs::active_info) else {
@@ -203,6 +222,17 @@ impl App {
         let Some(far) = &info.far else {
             return false;
         };
+        if info.held() {
+            self.state
+                .flash_info("fork: this tab hasn't started: press ^a R first");
+            return true;
+        }
+        if crate::agent::resume::command_gives_a_prompt(&info.command) {
+            self.state.flash_info(
+                "fork: another copy would be sent this tab's prompt again; :tab @<host> opens one",
+            );
+            return true;
+        }
         let (host, cwd, command) = (far.host.clone(), far.cwd.clone(), info.command.clone());
         self.open_remote_tab(&host, &command, Some(&cwd));
         true
@@ -210,7 +240,8 @@ impl App {
 
     /// Put back `tab`, saved as one on another host: taken back while its
     /// program runs there, and started there again once it has gone, unless a
-    /// handover left it ended or running. A `copy` of a session, by the name of
+    /// handover left it ended or running, or its command gives an agent a prompt
+    /// it has had. A `copy` of a session, by the name of
     /// where the first may run, holds the tab, as it does a local one: the
     /// program there is the first's. Whether it opened.
     pub(super) fn restore_far_tab(
@@ -242,8 +273,10 @@ impl App {
             );
             return self.open_far_ended(info, &why, Lost::Unstarted);
         }
-        let far = FarTab::from_saved(&info.id, saved, &tab.cwd);
-        info.far = Some(self.far_tab(far));
+        let far = FarTab::from_saved(&info.id, saved, &tab.cwd, tab.program_state);
+        let far = self.far_tab(far);
+        let nothing_there = !far.jar().may_run() && !far.start_kept();
+        info.far = Some(far);
         if !saved.is_whole() {
             return self.open_far_ended(
                 info,
@@ -260,10 +293,15 @@ impl App {
                 Lost::Unstarted,
             );
         }
-        let why = if handed_over && tab.program_state == SavedProgramState::Running {
-            Why::TakenOver
-        } else {
-            Why::Restored
+        let prompted = crate::agent::resume::command_gives_a_prompt(&tab.command);
+        if prompted && nothing_there {
+            info.held_for_its_prompt = true;
+            return self.open_far_ended(info, HAS_ITS_PROMPT, Lost::Unstarted);
+        }
+        let why = match (handed_over, prompted) {
+            (true, _) => Why::TakenOver,
+            (false, true) => Why::OnlyBack,
+            (false, false) => Why::Restored,
         };
         self.knows_host(&saved.host);
         self.open_far(info, why, TabSlot::Append)
@@ -311,11 +349,33 @@ impl App {
 
     /// At a handover, start nothing more on another host: what a start sent
     /// already is the next spyc's to ask for, by the mark it left.
-    pub(super) fn leave_far_starts(&self) {
-        for entry in self.runtime.every_tab_set().flat_map(|(_, t)| t.tabs()) {
-            if let Some(far) = &entry.info.far {
-                let _ = far.pass_on();
+    /// Whether that ended a connection a start had just made.
+    pub(super) fn leave_far_starts(&self) -> bool {
+        let tabs = self.runtime.every_tab_set().flat_map(|(_, t)| t.tabs());
+        tabs.filter(|entry| entry.lets_far_go()).count() > 0
+    }
+
+    /// The quit's save named each remote program as running, and was made
+    /// before any was ended: save again without those of `ended` that have
+    /// gone, or `spyc -r` would ask their hosts about programs it ended.
+    pub(super) fn save_far_ends(&mut self, ended: &[(String, FarTab)]) {
+        let Some(mut manifest) = self.runtime.autosave.at_quit.take() else {
+            return;
+        };
+        let mut changed = false;
+        for tab in manifest.projects.iter_mut().flat_map(|p| &mut p.tabs) {
+            let far = ended.iter().find(|(id, _)| *id == tab.pane_id);
+            if let Some((_, far)) = far
+                && far.jar().gone
+                && tab.remote.is_some()
+            {
+                tab.remote = Some(far.saved());
+                tab.program_state = SavedProgramState::Ended;
+                changed = true;
             }
+        }
+        if changed && crate::state::sessions::save_session(&manifest).is_ok() {
+            self.listed_in_a_save(&manifest);
         }
     }
 

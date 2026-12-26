@@ -156,7 +156,10 @@ before that save. The host keeps one directory for each start, by that name,
 which `mkdir` lets only one of two make: the start makes it before it runs
 anything, and a question about a start that never came makes it instead, so that
 start, come late, runs nothing (`remote::far_jar`). The jar holds its program
-until its owner connects, so one no spyc takes ends having run nothing.
+until its owner connects, so one no spyc takes ends having run nothing. A
+command that gives an agent a prompt is part of the same promise: a restore only
+takes such a tab back (`Why::OnlyBack`), as starting it would send the prompt
+again.
 
 <!-- SPYC-TRAP: remote-gone-on-evidence -->
 **A jar there has gone on its host's word alone.** Nothing on this machine says
@@ -165,6 +168,20 @@ while the jar runs, and a pid there names something else here. The host reads
 the jar's lock and, with its files gone, the process its start named. Anything
 less is unknown, and the tab asks again for as long as it is open. Until then the
 token, the mark and the saved socket all stay.
+
+A jar gone isn't a program gone. Each program first notes its own pid and start
+time in its start's record, then `exec`s, so the host can look for that very
+process once the jar has ended, and for what it left in its session when the jar
+was killed rather than ended. Nor does a host with no record of a start speak for
+the one that ran it. A start's name opens with a hash of the far boot it was sent
+to, and its record holds the boot, the pid namespace and the machine. So another
+machine behind the name is told from the first, a shared home included, and a
+restart of the same machine is told from both: every program of that boot has gone.
+No saved field was needed, as the save already names the jar and whether its
+program ran. What is left is a `Doubt`: the tab stops there, keeps naming the
+program in every save, and only a yes to that very doubt starts another. A
+doubt that a later look settles, the host having the jar after all, takes the
+program back.
 
 <!-- SPYC-TRAP: remote-never-local -->
 **A remote tab is one whatever its pane shows.** `TabInfo::far` holds the host
@@ -181,6 +198,12 @@ machine's, so a remote tab saves none and none is read for it.
 **The program gets the host's environment.** A local path, an agent socket or
 spyc's MCP socket names nothing there, or something else. So the start carries
 `TERM` and `COLORTERM` only, beside what the host's own login gives.
+
+A tab that leaves for another spyc (`^d`, `:upgrade`, `spyc/release`, `:detach`) has
+its half marked passed on before it is dropped (`TabEntry::lets_far_go`): severing
+its jar's connection, enough for a local tab, would leave its close to end the
+program through the host. A start on its worker then sends nothing more, and a
+connection it has just made is severed as it is made, or by the let-go.
 
 What a tab may run there is ended by one pane of it. A close, a quit and `^a R`
 each mark the old pane's half as passed on or closed under one lock before

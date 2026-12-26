@@ -247,6 +247,7 @@ mod tests {
                     jar: "/home/me/.local/state/spyc/jar-bin/3.0.0-0123456789ab/spyc-jar".into(),
                     jar_sha256: "0123456789ab".repeat(5) + "0123",
                     home: "/home/me".into(),
+                    here: "9e107d".into(),
                     sockets: "/run/user/1000/spyc/jars".into(),
                     pushed: true,
                 }),

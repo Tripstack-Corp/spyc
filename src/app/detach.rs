@@ -633,7 +633,9 @@ impl App {
     /// point after each jar let go (`handover_fault`).
     pub(super) fn release_jars(&mut self, _saved: SavedReleased, released: Point) {
         let _step = crate::handover_fault::step();
-        self.leave_far_starts();
+        if self.leave_far_starts() {
+            handover_fault::reached(released);
+        }
         // Each tab's agent is answered "not run" from here until spyc exits,
         // so its proxy follows the jar to the spyc that takes it (#2155).
         let panes: Vec<String> = self

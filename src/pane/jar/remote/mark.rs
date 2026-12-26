@@ -7,7 +7,7 @@
 //! the tab's id, which a restart and a restore of a remote tab keep. It goes
 //! with the jar it names, once that has gone.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
 
@@ -15,7 +15,11 @@ use crate::pane::jar::{Place, place};
 use crate::state::sessions::SavedRemote;
 
 fn path(place: &Place, tab: &str) -> Option<PathBuf> {
-    let state = place.tokens.parent()?;
+    path_beside(&place.tokens, tab)
+}
+
+fn path_beside(tokens: &Path, tab: &str) -> Option<PathBuf> {
+    let state = tokens.parent()?;
     Some(state.join("remote-tabs").join(place::short_name(tab)))
 }
 
@@ -28,7 +32,12 @@ pub(super) fn keep(place: &Place, tab: &str, named: &SavedRemote) -> anyhow::Res
 
 /// What the tab `tab` last started on `host`, if anything is kept of it.
 pub(super) fn of(place: &Place, tab: &str, host: &str) -> Option<SavedRemote> {
-    let said = crate::state::private::read(&path(place, tab)?).ok()?;
+    beside(&place.tokens, tab, host)
+}
+
+/// [`of`], the jars' tokens being in `tokens`.
+pub(super) fn beside(tokens: &Path, tab: &str, host: &str) -> Option<SavedRemote> {
+    let said = crate::state::private::read(&path_beside(tokens, tab)?).ok()?;
     serde_json::from_slice::<SavedRemote>(&said)
         .ok()
         .filter(|named| named.is_whole() && named.host == host && !named.socket.is_empty())

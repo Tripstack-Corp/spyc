@@ -266,7 +266,8 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   Where spyc can't leave the prompt out (`claude -p`, a prompt read from a
   file, an option spyc doesn't know with a word after it) the tab is held. A
   command of your own that you told spyc is an agent is started again as you
-  wrote it.
+  wrote it. An agent on another host has no conversation spyc knows, so its tab is
+  held whenever its command gives it a prompt, codex's too.
 - **Running sessions** — a session another spyc is still writing is
   marked `running` in the picker, and so is one `^d` or `:upgrade` is
   handing to the spyc in its own jar, from the moment it is saved for that

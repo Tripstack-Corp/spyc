@@ -61,6 +61,9 @@ pub struct Ready {
     /// The far user's home, as its `$HOME` says it: empty when unset, and,
     /// as no script names it, no [`word`].
     pub home: String,
+    /// What tells this boot of this machine from any other, six hex digits:
+    /// the start of every jar's name there (`pane::jar::remote`).
+    pub here: String,
     pub pushed: bool,
 }
 
@@ -125,6 +128,7 @@ fn ready_host(
         jar_sha256: wanted.jar_sha256.clone(),
         sockets: far.sockets.clone(),
         home: far.home.clone(),
+        here: far.here.clone(),
         pushed,
     };
     // Anything else there, this build's files that don't run included, is
@@ -174,7 +178,13 @@ const PROBE: &str = "n=$(echo; echo x); n=${n%x}; \
     u=$(uname -sm) || exit 3; i=$(id -u) || exit 3; \
     printf \"uname=%s\" \"$u\"; echo; printf \"uid=%s\" \"$i\"; echo; \
     printf \"runtime=%s\" \"$XDG_RUNTIME_DIR\"; echo; printf \"tmpdir=%s\" \"$TMPDIR\"; echo; \
-    printf \"state=%s\" \"$XDG_STATE_HOME\"; echo; printf \"home=%s\" \"$HOME\"; echo";
+    printf \"state=%s\" \"$XDG_STATE_HOME\"; echo; printf \"home=%s\" \"$HOME\"; echo; \
+    printf \"boot=%s\" \"$(bt)\"; echo";
+
+/// [`PROBE`], and what it calls to name the boot (`far_jar::WHERE`).
+fn probe_script() -> String {
+    format!("{}{PROBE}", super::far_jar::WHERE)
+}
 
 /// What the far side is: its `uname -sm` and spyc's directories there.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,15 +194,16 @@ struct Far {
     sockets: String,
     state: String,
     home: String,
+    here: String,
 }
 
 impl Far {
-    /// [`PROBE`]'s answer read, each of its six lines once. Only the line
+    /// [`PROBE`]'s answer read, each of its seven lines once. Only the line
     /// break ends a line: `str::lines` would also drop a carriage return
     /// before it, which may be the end of a far variable.
     fn parse(said: &str) -> Result<Self, Failure> {
-        let keys = ["uname", "uid", "runtime", "tmpdir", "state", "home"];
-        let mut values: [Option<&str>; 6] = [None; 6];
+        let keys = ["uname", "uid", "runtime", "tmpdir", "state", "home", "boot"];
+        let mut values: [Option<&str>; 7] = [None; 7];
         for line in said.strip_suffix('\n').unwrap_or(said).split('\n') {
             let (key, value) = line.split_once('=').ok_or_else(|| odd(said))?;
             let at = keys
@@ -210,6 +221,7 @@ impl Far {
             Some(tmpdir),
             Some(state),
             Some(home),
+            Some(boot),
         ] = values
         else {
             return Err(odd(said));
@@ -240,6 +252,8 @@ impl Far {
             uname: uname.trim().to_string(),
             runtime,
             sockets,
+            here: crate::pane::jar::place::short_name(&format!("{boot} {uid} {state}"))[..6]
+                .to_string(),
             state,
             home: home.to_string(),
         })
@@ -255,7 +269,7 @@ const FAR_VARIABLES: [&str; 4] = ["XDG_RUNTIME_DIR", "TMPDIR", "XDG_STATE_HOME",
 
 /// Ask the far side what it is ([`PROBE`]), and read its answer.
 fn probe(master: &Master, ssh: &Ssh) -> Result<Far, Failure> {
-    let ran = master.run_far(ssh, PROBE, None, "asking what it is")?;
+    let ran = master.run_far(ssh, &probe_script(), None, "asking what it is")?;
     match ran.code {
         Some(0) => Far::parse(&ran.out),
         Some(8) => Err(line_break(&ran.out)),

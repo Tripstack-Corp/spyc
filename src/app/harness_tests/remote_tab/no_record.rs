@@ -210,10 +210,27 @@ fn a_restart_on_another_machine_of_that_name_asks_again() {
         // Closed, what it may have left is said.
         app.close_active_tab_now();
         app.see_closes_out("test");
+        app.flush_events();
         let events: Vec<String> = app.state.events.iter().map(|e| e.text.clone()).collect();
         let events = events.join("\n");
         assert!(events.contains("no record of it"), "{events}");
     });
+}
+
+/// Have the one start's record say that it ran on another boot, of `machine`,
+/// or of this one, which a stand-in for macOS's `ioreg` names where the test's
+/// machine has no name of its own.
+fn elsewhere(scene: &Scene, machine: Option<&str>) {
+    let mut found = std::fs::read_dir(records(scene)).expect("the records");
+    let record = found.next().expect("one").expect("read").path();
+    assert!(found.next().is_none(), "premise: one start");
+    let put = |file: &str, said: &str| {
+        crate::fork_lock::write_file(record.join(file), format!("{said}\n")).expect("the record");
+    };
+    put("boot", "00000000-another-boot pid:[1]");
+    if let Some(machine) = machine {
+        put("machine", machine);
+    }
 }
 
 /// Two machines behind one name that share a home: the other has the start's
@@ -227,37 +244,45 @@ fn a_restore_on_a_machine_sharing_the_home_starts_nothing() {
         let _ends = EndsAll(scene);
         let mut app = scene.app();
         scene.tab(&mut app);
-        let (mut manifest, tab) = saved(&mut app);
+        let (manifest, tab) = saved(&mut app);
         crashes(scene, app);
-        let socket = tab.remote.expect("a remote tab").socket;
-        only_there(&socket);
-        // The start as another machine's name for it has it: the record is
-        // there, and no process here is one it names.
-        let (dir, name) = socket.rsplit_once('/').expect("a path");
-        let name = name.trim_end_matches(".sock");
-        let first = if name.starts_with("000000") { "111111" } else { "000000" };
-        let theirs = format!("{first}{}", &name[6..]);
-        let record = records(scene).join(&theirs);
-        std::fs::rename(records(scene).join(name), &record).expect("its record");
-        for file in ["said", "program"] {
-            let Ok(was) = std::fs::read_to_string(record.join(file)) else {
-                continue;
-            };
-            let words = was.split_whitespace().map(|w| match w.parse::<i32>() {
-                Ok(pid) if pid > 1 => "4190001",
-                _ => w,
-            });
-            let now = words.collect::<Vec<_>>().join(" ");
-            crate::fork_lock::write_file(record.join(file), now).expect("the record");
-        }
-        let remote = manifest.projects[0].tabs[0].remote.as_mut();
-        remote.expect("a remote tab").socket = format!("{dir}/{theirs}.sock");
-        std::fs::remove_dir_all(scene.dir.path().join("remote-tabs")).expect("the mark");
+        only_there(&tab.remote.expect("a remote tab").socket);
+        elsewhere(scene, Some("another machine"));
 
         let mut app = scene.app();
         app.restore_session(&manifest);
-        left_alone(scene, &mut app, "isn't the machine this tab's program ran on");
+        left_alone(
+            scene,
+            &mut app,
+            "isn't the machine this tab's program ran on",
+        );
         starts_another_only_when_asked(scene, &mut app, "isn't the machine");
+    });
+}
+
+/// The host restarted, its files kept: every program it had has gone with that
+/// boot, so the tab starts again as after any crash.
+#[test]
+fn a_restarted_hosts_program_starts_again() {
+    let Some(scene) = Scene::new("rt-reboot") else {
+        return;
+    };
+    scene.run(|scene| {
+        let _ends = EndsAll(scene);
+        scene.ssh.put_far("ioreg", "IOPlatformUUID = this machine");
+        let mut app = scene.app();
+        let first = scene.tab(&mut app);
+        let (manifest, tab) = saved(&mut app);
+        crashes(scene, app);
+        kill(jar_of(scene));
+        eventually("the program to end with its jar", || !alive(first));
+        only_there(&tab.remote.expect("a remote tab").socket);
+        elsewhere(scene, None);
+        let mut app = scene.app();
+        app.restore_session(&manifest);
+        lands_jarred(&mut app);
+        scene.start(2);
+        scene.close(&mut app);
     });
 }
 
@@ -286,10 +311,70 @@ fn a_host_that_lost_its_record_starts_nothing() {
     });
 }
 
-/// A program that takes no hangup, its jar killed: `noting`, then a wait.
+/// A start sent and never answered, its host asked again by a name that now
+/// reaches another machine, or another boot: no record there says nothing of
+/// the first.
+#[test]
+fn an_unanswered_start_isnt_sent_again_to_another_machine() {
+    let Some(scene) = Scene::new("rt-unheard-b") else {
+        return;
+    };
+    scene.run(|scene| {
+        let _ends = EndsAll(scene);
+        let mut app = scene.app();
+        scene.tab(&mut app);
+        let (mut manifest, tab) = saved(&mut app);
+        crashes(scene, app);
+        let socket = tab.remote.expect("a remote tab").socket;
+        only_there(&socket);
+        std::fs::remove_dir_all(records(scene)).expect("the far side's records");
+        std::fs::remove_dir_all(scene.dir.path().join("remote-tabs")).expect("the mark");
+        // As a save made before any answer has it, its name another boot's.
+        let (dir, name) = socket.rsplit_once('/').expect("a path");
+        let boot = if name.starts_with("000000") {
+            "111111"
+        } else {
+            "000000"
+        };
+        let tab = &mut manifest.projects[0].tabs[0];
+        tab.program_state = SavedProgramState::Starting;
+        let remote = tab.remote.as_mut().expect("a remote tab");
+        remote.instance = String::new();
+        remote.socket = format!("{dir}/{boot}{}", &name[6..]);
+        let mut app = scene.app();
+        app.restore_session(&manifest);
+        left_alone(scene, &mut app, "has no record of this tab's program");
+    });
+}
+
+/// A program whose end the tab saw is in no doubt, whatever its host has kept:
+/// `^a R` starts it again unasked.
+#[test]
+fn a_program_seen_to_end_restarts_unasked() {
+    let Some(scene) = Scene::new("rt-seen-end") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let first = scene.tab(&mut app);
+        type_into(&mut app, b"\x04");
+        eventually("the program to end", || {
+            app.drain_pane_output();
+            tabs(&mut app).active_mut().try_harvest_exit_status();
+            !alive(first) && tabs(&mut app).active().exit_status().is_some()
+        });
+        std::fs::remove_dir_all(records(scene)).expect("the far side's records");
+        assert!(!restart(&mut app), "asked about a program it saw end");
+        lands_jarred(&mut app);
+        scene.start(2);
+        scene.close(&mut app);
+    });
+}
+
+/// A program that notes itself as `noting` does and takes no hangup.
 fn stubborn(scene: &Scene) -> String {
     format!(
-        "trap \"\" HUP; echo \"$$ $HOME $PWD\" >> {}; while :; do sleep 1; done",
+        "trap \"\" HUP; echo \"$$ $HOME $PWD\" >> {}; exec tail -f /dev/null",
         scene.noted().display()
     )
 }
@@ -338,7 +423,10 @@ fn what_a_killed_jars_program_left_isnt_doubled() {
         let _ends = EndsAll(scene);
         let mut app = scene.app();
         // The one noted is the child, which the shell leaves behind.
-        app.dispatch_command(&format!("tab @rt-leaves sh -c '{}' & wait", stubborn(scene)));
+        app.dispatch_command(&format!(
+            "tab @rt-leaves sh -c '{}' & wait",
+            stubborn(scene)
+        ));
         lands_jarred(&mut app);
         eventually("the child noted", || !scene.starts().is_empty());
         kill(jar_of(scene));

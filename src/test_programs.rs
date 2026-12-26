@@ -559,6 +559,22 @@ pub fn far_side_held(began: &Path, go: &Path, before: &str) -> String {
     )
 }
 
+/// An `ssh` that runs `ssh`, the first remote tab's start sent through it held
+/// until `go` exists, before anything of it goes; the directory `held` says
+/// that it holds one.
+pub fn ssh_holding_a_start(held: &Path, go: &Path, ssh: &Path) -> String {
+    format!(
+        "#!/bin/sh\ncase \"$*\" in *--detach*) if mkdir '{held}' 2>/dev/null; then\n\
+         while [ ! -e '{go}' ]; do [ -d '{dir}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.05; done\n\
+         fi;; esac\nexec '{ssh}' \"$@\"\n",
+        held = held.display(),
+        go = go.display(),
+        dir = go.parent().expect("a directory").display(),
+        test = std::process::id(),
+        ssh = ssh.display(),
+    )
+}
+
 /// A `spyc-jar` that touches `began` (when given) and runs `jar` once `go`
 /// exists, giving up once `go`'s directory or the test process has gone.
 pub fn gated_jar(began: Option<&Path>, go: &Path, jar: &Path) -> String {

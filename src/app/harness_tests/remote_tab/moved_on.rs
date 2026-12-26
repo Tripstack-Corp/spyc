@@ -10,15 +10,8 @@ use crate::handover_fault::Point;
 fn holding_the_first_start(scene: &Scene) -> (PathBuf, PathBuf, PathBuf) {
     let dir = scene.dir.path();
     let (path, began, go) = (dir.join("holding"), dir.join("held"), dir.join("go"));
-    let body = format!(
-        "#!/bin/sh\ncase \"$*\" in *--detach*)\n if mkdir '{held}' 2>/dev/null; then\n  \
-         while [ ! -e '{go}' ] && [ -d '{dir}' ]; do sleep 0.05; done\n fi;;\nesac\n\
-         exec '{ssh}' \"$@\"\n",
-        held = began.display(),
-        go = go.display(),
-        dir = dir.display(),
-        ssh = scene.ssh.client().program.display(),
-    );
+    let ssh = scene.ssh.client().program;
+    let body = crate::test_programs::ssh_holding_a_start(&began, &go, &ssh);
     crate::fork_lock::write_program(&path, body).expect("write the holding ssh");
     (path, began, go)
 }
@@ -177,6 +170,38 @@ fn a_start_sent_as_spyc_hands_over_runs_once() {
     handed_over_with_a_start_held("rt-over-sent", true);
 }
 
+/// A start that has just taken its jar as spyc hands over, not yet the tab's
+/// pane: its connection ends with the others, so the next spyc has the jar.
+#[test]
+fn a_start_that_has_just_taken_its_jar_is_let_go() {
+    let Some(scene) = Scene::new("rt-over-made") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        app.dispatch_command(&format!("tab @rt-over-made {}", scene.noting()));
+        let first = scene.start(1);
+        eventually("its pane, for the loop to take in", || {
+            app.runtime.pane_starts.wait(Duration::from_millis(50))
+        });
+        assert!(tabs(&mut app).active().starting(), "premise: not taken in");
+        let done = app.save_released(Point::DetachSaved).expect("saved");
+        let mut manifest = app.build_manifest();
+        manifest.pid = None;
+        manifest.process_started = None;
+        app.release_jars(done, Point::DetachReleased);
+        let mut next = scene.app();
+        next.restore_session(&manifest);
+        lands_jarred(&mut next);
+        assert_eq!(scene.start(1), first);
+        app.apply_pane_starts();
+        app.see_closes_out("test");
+        assert!(alive(first), "the first spyc ended it as it took it in");
+        scene.close(&mut next);
+        std::mem::forget(app);
+    });
+}
+
 /// A tab that waits for its host as its session is handed over holds up
 /// neither `:detach tab` nor `:detach project`: the next spyc waits for it.
 #[test]
@@ -294,12 +319,68 @@ fn a_copys_remote_tab_names_no_jar_of_the_originals() {
         assert!(copy.restore_far_tab(&tab, Some("another-spyc"), false));
         let (_, held) = saved(&mut copy);
         let remote = held.remote.expect("a remote tab");
-        assert_eq!((remote.host.as_str(), remote.socket.as_str()), ("rt-copy", ""));
+        assert_eq!(
+            (remote.host.as_str(), remote.socket.as_str()),
+            ("rt-copy", "")
+        );
         assert!(!tabs(&mut copy).active().starting(), "a copy started it");
         copy.close_active_tab_now();
         copy.see_closes_out("test");
         assert!(alive(first), "closing the copy's tab ended the original's");
         assert_eq!(scene.start(1), first);
         scene.close(&mut app);
+    });
+}
+
+/// A handed-over tab whose program ran and has gone, nothing left that names
+/// it, isn't started: a handover starts nothing.
+#[test]
+fn a_handed_over_tab_that_names_no_program_starts_none() {
+    let Some(scene) = Scene::new("rt-over-none") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        scene.tab(&mut app);
+        let (mut manifest, _) = saved(&mut app);
+        scene.close(&mut app);
+        manifest.pid = None;
+        manifest.process_started = None;
+        let tab = &mut manifest.projects[0].tabs[0];
+        let remote = tab.remote.as_mut().expect("a remote tab");
+        remote.socket = String::new();
+        remote.instance = String::new();
+        let mut next = scene.app();
+        next.restore_session(&manifest);
+        land(&mut next);
+        assert_eq!(scene.starts().len(), 1);
+        let said = shown(&mut next);
+        assert!(said.contains("ended before this spyc took"), "{said}");
+    });
+}
+
+/// A session is saved as a remote tab opens, before its program runs there: a
+/// spyc killed ahead of its next save has the tab to take back.
+#[test]
+fn a_new_remote_tab_is_saved_as_it_opens() {
+    let Some(scene) = Scene::new("rt-saved") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        app.state.session_id = Some(crate::state::sessions::new_id());
+        app.dispatch_command(&format!("tab @rt-saved {}", scene.noting()));
+        let mut manifest = crate::state::sessions::load_manifests()
+            .into_iter()
+            .find(|m| Some(m.id) == app.state.session_id)
+            .expect("the session saved as the tab opened");
+        assert_eq!(manifest.projects[0].tabs.len(), 1);
+        lands_jarred(&mut app);
+        let first = scene.start(1);
+        crate::remote::ssh::hosts().end(scene.name);
+        tabs(&mut app).active().host.sever_jar();
+        std::mem::forget(app);
+        left_by_a_gone_spyc(&mut manifest);
+        goes_on(scene, &manifest, first);
     });
 }
