@@ -323,7 +323,9 @@ Picks feed into file operations and shell commands, where they become
 - **R** remove selection (with confirmation). The prompt counts
   files inside any selected directory and surfaces the total
   (`remove 2 file(s) + 1 dir(s) (recursive, 40 file(s))? (y/N):`) so the blast
-  radius is visible before you press `y`. Removed items go to the
+  radius is visible before you press `y`. A large folder is counted while the
+  prompt is up, which says `counting its files…` until the total is in; `y`
+  then removes the same files, counted or not. Removed items go to the
   **graveyard** (see below) — recover with `:graveyard` or `:undo`.
 - **+** create a new directory
 - **L** long listing -- aligned table, name first (symlinks as

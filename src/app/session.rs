@@ -9,26 +9,28 @@
 //! Same child-module `impl App` pattern: reads App's private state via the
 //! descendant-module rule. These are all `pub`, called from the run
 //! loop / `commands` / `key_dispatch` / `pager_handler` / `actions`.
-//! The debounced autosave is `session/autosave.rs`, its write on a worker
-//! `session/autosave_worker.rs`.
+//! What a save records is `session/draft.rs`, the debounced autosave
+//! `session/autosave.rs` and its worker `session/autosave_worker.rs`.
 //! Worktree helpers moved to `git_state.rs` and pane-sizing helpers to
 //! `pane_tabs.rs`.
 
 use crate::pane::PaneTabs;
-use crate::pane::tabs::AsGiven;
 use crate::state::History;
-use crate::state::sessions::{ClosedProject, Manifest, SavedProject, SavedTab, SavedVsplit};
+use crate::state::sessions::{ClosedProject, Manifest, SavedProject, SavedTab};
 use crate::ui::line_edit::LineEditor;
 use crate::ui::pager::{self, PagerView};
 
 use super::App;
+use super::navigate::DraftSplit;
 use super::state::{AppState, ProjectId, Side, VsplitMode};
 
 mod autosave;
 mod autosave_worker;
+mod draft;
 
 pub(super) use autosave::Autosave;
 pub(super) use autosave_worker::Autosaved;
+pub(super) use draft::{ConversationClaims, claimed_saved_tab, listed_jar, tab_conversation};
 
 /// Which history the history editor popup lists, edits and runs from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,152 +77,6 @@ pub(super) const NOTHING_LEFT: &str = "no session saved — what it had to resto
 
 /// The most of an unopened tab's command `:session` shows, in columns.
 const COMMAND_SHOWN: usize = 200;
-
-/// The conversation a tab is running, and its name, as a save persists it.
-///
-/// Prefers the tab's PINNED session id — claude's `live_session_id` (set at
-/// restore from the exact `/resume <sid>`) or codex's `codex_session_id` (the
-/// rollout `codex_pin` claimed for it). That's the conversation this pane is
-/// definitively running, so it bypasses the spawn-proximity resolver that
-/// crosses panes restored together. Otherwise falls back to the profile
-/// resolver, whose exit-banner read finds nothing on a *live* tab, since both
-/// agents print their id only on the way out.
-///
-/// Never returns an id in `claimed`. Two tabs pinned to one conversation would
-/// otherwise both save it and both restore into it, which is the collapse this
-/// exists to prevent; `^a F` passes the other tabs' ids for the same reason.
-/// `claude_home` is where a claude tab's conversations are. A tab held for
-/// its prompt runs nothing, so nothing is guessed for it.
-pub(super) fn tab_conversation(
-    tab: &crate::pane::tabs::TabEntry,
-    claimed: &std::collections::HashSet<String>,
-    claude_home: Option<&std::path::Path>,
-) -> (Option<String>, Option<String>) {
-    let profile = tab.info.agent();
-    match tab
-        .info
-        .pinned_session_id()
-        .filter(|id| !claimed.contains(*id))
-        .and_then(|id| profile.validate_live_session_id(&tab.info.cwd, id, claude_home))
-    {
-        Some((id, name)) => (Some(id), name),
-        None if tab.info.held_for_its_prompt || tab.info.came_back_ended => (None, None),
-        None => profile.resolve_resume_target(
-            &tab.pane,
-            &tab.info.cwd,
-            tab.info.agent_epoch_secs(),
-            claimed,
-            claude_home,
-        ),
-    }
-}
-
-/// `t` as a save records it: its conversation, never one in `claimed`, and the
-/// command a restore rebuilds from. `own_claude_home` is spyc's own, where a
-/// claude tab with none of its own keeps its conversations. `^a R` reads a
-/// tab the same way, so a restart resumes what a restore would.
-pub(super) fn saved_tab(
-    t: &crate::pane::tabs::TabEntry,
-    claimed: &std::collections::HashSet<String>,
-    own_claude_home: Option<&std::path::Path>,
-) -> SavedTab {
-    // A shell tab running an agent is saved as its shell:
-    // restore relaunches the command, and the agent's
-    // conversation isn't the shell's to resume.
-    let profile = t.info.launched_agent();
-    let kind = profile.kind();
-    // Read only for claude, the one agent that files under it.
-    let tab_claude_home = (kind == crate::state::sessions::AgentKind::Claude)
-        .then(|| super::claude_home::lookup_for(t, None).tab_own())
-        .flatten();
-    let claude_home = tab_claude_home.as_deref().or(own_claude_home);
-    let (agent_session_id, agent_session_name) = if kind == t.info.agent().kind() {
-        tab_conversation(t, claimed, claude_home)
-    } else {
-        (None, None)
-    };
-    // The sid lives in agent_session_id; baking
-    // --resume / `resume` into `command` would survive
-    // past a resolver miss and pollute the next restore.
-    // A wrapper's command is never edited (#610), nor is a held tab's, which
-    // `^a R` starts as saved (#1848).
-    let saved_command = if t.info.wraps_agent() || t.info.copy_of.is_some() {
-        t.info.command.clone()
-    } else {
-        profile.command_without_resume(&t.info.command)
-    };
-    // A shell reopens where it is now; an agent finds its
-    // conversation by the directory it started in.
-    let cwd = if kind == crate::state::sessions::AgentKind::Other {
-        t.pane
-            .process_id()
-            .and_then(crate::proc_cwd::cwd_for_pid)
-            .unwrap_or_else(|| t.info.cwd.clone())
-    } else {
-        t.info.cwd.clone()
-    };
-    SavedTab {
-        command: saved_command,
-        // Strip any `[exited N]` suffix — that's
-        // runtime display state for a tab whose
-        // child has died, not persistent identity.
-        // Without this, restoring a session that
-        // saw a tab exit at any point shows the
-        // freshly-respawned process tagged with
-        // a stale "exited" suffix.
-        label: crate::pane::tabs::strip_exit_suffix(t.info.label.as_given(AsGiven::SessionSave)),
-        cwd,
-        agent_kind: kind,
-        agent_session_id,
-        agent_session_name,
-        codex_home: t.info.codex_home.clone(),
-        codex_home_unresolved: kind == crate::state::sessions::AgentKind::Codex
-            && t.info.codex_home.is_none(),
-        claude_home: tab_claude_home,
-        claim_owner: t.info.claim_owner.clone(),
-        pane_id: t.info.id.clone(),
-        agent_hint: t.info.agent_hint,
-        unopened: false,
-        jar_socket: listed_jar(t).map(std::path::Path::to_path_buf),
-        live: None,
-        jar_process: (t.pane.host.jar_facts().process)
-            .or_else(|| t.pane.host.forget.left_to_end()?.jar),
-        jar_program: t.pane.saved_program(),
-        program_state: t.pane.program_state(),
-        copy_of: t.info.copy_of.clone(),
-        built_by_spyc: t.info.built_by_spyc,
-    }
-}
-
-/// The jar a save lists for tab `t`: the one its program runs in, or, while
-/// a start that made the tab forget its program is under way, the jar that
-/// start asked for. `spyc/holds` answers from the same, so a jar a save of
-/// this spyc's lists is one this spyc says it holds (#2387).
-pub(super) fn listed_jar(t: &crate::pane::tabs::TabEntry) -> Option<&std::path::Path> {
-    t.pane
-        .jar_socket()
-        .or_else(|| t.pane.host.forget.kept_jar())
-}
-
-/// [`saved_tab`], given none of the conversations `claims` holds for its codex
-/// home, and claiming its own there so no later tab is given it.
-pub(super) fn claimed_saved_tab(
-    t: &crate::pane::tabs::TabEntry,
-    claims: &mut ConversationClaims,
-    own_claude_home: Option<&std::path::Path>,
-) -> SavedTab {
-    let claimed = claims.entry(t.info.codex_home.clone()).or_default();
-    let saved = saved_tab(t, claimed, own_claude_home);
-    if let Some(ref id) = saved.agent_session_id {
-        claimed.insert(id.clone());
-    }
-    saved
-}
-
-/// Conversations already saved for an earlier tab, by the codex home they live
-/// under (see `App::saved_tabs`).
-pub(super) type ConversationClaims =
-    std::collections::HashMap<Option<std::path::PathBuf>, std::collections::HashSet<String>>;
 
 impl App {
     pub fn save_session(&mut self) {
@@ -275,6 +131,11 @@ impl App {
     /// Every save of this session is made from it, once the autosave in flight
     /// has landed, so the saves reach the disk in the order they were made.
     pub(in crate::app) fn build_manifest(&mut self) -> Manifest {
+        self.draft_manifest().read()
+    }
+
+    /// [`Self::build_manifest`], but for what is read of the tabs off the loop.
+    fn draft_manifest(&mut self) -> draft::Draft {
         self.finish_autosave();
         // Stable per-process session id (see `AppState::session_id`) so every
         // save overwrites one `<id>.json`; a fresh one only if it was
@@ -288,10 +149,12 @@ impl App {
             "a save starts in the user's project"
         );
         let users = self.state.active;
-        let mut claims = ConversationClaims::new();
-        let mut projects = Vec::new();
+        let mut earlier = draft::Earlier::default();
+        let (mut projects, mut reads) = (Vec::new(), Vec::new());
         for project in self.open_project_ids() {
-            projects.push(self.in_project(project, |app| app.saved_project(&mut claims)));
+            let (project, tabs) = self.in_project(project, |app| app.draft_project(&mut earlier));
+            projects.push(project);
+            reads.push(tabs);
         }
         let manifest = Manifest {
             version: crate::state::sessions::MANIFEST_VERSION,
@@ -309,8 +172,9 @@ impl App {
             closed_projects: self.state.closed_projects.clone(),
             tasks: self.saved_tasks(),
         };
-        self.state.keeps_session |= manifest.holds_more_than_tasks();
-        manifest
+        let draft = draft::Draft { manifest, reads };
+        self.state.keeps_session |= draft.holds_more_than_tasks();
+        draft
     }
 
     /// Project `id` as closing it keeps it, saved as [`Self::build_manifest`]
@@ -320,12 +184,16 @@ impl App {
     /// in: a save never gives one conversation to two tabs.
     pub(super) fn closed_snapshot(&mut self, id: ProjectId) -> ClosedProject {
         let mut claims = ConversationClaims::new();
-        for other in self.open_project_ids() {
-            if other != id {
-                self.in_project(other, |app| app.saved_tabs(&mut claims));
-            }
+        let mut earlier = draft::Earlier::default();
+        let mut ids = self.open_project_ids();
+        ids.retain(|other| *other != id);
+        for other in ids {
+            let (mut project, reads) =
+                self.in_project(other, |app| app.draft_project(&mut earlier));
+            reads.read_into(&mut project, &mut claims);
         }
-        let project = self.in_project(id, |app| app.saved_project(&mut claims));
+        let (mut project, reads) = self.in_project(id, |app| app.draft_project(&mut earlier));
+        reads.read_into(&mut project, &mut claims);
         ClosedProject {
             closed_secs: crate::sysinfo::epoch_secs(),
             project,
@@ -338,9 +206,21 @@ impl App {
     }
 
     /// The active project as the manifest saves it, column `a`'s directory
-    /// included.
-    fn saved_project(&mut self, claims: &mut ConversationClaims) -> SavedProject {
-        let tabs = self.saved_tabs(claims);
+    /// included, and what is still to be read of its live tabs.
+    ///
+    /// The reads claim each conversation for the first tab that is in it, in
+    /// any project, so each Claude/Codex pane gets a distinct
+    /// `agent_session_id` even when several tabs share a cwd. Without this, the
+    /// resolver's "most-recent JSONL for cwd" fallback handed every Claude pane
+    /// the same ID and they all collapsed onto one conversation at restore.
+    fn draft_project(&self, earlier: &mut draft::Earlier) -> (SavedProject, draft::ProjectReads) {
+        let own_claude_home = self.own_claude_home();
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let (tabs, tab_reads) = tabs.map_or_default(|tabs| {
+            (tabs.tabs().iter())
+                .map(|t| draft::draft_tab(t, own_claude_home.as_deref(), earlier))
+                .unzip()
+        });
         // SPYC-TRAP(partial-restore-keeps-saved-tabs): autosave overwrites the
         // original session, so unopened entries must survive every snapshot.
         let live_active = self
@@ -354,12 +234,12 @@ impl App {
             live_active,
             &self.state.active_project().deferred_tabs,
         );
-        let vsplit = self.saved_vsplit();
+        let (vsplit, right_picks) = self.draft_vsplit().unzip();
         let pane_focused = self.state.pane_focused();
         let left_cwd = self.state.col(Side::Left).listing.dir.clone();
-        let left_column = self.state.saved_column(Side::Left);
+        let (left_column, left_picks) = self.state.draft_column(Side::Left).unzip();
         let project = self.state.active_project();
-        SavedProject {
+        let project = SavedProject {
             id: project.id,
             home: project.home.clone(),
             label: project.label(),
@@ -373,41 +253,26 @@ impl App {
             active_tab,
             agent_hud: project.pane.agent_hud.choice,
             env: project.env.saved(),
-        }
+        };
+        let reads = draft::ProjectReads {
+            tabs: tab_reads,
+            left_picks,
+            right_picks: right_picks.flatten(),
+        };
+        (project, reads)
     }
 
-    /// The active project's live tabs, each with the conversation it runs.
-    ///
-    /// `claims` holds the session IDs already assigned to earlier tabs, in any
-    /// project, so each Claude/Codex pane gets a distinct `agent_session_id`
-    /// even when several tabs share a cwd. Without this, the resolver's
-    /// "most-recent JSONL for cwd" fallback handed every Claude
-    /// pane the same ID and they all collapsed onto one
-    /// conversation at restore.
-    fn saved_tabs(&mut self, claims: &mut ConversationClaims) -> Vec<SavedTab> {
-        let own_claude_home = self.own_claude_home();
-        self.runtime
-            .project_mut()
-            .pane_tabs
-            .as_mut()
-            .map_or_default(|pt| {
-                pt.tabs_mut()
-                    .iter_mut()
-                    .map(|t| claimed_saved_tab(t, claims, own_claude_home.as_deref()))
-                    .collect()
-            })
-    }
-
-    /// The open split, as a save keeps it. While `b` opens, that is what it was
-    /// opened over.
-    pub(super) fn saved_vsplit(&self) -> Option<SavedVsplit> {
+    /// The open split, as a save keeps it, and beside it the picks of the
+    /// commander in it, as `AppState::draft_column` gives them. While `b` opens,
+    /// that is what it was opened over.
+    pub(super) fn draft_vsplit(&self) -> Option<DraftSplit> {
         let view = self.view.project();
         if let Some(before) = &view.before_b {
-            return before.saved();
+            return before.draft();
         }
         let (preview, b) = (view.right_pager.as_ref(), self.state.get_col(Side::Right));
         let shape = self.state.active_project().vsplit;
-        shape.map(|shape| super::navigate::saved_split(shape, preview, b))
+        shape.map(|shape| super::navigate::draft_split(shape, preview, b))
     }
 
     /// Post-TUI exit summary line (`self.exit_summary`) from a just-saved

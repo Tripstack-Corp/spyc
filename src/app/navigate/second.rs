@@ -11,6 +11,7 @@ use crate::app::state::folder::{After, Opening, Seek, Want};
 use crate::app::state::{Commander, Focus, Side, VSplit, VsplitMode};
 use crate::app::vsplit::DEFAULT_VSPLIT_PCT;
 use crate::mcp_cmd::McpResponse;
+use crate::state::Picks;
 use crate::state::sessions::{SavedColumn, SavedVsplit};
 use crate::ui::pager::PagerView;
 
@@ -44,34 +45,42 @@ impl BeforeB {
 
     /// What a save keeps of the split: this, until `b` has opened, since its
     /// folder may never answer.
-    pub fn saved(&self) -> Option<SavedVsplit> {
+    pub fn draft(&self) -> Option<DraftSplit> {
         if let Some(b) = &self.restoring {
-            return Some(SavedVsplit {
+            // Its picks are in it already, as they were saved.
+            let split = SavedVsplit {
                 right_cwd: Some(b.dir.clone()),
                 right_column: b.column.clone(),
-                ..saved_split(b.shape, None, None)
-            });
+                ..draft_split(b.shape, None, None).0
+            };
+            return Some((split, None));
         }
         let (preview, b) = (self.preview.as_ref(), self.commander.as_ref());
-        self.shape.map(|shape| saved_split(shape, preview, b))
+        self.shape.map(|shape| draft_split(shape, preview, b))
     }
 }
 
+/// A split as a save keeps it, and the picks still to be sorted into its
+/// column.
+pub(in crate::app) type DraftSplit = (SavedVsplit, Option<Picks>);
+
 /// A split's shape and its content: a second commander's folder (`b`, reopened
 /// on a restore) or a previewed file. The two are mutually exclusive.
-pub(in crate::app) fn saved_split(
+pub(in crate::app) fn draft_split(
     shape: VSplit,
     preview: Option<&PagerView>,
     b: Option<&Commander>,
-) -> SavedVsplit {
-    SavedVsplit {
+) -> DraftSplit {
+    let (right_column, picks) = b.and_then(Commander::draft).unzip();
+    let split = SavedVsplit {
         width_pct: shape.width_pct,
         full_height: matches!(shape.mode, VsplitMode::FullHeight),
         focus_right: matches!(shape.focus, Side::Right),
         preview_path: preview.and_then(|p| p.source_path.clone()),
         right_cwd: b.map(|b| b.listing.dir.clone()),
-        right_column: b.and_then(Commander::saved),
-    }
+        right_column,
+    };
+    (split, picks)
 }
 
 /// How column `b` is to be opened.

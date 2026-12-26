@@ -139,6 +139,7 @@ impl App {
             learned: crate::state::Learned::load(),
             hints_off: false,
             pending_delete_preview: None,
+            removals_asked: 0,
             graveyard: Vec::new(),
             scope_registry: Vec::new(),
             codex_recovery: std::collections::HashMap::new(),

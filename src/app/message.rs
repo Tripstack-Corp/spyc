@@ -243,6 +243,11 @@ pub enum Wake {
     /// `runtime.ignored_events`. Payloadless, same shape as `JumpDefault`;
     /// `drop_gitignored_fs_events` drains it in the pre-recv scan.
     IgnoredEvents,
+    /// A worker looked at the shell tabs whose looks were due
+    /// (`App::settle_shell_agents`), and what it saw landed on
+    /// `runtime.shell_looks`. Payloadless, same shape as `JumpDefault`; that
+    /// settle drains it.
+    ShellAgents,
     /// A terminal attached to spyc's own jar, or left it. Payloadless:
     /// `settle_own_jar` reads which at the loop's top.
     OwnJar,

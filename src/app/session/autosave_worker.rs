@@ -1,6 +1,6 @@
-//! The debounced autosave's write, on a worker of its own (#2101): each save
-//! syncs, which takes as long as the disk does, and the loop reads no key
-//! meanwhile.
+//! The debounced autosave's worker (#2101): it reads what the loop's draft
+//! leaves open (`draft.rs`), then writes the save, which syncs. Each takes as
+//! long as the disk does, and the loop reads no key meanwhile.
 //!
 //! One autosave is in flight at a time. A change due while one is waits for it
 //! to land, whose wake brings [`App::settle_autosave`] round again. Every other
@@ -29,7 +29,7 @@ impl App {
             self.note_session_saved();
             return;
         };
-        let manifest = self.build_manifest();
+        let draft = self.draft_manifest();
         let landed = self
             .runtime
             .autosaves
@@ -37,6 +37,7 @@ impl App {
         spawn_worker(
             landed,
             move || {
+                let manifest = draft.read();
                 crate::pause::at_once_made("autosave.writing");
                 crate::state::sessions::save_session_in(&dir, &manifest).map(|()| manifest)
             },

@@ -442,6 +442,15 @@ impl App {
         landed
     }
 
+    /// The open split as a save has it, its column's picks sorted in.
+    pub(crate) fn saved_vsplit(&self) -> Option<crate::state::sessions::SavedVsplit> {
+        let (mut split, picks) = self.draft_vsplit()?;
+        if let (Some(column), Some(picks)) = (split.right_column.as_mut(), picks) {
+            column.picks = picks.sorted();
+        }
+        Some(split)
+    }
+
     /// Open a `cat` tab in project `id`, as that project's keyboard would, and
     /// return the tab's pane id.
     pub(crate) fn open_tab_in_project(

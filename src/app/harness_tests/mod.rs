@@ -576,6 +576,7 @@ mod jar_upgrade_which;
 mod jump_default;
 mod kitty_keys;
 mod list_double_click;
+mod loop_reads;
 mod manifest_v2;
 mod many_agents;
 mod mcp;

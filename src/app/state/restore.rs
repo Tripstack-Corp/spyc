@@ -2,6 +2,7 @@
 //! what a column showed in its directory (its cursor, picks and filter).
 
 use crate::app::View;
+use crate::state::Picks;
 use crate::state::sessions::{SavedColumn, SavedTab};
 use std::hash::{Hash, Hasher};
 
@@ -10,30 +11,29 @@ use super::{AppState, Side};
 
 impl Commander {
     /// What the column shows in its directory, as a save keeps it: the file
-    /// under its cursor, its picks, sorted, and its filter. `None` when there is
-    /// nothing to keep.
-    pub fn saved(&self) -> Option<SavedColumn> {
+    /// under its cursor and its filter, and beside them its picks, which the
+    /// save has yet to sort into it. `None` when there is nothing to keep.
+    pub fn draft(&self) -> Option<(SavedColumn, Picks)> {
         let cursor = (self.view == View::Dir)
             .then(|| self.rows.get(self.cursor.index))
             .flatten()
             .and_then(|row| row.path.file_name())
             .map(std::path::PathBuf::from);
-        let mut picks: Vec<_> = self.picks.iter().cloned().collect();
-        picks.sort();
         let saved = SavedColumn {
             cursor,
-            picks,
+            picks: Vec::new(),
             filter: self.temp_filter.clone(),
         };
-        (saved != SavedColumn::default()).then_some(saved)
+        let any = saved != SavedColumn::default() || !self.picks.is_empty();
+        any.then(|| (saved, self.picks.clone()))
     }
 }
 
 impl AppState {
-    /// [`Commander::saved`] for column `side`. `None` when there is no such
+    /// [`Commander::draft`] for column `side`. `None` when there is no such
     /// column.
-    pub fn saved_column(&self, side: Side) -> Option<SavedColumn> {
-        self.get_col(side)?.saved()
+    pub fn draft_column(&self, side: Side) -> Option<(SavedColumn, Picks)> {
+        self.get_col(side)?.draft()
     }
 
     /// Put back what column `side` showed in its directory, once it is there
@@ -92,17 +92,10 @@ impl AppState {
     }
 
     /// What of column `side` a save keeps that the autosave watches for: its
-    /// picks and filter. Not its cursor, which moves with every key. The
-    /// picks are a set in no order, so each is hashed alone and the hashes
-    /// summed: no sorted copy of them on every pass of the loop.
+    /// picks and filter. Not its cursor, which moves with every key.
     pub fn hash_column(&self, side: Side, hasher: &mut impl Hasher) {
         if let Some(col) = self.get_col(side) {
-            let picks = col.picks.iter().fold(0u64, |sum, pick| {
-                let mut one = std::collections::hash_map::DefaultHasher::new();
-                pick.hash(&mut one);
-                sum.wrapping_add(one.finish())
-            });
-            (col.picks.len(), picks).hash(hasher);
+            col.picks.fingerprint().hash(hasher);
             col.temp_filter.hash(hasher);
         }
     }
