@@ -324,4 +324,4 @@ Two issues without a milestone sit close to this work. [#2604](https://github.co
 - It is six slices through starting, quitting, restoring and upgrading, each with a refuter, in the same code as remote tabs.
 - On macOS 27, quitting the terminal app may end jars as well ([#1867](https://github.com/Tripstack-Corp/spyc/issues/1867)). If so, it gains nothing in the case that prompted it.
 
-**Decided: not in 3.1.** The programs that matter already survive, and anyone who wants the rest has it now: press `^d` once, then `spyc attach`, and that session stays in its jar from then on. Check [#1867](https://github.com/Tripstack-Corp/spyc/issues/1867) during 3.1, and look again for 3.2 if people still lose sessions.
+**Decided: not in 3.1, and the first work of 3.2.** It is a larger change to how spyc starts, so it has a release of its own to settle in. Until then, press `^d` once and then `spyc attach`: that session stays in its jar from then on. Before 3.2 starts, check [#1867](https://github.com/Tripstack-Corp/spyc/issues/1867) and measure the costs above on a real build.
