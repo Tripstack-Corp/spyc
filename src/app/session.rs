@@ -1195,6 +1195,7 @@ mod tests {
 
     const MINE: &str = "11111111-1111-4111-8111-111111111111";
     const OTHER: &str = "22222222-2222-4222-8222-222222222222";
+    const THIRD: &str = "33333333-3333-4333-8333-333333333333";
     const SPAWN: u64 = 1_800_000_000;
 
     /// One claude tab in `cwd`, spawned at [`SPAWN`] and pinned to `pin`.
@@ -1433,6 +1434,73 @@ mod tests {
             let mut app = claude_app(project, claude);
             claude_tab(&mut app, project, None);
             assert_eq!(saved_conversation(&mut app).as_deref(), Some(MINE));
+        });
+    }
+
+    /// Have the newest tab print `line`, as an agent that ends does, and wait
+    /// until its pane holds it.
+    fn prints(app: &mut App, line: &str) {
+        let tabs = app.runtime.project_mut().pane_tabs.as_mut();
+        let entry = tabs.expect("a tab").tabs_mut().last_mut().expect("a tab");
+        let typed = format!("{line}\n");
+        entry.pane.send_bytes(typed.as_bytes()).expect("typed");
+        crate::patience::until_seen(
+            "the line in the pane",
+            Duration::from_millis(10),
+            || entry.pane.recent_lines(50).iter().any(|l| l.trim() == line),
+            String::new,
+        );
+    }
+
+    /// An agent that ended says which conversation was its own, and nothing
+    /// else does once its record is gone: neither a save nor an autosave gives
+    /// the tab the newest one in the folder instead.
+    #[test]
+    fn an_ended_claude_tab_saves_the_conversation_it_printed() {
+        with_claude_home(|project, claude| {
+            claude_transcript(claude, project, MINE, SPAWN + 40);
+            claude_transcript(claude, project, OTHER, SPAWN + 50);
+            let mut app = claude_app(project, claude);
+            claude_tab(&mut app, project, None);
+            assert_eq!(
+                saved_conversation(&mut app).as_deref(),
+                Some(OTHER),
+                "premise: the newest is what is left to guess"
+            );
+            prints(&mut app, &format!("claude --resume {MINE}"));
+            assert_eq!(saved_conversation(&mut app).as_deref(), Some(MINE));
+            app.state.session_id = Some(7);
+            app.start_autosave();
+            app.finish_autosave();
+            let saved = crate::state::sessions::load_manifests().remove(0);
+            let id = saved.projects[0].tabs[0].agent_session_id.as_deref();
+            assert_eq!(id, Some(MINE), "the autosave");
+        });
+    }
+
+    /// Two tabs pinned to one conversation: the second is saved with what it
+    /// printed, as its pin is the first one's.
+    #[test]
+    fn a_tab_whose_pin_is_an_earlier_tabs_saves_the_conversation_it_printed() {
+        with_claude_home(|project, claude| {
+            for (sid, at) in [(MINE, 40), (OTHER, 50)] {
+                claude_transcript(claude, project, sid, SPAWN + at);
+            }
+            claude_transcript(claude, project, THIRD, SPAWN + 60);
+            let mut app = claude_app(project, claude);
+            claude_tab(&mut app, project, Some(MINE));
+            claude_tab(&mut app, project, Some(MINE));
+            prints(&mut app, &format!("claude --resume {OTHER}"));
+            let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+            let info = &mut tabs.tabs_mut()[1].info;
+            info.command = "claude".into();
+            info.cwd = project.to_path_buf();
+            info.spawn_epoch_secs = SPAWN;
+            info.live_session_id = Some(MINE.into());
+            let saved = app.build_manifest();
+            let ids = saved.projects[0].tabs.iter();
+            let ids: Vec<_> = ids.map(|tab| tab.agent_session_id.as_deref()).collect();
+            assert_eq!(ids, [Some(MINE), Some(OTHER)]);
         });
     }
 
