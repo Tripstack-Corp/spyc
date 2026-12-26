@@ -59,7 +59,7 @@ pub(super) fn projects(base: &Path, names: &[&str], width: u16) -> (App, Vec<Pro
 }
 
 /// One frame at the App's own size.
-fn draw(app: &mut App) -> Buffer {
+pub(super) fn draw(app: &mut App) -> Buffer {
     let (width, height) = app.view.term_size;
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|f| app.render(f)).unwrap();
@@ -1068,7 +1068,7 @@ fn drawn_labels(cells: &[Cell]) -> (usize, Vec<(usize, usize)>) {
 fn every_cell_of_a_drawn_chip_goes_to_its_project_and_no_other_does() {
     with_mouse(|base| {
         let names = ["alpha", "bravo", "charlie", "delta"];
-        for (width, collapsed) in [(160, false), (120, false), (60, true), (30, false)] {
+        for (width, collapsed) in [(160, false), (120, false), (50, true), (30, false)] {
             let dir = base.join(width.to_string());
             let (mut app, ids) = projects(&dir, &names, width);
             let (y, cells) = bar(&mut app);

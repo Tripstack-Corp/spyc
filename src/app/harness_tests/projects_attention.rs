@@ -20,9 +20,13 @@ use crate::pane::AgentActivity;
 const BLOCKED_RED: Color = Color::Rgb(0xF7, 0x76, 0x8E);
 
 /// `xproj`, `yproj`, `zproj` and `vproj` open in that order, the user in `y`,
-/// the session named.
+/// the session named. They are past their first menu, so no `. menu` takes
+/// room on the bar at some widths and not at others.
 fn with_four(test: impl FnOnce(&mut Many)) {
-    with_projects(&["xproj", "yproj", "zproj", "vproj"], 1, test);
+    with_projects(&["xproj", "yproj", "zproj", "vproj"], 1, |t| {
+        t.app.state.learned.menu_seen = true;
+        test(t);
+    });
 }
 
 /// The frame drawn `w` columns wide.
@@ -235,7 +239,7 @@ fn a_narrow_bar_collapses_the_chips_together() {
             let every = "xproj ■ \u{e0b0} yproj   \u{e0b0} zproj ● \u{e0b1} vproj";
             assert!(wide.contains(every), "{wide}");
         }
-        let text = bar(&mut t.app, 60);
+        let text = bar(&mut t.app, 51);
         assert!(text.contains("yproj 2/4 ■"), "{text}");
         assert!(!text.contains("vproj") && !text.contains("+1"), "{text}");
     });
@@ -278,7 +282,7 @@ fn the_bar_holds_its_place_as_a_projects_agent_changes() {
 fn a_narrower_bar_collapses_the_others() {
     with_four(|t| {
         narrowing(t);
-        let buf = draw(&mut t.app, 60);
+        let buf = draw(&mut t.app, 51);
         let text = row(&buf, 0);
         assert!(text.contains("yproj 2/4 ■"), "{text}");
         assert!(!text.contains("xproj"), "{text}");
@@ -294,7 +298,7 @@ fn a_narrower_bar_collapses_the_others() {
 fn the_narrowest_bar_still_shows_a_project_is_blocked() {
     with_four(|t| {
         narrowing(t);
-        for (w, label) in [(36, "yproj"), (24, "y\u{2026}oj")] {
+        for (w, label) in [(30, "yproj"), (15, "y\u{2026}oj")] {
             let buf = draw(&mut t.app, w);
             let text = row(&buf, 0);
             assert!(text.contains(&format!("{label} ■")), "{w}: {text}");
