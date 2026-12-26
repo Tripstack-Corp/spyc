@@ -302,6 +302,21 @@ fn expand_tabs(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A source file with hidden characters in it opens with them in its
+    /// lines, highlighted or not, so a copy is the file's own text.
+    #[test]
+    fn a_files_hidden_characters_are_in_a_copy_of_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let text = "let a = 1; // \u{202E}x\u{2066}\nlet b\u{200B} = \"1\r2\";\n";
+        for name in ["a.rs", "a.unknown"] {
+            let path = tmp.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            let theme = crate::ui::theme::Theme::default();
+            let view = super::build_pager_view(&path, &theme, true, Some(80)).unwrap();
+            assert_eq!(view.save_content(), text, "{name}");
+        }
+    }
+
     /// The state root swapped for a link after spyc's start checked and held
     /// it, the folder it leads to holding another file at a member's staged
     /// place: the pager shows the checked root's copy.
