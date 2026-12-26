@@ -65,17 +65,28 @@ pub(super) fn of_asked(
     if let Some(ended) = to_restore(&mine, None) {
         return Some(said(Some(&ended)));
     }
-    let bound = super::named_elsewhere(&super::this_users_sessions(), &mine[0].name, None);
-    (mine[0].running() && !bound).then(|| {
-        format!(
-            "{name} is open in another terminal: `^d` there leaves it running for `spyc attach`"
-        )
-    })
+    super::plain::open_in_a_terminal(&mine[0]).then(|| is_open(&name))
+}
+
+/// That the session `name` is open in a terminal, and what takes it from there.
+fn is_open(name: &str) -> String {
+    format!(
+        "{name} is open in another terminal, or one whose link hangs: `spyc attach -d {name}` \
+         takes it from there, as `^d` there does"
+    )
+}
+
+/// With no session `asked` for, the newest of `manifests` open in a terminal,
+/// and what takes it from there.
+pub(super) fn open_hint(manifests: &[Manifest], asked: Option<&str>) -> Option<String> {
+    let open = |m: &&Manifest| !m.saved_elsewhere() && super::plain::open_in_a_terminal(m);
+    let one = manifests.iter().filter(|_| asked.is_none()).find(open)?;
+    Some(is_open(&spyc_jar::clean::shown_name(&one.name)))
 }
 
 /// Whether `manifest` is the session `asked` for, as typed or as `:name`
 /// spells it.
-fn named(manifest: &Manifest, asked: &str) -> bool {
+pub(super) fn named(manifest: &Manifest, asked: &str) -> bool {
     manifest.name == asked
         || crate::state::session_names::normalize(asked).is_some_and(|s| s == manifest.name)
 }

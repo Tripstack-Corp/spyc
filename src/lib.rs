@@ -260,12 +260,18 @@ struct Cli {
 
 #[derive(clap::Subcommand, Debug)]
 enum Sub {
-    /// Attach this terminal to a session that runs in a jar of its own. With
-    /// no name, the one running, or a choice of several. A session attached
-    /// in another terminal moves to this one.
+    /// Attach this terminal to a session. With no name, the one running in
+    /// the background, or a choice of several; with none there, the one whose
+    /// terminal has closed. A session attached in another terminal moves to
+    /// this one. One never detached moves only with `-d`.
     Attach {
         /// The session's name, as spyc shows it (e.g. `CORIANDER_CLOVE`).
         name: Option<String>,
+        /// Take a session that was never detached from the terminal it is open
+        /// in, as `^d` there would, and say so there. A terminal whose SSH
+        /// link hangs, or whose computer sleeps, still counts as open.
+        #[arg(short, long)]
+        detach: bool,
         /// Attach from inside spyc too: a pane, or a shell a spyc started,
         /// which would show the session inside itself.
         #[arg(long)]
@@ -315,8 +321,12 @@ fn cwd_file_target(cli: &Cli, env: Option<&OsStr>, launch_dir: &Path) -> Option<
 /// none was asked for.
 fn run_setup_command(cli: &Cli) -> Option<Result<()>> {
     match &cli.sub {
-        Some(Sub::Attach { name, force }) => {
-            return Some(pane::jar::attach::run(name.as_deref(), *force));
+        Some(Sub::Attach {
+            name,
+            detach,
+            force,
+        }) => {
+            return Some(pane::jar::attach::run(name.as_deref(), *detach, *force));
         }
         Some(Sub::Shutdown { name, yes }) => {
             return Some(pane::jar::shutdown::run(name.as_deref(), *yes));
@@ -665,8 +675,12 @@ fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
     // restore error is deferred so teardown still runs unconditionally (pane
     // children are always SIGTERM-graced on exit).
     let lost = App::lost_its_terminal(&result);
+    let taken = app.taken_from_here().filter(|_| !lost);
     let restore = if lost {
         terminal::restore_screen(terminal)
+    } else if let Some((said, typed)) = &taken {
+        terminal::taken::leave(said, *typed);
+        Ok(())
     } else {
         restore_terminal(terminal)
     };
@@ -681,7 +695,9 @@ fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
     }
     if let Some(handover) = app.take_handover() {
         mcp::stop_status_trace();
-        let _ = stderr_capture::finish();
+        if taken.is_none() {
+            let _ = stderr_capture::finish();
+        }
         fs::ops::end_running();
         // Whatever the terminal answered: a session not handed over ends its
         // tabs as they drop.

@@ -11,6 +11,7 @@ pub mod looks;
 pub mod named;
 pub mod reply_strings;
 pub mod stranded;
+pub mod taken;
 mod typed_early;
 
 use std::io;

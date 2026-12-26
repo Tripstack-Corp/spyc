@@ -32,10 +32,12 @@
 
 mod adopted_name;
 mod argv;
+mod taken;
 mod unjarred;
 mod unread;
 mod unwritten;
 pub(super) use argv::handover_argv;
+pub use argv::taken_argv;
 use argv::{HANDED_OVER_BY, HANDED_OVER_SESSION};
 pub(super) use unjarred::Unjarred;
 #[cfg(test)]
@@ -68,6 +70,8 @@ pub struct Handover {
     pub exe: std::path::PathBuf,
     /// The session saved as released, which letting the jars go needs.
     pub saved: SavedReleased,
+    /// Who took the session from another terminal (`spyc attach -d`).
+    pub taken: Option<taken::Taken>,
 }
 
 /// Proof that the session was saved as no running spyc's, synced: only
@@ -194,12 +198,12 @@ impl App {
     pub(super) fn prepare_handover(&mut self) {
         let _step = crate::handover_fault::step();
         let Some(mut name) = self.state.session_name.clone() else {
-            return;
+            return self.not_taken("its session has no name");
         };
         if self.runtime.handover_state.held() {
             self.state
                 .flash_info(format!("detach: {name}'s jar is starting"));
-            return;
+            return self.not_taken("it is detaching already");
         }
         self.runtime
             .handover_state
@@ -366,11 +370,13 @@ impl App {
             self.runtime.handover_state.names_taken = 0;
             self.runtime.handover_state.first_name = None;
             self.runtime.released = true;
+            let taken = self.taken_to(&name);
             self.runtime.handover_state.handover = Some(Handover {
                 name,
                 in_place: false,
                 exe,
                 saved,
+                taken,
             });
             self.state.should_quit = true;
         }
@@ -468,8 +474,9 @@ impl App {
         }
         self.keep_session();
         let unsaved = self.say_unsaved().map_or_default(|why| format!("; {why}"));
-        self.state
-            .flash_error(format!("{}{unsaved}", refused_detach(e)));
+        let said = format!("{}{unsaved}", refused_detach(e));
+        self.not_taken(&said);
+        self.state.flash_error(said);
     }
 
     /// The session saved again as this spyc's, after a handover that stayed.
@@ -542,6 +549,7 @@ impl App {
                     in_place: true,
                     exe: at.path,
                     saved,
+                    taken: None,
                 });
                 self.state.should_quit = true;
             }
@@ -570,6 +578,7 @@ impl App {
             in_place,
             exe,
             saved,
+            taken: _,
         } = handover;
         let released = if *in_place {
             Point::UpgradeReleased
@@ -841,7 +850,11 @@ impl App {
             |m| m.saved_elsewhere() || m.running_in(&sessions, Some(&socket)),
         ) else {
             // No one is here to ask about a session saved elsewhere (#1848).
-            if let Some(saved) = manifests
+            let handed = self.runtime.handed_save;
+            if handed.is_some_and(|id| manifests.iter().any(|m| m.id == id && m.running())) {
+                self.state
+                    .flash_error(format!("{name} wasn't restored: another spyc has it open"));
+            } else if let Some(saved) = manifests
                 .iter()
                 .filter(|m| (m.name == name || m.name == address) && m.saved_elsewhere())
                 .max_by_key(|m| m.epoch_secs)
@@ -882,6 +895,7 @@ impl App {
                 message: serde_json::json!({ "archives": self.unwritten_named() }).to_string(),
             },
             McpCommand::Upgrade => self.accept_upgrade(),
+            McpCommand::Detach { ask } => self.accept_detach(ask),
             _ => McpResponse::Error {
                 message: "no spyc asks another for this".into(),
             },
@@ -905,8 +919,8 @@ impl App {
     ) -> crate::mcp_cmd::McpResponse {
         use crate::mcp_cmd::McpResponse;
         let why = match (&self.runtime.own_jar, refused) {
-            (None, _) => "this spyc runs in no session jar of its own",
-            (Some(_), Some(why)) => why,
+            (_, Some(why)) => why,
+            (None, None) => "this spyc runs in no session jar of its own",
             (Some(_), None) if token.is_none() => "it carries no token",
             (Some(jar), None) => {
                 return McpResponse::Ok {
@@ -967,6 +981,7 @@ mod tests {
                 in_place: true,
                 exe: std::path::PathBuf::from("/nowhere/spyc"),
                 saved: SavedReleased { id: 2217 },
+                taken: None,
             });
             let (say, answer) = crate::mcp_cmd::ReleaseAnswer::new(None);
             let told = app.release_session(answer);

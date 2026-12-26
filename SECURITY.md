@@ -311,6 +311,10 @@ it), `spyc/release` lets the session go to another spyc (`:attach project`),
 and `spyc/upgrade` moves it to a newer install (`spyc attach` offers it).
 A fourth, `spyc/unwritten`, only asks: which archives have unwritten
 changes, for `spyc shutdown`'s question to name.
+A spyc that runs straight in its terminal takes another request,
+`spyc/detach`: `spyc attach -d` has it hand its session to a jar, as `^d`
+does. It takes that only with a token it made as it started, kept in a file
+only you can read, and the terminal the session leaves says who took it.
 What this protects against, plainly: a spyc that doesn't run in a session
 jar of its own takes none of the four, whatever they carry, and a caller
 without the session's token is refused. The session's jar checks the token

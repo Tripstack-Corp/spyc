@@ -81,6 +81,8 @@ use super::place::{SocketState, socket_state, this_users_sessions, tokens_dir};
 use crate::state::sessions::Manifest;
 
 mod offer;
+/// A session that was never detached.
+mod plain;
 mod restart;
 mod way_on;
 
@@ -99,6 +101,9 @@ pub(super) const TAKEOVER_WAIT: Duration = Duration::from_secs(20);
 /// can't reach and that doesn't say it is restarting ([`Wait`]), before it
 /// ends unattached. A spyc's start, not a wait on a jar.
 const UPGRADE_WAIT: Duration = Duration::from_secs(20);
+
+const NEEDS_A_TERMINAL: &str =
+    "`spyc attach` needs a terminal to attach: over SSH, `ssh -t HOST spyc attach` gives it one";
 
 /// How often a takeover looks at the jar while it waits.
 const TAKEOVER_POLL: Duration = Duration::from_millis(50);
@@ -125,33 +130,28 @@ pub struct Running {
 
 /// `spyc attach [NAME]`: attach to the session `name`, or the one running,
 /// until this terminal detaches or spyc quits.
-pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
+/// `detach` takes one never detached from the terminal it is open in.
+pub fn run(name: Option<&str>, detach: bool, force: bool) -> anyhow::Result<()> {
     if !force && let Some(why) = inside_spyc_here() {
         anyhow::bail!(
             "{why}: attaching here would show spyc inside itself. `spyc attach --force` attaches anyway"
         );
     }
     let running = running_in(&this_users_sessions())?;
-    let chosen = match choose(&running, name)
-        .map_err(|why| anyhow::Error::msg(or_restore(why, &running, name, restorable)))?
-    {
-        Some(one) => one.clone(),
-        None => ask(
-            &running,
-            "Attach to which? ",
-            &mut std::io::stdin().lock(),
-            &mut std::io::stderr(),
-        )?
-        .clone(),
+    let chosen = match choose(&running, name) {
+        Ok(Some(one)) => one.clone(),
+        Ok(None) => {
+            let input = &mut std::io::stdin().lock();
+            ask(&running, "Attach to which? ", input, &mut std::io::stderr())?.clone()
+        }
+        Err(why) => plain::taken(name, detach)?
+            .ok_or_else(|| anyhow::Error::msg(or_restore(why, &running, name, restorable)))?,
     };
     let token = super::tokens::load_in(&tokens_dir()?, &chosen.socket)
         .ok_or_else(|| anyhow::Error::msg(no_token("attach", &chosen)))?;
     // Before the takeover, which would end another terminal's client for one
     // that can't attach (#2194).
-    anyhow::ensure!(
-        std::io::stdin().is_terminal(),
-        "`spyc attach` needs a terminal to attach: over SSH, `ssh -t HOST spyc attach` gives it one"
-    );
+    anyhow::ensure!(std::io::stdin().is_terminal(), "{NEEDS_A_TERMINAL}");
     follow_this_agent(&chosen.address);
     // Before the takeover: an attach that ends here leaves the attached
     // client be, and a client attached during the wait is taken over.
@@ -744,6 +744,7 @@ fn or_restore(
         return why;
     }
     let way_on = restore_hint(&restorable(&saved))
+        .or_else(|| way_on::open_hint(&saved, asked))
         .unwrap_or_else(|| way_on::said(way_on::to_restore(&saved, asked).as_deref()));
     format!("{why}; {way_on}")
 }

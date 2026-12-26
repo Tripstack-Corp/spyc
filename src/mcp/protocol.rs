@@ -23,6 +23,7 @@ use super::deadline::{READ_TOOL_TIMEOUT, REPLY_BUDGETS_META, published_budgets, 
 use super::framing::{
     send_as_is, send_error, send_file_bytes, send_result, send_tool_error, send_tool_result,
 };
+use super::let_go::{self, DETACH_METHOD};
 use super::readers::{
     claim_worktree_result, effective_root, git_diff_reply, git_log_json, git_status_json,
     grep_matches_to_json, is_in_mount, list_worktrees_json, read_context_or_empty,
@@ -178,7 +179,7 @@ pub(super) const BEHIND_METHOD: &str = "spyc/behind";
 /// paths, answered `{"holds": [bool, …]}`.
 pub(super) const HOLDS_METHOD: &str = "spyc/holds";
 
-fn tell(tx: &std::sync::mpsc::Sender<McpRequest>, command: McpCommand) {
+pub(super) fn tell(tx: &std::sync::mpsc::Sender<McpRequest>, command: McpCommand) {
     let (reply_tx, _) = std::sync::mpsc::channel();
     let _ = tx.send(McpRequest {
         command,
@@ -381,6 +382,7 @@ pub(super) fn dispatch_for(
             let conn = (caller.socket.as_ref()).and_then(|s| s.try_clone().ok());
             control::request(w, &id, method, &parsed["params"], cmd_tx, conn)
         }
+        DETACH_METHOD => let_go::request(w, &id, &parsed["params"], cmd_tx, caller.socket.as_ref()),
         _ => send_error(w, id, -32601, &format!("Method not found: {method}")),
     }
 }
@@ -948,6 +950,7 @@ mod tests {
             SHUTDOWN_METHOD,
             UNWRITTEN_METHOD,
             UPGRADE_METHOD,
+            DETACH_METHOD,
             HOSTILE,
         ];
         let params = json!({

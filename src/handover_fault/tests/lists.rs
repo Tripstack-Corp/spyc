@@ -834,6 +834,16 @@ pub(super) const DATA_TRAITS: &[&str] = &[
 /// a token, a session jar's socket and name, or a jar's connection.
 pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     (
+        "src/mcp/let_go.rs",
+        "make_token",
+        "the token `spyc attach -d` sends, which every spyc makes for itself as it starts to listen",
+    ),
+    (
+        "src/mcp/let_go.rs",
+        "forget_token",
+        "the token `spyc attach -d` sends, which every spyc makes for itself as it starts to listen",
+    ),
+    (
         "src/terminal.rs",
         "own_terminal",
         "opens spyc's terminal again for the signal teardown's restore: a terminal, no file a handover writes",

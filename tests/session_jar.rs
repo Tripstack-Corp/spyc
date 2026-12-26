@@ -2951,6 +2951,8 @@ mod copy_cut_short;
 mod late_reply;
 #[path = "session_jar/name_let_go.rs"]
 mod name_let_go;
+#[path = "session_jar/never_detached.rs"]
+mod never_detached;
 #[path = "session_jar/other_terminal.rs"]
 mod other_terminal;
 #[path = "session_jar/own_jar.rs"]

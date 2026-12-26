@@ -36,10 +36,17 @@ pub(super) enum BackFrom<'a> {
 
 impl<'a> BackFrom<'a> {
     /// What `manifest`'s tabs come back from, `copy_of` when it is a copy.
-    pub(super) const fn of(manifest: &Manifest, copy_of: Option<&'a CopyOf>) -> Self {
+    /// `handed` is the save this spyc was started to take: a handover's too
+    /// when its spyc went without one, its terminal closed (`spyc attach`).
+    pub(super) const fn of(
+        manifest: &Manifest,
+        copy_of: Option<&'a CopyOf>,
+        handed: Option<u64>,
+    ) -> Self {
         match copy_of {
             Some(copy) => Self::Copy(copy),
             None if manifest.handed_over() => Self::Handover,
+            None if matches!(handed, Some(id) if id == manifest.id) => Self::Handover,
             None => Self::Save,
         }
     }

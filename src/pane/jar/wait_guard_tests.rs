@@ -45,7 +45,17 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 51] = [
+    const SHORTER: [(&str, &str, &str); 53] = [
+        (
+            "src/pane/jar/attach/plain.rs",
+            "ENDING_WAIT",
+            "a plain spyc's process ending, not a jar: running out takes its session for open, and nothing is taken",
+        ),
+        (
+            "src/pane/jar/attach/plain.rs",
+            "MOVED_WAIT",
+            "a session's jar to show at its name: running out attaches nothing and says to attach again",
+        ),
         (
             "src/pane/jar/attach.rs",
             "TERM_GRACE",

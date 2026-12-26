@@ -139,6 +139,11 @@ pub(super) struct HandoverState {
     pub(super) name_hold: Option<crate::state::name_hold::NameHold>,
     /// A handover, for `lib.rs` once the loop ends.
     pub(super) handover: Option<super::detach::Handover>,
+    /// Who asked for this handover from another terminal (`spyc attach -d`).
+    pub(super) taker: Option<crate::mcp::Taker>,
+    /// What was typed at this terminal for that session wasn't kept: a prompt
+    /// left open, or input dropped as its jar started.
+    pub(super) typed: bool,
     /// `:upgrade`'s look at the installed spyc.
     pub(super) upgrade_ask: super::detach::UpgradeAsk,
     /// The closed tabs' and captures' programs still ending, which a handover

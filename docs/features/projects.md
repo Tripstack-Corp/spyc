@@ -516,16 +516,27 @@ or at another size: `spyc attach NAME` takes a session by the name spyc shows (s
 With none running, it says so and what to do. It names `spyc -r` when a saved session's programs
 still run in their jars, as they do after you quit the terminal a spyc not in a jar of its own ran
 in, and when a saved session can start its programs again, as after a reboot; with
-nothing saved, it says to start `spyc`. Asked by name for a session that isn't in the
-background, it says when that one is open in another terminal (`^d` there leaves it running), or
+nothing saved, it says to start `spyc`. Asked by name for a session with nothing running, it says
 that `spyc -r` restores it, also while other sessions run.
+
+You needn't have detached first. When the terminal spyc ran in has gone, a window closed or an SSH
+connection dropped, `spyc attach` takes the session over: its tabs' programs run on untouched, and one
+that ended meanwhile isn't started again. When that terminal is still open, `spyc attach` says so and
+changes nothing, and `spyc attach -d` (`--detach`) takes the session from it, as `^d` there
+would. That terminal goes back to its shell and says who took the session and that `spyc attach NAME`
+takes it back, and that anything being typed there as it went wasn't kept. A terminal whose SSH
+connection hangs, or whose computer sleeps, still looks open from the machine spyc runs on, so there
+too it takes `-d`. `-d` changes nothing, and says why, when a tab runs outside a jar, an archive
+has changes you haven't written, a program hasn't read all of a paste, an editor or a `$` shell has
+that terminal, that spyc is suspended (`fg` it first) or it is an older one that can't be asked.
+
 Keys you type as it attaches reach spyc once it is ready.
 If an attached session's spyc crashes, or its jar is killed, `spyc attach` gives your terminal
 back, says the session ended and names `spyc -r`, which brings it back with its tabs' programs still
 running.
 For a session that last ran on another machine sharing your home, it says which.
-A session attached somewhere else moves to the terminal you attach from, and the terminal it
-left says so. `spyc attach` needs a terminal: `ssh HOST spyc attach` gives it none, so use
+A session you detached once and attached somewhere else moves to the terminal you attach from with no
+`-d`, and the terminal it left says so. `spyc attach` needs a terminal: `ssh HOST spyc attach` gives it none, so use
 `ssh -t HOST spyc attach`. Over SSH, `ServerAliveInterval 30` for that host in your `~/.ssh/config` keeps an idle connection from
 being dropped. From inside spyc,
 a pane or a shell spyc started, `spyc attach` refuses, since the session would show inside

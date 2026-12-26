@@ -32,6 +32,29 @@ in spyc's own jar as in a plain spyc, before anything is saved or let go
 
 ## A handover starts nothing for a tab whose program has ended
 
+## A session never detached is taken over, or asked for
+
+`spyc attach` finds a session whose spyc ran straight in its terminal by its
+save and its tabs' jars. Its terminal has gone when its spyc's process has and
+a jar says its program runs with no owner: the kernel's hangup ended that spyc.
+`spyc attach` then starts the session's jar itself, as `^d` would have
+(`attach/plain.rs`), the name's lock leaving one of two attaches the owner.
+No silence counts as gone: a hung SSH link, a sleeping computer and a user who
+types nothing look the same from here. So with the terminal there only
+`spyc attach -d` takes the session, by a request to its spyc
+(`mcp::let_go`), which hands over as `^d` does and refuses what `^d` would
+ask about. The request is acted on or withdrawn, never both: an asker told
+that the loop didn't answer has it withdrawn, so no spyc detaches later, once
+its editor is closed. A spyc in no session jar has no jar to check a token, so
+it makes one of its own, compares with its copy in memory and refuses the four
+requests above as before.
+
+The terminal it leaves may be the one that hangs, so nothing waits for it to
+read (`terminal::taken`): after a second the writer thread's queue is dropped,
+and what the terminal holds is flushed until the write in hand ends. On Linux
+that write holds every other off, and only a change of the terminal's modes
+wakes it.
+
 <!-- SPYC-TRAP: handover-starts-no-ended-tab -->
 A saved tab whose program had ended has nothing to look for, so a restore
 starts it at once. After a quit that is right: the session is started again.
@@ -39,7 +62,9 @@ In a handover it runs a finished `make deploy` a second time, with no word, as
 3.0.0 and 3.0.1 did. The two are told apart by what those already write: a
 handover's save (`App::save_released`, `App::session_of`) names no pid, since
 it is no running spyc's, and a quit's, a crash's or a periodic one names its
-spyc's (`Manifest::handed_over`). So an `:upgrade` from 3.0.0 or 3.0.1 starts
+spyc's (`Manifest::handed_over`). A spyc started to take a save by its id finishes a
+handover too, whosever pid is in it: `spyc attach` starts it for a session
+whose spyc went with its terminal. So an `:upgrade` from 3.0.0 or 3.0.1 starts
 nothing either. The new spyc's first save has its own pid: a crash before it
 leaves the handover for `spyc -r` to finish by this rule, and one after it is a
 crash like any other.
