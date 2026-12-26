@@ -604,10 +604,9 @@ pub fn pager_inner_area(area: Rect, view: &PagerView) -> Rect {
 }
 
 /// The title of a pager `width` columns wide inside its borders, its hidden
-/// characters marked. A file that
-/// isn't all UTF-8 is said to be one however long its name is: the middle of
-/// the name gives way to that, and to a flash beside it, which gets half the
-/// row if it needs it.
+/// characters marked. A file that isn't all UTF-8 is said to be one however
+/// long its name is: the middle of the name gives way to that, and to a flash
+/// beside it, which gets half the row if it needs it.
 pub(super) fn shown_title(view: &PagerView, width: u16) -> String {
     let title = hidden::title(&view.title);
     let name = title.strip_suffix(NOT_UTF8);
@@ -617,9 +616,10 @@ pub(super) fn shown_title(view: &PagerView, width: u16) -> String {
     // The title has two spaces before it. A flash has three before it, and
     // needs no space after.
     let width = usize::from(width).saturating_sub(2);
-    let room = view.flash.as_ref().map_or(width, |flash| {
+    let flash = view.flash.as_deref().map(hidden::title);
+    let room = flash.map_or(width, |flash| {
         width
-            .saturating_sub(3 + display_width(flash))
+            .saturating_sub(3 + display_width(&flash))
             .max(width / 2)
     });
     let name = truncate_middle(name, room.saturating_sub(display_width(NOT_UTF8)));
