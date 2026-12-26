@@ -738,7 +738,7 @@ the terminal's type.
   the link stopped may be lost, and the status line says so. A program someone else took in the
   meantime, with `spyc attach` say, is left to them, and the tab says that.
 - **A link that drops** is said on the tab's screen. Unless the program has ended, it runs on
-  there. `^d` and `spyc -r` take it back; `^a R` starts it afresh once the host answers.
+  there. `^d`, then `spyc attach`, has it back; `^a R` starts it afresh once the host answers.
 - **A host that can't be reached** as a tab is restored or restarted: the tab says so and
   tries again, for as long as it is open, and nothing is started in its place. A new tab says
   why and stays `[not started]`.

@@ -25,6 +25,7 @@ mod lost_start;
 mod moved_on;
 mod no_record;
 mod prompts;
+mod refused;
 mod stall;
 mod typing;
 mod unread;

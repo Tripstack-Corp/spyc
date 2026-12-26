@@ -19,6 +19,15 @@ fn place(dir: &Path) -> Place {
     }
 }
 
+/// After a drop the tab names the way back that has the program itself: a copy
+/// of its session would start another.
+#[test]
+fn a_dropped_links_words_lead_to_the_program_itself() {
+    let said = dropped("build");
+    assert!(said.contains("spyc attach"), "{said}");
+    assert!(!said.contains("spyc -r"), "{said}");
+}
+
 impl FarTab {
     /// Where this spyc's connection reaches its jar.
     pub fn listens(&self) -> PathBuf {

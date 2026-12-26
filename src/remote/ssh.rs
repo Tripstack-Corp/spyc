@@ -38,6 +38,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::Failure;
+use super::control;
 use super::own_session::{self, Leader, Place};
 
 /// How the master notices a dead link: a keepalive every `interval_secs`,
@@ -144,7 +145,7 @@ impl Ssh {
     /// The control socket of host `name` for this spyc.
     fn control_path(&self, name: &str) -> PathBuf {
         self.control_dir
-            .join(control_name(name, std::process::id()))
+            .join(control::name(name, std::process::id()))
     }
 }
 
@@ -191,19 +192,6 @@ fn as_ssh_path(path: &Path) -> OsString {
         bytes.push(b);
     }
     OsString::from_vec(bytes)
-}
-
-/// The name of host `name`'s control socket in the spyc of `pid`: the
-/// first 8 bytes of the SHA-256 of the name's bytes then the pid's 4 bytes,
-/// little-endian, in hex.
-fn control_name(name: &str, pid: u32) -> String {
-    use sha2::{Digest, Sha256};
-    let hash = Sha256::digest([name.as_bytes(), pid.to_le_bytes().as_slice()].concat());
-    hash.iter().take(8).fold(String::new(), |mut s, b| {
-        use std::fmt::Write as _;
-        let _ = write!(s, "{b:02x}");
-        s
-    })
 }
 
 /// How long a new master has to answer: past ssh's own `ConnectTimeout`,
@@ -388,6 +376,7 @@ impl Master {
                 ssh.control_dir.display()
             )));
         }
+        control::fits(&control)?;
         crate::state::private::make_dir(&ssh.control_dir)
             .map_err(|e| Failure::Other(format!("create {}: {e}", ssh.control_dir.display())))?;
         crate::state::private::private_dir(&ssh.control_dir)
@@ -957,7 +946,7 @@ mod tests {
     fn a_control_sockets_name_is_the_hash_of_the_host_and_the_pid() {
         use sha2::{Digest, Sha256};
         use std::fmt::Write as _;
-        assert_eq!(control_name("far", 1234), "5ec13042d5820d6b");
+        assert_eq!(control::name("far", 1234), "5ec13042d5820d6b");
         let mut hasher = Sha256::new();
         hasher.update(b"buildbox");
         hasher.update(4_000_000u32.to_le_bytes());
@@ -969,7 +958,7 @@ mod tests {
                 let _ = write!(s, "{b:02x}");
                 s
             });
-        assert_eq!(control_name("buildbox", 4_000_000), hex);
+        assert_eq!(control::name("buildbox", 4_000_000), hex);
     }
 
     /// A forward's request is `ssh` with no configuration, through the

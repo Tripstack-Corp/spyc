@@ -527,11 +527,11 @@ impl FarStart<'_> {
     }
 
     /// The host can't be reached: a new tab, nothing of which can run there,
-    /// fails; any other says so.
+    /// fails, as does one no try will reach the host for; any other says so.
     fn unreached(&self, e: &Failure, said: &mut String) -> anyhow::Result<()> {
         let host = &self.tab.host;
         let jar = self.tab.jar();
-        if self.reason == Why::New && !jar.may_run() {
+        if !jar.may_run() && (self.reason == Why::New || !passing(e)) {
             anyhow::bail!("{host}: {e}");
         }
         let program = if jar.may_run() {
@@ -591,6 +591,7 @@ impl Reached<'_> {
         let cwd = tab.far_dir(&self.at.home)?;
         let name = new_name(&self.at.here)?;
         let socket = format!("{}/{name}.sock", self.at.sockets.trim_end_matches('/'));
+        forwards::fits_there(&tab.host, &self.at, &socket)?;
         self.forward_of(&socket)?;
         let token = tokens::new()?;
         self.keep_named(&socket, &token)?;
@@ -926,8 +927,8 @@ impl super::Signals {
 pub(super) fn dropped(host: &str) -> String {
     format!(
         "\n[spyc: the link to {host} dropped. Unless this tab's program has ended, it runs on \
-         there: ^d detaches this spyc, and spyc -r takes it back. ^a R ends it there and starts it \
-         again; ^a x ends it and closes the tab.]\n"
+         there: ^d detaches this spyc, and spyc attach takes the program back. ^a R ends it there \
+         and starts it again; ^a x ends it and closes the tab.]\n"
     )
 }
 

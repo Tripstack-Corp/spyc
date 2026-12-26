@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Context as _;
 
 use crate::pane::jar::{Place, place, take};
+use crate::remote::{Ready, Target};
 
 /// The directory of the forwards, for a place whose socket directories are
 /// `dirs`.
@@ -48,6 +49,22 @@ pub(super) fn ready(place: &Place, host: &str, socket: &str) -> anyhow::Result<P
         anyhow::bail!("no forward to {host}: {long}");
     }
     Ok(forward)
+}
+
+/// Refused when `host`, `at`, can have no socket at `socket`: its `sun_path`
+/// holds at most 103 bytes of a path on macOS and 107 on Linux.
+pub(super) fn fits_there(host: &str, at: &Ready, socket: &str) -> anyhow::Result<()> {
+    let most = match at.target {
+        Target::MacosAarch64 => 103,
+        Target::LinuxX86_64 | Target::LinuxAarch64 => 107,
+    };
+    anyhow::ensure!(
+        socket.len() <= most,
+        "{}, where spyc keeps a tab's socket on {host}, is too long a path for one: set a shorter \
+         XDG_RUNTIME_DIR or TMPDIR there",
+        at.sockets
+    );
+    Ok(())
 }
 
 /// What the master is asked to forward: `local` here to `socket` there.
