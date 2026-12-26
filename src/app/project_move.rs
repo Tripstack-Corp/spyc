@@ -791,20 +791,19 @@ fn unused_session_name(sessions: Option<&std::path::Path>) -> anyhow::Result<Str
     Ok(name)
 }
 
-/// A session name no running session in `sessions` and no saved one has.
+/// A session name no running session in `sessions` and no saved one has, nor one
+/// whose jar holds the name yet, only its spyc's exit left in it.
 fn unused_name(sessions: Option<&std::path::Path>) -> String {
     let saved: HashSet<String> = crate::state::sessions::load_manifests()
         .into_iter()
         .map(|m| m.name)
         .collect();
-    let running: HashSet<String> = sessions
-        .map_or_default(crate::pane::jar::attach::running)
-        .into_iter()
-        .flat_map(|r| [r.name, r.address])
-        .collect();
+    let held = |name: &str| {
+        sessions.is_some_and(|s| crate::pane::jar::attach::named_elsewhere(s, name, None))
+    };
     (0..64)
         .map(|_| crate::state::session_names::generate())
-        .find(|n| !saved.contains(n) && !running.contains(n))
+        .find(|n| !saved.contains(n) && !held(n))
         .unwrap_or_else(|| {
             format!(
                 "{}_{}",
@@ -903,6 +902,43 @@ mod tests {
                 "the detached session's jar {jar} runs on after the stop"
             );
         });
+    }
+
+    /// A session whose spyc has quit holds its name for as long as its jar keeps
+    /// that exit: a detached project is given another, or its session couldn't
+    /// start.
+    #[test]
+    fn a_name_an_ended_sessions_jar_holds_isnt_given_to_a_detached_project() {
+        let dir = crate::pane::jar::test_dir::TestDir::new("jen");
+        let place = crate::pane::jar::Place {
+            binary: crate::pane::jar::test_dir::built_jar(),
+            dirs: vec![dir.path().join("spyc"), dir.path().join("spyc/jars")],
+            tokens: dir.path().join("tokens"),
+            hold: Duration::from_secs(1),
+            repaint_hold: Duration::from_secs(1),
+        };
+        let argv = vec!["true".into()];
+        let started =
+            crate::pane::jar::session::start(Some(place), "ENDED_NAME", argv, dir.path(), (24, 80));
+        let socket = started.expect("a session's jar");
+        crate::patience::until("its spyc to end", Duration::from_millis(20), || {
+            spyc_jar::client::describe(&socket)
+                .is_ok_and(|said| said.iter().any(|(k, _)| k == "exit"))
+        });
+        let sessions = socket.parent().unwrap();
+        assert!(
+            crate::pane::jar::attach::running(sessions).is_empty(),
+            "premise: no session runs"
+        );
+        let name = crate::state::with_state_root(&dir.path().join("state"), || {
+            crate::state::session_names::FORCED.with(|f| {
+                (f.borrow_mut()).extend(["ENDED_NAME", "FREE_NAME"].map(String::from));
+            });
+            let name = unused_session_name(Some(sessions)).expect("a name");
+            crate::state::session_names::FORCED.with(|f| f.borrow_mut().clear());
+            name
+        });
+        assert_eq!(name, "FREE_NAME");
     }
 
     /// A place for jars in `dir` whose jar stops at its `lock-taken` pause
