@@ -2,6 +2,10 @@
 
 Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): spyc's side of a jar.
 
+This page is for changing how spyc uses its jars. What a jar is and promises
+any client is in [the jar's overview](../JAR_PROTOCOL.md) and the pages it links
+to.
+
 ## spyc upgrades its jars one at a time, between turns
 
 A jar replaces its binary only when spyc asks (R33), and spyc asks only for its

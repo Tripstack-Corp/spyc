@@ -6,11 +6,11 @@
 //!
 //! There is no list of exceptions: one hit fails.
 //!
-//! One set of labels can be looked up: `docs/JAR_PROTOCOL.md` numbers its
-//! requirements and letters its decisions. A comment may cite one with the
-//! page named just before it ([`cited`]), and only one the page has. Without
-//! the page the same letters and numbers have meant other things here, so they
-//! count.
+//! One set of labels can be looked up: `docs/JAR_PROTOCOL.md` leads to the
+//! jar's numbered requirements and lettered decisions ([`ROW_PAGES`]). A
+//! comment may cite one with that page named just before it ([`cited`]), and
+//! only one those pages have. Without the page the same letters and numbers
+//! have meant other things here, so they count.
 //!
 //! A real name shaped like a label is in [`REAL_NAMES`], or in backticks: a
 //! code span isn't read.
@@ -79,7 +79,14 @@ static HISTORY: LazyLock<Regex> = LazyLock::new(|| {
     .expect("a pattern")
 });
 
-/// What stands before a label `docs/JAR_PROTOCOL.md` defines when a comment
+/// The pages `docs/JAR_PROTOCOL.md` leads to that hold its rows: the
+/// requirements' and the decisions'.
+const ROW_PAGES: [&str; 2] = [
+    "docs/architecture/jars/requirements.md",
+    "docs/architecture/jars/decisions.md",
+];
+
+/// What stands before a label `docs/JAR_PROTOCOL.md` leads to when a comment
 /// cites it: the page, then any other rows it cites with it.
 static PAGE_BEFORE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
@@ -291,8 +298,8 @@ fn real_name(text: &str, from: usize, label: &str) -> Option<&'static str> {
     (near.is_empty() || near.iter().any(|n| around.contains(n))).then_some(*name)
 }
 
-/// Whether `label` at `from` is a row of `docs/JAR_PROTOCOL.md` cited with the
-/// page named before it: a requirement, or a decision by its letter.
+/// Whether `label` at `from` is a row of [`ROW_PAGES`] cited with
+/// `JAR_PROTOCOL.md` named before it: a requirement, or a decision by its letter.
 fn cited(text: &str, from: usize, label: &str, rows: &BTreeSet<String>) -> bool {
     let row = label.rsplit(' ').next().unwrap_or(label);
     rows.contains(row) && PAGE_BEFORE.is_match(&text[..from])
@@ -324,7 +331,7 @@ fn hits(text: &str, rows: &BTreeSet<String>, met: &mut BTreeSet<&'static str>) -
     found
 }
 
-/// The requirements and decisions `docs/JAR_PROTOCOL.md` defines: a table row's
+/// The requirements and decisions `page` defines: a table row's
 /// `| R21 |`, a list item's `- **M. `.
 fn protocol_rows(page: &str) -> BTreeSet<String> {
     page.lines()
@@ -388,12 +395,15 @@ impl Scan {
 #[test]
 fn comments_name_no_private_label_and_no_review_history() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let page = std::fs::read_to_string(root.join("docs/JAR_PROTOCOL.md"))
-        .expect("read docs/JAR_PROTOCOL.md");
-    let rows = protocol_rows(&page);
+    let mut rows = BTreeSet::new();
+    for page in ROW_PAGES {
+        let text = std::fs::read_to_string(root.join(page))
+            .unwrap_or_else(|e| panic!("premise: {page} reads: {e}"));
+        rows.extend(protocol_rows(&text));
+    }
     assert!(
         rows.contains("R21") && rows.contains("M"),
-        "premise: docs/JAR_PROTOCOL.md's requirements and decisions are read: {rows:?}"
+        "premise: the requirements and decisions of {ROW_PAGES:?} are read: {rows:?}"
     );
     let mut scan = Scan::default();
     for file in crate::guard_support::tracked_files(root) {
