@@ -187,13 +187,19 @@ impl PagerView {
         (self.more_above && self.scroll == 0).then_some(MORE_ABOVE)
     }
 
-    /// Whether what `key` does has to wait for the lines still to come, which
-    /// it then says: it takes the whole view, or counts from its first line.
+    /// Whether what `key` does has to wait for the first lines of a view being
+    /// filled, or for those still to come above, which it then says: it takes
+    /// the whole view, or counts from its first line.
     pub fn waits_for_the_rest(&mut self, key: &str) -> bool {
-        if self.more_above {
-            self.flash = Some(format!("{key} waits: older lines are still loading"));
-        }
-        self.more_above
+        let why = if self.streaming && self.lines.is_empty() {
+            "nothing is here yet"
+        } else if self.more_above {
+            "older lines are still loading"
+        } else {
+            return false;
+        };
+        self.flash = Some(format!("{key} waits: {why}"));
+        true
     }
 
     /// Say, after going to the top, that it isn't the last of it, and go on to
