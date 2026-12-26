@@ -1,0 +1,490 @@
+//! A checker's probes of a file that loads behind its view: the pieces of a
+//! load are handed to the loop one at a time, with keys between them, so what
+//! a user does while the rest lands happens at the same place each run.
+
+use std::collections::{BTreeSet, VecDeque};
+use std::sync::mpsc::Sender;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+
+use super::*;
+use crate::app::Effect;
+
+const BIG: Limits = Limits {
+    bytes: 1 << 30,
+    lines: 1 << 30,
+};
+
+/// A load whose pieces wait to be handed over.
+struct Feed {
+    tx: Sender<Piece>,
+    pieces: VecDeque<Piece>,
+    whole: PagerView,
+}
+
+impl Feed {
+    /// Hand the next piece to the loop. `false` when there is none.
+    fn next(&mut self, app: &mut App) -> bool {
+        let Some(piece) = self.pieces.pop_front() else {
+            return false;
+        };
+        // The load is dropped once nothing holds its view.
+        let _ = self.tx.send(piece);
+        app.drain_file_loads();
+        draw(app);
+        true
+    }
+}
+
+fn request(path: &Path, limits: Limits) -> Request {
+    Request {
+        path: path.to_path_buf(),
+        theme: Theme::default(),
+        open_as_rendered: true,
+        width: 80,
+        limits,
+    }
+}
+
+/// `bytes` in a file called `name`, its empty view open and its load, read
+/// `part` bytes at a time, waiting.
+fn with_feed(
+    name: &str,
+    bytes: &[u8],
+    part: usize,
+    limits: Limits,
+    test: impl FnOnce(&mut App, &mut Feed),
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join(name);
+    std::fs::write(&path, bytes).unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let request = request(&path, limits);
+        let mut pieces = VecDeque::new();
+        load(&request, part, &mut |piece| {
+            pieces.push_back(piece);
+            true
+        })
+        .unwrap();
+        pieces.push_back(Piece::Done);
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        app.handle_resize(100, 30);
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.set_pager(empty_view(&path, 7, true));
+        app.runtime
+            .project_mut()
+            .file_loads
+            .push(FileLoad { id: 7, pieces: rx });
+        draw(&mut app);
+        let whole = load_whole(&request).unwrap();
+        let mut feed = Feed { tx, pieces, whole };
+        test(&mut app, &mut feed);
+    });
+}
+
+fn draw(app: &mut App) {
+    let (w, h) = app.view.term_size;
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+    terminal.draw(|f| app.render(f)).unwrap();
+}
+
+fn key(app: &mut App, code: KeyCode) -> Vec<Effect> {
+    let effects = app.handle_pager_key(KeyEvent::new(code, KeyModifiers::NONE));
+    draw(app);
+    effects
+}
+
+fn keys(app: &mut App, keys: &str) -> Vec<Effect> {
+    let mut effects = Vec::new();
+    for c in keys.chars() {
+        effects.extend(key(
+            app,
+            match c {
+                '\n' => KeyCode::Enter,
+                '\u{1b}' => KeyCode::Esc,
+                c => KeyCode::Char(c),
+            },
+        ));
+    }
+    effects
+}
+
+fn pager(app: &App) -> &PagerView {
+    app.view.project().pager.as_ref().expect("a pager is open")
+}
+
+fn flash(app: &App) -> &str {
+    pager(app).flash.as_deref().unwrap_or("")
+}
+
+fn copied(effects: &[Effect]) -> Option<&str> {
+    effects.iter().find_map(|effect| match effect {
+        Effect::CopyToPagerClipboard { text, .. } => Some(text.as_str()),
+        _ => None,
+    })
+}
+
+fn numbered(n: usize) -> String {
+    (1..=n)
+        .map(|i| format!("line {i:08} of a file\n"))
+        .collect()
+}
+
+/// The lines of the file's own text and of its other side.
+fn sides(view: &PagerView) -> (Vec<Line<'static>>, Option<Vec<Line<'static>>>) {
+    let lines: Vec<_> = view.lines.iter().cloned().collect();
+    match &view.alt_lines {
+        Some(alt) if view.markdown_rendered => (alt.clone(), Some(lines)),
+        alt => (lines, alt.clone()),
+    }
+}
+
+/// A mouse drag over the last line in, which is only the start of one, copies
+/// no cut line, as `V` and `y` don't.
+#[test]
+fn a_drag_over_the_last_line_in_copies_no_cut_line() {
+    let text = numbered(20_000);
+    with_feed("a.log", text.as_bytes(), NEXT, BIG, |app, feed| {
+        feed.next(app);
+        keys(app, "G");
+        let last = pager(app).lines.back().unwrap().to_string();
+        assert!(
+            !text.contains(&(last + "\n")),
+            "premise: the last line is cut"
+        );
+        let area = pager(app).last_content_area.get();
+        let mut mouse = |kind, column, row| {
+            app.handle_mouse(MouseEvent {
+                kind,
+                column,
+                row,
+                modifiers: KeyModifiers::NONE,
+            })
+        };
+        let (left, bottom) = (MouseButton::Left, area.y + area.height - 1);
+        mouse(MouseEventKind::Down(left), area.x + 8, bottom - 1);
+        mouse(MouseEventKind::Drag(left), area.x + area.width - 1, bottom);
+        let effects = mouse(MouseEventKind::Up(left), area.x + area.width - 1, bottom);
+        let Some(copy) = copied(&effects) else {
+            assert!(flash(app).contains("wait"), "{:?}", flash(app));
+            return;
+        };
+        let end = copy.lines().last().unwrap();
+        assert!(
+            text.contains(&format!("{end}\n")),
+            "a cut line was copied: {end:?}"
+        );
+    });
+}
+
+/// What each kind of change to a file halfway through its read leaves on the
+/// screen: the lines of one version, or a word that they aren't.
+#[test]
+fn a_file_changed_halfway_through_its_read_is_one_version_or_says_so() {
+    let old = numbered(20_000);
+    let new = old.replace("line", "LINE");
+    let mut wrong = Vec::new();
+    for what in ["cut", "deleted", "replaced", "written over", "appended to"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("a.log");
+        std::fs::write(&path, &old).unwrap();
+        let mut view = empty_view(&path, 0, true);
+        let mut first = true;
+        let read = load(&request(&path, BIG), 64 * 1024, &mut |piece| {
+            take_in(&mut view, piece);
+            if std::mem::take(&mut first) {
+                match what {
+                    "cut" => std::fs::write(&path, &old[..100]).unwrap(),
+                    "deleted" => std::fs::remove_file(&path).unwrap(),
+                    "replaced" => {
+                        std::fs::write(tmp.path().join("b"), &new).unwrap();
+                        std::fs::rename(tmp.path().join("b"), &path).unwrap();
+                    }
+                    "written over" => std::fs::write(&path, &new).unwrap(),
+                    _ => {
+                        use std::io::Write as _;
+                        let file = std::fs::OpenOptions::new().append(true).open(&path);
+                        file.unwrap().write_all(b"more\n").unwrap();
+                    }
+                }
+            }
+            true
+        });
+        read.unwrap();
+        let text = view.save_content();
+        let one = text == old || text == new || text == format!("{old}more\n");
+        eprintln!(
+            "PROBE {what}: {} lines of {}, one version {one}, title {:?}, flash {:?}",
+            view.lines.len(),
+            20_000,
+            view.title,
+            view.flash
+        );
+        if !one && view.title == "a.log" && view.flash.is_none() {
+            wrong.push(what);
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "no version of the file, and no word of it: {wrong:?}"
+    );
+}
+
+/// The place, seen from outside: the line on top and the byte in it.
+fn place(app: &App) -> (usize, usize) {
+    pager(app).top_place()
+}
+
+/// The places `n` goes round, and the most it may take.
+fn round(app: &mut App) -> BTreeSet<(Option<usize>, (usize, usize))> {
+    let mut seen = BTreeSet::new();
+    for _ in 0..600 {
+        keys(app, "n");
+        if !seen.insert((pager(app).current_match_line(), place(app))) && seen.len() > 1 {
+            break;
+        }
+    }
+    seen
+}
+
+fn dice(seed: &mut u64, sides: usize) -> usize {
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 7;
+    *seed ^= *seed << 17;
+    usize::try_from(*seed % sides as u64).unwrap()
+}
+
+fn files() -> Vec<(&'static str, Vec<u8>)> {
+    let words = [
+        "alpha",
+        "漢字",
+        "\tb",
+        "e\u{301}x",
+        "😀",
+        "\u{200b}z",
+        "end ",
+        "q",
+    ];
+    let mut seed = 99;
+    let mut line = |most: usize| {
+        let n = dice(&mut seed, most);
+        (0..n)
+            .map(|_| words[dice(&mut seed, 8)])
+            .collect::<String>()
+    };
+    let mixed: String = (0..400).map(|i| format!("{i} {}\n", line(30))).collect();
+    let crlf = mixed.replace('\n', "\r\n");
+    let one = line(6000);
+    let tall = format!("first\n{}\nmiddle\n{}\nlast", line(4000), line(3000));
+    let rust: String = (0..300)
+        .map(|i| format!("fn f{i}() {{ /* {} */ {i} }}\r\n", line(6)))
+        .collect();
+    let json = format!("[{}1]", "{\"alpha\":[1,\"漢字\"]},".repeat(200));
+    let md = "# alpha\n\nSome *text* q end.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n- q\n".repeat(40);
+    let mut bad = mixed.clone().into_bytes();
+    bad.extend_from_slice(b"caf\xe9 alpha\n\xf0\x9f\nend");
+    vec![
+        ("a.log", mixed.into_bytes()),
+        ("crlf.log", crlf.into_bytes()),
+        ("one.log", one.into_bytes()),
+        ("tall.log", tall.into_bytes()),
+        ("a.rs", rust.into_bytes()),
+        ("a.json", json.into_bytes()),
+        ("a.md", md.into_bytes()),
+        ("bad.log", bad),
+    ]
+}
+
+/// One random run: `None` when all held.
+#[expect(clippy::too_many_lines, reason = "one run, told in order")]
+fn run(name: &str, bytes: &[u8], seed: u64) -> Option<String> {
+    let mut d = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    let part = 20 + dice(&mut d, bytes.len() / 3);
+    let limits = match dice(&mut d, 5) {
+        0 => Limits {
+            bytes: (bytes.len() / 2 + dice(&mut d, 9)) as u64,
+            ..BIG
+        },
+        1 => Limits { lines: 90, ..BIG },
+        _ => BIG,
+    };
+    let mut fault = None;
+    with_feed(name, bytes, part, limits, |app, feed| {
+        let (source, other) = sides(&feed.whole);
+        let texts: Vec<_> = source.iter().map(ToString::to_string).collect();
+        let saved_whole = feed.whole.save_content();
+        let shown = other.as_ref().map(|side| {
+            let side: Vec<_> = side.iter().map(ToString::to_string).collect();
+            format!("\n{}\n", side.join("\n"))
+        });
+        let around = format!("\n{saved_whole}");
+        // Whether the view was told to go somewhere it isn't yet.
+        let mut going = true;
+        let mut did = String::new();
+        let mut at = place(app);
+        let mut say = |did: &str, what: String| {
+            fault.get_or_insert(format!("{name} seed {seed} part {part} {did}: {what}"));
+        };
+        loop {
+            for _ in 0..dice(&mut d, 3) {
+                let line = dice(&mut d, texts.len() + 9) + 1;
+                let k = match dice(&mut d, 22) {
+                    0 | 1 => "G".to_string(),
+                    2 => "g".to_string(),
+                    3 | 4 => format!(":{line}\n"),
+                    5 => "VVjj y".to_string(),
+                    6 => "VVGy".to_string(),
+                    7 => "VV\u{1b}".to_string(),
+                    8 => "/alpha\n".to_string(),
+                    9 => "?q\n".to_string(),
+                    10 => "nn".to_string(),
+                    11 => "N".to_string(),
+                    12 => "m".to_string(),
+                    13 => "W".to_string(),
+                    14 => "l".to_string(),
+                    15 => "Hjjq".to_string(),
+                    16 => "jj".to_string(),
+                    17 => " ".to_string(),
+                    18 => "b".to_string(),
+                    19 => "y".to_string(),
+                    20 => "RESIZE".to_string(),
+                    _ => "HISTORY".to_string(),
+                };
+                did += &format!("[{k}]");
+                let effects = match k.as_str() {
+                    "RESIZE" => {
+                        let (w, h) = (40 + dice(&mut d, 120), 12 + dice(&mut d, 40));
+                        app.handle_resize(w as u16, h as u16);
+                        draw(app);
+                        Vec::new()
+                    }
+                    "HISTORY" => {
+                        if pager(app).is_visual() || pager(app).is_typing_search() {
+                            continue;
+                        }
+                        keys(app, "q");
+                        app.set_pager(PagerView::new_plain("other", vec!["x".into()]));
+                        draw(app);
+                        feed.next(app);
+                        keys(app, "[b");
+                        if pager(app).title == "other" {
+                            say(&did, "`[b` didn't give the file back".into());
+                            return;
+                        }
+                        Vec::new()
+                    }
+                    k => keys(app, k),
+                };
+                going = match k.as_str() {
+                    "G" => true,
+                    k if k.starts_with(':') => true,
+                    "W" | "l" | "Hjjq" | "RESIZE" | "HISTORY" | "y" => going,
+                    _ => false,
+                };
+                if let Some(text) = copied(&effects) {
+                    let inside = format!("\n{text}\n");
+                    let of_other = shown.as_ref().is_some_and(|t| t.contains(&inside));
+                    if !around.contains(&inside) && !of_other {
+                        say(&did, format!("a copy the file hasn't: {text:?}"));
+                    }
+                }
+                at = place(app);
+            }
+            if !feed.next(app) {
+                break;
+            }
+            let now = place(app);
+            if now != at && !going {
+                say(
+                    &did,
+                    format!("the place went from {at:?} to {now:?} by itself"),
+                );
+            }
+            at = now;
+            let (lines, _) = sides(pager(app));
+            let n = lines.len();
+            for (i, line) in lines.iter().enumerate() {
+                let (have, want) = (line.to_string(), texts.get(i));
+                let right = if i + 1 == n && pager(app).more_below() {
+                    want.is_some_and(|want| want.starts_with(have.trim_end_matches('\r')))
+                } else {
+                    want == Some(&have)
+                };
+                // The two last lines of a cut file say where it ends.
+                if !right {
+                    say(&did, format!("line {i} is {have:?}, not {want:?}"));
+                    return;
+                }
+            }
+        }
+        let view = pager(app);
+        if view.streaming || view.loading.is_some() {
+            say(&did, "it says it still loads".into());
+        }
+        if sides(view) != (source, other) {
+            say(
+                &did,
+                "the lines or the colours aren't those of a view read whole".into(),
+            );
+        }
+        if view.save_content() != saved_whole {
+            say(&did, "a save isn't the file".into());
+        }
+    });
+    fault
+}
+
+/// Whatever is pressed while the rest lands, no line is missing, twice or cut,
+/// a copy has the file's own lines, and the place moves only when told to.
+#[test]
+fn keys_between_the_pieces_change_no_line_and_no_place() {
+    let mut faults = Vec::new();
+    let mut runs = 0;
+    for (name, bytes) in files() {
+        for seed in 1..=60 {
+            runs += 1;
+            let ran = std::panic::catch_unwind(|| run(name, &bytes, seed));
+            match ran {
+                Ok(None) => {}
+                Ok(Some(fault)) => faults.push(fault),
+                Err(_) => faults.push(format!("{name} seed {seed}: a panic")),
+            }
+        }
+    }
+    for fault in &faults {
+        eprintln!("PROBE FAULT {fault}");
+    }
+    eprintln!("PROBE {runs} runs, {} faults", faults.len());
+    assert!(faults.is_empty(), "{} of {runs} runs", faults.len());
+}
+
+/// A search begun on the first part finds, by the end, what one begun then
+/// does.
+#[test]
+fn a_search_begun_early_ends_with_every_hit() {
+    let mut faults = Vec::new();
+    for (name, bytes) in files() {
+        if name.ends_with(".md") || name.ends_with(".json") {
+            continue;
+        }
+        for part in [97, 700, 3001] {
+            with_feed(name, &bytes, part, BIG, |app, feed| {
+                feed.next(app);
+                feed.next(app);
+                keys(app, "/alpha\n");
+                if flash(app).starts_with("no matches") {
+                    return;
+                }
+                while feed.next(app) {}
+                let early = round(app);
+                keys(app, "g/alpha\n");
+                let late = round(app);
+                if early.len() != late.len() {
+                    let (a, b) = (early.len(), late.len());
+                    faults.push(format!("{name} in parts of {part}: {a} hits, then {b}"));
+                }
+            });
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
+}
