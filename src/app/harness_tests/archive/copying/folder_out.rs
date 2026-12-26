@@ -607,3 +607,31 @@ fn a_move_out_and_a_yank_of_a_folder_are_refused() {
         });
     }
 }
+
+/// Of several copied out, the ones that arrived whole are done with.
+#[test]
+fn the_picks_of_what_was_left_come_back() {
+    let members = [&HARD_TO_READ[..], &[M::File("other/c.txt", "c")]].concat();
+    let spoil = |zip: &Path| unread(zip, "in/deep/bad.txt");
+    for dest in ["", "%.bak"] {
+        opened_with("pkg.zip", &members, spoil, |fx| {
+            let archive = fx.archive.clone();
+            pick(&mut fx.app, &archive, &["in", "other", "top.txt"]);
+            let mut effects = press(&mut fx.app, "c");
+            let dest_there = fx.out().join(dest).display().to_string();
+            effects.extend(press(&mut fx.app, &dest_there));
+            effects.extend(press_enter(&mut fx.app));
+            for effect in effects {
+                match fx.app.screen_archive_effect(effect) {
+                    Some(Effect::FileOp(op)) => fx.app.spawn_file_op(op),
+                    other => panic!("{other:?}"),
+                }
+            }
+            let wait = std::time::Duration::from_millis(1);
+            crate::patience::until("the copy", wait, || fx.app.apply_file_outcomes().0);
+            fx.assert_left(&["1 of 4", "in/deep/bad.txt"], dest);
+            let picked: Vec<_> = fx.app.state.cur().picks.iter().cloned().collect();
+            assert_eq!(picked, [archive.join("in")], "{dest}: {}", fx.told());
+        });
+    }
+}
