@@ -349,7 +349,10 @@ Picks feed into file operations and shell commands, where they become
   as above if a link there leads back, then a removal. Each source is removed only
   once every file of it has one of its own there: if not, it all stays, and spyc
   says which file and why. A file that another program changes or adds while the
-  source is moved isn't removed. On a disk that ignores case, `Case` and `case`
+  source is moved isn't removed. The copy keeps each file's and folder's mode, time and
+  extended attributes, as far as the other disk can hold them; a folder that was there
+  already keeps its own. A folder with a socket or a device in it isn't removed, as
+  those can't be copied. On a disk that ignores case, `Case` and `case`
   are one name: spyc brings the first and stops at the second, with `c` too, and
   in a folder.
 - **R** remove selection (with confirmation). The prompt counts

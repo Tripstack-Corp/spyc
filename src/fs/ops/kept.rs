@@ -362,6 +362,7 @@ mod macos {
 
 #[cfg(not(target_os = "macos"))]
 mod elsewhere {
+    use super::super::moved::{attribute, attributes};
     use std::fs::File;
     use std::io;
     use std::path::Path;
@@ -432,30 +433,6 @@ mod elsewhere {
     }
 
     const ACL: &[u8] = b"system.posix_acl_access";
-
-    /// The names of the attributes the file at `path` has.
-    fn attributes(path: &Path) -> Vec<Vec<u8>> {
-        use rustix::fs::{listxattr, listxattr_query};
-        let mut names = vec![0; listxattr_query(path).unwrap_or(0)];
-        let len = match names.len() {
-            0 => 0,
-            _ => listxattr(path, names.as_mut_slice()).unwrap_or(0),
-        };
-        let names = names[..len].split(|byte| *byte == 0);
-        let names = names.filter(|name| !name.is_empty());
-        names.map(<[u8]>::to_vec).collect()
-    }
-
-    fn attribute(path: &Path, name: &[u8]) -> Option<Vec<u8>> {
-        use rustix::fs::{getxattr, getxattr_query};
-        let mut value = vec![0; getxattr_query(path, name).ok()?];
-        let len = match value.len() {
-            0 => 0,
-            _ => getxattr(path, name, value.as_mut_slice()).ok()?,
-        };
-        value.truncate(len);
-        Some(value)
-    }
 
     /// `std::fs::copy` does no more than [`copy_into`] here.
     pub fn clone(_: &Path, _: &Path) -> io::Result<()> {

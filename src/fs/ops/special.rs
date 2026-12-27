@@ -54,7 +54,11 @@ pub(super) fn bring(
             return Ok(());
         }
         make_pipe(dst, there.permissions().mode() & 0o777).at(dst)
-    })
+    })?;
+    if copies.sources.moves() {
+        super::moved::times(there, dst);
+    }
+    Ok(())
 }
 
 /// Make a named pipe at `at`, where nothing is.

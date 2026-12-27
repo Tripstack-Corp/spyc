@@ -160,9 +160,14 @@ impl Sources {
         })
     }
 
+    /// Whether what is copied is then removed.
+    pub(super) fn moves(&self) -> bool {
+        self.verb == "move"
+    }
+
     /// `src`, which is as `there` says, is copied next.
     pub(super) fn copies_next(&mut self, src: &Path, there: &Metadata) {
-        if self.verb == "move" {
+        if self.moves() {
             self.moved.insert(src.to_path_buf(), as_it_is(there));
         }
     }

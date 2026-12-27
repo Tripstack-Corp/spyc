@@ -148,6 +148,11 @@ impl Apart {
         self.loose = None;
     }
 
+    /// Have the folder the last file was made in go now, rather than with the next.
+    pub(super) fn leave(&mut self) {
+        self.now = None;
+    }
+
     /// The folder to make a file in that goes to `folder`.
     fn inside(&mut self, folder: &Path) -> io::Result<&Path> {
         unless_ending()?;

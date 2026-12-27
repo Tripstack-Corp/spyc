@@ -14,6 +14,7 @@
 mod apart;
 mod arrive;
 mod kept;
+mod moved;
 mod named;
 mod own_source;
 mod special;
@@ -191,6 +192,7 @@ fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Resul
     if !md.is_dir() {
         copies.sources.copies_next(src, &md);
     }
+    let moves = copies.sources.moves();
     if md.file_type().is_symlink() {
         #[cfg(unix)]
         {
@@ -209,16 +211,31 @@ fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Resul
             // Linux and macOS, so this branch should be unreachable.
             fs::copy(src, dst)?;
         }
+        if moves {
+            moved::times(&md, dst);
+        }
         return Ok(());
     }
     if md.is_dir() {
         copies.sources.not_a_folder(dst)?;
-        fs::create_dir_all(dst).at(dst)?;
+        // One that is there stays as it is.
+        let made_as_it_was = moves && !dst.exists();
+        if made_as_it_was {
+            moved::make_folder(&md, dst).at(dst)?;
+        } else {
+            fs::create_dir_all(dst).at(dst)?;
+        }
         for entry in fs::read_dir(src).at(src)? {
             let entry = entry.at(src)?;
             let child_src = entry.path();
             let child_dst = dst.join(entry.file_name());
             copy_tree_recursive(&child_src, &child_dst, copies)?;
+        }
+        if made_as_it_was {
+            // What spyc made the files in goes first: it has a place in the folder, which
+            // may be about to close.
+            copies.apart.leave();
+            moved::folder(src, &md, dst);
         }
         return Ok(());
     }
@@ -226,7 +243,10 @@ fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Resul
     if let Some(what) = special::what(md.file_type()) {
         return special::bring(src, dst, (what, &md), copies);
     }
-    copies.one_each(src, dst, |copies| copy_file(src, dst, &mut copies.apart))
+    let was = moves.then_some(&md);
+    copies.one_each(src, dst, |copies| {
+        copy_file(src, dst, was, &mut copies.apart)
+    })
 }
 
 /// Copy the file `src` to `dst`, following a link there. The copy takes the place
@@ -240,8 +260,14 @@ fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Resul
 ///
 /// But for its time, its number and who holds it open, the copy is then as one written
 /// into the old file, or made in the folder it goes to. On macOS it has its flags and
-/// its ACL only once it is in place: some refuse the rename.
-fn copy_file(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
+/// its ACL only once it is in place: some refuse the rename. One of a file that is moved,
+/// which `was` so, has that one's time and attributes too.
+fn copy_file(
+    src: &Path,
+    dst: &Path,
+    was: Option<&fs::Metadata>,
+    apart: &mut Apart,
+) -> io::Result<()> {
     let at = led_to(dst).at(dst)?;
     let place = apart.named(src, &at).to_path_buf();
     let old = match fs::metadata(&at) {
@@ -273,6 +299,11 @@ fn copy_file(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
     }
     let copied = copied
         .and_then(|()| old.map_or(Ok(()), |old| as_the_old_one(&made, &old, &at)))
+        .inspect(|()| {
+            if let Some(was) = was {
+                moved::file(src, was, &made);
+            }
+        })
         .and_then(|()| take_its_place(&made, &at))
         .at(&place);
     apart.done(&made, copied.is_ok());
