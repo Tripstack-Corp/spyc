@@ -389,7 +389,10 @@ fn a_call_sent_on_its_own_is_set_apart_from_a_reply_only() {
         };
         let whole = copied(&read_forward(&path, true));
         let parts = parts_of(&path, sizes, true, || ());
-        assert_eq!(copied(&parts[0].doc).len(), 1, "{above}");
+        // An empty part comes first: a byte read had nothing to show.
+        let mut texts = parts.iter().map(|part| copied(&part.doc));
+        let newest = texts.find(|text| !text.is_empty());
+        assert_eq!(newest.map(|text| text.len()), Some(1), "{above}");
         assert_eq!(copied(&joined(parts)), whole, "{above}");
         let apart = whole[whole.len() - 2].is_empty();
         assert_eq!(apart, above.contains("MODEL"), "{whole:?}");
