@@ -668,7 +668,13 @@ fn an_initialize_waits_on_a_silent_jar_once() {
         .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in("/tmp")
         .unwrap();
-    let jar = temp.path().join("0123456789abcdef.sock");
+    // A jar's folder and the one it is in are to be this user's alone.
+    let jars = temp.path().join("jars");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&jars)
+        .unwrap();
+    let jar = jars.join("0123456789abcdef.sock");
     let listener = UnixListener::bind(&jar).unwrap();
     listener.set_nonblocking(true).unwrap();
     let mut parent = spawn_mcp(&["sh"], temp.path(), &temp.path().join("state"))

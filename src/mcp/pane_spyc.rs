@@ -203,9 +203,17 @@ mod tests {
             Self { socket, met, stop }
         }
 
-        /// A jar that takes a connection and says nothing on it.
+        /// A jar that takes a connection and says nothing on it, in a folder of
+        /// its own in `dir`: both are to be this user's alone.
         fn silent_jar(dir: &Path, name: &str) -> Self {
-            Self::at(dir.join(format!("{name}.sock")), drop)
+            let jars = dir.join("jars");
+            let _ = std::fs::create_dir(&jars);
+            std::fs::set_permissions(&jars, std::fs::Permissions::from_mode(0o700)).unwrap();
+            Self::at(jars.join(format!("{name}.sock")), drop)
+        }
+
+        fn met(&self) -> usize {
+            self.met.load(Ordering::SeqCst)
         }
     }
 
@@ -260,7 +268,7 @@ mod tests {
                 jar: Some(jar.socket.clone()),
             };
             assert!(spyc_of(&env, project.path()).is_none(), "a spyc was taken");
-            assert_eq!(jar.met.load(Ordering::SeqCst), 1, "askings of the jar");
+            assert_eq!(jar.met(), 1, "askings of the jar");
         });
     }
 
@@ -280,6 +288,7 @@ mod tests {
             let own = StandIn::silent_jar(jars.path(), &place::short_name("named"));
             assert!(report(&own.socket).is_some(), "the pane's own jar, silent");
             assert!(report(&silent.socket).is_none(), "a silent jar");
+            assert_eq!((own.met(), silent.met()), (1, 1), "each jar was asked");
             assert!(
                 report(&jars.path().join("fedcba9876543210.sock")).is_none(),
                 "one gone"
