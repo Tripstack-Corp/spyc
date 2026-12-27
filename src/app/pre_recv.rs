@@ -26,15 +26,19 @@ impl App {
         }
     }
 
-    /// After the pieces of files being read were taken in: the `y` that waited
-    /// for the last of one, and the views closed since the last pass, with those
-    /// a file still lands in, held to what closed views may hold together.
-    fn settle_landed_files(
+    /// What pager streams and files being read have brought, then what that
+    /// settles: the `y` that waited for the last of a file, and the views closed
+    /// since the last pass, with those a file still lands in, held to what
+    /// closed views may hold together.
+    fn land_pager_streams(
         &mut self,
         ctx: &mut RunCtx,
         terminal: &mut Tui,
         foreground_exec: &ForegroundExec,
     ) {
+        if self.drain_pager_stream() {
+            ctx.draw.mark(3);
+        }
         let copies = self.take_due_copy();
         self.take_landing((!copies.is_empty(), copies), ctx, terminal, foreground_exec);
         self.settle_closed_views();
@@ -222,10 +226,7 @@ impl App {
         // The unified pager-stream drain (the `pager_stream` abstraction
         // grep / git-view / transcript collapse onto). A no-op while no
         // stream is active; id-gated against the live pager's `stream_id`.
-        if self.drain_pager_stream() {
-            ctx.draw.mark(3);
-        }
-        self.settle_landed_files(ctx, terminal, foreground_exec);
+        self.land_pager_streams(ctx, terminal, foreground_exec);
 
         // Pre-recv pane-output scan: drain every tab + overlay, flip the
         // background-tab divider glyph, mark exited tabs (see
