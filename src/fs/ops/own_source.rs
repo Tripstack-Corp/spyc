@@ -10,6 +10,7 @@
 
 use super::apart::{self, Apart};
 use super::named::Named as _;
+use super::special::{self, LeftOut};
 use super::{in_brief, led_to, reject_self_or_nested};
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -39,6 +40,8 @@ pub struct Copies {
     pub(super) sources: Sources,
     /// What it brought, by what is there now.
     brought: HashMap<Id, PathBuf>,
+    /// What it didn't, though nothing failed.
+    pub(super) left_out: Vec<LeftOut>,
 }
 
 impl Copies {
@@ -55,6 +58,7 @@ impl Copies {
             apart,
             sources,
             brought: HashMap::new(),
+            left_out: Vec::new(),
         }
     }
 
@@ -275,6 +279,9 @@ impl Sources {
         }
         let there = if from.is_symlink() {
             fs::read_link(dst).at(dst)? == fs::read_link(src).at(src)?
+        } else if special::what(from.file_type()).is_some() {
+            let to = fs::symlink_metadata(dst).at(dst)?;
+            to.file_type() == from.file_type() && id(&to) != id(&from)
         } else {
             let to = fs::metadata(dst).map_err(|e| kept(src, dst, &e.to_string()))?;
             if from.is_dir() {

@@ -1,7 +1,6 @@
 //! A copy into an archive that fails, or that the user takes back while it
 //! runs: what it didn't bring isn't pending. The copies run on their own
-//! worker; one from a FIFO waits there until it is opened, and then fails, as
-//! a FIFO isn't copied.
+//! worker; one of a FIFO fails there, as an archive takes files only.
 
 use super::put_again::{NEW, copy_in, outside, remove, rename};
 use super::replaced::{NAMES, entered, opened};
@@ -26,7 +25,7 @@ fn fifo(archive: &Path, name: &str) -> PathBuf {
 }
 
 /// Copy `paths` into the archive on the worker, one of them the FIFO `held`,
-/// and do `meanwhile` while it waits there.
+/// and do `meanwhile` before what came of it lands.
 fn fails(
     app: &mut App,
     archive: &Path,

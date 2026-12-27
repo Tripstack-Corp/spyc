@@ -40,12 +40,11 @@ impl Two {
         copy_selection_to(&[&self.at("d")], &self.at("to"))
     }
 
-    /// Move `d` into `to` as to another disk: a copy, then a removal.
+    /// Move `d` into `to` as to another disk.
     fn move_far(&self) -> io::Result<()> {
-        let (from, to) = (self.at("d"), self.at("to/d"));
+        let from = self.at("d");
         let mut copies = Copies::of(&[&from], Apart::default(), "move");
-        copy_tree_by(&from, &to, &mut copies)?;
-        copies.sources.remove_moved(&from, &to)
+        move_by_copying(&from, &self.at("to/d"), &mut copies)
     }
 
     fn assert_files_there(&self) {

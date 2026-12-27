@@ -16,6 +16,7 @@ mod arrive;
 mod kept;
 mod named;
 mod own_source;
+mod special;
 
 pub use apart::{Apart, Left, end_running, end_with_the_last, take_away_now, untimed};
 pub use arrive::{new_file, unpack_new};
@@ -170,12 +171,15 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
 /// link in `dst` leads back into `src` ([`own_source`]).
 ///
 /// Each file arrives whole or not at all ([`copy_file`]). A folder isn't one step:
-/// what arrived before a failure stays.
+/// what arrived before a failure stays. A socket or a device in it is left out, which is
+/// an error once all else has arrived ([`special`]).
 pub fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
-    copy_tree_by(src, dst, &mut Copies::of(&[src], Apart::default(), "copy"))
+    let mut copies = Copies::of(&[src], Apart::default(), "copy");
+    copy_tree_by(src, dst, &mut copies)?;
+    copies.whole()
 }
 
-/// [`copy_tree`], one of an operation's `copies`.
+/// [`copy_tree`], one of an operation's `copies`, which say what was left out.
 pub fn copy_tree_by(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
     reject_self_or_nested(src, dst, "copy")?;
     copies.sources.look_through(src, dst)?;
@@ -219,6 +223,9 @@ fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Resul
         return Ok(());
     }
     copies.sources.not_at(src, dst)?;
+    if let Some(what) = special::what(md.file_type()) {
+        return special::bring(src, dst, (what, &md), copies);
+    }
     copies.one_each(src, dst, |copies| copy_file(src, dst, &mut copies.apart))
 }
 
@@ -383,12 +390,19 @@ fn move_tree_by(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
     reject_self_or_nested(src, dst, "move")?;
     copies.one_each(src, dst, |copies| match fs::rename(src, dst) {
         Ok(()) => Ok(()),
-        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
-            copy_tree_by(src, dst, copies)?;
-            copies.sources.remove_moved(src, dst)
-        }
+        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => move_by_copying(src, dst, copies),
         Err(e) => Err(named::moving(e, src, dst)),
     })
+}
+
+/// Move `src` to `dst` on another disk. What can't be copied keeps all of it.
+fn move_by_copying(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
+    copy_tree_by(src, dst, copies)?;
+    copies.whole().map_err(|e| {
+        let name = in_brief(src.file_name().unwrap_or_default());
+        io::Error::new(e.kind(), format!("'{name}' is kept, {e}"))
+    })?;
+    copies.sources.remove_moved(src, dst)
 }
 
 /// Refuse a copy/move whose destination is the same file as the source,
@@ -490,7 +504,8 @@ fn canonical_target(path: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 pub fn copy_selection_to(sources: &[&Path], dest: &Path) -> io::Result<()> {
     let mut copies = Copies::begin(&each_to(sources, dest), &[], "copy")?;
-    copy_selection_by(sources, dest, &mut copies)
+    copy_selection_by(sources, dest, &mut copies)?;
+    copies.whole()
 }
 
 fn each_to<'a>(sources: &[&'a Path], dest: &'a Path) -> Vec<(&'a Path, &'a Path)> {

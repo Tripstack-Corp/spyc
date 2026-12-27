@@ -160,6 +160,7 @@ As on disk, `c` over a file of the same name replaces it. spyc refuses:
 
 - `c` over a directory or a link
 - `c` of two files with the same name, picked in different folders
+- `c` of a folder, a named pipe, a socket or a device
 - `p` over any name already there
 - `c` or `p` under a name that a pending rename or delete still holds, until
   `:archive write`

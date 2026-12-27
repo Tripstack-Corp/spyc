@@ -39,17 +39,29 @@ pub(super) fn copy(paths: &[PathBuf], dest: PathBuf, also: &[&Path]) -> FileOutc
     let mut arrived = Vec::new();
     let mut result = Ok(());
     for some in sources.chunks(at_once) {
+        let left_out = copies.left_out();
         if let Err(e) = ops::copy_selection_by(some, &dest, &mut copies) {
             result = Err(e.to_string());
             break;
         }
-        arrived.extend(some.iter().map(|path| path.to_path_buf()));
+        if copies.left_out() == left_out {
+            arrived.extend(some.iter().map(|path| path.to_path_buf()));
+        }
     }
     FileOutcome::Copied {
         count: paths.len(),
         dest,
         arrived,
-        result,
+        result: with_what_was_left(result, &mut copies),
+    }
+}
+
+/// `result`, an error too when `copies` left something out.
+fn with_what_was_left(result: Result<(), String>, copies: &mut ops::Copies) -> Result<(), String> {
+    match (result, copies.whole()) {
+        (result, Ok(())) => result,
+        (Ok(()), Err(left)) => Err(left.to_string()),
+        (Err(e), Err(left)) => Err(format!("{e}; {left}")),
     }
 }
 
@@ -82,6 +94,7 @@ pub(super) fn rename_each(
         // renames; with an existing dir it moves into it — either is a
         // sensible outcome for a per-file target.
         let one = [src.as_path()];
+        let left_out = copies.left_out();
         let r = if is_move {
             ops::move_selection_by(&one, dest, &mut copies)
         } else {
@@ -91,13 +104,15 @@ pub(super) fn rename_each(
             result = Err(e.to_string());
             break;
         }
-        arrived.push(src.clone());
+        if copies.left_out() == left_out {
+            arrived.push(src.clone());
+        }
     }
     FileOutcome::RenamedEach {
         count,
         is_move,
         arrived,
-        result,
+        result: with_what_was_left(result, &mut copies),
     }
 }
 

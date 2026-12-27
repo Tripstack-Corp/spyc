@@ -310,7 +310,9 @@ Picks feed into file operations and shell commands, where they become
   there stays a link, and the file it leads to is replaced. A link you copy is made
   again as a link, and replaces nothing: one there that leads to the same place stays,
   so a `c` that failed part-way can be made again, and anything else there is refused.
-  A read-only file,
+  A named pipe is made anew and never read. A socket or a device can't be copied: spyc
+  brings the rest, names what it left out, `not copied: 'run/app.sock' (a socket)`, and
+  keeps what had it picked. A read-only file,
   another user's file and a file in a folder you can't write to are not
   replaced, and spyc says why. A `c` or an `M` that fails names the file it failed
   at. The file's other hard links keep the old text.
