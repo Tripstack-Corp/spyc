@@ -11,8 +11,8 @@ use super::super::run::RunCtx;
 use super::super::scheduler::Deadline;
 
 /// How long the store has before spyc says that a start waits for it. It ends
-/// nothing.
-const STORE_NOTICE_AFTER: Duration = Duration::from_secs(60);
+/// no start; a `^d` that waits for one waits as long (`detach::start_wait`).
+pub(in crate::app) const STORE_NOTICE_AFTER: Duration = Duration::from_secs(60);
 
 /// What to do about the store's wait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

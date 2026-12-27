@@ -90,6 +90,14 @@ const fn consent_frame(kind: &PromptKind) -> Option<(&'static str, u16, &'static
                 ("[n] ", "no, leave it", KeyCode::Char('n')),
             ],
         ),
+        PromptKind::StartHeld { .. } => (
+            " spyc — start held tabs ",
+            100,
+            &[
+                ("[y] ", "start them     ", KeyCode::Char('y')),
+                ("[n] ", "no", KeyCode::Char('n')),
+            ],
+        ),
         PromptKind::JarlessFallback => (
             " spyc — no usable spyc-jar ",
             76,
@@ -502,7 +510,16 @@ impl App {
             PromptKind::ProjectTabsConsent { tabs, .. } => {
                 crate::app::startup_tabs::consent_lines(&prompt.prefix, tabs, text_w)
             }
+            PromptKind::StartHeld { tabs, .. } => {
+                let rows = tabs.iter().map(|tab| tab.row.clone());
+                crate::app::startup_tabs::listed(&prompt.prefix, rows, text_w)
+            }
             _ => wrap_label(&prompt.prefix, text_w),
+        };
+        let instead = if matches!(prompt.kind, PromptKind::StartHeld { .. }) {
+            "n, then ^a R starts one at a time"
+        } else {
+            "read the file first"
         };
         // Never cut the list silently: past the screen, the last row says how
         // many rows it hides.
@@ -510,9 +527,7 @@ impl App {
         if body.len() > max_body {
             let hidden = body.len() + 1 - max_body;
             body.truncate(max_body - 1);
-            body.push(format!(
-                "… {hidden} more row(s) hidden — read the file first"
-            ));
+            body.push(format!("… {hidden} more row(s) hidden — {instead}"));
         }
         // 2 borders + body rows + 1 blank spacer + 1 footer.
         let height = (2 + body.len() as u16 + 2).min(area.height);

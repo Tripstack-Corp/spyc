@@ -305,6 +305,12 @@ fn a_released_jar_keeps_that_its_program_was_stopped() {
     tell(&owner, "yes");
     signal(&mut owner, JarSignal::Stop);
     drop(owner);
+    patience::until_seen(
+        "the jar to see its owner go",
+        READ_POLL,
+        || (jar.describe().iter()).any(|(k, v)| k == "owner" && v.starts_with("none")),
+        String::new,
+    );
     assert_eq!(word(&jar), ["yes"], "its owner has gone");
 
     let mut owner = jar.owner();

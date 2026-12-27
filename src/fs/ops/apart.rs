@@ -322,7 +322,7 @@ impl Loose {
 
 /// Where a test holds a copy: one in its own process with [`meanwhile`], one in a
 /// spyc it runs with a pause point.
-fn reached(point: &'static str) {
+pub(super) fn reached(point: &'static str) {
     #[cfg(test)]
     if let Some((_, run)) = MEANWHILE.with_borrow_mut(|at| at.take_if(|(name, _)| *name == point)) {
         run();

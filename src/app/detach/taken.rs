@@ -54,13 +54,24 @@ impl App {
         if state.asked || state.held() {
             return Some("it is detaching already".into());
         }
+        if let Some(why) = self.leaves_already() {
+            return Some(why);
+        }
         if self.state.session_id != Some(ask.session) {
             return Some("it has another session now".into());
         }
-        (self.handover_refusal())
+        (self.cant_be_taken_now())
             .or_else(|| self.unwritten_by_name())
             .or_else(|| self.files_cut_short())
             .or_else(|| self.unread_or_unsaid())
+    }
+
+    /// Why the handover can't start now, in `^d`'s words. Where a `^d` waits
+    /// for a start, one asked for from another terminal is refused.
+    pub(super) fn cant_be_taken_now(&mut self) -> Option<String> {
+        (self.cant_go_now())
+            .map(|why| format!("can't detach: {why}"))
+            .or_else(|| self.handover_refusal())
     }
 
     /// The session's jar runs at `name`: tell who takes it, for the way out to

@@ -406,6 +406,50 @@ fn a_handover_waits_for_a_conversation_to_be_handed_back() {
     });
 }
 
+/// claude restarted, its `/resume` still to be typed, and a tab starting
+/// beside it: `^d` and an upgrade in place refuse at once for the first, and
+/// don't wait for the second.
+#[test]
+fn a_conversation_to_be_handed_back_is_not_waited_for() {
+    use super::super::detach_waits::{end_all, gate, jars_by, notice, open};
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let claude = super::super::jar_start::script(&root, "claude", "exec cat\n");
+        let mut app = in_a_conversation(&root, built_jar(), &claude.display().to_string());
+        let app = &mut app;
+        app.state.session_name = Some("ANISE".into());
+        app.restart_tab_now(0);
+        land(app);
+        jars_by(app, gate(&root, "a", &built_jar()));
+        assert!(app.open_pane_tab_in("cat", &root));
+        assert!(tabs(app).active().starting(), "premise: it starts");
+        assert!(app.not_in_its_conversation().is_some(), "premise");
+        let said = |app: &App| (notice(app), app.flash_text().unwrap_or_default().to_owned());
+        app.detach();
+        let detach = said(app);
+        let older = root.join("older");
+        std::fs::write(&older, "").unwrap();
+        app.runtime.started_from = crate::app::detach::BinaryStamp::of(&older);
+        let own = crate::pane::jar::session::OwnJar::named("ANISE", root.join("own.sock"));
+        app.runtime.own_jar = Some(own);
+        app.upgrade();
+        let upgrade = said(app);
+        let left = app.take_handover().is_some();
+        app.runtime.own_jar = None;
+        open(&root, "a");
+        land(app);
+        end_all(app);
+        for (row, flash) in [detach, upgrade] {
+            assert!(
+                row.is_empty() && flash.contains("isn't back in its conversation yet"),
+                "{row:?} {flash:?}"
+            );
+        }
+        assert!(!left, "upgraded over it");
+    });
+}
+
 /// claude restarted, its `/resume` typed and the first Enter lost to its slow
 /// start: `^d` waits for spyc's checks to send another, so the next spyc has
 /// claude in the conversation that its save names.

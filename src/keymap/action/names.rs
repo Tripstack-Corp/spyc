@@ -183,6 +183,7 @@ fn pane_action_from_name(name: &str) -> Option<Action> {
         "pane_toggle_suspend" => Action::PaneToggleSuspend,
         "pane_to_task" => Action::PaneToTask,
         "pane_info" => Action::PaneInfo,
+        "pane_start_held" => Action::PaneStartHeld,
         "pane_pipe_content" => Action::PanePipeContent,
         "pane_pipe_inventory" => Action::PanePipeInventory,
         _ => return None,

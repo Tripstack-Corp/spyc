@@ -113,6 +113,10 @@ pub enum Deadline {
     /// written (`app/detach/upgrade_answer.rs`). Armed only while one is due.
     /// PRE-recv.
     UpgradeAnswer,
+    /// When a `^d`, `:upgrade` or another spyc's request stops waiting for a
+    /// tab that is starting (`app/detach/start_wait.rs`). Armed only while one
+    /// waits. PRE-recv.
+    StartWait,
     /// When to say in the prompt row that a folder is still opening
     /// (`app/navigate/opening.rs`). Armed only while one is and it isn't said.
     /// PRE-recv.

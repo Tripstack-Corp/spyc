@@ -29,7 +29,7 @@ fn two_starting_tabs(world: &World, exe: &Path) -> Spyc {
 }
 
 /// Every event log under `world`, whole.
-fn noted(world: &World) -> String {
+pub fn noted(world: &World) -> String {
     (std::fs::read_dir(world.state().join("spyc/events")).into_iter())
         .flatten()
         .flatten()
@@ -93,7 +93,7 @@ fn a_detach_ends_a_tab_closed_as_it_started_and_keeps_the_other() {
     a.type_keys(b"y\x01k\x04");
     eventually(
         "spyc leaves, or says that it waits for the closed tab",
-        || !alive(a.pid()) || a.text().contains("a closed tab still starting"),
+        || !alive(a.pid()) || noted(&world).contains("a closed tab's start to end"),
         || a.tail(),
     );
     drop(held);
@@ -153,7 +153,7 @@ fn an_upgrade_keeps_a_new_tab_that_lands_while_a_closed_one_is_awaited() {
     eventually(
         "the new tab's program runs, and spyc says that it waits for the closed tab",
         || {
-            let waits = noted(&world).contains("a closed tab still starting");
+            let waits = noted(&world).contains("a closed tab's start to end");
             world.starts().len() == 3 && (waits || upgraded())
         },
         || noted(&world),

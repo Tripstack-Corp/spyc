@@ -136,8 +136,16 @@ enum Asked {
     ByAttach,
 }
 
-/// What the moved session's spyc says when it won't upgrade yet.
-const REFUSED: &str = "is still being taken back";
+impl Asked {
+    /// What the moved session's spyc notes while the tab is taken back: a
+    /// `:upgrade` waits (#2414), and so does a request, until it is refused.
+    const fn noted(self) -> &'static str {
+        match self {
+            Self::Typed => "upgrade: waiting for the tab",
+            Self::ByAttach => "is still being taken back",
+        }
+    }
+}
 
 /// `spyc/upgrade` asked of spyc `pid` in the jar at `socket`: its reply.
 fn ask_upgrade(world: &World, pid: i32, socket: &Path) -> serde_json::Value {
@@ -157,8 +165,9 @@ fn ask_upgrade(world: &World, pid: i32, socket: &Path) -> serde_json::Value {
 /// moved to says the tab is still being taken back and stays: the image an
 /// upgrade `exec`s knows nothing of the spyc the tab left, so it would take
 /// the jar for another spyc's and leave the tab detached. Once the jar is
-/// let on, the tab is taken back, and an upgrade asked again goes ahead, the
-/// tab's program the one that ran.
+/// let on, the tab is taken back, and a typed upgrade goes ahead by itself
+/// (#2414), one `spyc attach` asked for once asked again, the tab's program
+/// the one that ran.
 fn an_upgrade_never_strands_a_tab_still_taken_back(asked: Asked) {
     let _turn = Turn::take();
     let world = World::pausing_at("owner-leaving");
@@ -214,8 +223,8 @@ fn an_upgrade_never_strands_a_tab_still_taken_back(asked: Asked) {
         }
     }
     eventually(
-        "the moved session's spyc refuses, or its new image says what it made of the jar",
-        || logged().contains(REFUSED) || left(),
+        "the moved session's spyc waits or refuses, or its new image says what it made of the jar",
+        || logged().contains(asked.noted()) || left(),
         || format!("{}\n{}", logged(), terminal.text()),
     );
     assert!(
@@ -240,12 +249,14 @@ fn an_upgrade_never_strands_a_tab_still_taken_back(asked: Asked) {
     std::fs::remove_file(&fifo).unwrap();
     drop(go);
     wait_owned(&world, &moved, own);
-    // Asked until the tab has landed: the jar names its owner just before.
-    eventually(
-        "an upgrade asked again goes ahead",
-        || ask_upgrade(&world, own, &socket).get("error").is_none(),
-        logged,
-    );
+    if matches!(asked, Asked::ByAttach) {
+        // Asked until the tab has landed: the jar names its owner just before.
+        eventually(
+            "an upgrade asked again goes ahead",
+            || ask_upgrade(&world, own, &socket).get("error").is_none(),
+            logged,
+        );
+    }
     eventually(
         "the upgraded spyc starts in the session's jar",
         || logged().matches(&format!("started, pid {own}")).count() >= 2,

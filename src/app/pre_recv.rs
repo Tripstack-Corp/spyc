@@ -316,6 +316,13 @@ impl App {
             ctx.draw.mark(3);
         }
 
+        // A `^d`, `:upgrade` or another spyc's request that waited for a tab to
+        // start goes on, after the questions above, which are answered first
+        // (`app/detach/start_wait.rs`).
+        if self.settle_start_wait(now_pre, ctx) {
+            ctx.draw.mark(3);
+        }
+
         // Drain buffered FsEvents + run the trailing-debounce listing
         // refresh (see `ingest_fs_and_maybe_refresh`).
         if self.ingest_fs_and_maybe_refresh(now_pre, ctx) {

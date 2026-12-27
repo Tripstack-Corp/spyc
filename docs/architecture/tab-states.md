@@ -46,12 +46,12 @@ press. "Silent" means that no question comes first.
 |---|---|---|---|---|
 | 1 | no tab to act on | no tab to act on | carried in the save | carried in the save |
 | 2 | starts it; one a copy held starts its saved command as it is | closes, silent | silent | goes |
-| 3 | asks, ends what the start began and starts nothing: the tab is then 12 | asks, then ends what the start began | asks, waits for the start and ends it | refused, "still starting"; an upgrade in place goes |
+| 3 | asks, ends what the start began and starts nothing: the tab is then 12 | asks, then ends what the start began | asks, waits for the start and ends it | waits for the start, then goes as the tab then is, unless the user did something meanwhile; an upgrade in place goes |
 | 4 | asks, ends the program in its jar, then starts it | asks, ends it | asks, ends it | lets it go, running |
 | 5 | as 4, waiting on the jar; refuses where the jar doesn't answer | as 4 | as 4; names it when its end wasn't seen | as 4, waiting for the jar to take what was sent |
 | 6 | as 4: the new program runs | as 4 | as 4 | lets it go, still stopped |
-| 7 | asks, ends the program in its jar, then starts it | asks, ends the program in its jar | asks, waits, ends it | `^d` refused, "still starting"; an upgrade in place is refused only while the spyc that gave the session runs, else it asks about input held for the tab |
-| 8 | asks; never starts a second program beside the first restart's | asks, starts nothing and, once told, says so and names the jar | asks, waits, ends it | `^d` refused as in 3, an upgrade in place as in 7 |
+| 7 | asks, ends the program in its jar, then starts it | asks, ends the program in its jar | asks, waits, ends it | `^d` waits as in 3; an upgrade in place waits only while the spyc that gave the session runs, else it asks about input held for the tab |
+| 8 | asks; never starts a second program beside the first restart's | asks, starts nothing and, once told, says so and names the jar | asks, waits, ends it | `^d` waits as in 3, an upgrade in place as in 7 |
 | 9 | starts it, silent | closes, silent | silent | goes |
 | 10 | as 9 | as 9 | as 9 | goes |
 | 11 | looks again: refuses while the program runs, else starts it | closes, silent; the program runs on | silent; the program runs on | goes |
@@ -73,12 +73,15 @@ press. "Silent" means that no question comes first.
   good.
 - **Input a program hasn't read** makes `^d` and `:upgrade` ask first
   (`App::unread_input`), what spyc holds for a tab in 7 included.
+- **A `^d` or `:upgrade` that waits** (`app/detach/start_wait.rs`) gives up
+  after 60 s, or at `Esc` or `^c`. A closed tab's start is waited for too.
 - **`:detach project`, `:detach tab` and `:attach`** let a tab go as `^d`
-  does, and refuse for the same states.
+  does, and refuse for the same states. Where `^d` waits, `:attach` waits up to
+  10 s and the other two refuse.
 - **`spyc attach`** joins the spyc that runs in the session's own jar, which
   changes no tab's state. With `-d`, a plain spyc in another terminal hands its
-  session over as `^d` does, and refuses what `^d` would ask about
-  (`App::accept_detach`). A plain spyc whose terminal has gone left a save, and
+  session over as `^d` does, and refuses what `^d` would ask about or wait
+  for, a `^d` that waits there included (`App::accept_detach`). A plain spyc whose terminal has gone left a save, and
   its tabs come back from it as after a handover.
 
 ## How each is saved and comes back

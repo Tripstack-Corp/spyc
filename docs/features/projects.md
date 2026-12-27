@@ -451,7 +451,7 @@ spyc auto-saves your workspace on quit and can restore it on startup.
     holds every other tab, whatever its command, `zsh -l`, another shell and
     `claude --model opus` included, since it may still run there:
     it says this is a copy and where the original may still run, and `^a R`
-    starts it. Only `^a R` starts it: `^a F` on it says to press `^a R`
+    starts it. Only `^a R`, or `:start-held` below, starts it: `^a F` on it says to press `^a R`
     first, and `:hooks on!` leaves it as it is. `^a R` starts the saved
     command exactly, argument for argument, with every variable the project
     saved there, its `$SHELL` included: for an agent that continues its conversation, which the
@@ -459,6 +459,10 @@ spyc auto-saves your workspace on quit and can restore it on startup.
     stays so, saying the same, wherever the copy comes back: `-r` after
     it quit or crashed, its own session jar, `Space j` or `:attach`.
     Once `^a R` has started it, it is saved like any other tab.
+    `:start-held`, also in such a tab's menu (`^a .`), starts every held tab of the project in view
+    at once, as `^a R` would each. It asks first, naming each command, since each may do again what
+    the original did: `y` starts them, any other key none. A tab whose jar may still hold its
+    program is left to its own `^a R`, and counted. Other projects' held tabs stay held.
   - `Enter` or any other key starts a new session.
 
   Such a session is never dropped to keep the list at 20. A session
@@ -536,7 +540,7 @@ With `-d` and several, it lists them all and asks. Two of
 one name are listed with their folders and when they were saved.
 
 From a terminal spyc was started in and never detached from, `-d` changes nothing, and says why, when a
-tab runs outside a jar, an archive has changes you haven't written, a copy or other work on files is
+tab runs outside a jar or is still starting, a `^d` or `:upgrade` typed there waits for one, an archive has changes you haven't written, a copy or other work on files is
 still running, a program hasn't read all of a paste, an editor or a `$` shell has that terminal, that
 spyc is suspended (`fg` it first) or it is an older one that can't be asked. Anything being typed there
 as the session goes isn't kept, and that terminal says so.
@@ -583,6 +587,20 @@ is left after 2 seconds, and so may one be that reads slowly, such as a shell ru
 commands you pasted one by one. spyc names on the terminal each program that hadn't finished, and
 what it hadn't read may be lost. A few lines typed ahead of a busy program are kept, and it
 doesn't ask about them. From its own jar `^d` loses none of it, and asks nothing.
+A tab still starting needs no second `^d`: `^d` and `:upgrade` wait for it, the status line saying
+for which, then go on by themselves if you did nothing meanwhile. `Esc` or `^c` in the file list or
+the pane stops the wait, and nothing has changed. In its own jar `^d` waits for nothing, and `:upgrade` only for a tab still
+being taken back from a spyc that runs on. You
+can work on meanwhile, and then nothing goes by itself: after a key, a paste or a click, spyc stays
+once the tab has started, says which one did, and `^d` detaches. What you type as it goes keeps it
+here too, and reaches the program you typed it to. `^d` in the file list during the wait has it go
+by itself again. A tab opened or restarted meanwhile is waited for too, and one that fails to start
+comes along ended. A Claude that isn't back in its conversation yet isn't waited for: spyc says so at once, as below. One you close is waited for until its start has given up, which is at once unless
+the machine holds it up. A question on the screen is answered first, and `:q` quits.
+After 60 s spyc stops waiting, stays as it was and names the tab: close it, then `^d`.
+`^d` and `:upgrade` don't end an editor (`V`), or anything else open above the pane or in column
+`b`: they say what is open, in whichever project, and to close it first. From its own jar `^d` ends
+neither, and refuses nothing.
 When spyc can't save the session or start its jar, `^d` says why and spyc stays as it was, its
 tabs with it; `:upgrade` does the same when it can't save the session.
 After that, detaching and attaching don't change anything in spyc. Every tab must run in a jar
@@ -631,8 +649,8 @@ the one installed where it runs from, and asks whether to upgrade it before you 
 one installed is the older of the two, it says so, and no is the default; otherwise yes,
 the default, is an `:upgrade`. When that spyc can't upgrade (no newer spyc where it runs from,
 a tab outside a jar, a tab just moved there and still being taken back from its jar, an
-archive with unwritten changes, a copy or other work on files still running, or a program that hasn't read all its input), `spyc attach` says why and attaches to it as it is; `:upgrade`
-there refuses for such a tab too, and works once it is back. When that spyc doesn't answer in time, it may be upgrading
+archive with unwritten changes, a copy or other work on files still running, or a program that hasn't read all its input), `spyc attach` says why and attaches to it as it is. A tab still being taken back is waited for a
+moment first, and `:upgrade` there waits for it as above. It says why too when an `:upgrade` typed there is under way already. When that spyc doesn't answer in time, it may be upgrading
 all the same: `spyc attach` says so and leaves without attaching, and `spyc attach NAME` a moment
 later reaches it. When it can't reach the session's spyc while the session runs it, or that spyc
 doesn't answer, which happens as it restarts, it says so and waits for it before it attaches, whatever spyc you attach from.
@@ -657,7 +675,7 @@ session. While the new session's spyc starts, keys are dropped, as they are for 
 it can't start, spyc says why and the project stays, its tabs with it, and its agents' spyc
 calls are answered here again. The only project open
 stays (`^d` detaches all of spyc), and so does one with a tab outside a jar, a tab still
-starting, an editor open, or a program that hasn't read all its input. Where a dropped link to
+starting, an editor open (spyc names its file), or a program that hasn't read all its input. Where a dropped link to
 [another host](pane.md#tabs-on-a-remote-host) lost some of a tab's input, or a tab's jar went for
 good before it had a paste, spyc says so once, and the same command again goes ahead. A copy or
 other work on files that the project started goes on here.
@@ -675,8 +693,11 @@ the question is up, as when yet another terminal takes it, a `y` brings nothing 
 the same command asks again.
 
 `:attach project` is refused while one of its projects is open here
-too, or while it has a tab outside a jar, a tab still starting, an editor open, a program that hasn't
-read all its input, a copy or other work on files still running, or an archive with unwritten changes (`:archive write` or `:archive discard` there first). When that
+too, or while it has a tab outside a jar, an editor open, a program that hasn't
+read all its input, a copy or other work on files still running, or an archive with unwritten changes (`:archive write` or `:archive discard` there first).
+A tab still starting there is waited for, up to 10 s, then refused for too; its status line says
+so, and `Esc` in its file list refuses. Anything typed there meanwhile refuses it too, once the tab
+has started: ask again. When that
 session's spyc can't confirm that its answer reached yours, it keeps its session, every tab
 still running in it, and says the handover wasn't confirmed; yours takes nothing and says why,
 and `:attach project NAME` can ask again. Until yours has taken the session, `spyc -r` marks it
@@ -700,7 +721,8 @@ bash or zsh: they are killed after that moment. The program of a tab closed just
 for the same way, by `^d` and `:upgrade` too, and spyc names one it couldn't see end. They
 ask about a copy, a move or other work on files that is still running too, which would be cut short. While
 something would end, their warning says that `^d` detaches and keeps everything running, when it
-would. `spyc shutdown` does the same
+would. An editor still open is named there too, and has `:q` ask even with nothing else running.
+`spyc shutdown` does the same
 from outside the session, attached or not. With no name it takes the one session that runs in a jar of its
 own, or asks which when there are several, those open in another terminal among them. It lists
 the tabs and tasks that end with it and the archives whose unwritten changes it would drop, and asks

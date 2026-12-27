@@ -256,8 +256,16 @@ impl App {
         if let Mode::Prompting(p) = &self.state.mode {
             return (!p.kind.draws_as_popup()).then_some(PromptRow::Prompt(p));
         }
-        if let Some(flash) = &self.state.flash {
-            return Some(PromptRow::Flash(flash));
+        // What a `^d` waits for shows for as long as it does, after what was
+        // just said (a quit's warning), and an error alone.
+        let waits = self.start_wait_notice();
+        match (&self.state.flash, waits) {
+            (Some(flash), Some(waits)) if !self.state.error_shows() => {
+                return Some(PromptRow::Waiting(format!("{} · {waits}", flash.text)));
+            }
+            (Some(flash), _) => return Some(PromptRow::Flash(flash)),
+            (None, Some(waits)) => return Some(PromptRow::Waiting(waits)),
+            (None, None) => {}
         }
         let arming = self.state.resolver.pending_display();
         arming
@@ -438,7 +446,8 @@ impl App {
         let prompt_row_occupied = matches!(self.state.mode, Mode::Prompting(_))
             || self.state.flash.is_some()
             || self.state.resolver.pending_display().is_some()
-            || self.folder_notice().is_some();
+            || self.folder_notice().is_some()
+            || self.start_wait_notice().is_some();
         if self.state.active_project().pane.zoom == state::ZoomTarget::BottomPane
             && prompt_row_occupied
         {

@@ -48,7 +48,7 @@ per-name check can see that composition. So:
 
 **Staging carries spyc's permissions, the index carries the archive's.** A
 staged copy is owner-rw so spyc can read and rewrite its own cache; the mode a
-repack writes back comes from the index, never off disk.
+repack writes back comes from the archive, never off disk.
 
 **A staged copy is reached through the held state root, never by its path**
 (`state::private`). The staging tree is under the state directory, and a link
@@ -68,6 +68,15 @@ copy's (`App::put_back_edits`). On macOS, which has no `/proc`, the
 pager, `$PAGER`, a jar's upgrade and a program run from the store get the
 path where the held root is now (`F_GETPATH`), once no folder above it is
 one another user could change (`state::private::run::loose_folder`).
+
+**A copy out is made whole beside the staging tree, then copied**
+(`app/archive/copy_out.rs`). What a folder holds is read from the index and the
+journal on the loop (`archive::taking`), so it is what the listing shows. The
+file-op worker makes it in a folder of its own next to the staging tree, not in
+it, where a member written would look like an edit, and then the copy runs as one
+of files on disk does. A folder is a member with no bytes, so extracting the row
+alone gave an empty folder and a count that said it had been copied. What
+couldn't be made is named, and the copy is then one that failed.
 
 **Seekable vs streamed.** A zip or plain tar is indexed only and materialized
 per entry. A compressed tar cannot be listed without decompressing it, so it
@@ -192,9 +201,19 @@ the sweep moves a dead spyc's copy that holds anything else to a kept folder
 too. Every start says what is there.
 
 **The write-back** (`write`) plans repack steps, writes a temp file beside the
-original, carries untouched members across without recompressing, **verifies by
+original, carries untouched members across, **verifies by
 reading the result back**, then renames atomically — so a failed write leaves
-the original byte-identical. An index names each member by its place in the
+the original byte-identical. **A member the user didn't touch is carried across
+as it is stored**, its headers and its data (`archive/zip_parts.rs`,
+`archive/tar_parts.rs`), not made again from the index: the index has what a
+listing needs, and a header made from it lost the rest without a word (a zip's
+local extra fields, a tar's owner names and extended attributes). A member the
+index doesn't hold can't be carried, so an archive with one is read-only
+(`scan::assess`), and so is one with bytes that belong to no member. The `zip`
+crate can't tell: it keeps one member for each name. So the directory is read
+again for its own records, as the archive is indexed and as it is written, and a
+write refuses an archive that holds more than its index whatever it was told. An
+index names each member by its place in the
 file, and another program may have put another file there, so a write first
 checks that the archive is the one the index was read from
 (`archive/read/print.rs`). A size and a time don't say so, as a rebuilt archive

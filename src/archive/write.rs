@@ -13,10 +13,12 @@
 //! is still there, unchanged since ([`Original`]). Anything else refuses the
 //! write, what the other program put there left as it is.
 //!
-//! Untouched members are carried across without being decompressed — a zip raw
-//! copy, a tar re-emit — so a repack costs I/O rather than CPU, and members spyc
-//! can't even read (an encrypted zip entry) survive it verbatim.
+//! Untouched members are carried across as they are stored, headers and all
+//! ([`zip_parts`], [`tar_parts`]): nothing of a zip is compressed again, and what
+//! spyc can't read or doesn't know of a member survives. An archive that holds
+//! more than its index is never written, whatever the caller was told of it.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, fchown};
@@ -24,10 +26,12 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use super::index::{ArchiveEntryKind, ArchiveIndex, Locator};
+use super::index::{ArchiveEntryKind, ArchiveIndex, Locator, normalize};
 use super::journal::{RepackStep, StepSource};
 use super::read::print::Stat;
-use super::{ArchiveFormat, read};
+use super::scan::IndexFacts;
+use super::zip_parts::{NewZip, Renamed, ZipParts};
+use super::{ArchiveFormat, read, tar_parts};
 use crate::fs::ops::mode_for;
 use crate::state::private;
 
@@ -168,7 +172,14 @@ pub fn repack(
         .with_context(|| format!("staging a new {}", archive.display()))?;
     let sums = if index.format == ArchiveFormat::Zip {
         let mut src = original.zip_read_as(index)?;
-        write_zip(index, &mut src, steps, staging_root, tmp.path())?
+        write_zip(
+            index,
+            &original.file,
+            &mut src,
+            steps,
+            staging_root,
+            tmp.path(),
+        )?
     } else {
         original.is_as_read(index)?;
         refill_staging(index, &original.file, steps, staging_root)?;
@@ -316,15 +327,16 @@ fn refill_staging(
 
 fn write_zip(
     index: &ArchiveIndex,
+    original: &File,
     src: &mut zip::ZipArchive<impl Read + Seek>,
     steps: &[RepackStep],
     staging_root: &Path,
     dest: &Path,
 ) -> Result<Sums> {
-    let mut sums = Sums::new();
-    let out_file = File::create(dest).with_context(|| format!("writing {}", dest.display()))?;
-    let mut out = zip::ZipWriter::new(BufWriter::new(out_file));
-
+    let parts = ZipParts::of(original, src)?;
+    parts.check(listed(index))?;
+    let mut carried = Vec::new();
+    let mut staged = Vec::new();
     for step in steps {
         match &step.source {
             StepSource::Archived { inner } => {
@@ -334,28 +346,61 @@ fn write_zip(
                 let Locator::Zip { index: pos } = entry.locator else {
                     bail!("{inner} is not a zip member");
                 };
-                let opts = zip::write::SimpleFileOptions::default()
-                    .unix_permissions(entry.mode.unwrap_or(0o644));
-                if entry.kind == ArchiveEntryKind::Dir {
-                    // A zip directory is a name with a trailing separator, which
-                    // `add_directory` appends and a raw copy would not.
-                    out.add_directory(step.out.as_str(), opts)?;
-                } else {
-                    // The raw copy: compressed bytes and metadata carried across
-                    // without a decompress, so even an unreadable member survives.
-                    let member = src.by_index_raw(pos)?;
-                    out.raw_copy_file_rename(member, step.out.as_str())?;
-                }
+                carried.push((pos, entry, &step.out));
             }
             StepSource::Staging { rel, mode } => {
-                let staged = staging_root.join(rel);
-                let sum = write_from_staging_zip(&mut out, &staged, &step.out, *mode)?;
-                sums.insert(step.out.clone(), sum);
+                staged.push((staging_root.join(rel), &step.out, *mode));
             }
         }
     }
-    out.finish()?.flush()?;
+
+    let out_file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(dest)
+        .with_context(|| format!("writing {}", dest.display()))?;
+    let mut new = NewZip::new(out_file);
+    // In the zip's own order, which some formats go by: an `.epub` starts with
+    // its `mimetype`, a `.jar` with its manifest.
+    carried.sort_unstable_by_key(|(pos, ..)| *pos);
+    for (pos, entry, out) in carried {
+        let renamed = if *out == entry.inner {
+            None
+        } else {
+            let slash = if entry.kind == ArchiveEntryKind::Dir {
+                "/"
+            } else {
+                ""
+            };
+            Some(Renamed {
+                name: format!("{out}{slash}"),
+                comment: src.by_index_raw(pos)?.comment().to_string(),
+            })
+        };
+        new.carry(original, &parts, pos, renamed.as_ref())?;
+    }
+
+    let mut sums = Sums::new();
+    if !staged.is_empty() {
+        new = new.with_new(|zip| {
+            for (from, out, mode) in staged {
+                let sum = write_from_staging_zip(zip, &from, out, mode)?;
+                sums.insert(out.clone(), sum);
+            }
+            Ok(())
+        })?;
+    }
+    new.finish(src.comment())?;
     Ok(sums)
+}
+
+/// How many members of the archive `index` holds, spyc's own directories left
+/// out.
+fn listed(index: &ArchiveIndex) -> usize {
+    let entries = index.entries.iter();
+    entries.filter(|e| e.locator != Locator::Implied).count()
 }
 
 /// Write the staged copy `staged` as `name`, and return what [`Sums`] has for it.
@@ -408,129 +453,128 @@ fn write_tar(
         ArchiveFormat::Zip => bail!("a zip is not written as a tar"),
     };
     let mut builder = tar::Builder::new(sink);
-    // Full headers: mode, uid/gid and mtime are carried across rather than
-    // regenerated, which is the difference between a faithful repack and one that
-    // resets every timestamp.
-    builder.mode(tar::HeaderMode::Complete);
-
+    carry_tar_members(
+        index,
+        original,
+        steps,
+        staging_root,
+        &mut builder,
+        &mut sums,
+    )?;
     for step in steps {
-        match &step.source {
-            StepSource::Archived { inner } => {
-                let entry = index
-                    .get(inner)
-                    .with_context(|| format!("{inner} vanished from the index"))?;
-                // Decided by *kind* before any read: only a file has bytes. A
-                // streamed mount's members are all `Locator::Staged`, directory
-                // entries included, and reading one gave `Is a directory` — so a
-                // `.tar.gz` holding explicit directory entries (which is any
-                // tarball of a tree) could never be written back. A symlink was
-                // read for nothing, and a dangling one failed the same way.
-                match entry.kind {
-                    ArchiveEntryKind::Dir => {
-                        let mut header = header_for(entry, 0);
-                        builder.append_data(&mut header, &step.out, std::io::empty())?;
-                    }
-                    ArchiveEntryKind::Symlink => {
-                        let target = entry.link_target.clone().unwrap_or_default();
-                        let mut header = header_for(entry, 0);
-                        builder.append_link(&mut header, &step.out, Path::new(&target))?;
-                    }
-                    ArchiveEntryKind::File => {
-                        let bytes = match entry.locator {
-                            // A plain tar is seekable, so untouched bytes come
-                            // straight from it.
-                            Locator::TarData { offset } => read_at(original, offset, entry.size)?,
-                            // A streamed mount extracted everything, so its
-                            // "archived" bytes are the staged copy.
-                            Locator::Staged => {
-                                let mut bytes = Vec::new();
-                                private::open_member(&staging_root.join(entry.staging_rel()))
-                                    .and_then(|mut f| f.read_to_end(&mut bytes))
-                                    .with_context(|| format!("reading staged {inner}"))?;
-                                sums.insert(step.out.clone(), read::print::of(&bytes));
-                                bytes
-                            }
-                            _ => bail!("{inner} has no readable tar source"),
-                        };
-                        let mut header = header_for(entry, bytes.len() as u64);
-                        builder.append_data(&mut header, &step.out, bytes.as_slice())?;
-                    }
-                }
-            }
-            StepSource::Staging { rel, mode } => {
-                let staged = staging_root.join(rel);
-                let md = private::look(&staged)
-                    .with_context(|| format!("reading {}", staged.display()))?;
-                let out_mode = mode.unwrap_or_else(|| md.mode()) & 0o777;
-                if md.is_link() {
-                    let target = private::read_link(&staged)?;
-                    let mut header = tar::Header::new_gnu();
-                    header.set_entry_type(tar::EntryType::Symlink);
-                    header.set_mode(out_mode);
-                    header.set_size(0);
-                    builder.append_link(&mut header, &step.out, &target)?;
-                    sums.insert(step.out.clone(), link_sum(&target));
-                } else if md.is_dir() {
-                    let mut header = tar::Header::new_gnu();
-                    header.set_entry_type(tar::EntryType::Directory);
-                    header.set_mode(out_mode);
-                    header.set_size(0);
-                    builder.append_data(&mut header, &step.out, std::io::empty())?;
-                    sums.insert(step.out.clone(), Vec::new());
-                } else {
-                    // `set_metadata` is what `append_file` does internally; doing
-                    // it here leaves room to override the one field that must not
-                    // come off the staged copy, which is spyc's cache.
-                    let f = private::open_member(&staged)
-                        .with_context(|| format!("reading {}", staged.display()))?;
-                    let mut header = tar::Header::new_gnu();
-                    header.set_metadata(&f.metadata()?);
-                    header.set_mode(out_mode);
-                    let mut f = read::print::Printing::new(f);
-                    builder.append_data(&mut header, &step.out, &mut f)?;
-                    sums.insert(step.out.clone(), f.print()?);
-                }
-            }
+        if let StepSource::Staging { rel, mode } = &step.source {
+            let sum =
+                write_from_staging_tar(&mut builder, &staging_root.join(rel), &step.out, *mode)?;
+            sums.insert(step.out.clone(), sum);
         }
     }
     builder.into_inner()?.flush()?;
     Ok(sums)
 }
 
-/// Rebuild a tar header from what the index captured. The fields a header can
-/// express are exactly the ones `scan::assess` guarantees are all an archive uses
-/// before it lets a write happen.
-fn header_for(entry: &super::IndexEntry, size: u64) -> tar::Header {
-    let mut header = tar::Header::new_gnu();
-    header.set_entry_type(match entry.kind {
-        ArchiveEntryKind::Dir => tar::EntryType::Directory,
-        ArchiveEntryKind::Symlink => tar::EntryType::Symlink,
-        ArchiveEntryKind::File => tar::EntryType::Regular,
-    });
-    header.set_size(size);
-    header.set_mode(entry.mode.unwrap_or(0o644));
-    header.set_uid(entry.uid.unwrap_or(0));
-    header.set_gid(entry.gid.unwrap_or(0));
-    if let Some(mtime) = entry.mtime
-        && let Ok(since) = mtime.duration_since(std::time::UNIX_EPOCH)
-    {
-        header.set_mtime(since.as_secs());
+/// Write the members `steps` carry across as the tar `original` has them, in
+/// its order: the blocks of their headers, and their data. A streamed mount
+/// extracted everything, and there the data is the staged copy's.
+fn carry_tar_members(
+    index: &ArchiveIndex,
+    mut original: &File,
+    steps: &[RepackStep],
+    staging_root: &Path,
+    to: &mut tar::Builder<Box<dyn Write>>,
+    sums: &mut Sums,
+) -> Result<()> {
+    let mut carried: HashMap<&str, &str> = (steps.iter())
+        .filter_map(|step| match &step.source {
+            StepSource::Archived { inner } => Some((inner.as_str(), step.out.as_str())),
+            StepSource::Staging { .. } => None,
+        })
+        .collect();
+    original.seek(SeekFrom::Start(0))?;
+    let from = BufReader::new(original);
+    let from: Box<dyn Read> = if index.format.is_seekable() {
+        Box::new(from)
+    } else {
+        read::decompressed(from, index.format)?
+    };
+    let mut members = 0;
+    let whole = tar_parts::each_member(from, |headers, member| {
+        members += 1;
+        let facts = &mut IndexFacts::default();
+        let (name, _) = read::tar_draft(member, Locator::Staged, facts);
+        let inner = normalize(&name).ok().map(|name| name.inner);
+        let entry = (inner.and_then(|inner| index.get(&inner))).context(UNLISTED)?;
+        let Some(out) = carried.remove(entry.inner.as_str()) else {
+            return Ok(());
+        };
+        let staged = (entry.kind == ArchiveEntryKind::File && entry.locator == Locator::Staged)
+            .then(|| staged_bytes(&staging_root.join(entry.staging_rel()), &entry.inner))
+            .transpose()?;
+        if let Some(bytes) = &staged {
+            sums.insert(out.to_string(), read::print::of(bytes));
+        }
+        let size = member.size();
+        match staged {
+            Some(bytes) if out == entry.inner && bytes.len() as u64 == size => {
+                tar_parts::write_as_stored(to.get_mut(), headers, &mut &*bytes, size)
+            }
+            None if out == entry.inner => {
+                tar_parts::write_as_stored(to.get_mut(), headers, member, size)
+            }
+            staged => tar_parts::write_renamed(to, member, out, staged.as_deref()),
+        }
+    })?;
+    if !whole || !carried.is_empty() || members != listed(index) {
+        bail!(UNLISTED);
     }
-    header
+    Ok(())
 }
 
-/// Read a tar member's stored bytes for the repack.
-///
-/// `size` is the member's **declared** size, straight off an attacker-supplied
-/// header, so it bounds the read (`take`) and must never bound the allocation —
-/// see [`read::reserve_for`]. A plain `.tar` is seekable, so mounting one costs
-/// no disk and the extract budget never looks at it: a header lying about its
-/// size sails through the mount and lands here on the first `:archive write`.
-fn read_at(mut f: &File, offset: u64, size: u64) -> Result<Vec<u8>> {
-    f.seek(SeekFrom::Start(offset))?;
-    let mut bytes = Vec::with_capacity(read::reserve_for(size));
-    f.take(size).read_to_end(&mut bytes)?;
+/// What a write says that would drop something no index told of.
+const UNLISTED: &str = "it holds more than spyc lists, which a write would drop";
+
+fn staged_bytes(staged: &Path, inner: &str) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    private::open_member(staged)
+        .and_then(|mut f| f.read_to_end(&mut bytes))
+        .with_context(|| format!("reading staged {inner}"))?;
     Ok(bytes)
+}
+
+/// Write the staged copy `staged` as `name`, and return what [`Sums`] has for it.
+fn write_from_staging_tar<W: Write>(
+    to: &mut tar::Builder<W>,
+    staged: &Path,
+    name: &str,
+    archived_mode: Option<u32>,
+) -> Result<Vec<u8>> {
+    let md = private::look(staged).with_context(|| format!("reading {}", staged.display()))?;
+    let mode = archived_mode.unwrap_or_else(|| md.mode()) & 0o777;
+    let mut header = tar::Header::new_gnu();
+    if md.is_link() {
+        let target = private::read_link(staged)?;
+        header.set_entry_type(tar::EntryType::Symlink);
+        header.set_mode(mode);
+        header.set_size(0);
+        to.append_link(&mut header, name, &target)?;
+        return Ok(link_sum(&target));
+    }
+    if md.is_dir() {
+        header.set_entry_type(tar::EntryType::Directory);
+        header.set_mode(mode);
+        header.set_size(0);
+        to.append_data(&mut header, name, std::io::empty())?;
+        return Ok(Vec::new());
+    }
+    // `set_metadata` is what `append_file` does internally; doing it here leaves
+    // room to override the one field that must not come off the staged copy,
+    // which is spyc's cache.
+    let f =
+        private::open_member(staged).with_context(|| format!("reading {}", staged.display()))?;
+    header.set_metadata(&f.metadata()?);
+    header.set_mode(mode);
+    let mut f = read::print::Printing::new(f);
+    to.append_data(&mut header, name, &mut f)?;
+    Ok(f.print()?)
 }
 
 /// Read the archive we just wrote and check it holds exactly what was planned.

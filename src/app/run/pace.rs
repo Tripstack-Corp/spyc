@@ -124,7 +124,7 @@ impl RunCtx {
     }
 
     /// Wait up to `wait` for a message, without end for `None`: at once with
-    /// the input that ended the last burst.
+    /// the input kept or that ended the last burst.
     ///
     /// With a frame held, a pane's wake is let by: the pass that draws the
     /// frame drains every pane first. Its edge stays set until then, so a
@@ -134,7 +134,7 @@ impl RunCtx {
         rx: &Receiver<Message>,
         wait: Option<Duration>,
     ) -> Result<Message, RecvTimeoutError> {
-        if let Some(ev) = self.next_input.take() {
+        if let Some(ev) = (self.kept_input.pop_front()).or_else(|| self.next_input.take()) {
             return Ok(Message::Input(ev));
         }
         let Some(wait) = wait else {

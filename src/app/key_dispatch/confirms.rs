@@ -75,6 +75,7 @@ impl App {
             PromptKind::JarlessFallback => Self::handle_jarless_fallback_key,
             PromptKind::OlderUpgrade => Self::handle_older_upgrade_key,
             PromptKind::TakeSession => Self::handle_take_session_key,
+            PromptKind::StartHeld { .. } => Self::handle_start_held_key,
             PromptKind::OrphanJars => Self::handle_orphan_jars_key,
             PromptKind::OrphanJarsDiscard { .. } => Self::handle_orphan_jars_discard_key,
             PromptKind::PipeConfirm { .. } => Self::handle_pipe_confirm_key,

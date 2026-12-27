@@ -1308,10 +1308,9 @@ fn a_reservation_is_capped_however_large_the_claim() {
 /// Every declared-size allocation in `src/archive/` goes through
 /// [`reserve_for`].
 ///
-/// `write.rs`'s `read_at` is why that matters: a plain `.tar` is seekable, so
-/// mounting one extracts nothing and the extract budget never inspects it, and
-/// a header lying about its size mounts fine and lands there on the first
-/// `:archive write`.
+/// A plain `.tar` is why that matters: it is seekable, so mounting one extracts
+/// nothing and the extract budget never inspects it, and a header lying about
+/// its size mounts fine and is first met by a read of the member or a write.
 ///
 /// No other test would catch a site that doesn't. The end-to-end test pins the
 /// *read* (which `take` bounds anyway) and the unit test pins the *function*:

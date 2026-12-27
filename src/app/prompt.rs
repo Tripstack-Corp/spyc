@@ -233,6 +233,12 @@ pub enum PromptKind {
     /// (`project_move::take_ask`): take it? Only `y` does; any other key leaves
     /// it there.
     TakeSession,
+    /// `:start-held`: start the held tabs of `project`, each named? Only `y`
+    /// does; any other key starts none.
+    StartHeld {
+        project: state::ProjectId,
+        tabs: Vec<super::session_restore::start_held::HeldTab>,
+    },
     /// Jars no spyc owns were found at the start (`app::orphan_jars`): `r`
     /// restores them, a lowercase `d` asks [`Self::OrphanJarsDiscard`], `Esc` leaves
     /// them running; any other key re-raises it. A letter with `Ctrl` or
@@ -278,6 +284,7 @@ impl PromptKind {
                 | Self::JarlessFallback
                 | Self::OlderUpgrade
                 | Self::TakeSession
+                | Self::StartHeld { .. }
                 | Self::OrphanJars
                 | Self::OrphanJarsDiscard { .. }
         )
