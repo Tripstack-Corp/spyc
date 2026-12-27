@@ -212,10 +212,10 @@ fn from_a_disk_that_tells_case_apart_the_first_of_each_comes() {
         fs::create_dir_all(d.join("deep/Case")).unwrap();
         fs::create_dir(d.join("deep/case")).unwrap();
         for (at, held) in [
-            ("deep/Case/x", "Case"),
-            ("deep/Case/Case-only", ""),
-            ("deep/case/x", "case"),
-            ("deep/case/case-only", ""),
+            ("deep/Case/x", "upper"),
+            ("deep/Case/upper-only", ""),
+            ("deep/case/x", "lower"),
+            ("deep/case/lower-only", ""),
             ("deep/README", "upper"),
             ("deep/readme", "lower"),
             ("deep/EMPTY", ""),
