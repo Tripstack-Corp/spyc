@@ -139,6 +139,21 @@ fn a_selection_made_while_parts_land_copies_what_it_marked() {
     });
 }
 
+/// So does one of the newest line, which waits for nothing: what is still to
+/// come goes above it.
+#[test]
+fn the_newest_line_is_copied_while_older_ones_load() {
+    loading(|app, _parts, _| {
+        assert!(view(app).more_above);
+        for key in ['V', 'G', 'V'] {
+            press(app, KeyCode::Char(key));
+        }
+        let effects = press(app, KeyCode::Char('y'));
+        let want = format!("# {}\n\n{}", view(app).title, line(2999));
+        assert_eq!(copied(&effects), want);
+    });
+}
+
 /// `s`, `y`, `Y` and `v` before the first part has come say that nothing is
 /// there yet, and save and copy nothing.
 #[test]
