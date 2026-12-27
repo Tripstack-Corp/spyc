@@ -306,6 +306,31 @@ mod tests {
         });
     }
 
+    /// A copy in `~/.claude` that Claude Code no longer reads, as
+    /// `CLAUDE_CONFIG_DIR` names another folder, is named and left as it is.
+    #[test]
+    fn a_copy_in_the_old_place_is_named_and_left() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            let skills = tmp.path().join("skills");
+            skill::with_hosts_under(&skills, || {
+                let old = skills.join("old-claude");
+                skill::install_in(&old).unwrap();
+                let mut app = App::test_app(tmp.path().to_path_buf());
+                for arg in ["update", "status", "remove"] {
+                    app.cmd_skill(arg);
+                    app.finish_skill_work("quit");
+                    let said = app.flash_text().unwrap_or_default().to_string();
+                    assert!(
+                        said.contains(&old.display().to_string()),
+                        ":skill {arg}: {said}"
+                    );
+                    assert!(old.join("SKILL.md").is_file(), ":skill {arg} took it");
+                }
+            });
+        });
+    }
+
     /// A quit waits for the skill's files, but not for ever: a disk that
     /// doesn't answer, as a lost mount's, would hold it. Here the worker is
     /// done after a minute.
