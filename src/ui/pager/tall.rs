@@ -362,8 +362,7 @@ impl PagerView {
         }
     }
 
-    /// The first line that starts below a screen of `viewport_height` rows, drawn
-    /// from the start of the top line.
+    /// The first line that starts below a screen of `viewport_height` rows.
     pub(super) fn first_below(&self, viewport_height: u16) -> usize {
         let vh = usize::from(viewport_height);
         let Some(width) = self.wrap_width() else {
@@ -374,7 +373,8 @@ impl PagerView {
             if rows >= vh {
                 return i;
             }
-            rows += visual_rows_capped(line, width, self.tabs(line), vh - rows);
+            let (from, before) = self.starts_at(i);
+            rows += rows_from(line, from, width, self.tabs(line).after(before), vh - rows);
         }
         self.lines.len()
     }
