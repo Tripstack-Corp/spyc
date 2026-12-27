@@ -101,12 +101,12 @@ fn an_upgrade_asks_and_a_move_is_refused_for_an_unread_paste() {
         std::fs::write(&old, "").unwrap();
         app.runtime.started_from = crate::app::detach::BinaryStamp::of(&old);
         app.state.session_name = Some("ANISE".into());
-        let goes = app.accept_upgrade();
+        let goes = app.accept_upgrade(1);
         assert!(matches!(goes, McpResponse::Ok { .. }), "premise: {goes:?}");
         app.runtime.upgrade_pending = false;
         unreading_tab(&mut app, dir.path());
         let keeps = app.detach_keeps_everything();
-        let answer = app.accept_upgrade();
+        let answer = app.accept_upgrade(1);
         app.detach_tab("");
         let moved = app.flash_text().unwrap_or_default().to_string();
         app.upgrade();

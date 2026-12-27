@@ -321,7 +321,7 @@ impl PtyHost {
         };
         let adopted = jar.as_ref().and_then(|j| j.adoption.as_ref());
         let size = adopted.map_or((spec.rows, spec.cols), |a| a.size);
-        let mut host = Self::running(reads, spawned, size, spec.debug_dump);
+        let mut host = Self::running(Some(reads), spawned, size, spec.debug_dump);
         host.launch_env = launch_env;
         host.forget = spec.forget.clone();
         if let Some(jar) = jar {
@@ -345,17 +345,6 @@ impl PtyHost {
             host.unfinished = unfinished;
         } else {
             host.finish_start(unfinished);
-        }
-        Ok(host)
-    }
-
-    /// A host around a program already running in a jar, or a stand-in's.
-    pub(crate) fn around_jar(j: super::jar::Jarred, size: (u16, u16)) -> anyhow::Result<Self> {
-        let reads = Self::reads()?;
-        let (jar, spawned) = jar_parts(j)?;
-        let mut host = Self::running(reads, spawned, size, false);
-        if let Some(jar) = jar {
-            host.set_jar(jar);
         }
         Ok(host)
     }
@@ -398,9 +387,10 @@ impl PtyHost {
         })
     }
 
-    /// The host of a running program, its reader given to the thread `reads`.
+    /// The host of a running program, its reader given to the thread `reads`;
+    /// with none, what it reads is there and ends, so it is read here.
     fn running(
-        reads: InHand<Reads>,
+        reads: Option<InHand<Reads>>,
         (master, reader, input, child): Spawned,
         size: (u16, u16),
         debug_dump: bool,
@@ -421,7 +411,12 @@ impl PtyHost {
         let wake_reader = Arc::clone(&wake);
         let untaken = Arc::new(AtomicBool::new(false));
         let no_taker = Arc::clone(&untaken);
-        reads.give((reader, tx, closed_flag, no_taker, wake_reader));
+        match reads {
+            Some(thread) => {
+                thread.give((reader, tx, closed_flag, no_taker, wake_reader));
+            }
+            None => reader_loop(reader, &tx, &closed_flag, &no_taker, &wake_reader),
+        }
         Self {
             launch_env: None,
             jar: None,
@@ -930,7 +925,11 @@ fn jar_parts(j: super::jar::Jarred) -> anyhow::Result<(Option<JarFields>, Spawne
             anyhow::bail!("a failure at tui.jar-parts.err, as asked");
         }
     }
-    let input = InputWriter::with_replies(j.master.take_writer()?, Some(j.replies), facts)?;
+    let input = if j.is_final() {
+        InputWriter::nowhere()
+    } else {
+        InputWriter::with_replies(j.master.take_writer()?, Some(j.replies), facts)?
+    };
     let fields = JarFields {
         signals: j.signals,
         snapshots: j.snapshots,

@@ -19,8 +19,8 @@ use super::{App, Effect, PendingCapture, SigOk, buffer_to_lines, state};
 use spyc_jar::proto::JarSignal;
 
 mod done_counts;
-pub use done_counts::DoneCounts;
 mod viewer;
+pub use done_counts::DoneCounts;
 
 /// Lifecycle state of a backgrounded shell capture.
 #[derive(Debug)]

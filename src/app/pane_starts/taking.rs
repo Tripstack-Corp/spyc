@@ -55,6 +55,15 @@ impl Taking {
         }
     }
 
+    /// Whether this takes a program back, or starts nothing.
+    pub(super) const fn only_takes_back(&self) -> bool {
+        match self {
+            Self::Start { back_only, .. } => *back_only,
+            Self::Native(..) => false,
+            Self::Retake(..) => true,
+        }
+    }
+
     /// The replaced tab's own connection to the jar this start ends first.
     pub(super) const fn own(&self) -> Option<&jar::OwnLink> {
         match self {

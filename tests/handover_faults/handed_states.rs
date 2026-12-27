@@ -69,16 +69,15 @@ fn typed_as_taken_back(world: &World) -> (i32, PathBuf, Terminal, PathBuf, detac
     );
     let silent = detach_window::Stopped::jars(std::slice::from_ref(&jar));
     drop(stalled);
-    eventually(
-        "spyc takes the tab back",
-        || saved_tabs(world)[0]["program_state"] == "starting",
-        || format!("{:?}", saved_tabs(world)),
-    );
     let terminal = Terminal::attach(world, &socket);
     terminal.type_keys(b"\x011");
+    // The session's jar lets a terminal go that says nothing for 10 s.
     eventually(
         "the tab says that it is being taken back",
-        || squeezed(&terminal.text()).contains("Takingthistab'sprogramback"),
+        || {
+            let _ = terminal.tx.send(&Msg::Ping { n: 1 });
+            squeezed(&terminal.text()).contains("Takingthistab'sprogramback")
+        },
         || terminal.text(),
     );
     terminal.type_keys(b"typed-early\r");

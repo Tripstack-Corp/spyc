@@ -30,7 +30,8 @@ const MAX_TOGETHER: usize = 64 << 10;
 const UNSENT_WAIT: Duration = Duration::from_secs(1);
 
 pub(super) struct InputWriter {
-    tx: mpsc::SyncSender<Batch>,
+    /// `None`: nothing reads what is typed ([`Self::nowhere`]).
+    tx: Option<mpsc::SyncSender<Batch>>,
     outstanding: Arc<AtomicUsize>,
     /// Input none of which went, its jar's connection ended
     /// ([`never_went`]), in the order it was typed.
@@ -55,13 +56,13 @@ pub fn never_went(why: &str) -> io::Error {
 /// The terminal's answers to the child's queries, queued behind the same limit
 /// as input. A second producer: its batches interleave with input whole.
 pub struct ReplyWriter {
-    tx: mpsc::SyncSender<Batch>,
+    tx: Option<mpsc::SyncSender<Batch>>,
     outstanding: Arc<AtomicUsize>,
 }
 
 impl ReplyWriter {
     pub fn send(&self, bytes: Vec<u8>) -> io::Result<()> {
-        send(&self.tx, &self.outstanding, bytes, false, true)
+        send(self.tx.as_ref(), &self.outstanding, bytes, false, true)
     }
 }
 
@@ -197,7 +198,7 @@ impl InputWriter {
         // may write EOF, as the native PTY's does. Dropping a host never joins
         // a worker waiting for a non-reading child. Descendants in other process
         // groups can retain the slave after host teardown; see the architecture.
-        std::thread::Builder::new()
+        crate::threads::refusable(std::thread::Builder::new())
             .name("pty-input".into())
             .spawn(move || {
                 let mut held = None;
@@ -235,13 +236,23 @@ impl InputWriter {
                 }
             })?;
         Ok(Self {
-            tx,
-            outstanding: Arc::new(AtomicUsize::new(0)),
+            tx: Some(tx),
             unsent,
             given,
+            ..Self::nowhere()
+        })
+    }
+
+    /// The input of a tab with no program: taken and dropped, on no thread.
+    pub(super) fn nowhere() -> Self {
+        Self {
+            tx: None,
+            outstanding: Arc::default(),
+            unsent: Arc::default(),
+            given: Arc::default(),
             lost: AtomicUsize::new(0),
             told: AtomicUsize::new(0),
-        })
+        }
     }
 
     /// How much a jar was given since it was last known to hold none of it.
@@ -263,6 +274,9 @@ impl InputWriter {
     /// once the worker has tried it all: whole and in order, or, should the
     /// worker not get to its end, none.
     pub(super) fn take_unsent(&self) -> Vec<Vec<u8>> {
+        let Some(tx) = &self.tx else {
+            return Vec::new();
+        };
         let until = Instant::now() + UNSENT_WAIT;
         let (done, tried) = mpsc::channel();
         let mut last = Batch {
@@ -272,7 +286,7 @@ impl InputWriter {
             _done: Some(done),
             outstanding: Arc::clone(&self.outstanding),
         };
-        while let Err(mpsc::TrySendError::Full(again)) = self.tx.try_send(last) {
+        while let Err(mpsc::TrySendError::Full(again)) = tx.try_send(last) {
             if Instant::now() >= until {
                 return Vec::new();
             }
@@ -314,20 +328,20 @@ impl InputWriter {
 
     #[allow(clippy::needless_pass_by_ref_mut)]
     fn enqueue_owned(&mut self, bytes: Vec<u8>, confirmed: bool) -> io::Result<()> {
-        send(&self.tx, &self.outstanding, bytes, confirmed, false)
+        send(self.tx.as_ref(), &self.outstanding, bytes, confirmed, false)
     }
 }
 
 fn send(
-    tx: &mpsc::SyncSender<Batch>,
+    tx: Option<&mpsc::SyncSender<Batch>>,
     outstanding: &Arc<AtomicUsize>,
     bytes: Vec<u8>,
     confirmed: bool,
     reply: bool,
 ) -> io::Result<()> {
-    if bytes.is_empty() {
+    let Some(tx) = tx.filter(|_| !bytes.is_empty()) else {
         return Ok(());
-    }
+    };
     // Include the in-flight batch. A confirmed oversized pipe must be the
     // only outstanding batch; it cannot accumulate behind a stuck child.
     outstanding

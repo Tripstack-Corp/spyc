@@ -335,17 +335,17 @@ impl Marked {
 
     /// The start failed and `jar::spawn` has reaped its jar. One that no
     /// owner's hello had gone to, as the mark on disk says, ran nothing, nor
-    /// did one that `refused` it as its program couldn't be started
-    /// (`welcome::start_refused`): the mark goes. Else what it ran may run on,
-    /// and the mark on disk, which says that it was asked, is never taken off
-    /// it. Its token is `start_token`'s to give back.
-    pub(super) fn jar_ended(self, forget: &Forget, refused: bool) {
+    /// did one that `ran_nothing`, by its refusal or its exit
+    /// (`welcome::start_refused`, `welcome::ran_nothing`): the mark goes. Else
+    /// what it ran may run on, and the mark on disk, which says that it was
+    /// asked, is never taken off it. Its token is `start_token`'s to give back.
+    pub(super) fn jar_ended(self, forget: &Forget, ran_nothing: bool) {
         let said = self.path.as_deref().and_then(read);
-        if !refused && !said.is_some_and(|said| said.start.unasked) {
+        if !ran_nothing && !said.is_some_and(|said| said.start.unasked) {
             self.keep();
             return;
         }
-        if let Some(path) = self.path.as_deref().filter(|_| refused) {
+        if let Some(path) = self.path.as_deref().filter(|_| ran_nothing) {
             unmark(path);
         }
         forget.never_asked();

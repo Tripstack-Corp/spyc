@@ -26,6 +26,9 @@ fn with_defaults(test: impl FnOnce(&mut App, &Path)) {
             as_at_first(&mut app);
             app.dispatch_command("hooks on claude");
             app.apply_wiring_outcomes();
+            // Where there is no `claude` to run it says so, as an error, which
+            // stays until a key.
+            app.state.flash = None;
             test(&mut app, &dir);
         });
     });

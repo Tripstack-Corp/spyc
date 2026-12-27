@@ -401,14 +401,22 @@ pub enum McpCommand {
     /// `spyc attach` from a newer install asks this spyc to `:upgrade`
     /// (`spyc/upgrade`): answered `{"upgrading": true}` once what an upgrade
     /// needs is there and it is under way, else an error naming what's
-    /// missing.
-    Upgrade,
+    /// missing. `ask` numbers it, for [`Self::UpgradeAnswered`].
+    Upgrade { ask: u64 },
+    /// The socket thread's write of the answer to the `Upgrade` `ask` has
+    /// ended, `unwritten` saying why when it failed: spyc replaces itself no
+    /// sooner (#2697). Fire-and-forget.
+    UpgradeAnswered { ask: u64, unwritten: Option<String> },
     /// `spyc shutdown` asked this spyc to save its session and quit, ending
     /// its tabs (`spyc/shutdown`). `drop` is the archives, as
     /// `UnwrittenArchives` named them, whose unwritten changes its user let
-    /// go; any other's, and those of one changed since, are kept.
+    /// go; any other's, and those of one changed since, are kept. Sent once
+    /// its answer was written, or, as `unanswered` says, couldn't be (#2697).
     /// Fire-and-forget.
-    Shutdown { drop: Vec<UnwrittenArchive> },
+    Shutdown {
+        drop: Vec<UnwrittenArchive>,
+        unanswered: Option<String>,
+    },
     /// `spyc shutdown` asks which archives have unwritten changes, for its
     /// question to name (`spyc/unwritten`):
     /// `{"archives": [{"path": …, "state": …}, …]}` ([`UnwrittenArchive`]).
@@ -525,6 +533,7 @@ impl McpCommand {
             Self::Statusline { .. }
                 | Self::Disconnected { .. }
                 | Self::Shutdown { .. }
+                | Self::UpgradeAnswered { .. }
                 | Self::ConnectionInitialized { .. }
                 | Self::ConnectionBound { .. }
                 | Self::ConnectionClosed { .. }

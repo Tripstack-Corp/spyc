@@ -307,6 +307,8 @@ fn start_jar(
     if ready {
         say_ready(cfg.instance)?;
     }
+    // Its socket there to be reached, and nothing serving it yet.
+    crate::pause::at("bound");
     jar::run(cfg, listener, start.token, info)
 }
 

@@ -78,8 +78,9 @@ pub(in crate::app) fn cmd_upgrade(app: &mut App, _args: &str) -> Vec<super::supe
 impl App {
     /// `spyc/upgrade`, from `spyc attach`: answered before anything starts
     /// (#1408), `{"upgrading": true}` with the upgrade under way, or why it
-    /// won't be, which `spyc attach` says and attaches at once.
-    pub(in crate::app) fn accept_upgrade(&mut self) -> crate::mcp_cmd::McpResponse {
+    /// won't be, which `spyc attach` says and attaches at once. It begins once
+    /// that answer to `ask` is written (`super::upgrade_answer`).
+    pub(in crate::app) fn accept_upgrade(&mut self, ask: u64) -> crate::mcp_cmd::McpResponse {
         use crate::mcp_cmd::McpResponse;
         // A question would go unanswered: no terminal need be attached.
         let refused = (self.upgrade_refusal())
@@ -95,6 +96,7 @@ impl App {
         }
         self.agree_to_installed();
         self.runtime.upgrade_pending = true;
+        self.await_upgrade_answer(ask);
         McpResponse::Ok {
             message: serde_json::json!({ "upgrading": true }).to_string(),
         }

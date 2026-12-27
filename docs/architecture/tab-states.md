@@ -102,7 +102,7 @@ that was starting as the project closed is then what its start began
 | 4 | `running`, with its jar and program | taken back while the jar is there. It starts again when the jar and the program have gone, or a signal such as a quit sends ended the program | taken back while the jar is there, else ended (10) |
 | 5 | as 4 | as 4, once the jar answers | as 4 |
 | 6 | as 4; the save doesn't say that it is stopped | as 4, and shown stopped: its jar knows | as 4, and shown stopped |
-| 7 | `starting`, with its jar and program | as 4 | taken back while the jar is there, else as after a crash |
+| 7 | as 4, or `told_to_end` once told. A `spyc -r` that starts it once its program has ended saves `starting` | as 4 | as 4; one saved `starting` starts once its program has ended |
 | 8 | `starting`, or `starting_told` once told, with the old program until the new start begins | the old program is taken back while its jar is there, and the tab starts once it has ended. From the new start's mark on, as 3 | the same: the user asked for this start |
 | 9 | `ended` | **starts again** | **stays ended** (10) |
 | 10 | `ended` | starts again | stays ended |

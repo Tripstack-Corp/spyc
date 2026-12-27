@@ -56,6 +56,7 @@ pub mod image;
 mod kitty_owner;
 mod link;
 pub mod listing;
+mod not_started;
 mod offsets;
 pub mod orphans;
 mod owner_word;
@@ -165,6 +166,7 @@ pub use facts::JarFacts;
 pub use kitty_owner::{KittyOwnerAnswer, KittyWake, SuspendedAnswer};
 pub use link::bytes_of;
 pub use link::{EXIT_UNKNOWN, Lost};
+pub use not_started::{NoUsableJar, StillRuns, no_usable_jar};
 pub use place::Place;
 use session::LINK_WAIT;
 use snapshots::choose;
@@ -185,27 +187,15 @@ pub use tokens::{
 pub use upgrade_answer::UpgradeAnswer;
 pub use watch::Watch;
 pub use welcome::Unwelcomed;
-use welcome::{jar_ended, said_of_start, start_refused, why_unwelcomed};
+use welcome::{
+    closed_after_hello, jar_ended, no_jar_started, ran_nothing, said_of_start, start_refused,
+    why_unwelcomed,
+};
 pub use whose::{Whose, whose};
 
 use link::{JarChild, JarMaster, JarReader, JarReplies, Link, ReplayGate};
 use place::{SocketState, socket_state};
 use ps_name::jar_name;
-
-/// No `spyc-jar` this session can start: none beside spyc, one that can't
-/// run, or another build's. Jars on, a tab fails with it, and spyc offers to
-/// run tabs without jars (`app::jarless`).
-#[derive(Debug)]
-pub struct NoUsableJar(pub String);
-
-impl std::fmt::Display for NoUsableJar {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let hint = welcome::CHECK_INSTALL;
-        write!(f, "no usable spyc-jar: {}. {hint}", self.0)
-    }
-}
-
-impl std::error::Error for NoUsableJar {}
 
 /// The jar a start's record names, when it may still hold that program: its
 /// lock is held, or nothing can tell. The one question every start of a tab,
@@ -261,28 +251,6 @@ pub fn process_of(pid: u32) -> Option<JarProcess> {
         }),
         crate::proc_group::Start::Gone | crate::proc_group::Start::Unreadable => None,
     }
-}
-
-/// A start refused because the jar its record names may still hold its
-/// program.
-#[derive(Debug)]
-pub struct StillRuns(pub PathBuf);
-
-impl std::fmt::Display for StillRuns {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "its program may still run in its jar at {}; it wasn't started twice",
-            self.0.display()
-        )
-    }
-}
-
-impl std::error::Error for StillRuns {}
-
-/// Why a tab's start failed for no usable jar, when it did.
-pub fn no_usable_jar(e: &anyhow::Error) -> Option<&str> {
-    e.downcast_ref::<NoUsableJar>().map(|n| n.0.as_str())
 }
 
 /// The warning for a file of your own that turns jars off: running tabs
@@ -354,6 +322,13 @@ pub struct Jarred {
 }
 
 impl Jarred {
+    /// Whether this is a stand-in whose text is all there, and which runs
+    /// nothing and waits for no start: its pane needs no thread, so that a tab
+    /// can say why it runs nothing when there is none to be had (#2698).
+    pub const fn is_final(&self) -> bool {
+        self.signals.is_none() && self.start.is_none()
+    }
+
     /// This, naming its jar as `process` where it names a jar but no
     /// process.
     #[must_use]
@@ -744,21 +719,7 @@ pub fn spawn(
         Ok(crate::pane::earlier::Started::Pty(_)) => {
             anyhow::bail!("a jar's start started no jar");
         }
-        Err(e) => {
-            if crate::pane::earlier::refused(&e).is_some() {
-                return Err(e);
-            }
-            let why = format!("the tab's jar, {}, didn't start", place.binary.display());
-            if let Some(io) = e.downcast_ref::<std::io::Error>()
-                && matches!(
-                    io.kind(),
-                    std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
-                )
-            {
-                return Err(NoUsableJar(format!("{why}: {io}")).into());
-            }
-            return Err(e.context(why));
-        }
+        Err(e) => return Err(no_jar_started(e, &place.binary)),
     };
     marked.jar_started(process_of(jar.id()));
     // A test holds the start here, its jar running and unowned.
@@ -769,9 +730,13 @@ pub fn spawn(
         Err(e) => {
             // Gone before `token` is given back.
             let _ = jar.kill();
-            let _ = jar.wait();
-            marked.jar_ended(forget, start_refused(&e));
-            return Err(said_of_start(e, cwd));
+            // Its own exit, however the start saw it go.
+            let failed = jar.wait().ok().filter(|s| ran_nothing(*s));
+            marked.jar_ended(forget, start_refused(&e) || failed.is_some());
+            return Err(match failed {
+                Some(status) if e.is::<Unwelcomed>() => jar_ended(status),
+                _ => said_of_start(e, cwd),
+            });
         }
     };
     token.its_jar_runs();
@@ -884,11 +849,13 @@ struct Resume {
 /// made, and then its welcome is waited for on that one connection, each for
 /// as long as the jar runs and the tab wants it, however slow its program is
 /// to start: never failed on time alone (#1473, #1924). A jar no connection
-/// reaches within its hold ends itself, having started nothing. Only the
-/// connection is tried again: once a hello is sent, the jar may take it as
-/// its owner, and another would be refused for it. After [`START_NOTICE`],
-/// `watch`'s tab says the program hasn't started; the jar's exit ends the
-/// wait at once.
+/// reaches within its hold ends itself, having started nothing. While its
+/// connection stands, no other is made: the jar may take that one as its
+/// owner, and another would be refused for it. One the jar closes unanswered
+/// is made again while the jar runs, as it has no thread for that one, or is
+/// ending (#2698): it starts its program once at most, and then its welcome
+/// names it. After [`START_NOTICE`], `watch`'s tab says the program hasn't
+/// started; the jar's exit ends the wait at once.
 fn answer(
     jar: &mut spyc_jar::spawn::Child,
     place: &Place,
@@ -926,11 +893,21 @@ fn answer(
         tell(false);
         std::thread::sleep(ANSWER_TRY);
     }
-    let got = place::connect_owner_asking(place, socket, token, || {
+    let mut waiting = || {
         tell(true);
         // A tab closed meanwhile wants it no longer.
         matches!(jar.try_wait(), Ok(None)) && watch.is_none_or(Watch::wanted)
-    });
+    };
+    let mut closed = false;
+    let got = loop {
+        let got = place::connect_owner_asking(place, socket, token, &mut waiting);
+        let Err(e) = &got else { break got };
+        closed |= closed_after_hello(e);
+        if !closed || e.is::<spyc_jar::client::Refusal>() || !waiting() {
+            break got;
+        }
+        std::thread::sleep(ANSWER_TRY);
+    };
     got.or_else(|e| {
         let ended = jar.try_wait().context("wait for spyc-jar")?;
         Err(why_unwelcomed(e, ended, socket))

@@ -8,7 +8,10 @@
 //! names what it started (#1792), and `^a x` closes the tab. One refused beside
 //! what the tab's program left started nothing, and `^a R` starts the tab once
 //! that has gone (#1910); one that failed before it looked leaves the program
-//! for `^a R` to look for (#2494).
+//! for `^a R` to look for (#2494). A start's stand-in is replaced once the
+//! start is over, whatever came of it: left there, the tab would read as
+//! starting for good. So the stand-in of one that failed needs no thread
+//! (#2698).
 //!
 //! A live tab whose jar ended this spyc's lease, as a spyc stopped past its
 //! jars' deadline finds, is taken back the same way: it stays labelled
@@ -649,6 +652,9 @@ impl App {
                 .forget
                 .asks(socket.clone().unwrap_or_else(|| self.own_socket(tab)));
             launch.forget.goes_by(launch.earlier);
+        }
+        if taking.only_takes_back() {
+            launch.forget.takes_back_only();
         }
         // The jar as the record names it, or as the replaced tab's own
         // connection reaches it, read as the restart takes that connection

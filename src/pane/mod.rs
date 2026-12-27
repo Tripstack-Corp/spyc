@@ -187,6 +187,15 @@ impl Pane {
     /// `with_screen` / `with_screen_mut`.
     pub fn adopt_on(
         thread: in_hand::ParserThread,
+        host: PtyHost,
+        parser: PaneEngine,
+        wake: PaneWake,
+    ) -> Self {
+        Self::adopt_parsing(in_hand::Parses::On(thread), host, parser, wake)
+    }
+
+    fn adopt_parsing(
+        parses: in_hand::Parses,
         mut host: PtyHost,
         parser: PaneEngine,
         wake: PaneWake,
@@ -235,7 +244,7 @@ impl Pane {
         #[cfg(test)]
         let waits = Arc::clone(&opts.waits);
         let work = (rx_guard, stop_clone, parser_clone, gen_clone, wake, opts);
-        let handle = thread.0.give(work);
+        let handle = parses.begin(work);
         let bell = host.bell();
         Self {
             host,
@@ -252,7 +261,7 @@ impl Pane {
             worker: ParserWorker {
                 stop,
                 bell,
-                handle: Some(handle),
+                handle,
                 rx_home_rx,
                 #[cfg(test)]
                 waits,
