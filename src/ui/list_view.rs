@@ -181,10 +181,11 @@ impl PageSpan {
     /// Whether this page, of a list of `len` rows cut anew, can be shown for
     /// `turned`, the one the user turned to from `was`: it is on the same side
     /// of that and, where `turned` meets it, passes no name between them by. The
-    /// first page after the last is the list's start either way.
+    /// first page after the last is the list's start either way; in a list of two
+    /// pages it is the one before as well.
     pub fn can_stand_for(&self, turned: &Self, was: &Self, len: usize) -> bool {
-        if turned.start == 0 && was.next.0 == 0 {
-            return self.start == 0;
+        if turned.start == 0 && was.next.0 == 0 && self.start != 0 {
+            return false;
         }
         let down = turned.start > was.start;
         let meets = |page: &Self| {
