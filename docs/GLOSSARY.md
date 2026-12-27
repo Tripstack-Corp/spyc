@@ -5,7 +5,7 @@ alphabetical order. Each entry is short: the page it links to has the rest.
 
 - **Activity dot**: the mark on a tab that says what its agent is doing. It tells
   working, needs you, done, failed, waiting and idle apart
-  ([the marks](features/pane.md#split-pane-with-multi-tab-pty)).
+  ([the marks](features/pane.md#activity-dots)).
 - **Agent**: a program that writes code with you, such as Claude Code, Codex,
   Antigravity (`agy`) or zot. It runs in a tab of the pane.
 - **Agent board**: the list of every agent in every open project, and why each needs
