@@ -1,6 +1,7 @@
 //! A checker's random orders over what is typed into tabs as they start. Each
-//! program writes what it reads under its own tab's id, so a key that went to
-//! another tab, twice, or out of its place shows in the file it is in.
+//! program writes what it reads under its own pid, which its tab names once it
+//! has landed, so a key that went to another tab, twice, or out of its place shows
+//! in the file it is in.
 //!
 //! `SPYC_HK_ORDERS` orders from `SPYC_HK_FROM`, `SPYC_HK_LONG` steps each;
 //! `SPYC_HK_LAPSES` has jars end their lease too.
@@ -46,8 +47,8 @@ struct Tab {
     kind: usize,
     resumes: bool,
     typed: Vec<Typed>,
-    /// Its program ran.
-    landed: bool,
+    /// The program it landed with, which ran.
+    pid: Option<u32>,
 }
 
 struct World {
@@ -151,9 +152,12 @@ impl World {
         }
         for (_, tabs) in self.app.runtime.every_tab_set() {
             for entry in tabs.tabs() {
-                if !entry.pane.starting() && !entry.pane.is_closed() {
-                    self.tabs.get_mut(&entry.info.id).unwrap().landed = true;
+                if entry.pane.starting() || entry.pane.is_closed() {
+                    continue;
                 }
+                let (id, pid) = (&entry.info.id, entry.pane.process_id());
+                let was = std::mem::replace(&mut self.tabs.get_mut(id).unwrap().pid, pid);
+                assert!(was.is_none() || was == pid, "{id} ran twice\n{}", self.log);
             }
         }
         self.app.retake_lapsed_tabs();
@@ -167,8 +171,8 @@ impl World {
         let n = self.programs;
         self.programs += 1;
         let body = format!(
-            "stty raw -echo; : > '{d}/raw.'$SPYC_PANE_ID; {held}; printf '{asks}'; \
-             exec cat > '{d}/out.'$SPYC_PANE_ID.$$\n",
+            "stty raw -echo; : > '{d}/raw.'$$; {held}; printf '{asks}'; \
+             exec cat > '{d}/out.'$$\n",
             d = self.dir.display(),
             held = held_until(&self.dir.join(format!("go.{n}"))),
             asks = ASKS[kind],
@@ -205,7 +209,8 @@ impl World {
     }
 
     fn is_raw(&self, id: &str) -> bool {
-        self.dir.join(format!("raw.{id}")).exists()
+        let pid = self.tabs[id].pid;
+        pid.is_some_and(|pid| self.dir.join(format!("raw.{pid}")).exists())
     }
 
     /// Type something into the tab in view, when its program is one that may
@@ -366,19 +371,10 @@ impl World {
         self.pass();
     }
 
-    /// What `id`'s program read, once it ran; it runs once. A `^c` reads the
-    /// same however the program had it.
+    /// What `id`'s program read, once it ran. A `^c` reads the same however the
+    /// program had it.
     fn read(&self, id: &str) -> Option<String> {
-        let files: Vec<PathBuf> = std::fs::read_dir(&self.dir)
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .filter(|p| {
-                let name = p.file_name().unwrap().to_str().unwrap();
-                name.starts_with(&format!("out.{id}."))
-            })
-            .collect();
-        assert!(files.len() < 2, "{id} ran twice: {files:?}\n{}", self.log);
-        let read = std::fs::read(files.first()?).unwrap();
+        let read = std::fs::read(self.dir.join(format!("out.{}", self.tabs[id].pid?))).ok()?;
         Some(String::from_utf8_lossy(&read).replace("\x1b[99;5u", "\x03"))
     }
 
@@ -458,10 +454,19 @@ impl World {
             }
             let counts: usize = tab.typed.iter().map(|t| t.counts).sum();
             // Its program may have been sent it, and ended before it read it.
-            if tab.landed {
+            if tab.pid.is_some() {
                 unsure += counts;
             } else {
                 lost += counts;
+            }
+        }
+        // A program whose tab went before it landed reads nothing.
+        let pids: Vec<_> = self.tabs.values().filter_map(|tab| tab.pid).collect();
+        for name in self.files() {
+            let pid = name.strip_prefix("out.").map(|pid| pid.parse().unwrap());
+            if pid.is_some_and(|pid| !pids.contains(&pid)) {
+                let read = std::fs::read(self.dir.join(&name)).unwrap();
+                assert!(read.is_empty(), "{name} read {read:?}\n{}", self.log);
             }
         }
         assert!(

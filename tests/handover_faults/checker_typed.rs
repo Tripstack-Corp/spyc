@@ -46,12 +46,15 @@ impl Typist {
             BASH => "bash",
             _ => "zz",
         };
-        let body = format!(
-            "#!/bin/sh\nexport ZDOTDIR='{d}' HISTFILE=/dev/null\ncd '{d}'\n{}\n",
-            shell.run,
-            d = dir.display()
-        );
-        write_program(dir.join(name), body).unwrap();
+        write_program(
+            dir.join(name),
+            format!(
+                "#!/bin/sh\nexport ZDOTDIR='{d}' HISTFILE=/dev/null\ncd '{d}'\n{}\n",
+                shell.run,
+                d = dir.display()
+            ),
+        )
+        .unwrap();
         let typist = Self { world, a, dir };
         typist
             .a
