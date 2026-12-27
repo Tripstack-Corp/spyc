@@ -68,6 +68,26 @@ fn a_paste_as_the_tab_is_taken_back_keeps_its_marks() {
     });
 }
 
+/// The limit on what a starting tab holds isn't one on a tab taken back, whose
+/// program runs: a paste past it is held whole, with what is typed after.
+#[test]
+fn a_big_paste_as_the_tab_is_taken_back_is_held() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        assert!(app.open_pane_tab_in("cat", dir.path()));
+        land(&mut app);
+        lapse(&mut app);
+        assert!(app.retake_lapsed_tabs(), "the tab is taken back");
+        paste(&mut app, &"x".repeat(2 << 20));
+        type_into(&mut app, b"k");
+        let held = tabs(&mut app).active().held_bytes();
+        land(&mut app);
+        tabs(&mut app).active_mut().shutdown_reporting(END, || {});
+        assert_eq!(held, (2 << 20) + 1);
+    });
+}
+
 /// The program asked for marks, then printed more than its jar keeps, so no
 /// replay says it asked; nor does a snapshot, due after a second of quiet or
 /// five of output. The pane it had knew.

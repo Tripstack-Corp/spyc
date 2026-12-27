@@ -31,8 +31,9 @@ fn types(app: &mut App, text: &str) {
 fn reader(dir: &Path, name: &str, asks: &str) -> String {
     let at = |ext: &str| dir.join(format!("{name}{ext}")).display().to_string();
     let body = format!(
-        "stty raw -echo\nwhile [ ! -e '{go}' ] && [ -d '{dir}' ]; do sleep 0.05; done\n\
+        "stty raw -echo\n: > '{raw}'\nwhile [ ! -e '{go}' ] && [ -d '{dir}' ]; do sleep 0.05; done\n\
          printf '{asks}'\nexec cat > '{got}'\n",
+        raw = at(".raw"),
         go = at(".go"),
         dir = dir.display(),
         got = at(""),
@@ -558,5 +559,83 @@ fn a_tab_that_holds_input_isnt_made_a_task() {
         let read = read_to(&mut app, dir.path(), "a", b"\x1b[201~");
         end(&mut app);
         assert_eq!(read, "\x1b[200~one\ntwo.\x1b[201~");
+    });
+}
+
+/// `^c` in a tab that has landed, its program yet to ask for anything, goes at
+/// once; what is typed after it waits still, and is encoded as asked.
+#[test]
+fn what_follows_an_interrupt_in_a_landed_tab_still_waits() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = gated(dir.path());
+        let program = reader(dir.path(), "a", "\\033[?2004h\\033[>1u");
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        // Waited for until the program asks, as a plain key isn't.
+        press(&mut app, SHIFT_ENTER);
+        open_gate(dir.path());
+        all_land(&mut app);
+        eventually("the program to set its terminal", || {
+            dir.path().join("a.raw").exists()
+        });
+        assert!(tabs(&mut app).active().holds_input(), "premise: it waits");
+        press(&mut app, CTRL_C);
+        assert!(!tabs(&mut app).active().holds_input(), "^c waits");
+        press(&mut app, SHIFT_ENTER);
+        types(&mut app, ".");
+        go(dir.path(), "a");
+        let read = read_to(&mut app, dir.path(), "a", b".");
+        end(&mut app);
+        assert_eq!(read, "\x03\x1b[13;2u.");
+    });
+}
+
+/// What a program out of view never had is said at once, of its own tab and
+/// project, not of the one in view.
+#[test]
+fn what_a_tab_out_of_view_never_had_is_said_of_that_tab() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = gated(dir.path());
+        let home = app.state.active;
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let other = app.add_test_project(&elsewhere);
+        app.make_active(home);
+        assert!(app.open_pane_tab_in("sh -c 'exit 0'", dir.path()));
+        let id = tabs(&mut app).active_info().id.clone();
+        paste(&mut app, "a\nb\nc");
+        app.make_active(other);
+        open_gate(dir.path());
+        let mut draws = false;
+        eventually("what was typed to be said not to have gone", || {
+            app.apply_pane_starts();
+            draws = app.drain_pane_output().0;
+            said(&app).contains("wasn't sent")
+        });
+        let event = (app.state.events.iter()).find(|e| e.text.contains("wasn't sent"));
+        let ids = event.map(|e| e.ids.clone()).unwrap_or_default();
+        assert!(ids.contains(&id), "said of another tab: {ids:?}");
+        assert!(draws, "no frame shows it");
+    });
+}
+
+/// A tab started again without a jar, the user having chosen that, is still
+/// the start that was typed into: its program has it all.
+#[test]
+fn a_tab_started_again_without_a_jar_gets_what_was_typed() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), dir.path().join("no-such-jar"), HOLD);
+        app.runtime.jarless.chosen = true;
+        go(dir.path(), "a");
+        let program = reader(dir.path(), "a", "\\033[?2004h");
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        assert!(tabs(&mut app).active().starting(), "premise: it starts");
+        types(&mut app, "typed.");
+        let read = read_to(&mut app, dir.path(), "a", b".");
+        end(&mut app);
+        assert_eq!(read, "typed.");
+        assert!(!said(&app).contains("wasn't sent"), "{}", said(&app));
     });
 }
