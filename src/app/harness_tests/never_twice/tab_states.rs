@@ -433,6 +433,7 @@ fn a_conversation_to_be_handed_back_is_not_waited_for() {
         app.runtime.started_from = crate::app::detach::BinaryStamp::of(&older);
         let own = crate::pane::jar::session::OwnJar::named("ANISE", root.join("own.sock"));
         app.runtime.own_jar = Some(own);
+        app.state.flash = None;
         app.upgrade();
         let upgrade = said(app);
         let left = app.take_handover().is_some();
