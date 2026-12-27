@@ -197,7 +197,10 @@ pub fn copy_tree_by(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<(
 
 fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
     let md = fs::symlink_metadata(src).at(src)?;
-    if let Ok(there) = fs::symlink_metadata(dst)
+    // Most often nothing is, and then there is nothing more to ask of it.
+    let there = fs::symlink_metadata(dst);
+    let free = (there.as_ref()).is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
+    if let Ok(there) = there
         && copies.is_taken_within((src, &md), dst, there)?
     {
         return Ok(());
@@ -212,7 +215,7 @@ fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Resul
             let target = fs::read_link(src).at(src)?;
             copies.brings(src, dst, |copies| {
                 // An earlier copy brought it.
-                if fs::read_link(dst).is_ok_and(|there| there == target) {
+                if !free && fs::read_link(dst).is_ok_and(|there| there == target) {
                     return Ok(());
                 }
                 std::os::unix::fs::symlink(target, dst).at(copies.apart.named(src, dst))
@@ -234,13 +237,16 @@ fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Resul
             copy_folder(src, dst, &md, copies)
         });
     }
-    copies.sources.not_at(src, dst)?;
+    // A new file is made at `dst` itself, in a folder that was looked at.
+    if !free {
+        copies.sources.not_at(src, dst)?;
+    }
     if let Some(what) = special::what(md.file_type()) {
         return special::bring(src, dst, (what, &md), copies);
     }
     let was = moves.then_some(&md);
     copies.brings_within((src, &md), dst, |copies| {
-        copy_file(src, dst, was, &mut copies.apart)
+        copy_file(src, dst, (free, was), &mut copies.apart)
     })
 }
 
@@ -285,17 +291,22 @@ fn copy_entries(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
 /// But for its time, its number and who holds it open, the copy is then as one written
 /// into the old file, or made in the folder it goes to. On macOS it has its flags and
 /// its ACL only once it is in place: some refuse the rename. One of a file that is moved,
-/// which `was` so, has that one's time and attributes too.
+/// which `was` so, has that one's time and attributes too. With `dst` free, nothing is
+/// asked of what is there.
 fn copy_file(
     src: &Path,
     dst: &Path,
-    was: Option<&fs::Metadata>,
+    (free, was): (bool, Option<&fs::Metadata>),
     apart: &mut Apart,
 ) -> io::Result<()> {
-    let at = led_to(dst).at(dst)?;
+    let at = if free {
+        dst.to_path_buf()
+    } else {
+        led_to(dst).at(dst)?
+    };
     let place = apart.named(src, &at).to_path_buf();
-    let old = match fs::metadata(&at) {
-        Ok(old) => Some(old),
+    let old = match (!free).then(|| fs::metadata(&at)).transpose() {
+        Ok(old) => old,
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(e).at(&place),
     };
