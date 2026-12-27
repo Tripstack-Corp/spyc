@@ -13,6 +13,7 @@ mod commands;
 mod control;
 mod git_reads;
 mod pane_info;
+mod worktree_claims;
 use commands::{
     create_worktree_command, register_scope_command, report_status_command,
     wait_for_scope_clear_command,
@@ -29,10 +30,9 @@ use super::framing::{
 use super::let_go::{self, DETACH_METHOD};
 use super::pane_spyc::Unfound;
 use super::readers::{
-    claim_worktree_result, effective_root, git_diff_reply, grep_matches_to_json, is_in_mount,
-    list_worktrees_json, read_context_or_empty, read_cwd_from_context, read_file_content,
-    read_inventory_from_context, read_member_content, read_picks_from_context,
-    release_worktree_result,
+    effective_root, git_diff_reply, grep_matches_to_json, is_in_mount, list_worktrees_json,
+    read_context_or_empty, read_cwd_from_context, read_file_content, read_inventory_from_context,
+    read_member_content, read_picks_from_context,
 };
 use super::{
     CONTEXT_URI, PROTOCOL_VERSION, SERVER_INSTRUCTIONS, SERVER_NAME, SERVER_VERSION, mcp_log,
@@ -723,29 +723,11 @@ fn handle_tools_call(
                 Err(msg) => send_tool_error(w, id, &format!("git_diff timed out: {msg}")),
             }
         }
-        "claim_worktree" | "release_worktree" if cmd_tx.is_none() => {
-            send_tool_error(w, id, caller.not_run_here())
-        }
-        "claim_worktree" => {
-            let path = args["path"].as_str().unwrap_or("");
-            if path.trim().is_empty() {
-                return send_tool_error(w, id, "missing required parameter: path");
+        "claim_worktree" | "release_worktree" => {
+            if cmd_tx.is_none() {
+                return send_tool_error(w, id, caller.not_run_here());
             }
-            let reason = args["reason"].as_str().unwrap_or("");
-            match claim_worktree_result(ctx_path, path, reason) {
-                Ok(msg) => send_tool_result(w, id, &msg),
-                Err(e) => send_tool_error(w, id, &e),
-            }
-        }
-        "release_worktree" => {
-            let path = args["path"].as_str().unwrap_or("");
-            if path.trim().is_empty() {
-                return send_tool_error(w, id, "missing required parameter: path");
-            }
-            match release_worktree_result(ctx_path, path) {
-                Ok(msg) => send_tool_result(w, id, &msg),
-                Err(e) => send_tool_error(w, id, &e),
-            }
+            worktree_claims::answer(w, id, name, args, ctx_path)
         }
         "navigate_to"
         | "set_filter"
