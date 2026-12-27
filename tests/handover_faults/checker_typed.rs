@@ -38,7 +38,13 @@ impl Typist {
         let dir = world.root.join("z");
         std::fs::create_dir(&dir).unwrap();
         std::fs::write(dir.join(".zshrc"), format!("PS1='READY> '\n{}", shell.rc)).unwrap();
-        let name = if shell.run == AGENT { "claude" } else { "zz" };
+        // spyc knows a shell by its name.
+        let name = match shell.run {
+            AGENT => "claude",
+            ZSH => "zsh",
+            BASH => "bash",
+            _ => "zz",
+        };
         let body = format!(
             "#!/bin/sh\nexport ZDOTDIR='{d}' HISTFILE=/dev/null\ncd '{d}'\n{}\n",
             shell.run,
@@ -76,7 +82,7 @@ impl Typist {
         let mut names: Vec<String> = std::fs::read_dir(&self.dir)
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .filter(|n| !n.starts_with('.') && n != "zz" && n != "claude")
+            .filter(|n| !n.starts_with('.') && !["zz", "zsh", "bash", "claude"].contains(&&**n))
             .collect();
         names.sort();
         names
@@ -151,8 +157,8 @@ fn checker_a_command_typed_in_steps() {
     }
 }
 
-/// Two lines pasted at once, or 1.5 s after a first key: whether they run by
-/// themselves, and when.
+/// Two lines pasted at once, or 1.5 s after a first key: none runs by itself,
+/// and the chord sends what the shell doesn't ask for.
 #[test]
 fn checker_lines_pasted() {
     let _turn = Turn::take();
@@ -169,7 +175,12 @@ fn checker_lines_pasted() {
             let ran = t.until("p1", 14);
             println!("PASTE {what}, {when}: the first line ran by itself after {ran:?}");
             t.types("\r");
-            println!("  after Enter: {:?}, {:?}", t.until("p2", 13), t.made());
+            println!("  after Enter: {:?}, {:?}", t.until("p2", 4), t.made());
+            assert_eq!(ran, None, "{what}, {when}: a line ran unasked");
+            if !t.there("p1") {
+                t.types("\x01>");
+                println!("  after ^a >: {:?}, {:?}", t.until("p2", 13), t.made());
+            }
             t.shows();
         }
     }
@@ -207,10 +218,9 @@ fn checker_a_long_line_pasted() {
         ));
         let took = t.until("long", 8);
         std::thread::sleep(sleep(200));
-        println!(
-            "LONG {what}: ran after {took:?}, wrote {} bytes",
-            t.read("long").len()
-        );
+        let wrote = t.read("long").len();
+        println!("LONG {what}: ran after {took:?}, wrote {wrote} bytes");
+        assert_eq!(wrote, 3001, "{what}: the line was cut, or never ran");
         t.shows();
     }
 }
