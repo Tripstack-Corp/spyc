@@ -183,14 +183,48 @@ fn the_end_of_spyc_gives_up_a_text_nobody_reads() {
             !crate::sysinfo::pid_alive(helper)
         });
     });
-    // One whose text is all in its pipe needs spyc no longer.
+    // One whose text is all in its pipe can still take it, but hasn't yet.
     with_helper(SLOW, |app, dir| {
         copy(app, "short", false);
         let sleeps = pid_in(&dir.join("up"));
-        assert!(!app.runtime.copies.turns.end(), "nothing is lost");
+        assert!(app.runtime.copies.turns.end(), "the user hears of it");
         wake(sleeps);
         crate::patience::until("the text", Duration::from_millis(2), || {
             std::fs::read(dir.join("got")).is_ok_and(|got| got == b"short")
         });
+    });
+}
+
+/// A helper that has read an older text, but not stored it yet, never stores it
+/// over a newer one.
+#[test]
+fn an_older_helper_ends_before_a_newer_copy_is_made() {
+    let stores_late = "if [ ! -e up ]; then t=$(cat); sleep 1000 & echo $! > up; wait; \
+                       printf %s \"$t\" > got; else cat > got; fi";
+    with_helper(stores_late, |app, dir| {
+        copy(app, "older", false);
+        let sleeps = pid_in(&dir.join("up"));
+        until_said(app, "yanked");
+        copy(app, "newer", false);
+        crate::patience::until("the older helper to end", Duration::from_millis(2), || {
+            !crate::sysinfo::pid_alive(sleeps)
+        });
+        until_said(app, "yanked");
+        assert_eq!(std::fs::read(dir.join("got")).unwrap(), b"newer");
+    });
+}
+
+/// A copy made without a helper, as of an image, is newer than one a helper is
+/// still given.
+#[test]
+fn a_copy_without_a_helper_ends_one_that_is_under_way() {
+    with_helper(SLOW, |app, dir| {
+        copy(app, "older", false);
+        let sleeps = pid_in(&dir.join("up"));
+        app.runtime.copies.turns.overtake();
+        crate::patience::until("the helper to end", Duration::from_millis(2), || {
+            !crate::sysinfo::pid_alive(sleeps)
+        });
+        assert!(!dir.join("got").exists());
     });
 }

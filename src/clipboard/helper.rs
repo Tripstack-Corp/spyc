@@ -87,6 +87,9 @@ impl Copies {
         }
     }
 
+    /// A copy is made without a helper: it takes the place of any other.
+    pub fn overtake(&self) {}
+
     /// spyc ends: give a helper that reads the time to get all of its text, and
     /// end one that doesn't, lest it takes the part it was sent for the whole.
     /// Whether a text was lost.

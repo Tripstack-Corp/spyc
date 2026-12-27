@@ -88,3 +88,71 @@ fn a_file_that_fails_with_a_copy_that_waits_says_nothing_was_copied() {
         });
     }
 }
+
+/// Nor is a copy lost without a word when its view isn't kept, or another takes
+/// its place.
+#[test]
+fn a_copy_whose_view_is_gone_for_good_is_said_to_be_lost() {
+    let text = numbered(4_000);
+    let ways: [(&str, fn(&mut App)); 3] = [
+        ("q in a view that isn't kept", |app| {
+            app.view.project_mut().pager.as_mut().unwrap().no_history = true;
+            keys(app, "q");
+        }),
+        ("another view", |app| {
+            app.set_pager(PagerView::new_plain("b", vec!["b".to_owned()]));
+        }),
+        ("the split closed", |app| {
+            let project = app.view.project_mut();
+            project.right_pager = project.pager.take();
+            app.close_vsplit();
+        }),
+    ];
+    for (way, leave) in ways {
+        with_feed("a.log", text.as_bytes(), 32 * 1024, BIG, |app, feed| {
+            feed.next(app);
+            keys(app, "VVGy");
+            leave(app);
+            assert!(app.take_due_copy().is_empty());
+            let pager = app.view.project().pager.as_ref();
+            let in_a_view = pager.and_then(|view| view.flash.as_deref());
+            let said = in_a_view.or(app.flash_text()).unwrap_or_default();
+            assert!(said.starts_with("nothing was copied"), "{way}: {said:?}");
+        });
+    }
+}
+
+/// A `y` held for the line the view goes to says so too, once the user is in
+/// another view as that line comes.
+#[test]
+fn a_held_y_in_a_view_left_behind_says_nothing_was_copied() {
+    let text = numbered(4_000);
+    with_feed("a.log", text.as_bytes(), 32 * 1024, BIG, |app, feed| {
+        feed.next(app);
+        keys(app, ":3000\nVVjjy");
+        let project = app.view.project_mut();
+        project.right_pager = project.pager.take();
+        while feed.next(app) {}
+        assert!(app.take_due_copy().is_empty());
+        let said = app.flash_text().unwrap_or_default();
+        assert!(said.starts_with("nothing was copied"), "{said:?}");
+    });
+}
+
+/// A copy made elsewhere, as of the pane's text, is newer than one that waits.
+#[test]
+fn a_copy_made_elsewhere_takes_the_place_of_one_that_waits() {
+    let text = numbered(4_000);
+    with_feed("a.log", text.as_bytes(), 32 * 1024, BIG, |app, feed| {
+        feed.next(app);
+        assert!(keys(app, "VVGy").is_empty());
+        app.state.active_project_mut().config.clipboard.command = Some("/usr/bin/true".to_owned());
+        app.copy_and_say(
+            "of the pane".to_owned(),
+            "yanked".to_owned(),
+            crate::app::clipboard::SaidIn::Status,
+        );
+        while feed.next(app) {}
+        assert_eq!(due(app), None);
+    });
+}
