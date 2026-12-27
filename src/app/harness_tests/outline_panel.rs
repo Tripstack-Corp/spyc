@@ -56,7 +56,8 @@ fn settle(app: &mut App) {
         drawn(app);
         let works = |app: &App| app.runtime.cooking.any() || app.runtime.preview_reloading;
         let before = works(app);
-        let changed = app.drain_pager_stream() | app.apply_preview_reloads();
+        let changed =
+            app.drain_pager_stream() | app.settle_outlines() | app.apply_preview_reloads();
         if before || changed || works(app) {
             quiet = 0;
         } else {
@@ -284,7 +285,7 @@ fn o_hides_the_outline_until_o_shows_it() {
         press(app, "]]jj");
         let (before, narrow) = (top(app), widest(app));
         press(app, "O");
-        assert!(outline(app).is_empty());
+        assert_eq!(outline(app), Vec::<String>::new());
         assert!(widest(app) > narrow + 15, "the text is laid out wider");
         assert!(before.starts_with("alpha0"), "premise: {before}");
         assert!(top(app).starts_with("alpha0"), "at the same place");
@@ -353,8 +354,8 @@ fn the_wheel_over_the_outline_moves_its_list() {
     listing(|app, work| {
         app.view.term_size = (140, 30);
         let path = work.join("many.md");
-        let many: String = (0..90).map(|i| format!("# Part {i}\n\ntext\n\n")).collect();
-        std::fs::write(&path, many).unwrap();
+        let many: Vec<String> = (0..90).map(|i| format!("# Part {i}\n\ntext\n")).collect();
+        std::fs::write(&path, many.join("\n")).unwrap();
         open(app, &path);
         let (x, y) = edge(app);
         assert_eq!(outline(app)[0], " Part 0");
@@ -414,7 +415,7 @@ fn a_narrow_window_hides_the_outline() {
         press(app, "\t");
         app.handle_resize(80, 30);
         settle(app);
-        assert!(outline(app).is_empty());
+        assert_eq!(outline(app), Vec::<String>::new());
         assert!(top(app).contains("Beta"), "{}", top(app));
         press(app, "j");
         assert!(!top(app).contains("Beta"), "`j` is the text's");

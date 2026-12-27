@@ -1295,6 +1295,22 @@ mod tests {
     }
 
     #[test]
+    fn the_outline_starts_open_and_its_width_stays_within_bounds() {
+        let by_default = Config::default().pager;
+        assert!(by_default.outline);
+        assert_eq!(by_default.outline_width, 15);
+        let tmp = tempdir().unwrap();
+        let path = tmp.path().join("rc.toml");
+        for (width, kept) in [(30, 30), (0, 5), (100, 60)] {
+            let text = format!("[pager]\noutline = false\noutline_width = {width}\n");
+            std::fs::write(&path, text).unwrap();
+            let cfg = Config::load_from(&[Some(&path)]).unwrap();
+            assert!(!cfg.pager.outline);
+            assert_eq!(cfg.pager.outline_width, kept);
+        }
+    }
+
+    #[test]
     fn pager_scrollback_line_numbers_defaults_off_and_parses_on() {
         assert!(!Config::default().pager.scrollback_line_numbers);
         let tmp = tempdir().unwrap();

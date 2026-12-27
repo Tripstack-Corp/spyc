@@ -132,6 +132,8 @@ pub enum MouseDragTarget {
     Chrome,
     /// A project's label dragged along the status bar ([`ProjectDrag`]).
     Project,
+    /// The edge between a pager's text and its outline, in this slot.
+    OutlineEdge(crate::app::pager_handler::PagerSlot),
 }
 
 /// A project's label held down on the status bar: the project, the place it
@@ -503,7 +505,7 @@ impl super::App {
                 Vec::new()
             }
             MouseSink::Pager(slot) => {
-                self.scroll_pager_in_slot(slot, delta);
+                self.wheel_over_pager(ev, slot, delta);
                 Vec::new()
             }
             MouseSink::FocusRegion => {

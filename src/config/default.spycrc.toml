@@ -173,9 +173,16 @@
 # tab would vanish).
 # `scrollback_line_numbers` (default false): open the `^a v` scrollback
 # with line numbers. `l` still toggles them once it's open.
+# `outline` (default true): a markdown file opens with its headings
+# listed at the right. `O` shows and hides them.
+# `outline_width` (default 15, from 5 to 60): how wide that list is, in
+# percent of the pager. It takes 24 columns at least and leaves the text
+# 60; a pager with no room for both shows the text alone.
 [pager]
 # tab_width = 4
 # scrollback_line_numbers = false
+# outline = true
+# outline_width = 15
 
 # ── mouse ─────────────────────────────────────────────────────────────
 # `capture` (default true): ask the terminal for real mouse reporting

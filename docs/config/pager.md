@@ -1,0 +1,33 @@
+# The pager — `[pager]`
+
+Part of [Configuring spyc](../../CONFIGURATION.md).
+
+These settings are for spyc's pager: the view that shows a file, a command's output or the
+pane's earlier output. For what you can do in it, see
+[The pager and git views](../features/pager.md).
+
+```toml
+[pager]
+tab_width = 4                   # columns a tab takes in diffs and output (min 1)
+scrollback_line_numbers = false # ^a v opens with line numbers
+outline = true                  # a markdown file opens with its headings beside it
+outline_width = 15              # how wide they are, in percent of the pager (5 to 60)
+```
+
+## Tabs and line numbers
+
+- **`tab_width`** is how many columns a tab takes in a diff or a command's output. A file's
+  own tabs always go to stops of 8 columns.
+- **`scrollback_line_numbers`** shows line numbers in the pane's earlier output (`^a v`) from
+  the start. `l` in the pager turns them on and off either way.
+
+## The outline beside a markdown file
+
+- **`outline`** says whether a markdown file opens with its headings listed at the right. With
+  `false`, press `O` in the pager to see them.
+- **`outline_width`** is how wide that list is, in percent of the pager. It is never narrower
+  than 24 columns, and it always leaves the text 60. In a pager narrower than 84 columns it
+  doesn't show.
+
+`O`, `<`, `>` and a drag of the list's edge change both for every file you open, until you
+quit spyc. [The outline](../features/pager.md#see-the-outline-beside-the-text) has the keys.

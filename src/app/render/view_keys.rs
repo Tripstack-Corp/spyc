@@ -40,7 +40,7 @@ impl App {
         view.live(&self.state.active_project().user_keymap)
             .filter(|(_, row)| match &row.does {
                 Does::Act(action) => self.offers(view, action),
-                Does::Own(_) => true,
+                Does::Own(_) => row.keys != ["O"] || self.has_an_outline(),
             })
             .collect()
     }
@@ -62,6 +62,12 @@ impl App {
             Action::PaneNextTab => tabs.is_some_and(|tabs| tabs.len() > 1),
             _ => self.state.mount_refusal(action).is_none(),
         }
+    }
+
+    /// Whether the pager with the keyboard has headings to list.
+    fn has_an_outline(&self) -> bool {
+        self.active_pager_ref()
+            .is_some_and(crate::ui::pager::PagerView::has_outline)
     }
 
     /// The keys the idle prompt row shows in `width` cells. None with the hints

@@ -46,6 +46,7 @@ fn request(path: &Path, limits: Limits) -> Request {
         theme: Theme::default(),
         other_side: opens_on_its_other_side(path, true),
         width: 80,
+        outline: crate::ui::pager::panel::Look::default(),
         limits,
     }
 }

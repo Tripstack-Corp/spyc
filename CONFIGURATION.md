@@ -7,9 +7,9 @@ Everything spyc reads, with examples. Two surfaces:
 - **`~/.config/spyc/`** — Lua: `map KEY lua <name>` scripts and an optional
   `init.lua` for keybinds, `:` commands, and event hooks.
 
-Eight sections have a page under `docs/config/` and a summary here: the keymap
-DSL, Lua, the mouse, notifications, the agent HUD, colour depth, per-project
-files and [remote hosts](docs/config/remote.md).
+Nine sections have a page under `docs/config/` and a summary here: the keymap
+DSL, Lua, the mouse, notifications, the agent HUD, colour depth,
+[the pager](docs/config/pager.md), per-project files and [remote hosts](docs/config/remote.md).
 
 `spyc --print-config` prints a commented template with every option at its default. With no
 `~/.spycrc.toml` yet, write it there and uncomment what you want:
@@ -99,8 +99,8 @@ jars = true                   # run each tab's program in a spyc-jar, which outl
 include_pager_title = true     # prepend a source header to pager yanks (y/Y)
 
 [pager]
-tab_width = 4                  # columns a tab takes in diffs and output (min 1); a file's go to stops of 8
-scrollback_line_numbers = false # ^a v scrollback opens with line numbers (l toggles)
+tab_width = 4                  # columns a tab takes in diffs and output (min 1)
+outline = true                 # a markdown file's headings beside it (O toggles)
 
 [markdown]
 open_as_rendered = true        # open .md in rendered view (m toggles source)

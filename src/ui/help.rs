@@ -563,6 +563,10 @@ const SECTIONS: &[Section] = &[
                 "[b  ]b",
                 "(in pager) walk buffer history back/forward (chord)",
             ),
+            (
+                "O / Tab / < >",
+                "(in pager) the outline beside a markdown file: show or hide, to it and back, width",
+            ),
         ],
     },
     Section {

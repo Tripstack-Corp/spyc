@@ -130,6 +130,12 @@ These are the names. Use them in code and when writing.
   `!` captured output, `gd`/`gD`/`gb` git output, `I` info, help
   (`?`), pane-output dump. Shares a search bar (`/`), `:N` jump,
   hex toggle, line-number toggle, save (`s`), `q` to dismiss.
+  Beside a text with parts to go to it lists them in a panel at the
+  right, inside its borders: 15% of the pager, 24 columns at least,
+  none where the text would keep under 60. `O` shows and hides it,
+  `Tab` moves the keys there and back, `<` and `>` or its edge set
+  the width. It marks the part being read, and moving in it shows
+  that part at once.
 - **Top overlay** — interactive `;` command. Embedded `Pane` over
   the top portion of the screen. Owns all keys until the
   subprocess exits, then a single key dismisses.

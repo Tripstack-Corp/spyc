@@ -18,6 +18,7 @@ pub mod held_keys;
 mod hits;
 mod layout;
 pub mod outline;
+pub mod panel;
 mod place;
 mod render;
 mod scroll_search;
@@ -457,6 +458,8 @@ pub struct PagerView {
     /// Empty when nothing is folded, in which case the mapping is the identity
     /// and every lookup falls back to it.
     pub md_kept: Vec<usize>,
+    /// The outline beside the page.
+    pub outline: panel::Panel,
 }
 
 /// The end of the title of a file that isn't all UTF-8

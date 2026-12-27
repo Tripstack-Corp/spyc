@@ -51,7 +51,8 @@ where you want it. Drag it back to undo. You can't drag the count.
 ## Scroll
 
 Over a file list the wheel moves the cursor, and over a pager it scrolls the
-text. Over the pane it depends on the program:
+text, or the [outline](pager.md#see-the-outline-beside-the-text) beside it. Over
+the pane it depends on the program:
 
 - **vim, htop and other programs that use the mouse** get the wheel themselves.
   So does claude in `/tui fullscreen`.

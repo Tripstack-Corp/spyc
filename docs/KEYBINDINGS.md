@@ -236,6 +236,20 @@ source), the pager knows the document's headings:
 | `zM` | Collapse every section |
 | `zR` | Expand everything |
 | `[[` / `]]` | Jump to the previous / next heading |
+| `O` | Show / hide the outline beside the text, in every pager until you quit spyc |
+| `Tab` | Give the outline the keys, or give them back to the text |
+| `<` / `>` | Outline narrower / wider, as dragging its edge does |
+
+While the outline has the keys:
+
+| Key | Action |
+| --- | --- |
+| `j` / `k` (`↓` / `↑`) | Next / previous heading, its text shown at once |
+| `g` / `G` (`Home` / `End`) | First / last heading |
+| `Enter` | Read there: folds that hide it open, and the text has the keys again |
+| `Esc` / `q` | Close the pager, as anywhere in it |
+
+Any other key does what it does in the text.
 
 A collapsed heading is marked `▸ N lines`, and folding a section takes its
 nested subsections with it — `##` swallows the `###`s under it and stops at the

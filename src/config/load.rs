@@ -312,6 +312,12 @@ impl Config {
         if let Some(b) = file.scrollback_line_numbers {
             self.pager.scrollback_line_numbers = b;
         }
+        if let Some(b) = file.outline {
+            self.pager.outline = b;
+        }
+        if let Some(w) = file.outline_width {
+            self.pager.outline_width = w.clamp(5, 60);
+        }
     }
 
     /// `[[scan.patterns]]`, appended. A bad regex is logged and skipped rather

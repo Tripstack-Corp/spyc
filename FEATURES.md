@@ -82,7 +82,7 @@ Full reference: [Mouse](docs/features/mouse.md).
 
 ## The pager and git views
 
-Files and command output open in a built-in pager with syntax highlighting, ANSI colour, search, line numbers, a hex dump and markdown rendering. Closed views go on a history (`:bprev` / `:bnext`, and `gp` reopens the last). Git diff, show and blame are pager views too, built in-process, with intra-line highlighting and a split or unified layout.
+Files and command output open in a built-in pager with syntax highlighting, ANSI colour, search, line numbers, a hex dump and markdown with its outline. Closed views go on a history (`:bprev` / `:bnext`, and `gp` reopens the last). Git diff, show and blame are pager views too, built in-process, with intra-line highlighting and a split or unified layout.
 
 Full reference: [The pager and git views](docs/features/pager.md).
 

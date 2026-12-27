@@ -31,6 +31,13 @@ pub struct Loading {
     copy: Option<WaitingCopy>,
 }
 
+impl Loading {
+    /// Whether text is still to come, or the side of it to show.
+    pub const fn has_text_to_come(&self) -> bool {
+        self.more || self.side
+    }
+}
+
 /// What a key or a drag asked to copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Copied {
@@ -529,6 +536,7 @@ impl PagerView {
         self.scroll = old.reading_line().min(last);
         self.inside = old.inside.filter(|inside| inside.line == self.scroll);
         self.settle_inside();
+        self.take_the_outline_of(old);
     }
 
     /// What a search that found nothing says.

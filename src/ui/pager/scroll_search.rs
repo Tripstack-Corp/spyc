@@ -152,6 +152,7 @@ impl PagerView {
             return false;
         };
         self.inside = None;
+        self.give_outline_the_keys(false);
         let old_scroll = self.scroll;
         let old_total = self.lines.len();
         let new_total = alt.len();

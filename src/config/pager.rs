@@ -13,6 +13,12 @@ pub struct PagerConfig {
     /// Whether the `^a v` scrollback opens with line numbers. Default off;
     /// `l` still toggles it once open.
     pub scrollback_line_numbers: bool,
+    /// Whether a markdown file opens with its outline beside it. Default on;
+    /// `O` shows and hides it.
+    pub outline: bool,
+    /// How wide the outline is, in percent of the pager. Default 15; from 5 to
+    /// 60, and never under 24 columns.
+    pub outline_width: u16,
 }
 
 impl Default for PagerConfig {
@@ -20,6 +26,8 @@ impl Default for PagerConfig {
         Self {
             tab_width: 4,
             scrollback_line_numbers: false,
+            outline: true,
+            outline_width: crate::ui::pager::panel::PERCENT,
         }
     }
 }
@@ -32,4 +40,8 @@ pub(super) struct FilePager {
     pub(super) tab_width: Option<usize>,
     #[serde(default)]
     pub(super) scrollback_line_numbers: Option<bool>,
+    #[serde(default)]
+    pub(super) outline: Option<bool>,
+    #[serde(default)]
+    pub(super) outline_width: Option<u16>,
 }

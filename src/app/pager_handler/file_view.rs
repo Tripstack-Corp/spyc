@@ -11,6 +11,7 @@ use super::loading::{Limits, Request, load_whole, opens_on_its_other_side};
 use crate::shell;
 use crate::state::pager_positions::PagerPositions;
 use crate::ui::pager::below::OtherSide;
+use crate::ui::pager::panel::Look;
 use crate::ui::pager::{PagerView, TabStops, tabs_as_spaces};
 use crate::ui::plain_line;
 use crate::ui::theme::Theme;
@@ -32,16 +33,28 @@ pub(in crate::app) fn build_pager_view(
     open_as_rendered: bool,
     wrap_width: Option<u16>,
 ) -> Result<PagerView, String> {
-    let other_side = opens_on_its_other_side(path, open_as_rendered);
-    build_pager_view_on(path, theme, other_side, wrap_width)
+    build_pager_view_beside(path, theme, open_as_rendered, wrap_width, Look::default())
 }
 
-/// [`build_pager_view`], opened on the file's other side if `other_side`.
+/// [`build_pager_view`], its markdown laid out beside an `outline`.
+pub(in crate::app) fn build_pager_view_beside(
+    path: &Path,
+    theme: &Theme,
+    open_as_rendered: bool,
+    wrap_width: Option<u16>,
+    outline: Look,
+) -> Result<PagerView, String> {
+    let other_side = opens_on_its_other_side(path, open_as_rendered);
+    build_pager_view_on(path, theme, other_side, wrap_width, outline)
+}
+
+/// [`build_pager_view_beside`], opened on the file's other side if `other_side`.
 pub(super) fn build_pager_view_on(
     path: &Path,
     theme: &Theme,
     other_side: bool,
     wrap_width: Option<u16>,
+    outline: Look,
 ) -> Result<PagerView, String> {
     // A file under the state root, as an archive member's staged copy is, is
     // read through the held root (`state::private::member_path`), and the
@@ -57,8 +70,10 @@ pub(super) fn build_pager_view_on(
             let (term_w, _) = crossterm::terminal::size().unwrap_or((80, 24));
             crate::ui::pager::centered_body_width(term_w)
         }),
+        outline,
         limits: Limits::current(),
     })?;
+    view.outline.look = outline;
     view.position_key = Some(PagerPositions::key(path));
     Ok(view)
 }
@@ -116,8 +131,9 @@ pub(super) fn json_laid_out(path: &Path, text: &str) -> Option<String> {
 }
 
 /// The markdown `text` rendered for a pager `body_w` columns wide, so wide
-/// tables expand instead of wrapping into the 80-col prose budget.
-pub(super) fn markdown_side(text: &str, theme: &Theme, body_w: u16) -> OtherSide {
+/// tables expand instead of wrapping into the 80-col prose budget, beside its
+/// `outline` if it has headings.
+pub(super) fn markdown_side(text: &str, theme: &Theme, body_w: u16, outline: Look) -> OtherSide {
     // Subtract the projected line-number gutter so a wide table doesn't
     // overflow the right edge of the viewport. The gutter is
     // `ilog10(lines) + 2` cells wide (see `pager::render`), and the RENDERED
@@ -125,24 +141,44 @@ pub(super) fn markdown_side(text: &str, theme: &Theme, body_w: u16) -> OtherSide
     // expansion), so 4× the source count is a conservative estimate, which
     // buys ~1 digit of safety on the gutter.
     let source_line_count = text.lines().count().max(1);
-    let gutter_w = source_line_count.saturating_mul(4).ilog10() as usize + 2;
-    let pager_w = usize::from(body_w).saturating_sub(2 + gutter_w);
+    let gutter_w = u16::try_from(source_line_count.saturating_mul(4).ilog10()).unwrap_or(0) + 2;
+    let room = body_w.saturating_sub(2);
+    let width = room.saturating_sub(gutter_w);
+    let beside = outline.width(room).map(|panel| width.saturating_sub(panel));
+    // A line that starts with `#` is most likely a heading, and most headings
+    // are such a line. A wrong guess is laid out twice.
+    let guess = beside.filter(|_| text.lines().any(|line| line.trim_start().starts_with('#')));
+    let side = markdown_laid_out(text, theme, guess.unwrap_or(width));
+    let headings = side
+        .fold
+        .as_ref()
+        .is_some_and(|fold| !fold.headings.is_empty());
+    match beside.filter(|_| headings) {
+        should if should == guess => side,
+        should => markdown_laid_out(text, theme, should.unwrap_or(width)),
+    }
+}
+
+/// The markdown `text` rendered `width` columns wide.
+pub(super) fn markdown_laid_out(text: &str, theme: &Theme, width: u16) -> OtherSide {
     // The renderer wraps and pads what it lays out, so its copy of the text has
     // spaces for tabs; the source beside it keeps them.
     let spaced = tabs_as_spaces(text, TAB_STOPS);
-    let doc = crate::ui::markdown::render_doc(&spaced, theme, Some(pager_w));
+    let doc = crate::ui::markdown::render_doc(&spaced, theme, Some(width.into()));
+    let source = if doc.headings.is_empty() { "" } else { text };
     // The outline rides along with the rendered view: folding rebuilds `lines`
     // from this master copy rather than re-parsing, so it costs one clone here
     // and nothing per keystroke.
-    let fold = Box::new(crate::ui::pager::outline::MarkdownFold {
-        lines: doc.lines.clone(),
-        headings: doc.headings,
-        mermaid_blocks: doc.mermaid_blocks.clone(),
-        folded: std::collections::BTreeSet::new(),
-        marker: ratatui::style::Style::default()
+    let fold = Box::new(crate::ui::pager::outline::MarkdownFold::new(
+        doc.lines.clone(),
+        doc.headings,
+        doc.mermaid_blocks.clone(),
+        ratatui::style::Style::default()
             .fg(theme.status_suffix)
             .add_modifier(ratatui::style::Modifier::DIM),
-    });
+        source.into(),
+        width,
+    ));
     OtherSide {
         lines: doc.lines,
         mermaid_blocks: doc.mermaid_blocks,
