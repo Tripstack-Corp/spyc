@@ -69,6 +69,8 @@ the full list:
 - names that differ only by case or by how an accent is composed (each is still its
   own file)
 - encrypted members
+- a `.tar` that is damaged part of the way: it is listed up to that place, and is
+  read-only
 - an index that spyc cut short because it reached its limit
 
 ## Read a member
@@ -88,6 +90,26 @@ the full list:
 - `:filetype` and `L` report on members.
 
 Each of these extracts what it needs first, and nothing else.
+
+If some members can't be read, the others are still yanked. spyc says how many
+weren't, names the first and says why.
+
+### Copy a folder
+
+`c` on a folder, or with several rows picked, copies everything the archive lists
+there, as it is now:
+
+- a member you edited comes with your edit
+- a member you renamed comes under its new name
+- a file you brought in comes too
+- a member you removed doesn't
+
+`y` takes files only.
+
+If a member can't come, such as an encrypted one or one with an unsafe name, spyc
+copies the rest. It names what it didn't copy: `1 of 12 files not copied:
+in/key.txt (encrypted or unsupported compression)`. When the archive is damaged,
+or spyc cut its index short, spyc says that some of the folder may be missing.
 
 The inventory remembers a yanked member by its path inside the archive, such as
 `pkg.zip/src/main.rs`. So the member's row shows as taken, and yanking it again

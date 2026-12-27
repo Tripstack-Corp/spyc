@@ -47,7 +47,27 @@ use serde::{Deserialize, Serialize};
 pub const GRAVEYARD_CAP_BYTES: u64 = 500 * 1024 * 1024;
 
 /// The tarball an entry is written into, zstd-compressed.
-type Archive = tar::Builder<zstd::stream::write::AutoFinishEncoder<'static, std::fs::File>>;
+type Archive = tar::Builder<zstd::stream::write::Encoder<'static, Box<dyn std::io::Write>>>;
+
+/// Write a tarball of what `append` puts in it to `file`. Most of a small one, or all
+/// of it, is written by the last step, which a full disk fails as it does any other.
+fn pack(
+    file: impl std::io::Write + 'static,
+    append: impl FnOnce(&mut Archive) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    // Default level (3) is a good speed/ratio balance for the source-y files this
+    // typically holds.
+    let mut builder = tar::Builder::new(zstd::stream::write::Encoder::new(
+        Box::new(file) as Box<dyn std::io::Write>,
+        0,
+    )?);
+    // Capture full metadata (mode, mtime, uid, gid). UID/GID restore is best-effort
+    // and silently no-ops without root.
+    builder.mode(tar::HeaderMode::Complete);
+    builder.follow_symlinks(false);
+    append(&mut builder)?;
+    builder.into_inner()?.finish()?.flush()
+}
 
 /// What the entry held. Files and dirs share the same on-disk
 /// shape (a tarball with one or many entries); the kind drives the
@@ -106,6 +126,26 @@ impl Graveyard {
         let mut entries = read_entries(&dir);
         entries.sort_by_key(|e| std::cmp::Reverse(e.timestamp));
         Self { entries }
+    }
+
+    /// Whether the graveyard is in `at`, or is reached through it: removed, `at` would
+    /// take along what was just put there.
+    pub fn is_in(at: &Path) -> bool {
+        use std::os::unix::fs::MetadataExt as _;
+        let id = |at: &Path| {
+            let there = std::fs::symlink_metadata(at).ok()?;
+            Some((there.dev(), there.ino()))
+        };
+        let (Some(dir), Some(it)) = (graveyard_dir(), id(at)) else {
+            return false;
+        };
+        let real = dir
+            .ancestors()
+            .find_map(|on| std::fs::canonicalize(on).ok());
+        [Some(dir), real]
+            .iter()
+            .flatten()
+            .any(|way| way.ancestors().any(|on| id(on) == Some(it)))
     }
 
     /// Total compressed size on disk. Used for the cascade check.
@@ -207,21 +247,12 @@ impl Graveyard {
         let tar_path = dir.join(format!("{id}.tar.zst"));
         let json_path = dir.join(format!("{id}.json"));
 
-        // Wrap an output file in zstd compressor in tar builder.
-        // Default level (3) is a good speed/ratio balance for the
-        // source-y files this typically holds.
         let tar_file = crate::state::private::open_file(&tar_path, rustix::fs::OFlags::TRUNC)?;
-        let zstd_writer = zstd::stream::write::Encoder::new(tar_file, 0)?.auto_finish();
-        let mut builder = tar::Builder::new(zstd_writer);
-        // Capture full metadata (mode, mtime, uid, gid). UID/GID
-        // restore is best-effort and silently no-ops without root.
-        builder.mode(tar::HeaderMode::Complete);
-        builder.follow_symlinks(false);
-        append(&mut builder)?;
-        // Drop the builder to flush; the auto-finishing zstd writer
-        // closes its frame.
-        let zstd_writer = builder.into_inner()?;
-        drop(zstd_writer);
+        if let Err(e) = pack(tar_file, append) {
+            // What there is of it would keep a full disk full.
+            let _ = crate::state::private::remove(&tar_path);
+            return Err(e);
+        }
 
         // Walk to count files + sum uncompressed bytes. Done
         // separately from the tar pass so failures during the walk
@@ -872,6 +903,32 @@ mod tests {
             assert_eq!(g.entries[0].timestamp, 2000, "newest should be first");
             assert_eq!(g.entries[1].timestamp, 1000);
         });
+    }
+
+    /// The source is removed once this says it is packed.
+    #[test]
+    fn a_tarball_the_disk_has_no_room_for_is_an_error() {
+        struct Room(usize);
+        impl std::io::Write for Room {
+            fn write(&mut self, some: &[u8]) -> std::io::Result<usize> {
+                if self.0 == 0 {
+                    return Err(std::io::ErrorKind::StorageFull.into());
+                }
+                let taken = some.len().min(self.0);
+                self.0 -= taken;
+                Ok(taken)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let work = tempdir().unwrap();
+        let src = work.path().join("a.txt");
+        std::fs::write(&src, "alpha").unwrap();
+        for room in [0, 10, 1 << 20] {
+            let packed = super::pack(Room(room), |tar| tar.append_path_with_name(&src, "a.txt"));
+            assert_eq!(packed.is_ok(), room == 1 << 20, "{room}: {packed:?}");
+        }
     }
 
     #[test]

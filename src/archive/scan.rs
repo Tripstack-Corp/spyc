@@ -48,6 +48,8 @@ pub struct IndexFacts {
     /// counts a link we refused to *create*, this counts an ordinary member we
     /// refused to write *through* one.
     pub link_traversals: usize,
+    /// The archive couldn't be read to its end.
+    pub damaged: bool,
 }
 
 impl IndexFacts {
@@ -121,6 +123,11 @@ pub fn assess(facts: &IndexFacts, format: ArchiveFormat) -> Capability {
             facts.skipped()
         ));
     }
+    if facts.damaged {
+        return Capability::ReadOnly(
+            "it is damaged part-way — rewriting would drop what is past that".to_string(),
+        );
+    }
     if facts.duplicates > 0 {
         return Capability::ReadOnly(format!(
             "{} duplicate member name(s) — rewriting would drop the shadowed copies",
@@ -169,6 +176,9 @@ pub fn warnings(facts: &IndexFacts, index: &ArchiveIndex) -> Vec<String> {
             facts.reserved_names,
             crate::archive::index::STAGING_RESERVED
         ));
+    }
+    if facts.damaged {
+        out.push("damaged part-way: what is past that isn't listed".to_string());
     }
     if facts.absolute_names > 0 {
         out.push(format!(
@@ -347,10 +357,12 @@ mod tests {
             specials: 1,
             escaping_links: 1,
             link_traversals: 1,
+            damaged: true,
         };
         let notes = warnings(&facts, &index);
         // Empty + NUL names share a line; implied dirs are normal and silent.
-        assert_eq!(notes.len(), 12, "{notes:#?}");
+        assert_eq!(notes.len(), 13, "{notes:#?}");
+        assert!(notes.iter().any(|n| n.contains("damaged")));
         assert!(notes.iter().any(|n| n.contains("traversal")));
         assert!(notes.iter().any(|n| n.contains("unusable name")));
         assert!(notes.iter().any(|n| n.contains("reserved")));

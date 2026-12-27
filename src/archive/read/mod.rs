@@ -25,6 +25,7 @@ use crate::state::private;
 use print::Origin;
 
 pub mod print;
+pub mod take_out;
 
 /// An indexed archive, plus what was odd about it.
 #[derive(Debug)]
@@ -67,6 +68,9 @@ fn index_zip(archive: &Path, mut builder: IndexBuilder) -> Result<Indexed> {
         // not decompress — the reason indexing a multi-gigabyte zip is instant.
         let Ok(member) = zip.by_index_raw(i) else {
             builder.facts.unsupported_method += 1;
+            if let Some(Ok(name)) = zip.name_for_index(i) {
+                builder.leave_out(&name, "its record can't be read");
+            }
             print.add_unreadable();
             continue;
         };
@@ -75,6 +79,8 @@ fn index_zip(archive: &Path, mut builder: IndexBuilder) -> Result<Indexed> {
         // reads a non-UTF-8 name as CP437, which maps every byte, so a name it
         // refuses is one nothing could decode.
         let Ok(name) = member.name().map(String::from) else {
+            let name = String::from_utf8_lossy(member.name_raw()).into_owned();
+            builder.leave_out(&name, "its name can't be read");
             builder.facts.empty_names += 1;
             continue;
         };
@@ -130,10 +136,16 @@ fn index_tar(archive: &Path, mut builder: IndexBuilder) -> Result<Indexed> {
         .entries()
         .with_context(|| format!("reading tar {}", archive.display()))?;
     for entry in entries {
-        let Ok(entry) = entry else { break };
+        let Ok(entry) = entry else {
+            builder.facts.damaged = true;
+            break;
+        };
         let offset = entry.raw_file_position();
         let (name, draft) = tar_draft(&entry, Locator::TarData { offset }, &mut builder.facts);
-        let Some(draft) = draft else { continue };
+        let Some(draft) = draft else {
+            builder.leave_out(&name, unmodelled(&entry));
+            continue;
+        };
         if builder.push(&name, draft) == Pushed::Full {
             break;
         }
@@ -197,7 +209,10 @@ pub fn stream_mount_telling(
         }
         let mut entry = entry.with_context(|| format!("reading {}", archive.display()))?;
         let (name, draft) = tar_draft(&entry, Locator::Staged, &mut builder.facts);
-        let Some(draft) = draft else { continue };
+        let Some(draft) = draft else {
+            builder.leave_out(&name, unmodelled(&entry));
+            continue;
+        };
         // Index BEFORE extracting, and take the destination from the index. A
         // member's staging path depends on its case rank, which is the builder's
         // to assign — deriving it here instead is how the streamed writer came
@@ -628,6 +643,15 @@ fn tar_draft<R: Read>(
         readable: true,
     };
     (name, Some(draft))
+}
+
+/// What a member [`tar_draft`] has no draft of is.
+fn unmodelled<R: Read>(entry: &tar::Entry<'_, R>) -> &'static str {
+    if entry.header().entry_type().is_hard_link() {
+        "a hard link"
+    } else {
+        "neither a file nor a folder"
+    }
 }
 
 /// Where member `inner` may be written under `staging_root`, or an error naming

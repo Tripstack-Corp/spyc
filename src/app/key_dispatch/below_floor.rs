@@ -45,12 +45,14 @@ impl App {
     /// as it is now.
     pub(in crate::app) fn give_held(&mut self, event: Event) -> Result<Vec<Effect>> {
         let below = self.frame_too_small();
-        match event {
+        let effects = match event {
             Event::Key(key) if below => self.key_below_the_floor(key),
             Event::Key(key) => self.dispatch_key(key),
             Event::Paste(text) if !below => Ok(self.dispatch_paste(text)),
             _ => Ok(Vec::new()),
-        }
+        };
+        self.state.note_asked_on();
+        effects
     }
 
     /// `key` below the floor. A key that ends a detach chord detaches, and one

@@ -386,7 +386,7 @@ impl App {
     /// every tick from the run loop alongside `drain_pager_stream`. Returns
     /// true when something changed so the caller can redraw.
     pub(crate) fn drain_pending_git_view(&mut self) -> bool {
-        if self.cancel_closed_git_view_loader() {
+        if self.cancel_closed_git_view_loader() || self.help_covers_git_view_loader() {
             return false;
         }
         // Peek the worker's result without holding the borrow across the mutate.

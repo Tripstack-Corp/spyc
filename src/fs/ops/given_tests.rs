@@ -388,11 +388,11 @@ mod on_a_mac {
                 fs::copy(&from, dest.join("plain")).unwrap();
                 // One, then two of one operation.
                 let mut done = vec![copy_selection_to(&[&from], &dest.join("b.txt"))];
-                let mut apart = Apart::default();
+                let mut copies = Copies::of(&[from.as_path()], Apart::default(), "copy");
                 for name in ["c.txt", "d.txt"] {
-                    done.push(copy_selection_by(&[&from], &dest.join(name), &mut apart));
+                    done.push(copy_selection_by(&[&from], &dest.join(name), &mut copies));
                 }
-                drop(apart);
+                drop(copies);
                 let of = format!("{given:?} {own:?}");
                 if done.iter().any(Result::is_err) {
                     failed.push(format!("{of}: {done:?}"));
