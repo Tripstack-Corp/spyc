@@ -137,6 +137,9 @@ fn group_runs(group: u32) -> bool {
 thread_local! {
     pub(super) static GONE: std::cell::RefCell<Vec<u32>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// When a test's groups started, each a second of its own.
+    pub(super) static STARTS: std::cell::RefCell<std::collections::BTreeMap<u32, u64>> =
+        const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
 }
 
 impl Pane {

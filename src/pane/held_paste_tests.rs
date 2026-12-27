@@ -9,7 +9,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use spyc_jar::proto::Msg;
 
 use super::engine::Engine as _;
-use super::held_paste::GONE;
+use super::held_paste::{GONE, STARTS};
 use super::jar::fake::{FakeJar, Heard, host_in_fake_jar_at};
 use super::{Pane, PaneEngine};
 
@@ -456,4 +456,149 @@ fn an_asking_on_a_pty_of_spycs_own_is_by_who_was_in_front() {
     let (askings, _) = pane.modes.take_askings();
     assert!(pane.process_id().is_some());
     assert_eq!(askings.last().unwrap().group, pane.process_id());
+}
+
+/// A shell's prompt come and gone for `cat`, which reads now.
+fn runs_cat() -> String {
+    format!("{ON}zsh% cat{OFF}\r\nreading")
+}
+
+/// What a zsh's tab knew that had `last` in front as its connection went.
+fn knew_of_a_zsh(last: u32) -> super::send::HeldInput {
+    let mut tab = Tab::new("zsh");
+    tab.prints(&format!("{ON}zsh% "));
+    tab.key('c');
+    if last != SHELL {
+        tab.prints(OFF);
+        tab.runs(last, "reading");
+    }
+    tab.pane.take_held_input()
+}
+
+/// Two lines pasted in a tab taken back whose `replay` is read, but its end not
+/// noted yet: held, whoever `front`, if the jar has named it, is. Then the end
+/// is noted, and the loop hasn't looked.
+fn pasted_before_the_end(
+    command: &str,
+    replay: &str,
+    front: Option<u32>,
+    knew: Option<super::send::HeldInput>,
+) -> Tab {
+    STARTS.with(|s| s.borrow_mut().extend([(SHELL, 1), (JOB, 2), (LATER, 3)]));
+    let (mut jar, host) = host_in_fake_jar_at(SHELL, replay.len() as u64);
+    let sink = host.snapshot_sink().expect("a jar has a snapshot sink");
+    let note = sink.hold_replay_note();
+    let mut pane = Pane::adopt(host, PaneEngine::new(24, 80, 100), Arc::new(|| {}));
+    pane.guard_pastes(command);
+    if let Some(knew) = knew {
+        pane.carry_held_input(knew);
+    }
+    if let Some(front) = front {
+        jar.send(&Msg::Foreground { pgid: front });
+    }
+    jar.send(&Msg::Output {
+        offset: 0,
+        bytes: replay.as_bytes().to_vec(),
+    });
+    let offset = replay.len() as u64;
+    let mut tab = Tab { jar, pane, offset };
+    crate::patience::until("the replay read", Duration::from_millis(1), || {
+        tab.pane.parser_gen.load(Ordering::Acquire) > 0
+    });
+    tab.pane.drain_output();
+    let early = !tab.pane.host.replay_ended() && tab.pane.foreground_pgrp() == front;
+    tab.pane.send_paste(LINES).unwrap();
+    let held = tab.pane.holds_a_paste();
+    note.go_on();
+    assert!(early && held, "premise: held as the end isn't noted");
+    crate::patience::until("the end noted", Duration::from_millis(1), || {
+        // The note's own publish is in, for `printed` to count from.
+        tab.pane.host.replay_ended() && tab.pane.parser_gen.load(Ordering::Acquire) > 1
+    });
+    tab
+}
+
+/// The lines wait, till the shell in front is at its prompt.
+#[track_caller]
+fn waits_for_the_shells_prompt(mut tab: Tab, what: &str) {
+    assert!(tab.pane.lines_held().is_some(), "{what}: they went");
+    tab.runs(SHELL, &format!("{ON}zsh% "));
+    assert_eq!(tab.sent(), format!("{MARKED}z"), "{what}");
+}
+
+/// The loop doesn't look between the paste and the command typed ahead: that
+/// isn't who the lines were pasted at (#2635).
+#[test]
+fn a_late_look_gives_no_lines_to_the_command_typed_ahead() {
+    let mut tab = pasted_before_the_end("zsh", "up soon", Some(SHELL), None);
+    tab.fronts(JOB);
+    tab.prints(&format!("{ON}zsh% cat{OFF}"));
+    waits_for_the_shells_prompt(tab, "cat is in front");
+}
+
+/// Pasted at a program that is still in front: it goes at once, whether the jar
+/// had named that program by then or the pane before knew of it.
+#[test]
+fn lines_pasted_at_a_program_that_is_still_in_front_go_at_once() {
+    for named in [true, false] {
+        let (front, knew) = if named {
+            (Some(JOB), None)
+        } else {
+            (None, Some(knew_of_a_zsh(JOB)))
+        };
+        let mut tab = pasted_before_the_end("zsh", &runs_cat(), front, knew);
+        tab.front(JOB);
+        assert!(tab.pane.lines_held().is_none(), "named {named}");
+        assert_eq!(tab.sent(), format!("{LINES}z"), "named {named}");
+    }
+}
+
+/// Pasted at a program that is over since: the shell doesn't run them, though
+/// it has asked before.
+#[test]
+fn lines_pasted_at_a_program_that_is_over_wait_at_its_shell() {
+    let knew = knew_of_a_zsh(JOB);
+    let mut tab = pasted_before_the_end("zsh", &runs_cat(), Some(JOB), Some(knew));
+    GONE.with(|gone| gone.borrow_mut().push(JOB));
+    tab.runs(SHELL, "\r\n");
+    waits_for_the_shells_prompt(tab, "the shell");
+}
+
+/// Nor does what follows that program, whether it is told apart by its number or
+/// only by when it started.
+#[test]
+fn lines_pasted_at_a_program_arent_for_the_next() {
+    for next in [LATER, JOB] {
+        let knew = knew_of_a_zsh(JOB);
+        let mut tab = pasted_before_the_end("zsh", &runs_cat(), Some(JOB), Some(knew));
+        STARTS.with(|s| s.borrow_mut().insert(next, 9));
+        tab.runs(next, "sh-3.2$ ");
+        waits_for_the_shells_prompt(tab, &format!("{next} came later"));
+    }
+}
+
+/// Pasted at a shell that has asked: they are for its prompt, not for what it
+/// ran meanwhile, marks or not.
+#[test]
+fn lines_pasted_at_a_shell_arent_for_what_it_runs_next() {
+    for text in ["reading".to_owned(), format!("{ON}editor")] {
+        let knew = knew_of_a_zsh(SHELL);
+        let replay = format!("{ON}zsh% ");
+        let mut tab = pasted_before_the_end("zsh", &replay, Some(SHELL), Some(knew));
+        tab.fronts(JOB);
+        tab.prints(&format!("cat{OFF}"));
+        tab.prints(&text);
+        assert!(tab.pane.lines_held().is_some(), "{text:?}");
+        tab.prints(OFF);
+        waits_for_the_shells_prompt(tab, "cat or an editor");
+    }
+}
+
+/// Nobody can say who was in front: they are held as for a shell, also from the
+/// program that is named first.
+#[test]
+fn lines_pasted_at_nobody_known_are_held_as_for_a_shell() {
+    let mut tab = pasted_before_the_end("zsh", &runs_cat(), None, None);
+    tab.front(JOB);
+    waits_for_the_shells_prompt(tab, "cat, named after");
 }
