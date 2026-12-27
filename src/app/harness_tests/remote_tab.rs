@@ -19,8 +19,9 @@ use crate::state::sessions::{Manifest, SavedProgramState};
 
 #[path = "../../../tests/common/ssh_host.rs"]
 mod ssh_host;
-use ssh_host::SshHost;
+use ssh_host::{Setup, SshHost};
 
+mod back;
 mod copies;
 mod dropped;
 mod lost_start;
@@ -71,9 +72,23 @@ struct Scene {
 
 impl Scene {
     fn new(name: &'static str) -> Option<Self> {
-        let ssh = SshHost::start()?;
+        Self::set_up(name, &Setup::default())
+    }
+
+    /// A scene whose host is reached through a relay, which takes its network
+    /// away and gives it back.
+    fn through_a_relay(name: &'static str) -> Option<Self> {
+        let relay = true;
+        let setup = Setup {
+            relay,
+            ..Setup::default()
+        };
+        Self::set_up(name, &setup)
+    }
+
+    fn set_up(name: &'static str, setup: &Setup) -> Option<Self> {
         Some(Self {
-            ssh,
+            ssh: SshHost::start_set_up(setup)?,
             dir: short_dir(),
             name,
             keepalive: 1,
@@ -360,7 +375,8 @@ fn a_restart_of_an_unreachable_remote_tab_never_runs_here() {
         let first = scene.tab(&mut app);
         scene.unreachable();
         eventually("the tab to say its link dropped", || {
-            shown(&mut app).contains("the link to rt-far-only dropped")
+            stall::turn(&mut app);
+            shown(&mut app).contains("link to rt-far-only dropped")
         });
         assert!(alive(first), "the program ended with the link");
         saved_as_remote(&mut app, "rt-far-only");
@@ -482,6 +498,7 @@ fn a_quit_names_what_it_leaves_on_a_host_it_cant_reach() {
         let first = scene.tab(&mut app);
         scene.unreachable();
         eventually("the tab to say its link dropped", || {
+            stall::turn(&mut app);
             shown(&mut app).contains("dropped")
         });
         let (manifest, _) = saved(&mut app);
