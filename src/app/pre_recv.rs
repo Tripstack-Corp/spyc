@@ -39,8 +39,8 @@ impl App {
         if self.drain_pager_stream() {
             ctx.draw.mark(3);
         }
-        let copies = self.take_due_copy();
-        self.take_landing((!copies.is_empty(), copies), ctx, terminal, foreground_exec);
+        let copies = self.land_due_copies();
+        self.take_landing(copies, ctx, terminal, foreground_exec);
         self.settle_closed_views();
     }
 

@@ -135,7 +135,7 @@ pub enum VisualKind {
 /// counts as each of the cells it is laid out in (`tabs`). Vim does the
 /// same — full display-width-aware block selection is future
 /// work.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VisualSelection {
     pub anchor: usize,
     pub cursor: usize,
@@ -314,7 +314,7 @@ pub struct PagerView {
     /// The load that fills this view from a large file, while it runs.
     pub loading: Option<below::Loading>,
     /// The copy that waited for the lines of a load, now that they are in.
-    pub copy_due: Option<below::Copied>,
+    pub copy_due: Option<below::WaitingCopy>,
     /// The keys that wait for the line the view goes to.
     held_keys: Option<held_keys::HeldKeys>,
     /// Lines are still to come above the first one ([`Self::set_more_above`]).

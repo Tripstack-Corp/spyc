@@ -489,9 +489,12 @@ fn take_in(view: &mut PagerView, piece: Piece) -> bool {
             return false;
         }
         Piece::Failed(why) => {
-            view.wait_no_more();
+            let lost = view.wait_no_more();
             view.say_it_ends_here(Line::from(format!("[the rest is missing: {why}]")));
             view.flash = Some(why);
+            if lost {
+                view.say_too("nothing was copied");
+            }
             view.line_count_hint = None;
             view.no_other_side();
             view.no_more_below();
@@ -569,14 +572,9 @@ impl App {
                     }
                     Ok(piece) => {
                         changed |= take_in(view, piece);
-                        // A copy for a view the user has left would take the
-                        // place of what they have copied since.
-                        let left = active != Some(std::ptr::from_ref(view));
-                        if left && view.copy_due.take().is_some() {
-                            view.flash = Some("nothing was copied: press y again".to_owned());
-                        }
-                        // Nor may keys act that were pressed for it.
-                        if left {
+                        // Keys may not act that were pressed for a view the
+                        // user has left.
+                        if active != Some(std::ptr::from_ref(view)) {
                             view.take_due_keys();
                         }
                     }
@@ -593,12 +591,18 @@ impl App {
 
     /// Close the view of load `id`, none of whose file could be read, and say
     /// `why`.
-    fn close_unread_view(&mut self, id: u32, why: String) {
+    fn close_unread_view(&mut self, id: u32, mut why: String) {
         let is_it = |view: &Option<PagerView>| {
             let loading = view.as_ref().and_then(|view| view.loading.as_ref());
             loading.is_some_and(|loading| loading.id == id)
         };
         let project = self.view.project_mut();
+        if project
+            .view_of_load(id)
+            .is_some_and(PagerView::wait_no_more)
+        {
+            why.push_str(" · nothing was copied");
+        }
         if is_it(&project.pager) {
             project.pager = None;
             self.unpin_overlay_column();

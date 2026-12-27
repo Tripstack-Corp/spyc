@@ -26,7 +26,7 @@ pub struct Loading {
     /// Where to go once that is in.
     wanted: Option<Wanted>,
     /// What to copy once all the lines are in.
-    copy: Option<Copied>,
+    copy: Option<WaitingCopy>,
 }
 
 /// What a key or a drag asked to copy.
@@ -38,6 +38,16 @@ pub enum Copied {
     Selection,
     /// What the mouse selects.
     Drag,
+}
+
+/// A copy that waits for lines still to come. It is of what was selected when
+/// it was asked for, whatever the user does in the view meanwhile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WaitingCopy {
+    pub what: Copied,
+    selects: Option<VisualSelection>,
+    /// The selection was to go on to the end, wherever that turns out to be.
+    to_the_end: bool,
 }
 
 /// Where the view goes once what is there is in, if it is still on `from`.
@@ -88,7 +98,9 @@ impl PagerView {
     /// of `lines`' first if `first_again`. An active search finds its hits in
     /// `lines` too.
     pub fn append(&mut self, lines: Vec<Line<'static>>, first_again: bool) {
-        let to_its_end = first_again && self.selects_to_the_end_of_the_last_line();
+        let waits = self.loading.as_ref().and_then(|loading| loading.copy);
+        let [marked, copied] = [self.visual, waits.and_then(|copy| copy.selects)]
+            .map(|sel| sel.filter(|sel| first_again && self.takes_in_the_last_character(sel)));
         if first_again {
             self.lines.pop_back();
         }
@@ -105,24 +117,24 @@ impl PagerView {
             *cursor = (*cursor).min(matches.len().saturating_sub(1));
         }
         self.lines.extend(lines);
-        if to_its_end && let Some(sel) = self.visual {
-            let end = self.placement_row_len(sel.cursor).saturating_sub(1);
-            self.visual = Some(VisualSelection {
-                cursor_col: end,
-                ..sel
-            });
+        let to_its_end = |sel: VisualSelection| VisualSelection {
+            cursor_col: self.placement_row_len(sel.cursor).saturating_sub(1),
+            ..sel
+        };
+        let (marked, copied) = (marked.map(to_its_end), copied.map(to_its_end));
+        self.visual = marked.or(self.visual);
+        if let Some(copy) = self.loading.as_mut().and_then(|l| l.copy.as_mut()) {
+            copy.selects = copied.or(copy.selects);
         }
         self.keep_n_near_the_reader();
         self.go_on_to_what_is_wanted();
     }
 
-    /// Whether the mouse selects to the last character of the last line, or
+    /// Whether `sel` is the mouse's, to the last character of the last line or
     /// past it.
-    fn selects_to_the_end_of_the_last_line(&self) -> bool {
-        let Some(sel) = self.visual.filter(|sel| sel.kind == VisualKind::Char) else {
-            return false;
-        };
-        sel.cursor + 1 == self.lines.len()
+    fn takes_in_the_last_character(&self, sel: &VisualSelection) -> bool {
+        sel.kind == VisualKind::Char
+            && sel.cursor + 1 == self.lines.len()
             && sel.cursor_col + 1 >= self.placement_row_len(sel.cursor)
     }
 
@@ -136,6 +148,12 @@ impl PagerView {
         self.go_on_to_what_is_wanted();
         self.say_if_nothing_was_found();
         self.copy_due = self.loading.as_mut().and_then(|l| l.copy.take());
+        let last = self.lines.len().saturating_sub(1);
+        if let Some(copy) = self.copy_due.as_mut().filter(|copy| copy.to_the_end)
+            && let Some(sel) = &mut copy.selects
+        {
+            sel.cursor = last;
+        }
     }
 
     /// Take back what is said, if it ends in `why`.
@@ -156,13 +174,31 @@ impl PagerView {
         }
     }
 
-    /// The rest isn't coming, so what waits for it doesn't happen.
-    pub fn wait_no_more(&mut self) {
+    /// The rest isn't coming, so what waits for it doesn't happen. Whether a
+    /// copy did.
+    #[must_use]
+    pub fn wait_no_more(&mut self) -> bool {
+        let held = self.holds_a_copy();
         self.held_keys = None;
-        if let Some(loading) = &mut self.loading {
-            loading.wanted = None;
-            loading.copy = None;
-        }
+        self.forget_what_is_wanted();
+        self.drop_copy() || held
+    }
+
+    /// Give up the copy that waits, if one does.
+    pub fn drop_copy(&mut self) -> bool {
+        let waits = self
+            .loading
+            .as_mut()
+            .and_then(|loading| loading.copy.take());
+        self.copy_due.take().or(waits).is_some()
+    }
+
+    /// Add `more` to what the view says.
+    pub fn say_too(&mut self, more: &str) {
+        self.flash = Some(match self.flash.take() {
+            Some(said) => format!("{said} · {more}"),
+            None => more.to_owned(),
+        });
     }
 
     /// A last line, for display only, that says why the text ends there.
@@ -189,7 +225,9 @@ impl PagerView {
         let wanted = loading.wanted;
         let from = wanted.map_or((0, 0), |wanted| wanted.from);
         let on_a_line = |w: &Wanted| w.asked && matches!(w.to, Goal::Line(..));
+        let waits = self.copy_due.or(loading.copy);
         let untouched = self.top_place() == from
+            && waits.is_none_or(|copy| copy.selects.is_none())
             && !wanted.as_ref().is_some_and(on_a_line)
             && self.visual.is_none()
             && self.placement.is_none()
@@ -273,15 +311,9 @@ impl PagerView {
         }
     }
 
-    /// The user did something here, so the view stays with it. A copy of what
-    /// they had selected isn't of what they select now.
+    /// The user did something here, so the view stays with it.
     pub(super) const fn stop_wanting(&mut self) {
-        if let Some(loading) = &mut self.loading {
-            loading.wanted = None;
-            if !matches!(loading.copy, Some(Copied::Whole(_))) {
-                loading.copy = None;
-            }
-        }
+        self.forget_what_is_wanted();
     }
 
     /// The line the reader is on, or is still to be put on.
@@ -438,16 +470,17 @@ impl PagerView {
     /// Whether a copy has to wait for lines still to come, which it then says.
     /// Once they are in, [`Self::copy_due`] is `what`. A selection waits if it
     /// is to go on to the end, or has the last line in, which may be only the
-    /// start of one.
+    /// start of one. One that a key copies ends now, as it does in a view at
+    /// rest, so the next key acts on the view.
     pub fn copy_waits(&mut self, what: Copied) -> bool {
+        let to_the_end = matches!(
+            self.loading.as_ref().and_then(|loading| loading.wanted),
+            Some(Wanted { to: Goal::End, .. })
+        );
         let waits = match what {
             Copied::Whole(key) => self.waits_for_the_rest(key.encode_utf8(&mut [0; 4])),
             Copied::Selection | Copied::Drag => {
                 let last = self.lines.len().saturating_sub(1);
-                let to_the_end = matches!(
-                    self.loading.as_ref().and_then(|loading| loading.wanted),
-                    Some(Wanted { to: Goal::End, .. })
-                );
                 let has_last = |v: VisualSelection| v.anchor.max(v.cursor) >= last;
                 self.visual.is_some_and(|v| to_the_end || has_last(v))
                     && self.more_below()
@@ -458,10 +491,25 @@ impl PagerView {
                     })
             }
         };
-        if waits && let Some(loading) = &mut self.loading {
-            loading.copy = Some(what);
+        let selects = self.visual.filter(|_| !matches!(what, Copied::Whole(_)));
+        if let Some(loading) = &mut self.loading {
+            // Made now, a copy takes the place of one that waits.
+            loading.copy = waits.then_some(WaitingCopy {
+                what,
+                selects,
+                to_the_end,
+            });
+        }
+        if waits && what == Copied::Selection {
+            self.visual = None;
         }
         waits
+    }
+
+    /// Select what `copy` is of, now that it is all in. What was selected till
+    /// then.
+    pub const fn select_for(&mut self, copy: &WaitingCopy) -> Option<VisualSelection> {
+        std::mem::replace(&mut self.visual, copy.selects)
     }
 
     /// Put the reader where they were in `old`, the same file as it was.
@@ -495,6 +543,12 @@ impl PagerView {
         self.cancel_visual();
         self.cancel_placement();
         self.no_other_side();
+        // What was selected isn't here.
+        let selects = |copy: &WaitingCopy| copy.selects.is_some();
+        let waits = self.loading.as_ref().and_then(|loading| loading.copy);
+        if waits.as_ref().is_some_and(selects) && self.drop_copy() {
+            self.say_too("nothing was copied: press y again");
+        }
         self.no_more_below();
     }
 }

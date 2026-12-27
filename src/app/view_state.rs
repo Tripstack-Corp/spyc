@@ -305,15 +305,14 @@ impl ProjectView {
         }
     }
 
-    /// The view that load `id` fills, wherever it is kept, under a help too.
-    pub(super) fn view_of_load(&mut self, id: u32) -> Option<&mut PagerView> {
+    /// Each of the project's views, open or closed, but for one under a help.
+    fn views_mut(&mut self) -> impl Iterator<Item = &mut PagerView> {
         let slots = [
             &mut self.pager,
             &mut self.pager_right,
             &mut self.right_pager,
             &mut self.scroll_pager,
         ];
-        let is_it = |view: &PagerView| view.loading.as_ref().is_some_and(|l| l.id == id);
         slots
             .into_iter()
             .flatten()
@@ -324,13 +323,28 @@ impl ProjectView {
                     .and_then(super::navigate::BeforeB::preview_mut),
             )
             .chain(self.pager_history.iter_mut())
-            .find_map(|view| {
-                if is_it(view) {
-                    Some(view)
-                } else {
-                    view.covered.as_deref_mut().filter(|view| is_it(view))
-                }
-            })
+    }
+
+    /// Do `what` to each view, wherever it is kept, under a help too.
+    pub(super) fn each_view(&mut self, mut what: impl FnMut(&mut PagerView)) {
+        for view in self.views_mut() {
+            what(view);
+            if let Some(covered) = view.covered.as_deref_mut() {
+                what(covered);
+            }
+        }
+    }
+
+    /// The view that load `id` fills, wherever it is kept, under a help too.
+    pub(super) fn view_of_load(&mut self, id: u32) -> Option<&mut PagerView> {
+        let is_it = |view: &PagerView| view.loading.as_ref().is_some_and(|l| l.id == id);
+        self.views_mut().find_map(|view| {
+            if is_it(view) {
+                Some(view)
+            } else {
+                view.covered.as_deref_mut().filter(|view| is_it(view))
+            }
+        })
     }
 }
 

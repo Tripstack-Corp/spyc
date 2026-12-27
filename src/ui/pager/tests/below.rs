@@ -122,7 +122,7 @@ fn a_selection_with_the_last_line_in_waits() {
         view.no_more_below();
         assert!(!view.copy_waits(Copied::Selection));
         let due = waits.then_some(Copied::Selection);
-        assert_eq!(view.copy_due, due);
+        assert_eq!(view.copy_due.map(|copy| copy.what), due);
     }
 }
 

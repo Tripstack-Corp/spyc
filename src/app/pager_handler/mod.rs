@@ -178,14 +178,19 @@ impl App {
     /// A key that has to wait for the line the view goes to is held. `[b` and
     /// what closes the view don't wait.
     fn hold_pager_key(&mut self, key: KeyEvent) -> Option<Vec<Effect>> {
-        match active_pager_mut!(self)?.hold_key(key)? {
-            Held::Taken => Some(Vec::new()),
-            Held::Acts => None,
-            Held::Leaves(bracket) => {
-                self.view.pager_pending_bracket = Some(bracket);
-                None
-            }
+        let view = active_pager_mut!(self)?;
+        let copies = view.holds_a_copy();
+        let held = view.hold_key(key)?;
+        if held == Held::Taken {
+            return Some(Vec::new());
         }
+        if copies {
+            self.state.flash_error(motion::LEFT_TOO_EARLY);
+        }
+        if let Held::Leaves(bracket) = held {
+            self.view.pager_pending_bracket = Some(bracket);
+        }
+        None
     }
 
     /// `v` on a pager showing a member of a read-only mount: refused with the
