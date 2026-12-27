@@ -43,7 +43,10 @@ pub(super) fn copying(e: io::Error, src: &Path, dst: &Path) -> io::Error {
 /// `e`, of renaming `src` to `dst`.
 pub(super) fn moving(e: io::Error, src: &Path, dst: &Path) -> io::Error {
     let at = match e.kind() {
-        ErrorKind::PermissionDenied if takes_names(dst) => Some(src),
+        // Either may be locked, or another user's in a folder like `/tmp`.
+        ErrorKind::PermissionDenied if takes_names(dst) => {
+            fs::symlink_metadata(dst).is_err().then_some(src)
+        }
         ErrorKind::PermissionDenied
         | ErrorKind::DirectoryNotEmpty
         | ErrorKind::IsADirectory
