@@ -34,7 +34,7 @@ copy with no mouse, use `^a u` in the pane or `y` in the pager.
   `gB` does. The tags are `[N●]` on the divider, or `bg:` on the status bar when
   no pane is open.
 - **`^a >` or `^a Del` on the pane's divider:** sends or drops the lines that spyc
-  holds for a shell, as the key does. See [the agent pane](pane.md).
+  holds [for a shell](pane.md#paste-lines-into-a-shell), as the key does.
 - **The `y` or the `n` of a question's `[y/N]` or `(y/N)`:** answers it, as the
   key does. In a pop-up, click any key it shows, such as `[y]` or `[Esc]`. A
   click anywhere else leaves the question open, and the screen's border pulses so
