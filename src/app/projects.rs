@@ -537,7 +537,10 @@ impl App {
             n => format!(" ({n} running)"),
         };
         let kind = PromptKind::CloseProject(id);
-        let asks = format!("close project '{label}'{count}?");
+        let mut asks = format!("close project '{label}'{count}?");
+        if let Some(held) = self.held_in_view() {
+            asks = format!("{asks} {held}");
+        }
         self.state.mode = Mode::Prompting(match unseen {
             None => Prompt::simple(kind, format!("{asks} [y/N] ")),
             Some(unseen) => {

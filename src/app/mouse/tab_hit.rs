@@ -54,6 +54,9 @@ pub const NOT_ANSWERING: &str = "not answering";
 /// 3. **Then labels whose crops fit another are told apart** (`tell_apart`), each
 ///    within the columns the fit gave it.
 ///
+/// While the active tab holds lines, the bar leaves room to say so
+/// (`app::held_lines`).
+///
 /// Only if the fixed chrome alone (`─[N]` + status cells) exceeds the bar do
 /// tabs still drop, via the overflow break in `tab_spans` / the renderer.
 pub fn tab_layout(tabs: &PaneTabs, is_scrolling: bool, bar_width: u16) -> Vec<TabCell> {
@@ -84,7 +87,8 @@ pub fn tab_layout(tabs: &PaneTabs, is_scrolling: bool, bar_width: u16) -> Vec<Ta
             (fixed, label)
         })
         .collect();
-    fit_tabs(items, bar_width)
+    let held = crate::app::held_lines::left_by_the_tabs(tabs, bar_width);
+    fit_tabs(items, bar_width.saturating_sub(held))
 }
 
 /// The pure fit itself: `items` is each tab's fixed chrome width (`─[N]` +

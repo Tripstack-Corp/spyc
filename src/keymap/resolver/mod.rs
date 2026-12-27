@@ -309,6 +309,10 @@ impl Resolver {
             KeyCode::Char('s' | 'S') => ResolverOutcome::Action(Action::PaneSendSelection),
             KeyCode::Char('P') => ResolverOutcome::Action(Action::PanePipeContent),
             KeyCode::Char('i' | 'I') => ResolverOutcome::Action(Action::PanePipeInventory),
+            // Lines held for the tab's program: in, or gone. A Mac laptop's
+            // `delete` is Backspace.
+            KeyCode::Char('>') => ResolverOutcome::Action(Action::PaneSendHeld),
+            KeyCode::Delete | KeyCode::Backspace => ResolverOutcome::Action(Action::PaneDropHeld),
             KeyCode::Char('u' | 'U') => ResolverOutcome::Action(Action::QuickSelectOpen),
             KeyCode::Char('g' | 'G') => ResolverOutcome::Action(Action::OpenImageGallery),
             KeyCode::Char('.') => ResolverOutcome::Action(Action::PaneContextMenu),

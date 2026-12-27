@@ -93,14 +93,16 @@ impl App {
 
     /// Whether spyc shows something that the next input may take down or
     /// change: a flash, a selection, a half-typed chord, a prompt, or the
-    /// activity overlay, which counts input.
-    const fn input_may_redraw(&self) -> bool {
+    /// activity overlay, which counts input; or the lines the active tab holds,
+    /// whose count grows with what is typed behind them.
+    fn input_may_redraw(&self) -> bool {
         self.state.flash.is_some()
             || self.view.list_selection.is_some()
             || self.view.pane_selection.is_some()
             || self.view.chrome_selection.is_some()
             || self.view.chord_hint.is_some()
             || self.view.show_activity
+            || self.active_lines_held().is_some()
             || self.state.resolver.is_pending()
             || matches!(self.state.mode, Mode::Prompting(_))
     }

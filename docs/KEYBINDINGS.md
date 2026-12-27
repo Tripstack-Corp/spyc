@@ -156,6 +156,8 @@ file view.
 | `^a s` | Send selection paths to pane (relative to the pane's own cwd, else absolute; a directory ends in `/`) |
 | `^a P` | Pipe file contents to pane |
 | `^a i` | Pipe inventory file contents to pane |
+| `^a >` | Send the lines held for a shell that would run them, and let its later pastes straight in |
+| `^a Del` | Drop the lines held for a shell, and what was typed after them (Delete or Backspace) |
 | `^a z` | Zoom the active region — list or bottom pane (fullscreen toggle) |
 | `^a +` / `^a -` | Grow / shrink the focused split (pane height or vsplit width) |
 | `^s \|` / `^a \|` | Vertical split — open / close (live-reloading preview of the cursor file; on another file it swaps the preview) |

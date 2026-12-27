@@ -103,6 +103,8 @@ fn pane_rows(prefix: PanePrefix) -> Vec<ChordEntry> {
         Act("Esc", A::PaneSendEsc),
         Act("P", A::PanePipeContent),
         Act("i", A::PanePipeInventory),
+        Act(">", A::PaneSendHeld),
+        Act("Del", A::PaneDropHeld),
         Act("u", A::QuickSelectOpen),
         Act(".", A::PaneContextMenu),
         Act("g", A::OpenImageGallery),

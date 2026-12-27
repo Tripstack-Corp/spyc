@@ -274,6 +274,7 @@ impl App {
     fn forget_drawn_rows(&self) {
         self.view.chrome_rows.borrow_mut().clear();
         self.view.status_row.borrow_mut().take();
+        self.view.held_chords.borrow_mut().clear();
         self.view.tasks_indicator.borrow_mut().take();
         self.view.confirm_choices.borrow_mut().clear();
     }
@@ -1272,6 +1273,13 @@ mod purity_guard {
             "Where the status bar's segments were drawn, for a click on a project's \
              label or another segment: the spans come from the pass that laid the bar \
              out, for `chrome_rows`'s reason, and are cleared with it every frame.",
+        ),
+        (
+            "held_chords",
+            "Where the divider names the chords for the lines the active tab holds, \
+             for a click on one: their columns come from the pass that laid the \
+             divider out, for `chrome_rows`'s reason, and are cleared with it every \
+             frame.",
         ),
         (
             "tasks_indicator",

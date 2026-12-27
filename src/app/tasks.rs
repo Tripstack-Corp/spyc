@@ -527,7 +527,7 @@ impl App {
 
     pub fn demote_pane_to_task(&mut self) {
         // A tab whose terminal has closed closes below, ending its program.
-        if self.asked_to_end_unseen() {
+        if self.asked_to_end_unseen() || self.refused_over_held_lines() {
             return;
         }
         let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() else {

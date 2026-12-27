@@ -366,7 +366,6 @@ impl AppState {
             | PromptKind::PipeConfirm { .. }
             | PromptKind::RestoreElsewhere(..)
             | PromptKind::RestartPane
-            | PromptKind::PasteConfirm
             | PromptKind::LuaRunaway
             | PromptKind::JarlessFallback
             | PromptKind::OlderUpgrade

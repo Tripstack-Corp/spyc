@@ -431,6 +431,11 @@ const SECTIONS: &[Section] = &[
             ("^a P", "pipe file contents of selection to pane"),
             ("^a i", "pipe inventory file contents to pane"),
             (
+                "^a >",
+                "send the lines held for a shell that would run them",
+            ),
+            ("^a Del", "drop the lines held for a shell"),
+            (
                 "^z",
                 "suspend/resume the pane's child (💤); shell ^z forwards as usual",
             ),

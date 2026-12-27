@@ -16,6 +16,7 @@
 //! [`super::held_paste`]). What is sent to a tab still starting is dropped, and
 //! said to be.
 
+use super::held_paste::Knew;
 use super::{Pane, input, preview_bytes};
 
 /// What a tab holds: one taken back while its jar's answer is awaited, or any
@@ -35,7 +36,15 @@ pub(super) enum Held {
 /// back again while it holds some hands it on to the pane that replaces it
 /// ([`Pane::take_held_input`], [`Pane::carry_held_input`]).
 #[derive(Default)]
-pub struct HeldInput(pub(super) Vec<Held>);
+pub struct HeldInput(pub(super) Vec<Held>, pub(super) Knew);
+
+impl HeldInput {
+    /// The same input for a program that isn't the one it was held for, of
+    /// whose pastes nothing is known.
+    pub fn for_another_program(self) -> Self {
+        Self(self.0, Knew::default())
+    }
+}
 
 impl Pane {
     /// Forward a crossterm key to the child as ANSI bytes; held, in order,
@@ -111,7 +120,7 @@ impl Pane {
     /// What this pane holds for its jar's answer, taken: for the pane that
     /// takes its place when its tab is taken back again.
     pub fn take_held_input(&mut self) -> HeldInput {
-        std::mem::take(&mut self.held_input)
+        HeldInput(std::mem::take(&mut self.held_input.0), self.knew())
     }
 
     /// What this pane's jar never took, its connection ended (#2535), then what
@@ -120,12 +129,13 @@ impl Pane {
         let unsent = self.host.take_unsent_input();
         let mut all: Vec<Held> = unsent.into_iter().map(Held::Bytes).collect();
         all.append(&mut self.held_input.0);
-        HeldInput(all)
+        HeldInput(all, self.knew())
     }
 
     /// Hold `earlier`, what the pane this one replaces held, ahead of what
     /// this one holds, and send it as this pane's own once nothing is awaited.
     pub fn carry_held_input(&mut self, earlier: HeldInput) {
+        self.know(earlier.1);
         let later = std::mem::take(&mut self.held_input);
         for held in earlier.0.into_iter().chain(later.0) {
             self.hold(held);
@@ -226,7 +236,7 @@ impl Pane {
                 }
             };
             if let Err(e) = sent {
-                crate::spyc_debug!("input held for the jar's answer not sent: {e:#}");
+                self.say_not_sent(&e);
             }
         }
     }

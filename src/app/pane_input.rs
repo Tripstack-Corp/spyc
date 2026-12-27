@@ -1,19 +1,13 @@
 //! Pane input execution and tracking of input accepted by the writer queue,
-//! key releases for a program that asked for them (#1176) and the question
-//! about lines a shell would run (#2635).
+//! key releases for a program that asked for them (#1176) and lines sent to a
+//! program held as they are (#2635, `held_lines`).
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::effect::clear_blocked_for_input;
 use super::key_dispatch::{PaneKeyAction, pane_suspend_key_action};
-use super::scheduler::Deadline;
-use super::{App, Effect, Mode, PaneInput, PaneTarget, Prompt, PromptKind, route};
+use super::{App, Effect, Mode, PaneInput, PaneTarget, PromptKind, route};
 use crate::keymap::ResolverOutcome;
-
-/// How long after the last thing typed at a pane spyc asks about lines it
-/// holds: a shell that marks pastes has mostly asked to by then. It bounds the
-/// wait alone; nothing concludes from it that the shell won't ask.
-const PASTE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl App {
     /// The `SendToPane` executor; child input always passes through `PtyHost`.
@@ -24,6 +18,9 @@ impl App {
         on_ok: Option<String>,
         err_prefix: Option<&'static str>,
     ) {
+        if matches!(input, PaneInput::Held) {
+            return self.send_held_lines();
+        }
         let result = match target {
             PaneTarget::Active => self.runtime.project_mut().pane_tabs.as_mut().map(|tabs| {
                 if let PaneInput::ConfirmedPipe { tab_id, .. } = &input
@@ -63,7 +60,14 @@ impl App {
                     self.track_accepted_pane_input(&input);
                 }
                 if let Some(message) = on_ok {
-                    self.state.flash_info(message);
+                    // Behind lines that wait, it hasn't gone yet.
+                    let held = self.active_lines_held();
+                    self.state.flash_info(match held {
+                        Some(held) if matches!(target, PaneTarget::Active) => {
+                            format!("held for the tab's program, {held} in all")
+                        }
+                        _ => message,
+                    });
                 }
             }
             Some(Err(error)) => {
@@ -213,73 +217,6 @@ impl App {
             },
             _ => {}
         }
-    }
-
-    /// Ask about the lines the active tab holds from a shell that would run
-    /// them (`pane::held_paste`), once nobody has typed at it for
-    /// [`PASTE_WAIT`], so a key meant for the shell doesn't answer; and take
-    /// the question back once the shell has asked for marks. Asked only of who
-    /// works in the pane: elsewhere it would take a key meant for something
-    /// else, and coming back to the pane wakes the loop. Whether a redraw is
-    /// needed.
-    pub(super) fn settle_held_pastes(
-        &mut self,
-        now: std::time::Instant,
-        ctx: &mut super::RunCtx,
-    ) -> bool {
-        let asked = match &self.state.mode {
-            Mode::Prompting(p) => matches!(p.kind, PromptKind::PasteConfirm),
-            Mode::Normal => false,
-        };
-        let tabs = self.runtime.project().pane_tabs.as_ref();
-        let held = tabs.and_then(|t| Some((t.active().paste_question()?, t.active_info())));
-        ctx.scheduler.disarm(Deadline::PasteQuestion);
-        let Some((held, info)) = held else {
-            if asked {
-                self.state.mode = Mode::Normal;
-                self.view.needs_full_repaint = true;
-            }
-            return asked;
-        };
-        let in_pane = self.state.active_project().focus == super::state::Focus::Pane;
-        if !matches!(self.state.mode, Mode::Normal) || !in_pane {
-            return false;
-        }
-        let due = held.since + PASTE_WAIT;
-        if now < due {
-            ctx.scheduler.arm(Deadline::PasteQuestion, due);
-            return false;
-        }
-        let what = match held.lines {
-            1 => "this line at once".to_string(),
-            n => format!("these {n} lines one by one"),
-        };
-        let question = format!("{} would run {what}: paste? [y/N] ", info.shown_label());
-        self.ask_of_active_tab(Prompt::simple(PromptKind::PasteConfirm, question));
-        true
-    }
-
-    /// Single-key answer to [`Self::settle_held_pastes`]'s question: `y`/`Y`
-    /// sends the lines, anything else drops them.
-    pub(super) fn handle_paste_confirm_key(&mut self, key: KeyEvent) -> Vec<Effect> {
-        let confirmed = matches!(key.code, KeyCode::Char('y' | 'Y'));
-        let is_there = self.end_question_of_tab();
-        self.view.needs_full_repaint = true;
-        let tabs = self.runtime.project_mut().pane_tabs.as_mut();
-        let Some(tabs) = tabs.filter(|_| is_there) else {
-            // Its tab holds the lines still, and asks once it is in front.
-            self.state
-                .flash_info("the tab it asked about is no longer in front: nothing pasted");
-            return Vec::new();
-        };
-        if confirmed {
-            tabs.active_mut().allow_pastes();
-        } else {
-            tabs.active_mut().drop_held_pastes();
-            self.state
-                .flash_info("not pasted, and nothing typed after it was sent");
-        }
-        Vec::new()
     }
 
     pub(super) fn handle_pipe_confirm_key(&mut self, key: KeyEvent) -> Vec<Effect> {

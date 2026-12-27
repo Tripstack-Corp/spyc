@@ -218,6 +218,9 @@ them off for this run ([configuration](../../CONFIGURATION.md)).
   `[n]`, and a startup-tab list's on `[Esc]`. A click anywhere else leaves
   the prompt up and pulses the screen's border, so the question is seen. A prompt you finish with `Enter`, such as removing a
   worktree, still wants the keyboard.
+- **Click `^a >` or `^a Del` on the pane divider** to send or drop the lines
+  held for a shell, as those keys do: see
+  [Pasting lines into a shell](pane.md).
 - **Click the background tasks' tags to open the task viewer**, as `gB`
   does, on the newest task: the `[N●]` tags on the divider, or the status
   bar's `bg:` with no pane open. The viewer names `gB` until you have

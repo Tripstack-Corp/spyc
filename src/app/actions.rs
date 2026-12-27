@@ -481,6 +481,8 @@ impl App {
             Action::PaneInfo => self.open_pane_info(),
             Action::PaneSendEsc => self.send_esc_to_pane(),
             Action::PaneSendCtrlW => self.send_prefix_to_pane(PanePrefix::CtrlW),
+            Action::PaneSendHeld => self.send_held_to_pane(),
+            Action::PaneDropHeld => self.drop_held_lines(),
             Action::MakeMenu => self.open_make_menu(),
             _ => return None,
         })
@@ -524,6 +526,8 @@ impl App {
                 | Action::HarpoonOpenMenu
                 | Action::PanePipeContent
                 | Action::PanePipeInventory
+                | Action::PaneSendHeld
+                | Action::PaneDropHeld
                 | Action::VsplitToggle
                 | Action::VsplitToggleHeight
                 | Action::VsplitFocusLeft

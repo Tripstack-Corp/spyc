@@ -175,9 +175,13 @@ impl App {
             let active_shown;
             (used, active_shown) =
                 self.push_tab_spans(&mut spans, tabs, &styles, is_scrolling, area.width);
+            let room = width.saturating_sub(used + tag_len);
+            let held = super::super::held_lines::line_for(tabs, room);
             // The active tab's cwd follows its tab, so it shows only when that
-            // tab fitted.
-            if active_shown
+            // tab fitted. The lines it holds are said in the cwd's place.
+            if !held.is_empty() {
+                used += self.push_held_spans(&mut spans, held, area, used);
+            } else if active_shown
                 && let Some(cwd) = cwd_span(tabs, &styles, width.saturating_sub(used), tag_len)
             {
                 used += crate::ui::display_width(cwd.content.as_ref());
@@ -238,6 +242,43 @@ impl App {
             ));
         }
         self.draw_chrome_line(frame, area, Line::from(spans));
+    }
+
+    /// Push `held`, what the divider says of the lines the active tab holds,
+    /// from column `offset` of `area`, and record its chords for the mouse. The
+    /// columns it takes.
+    fn push_held_spans(
+        &self,
+        spans: &mut Vec<ratatui::text::Span>,
+        held: Vec<super::super::held_lines::Piece>,
+        area: ratatui::layout::Rect,
+        offset: usize,
+    ) -> usize {
+        use ratatui::style::{Modifier, Style};
+        let words = Style::default()
+            .fg(self.view.theme.pick)
+            .add_modifier(Modifier::BOLD);
+        let mut at = offset;
+        for (text, chord) in held {
+            let width = crate::ui::display_width(&text);
+            if let Some(chord) = chord {
+                let column = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
+                let span = crate::app::held_lines::HeldChordSpan {
+                    y: area.y,
+                    x: area.x.saturating_add(column(at)),
+                    width: column(width),
+                    chord,
+                };
+                self.view.held_chords.borrow_mut().push(span);
+            }
+            let style = match chord {
+                Some(_) => words.add_modifier(Modifier::REVERSED),
+                None => words,
+            };
+            spans.push(ratatui::text::Span::styled(text, style));
+            at += width;
+        }
+        at - offset
     }
 
     /// Record where the background tasks' indicator was drawn on the row

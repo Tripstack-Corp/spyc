@@ -154,12 +154,14 @@ impl App {
     /// instead (`fullscreen_tab_if_list_zoomed`), as `^a c` does.
     pub(super) fn go_to_tab(&mut self, pick: impl FnOnce(&mut PaneTabs)) {
         self.stash_scrollback_pager_to_active_tab();
+        let held = self.held_before_a_switch();
         if let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() {
             pick(tabs);
             self.state.active_project_mut().focus = state::Focus::Pane;
         }
         self.fullscreen_tab_if_list_zoomed();
         self.restore_active_tab_scrollback_pager();
+        self.say_held_after_a_switch(held);
         self.view.needs_full_repaint = true;
     }
 
@@ -557,7 +559,7 @@ impl App {
     pub fn close_active_tab(&mut self) {
         if self.needs_active_tab_confirm() {
             let label = self.active_tab_label();
-            let question = format!("close running tab '{label}'? [y/N] ");
+            let question = self.naming_held_lines(format!("close running tab '{label}'? [y/N] "));
             self.ask_of_active_tab(Prompt::simple(PromptKind::ClosePane, question));
             return;
         }
@@ -671,6 +673,7 @@ impl App {
         if self.needs_active_tab_confirm() {
             let label = self.active_tab_label();
             let question = self.restart_question(&label);
+            let question = self.naming_held_lines(question);
             self.ask_of_active_tab(Prompt::simple(PromptKind::RestartPane, question));
             return;
         }

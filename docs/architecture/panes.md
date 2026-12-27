@@ -302,12 +302,15 @@ then ran one by one (#2635). `pane::held_paste` holds a paste with a line end in
 it from a program that runs what it reads (a shell with no command of its own,
 `ssh`, an agent), and all that is sent after it, until the program asks for
 marks. A program's silence never says that it won't ask, so nothing is concluded
-from a wait: two seconds after the last key the loop asks the user
-(`App::settle_held_pastes`), as a terminal does before a paste that isn't safe.
-The question goes by itself once the program asks for marks. A program that has
-asked before is sent its pastes by its mode of the moment, on or off, since a
-shell turns marks off for a program it runs. Any other program (`cat`) gets its
-paste at once. A tab made of a task holds nothing either.
+from a wait: the lines stay until the user sends or drops them. That is no
+question, which would take a key meant for the shell as its answer: the divider
+says what waits, and only spyc's own prefix (`^a >`, `^a Del`) or a click on it
+settles it (`app::held_lines`). A program that has asked before is sent its
+pastes by its mode of the moment, on or off, since a shell turns marks off for a
+program it runs. What the pane knows of that, and that the user let the pastes
+in, is handed on with the held input when its tab is taken back; another spyc
+that takes the jar knows what the jar's snapshot and replay show. Any other
+program (`cat`, or one `pane::runs_input` doesn't know) gets its paste at once. A tab made of a task holds nothing either.
 
 Key repeats and releases (flag 2) take three steps. spyc pushes
 disambiguation on the host terminal, and the loop-bottom reconcile

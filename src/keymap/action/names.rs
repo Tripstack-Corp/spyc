@@ -185,8 +185,17 @@ fn pane_action_from_name(name: &str) -> Option<Action> {
         "pane_info" => Action::PaneInfo,
         "pane_pipe_content" => Action::PanePipeContent,
         "pane_pipe_inventory" => Action::PanePipeInventory,
-        _ => return None,
+        _ => return held_from_name(name),
     })
+}
+
+/// The held lines' names, for [`action_from_name`], which is at its length pin.
+fn held_from_name(name: &str) -> Option<Action> {
+    match name {
+        "pane_send_held" => Some(Action::PaneSendHeld),
+        "pane_drop_held" => Some(Action::PaneDropHeld),
+        _ => None,
+    }
 }
 
 /// The path yanks' arm of [`action_from_name`], which is at its length pin.
@@ -226,5 +235,41 @@ fn goto_from_name(name: &str) -> Action {
         Action::GotoFileLine
     } else {
         Action::GotoFile
+    }
+}
+
+/// The arms that go together of the two functions at their length pin.
+impl Action {
+    /// The pipes' arm of [`Self::describe`], which is at its length pin.
+    pub(super) const fn describe_pipe(&self) -> &'static str {
+        match self {
+            Self::PanePipeContent => "pipe file contents to pane",
+            _ => "pipe inventory contents to pane",
+        }
+    }
+
+    /// The held lines' arm of [`Self::describe`], which is at its length pin.
+    pub(super) const fn describe_held(&self) -> &'static str {
+        match self {
+            Self::PaneSendHeld => "send the lines held for the tab",
+            _ => "drop the lines held for the tab",
+        }
+    }
+
+    /// The pipes' arm of [`Self::canonical_name`], which is at its length pin.
+    pub(super) const fn pipe_name(&self) -> &'static str {
+        match self {
+            Self::PanePipeContent => "pane_pipe_content",
+            _ => "pane_pipe_inventory",
+        }
+    }
+
+    /// The held lines' arm of [`Self::canonical_name`], which is at its length
+    /// pin.
+    pub(super) const fn held_name(&self) -> &'static str {
+        match self {
+            Self::PaneSendHeld => "pane_send_held",
+            _ => "pane_drop_held",
+        }
     }
 }

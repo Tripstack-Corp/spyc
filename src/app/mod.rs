@@ -143,6 +143,7 @@ mod grep_session;
 #[cfg(test)]
 mod harness_tests;
 mod harpoon;
+mod held_lines;
 mod image_gallery;
 pub mod image_ops;
 mod inventory_ops;

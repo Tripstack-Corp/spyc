@@ -117,6 +117,9 @@ pub enum MouseSink {
     /// the divider — the cwd tail, the empty tail past the last tab — stays
     /// selectable, so copying the path still works.
     PaneTab(usize),
+    /// Do what the chord does that the divider names for the lines the active
+    /// tab holds (`app::held_lines`): the pointer was on it.
+    HeldLines(super::super::held_lines::HeldChord),
     /// Open the `:stderr` log: the pointer was on the status bar's `⚠N`.
     /// Beats [`Self::SelectChrome`] for the reason [`Self::PaneTab`] does.
     StderrLog,
@@ -284,6 +287,9 @@ pub struct MouseSnapshot {
     pub prompt_on_divider: bool,
     /// The pointer is on the status bar's `⚠N` of unread stderr, as drawn.
     pub over_stderr_notice: bool,
+    /// The chord for the active tab's held lines the pointer is on, as drawn
+    /// ([`super::super::held_lines::HeldChordSpan`]).
+    pub held_chord: Option<super::super::held_lines::HeldChord>,
     /// The pointer is on the background tasks' indicator, as drawn
     /// ([`super::TasksIndicator`]).
     pub over_tasks: bool,
@@ -442,6 +448,22 @@ const fn status_click(segment: Option<StatusSegment>) -> Option<MouseSink> {
         Some(StatusSegment::PathUp(levels)) => Some(MouseSink::ClimbTo(levels)),
         _ => None,
     }
+}
+
+/// What a click on something spyc tells the user of in its chrome does: a
+/// chord for held lines, the tasks' indicator, the count of unread stderr or a
+/// status-bar segment.
+const fn notice_click(snap: MouseSnapshot) -> Option<MouseSink> {
+    if let Some(chord) = snap.held_chord {
+        return Some(MouseSink::HeldLines(chord));
+    }
+    if snap.over_tasks {
+        return Some(MouseSink::TaskViewer);
+    }
+    if snap.over_stderr_notice {
+        return Some(MouseSink::StderrLog);
+    }
+    status_click(snap.status_segment)
 }
 
 /// How long spyc waits, after sending an agent's `transcript_toggle_key`, before
@@ -705,13 +727,7 @@ pub const fn route_mouse(snap: MouseSnapshot, gesture: Gesture) -> MouseSink {
             if let Some(index) = snap.tab_under_pointer {
                 return MouseSink::PaneTab(index);
             }
-            if snap.over_tasks {
-                return MouseSink::TaskViewer;
-            }
-            if snap.over_stderr_notice {
-                return MouseSink::StderrLog;
-            }
-            if let Some(sink) = status_click(snap.status_segment) {
+            if let Some(sink) = notice_click(snap) {
                 return sink;
             }
             // Recorded chrome outranks the layout beneath it, for the same
@@ -972,6 +988,7 @@ mod tests {
             prompt_on_divider: false,
             over_chrome_row: false,
             over_stderr_notice: false,
+            held_chord: None,
             over_tasks: false,
             status_segment: None,
             chord_armed: false,

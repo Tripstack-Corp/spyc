@@ -442,6 +442,9 @@ pub enum PaneInput {
     Paste {
         text: String,
     },
+    /// `^a >`: the lines the pane holds until its program asks for paste marks,
+    /// as they are (`app::held_lines`).
+    Held,
     /// Large file content explicitly confirmed for this exact recipient.
     ConfirmedPipe {
         bytes: Vec<u8>,
@@ -461,6 +464,10 @@ impl PaneInput {
         match self {
             Self::Bytes(bytes) => pane.send_bytes(bytes),
             Self::Paste { text } => pane.send_paste(text),
+            Self::Held => {
+                pane.send_held_lines();
+                Ok(())
+            }
             Self::ConfirmedPipe { bytes, .. } => pane.send_confirmed_pipe(std::mem::take(bytes)),
             Self::Key(key) | Self::KeyRelease(key) => pane.send_key(*key),
             Self::Paths(paths) => {
@@ -525,6 +532,7 @@ impl PaneInput {
             },
             Self::Bytes(b) => matches!(b.as_slice(), b"\r" | b"\n" | b"\r\n" | b"\x1b" | b"\x03"),
             Self::KeyRelease(_)
+            | Self::Held
             | Self::Paths(_)
             | Self::Prompt(_)
             | Self::Paste { .. }

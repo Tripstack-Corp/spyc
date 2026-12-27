@@ -3,7 +3,7 @@
 //! program answers for them or is lost behind them, and the chords, the mouse
 //! and whatever leaves the tab say what they do with them.
 
-use super::jar_paste::{LATER, Slow, asked_after, deliver, paste};
+use super::jar_paste::{Slow, deliver, paste};
 use super::jar_start::{built_jar, eventually, jar_app, land, lapse, script, shows, tabs};
 use super::*;
 use std::time::Duration;
@@ -66,6 +66,8 @@ fn the_tabs_line_says_at_once_that_lines_wait_and_for_what() {
     let slow = Slow::new();
     crate::state::with_state_root(slow.dir.path(), || {
         let mut app = slow.open("bash", "ready");
+        // As a user's own, not the test script's path.
+        tabs(&mut app).active_info_mut().label = "bash".to_string().into();
         let before = tab_line(&mut app, 160);
         paste(&mut app, "one\ntwo\n");
         let [wide, usual, narrow] = [160, 80, 50].map(|width| tab_line(&mut app, width));
@@ -96,7 +98,6 @@ fn nothing_typed_or_pasted_at_the_shell_answers_or_is_lost() {
     crate::state::with_state_root(slow.dir.path(), || {
         let mut app = slow.open("zsh", "\\033[?2004hready");
         paste(&mut app, "one\ntwo\n");
-        asked_after(&mut app, LATER);
         type_keys(&mut app, "yarn\rno\r");
         paste(&mut app, "three\nfour\n");
         type_keys(&mut app, "k");
@@ -134,6 +135,35 @@ fn the_send_chord_sends_the_lines_and_lets_later_pastes_in() {
         end(&mut app);
         assert!(!line.contains("held"), "held again: {line:?}");
         assert_eq!(got, "one\ntwo\nkthree\nfour\nm");
+    });
+}
+
+/// That the user let a program's pastes in goes with its tab when it is taken
+/// back, and not to the program a restart starts.
+#[test]
+fn a_program_let_in_stays_so_over_a_take_back_and_not_a_restart() {
+    let slow = Slow::new();
+    crate::state::with_state_root(slow.dir.path(), || {
+        let mut app = slow.open("sh", "ready");
+        slow.goes_on();
+        shows(&mut app, "ready");
+        paste(&mut app, "one\ntwo\n");
+        ctrl_a(&mut app, KeyCode::Char('>'));
+        lapse(&mut app);
+        assert!(app.retake_lapsed_tabs(), "the tab is taken back");
+        paste(&mut app, "three\nfour\n");
+        type_keys(&mut app, "k");
+        land(&mut app);
+        let got = slow.got_up_to(&mut app, 'k');
+        std::fs::remove_file(slow.dir.path().join("go")).unwrap();
+        app.restart_active_tab_now();
+        land(&mut app);
+        shows(&mut app, "starting up");
+        paste(&mut app, "five\nsix\n");
+        let held = app.active_lines_held();
+        end(&mut app);
+        assert_eq!(got, "one\ntwo\nthree\nfour\nk");
+        assert!(held.is_some(), "the new program's lines weren't held");
     });
 }
 
@@ -221,8 +251,8 @@ fn refused(app: &mut App) -> String {
     asked
 }
 
-/// What leaves the tab works as it does and names what waits: closing it,
-/// restarting it, quitting, detaching, moving it and going to another tab. A
+/// What leaves the tab works as it does and names what waits: closing it or
+/// its project, restarting it, quitting, detaching, moving it and going to another tab. A
 /// move to the tasks, which would lose them, is refused.
 #[test]
 fn whatever_leaves_the_tab_names_the_lines_that_wait() {
@@ -241,6 +271,11 @@ fn whatever_leaves_the_tab_names_the_lines_that_wait() {
         said.push(("^a R", refused(&mut app)));
         app.quit_command();
         said.push((":q", refused(&mut app)));
+        let other = slow.dir.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+        app.add_test_project(&other);
+        app.close_project();
+        said.push(("Space x", refused(&mut app)));
         said.push(("^d", app.unread_input().unwrap_or_default()));
         let moved = crate::app::detach::unread_tab(tabs(&mut app).tabs());
         said.push((":detach tab", moved.unwrap_or_default()));

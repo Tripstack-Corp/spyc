@@ -555,6 +555,10 @@ pub struct ViewState {
     /// one: recorded by the renderer as `chrome_rows` is, from the pass that
     /// laid the bar out. `None` while the bar isn't drawn.
     pub(super) status_row: std::cell::RefCell<Option<mouse::StatusRow>>,
+    /// Where the divider names the chords for the active tab's held lines this
+    /// frame, for a click on one. Recorded by the renderer as `chrome_rows` is;
+    /// empty while none are held.
+    pub(super) held_chords: std::cell::RefCell<Vec<super::held_lines::HeldChordSpan>>,
     /// Where the background tasks' indicator was drawn this frame, for a
     /// click on it: the divider's task tags, or the status bar's `bg:` when
     /// no pane is open. Recorded by the renderer as `chrome_rows` is; `None`
@@ -734,6 +738,7 @@ impl ViewState {
             chrome_selection: None,
             chrome_rows: std::cell::RefCell::new(Vec::new()),
             status_row: std::cell::RefCell::new(None),
+            held_chords: std::cell::RefCell::new(Vec::new()),
             tasks_indicator: std::cell::RefCell::new(None),
             confirm_choices: std::cell::RefCell::new(Vec::new()),
             last_chrome_click: None,

@@ -41,6 +41,8 @@ clipboard writes. How it answers:
   [Claude's vim mode and `Esc`](agents.md#claudes-vim-mode-and-esc))
 - **^a P** pipe file contents of the selection to the pane
 - **^a i** pipe inventory file contents to the pane
+- **^a >** send the lines held for a shell now, and **^a Del** (Delete or
+  Backspace) drop them: see **Pasting lines into a shell** below
 - **^z** suspend/resume the pane's program — an agent (claude/codex/…) or any
   other command (`htop`, `vim`, a long build) — with 💤 on the divider while
   it's stopped. spyc stops it itself rather than passing the key on, because a
@@ -330,16 +332,31 @@ Multiple tabs, each running an independent pty:
   goes as one paste, and the pane takes no other input until it's written. An
   ordinary paste over 8 MiB is refused. A tab whose program runs in a jar
   takes at most 16 MiB at once, what its jar holds unread: a larger pipe is
-  refused and none of it sent.
-- **Pasting lines into a shell** never runs them unasked. A shell such as zsh
-  or bash asks for pastes to be marked, so it puts them on its prompt for you to
-  edit. While one is still starting, or in one that never asks (`sh`), spyc
-  holds the paste and what you type after it. It goes marked as soon as the
-  shell asks. Two seconds after your last key spyc asks `sh would run these 2
-  lines one by one: paste? [y/N]`: `y` sends them as they are, and later pastes
-  to that program too, and any other key drops them. So it is in an `ssh` tab
-  and an agent's. A program that is no shell, such as `cat`, gets its paste at
-  once.
+  refused and none of it sent. The contents always go marked as a paste and are
+  never the first thing held, whatever the program asked for: zsh puts them on
+  its prompt, while a shell that knows no paste marks (macOS's own bash) reads
+  the marks as text and runs the lines.
+- **Pasting lines into a shell** never runs them unasked. zsh, fish and a
+  recent bash ask for pastes to be marked, so they put the lines on the prompt
+  for you to edit. macOS's own bash (3.2), `sh` and `dash` never ask, and any
+  shell hasn't yet while it reads its startup files. From those spyc holds the
+  paste and says so beside the tabs: `2 lines held till bash asks for paste
+  marks · ^a > send · ^a Del drop`.
+  - They go in by themselves, marked, once the shell asks.
+  - **^a >** sends them as they are, so the shell runs them, and lets that
+    program's later pastes straight in. **^a Del** (Delete, or a Mac laptop's
+    delete key) drops them. A click on either does the same.
+  - Nothing else answers for you. What you type or paste meanwhile waits behind
+    the lines, in order, and the count grows with it. `^c` waits too: use
+    `^a Del`.
+  - `^a x`, `^a R`, `^d`, `:q` and a change of tab work as always and name what
+    waits. `:pane-to-task` refuses, since a task holds nothing.
+  - One line that ends in a line end is held as well, since the shell would run
+    it at once. A paste with no line end goes at once.
+
+  So it is in an `ssh` tab and an agent's, and behind `sudo`, `env`, `docker
+  exec` and the like. A program that is no shell, such as `cat`, gets its paste
+  at once, and so does one spyc doesn't know for a shell.
 - **^a p / ^a [** prev tab
 - **^a n / ^a ]** next tab
 - **^a ^a** jump to the last-active tab (screen/tmux "last window")

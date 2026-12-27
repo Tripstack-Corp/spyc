@@ -482,22 +482,10 @@ impl Slow {
     }
 }
 
-/// The question the loop has up `after` the last thing held, if any; with
-/// nothing held, after the program's last output.
-pub(super) fn asked_after(app: &mut App, after: Duration) -> Option<String> {
-    let tab = tabs(app);
-    let held = tab.active().paste_question().map(|held| held.since);
-    let from = held.or(tab.active_info().last_output_at);
-    let now = from.expect("the program printed") + after;
-    app.settle_held_pastes(now, &mut RunCtx::for_test());
-    match &app.state.mode {
-        Mode::Prompting(p) => Some(p.prefix.clone()),
-        Mode::Normal => None,
-    }
+/// Whether the active tab holds lines for its program.
+fn holds_lines(app: &mut App) -> bool {
+    tabs(app).active().lines_held().is_some()
 }
-
-/// Past any wait for a program to ask for marks.
-pub(super) const LATER: Duration = Duration::from_secs(3600);
 
 /// #2635: lines pasted into a shell still reading its startup file wait for it
 /// to ask for marks, or it would run them one by one; a key typed behind them
@@ -510,81 +498,10 @@ fn lines_pasted_into_a_shell_still_starting_get_the_marks_it_then_asks_for() {
         paste(&mut app, "one\ntwo\n");
         type_into(&mut app, b"k");
         app.drain_pane_output();
-        assert_eq!(asked_after(&mut app, Duration::ZERO), None, "asked at once");
+        assert!(holds_lines(&mut app), "sent at once");
         slow.goes_on();
         let got = slow.got_up_to(&mut app, 'k');
         tabs(&mut app).active_mut().shutdown_reporting(END, || {});
-        assert_eq!(got, "\x1b[200~one\ntwo\n\x1b[201~k");
-    });
-}
-
-/// #2635: a shell that asks for no marks would run the lines, and nothing says
-/// that it never will ask: the user is asked, and `y` sends them as they are,
-/// then and from then on.
-#[test]
-fn lines_pasted_into_a_shell_that_never_asks_for_marks_go_once_the_user_says_so() {
-    let slow = Slow::new();
-    crate::state::with_state_root(slow.dir.path(), || {
-        let mut app = slow.open("sh", "ready");
-        slow.goes_on();
-        shows(&mut app, "ready");
-        paste(&mut app, "one\ntwo\n");
-        type_into(&mut app, b"k");
-        let asked = asked_after(&mut app, LATER);
-        assert!(
-            asked.as_deref().is_some_and(|q| q.contains("2 lines")),
-            "{asked:?}, the shell sent {:?}",
-            slow.got()
-        );
-        app.handle_key(key('y')).unwrap();
-        let got = slow.got_up_to(&mut app, 'k');
-        paste(&mut app, "three\nfour\n");
-        type_into(&mut app, b"m");
-        assert_eq!(asked_after(&mut app, LATER), None, "asked again");
-        let then = slow.got_up_to(&mut app, 'm');
-        tabs(&mut app).active_mut().shutdown_reporting(END, || {});
-        assert_eq!(got, "one\ntwo\nk");
-        assert_eq!(then, "one\ntwo\nkthree\nfour\nm");
-    });
-}
-
-/// Anything but `y` sends neither the paste nor the keys typed behind it.
-#[test]
-fn lines_the_user_keeps_from_a_shell_never_reach_it() {
-    let slow = Slow::new();
-    crate::state::with_state_root(slow.dir.path(), || {
-        let mut app = slow.open("sh", "ready");
-        slow.goes_on();
-        shows(&mut app, "ready");
-        paste(&mut app, "one\ntwo\n");
-        type_into(&mut app, b"k");
-        assert!(asked_after(&mut app, LATER).is_some(), "not asked");
-        app.handle_key(key('n')).unwrap();
-        let said = app.flash_text().unwrap_or_default().to_string();
-        type_into(&mut app, b"z");
-        let got = slow.got_up_to(&mut app, 'z');
-        tabs(&mut app).active_mut().shutdown_reporting(END, || {});
-        assert_eq!(got, "z");
-        assert!(said.contains("not pasted"), "{said:?}");
-    });
-}
-
-/// The shell asks for marks with the question up: the paste goes with them,
-/// and the question goes, or a key meant for the shell would answer it.
-#[test]
-fn the_question_goes_once_the_shell_asks_for_marks() {
-    let slow = Slow::new();
-    crate::state::with_state_root(slow.dir.path(), || {
-        let mut app = slow.open("zsh", "\\033[?2004hready");
-        paste(&mut app, "one\ntwo\n");
-        type_into(&mut app, b"k");
-        let asked = asked_after(&mut app, LATER);
-        slow.goes_on();
-        let got = slow.got_up_to(&mut app, 'k');
-        let still = asked_after(&mut app, LATER);
-        tabs(&mut app).active_mut().shutdown_reporting(END, || {});
-        assert!(asked.is_some(), "not asked");
-        assert_eq!(still, None);
         assert_eq!(got, "\x1b[200~one\ntwo\n\x1b[201~k");
     });
 }
@@ -608,7 +525,7 @@ fn lines_held_for_a_shell_are_named_at_a_detach_and_said_once_it_ends() {
             app.drain_pane_output();
             (app.flash_text()).is_some_and(|said| said.starts_with("not pasted"))
         });
-        assert_eq!(asked_after(&mut app, LATER), None, "asked of no program");
+        assert!(!holds_lines(&mut app), "held for no program");
         assert_eq!(app.unread_input(), None);
     });
 }
@@ -627,7 +544,7 @@ fn lines_held_for_a_shell_wait_on_once_its_tab_is_taken_back() {
         land(&mut app);
         eventually("the pane to read its replay", || {
             app.drain_pane_output();
-            tabs(&mut app).active().paste_question().is_some()
+            holds_lines(&mut app)
         });
         slow.goes_on();
         let got = slow.got_up_to(&mut app, 'k');
@@ -645,7 +562,7 @@ fn lines_pasted_into_a_program_that_is_no_shell_go_at_once() {
         let mut app = slow.open("reader", "ready");
         paste(&mut app, "one\ntwo\n");
         type_into(&mut app, b"k");
-        assert_eq!(asked_after(&mut app, LATER), None);
+        assert!(!holds_lines(&mut app));
         slow.goes_on();
         let got = slow.got_up_to(&mut app, 'k');
         tabs(&mut app).active_mut().shutdown_reporting(END, || {});

@@ -34,7 +34,7 @@ pub mod closes;
 pub mod earlier;
 #[cfg(unix)]
 mod end_wake;
-mod held_paste;
+pub mod held_paste;
 mod in_turn;
 pub mod jar;
 mod kitty;
