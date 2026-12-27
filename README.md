@@ -27,17 +27,17 @@
 
 ## Why spyc
 
-A coding agent in a terminal is a chat window: you describe your files to it, paste paths back and forth, and lose track of what it's looking at. When you run several, you lose track of which one needs you.
+A coding agent in a terminal is a chat window. You describe your files to it, paste paths back and forth and lose track of what it's looking at. With several, you also lose track of which one needs you.
 
-spyc puts your agents in tabs beside a keyboard-driven file manager, and lets them see what you see:
+spyc puts your agents in tabs below a keyboard-driven file manager, and lets them see what you see:
 
-- **They see your working set.** Over a local MCP connection an agent asks spyc what the cursor is on, which files you picked, what's staged, which worktree it's in. Pick three files and ask about them; no pasting. When it names a file, `gf` takes you there.
-- **They keep running.** Each tab runs in a small process of its own. Detach with `^d`, lose the SSH connection, or let spyc crash, and your agents carry on: `spyc attach` or `spyc -r` brings them back.
-- **You see which one needs you.** Each tab has a dot that turns red the moment its agent is waiting on you, with a desktop notification, across every project you have open.
+- **They see your working set.** Over a local MCP connection, an agent asks spyc what the cursor is on, which files you picked, what's staged and which worktree it's in. Pick three files and ask about them, with no pasting. When it names a file, `gf` takes you there.
+- **They keep running.** Each tab's program runs in a small process of its own. If you detach with `^d`, your SSH connection drops or spyc crashes, your agents carry on. `spyc attach` or `spyc -r` brings them back.
+- **You see which one needs you.** Each tab has an activity dot, which turns red the moment its agent needs you. You get a desktop notification too, for every project you have open.
 
-Claude Code, Codex, Antigravity and zot are supported out of the box; any terminal program runs in a tab.
+spyc supports Claude Code, Codex, Antigravity and zot out of the box. Any other terminal program runs in a tab too.
 
-spyc has no usage tracking, no outside telemetry and no accounts required. If you have feedback, please leave it in a [GitHub issue](https://github.com/Tripstack-Corp/spyc/issues) or [discussion](https://github.com/Tripstack-Corp/spyc/discussions) and we will happily try to address your needs.
+spyc has no usage tracking and no outside telemetry, and it needs no account. If you have feedback, please leave it in a [GitHub issue](https://github.com/Tripstack-Corp/spyc/issues) or [discussion](https://github.com/Tripstack-Corp/spyc/discussions). We will happily try to address your needs.
 
 ## Get started
 
@@ -46,16 +46,16 @@ brew install Tripstack-Corp/tap/spyc     # macOS (Apple silicon) and Linux
 cargo install spyc                       # or with Rust
 ```
 
-apt, tarballs and setup are in [INSTALL.md](INSTALL.md). You'll want a coding agent (`npm install -g @anthropic-ai/claude-code`) and a [Nerd Font](https://www.nerdfonts.com/) (or press `C` in spyc for plain glyphs).
+[INSTALL.md](INSTALL.md) has apt, tarballs and setup. You'll want a coding agent (`npm install -g @anthropic-ai/claude-code`) and a [Nerd Font](https://www.nerdfonts.com/). Without the font, press `C` in spyc for plain glyphs.
 
 Then, in a git repository:
 
-1. Run `spyc`. Move with `hjkl`, `Enter` opens a file, `?` shows every key.
+1. Run `spyc`. `hjkl` moves, `Enter` opens a file and `?` shows every key.
 2. Press `t` on two or three files to pick them.
-3. Press `^\` to open the agent pane. It starts `claude`; spyc offers to connect it the first time.
-4. Ask "How do these files work together?" The agent reads your picks. When it names a file, press `gf`.
+3. Press `^a c` (Ctrl and `a`, then `c`) and `Enter` to open a tab with `claude`. spyc offers to connect it the first time: press `y`.
+4. Ask "How do these files work together?" The agent reads your picks. When it names a file, press `^a k` for the file list, then `gf`.
 
-`^a j` and `^a k` move between the file list and the agent. `^d` detaches; `spyc attach` comes back.
+`^a j` goes back to the agent. In the file list, `^d` detaches, and `spyc attach` comes back.
 
 ## Learn more
 

@@ -1,46 +1,44 @@
 # Installing spyc
 
-Pre-built, signed binaries are the easy path — Homebrew, `apt`, or a
-Release tarball, no Rust toolchain required. To compile spyc yourself
-(to hack on it or run unreleased changes), see [BUILD.md](BUILD.md).
+The shortest way, on macOS or Linux, is with [Homebrew](https://brew.sh):
 
-## Platforms
+```sh
+brew install Tripstack-Corp/tap/spyc
+spyc
+```
 
-**macOS 13 (Ventura) or later on Apple Silicon (`aarch64`)** — Intel Macs are
-not supported — **and Linux**, on `x86_64` and `aarch64`. Linux binaries are
-static (musl), so they run on any distro regardless of its glibc.
+That's enough to look around. For the rest you want a
+[font with the right symbols](#terminal-and-font) and a
+[coding agent](#coding-agent). Then [check that it all works](#check-that-it-works).
 
-**Windows is supported through WSL**, not natively — run spyc inside a
-WSL2 distro and it behaves like any other Linux install, except that Windows can
-end a detached session when its last terminal closes
-([Detaching and attaching](docs/features/projects.md#detaching-and-attaching)). Native Windows
-is a stated non-goal (see [ROADMAP.md](ROADMAP.md)); `portable-pty`
-technically works there, but the terminal and pty failure modes aren't
-a cost the project is paying.
+spyc runs on:
 
-## Install
+- **macOS 13 (Ventura) or later**, on Apple silicon (`aarch64`). Intel Macs aren't
+  supported.
+- **Linux**, on `x86_64` and `aarch64`. The binaries are static, so they run on
+  any distribution, whatever its glibc.
+- **Windows, through WSL.** Inside a WSL2 distribution, spyc works as it does on
+  any other Linux, with one difference. Windows can end a
+  [detached session](docs/features/projects.md#detaching-and-attaching) when its
+  last terminal closes. spyc doesn't run on Windows itself, and
+  [ROADMAP.md](ROADMAP.md#non-goals) says why.
 
-### Homebrew (macOS and Linux)
+## Homebrew (macOS and Linux)
 
 ```sh
 brew install Tripstack-Corp/tap/spyc
 ```
 
-Installs the latest signed release for your platform (macOS arm64,
-Linux x86_64 / aarch64) and upgrades with `brew upgrade spyc`. From 3.0, spyc ships no Intel macOS
-build: on an Intel Mac, Homebrew installs the last 2.x release and stays on it.
-Homebrew works on Linux too (Linuxbrew), if
-you'd rather not use `apt`. To build
-the tip of `main` from source through the tap instead:
+This installs the latest signed release for your platform. `brew upgrade spyc`
+gets a newer one.
 
-```sh
-brew install --HEAD Tripstack-Corp/tap/spyc
-```
+On an Intel Mac, Homebrew installs the last 2.x release and stays on it. spyc has
+no Intel build from 3.0 on.
 
-### Debian / Ubuntu (apt)
+## Debian and Ubuntu (apt)
 
-spyc publishes a signed apt repository. Add it once, then install and
-upgrade through your package manager like any other package:
+spyc has a signed apt repository. Add it once, then install spyc like any other
+package:
 
 ```sh
 sudo install -d -m 0755 /etc/apt/keyrings
@@ -52,109 +50,106 @@ sudo apt update
 sudo apt install spyc
 ```
 
-`sudo apt upgrade` picks up new releases from then on. Both `amd64` and
-`arm64` are published.
+From then on, `sudo apt upgrade` brings new releases. There are packages for
+`amd64` and `arm64`.
 
-Homebrew and apt carry stable releases only. A release candidate
-(`vN.M.P-rc.K`) is a GitHub pre-release: take its tarball below, or
-`cargo install spyc --version N.M.P-rc.K`.
+## Pre-built binary (any platform)
 
-### Pre-built binary (any platform)
+1. From the [Releases page](https://github.com/Tripstack-Corp/spyc/releases),
+   download `SHA256SUMS`, `SHA256SUMS.cosign.bundle` and the tarball for your
+   platform:
 
-Download a tarball from the
-[Releases page](https://github.com/Tripstack-Corp/spyc/releases), verify
-it, and put both its binaries on your `PATH`, side by side: `spyc` runs each
-pane tab's program in a `spyc-jar` it looks for beside itself.
+   - `spyc-<tag>-macos-aarch64.tar.gz`: a Mac with Apple silicon
+   - `spyc-<tag>-linux-x86_64.tar.gz`: Linux, static (musl)
+   - `spyc-<tag>-linux-aarch64.tar.gz`: Linux, static (musl)
 
-```sh
-# pick the asset for your platform:
-#   spyc-<tag>-macos-aarch64.tar.gz     Apple Silicon only
-#   spyc-<tag>-linux-x86_64.tar.gz      static, musl
-#   spyc-<tag>-linux-aarch64.tar.gz     static, musl
-tar xzf spyc-<tag>-<platform>.tar.gz
-install -m 755 spyc spyc-jar ~/.local/bin/
-```
+2. Check what you downloaded. The first command compares checksums. The other two
+   check signatures, and need `gh` and `cosign`:
 
-Every release ships a `SHA256SUMS` file plus keyless signatures — verify
-before installing:
+   ```sh
+   sha256sum -c SHA256SUMS --ignore-missing        # checksum
+   gh attestation verify spyc-<tag>-<platform>.tar.gz --repo Tripstack-Corp/spyc
+   cosign verify-blob SHA256SUMS \
+     --bundle SHA256SUMS.cosign.bundle \
+     --certificate-identity-regexp '^https://github.com/Tripstack-Corp/spyc/' \
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com
+   ```
 
-```sh
-sha256sum -c SHA256SUMS --ignore-missing        # checksum
-gh attestation verify spyc-<tag>-<platform>.tar.gz --repo Tripstack-Corp/spyc
-cosign verify-blob SHA256SUMS \
-  --bundle SHA256SUMS.cosign.bundle \
-  --certificate-identity-regexp '^https://github.com/Tripstack-Corp/spyc/' \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com
-```
+   On a Mac without `sha256sum`, use `shasum -a 256` in its place.
 
-Make sure `~/.local/bin` is on your `PATH` (see below).
+3. Unpack the tarball and install both binaries:
 
-### Cargo (crates.io)
+   ```sh
+   tar xzf spyc-<tag>-<platform>.tar.gz
+   mkdir -p ~/.local/bin
+   install -m 755 spyc spyc-jar ~/.local/bin/
+   ```
 
-With a Rust toolchain, `cargo install` builds spyc from
-[crates.io](https://crates.io/crates/spyc) (needs a C compiler — the Lua
-scripting engine is vendored and built from source):
+Keep `spyc` and `spyc-jar` in the same directory. spyc runs each tab's program in
+a `spyc-jar`, and looks for it beside itself.
 
-```sh
-cargo install spyc
-```
-
-The pre-built binaries above are faster if you'd rather not compile.
-
-**A crash the pre-built binaries don't have.** If a path in your git
-configuration names a user, such as `~alex/gitconfig`, a spyc built by
-`cargo install` can crash on Linux when it reads several repositories at once:
-most likely on a musl distribution such as Alpine, or with many submodules
-([#1456](https://github.com/Tripstack-Corp/spyc/issues/1456)). The fix comes
-with the next release of gix, the library spyc reads git with. Until then, use
-a pre-built binary, or write the path with `~/` or in full.
-
-### Build from source
-
-To compile spyc yourself — to hack on it or run unreleased changes —
-see **[BUILD.md](BUILD.md)** for the Rust toolchain, `make install`, and
-cross-compilation. Make sure `~/.local/bin` is on your `PATH`; on macOS
-add this to `~/.zshrc` (or `~/.bash_profile`):
+That directory has to be on your `PATH`. If your shell doesn't find `spyc`, add this
+to its startup file, which on macOS is `~/.zshrc` (or `~/.bash_profile`):
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-## Terminal
+## Cargo (crates.io)
 
-spyc is designed for modern terminals with true-colour (24-bit) and
-Nerd Font glyph support. We recommend **iTerm2** on macOS:
+If you have Rust 1.100 or later and a C compiler, Cargo builds spyc from
+[crates.io](https://crates.io/crates/spyc):
+
+```sh
+cargo install spyc
+```
+
+The C compiler is for Lua, spyc's scripting engine, which is built from source.
+The pre-built binaries above are faster to install. On Linux they also avoid
+[a rare crash](#a-crash-in-a-spyc-built-by-cargo).
+
+## Build from source
+
+To work on spyc, or to run changes that aren't released yet, see
+[BUILD.md](BUILD.md). It covers the Rust toolchain, `make install` and
+cross-compilation. `make install` puts spyc in `~/.local/bin`, which has to be on
+your [`PATH`](#pre-built-binary-any-platform).
+
+Homebrew can also build the tip of `main` for you:
+
+```sh
+brew install --HEAD Tripstack-Corp/tap/spyc
+```
+
+## Terminal and font
+
+spyc looks best in a terminal with true colour (24-bit) and a Nerd Font, a font
+with extra symbols. On macOS we recommend **iTerm2**, the terminal spyc is tested
+in most:
 
 ```sh
 brew install --cask iterm2
 ```
 
-iTerm2 supports true-colour, Nerd Font glyphs, the mouse-pointer-hide
-escape (`XTSMPOINTER`), and is the most tested terminal for spyc.
+It has true colour, shows Nerd Font symbols and lets spyc hide the mouse pointer
+(`XTSMPOINTER`). WezTerm, Kitty, Alacritty and Ghostty work well too. Terminal.app,
+which comes with macOS, has no Nerd Font symbols unless you give it a patched font.
 
-Other terminals that work well: WezTerm, Kitty, Alacritty, Ghostty.
-The default macOS Terminal.app supports true-colour but lacks Nerd Font
-glyphs without a patched font.
-
-## Font
-
-The powerline status bar uses glyphs from a Nerd Font. Install one via
-Homebrew:
+The status bar draws its arrows with a Nerd Font. Homebrew can install one:
 
 ```sh
 brew install --cask font-meslo-lg-nerd-font
 ```
 
 Then set your terminal's font to **MesloLGS Nerd Font** (or
-**MesloLGM Nerd Font Mono**). In Ghostty, add to your config
-(`~/.config/ghostty/config`):
+**MesloLGM Nerd Font Mono**). For Ghostty, that goes in `~/.config/ghostty/config`:
 
 ```
 font-family = MesloLGS Nerd Font Mono
 font-size = 13
 ```
 
-Other good Nerd Font options:
+Other good ones:
 
 ```sh
 brew install --cask font-fira-code-nerd-font
@@ -162,55 +157,72 @@ brew install --cask font-jetbrains-mono-nerd-font
 brew install --cask font-hack-nerd-font
 ```
 
-If you don't install a Nerd Font, spyc still works — the powerline
-separators will render as missing-glyph boxes. Toggle to mono mode
-with **C** for a plain-text fallback that uses no special glyphs.
+spyc works without a Nerd Font, but shows boxes in place of the arrows. Press `C`
+for plain text with no special symbols and no colours.
 
-## Clipboard helper (Linux only)
+## Coding agent
 
-The yank-to-clipboard features (`yf`, `yp`, `yP`, `ya`, and pager-side
-yanks) need a helper binary to push text onto the system clipboard.
-macOS uses the built-in `pbcopy`; Linux needs one of:
-
-- `wl-copy` (Wayland; `sudo apt install wl-clipboard`)
-- `xclip` (X11; `sudo apt install xclip`)
-- `xsel` (X11; `sudo apt install xsel`)
-
-spyc auto-detects the session — `wl-copy` when `$WAYLAND_DISPLAY` is
-set, otherwise `xclip` → `xsel`. With none installed, yanks flash
-`yank failed: no clipboard helper available — install xclip, xsel,
-or wl-copy`.
-
-Over SSH no helper is needed: the copy goes through your terminal, when it
-allows that. `[clipboard] command` or `$SPYC_CLIPBOARD` names another helper.
-
-## Claude Code (pane default)
-
-The lower pane defaults to running `claude` (Claude Code CLI). Install
-it if you haven't:
+A new tab in the pane, the terminal in the bottom part of the screen, runs
+`claude` (Claude Code) unless you say otherwise. To install it:
 
 ```sh
 npm install -g @anthropic-ai/claude-code
 ```
 
-Set `SPYC_PANE_CMD` to change the default pane command:
+To have spyc offer another command, set `SPYC_PANE_CMD`:
 
 ```sh
 export SPYC_PANE_CMD="bash"
 ```
 
+`[pane] default_command` in `.spycrc.toml` does the same. If you set both, the
+variable wins.
+
+## Check that it works
+
+Start `spyc` in a project, and look at each of these:
+
+1. **Status bar.** The line at the top has coloured segments, with arrows between
+   them. If you see boxes, your font lacks the symbols.
+2. **Colours.** In the file list, directories are blue and executables green. If
+   everything is white, your terminal may not support true colour. Try
+   `spyc --color 256`.
+3. **Pane.** Press `^a c` (Ctrl and `a`, then `c`) and `Enter`. A tab opens and
+   runs `claude`, or what `SPYC_PANE_CMD` names. `^\` (Ctrl and backslash) hides
+   the pane and shows it again.
+4. **MCP.** The first time, spyc asks whether to give Claude its tools. Press `y`.
+   Then ask Claude "What file am I looking at?" It answers with spyc's tools, such
+   as `get_spyc_context` and `navigate_to`. If it has none, restart its tab with
+   `^a R` and ask again.
+5. **New line.** In Claude's tab, `Ctrl+J` starts a new line without sending.
+
+## Clipboard helper (Linux only)
+
+Some keys copy text to the system clipboard: `yf`, `yp`, `yP`, `ya` and the `y`
+keys in the pager. macOS has `pbcopy` for that. On Linux, install one of these:
+
+- `wl-copy`, for Wayland: `sudo apt install wl-clipboard`
+- `xclip`, for X11: `sudo apt install xclip`
+- `xsel`, for X11: `sudo apt install xsel`
+
+spyc finds the helper itself. It tries `wl-copy` if `$WAYLAND_DISPLAY` is set.
+Then, if `$DISPLAY` is set, it tries `xclip` and then `xsel`. If it finds none, it
+says `yank failed: no clipboard helper available — install xclip, xsel, or wl-copy`.
+
+Over SSH you don't need a helper. The copy goes through your terminal, if the
+terminal allows that. To use another command, set `[clipboard] command` or
+`$SPYC_CLIPBOARD`.
+
 ## MCP configuration
 
-spyc runs an MCP server on a PID-scoped Unix domain socket
-(`~/.local/state/spyc/mcp-<PID>.sock`) so Claude Code can query and
-control the file manager. How it connects depends on whether your
-Claude Code installation is managed by an organization or not.
+MCP, the Model Context Protocol, is the way an agent asks a program for things. spyc
+runs an MCP server, so that agents can see what you see and drive spyc. On your own
+machine there is nothing to configure.
 
-### Unmanaged (personal) environments
-
-No configuration is needed. The first time spyc launches an agent it asks,
-once for that agent, whether to wire it in. Saying yes adds spyc's MCP entry
-and status hooks to the agent's own configuration, for every project:
+The first time you start an agent in spyc, it asks whether to connect that agent. If
+you say yes, spyc adds two things to the agent's own configuration, for every
+project. One is its MCP entry. The other is its status hooks, commands the agent
+runs to report its state.
 
 | Agent | MCP entry | Status hooks |
 |---|---|---|
@@ -218,15 +230,23 @@ and status hooks to the agent's own configuration, for every project:
 | codex | `[mcp_servers.spyc]` in `$CODEX_HOME/config.toml` | `$CODEX_HOME/hooks.json` |
 | agy | `~/.gemini/config/mcp_config.json` | `~/.gemini/config/hooks.json` |
 
-Saying yes also wraps the `statusLine` in claude's `settings.json` and in agy's
-`~/.gemini/antigravity-cli/settings.json`, to read the agent's numbers there: your
-own status line still shows, and `--remove-agents` puts it back.
+- **Status line.** spyc also wraps the `statusLine` in claude's `settings.json` and
+  in agy's `~/.gemini/antigravity-cli/settings.json`, to read the agent's numbers
+  there. Your own status line still shows.
+- **Other locations.** If you set `$CLAUDE_CONFIG_DIR` or `$CODEX_HOME`, spyc uses
+  them as the agents do. Without `$CODEX_HOME`, codex's files are in `~/.codex`.
+- **codex** asks you once to approve spyc's hooks, in `/hooks`.
+- **Your projects** aren't touched, so there is nothing to add to `.gitignore`.
 
-`$CLAUDE_CONFIG_DIR` and `$CODEX_HOME` move claude's and codex's files as
-they do for the agents themselves. Nothing is written into your projects, so
-there is nothing to add to `.gitignore`. codex asks you to approve spyc's hooks
-once, in `/hooks`. `:hooks` in spyc changes an agent's answer later, and
-`spyc --install-agents` / `--remove-agents` do it from the command line.
+To change your answer, use `:hooks` in spyc, or `spyc --install-agents` and
+`spyc --remove-agents` in a shell.
+
+spyc edits these files in place, and keeps your settings and their order. There is
+one exception: in codex's `config.toml`, if one table's dotted keys have others
+between them, spyc puts them together. A file that is a symlink stays one. If a file
+won't parse, spyc leaves it alone and says why.
+
+### The MCP entry
 
 The entry spyc registers for Claude Code looks like this:
 
@@ -237,75 +257,35 @@ The entry spyc registers for Claude Code looks like this:
 }
 ```
 
-- **`command`** — a bare `spyc` when one is on `PATH`, as the status
-  hooks name it, else the running binary's absolute path. A codex
-  workspace policy can allow MCP servers by their exact command, and
-  then disables an entry that names the same binary by its path.
-- **`args`** — `--mcp` runs spyc in stdio MCP proxy mode. The agent
-  spawns this process; it proxies JSON-RPC to the running instance's
-  Unix socket.
-- **No `env`** — the proxy connects to the socket named by the
-  agent pane's `SPYC_MCP_SOCK`, which spyc sets when it launches the
-  agent, so each agent reaches the spyc that launched it. (Codex's
-  entry adds
-  `env_vars = ["SPYC_MCP_SOCK", "SPYC_PANE_ID", "SPYC_JAR_SOCKET"]`,
-  since codex passes an MCP server only the variables listed there.
-  Once you have said yes to codex, spyc adds a name that is missing at
-  each start, whether an older version left it out or you deleted it; a
-  codex running by then reads it once restarted.) An agent spyc didn't
-  launch gets a server with no tools.
+- **`command`** is a bare `spyc` if there is one on your `PATH`, and otherwise the
+  full path of the spyc that is running. The status hooks use the same name. This
+  matters if a codex workspace policy allows MCP servers by their exact command: it
+  disables an entry that names the same binary by its path.
+- **`args`** has `--mcp`, which makes spyc a small go-between (a stdio proxy). The
+  agent starts it, and it passes the agent's requests to the spyc you're running,
+  over a Unix socket: `mcp-<PID>.sock` in spyc's
+  [state directory](#uninstall).
+- **There is no `env`.** spyc sets variables in each tab, such as `SPYC_MCP_SOCK`.
+  The proxy reads them to find the spyc that has the agent's tab. An agent that spyc
+  didn't start gets a server with no tools.
 
-spyc edits these files in place: your own settings and their order are kept
-(but in codex's `config.toml`, one table's dotted keys with others between them
-are put together), a symlinked file stays a link, and a file that won't parse is
-left alone with the reason shown.
+codex passes an MCP server only the variables that its entry lists, so codex's entry
+also has `env_vars = ["SPYC_MCP_SOCK", "SPYC_PANE_ID", "SPYC_JAR_SOCKET"]`. Once
+you've said yes to codex, spyc adds any of these that is missing each time it starts.
+A codex that is already running reads the change after a restart.
 
-**Upgrading from a version before 2.2.** Older versions wrote the wiring into
-each project an agent ran in, and 2.2 took it back out on first launch. If you
-skipped 2.2, delete what's left by hand. In a project, spyc's part is:
+### If your organization manages Claude Code
 
-| File | spyc's part |
-|---|---|
-| `.mcp.json`, `.agents/mcp_config.json` | the `spyc` entry under `mcpServers` |
-| `.claude/settings.json` | hooks whose command runs `spyc --report-status` |
-| `.codex/config.toml` | `[mcp_servers.spyc]`, and `[[hooks.*]]` handlers that run `spyc --report-status` |
-| `.codex/hooks.json` | handlers that run `spyc --report-status` |
-| `.agents/hooks.json` | the `spyc-status` set |
-
-A codex project in a linked worktree had its hooks written in the main
-checkout's `.codex/`. A codex copy matters most: codex runs every copy of a
-hook, so a leftover one reports each event twice. spyc's state directory may
-also hold `hook_consent.json`, `hook_owners.json`, `mcp_owners.json` and
-`hook_leases.json`, which nothing reads any more.
-
-**Before uninstalling spyc**, run `spyc --remove-agents`. The entries outlive
-spyc otherwise, and an agent then reports an MCP server that fails to start.
-
-Running jars outlive an uninstall too: a detached session and its tabs keep
-running, and so does a tab a crash left behind. Before you uninstall,
-`spyc --jars` lists them; `spyc shutdown` ends a session and its tabs, and
-jars no spyc owns are ended from the pop-up a starting spyc shows for them
-(`d`, then `Y`). spyc keeps a copy of each `spyc-jar` build it ran in
-`jar-bin/` under its state directory (`$XDG_STATE_HOME/spyc`, else
-`~/.local/state/spyc`), which stays until you remove it.
-
-### Enterprise managed environments
-
-In enterprise environments, Claude Code supports two system-wide
-configuration files that IT can deploy to all machines. Both live in
-the same directory:
+An IT team can put two files on every machine, both in the same directory:
 
 | Platform   | Directory                                          |
 |------------|----------------------------------------------------|
 | macOS      | `/Library/Application Support/ClaudeCode/`         |
 | Linux/WSL  | `/etc/claude-code/`                                |
 
-#### `managed-mcp.json` — deploy MCP servers centrally
-
-This file pushes MCP server entries to every Claude Code installation
-on the machine, and takes exclusive control of Claude's MCP servers: spyc
-then installs only Claude's status hooks. To include spyc alongside other
-org-wide MCP servers:
+**`managed-mcp.json`** sets the MCP servers for every Claude Code on the machine,
+and nothing else can add one. spyc then installs only Claude's status hooks. To
+include spyc, add it beside your other servers:
 
 ```json
 {
@@ -318,31 +298,23 @@ org-wide MCP servers:
 }
 ```
 
-(In a managed deployment, IT typically installs the binary system-wide
-to `/usr/local/bin` via `sudo make install PREFIX=/usr/local`.
-For per-user installs, the path is `$HOME/.local/bin/spyc`.)
+- That path is where `sudo make install PREFIX=/usr/local` puts spyc for everyone.
+  Where each user installs it, the path is `$HOME/.local/bin/spyc`.
+- The entry needs no `SPYC_MCP_SOCK`. A Claude that you start in spyc has it
+  already. One that you start in another terminal still runs `spyc --mcp`, and gets
+  a server with no tools.
 
-Note that the centrally deployed entry does **not** include
-`env.SPYC_MCP_SOCK` (IT doesn't know the PID of each user's running
-instance), and needs none: an agent launched from spyc's pane carries its
-spyc's `SPYC_MCP_SOCK` in its env. A claude started outside spyc, in another
-terminal, still starts `spyc --mcp` from the org's entry, and gets a server
-with no tools.
+**`managed-settings.json`** says what is allowed. spyc reads it before it registers
+Claude's MCP entry:
 
-#### `managed-settings.json` — control which servers are allowed
+- **`deniedMcpServers`**: if `"spyc"` is in this list, spyc doesn't register the
+  entry, and says that it's blocked.
+- **`allowedMcpServers`**: if there is such a list, `"spyc"` has to be in it.
+  Otherwise the entry is blocked too.
+- **`allowManagedHooksOnly`**: if this is `true`, spyc installs no hooks and no
+  status line for claude. Its tabs then get no status from them.
 
-This file controls permissions and policies. spyc checks it before
-registering Claude's MCP entry:
-
-- **`deniedMcpServers`** — if `"spyc"` appears in the denylist,
-  spyc doesn't register the entry, and says it's blocked.
-- **`allowedMcpServers`** — if an allowlist is present, `"spyc"`
-  must be included or configuration is blocked.
-- If neither list mentions spyc, it is allowed by default.
-- **`allowManagedHooksOnly`** — when `true`, spyc installs no hooks and no
-  status line for claude, so its tabs get no status from them.
-
-To allow spyc in a managed environment:
+If neither list rules spyc out, it is allowed. To allow it by name:
 
 ```json
 {
@@ -352,20 +324,61 @@ To allow spyc in a managed environment:
 }
 ```
 
-## Verifying the setup
+## Uninstall
 
-Launch spyc and check:
+1. **End what still runs.** Each tab's program runs in a jar, a small process that
+   goes on without spyc. So a detached session and its tabs outlive an uninstall, and
+   so does a tab that a crash left behind. `spyc --jars` lists them. `spyc shutdown`
+   ends a session and its tabs. If a jar belongs to no spyc, start spyc: a pop-up
+   offers it, and `d` then `Y` ends it.
+2. **Run `spyc --remove-agents`.** It takes spyc's part out of each agent's
+   configuration and puts your own status line back. Otherwise the agents report an
+   MCP server that fails to start.
+3. **Remove spyc** the way you installed it, such as with `brew uninstall spyc` or
+   `sudo apt remove spyc`.
+4. **Delete the copies of `spyc-jar`** in `jar-bin/`, in spyc's state directory.
+   That directory is `$XDG_STATE_HOME/spyc`, or `~/.local/state/spyc` if the
+   variable isn't set. It also holds your saved sessions and the graveyard.
 
-1. **Powerline bar** — status line at the top should show coloured
-   segments with arrow separators. If you see boxes instead of arrows,
-   your font doesn't have powerline glyphs.
-2. **Colours** — file listing should be colour-coded (blue dirs, green
-   executables). If everything is white, your terminal may not support
-   true-colour.
-3. **Pane** — press `^\` (Ctrl+Backslash) to open the lower pane. It
-   should spawn `claude` (or whatever `SPYC_PANE_CMD` is set to).
-4. **MCP** — in the Claude pane, Claude should have access to spyc's
-   MCP tools (`get_spyc_context`, `navigate_to`, etc.). Ask Claude
-   "what file am I looking at?" to verify the connection.
-5. **Ctrl+J** — in the pane with Claude, Ctrl+J should insert a
-   newline for multi-line input.
+## Rare cases
+
+### Release candidates
+
+Homebrew and apt have stable releases only. A release candidate (`vN.M.P-rc.K`) is a
+pre-release on GitHub. Take its [tarball](#pre-built-binary-any-platform), or run
+`cargo install spyc --version N.M.P-rc.K`.
+
+### A crash in a spyc built by Cargo
+
+On Linux, a spyc built by `cargo install` can crash when it reads several
+repositories at once. This needs a path in your git configuration that names a user,
+such as `~alex/gitconfig`. It is most likely on a distribution that uses musl, such
+as Alpine, or with many submodules
+([#1456](https://github.com/Tripstack-Corp/spyc/issues/1456)).
+
+The pre-built binaries don't have this crash. The next release of gix, the library
+spyc reads git with, brings the fix to Cargo builds. Until then, use a pre-built
+binary, or write the path with `~/` or in full.
+
+### Upgrading from a version before 2.2
+
+Older versions wrote their configuration into each project an agent ran in. Version
+2.2 took it out again the first time it ran, except from files that git tracks. If
+you skipped 2.2, or git tracks one of these files, delete what is left by hand. In a
+project, spyc's part is:
+
+| File | spyc's part |
+|---|---|
+| `.mcp.json`, `.agents/mcp_config.json` | the `spyc` entry under `mcpServers` |
+| `.claude/settings.json` | hooks whose command runs `spyc --report-status` |
+| `.codex/config.toml` | `[mcp_servers.spyc]`, and `[[hooks.*]]` handlers that run `spyc --report-status` |
+| `.codex/hooks.json` | handlers that run `spyc --report-status` |
+| `.agents/hooks.json` | the `spyc-status` set |
+
+Look for codex's files first. codex runs every copy of a hook, so one left behind
+reports each event twice. For a codex project in a linked worktree, the hooks are in
+the main checkout's `.codex/`.
+
+spyc's [state directory](#uninstall) may also hold `hook_consent.json`,
+`hook_owners.json`, `mcp_owners.json` and `hook_leases.json`. Nothing reads them any
+more.
