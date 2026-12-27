@@ -2071,11 +2071,7 @@ mod tests {
                 "the start ended before it said its jar hadn't answered: {shown:?}"
             );
             assert!(shown.contains("^d again stops waiting"), "{shown:?}");
-            let jar: u32 = std::fs::read_to_string(tmp.path().join("jar-pid"))
-                .unwrap()
-                .trim()
-                .parse()
-                .unwrap();
+            let jar = crate::pane::jar::test_dir::written_pid(tmp.path());
             ctrl_d_again(&mut app);
             land_starts(&mut app, false);
             let shown = app.flash_text().unwrap_or_default().to_string();
