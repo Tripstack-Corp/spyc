@@ -374,6 +374,10 @@ spyc refuses that while one of them has pending changes, which would have nowher
 go, and names it. It also refuses to delete or move a folder that holds an archive with
 pending changes.
 
+While `c` still copies files out of an archive, spyc doesn't delete or move it, nor a
+folder that holds it. It says so: `pkg.zip: try again once the copy out of it has
+ended`.
+
 ## The `:archive` commands
 
 | Command | What it does |

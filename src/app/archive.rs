@@ -89,6 +89,7 @@ impl App {
                 .flash_error("archive: no state directory to stage into");
             return Vec::new();
         };
+        self.free_place(&staging_root);
         let cancel = self.mount_cancel();
         self.start_read(path);
         self.state
@@ -163,6 +164,7 @@ impl App {
                 .flash_error("archive: no state directory to stage into");
             return Vec::new();
         };
+        self.free_place(&staging_root);
         let cancel = self.mount_cancel();
         self.start_read(source);
         self.state

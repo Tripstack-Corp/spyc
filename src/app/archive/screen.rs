@@ -92,7 +92,7 @@ impl App {
     /// The member/container screen proper: [`route_archive_effect`]'s verdict.
     fn screen_mount_paths(&mut self, effect: Effect) -> Option<Effect> {
         use crate::app::archive_route::{ArchiveSink, route_archive_effect};
-        if self.refuse_taking_changes(&effect) {
+        if self.refuse_taking_copied(&effect) || self.refuse_taking_changes(&effect) {
             return None;
         }
         let staged_check = |p: &Path| {
@@ -170,6 +170,21 @@ impl App {
         }
     }
 
+    /// Whether `effect` takes away an archive that files are still copied out of, or a
+    /// folder or an archive one is in, saying so when it does: the copy reads it there.
+    fn refuse_taking_copied(&mut self, effect: &Effect) -> bool {
+        let taken = taken_away(effect);
+        let copies = &self.runtime.archive_shared.copied_out;
+        let Some(archive) = copies.running(|at| taken.iter().any(|p| at.starts_with(p))) else {
+            return false;
+        };
+        self.state.flash_error(format!(
+            "{}: try again once the copy out of it has ended",
+            display_name(&archive)
+        ));
+        true
+    }
+
     /// Whether `effect` takes away an archive with unwritten changes, or a folder or
     /// an archive one is in, saying so when it does: the changes would have nothing
     /// to be written into. The innermost is named, which has to be written first.
@@ -201,13 +216,25 @@ impl App {
         }
         for archive in archives {
             // Cleaning its tree is an effect, and the one effect the screen returns is
-            // the user's: teardown collects it. It is moved aside until then, since
-            // another archive opened at this path stages at the same place.
-            if let Some(aside) = self.state.mounts.remove(archive).and_then(set_aside) {
-                self.state.mounts.defer_cleanup(aside);
+            // the user's: teardown collects it. A yank or a pipe that still runs reads
+            // from it, so it stays in place until that has to be free
+            // ([`Self::free_place`]).
+            if let Some(tree) = self.state.mounts.remove(archive) {
+                self.state.mounts.defer_cleanup(tree);
             }
         }
         true
+    }
+
+    /// Another archive is to be read into the staging tree `root`: one that an archive
+    /// taken from that path left there is moved aside, or it would be read as the new
+    /// one's.
+    pub(super) fn free_place(&mut self, root: &Path) {
+        if self.state.mounts.take_cleanup(root)
+            && let Some(aside) = set_aside(root.to_path_buf())
+        {
+            self.state.mounts.defer_cleanup(aside);
+        }
     }
 
     /// The extraction op for a batch of members, to run in place of the effect

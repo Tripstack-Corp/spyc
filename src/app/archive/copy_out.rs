@@ -6,9 +6,13 @@
 //!
 //! A copy that leaves something out says what, and is one that failed: no count
 //! has a folder that isn't whole.
+//!
+//! It reads the archive at its path all the while, so spyc doesn't move or remove one
+//! that a copy still runs out of ([`CopiesOut`]).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
 
 use super::sibling_of;
 use crate::app::file_ops::copying::run_copy;
@@ -32,7 +36,8 @@ pub struct CopyOut {
 /// What of it is in one archive.
 #[derive(Debug)]
 struct FromMount {
-    archive: PathBuf,
+    /// Held until the copy ends, by which [`CopiesOut`] knows that it runs.
+    archive: Arc<Path>,
     origin: Origin,
     staging: PathBuf,
     out: Out,
@@ -56,6 +61,23 @@ struct Out(PathBuf);
 impl Drop for Out {
     fn drop(&mut self) {
         let _ = private::remove_tree(&self.0);
+    }
+}
+
+/// The archives that copies out are of. One whose copy ended, or never ran, is dead.
+#[derive(Debug, Default)]
+pub struct CopiesOut(Vec<Weak<Path>>);
+
+impl CopiesOut {
+    fn add(&mut self, archive: &Arc<Path>) {
+        self.0.retain(|of| of.strong_count() > 0);
+        self.0.push(Arc::downgrade(archive));
+    }
+
+    /// An archive that `is_meant` and that a copy still runs out of.
+    pub(super) fn running(&self, is_meant: impl Fn(&Path) -> bool) -> Option<Arc<Path>> {
+        let mut running = self.0.iter().filter_map(Weak::upgrade);
+        running.find(|archive| is_meant(archive))
     }
 }
 
@@ -83,16 +105,17 @@ impl App {
                 continue;
             }
             from.push(FromMount {
-                archive: mount.archive().to_path_buf(),
+                archive: Arc::from(mount.archive()),
                 origin: Origin::of(&mount.index),
                 staging: staging.clone(),
                 out: Out(sibling_of(staging, "out").expect("a staging tree has a name")),
                 rows: vec![row],
             });
         }
-        // A spyc that quits in the middle of it removes them.
         for from in &from {
+            // A spyc that quits in the middle of it removes them.
             self.state.mounts.defer_cleanup(from.out.0.clone());
+            self.runtime.archive_shared.copied_out.add(&from.archive);
         }
         Effect::FileOp(FileOp::CopyOut(Box::new(CopyOut { op, from })))
     }
@@ -119,7 +142,7 @@ impl CopyOut {
         }
         let rows: Vec<&Row> = from.iter().flat_map(|from| &from.rows).collect();
         // They come from the archives too, which a link there may lead to.
-        let archives: Vec<&Path> = from.iter().map(|from| from.archive.as_path()).collect();
+        let archives: Vec<&Path> = from.iter().map(|from| &*from.archive).collect();
         let mut outcome = run_copy(of_what_was_made(op, &made, &rows), &archives);
         if let FileOutcome::Copied {
             result, arrived, ..
