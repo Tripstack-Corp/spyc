@@ -1105,6 +1105,46 @@ mod tests {
         }
     }
 
+    /// `Notes` and `notes`, one name on this disk: the one skipped is skipped again when
+    /// the same `M` or `c` is made of it alone, to a folder and to a name for each.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_same_move_again_never_puts_one_file_over_the_other() {
+        for (is_move, each) in [(true, false), (false, false), (true, true), (false, true)] {
+            let how = format!("move {is_move}, each {each}");
+            let work = tempdir().unwrap();
+            let [one, two, dest] = ["one", "two", "dest"].map(|name| work.path().join(name));
+            for folder in [&one, &two, &dest] {
+                std::fs::create_dir(folder).unwrap();
+            }
+            let first = write_file(&one, "Notes", "upper");
+            let second = write_file(&two, "notes", "lower");
+            for picked in [vec![&first, &second], vec![&second], vec![&second]] {
+                let paths: Vec<PathBuf> = picked.into_iter().cloned().collect();
+                let to = |at: &PathBuf| dest.join(at.file_name().unwrap());
+                let pairs = paths.iter().map(|at| (at.clone(), to(at))).collect();
+                let to = dest.clone();
+                let out = run_file_op(match (each, is_move) {
+                    (true, _) => FileOp::RenameEach { pairs, is_move },
+                    (false, true) => FileOp::Move { paths, dest: to },
+                    (false, false) => FileOp::Copy { paths, dest: to },
+                });
+                let (FileOutcome::Copied { result, .. }
+                | FileOutcome::Moved { result, .. }
+                | FileOutcome::RenamedEach { result, .. }) = out
+                else {
+                    panic!("{how}: another outcome");
+                };
+                let said = result.expect_err(&how);
+                assert!(said.starts_with("1 not "), "{how}: {said}");
+                assert!(said.contains("(Notes is in its place)"), "{how}: {said}");
+                let there = std::fs::read(dest.join("Notes")).unwrap();
+                assert_eq!(there, b"upper", "{how}");
+                assert_eq!(std::fs::read(&second).unwrap(), b"lower", "{how}");
+            }
+        }
+    }
+
     /// As `c %.bak` of `A`, `a` and `z`, where `a.bak` is `A.bak`: a link stands for that.
     /// A second folder isn't put in the first either.
     #[test]

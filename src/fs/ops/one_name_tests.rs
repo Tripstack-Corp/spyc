@@ -10,14 +10,15 @@ use super::*;
 use std::os::unix::fs::symlink;
 use tempfile::{TempDir, tempdir};
 
-type Brings = fn(&[&Path], &Path) -> io::Result<()>;
-const BOTH: [(&str, Brings); 2] = [("copy", copy_selection_to), ("move", move_selection_to)];
+pub(super) type Brings = fn(&[&Path], &Path) -> io::Result<()>;
+pub(super) const BOTH: [(&str, Brings); 2] =
+    [("copy", copy_selection_to), ("move", move_selection_to)];
 
 /// The folders `one`, `two` and `to`.
-struct Three(TempDir);
+pub(super) struct Three(TempDir);
 
 impl Three {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let three = Self(tempdir().unwrap());
         for name in ["one", "two", "to"] {
             fs::create_dir(three.at(name)).unwrap();
@@ -25,23 +26,23 @@ impl Three {
         three
     }
 
-    fn at(&self, name: &str) -> PathBuf {
+    pub(super) fn at(&self, name: &str) -> PathBuf {
         self.0.path().join(name)
     }
 
-    fn write(&self, name: &str, held: &str) -> PathBuf {
+    pub(super) fn write(&self, name: &str, held: &str) -> PathBuf {
         let at = self.at(name);
         fs::create_dir_all(at.parent().unwrap()).unwrap();
         fs::write(&at, held).unwrap();
         at
     }
 
-    fn held(&self, name: &str) -> String {
+    pub(super) fn held(&self, name: &str) -> String {
         fs::read_to_string(self.at(name)).unwrap_or_else(|e| format!("{name}: {e}"))
     }
 }
 
-fn refs(paths: &[PathBuf]) -> Vec<&Path> {
+pub(super) fn refs(paths: &[PathBuf]) -> Vec<&Path> {
     paths.iter().map(PathBuf::as_path).collect()
 }
 
