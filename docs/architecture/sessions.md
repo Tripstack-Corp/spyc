@@ -320,6 +320,10 @@ What `spyc -r` does with a tab saved as it started, naming no program:
 | none: a save took it, or it couldn't be written (a full disk) | refused |
 | can't be read | refused |
 
+An `:upgrade` ends the wait before its new image starts, and an open tab's start
+then leaves its mark there as it fails (`start_mark::Waiting`). A quit takes it, its
+save saying that the tab ended.
+
 A save written before the tab was opened can land after that mark, and leaves
 it: only a start that went to its jar is over once its token has gone. A mark
 already there is an earlier start's, and stays until `mark_start` replaces it,

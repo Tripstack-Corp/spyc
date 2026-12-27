@@ -50,6 +50,11 @@ impl Watch {
         true
     }
 
+    /// Whether the tab's stand-in is still there, asked without waiting.
+    pub fn tab_stands(&self) -> bool {
+        self.tab.strong_count() > 0
+    }
+
     /// Give up a jar's message this thread is partway through once the tab is
     /// no longer wanted, until what this returns drops: a jar that stopped in
     /// one would hold a closed tab's start, and the quit that waits for it, for

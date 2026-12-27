@@ -273,7 +273,7 @@ impl JarredLaunch {
                 .shown_ended()
                 .map_err(|e| said(e.into(), LastJar::at(asked.as_deref(), jar_process)))?;
             watch.found_ended();
-            let marks = || jar::start_mark::mark_waiting(place.as_ref(), &self.forget);
+            let marks = || jar::start_mark::mark_waiting(place.as_ref(), &self.forget, Some(watch));
             matches!(taking, Taking::Start { .. }).then(marks).flatten()
         };
         let spec = jar_spec(taking, place.as_ref(), tab, watch)?;

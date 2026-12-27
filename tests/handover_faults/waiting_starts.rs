@@ -173,10 +173,16 @@ fn a_new_tab_waits(world: &World) -> Waiting {
 #[test]
 fn an_upgrade_as_a_tab_waits_leaves_it_to_restart_once() {
     let _turn = Turn::take();
-    let world = world_pausing_at("none-such");
+    let world = world_pausing_at("upgrade.exec");
     let w = a_new_tab_waits(&world);
     let before = world.starts().len();
+    let goes = fifo(&world, "upgrade.exec");
     w.terminal.type_keys(b":upgrade\r");
+    // Its wait given up, the start ends before the spyc does.
+    let held = hold(&goes, "the upgrade stands before its new image");
+    std::thread::sleep(Duration::from_secs(2));
+    std::fs::remove_file(&goes).unwrap();
+    drop(held);
     eventually("the upgraded spyc starts", || w.upgraded(), || w.noted());
     std::fs::write(&w.go, "").unwrap();
     wait_owned(&world, &w.tabs, w.own);

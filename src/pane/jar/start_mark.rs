@@ -422,10 +422,15 @@ pub(super) fn mark_start(
 
 /// The mark of a start that hasn't gone to its jar ([`mark_waiting`]).
 #[must_use = "dropping it removes the mark, unless the start went on to begin something"]
-pub struct Waiting(PathBuf);
+pub struct Waiting(PathBuf, Option<super::Watch>);
 
 impl Drop for Waiting {
     fn drop(&mut self) {
+        // spyc goes, and the tab is still open: the mark stays, as a crash
+        // leaves it, for the spyc that has the tab next.
+        if super::store::given_up() && self.1.as_ref().is_some_and(super::Watch::tab_stands) {
+            return;
+        }
         if read(&self.0).is_some_and(|said| said.start.unasked) {
             unmark(&self.0);
         }
@@ -447,7 +452,11 @@ impl Drop for Waiting {
 /// would have this one's tab refused. Where this
 /// one can't be written the start goes on, having begun nothing: after a crash
 /// its tab is refused.
-pub fn mark_waiting(place: Option<&Place>, forget: &Forget) -> Option<Waiting> {
+pub fn mark_waiting(
+    place: Option<&Place>,
+    forget: &Forget,
+    watch: Option<&super::Watch>,
+) -> Option<Waiting> {
     let tab = forget.tab()?;
     let (dir, socket) = match place {
         Some(place) => (place.tokens.clone(), place.socket(tab)),
@@ -468,7 +477,7 @@ pub fn mark_waiting(place: Option<&Place>, forget: &Forget) -> Option<Waiting> {
     start.socket.as_ref()?;
     let said = serde_json::to_vec(&Starter::this(start)).ok()?;
     mark(&path, &said).ok()?;
-    Some(Waiting(path))
+    Some(Waiting(path, watch.cloned()))
 }
 
 /// Mark the jar at `socket` as this spyc's to take back, keeping what a mark
@@ -1119,7 +1128,7 @@ mod tests {
         let forget = crate::pane::earlier::Forget::default();
         forget.of_tab("tab");
         forget.replacing(["old".to_string()]);
-        let waits = || super::mark_waiting(Some(&place), &forget);
+        let waits = || super::mark_waiting(Some(&place), &forget, None);
         let said = || super::read(&path).map(|said| said.start);
 
         let waiting = waits().expect("a mark");
@@ -1194,7 +1203,7 @@ mod tests {
                 super::mark_native(&forget)
             };
             let dir = super::super::place::tokens_dir().unwrap();
-            let waiting = super::mark_waiting(None, &of_tab("old")).expect("a mark");
+            let waiting = super::mark_waiting(None, &of_tab("old"), None).expect("a mark");
             assert!(restart().is_ok(), "one that can be marked");
             let mode = |mode| {
                 let mode = std::fs::Permissions::from_mode(mode);

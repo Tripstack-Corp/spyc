@@ -496,6 +496,11 @@ pub fn give_up() {
     GIVEN_UP.store(true, Ordering::Relaxed);
 }
 
+/// Whether spyc goes, and so waits for no binary ([`give_up`]).
+pub fn given_up() -> bool {
+    GIVEN_UP.load(Ordering::Relaxed)
+}
+
 /// What jars start from this session, waiting for the worker [`start`]ed
 /// while `wait_on`, asked every [`BINARY_POLL`], says so; `None` once it
 /// doesn't.
