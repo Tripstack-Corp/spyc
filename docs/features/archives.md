@@ -49,8 +49,9 @@ An archive stays mounted when you leave it. `Enter` takes you back in without
 reading it again, and your pending changes are still there.
 
 spyc keeps eight archives mounted. When you open another, it unmounts the one you
-used longest ago. It never unmounts one that has pending changes or that a column
-is in, so there can be more than eight for a while.
+used longest ago. It never unmounts one that has pending changes, that a column is
+in or that holds another mounted archive, so there can be more than eight for a
+while.
 
 You can also come back to a place inside an archive by a mark (`ma`), by a
 harpoon slot (`Ha`) or by restoring the session you quit from. spyc mounts the

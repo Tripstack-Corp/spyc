@@ -5,7 +5,7 @@ use super::super::navigation::build_nested_zip;
 use super::*;
 
 /// A zip at `path` with each of `inner` stored whole beside a README.
-fn zip_of(path: &Path, inner: &[(String, Vec<u8>)]) {
+pub(super) fn zip_of(path: &Path, inner: &[(String, Vec<u8>)]) {
     let mut w = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
     let opts = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Stored)
@@ -21,7 +21,7 @@ fn zip_of(path: &Path, inner: &[(String, Vec<u8>)]) {
 
 impl Many {
     /// `Enter` on each of `names` in turn, from the directory.
-    fn walk(&mut self, names: &[&str]) -> PathBuf {
+    pub(super) fn walk(&mut self, names: &[&str]) -> PathBuf {
         self.leave();
         let mut at = self.dir.clone();
         for name in names {
@@ -35,7 +35,7 @@ impl Many {
         at
     }
 
-    fn remove(&mut self, member: &Path) {
+    pub(super) fn remove(&mut self, member: &Path) {
         self.app.state.focus_on_path(member);
         let fx = self.app.apply(&Action::RemovePrompt(None)).unwrap();
         assert!(fx.is_empty(), "it asks first: {fx:?}");
@@ -43,12 +43,12 @@ impl Many {
         settle(&mut self.app, fx);
     }
 
-    fn mounted(&self, at: &Path) -> bool {
+    pub(super) fn mounted(&self, at: &Path) -> bool {
         self.app.state.mounts.get(at).is_some()
     }
 
     /// Whether the file an open archive is read from is there.
-    fn has_its_bytes(&self, at: &Path) -> bool {
+    pub(super) fn has_its_bytes(&self, at: &Path) -> bool {
         let mount = self.app.state.mounts.get(at).expect("mounted");
         mount.source().is_file()
     }
