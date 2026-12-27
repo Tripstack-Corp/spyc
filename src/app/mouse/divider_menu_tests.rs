@@ -250,8 +250,8 @@ fn a_right_click_on_the_split_opens_its_menu_and_f_flips_its_height() {
         for row in [
             "^a |  vertical split: open / close",
             "^a f  vertical split: full-height / top-only",
-            "^a h  focus left pane (a)",
-            "^a l  focus right pane (b)",
+            "^a h  focus column a (left)",
+            "^a l  focus column b (right)",
             "^a d  toggle dimming of the inactive pane",
         ] {
             assert!(offers(&menu, row), "{row:?}: {menu:#?}");
@@ -323,11 +323,11 @@ fn a_split_menu_row_names_its_key() {
         let point = on_the_split(&mut app);
         right_click(&mut app, point);
         assert!(app.state.pane_focused(), "the pane keeps the keyboard");
-        let row = drawn_row(&mut app, SPLIT_MENU, "focus left pane (a)");
+        let row = drawn_row(&mut app, SPLIT_MENU, "focus column a (left)");
 
         click(&mut app, row);
 
-        assert_eq!(flash(&app).as_deref(), Some("^a h  focus left pane (a)"));
+        assert_eq!(flash(&app).as_deref(), Some("^a h  focus column a (left)"));
     });
 }
 
