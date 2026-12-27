@@ -725,13 +725,20 @@ impl AppState {
 
     /// Open `commander` as the second column, replacing one already open.
     pub fn open_second(&mut self, commander: Commander) {
-        self.active_project_mut().right = Some(commander);
+        self.swap_right(Some(commander));
     }
 
     /// Put `commander`, if any, in the active project's right column, and
     /// return the one it takes the place of.
     pub fn swap_right(&mut self, commander: Option<Commander>) -> Option<Commander> {
-        std::mem::replace(&mut self.active_project_mut().right, commander)
+        let p = self.active_project_mut();
+        let old = std::mem::replace(&mut p.right, commander);
+        let ended = old.as_ref().map_or(0, |old| old.list_generation);
+        p.right_generation = p.right_generation.max(ended);
+        if let Some(new) = p.right.as_mut() {
+            new.list_generation = new.list_generation.max(p.right_generation + 1);
+        }
+        old
     }
 
     /// The folders `project`'s columns are opening.
@@ -747,7 +754,7 @@ impl AppState {
 
     /// Close the second column. `false` when none was open.
     pub fn close_second(&mut self) -> bool {
-        self.active_project_mut().right.take().is_some()
+        self.swap_right(None).is_some()
     }
 
     /// The `Side` `cur()` resolves to — `Right` iff a second commander is open
