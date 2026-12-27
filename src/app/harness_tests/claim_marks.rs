@@ -34,7 +34,7 @@ fn text(buf: &Buffer, rect: Rect) -> Vec<String> {
 }
 
 /// The list of `side` as things stand, no look waited for.
-fn list_now(t: &mut Many, side: Side) -> Vec<String> {
+pub(super) fn list_now(t: &mut Many, side: Side) -> Vec<String> {
     let buf = drawn(&mut t.app);
     let (w, h) = t.app.view.term_size;
     let layout = t.app.frame_layout(Rect::new(0, 0, w, h));
@@ -48,12 +48,12 @@ fn list_now(t: &mut Many, side: Side) -> Vec<String> {
 }
 
 /// The left list once all is read.
-fn list(t: &mut Many) -> Vec<String> {
+pub(super) fn list(t: &mut Many) -> Vec<String> {
     settle(t);
     list_now(t, Side::Left)
 }
 
-fn release(t: &mut Many, id: u64) {
+pub(super) fn release(t: &mut Many, id: u64) {
     t.app.execute_mcp_command(McpCommand::ReleaseScope { id });
 }
 
@@ -65,38 +65,37 @@ fn with(t: &mut Many, path: &str) -> Vec<String> {
     rows
 }
 
-fn go(t: &mut Many, dir: &Path) {
+pub(super) fn go(t: &mut Many, dir: &Path) {
     t.app.state.chdir(dir).unwrap();
 }
 
-/// The file alone is marked, and the names have all their room again once
-/// nothing is claimed.
+/// The file alone is marked, and the names stay where they are throughout.
 #[test]
 fn a_claimed_file_is_marked_until_it_is_released() {
     files(|t| {
         t.agent(0);
-        assert_eq!(list(t), ["  a.rs", "  b.rs"], "nothing claimed");
+        assert_eq!(list(t), ["   a.rs", "   b.rs"], "nothing claimed");
         let claim = claims(t, 0, 0, &["src/a.rs"]);
         t.app.settle_claimed_files();
         let unread = list_now(t, Side::Left);
-        assert_eq!(unread, ["  a.rs", "  b.rs"], "not read yet");
+        assert_eq!(unread, ["   a.rs", "   b.rs"], "not read yet");
         assert_eq!(list(t), ["=  a.rs", "   b.rs"]);
         release(t, claim);
-        assert_eq!(list(t), ["  a.rs", "  b.rs"], "released");
+        assert_eq!(list(t), ["   a.rs", "   b.rs"], "released");
     });
 }
 
-/// A claim elsewhere in the repository, or in another one, takes no room here.
+/// A claim elsewhere in the repository, or in another one, marks nothing here.
 #[test]
-fn a_claim_elsewhere_takes_no_room() {
+fn a_claim_elsewhere_marks_nothing() {
     files(|t| {
         t.agent(0);
         t.agent(1);
         for path in ["top.md", "src/c/d.rs", "/nowhere/a.rs"] {
-            assert_eq!(with(t, path), ["  a.rs", "  b.rs"], "{path}");
+            assert_eq!(with(t, path), ["   a.rs", "   b.rs"], "{path}");
         }
         claims(t, 1, 0, &["src/a.rs", "."]);
-        assert_eq!(list(t), ["  a.rs", "  b.rs"], "another project's own");
+        assert_eq!(list(t), ["   a.rs", "   b.rs"], "another project's own");
     });
 }
 
@@ -125,7 +124,7 @@ fn a_folder_marks_its_rows_and_a_wide_claim_none() {
             "src/deep/c.*",
             "**/c.rs",
         ] {
-            assert_eq!(with(t, wide), ["  c.rs"], "{wide}");
+            assert_eq!(with(t, wide), ["   c.rs"], "{wide}");
         }
     });
 }
@@ -143,7 +142,7 @@ fn a_folder_that_holds_a_claimed_file_is_marked() {
             assert_eq!(with(t, path), ["= ?src/", "  ?top.md"], "{path}");
         }
         for wide in ["src/*.rs", "src/**", "src/[", "**/*.rs"] {
-            assert_eq!(with(t, wide), [" ?src/", " ?top.md"], "{wide}");
+            assert_eq!(with(t, wide), ["  ?src/", "  ?top.md"], "{wide}");
         }
         assert_eq!(with(t, "."), ["= ?src/", "= ?top.md"], "this folder");
     });
@@ -159,7 +158,7 @@ fn a_name_with_a_globs_characters_is_a_name() {
         std::fs::write(page.join("p.tsx"), "x\n").unwrap();
         go(t, &page);
         assert_eq!(with(t, "src/[id]/p.tsx"), ["=  p.tsx"]);
-        assert_eq!(with(t, "src/[id]/*.tsx"), ["  p.tsx"]);
+        assert_eq!(with(t, "src/[id]/*.tsx"), ["   p.tsx"]);
     });
 }
 
@@ -196,9 +195,9 @@ fn a_mark_goes_with_its_agents_tab() {
         claims(t, 0, 1, &["src/a.rs"]);
         assert_eq!(list(t)[0], "=  a.rs", "premise");
         t.close(0, 1);
-        assert_eq!(list_now(t, Side::Left)[0], "  a.rs", "at once");
+        assert_eq!(list_now(t, Side::Left)[0], "   a.rs", "at once");
         assert_eq!(t.app.state.scope_registry.len(), 1, "premise: kept");
-        assert_eq!(list(t)[0], "  a.rs");
+        assert_eq!(list(t)[0], "   a.rs");
     });
 }
 
@@ -226,7 +225,7 @@ fn a_mark_goes_with_the_agent_in_a_shell() {
         for change in [Change::Exited, Change::Started(claude(11, now - 10))] {
             t.app
                 .as_project(id, |app| app.apply_shell_agent_change(0, change));
-            assert_eq!(list_now(t, Side::Left)[0], "  a.rs");
+            assert_eq!(list_now(t, Side::Left)[0], "   a.rs");
         }
     });
 }
@@ -259,7 +258,7 @@ fn a_renewed_claim_never_flickers() {
         assert_eq!(list_now(t, Side::Left)[0], "=  a.rs", "new rows");
         release(t, held);
         t.app.settle_claimed_files();
-        assert_eq!(list_now(t, Side::Left), ["  a.rs", "  b.rs"], "let go");
+        assert_eq!(list_now(t, Side::Left), ["   a.rs", "   b.rs"], "let go");
     });
 }
 
@@ -281,13 +280,13 @@ fn worktrees_share_a_files_mark_and_each_folder_has_its_own() {
         agent_tab_in(&mut t.app, t.ids[0], &trees.join("feat"), "claude");
         t.agent(0);
         assert_eq!(with(t, "src/a.rs"), ["=  a.rs", "   b.rs"], "from feat");
-        assert_eq!(with(t, "."), ["  a.rs", "  b.rs"], "all of feat");
+        assert_eq!(with(t, "."), ["   a.rs", "   b.rs"], "all of feat");
         go(t, &trees);
         for path in [".", "src/a.rs"] {
             assert_eq!(with(t, path), ["=  feat/", "   other/"], "{path}");
         }
         claims(t, 0, 1, &["trees"]);
-        assert_eq!(list(t), ["  feat/", "  other/"], "the folder around");
+        assert_eq!(list(t), ["   feat/", "   other/"], "the folder around");
         go(t, &trees.join("other/src"));
         assert_eq!(with(t, "src/a.rs"), ["=  a.rs"], "one worktree to another");
     });
@@ -315,8 +314,162 @@ fn a_link_has_the_mark_of_what_it_leads_to() {
     });
 }
 
-/// Each column has its own marks, and only the one with a claimed row makes
-/// room for them.
+/// A link is marked for everyone the status bar names on it: one by the link's
+/// own path and the other by what it leads to, either of them by a glob or by a
+/// folder around it.
+#[test]
+fn a_link_counts_the_claims_on_both_its_ends() {
+    files(|t| {
+        t.agent(0);
+        t.agent(0);
+        let home = t.home(0);
+        for dir in ["doc", "src/deep"] {
+            std::fs::create_dir(home.join(dir)).unwrap();
+        }
+        std::fs::write(home.join("doc/x.md"), "x\n").unwrap();
+        for (to, at) in [
+            ("../doc/x.md", "src/link"),
+            ("../../doc/x.md", "src/deep/link"),
+        ] {
+            std::os::unix::fs::symlink(to, home.join(at)).unwrap();
+        }
+        for (dir, one, two) in [
+            ("src", "doc/x.md", "src/li*"),
+            ("src/deep", "doc/x.md", "src"),
+            ("src", "src", "doc/*"),
+            ("src", "src/link", "doc"),
+        ] {
+            go(t, &home);
+            go(t, &home.join(dir));
+            on(t, "link");
+            let held = [claims(t, 0, 0, &[one]), claims(t, 0, 1, &[two])];
+            let rows = list(t);
+            assert_eq!(t.app.claimer_rows().len(), 2, "premise: the bar's");
+            let row = rows.iter().find(|row| row.ends_with("link")).unwrap();
+            assert!(row.starts_with('#'), "{one} and {two}: {rows:?}");
+            for id in held {
+                release(t, id);
+            }
+        }
+    });
+}
+
+/// A folder has the mark of the files claimed in it: `#` over one that two
+/// agents claimed, the second by a glob, and `=` where that is on no claimed
+/// file.
+#[test]
+fn a_folder_over_a_file_of_two_agents_says_so() {
+    files(|t| {
+        t.agent(0);
+        t.agent(0);
+        let home = t.home(0);
+        let deep = home.join("src/deep");
+        std::fs::create_dir(&deep).unwrap();
+        std::fs::write(deep.join("c.rs"), "x\n").unwrap();
+        std::os::unix::fs::symlink("src/deep", home.join("way")).unwrap();
+        claims(t, 0, 0, &["src/deep/c.rs"]);
+        for (glob, mark) in [("src/deep/*.rs", '#'), ("src/deep/*.md", '=')] {
+            let claim = claims(t, 0, 1, &[glob]);
+            for (dir, name) in [("src/deep", "c.rs"), ("src", "deep/"), ("", "src/")] {
+                go(t, &home.join(dir));
+                let rows = list(t);
+                let row = rows.iter().find(|row| row.ends_with(name)).unwrap();
+                assert!(row.starts_with(mark), "{glob}, {name}: {rows:?}");
+            }
+            let rows = list(t);
+            let way = rows.iter().find(|row| row.contains("way")).unwrap();
+            assert!(way.starts_with(mark), "{glob}, a link there: {rows:?}");
+            release(t, claim);
+        }
+    });
+}
+
+/// An agent on all of a worktree is on none of the same files elsewhere, so a
+/// file another claimed there has that one's mark here, and so has a link to
+/// it or to its folder.
+#[test]
+fn a_whole_worktrees_claim_adds_no_agent_to_another_ones_files() {
+    files(|t| {
+        let home = t.home(0);
+        let tree = home.join("trees/feat");
+        let at = tree.to_str().unwrap();
+        run_git(&home, &["worktree", "add", "-q", "-b", "feat", at]);
+        std::fs::create_dir(home.join("ways")).unwrap();
+        for (to, at) in [("../src/a.rs", "file"), ("../src", "folder")] {
+            std::os::unix::fs::symlink(to, home.join("ways").join(at)).unwrap();
+        }
+        for _ in 0..2 {
+            agent_tab_in(&mut t.app, t.ids[0], &tree, "claude");
+        }
+        std::fs::create_dir_all(tree.join("src")).unwrap();
+        std::fs::write(tree.join("src/a.rs"), "x\n").unwrap();
+        claims(t, 0, 0, &["src/a.rs"]);
+        claims(t, 0, 1, &["."]);
+        assert_eq!(list(t)[0], "=  a.rs");
+        go(t, &home.join("ways"));
+        let rows = list(t);
+        assert!(rows.iter().all(|row| row.starts_with('=')), "{rows:?}");
+        go(t, &tree.join("src"));
+        assert_eq!(list(t), ["#  a.rs"], "there both are on it");
+    });
+}
+
+/// A folder of a claimed one that is made a checkout is nobody's, from the
+/// next time the list is read.
+#[test]
+fn a_folder_made_a_checkout_loses_the_mark() {
+    files(|t| {
+        t.agent(0);
+        let dir = t.home(0).join("lib");
+        std::fs::create_dir_all(dir.join("inner")).unwrap();
+        claims(t, 0, 0, &["lib"]);
+        go(t, &dir);
+        assert!(list(t)[0].starts_with('='), "premise");
+        run_git(&dir.join("inner"), &["init", "-q"]);
+        t.app.state.rebuild_rows();
+        let rows = list(t);
+        assert!(!rows[0].starts_with('='), "{rows:?}");
+    });
+}
+
+/// Column b closed and opened again on the same folder is looked at again: a
+/// checkout made in it since has no mark, and a link to a claimed file has one.
+#[test]
+fn b_opened_again_is_looked_at_again() {
+    files(|t| {
+        t.agent(0);
+        let dir = t.home(0).join("doc");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("x.md"), "x\n").unwrap();
+        for claimed in ["doc", "src/a.rs"] {
+            let claim = claims(t, 0, 0, &[claimed]);
+            t.app.open_second_commander_at(&dir);
+            settle(t);
+            drawn(&mut t.app);
+            t.app.close_second_commander();
+            drawn(&mut t.app);
+            let (new, mark) = if claimed == "doc" {
+                std::fs::create_dir(dir.join("inner")).unwrap();
+                run_git(&dir.join("inner"), &["init", "-q"]);
+                ("inner/", false)
+            } else {
+                std::os::unix::fs::symlink("../src/a.rs", dir.join("link")).unwrap();
+                ("link", true)
+            };
+            t.app.open_second_commander_at_after(&dir, |app| {
+                drawn(app);
+            });
+            settle(t);
+            let rows = list_now(t, Side::Right);
+            let row = rows.iter().find(|row| row.contains(new)).expect(new);
+            assert_eq!(row.starts_with('='), mark, "{claimed}: {rows:?}");
+            t.app.close_second_commander();
+            release(t, claim);
+        }
+    });
+}
+
+/// Each column has its own marks.
 #[test]
 fn each_column_has_its_own_marks() {
     files(|t| {
@@ -324,7 +477,7 @@ fn each_column_has_its_own_marks() {
         t.app.open_second_commander_at(&t.home(0));
         let claim = claims(t, 0, 0, &["top.md"]);
         settle(t);
-        assert_eq!(list_now(t, Side::Left), ["  a.rs", "  b.rs"]);
+        assert_eq!(list_now(t, Side::Left), ["   a.rs", "   b.rs"]);
         assert_eq!(list_now(t, Side::Right), ["  ?src/", "= ?top.md"]);
         claims(t, 0, 0, &["src/b.rs"]);
         release(t, claim);
@@ -381,9 +534,8 @@ fn the_mark_shows_beside_the_others_in_colour_and_without() {
     });
 }
 
-/// In a list 40 wide a claim takes one column of the longest name, a row past
-/// the first page keeps its page's names in line, and a click finds the row it
-/// lands on.
+/// In a list 40 wide the marks take one column of the longest name, on every
+/// page alike.
 #[test]
 fn a_list_of_40_columns_gives_the_mark_one() {
     files(|t| {
@@ -396,13 +548,11 @@ fn a_list_of_40_columns_gives_the_mark_one() {
         t.app.view.term_size = (40, 24);
         go(t, &dir);
         let before = list(t);
-        assert_eq!(before[0], format!("  n00-{}", "x".repeat(34)));
+        assert_eq!(before[0], format!("   n00-{}", "x".repeat(33)));
         // On the last page, so this one's rows are blank there.
         let last = format!("long/n59-{}", "x".repeat(40));
         let claim = claims(t, 0, 0, &[&last]);
-        let after = list(t);
-        assert_eq!(after.len(), before.len());
-        assert_eq!(after[0], format!("   n00-{}", "x".repeat(33)));
+        assert_eq!(list(t), before, "claimed on another page");
         t.app.state.cur_mut().cursor.index = 59;
         let page = list(t);
         let marked = page.iter().filter(|row| row.starts_with('=')).count();
@@ -418,7 +568,7 @@ fn a_list_of_40_columns_gives_the_mark_one() {
 
 /// A list of several short columns: what is under the pointer is what is drawn
 /// there, the marks' cells in every one of them, and the keys go by as many
-/// columns as are drawn, from the frame the marks come in.
+/// columns as are drawn.
 #[test]
 fn the_pointer_finds_the_row_drawn_under_it() {
     use crossterm::event::{MouseButton, MouseEventKind};
@@ -437,9 +587,9 @@ fn the_pointer_finds_the_row_drawn_under_it() {
             assert_eq!(usize::from(t.app.state.cur().grid_dims.cols), drawn);
             drawn
         };
-        let before = columns(t);
+        assert_eq!(columns(t), 11, "premise: 12 fit without the marks' cells");
         claims(t, 0, 0, &["many/row000"]);
-        assert_eq!(columns(t), before - 1, "premise: one fits no more");
+        assert_eq!(columns(t), 11);
         for n in [0, 30, 60, 89] {
             let name = format!("row{n:03}");
             let (x, y) = drawn_at(&mut t.app, &name);

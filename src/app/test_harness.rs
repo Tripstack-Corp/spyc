@@ -244,9 +244,20 @@ impl App {
 
     /// `^s n` with home at `dir`, once column `b` has opened.
     pub(crate) fn open_second_commander_at(&mut self, dir: &std::path::Path) {
+        self.open_second_commander_at_after(dir, |_| {});
+    }
+
+    /// [`Self::open_second_commander_at`], with `frame` run before the folder
+    /// lands, as the loop draws one.
+    pub(crate) fn open_second_commander_at_after(
+        &mut self,
+        dir: &std::path::Path,
+        frame: impl FnOnce(&mut Self),
+    ) {
         let mut open = navigate::OpenB::new(dir.to_path_buf(), "open");
         open.want.on_ok = Some(navigate::USERS_B.into());
         self.open_b(open);
+        frame(self);
         self.land_open_folders();
     }
 

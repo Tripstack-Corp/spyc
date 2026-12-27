@@ -535,6 +535,7 @@ mod claim_marks;
 mod claimed_files;
 mod claims_pressed;
 mod claims_shown;
+mod claims_still;
 mod claude_home;
 mod clicks;
 mod codex_home;
