@@ -359,6 +359,18 @@ def mounts():
                 pl.start(cwd=two); pl.x.w("\x14"); pl.x.settle(0.4, 3); pl.keys(key + to + "\r"); pl.x.settle(1, 6); said = pl.last(); pl.quit()
                 held = [f"{f} {open(f'{at}/{f}').read()}" for at in (two, to) for f in sorted(os.listdir(at))]
                 check({h.split()[1] for h in held} == {"Case", "case"} and "2 item" not in said, f"{key} of Case and case to a disk where they are one name", f"{said} {held}"); say("     ", said, held)
+            both = {"in/Case": b"Case", "in/case": b"case", "in/z": b"z"}
+            for where in ("goes", "is unpacked"):
+                for kind in ("folder", "pkg.zip", "pkg.tar", "pkg.tar.gz"):
+                    with Place() as on:
+                        to = tempfile.mkdtemp(dir=m)
+                        subprocess.run(["chattr", "+F", to])
+                        if where == "is unpacked": on.env["XDG_STATE_HOME"] = to; to = on.out
+                        if kind == "folder":
+                            os.mkdir(on.p + "/in"); [open(f"{on.p}/{n}", "wb").write(b) for n, b in both.items()]; on.start()
+                        else: make(f"{on.p}/{kind}", both); on.start(); on.go("pkg"); on.keys("\r"); on.x.settle(0.6, 8)
+                        on.go("in"); on.keys("c" + to + "\r"); on.x.settle(1, 8); settled(to); said = on.last(); got = {f: open(f"{to}/in/{f}").read() for f in (os.listdir(to + "/in") if os.path.isdir(to + "/in") else [])}
+                        check({"Case", "case"} <= set(got.values()) or "copied 1" not in said, f"c of a folder with Case and case, {kind}, where it {where} ignores case", f"{said} {got}"); say("     ", said, got)
             for key in "cM":
                 pl.start(cwd=d); pl.go("Name"); pl.keys(key + d + "/name\r"); pl.x.settle(0.6, 5); said = pl.last(); pl.quit(); check(any(open(d + "/" + f).read() == "one" for f in os.listdir(d)), f"{key} of a file to its name in another case", said); say("     ", said, os.listdir(d))
         finally: subprocess.run(["umount", m])
