@@ -188,7 +188,8 @@ pub use upgrade_answer::UpgradeAnswer;
 pub use watch::Watch;
 pub use welcome::Unwelcomed;
 use welcome::{
-    closed_after_hello, jar_ended, ran_nothing, said_of_start, start_refused, why_unwelcomed,
+    closed_after_hello, jar_ended, no_jar_started, ran_nothing, said_of_start, start_refused,
+    why_unwelcomed,
 };
 pub use whose::{Whose, whose};
 
@@ -716,21 +717,7 @@ pub fn spawn(
         Ok(crate::pane::earlier::Started::Pty(_)) => {
             anyhow::bail!("a jar's start started no jar");
         }
-        Err(e) => {
-            if crate::pane::earlier::refused(&e).is_some() {
-                return Err(e);
-            }
-            let why = format!("the tab's jar, {}, didn't start", place.binary.display());
-            if let Some(io) = e.downcast_ref::<std::io::Error>()
-                && matches!(
-                    io.kind(),
-                    std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
-                )
-            {
-                return Err(NoUsableJar(format!("{why}: {io}")).into());
-            }
-            return Err(e.context(why));
-        }
+        Err(e) => return Err(no_jar_started(e, &place.binary)),
     };
     marked.jar_started(process_of(jar.id()));
     // A test holds the start here, its jar running and unowned.

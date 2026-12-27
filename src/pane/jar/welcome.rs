@@ -104,6 +104,24 @@ pub(super) fn unwelcomed_after(e: &anyhow::Error, socket: &std::path::Path) -> a
         .context(format!("start a jar at {}: {e:#}", socket.display()))
 }
 
+/// Why the start of a tab's jar, the program at `binary`, made no jar, from
+/// `e`: a program that isn't there or may not be run is no usable jar.
+pub(super) fn no_jar_started(e: anyhow::Error, binary: &std::path::Path) -> anyhow::Error {
+    if crate::pane::earlier::refused(&e).is_some() {
+        return e;
+    }
+    let why = format!("the tab's jar, {}, didn't start", binary.display());
+    if let Some(io) = e.downcast_ref::<std::io::Error>()
+        && matches!(
+            io.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+        )
+    {
+        return NoUsableJar(format!("{why}: {io}")).into();
+    }
+    e.context(why)
+}
+
 /// Why a tab's jar that ended with `status` before it welcomed spyc failed
 /// the tab: one that doesn't speak this wire version is no usable jar.
 pub(super) fn jar_ended(status: std::process::ExitStatus) -> anyhow::Error {
