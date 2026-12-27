@@ -314,6 +314,21 @@ fn a_remote_tab_runs_in_the_hosts_home_and_ends_with_its_close() {
     });
 }
 
+/// The first tab on a host puts spyc's build there, whatever else that host is writing:
+/// its `sync` of every disk, which here never ends, holds up no tab.
+#[test]
+fn a_host_busy_writing_holds_up_no_first_tab() {
+    let Some(scene) = Scene::new("rt-busy") else {
+        return;
+    };
+    scene.run(|scene| {
+        let _held = scene.ssh.hold_far("sync", "[ $# = 0 ] || exit 0");
+        let mut app = scene.app();
+        scene.tab(&mut app);
+        scene.close(&mut app);
+    });
+}
+
 /// `^a R` on a live remote tab ends its program there and starts it there
 /// again, and on an ended one starts it there; the tab keeps its host.
 #[test]

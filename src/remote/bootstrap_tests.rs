@@ -206,9 +206,14 @@ enum Ends {
     Signals(&'static [rustix::process::Signal]),
 }
 
-/// [`push_script`] run by `shell` under the name `sh`, ended as `ends`
-/// says: how it ended, what it said and what the entry holds then.
-fn push_in(shell: &Path, ends: Ends) -> (std::process::ExitStatus, String, Vec<String>) {
+/// [`push_script`] run by `shell` under the name `sh`, the programs in `first` before the
+/// system's, ended as `ends` says: how it ended, what it said and what the entry holds
+/// then.
+fn push_in(
+    shell: &Path,
+    first: Option<&Path>,
+    ends: Ends,
+) -> (std::process::ExitStatus, String, Vec<String>) {
     use crate::fork_lock::{Fork as _, close_unforked, pair_unforked};
     use std::io::{Read as _, Write as _};
     use std::os::unix::process::CommandExt as _;
@@ -240,6 +245,11 @@ fn push_in(shell: &Path, ends: Ends) -> (std::process::ExitStatus, String, Vec<S
         .args(["-c", &push_script(&wanted, "spyc-jar", 8)])
         .stdin(std::process::Stdio::piped())
         .stdout(std::os::fd::OwnedFd::from(theirs));
+    if let Some(first) = first {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let dirs = std::iter::once(first.to_path_buf()).chain(std::env::split_paths(&path));
+        command.env("PATH", std::env::join_paths(dirs).expect("a PATH"));
+    }
     let mut child = command.fork_spawn().expect("run the script");
     close_unforked(command);
     let mut input = child.stdin.take().expect("its input");
@@ -288,7 +298,7 @@ fn a_push_cut_off_leaves_no_file_in_any_shell() {
             eprintln!("skipped: no {name} on PATH");
             continue;
         }
-        let (status, said, left) = push_in(&shell, Ends::Whole);
+        let (status, said, left) = push_in(&shell, None, Ends::Whole);
         assert!(status.success(), "{name}: {status}");
         assert_eq!(
             (said.as_str(), left),
@@ -303,13 +313,39 @@ fn a_push_cut_off_leaves_no_file_in_any_shell() {
             // As systemd ends a session.
             Ends::Signals(&[Signal::TERM, Signal::HUP]),
         ] {
-            let (status, _, left) = push_in(&shell, ends);
+            let (status, _, left) = push_in(&shell, None, ends);
             if !left.is_empty() {
                 wrong.push(format!("{name}, {ends:?}: {left:?}, {status}"));
             }
         }
     }
     assert!(wrong.is_empty(), "left behind:\n{}", wrong.join("\n"));
+}
+
+/// Before a file has its name in the store its bytes are on the disk: a push asks the
+/// far `sync` for that file alone, and for every disk only where that one can't. Each
+/// stand-in notes what it was asked and what it found, then ends as given.
+#[test]
+fn a_push_waits_for_its_own_file_and_not_for_the_hosts_disks() {
+    let sh = crate::fork_lock::tool("sh");
+    for (can, wanted) in [(true, vec!["8 bytes"]), (false, vec!["8 bytes", "all"])] {
+        let dir = tempfile::tempdir().expect("a directory");
+        let noted = dir.path().join("noted");
+        let bin = dir.path().join("bin");
+        std::fs::create_dir(&bin).expect("a directory of programs");
+        let says = format!(
+            "#!/bin/sh\nif [ $# = 0 ]; then echo all; else [ -e \"${{1%/*}}/spyc-jar\" ] && echo late; \
+             echo $(wc -c < \"$1\") bytes; fi >> '{}'\n[ $# = 0 ] || exit {}\n",
+            noted.display(),
+            i32::from(!can)
+        );
+        crate::fork_lock::write_program(bin.join("sync"), says).expect("a sync");
+        let (status, said, left) = push_in(&sh, Some(&bin), Ends::Whole);
+        assert!(status.success(), "{status}");
+        assert_eq!((said.as_str(), left), ("placed\n", vec!["spyc-jar".into()]));
+        let noted = std::fs::read_to_string(&noted).expect("what sync was asked");
+        assert_eq!(noted.lines().collect::<Vec<_>>(), wanted, "it can: {can}");
+    }
 }
 
 /// A far path with a character a shell reads, or white space, is refused;
