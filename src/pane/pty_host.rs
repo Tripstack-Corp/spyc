@@ -315,7 +315,7 @@ impl PtyHost {
                     j.left_to_end(),
                     &spec.forget,
                 );
-                jar_parts(j)?
+                jarred::jar_parts(j)?
             }
             None => (None, spawn_unless_held(&spec, &argv, &env)?),
         };
@@ -349,7 +349,7 @@ impl PtyHost {
         Ok(host)
     }
 
-    fn set_jar(&mut self, jar: JarFields) {
+    fn set_jar(&mut self, jar: jarred::JarFields) {
         self.jar = jar.signals;
         self.snapshots = jar.snapshots;
         self.jar_socket = jar.socket;
@@ -902,45 +902,6 @@ type Reads = (
     Arc<AtomicBool>,
     Arc<Mutex<Option<Wake>>>,
 );
-
-/// What a host keeps of its program's jar.
-struct JarFields {
-    signals: Option<super::jar::Signals>,
-    snapshots: Option<super::jar::SnapshotSink>,
-    socket: Option<std::path::PathBuf>,
-    tokens: Option<std::path::PathBuf>,
-    adoption: Option<super::jar::Adoption>,
-    facts: super::jar::JarFacts,
-    start: Option<super::jar::Watch>,
-}
-
-/// A jarred program's stand-ins, as a host holds them.
-fn jar_parts(j: super::jar::Jarred) -> anyhow::Result<(Option<JarFields>, Spawned)> {
-    let facts = super::jar::JarFacts::welcomed(&j);
-    let reader = j.master.try_clone_reader()?;
-    #[cfg(debug_assertions)]
-    if j.signals.is_some() {
-        spyc_jar::panic_at::reached(spyc_jar::panic_at::Point::TuiJarParts);
-        if spyc_jar::panic_at::fails_at(spyc_jar::panic_at::Point::TuiJarPartsErr) {
-            anyhow::bail!("a failure at tui.jar-parts.err, as asked");
-        }
-    }
-    let input = if j.is_final() {
-        InputWriter::nowhere()
-    } else {
-        InputWriter::with_replies(j.master.take_writer()?, Some(j.replies), facts)?
-    };
-    let fields = JarFields {
-        signals: j.signals,
-        snapshots: j.snapshots,
-        socket: j.socket,
-        tokens: j.tokens,
-        adoption: j.adoption,
-        facts,
-        start: j.start,
-    };
-    Ok((Some(fields), (j.master, reader, input, j.child)))
-}
 
 /// `argv` on a PTY of spyc's own, unless the jar the start's record names
 /// may still hold the program.

@@ -17,6 +17,9 @@ pub(super) const SUSPENDED: &str = "suspended";
 /// How long a stop its jar has sent may take to show in the program.
 const STOP_SHOWS: std::time::Duration = std::time::Duration::from_millis(500);
 
+/// How often a take-back looks whether its program has stopped.
+const STOP_POLL: std::time::Duration = std::time::Duration::from_millis(10);
+
 /// Where the answer lands on whether the program is stopped. Closed with
 /// nothing sent: no answer.
 pub type SuspendedAnswer = std::sync::mpsc::Receiver<bool>;
@@ -38,7 +41,7 @@ pub(super) fn stopped(fields: &[(String, String)], program: Option<u32>) -> bool
         if std::time::Instant::now() >= until {
             return false;
         }
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        std::thread::sleep(STOP_POLL);
     }
 }
 

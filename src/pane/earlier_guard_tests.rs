@@ -257,7 +257,7 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
         "what writes a tab's program, by file and function: only a welcome or a spawn's pid"
     );
     let constructed: BTreeSet<(String, String, String)> = [
-        ("pane/pty_host.rs", "jar_parts", "welcomed"),
+        ("pane/pty_host/jarred.rs", "jar_parts", "welcomed"),
         ("pane/pty_host.rs", "spawn", "spawned"),
     ]
     .into_iter()

@@ -24,6 +24,24 @@ impl Kept {
     pub const fn waits(&self) -> bool {
         self.send.is_some()
     }
+
+    /// What the user may have to do once it is a tab again: the new pane shows
+    /// nothing from before, so whether a line typed then still waits can't be
+    /// told.
+    pub const fn to_do(&self) -> &'static str {
+        match &self.send {
+            Some(PendingResumeSend::Verify { .. }) => "; press Enter if its /resume still waits",
+            _ => "",
+        }
+    }
+
+    /// Give it to the tab `info`, made of that task.
+    pub fn give(self, info: &mut TabInfo) {
+        info.live_session_id = Some(self.sid);
+        info.cwd = self.cwd;
+        info.claude_home = self.claude_home;
+        info.pending_resume_send = self.send.map(again);
+    }
 }
 
 /// `send`, for a new pane of the program it was for: each wait starts again, as
@@ -91,23 +109,6 @@ fn untyped(what: &str, send: &PendingResumeSend) -> String {
 }
 
 impl App {
-    /// Give the tab `info`, made of the task `id`, what the task kept for it:
-    /// what the user may have to do about it. The new pane shows nothing from
-    /// before, so whether a line typed then still waits can't be told.
-    pub(in crate::app) fn give_kept_resume(&mut self, id: u32, info: &mut TabInfo) -> &'static str {
-        let Some(kept) = self.runtime.background_tasks.resumes.remove(&id) else {
-            return "";
-        };
-        info.live_session_id = Some(kept.sid);
-        info.cwd = kept.cwd;
-        info.claude_home = kept.claude_home;
-        info.pending_resume_send = kept.send.map(again);
-        match &info.pending_resume_send {
-            Some(PendingResumeSend::Verify { .. }) => "; press Enter if its /resume still waits",
-            _ => "",
-        }
-    }
-
     /// Each Claude a handover leaves without the `/resume` it waits for: a
     /// task's or the capture's, and a tab's still restarting or being taken
     /// back.

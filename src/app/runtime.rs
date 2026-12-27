@@ -455,8 +455,6 @@ pub(super) struct Runtime {
     /// Where a jarred tab's pane lands once a worker launched it
     /// (`start_jarred_pane`); `apply_pane_starts` puts it in its tab.
     pub(super) pane_starts: Landing<super::pane_starts::PaneStart>,
-    /// By tab id, the starts of closed projects' tabs (`as_its_starts_left_it`).
-    pub(super) closed_starts: std::collections::BTreeMap<String, super::pane_starts::ClosedStart>,
     /// A restarted tab, and what its last program was found to have left running
     /// (`App::look_for_what_it_left`), said by `apply_pane_starts`.
     pub(super) left_running: Landing<Option<(String, String)>>,
@@ -504,10 +502,7 @@ pub(super) struct Runtime {
     /// The looks for agents in shell tabs that a worker is taking. Drained by
     /// `settle_shell_agents`.
     pub(super) shell_looks: super::shell_agents::Looks,
-    /// Where the switcher's closed rows land (`spawn_closed_rows`).
-    /// Drained by `apply_closed_rows`, which keeps only the rows for
-    /// `latest.closed_rows`, the switcher opened last.
-    pub(super) closed_rows_results: Landing<super::recently_closed::ClosedRows>,
+    pub(super) closed: super::recently_closed::Closed,
     /// `W l`'s worktrees, read and dated off the loop (`worktree_list`).
     pub(super) worktree_rows: super::worktree_picker::RowReads,
     /// The make menu's Makefile reads.
@@ -666,7 +661,6 @@ impl Runtime {
             clipboard_paste_results: Landing::default(),
             jump_default_results: Landing::default(),
             pane_starts: Landing::default(),
-            closed_starts: std::collections::BTreeMap::new(),
             left_running: Landing::default(),
             capture_starts: Landing::default(),
             capture_start_ids: super::capture_starts::StartIds::default(),
@@ -685,7 +679,7 @@ impl Runtime {
             latest: Latest::default(),
             ignored_events: super::sources::IgnoredEvents::default(),
             shell_looks: super::shell_agents::Looks::default(),
-            closed_rows_results: Landing::default(),
+            closed: super::recently_closed::Closed::default(),
             makefile_reads: super::make_menu::MakefileReads::default(),
             worktree_rows: super::worktree_picker::RowReads::default(),
             clipboard_copy_results: Landing::default(),

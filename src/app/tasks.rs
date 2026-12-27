@@ -494,7 +494,11 @@ impl App {
         let pane = Pane::adopt_on(thread, task.host, parser, wake);
         let mut info = TabInfo::new(&cmd, &cwd);
         info.relabel(&label);
-        let resume = self.give_kept_resume(id, &mut info);
+        let kept = self.runtime.background_tasks.resumes.remove(&id);
+        let to_do = kept.as_ref().map_or("", resumes::Kept::to_do);
+        if let Some(kept) = kept {
+            kept.give(&mut info);
+        }
         let entry = TabEntry::new(pane, info);
 
         self.state.active_project_mut().focus = state::Focus::Pane;
@@ -507,7 +511,7 @@ impl App {
         self.view.needs_full_repaint = true;
         let shown = crate::pane::tabs::shown_label(&label);
         self.state
-            .flash_info(format!("task #{id} → tab '{shown}'{resume}"));
+            .flash_info(format!("task #{id} → tab '{shown}'{to_do}"));
     }
 
     /// `:pane-to-task` — demote the active pane tab to a background task.

@@ -2,11 +2,52 @@
 //! lapsed lease, silence, refusals), what the jar is told, and severing it
 //! as a crash would.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
-use super::PtyHost;
+use super::{InputWriter, PtyHost, Spawned};
 use crate::pane::PaneWake;
+
+/// What a host keeps of its program's jar.
+pub(super) struct JarFields {
+    pub(super) signals: Option<crate::pane::jar::Signals>,
+    pub(super) snapshots: Option<crate::pane::jar::SnapshotSink>,
+    pub(super) socket: Option<PathBuf>,
+    pub(super) tokens: Option<PathBuf>,
+    pub(super) adoption: Option<crate::pane::jar::Adoption>,
+    pub(super) facts: crate::pane::jar::JarFacts,
+    pub(super) start: Option<crate::pane::jar::Watch>,
+}
+
+/// A jarred program's stand-ins, as a host holds them.
+pub(super) fn jar_parts(
+    j: crate::pane::jar::Jarred,
+) -> anyhow::Result<(Option<JarFields>, Spawned)> {
+    let facts = crate::pane::jar::JarFacts::welcomed(&j);
+    let reader = j.master.try_clone_reader()?;
+    #[cfg(debug_assertions)]
+    if j.signals.is_some() {
+        spyc_jar::panic_at::reached(spyc_jar::panic_at::Point::TuiJarParts);
+        if spyc_jar::panic_at::fails_at(spyc_jar::panic_at::Point::TuiJarPartsErr) {
+            anyhow::bail!("a failure at tui.jar-parts.err, as asked");
+        }
+    }
+    let input = if j.is_final() {
+        InputWriter::nowhere()
+    } else {
+        InputWriter::with_replies(j.master.take_writer()?, Some(j.replies), facts)?
+    };
+    let fields = JarFields {
+        signals: j.signals,
+        snapshots: j.snapshots,
+        socket: j.socket,
+        tokens: j.tokens,
+        adoption: j.adoption,
+        facts,
+        start: j.start,
+    };
+    Ok((Some(fields), (j.master, reader, input, j.child)))
+}
 
 impl PtyHost {
     /// A host around a program already running in a jar, or a stand-in's.
@@ -19,7 +60,7 @@ impl PtyHost {
         } else {
             Some(Self::reads()?)
         };
-        let (jar, spawned) = super::jar_parts(j)?;
+        let (jar, spawned) = jar_parts(j)?;
         let mut host = Self::running(reads, spawned, size, false);
         if let Some(jar) = jar {
             host.set_jar(jar);

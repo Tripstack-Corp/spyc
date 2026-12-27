@@ -46,11 +46,16 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 58] = [
+    const SHORTER: [(&str, &str, &str); 59] = [
         (
             "src/pane/jar/kitty_owner.rs",
             "STOP_SHOWS",
             "a stop its jar has sent to show in the program: running out, the tab reads as running, as its program does",
+        ),
+        (
+            "src/pane/jar/kitty_owner.rs",
+            "STOP_POLL",
+            "how often a take-back looks whether its program has stopped, not a wait",
         ),
         (
             "src/pane/jar/attach/takeover.rs",

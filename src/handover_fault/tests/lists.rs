@@ -222,6 +222,12 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
         "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
     ),
     (
+        "src/pane/tabs.rs",
+        "replace_at",
+        "sever_jar",
+        "severs only a connection whose lease has ended: its jar has let this spyc go already",
+    ),
+    (
         "src/pane/pty_host/reader.rs",
         "ring",
         "upgrade",
@@ -555,8 +561,8 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     (
         "src/pane/closes.rs",
         "end_off_loop",
-        false,
-        "ends a closed tab's or capture's program, through its jar if it has one; a jar a handover let go is severed first, so it ends nothing of the session's",
+        true,
+        "ends a closed tab's or capture's program, through its jar if it has one; a jar a handover let go is severed first, so it ends nothing of the session's. The write is the start mark of a jar whose lease ended before the close, saying it is asked (`start_mark::asking`)",
     ),
     (
         "src/pane/closes.rs",

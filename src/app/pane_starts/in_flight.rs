@@ -116,7 +116,7 @@ impl App {
         }
         let stands = |e: &&crate::pane::TabEntry| e.pane.stands_in_for(&start.start);
         let mut tabs = self.runtime.every_tab_set().flat_map(|(_, t)| t.tabs());
-        let closed = || Some(&self.runtime.closed_starts.get(&start.tab)?.forget);
+        let closed = || Some(&self.runtime.closed.starts.get(&start.tab)?.forget);
         let forget = (tabs.find(stands).map(|e| &e.pane.host.forget)).or_else(closed)?;
         if let Some(left) = forget.left_to_end().filter(|left| left.program.is_some()) {
             return Some(Began {
@@ -152,7 +152,7 @@ impl App {
                 )
             })
             .collect();
-        self.runtime.closed_starts.extend(starting);
+        self.runtime.closed.starts.extend(starting);
     }
 
     /// `saved`, a project closed here, with each tab it caught starting named
@@ -161,14 +161,14 @@ impl App {
         &mut self,
         mut saved: SavedProject,
     ) -> Result<SavedProject, String> {
-        let starts = &self.runtime.closed_starts;
+        let starts = &self.runtime.closed.starts;
         let waits = |t: &&SavedTab| starts.get(&t.pane_id).is_some_and(|s| s.began.is_none());
         if let Some(tab) = saved.tabs.iter().find(waits) {
             return Err(spyc_jar::clean::shown_name(&tab.label));
         }
         for tab in &mut saved.tabs {
             if let Some(began) =
-                (self.runtime.closed_starts.remove(&tab.pane_id)).and_then(|start| start.began)
+                (self.runtime.closed.starts.remove(&tab.pane_id)).and_then(|start| start.began)
             {
                 began.name(tab);
             }
@@ -180,7 +180,7 @@ impl App {
     /// for the project its tab was closed with.
     pub(super) fn end_closed_start(&mut self, start: PaneStart) {
         let began = self.began(&start);
-        if let Some(closed) = self.runtime.closed_starts.get_mut(&start.tab) {
+        if let Some(closed) = self.runtime.closed.starts.get_mut(&start.tab) {
             closed.began.clone_from(&began);
             if let Some(began) = began {
                 let projects = self.state.closed_projects.iter_mut();
@@ -189,7 +189,7 @@ impl App {
                     began.name(tab);
                 }
             } else {
-                self.runtime.closed_starts.remove(&start.tab);
+                self.runtime.closed.starts.remove(&start.tab);
             }
         }
         self.end_unwanted_start(start.pane, start.left);
