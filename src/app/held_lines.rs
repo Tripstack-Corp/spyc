@@ -1,6 +1,7 @@
-//! Lines pasted at a program that would run them, or cut a long one, held until it
-//! asks for paste marks or is at its prompt (`pane::held_paste`, #2635): what the tab's own line says of them, the
-//! two chords that send or drop them now, and what leaving the tab says.
+//! Lines pasted at a program that would run them, or cut a long one, held until
+//! it asks for paste marks or is at its prompt (`pane::held_paste`, #2635): what
+//! the tab's own line says of them, the two chords that send or drop them now,
+//! and what leaving the tab says.
 //!
 //! It is no question. One that took the keyboard would be answered by a key
 //! meant for the shell, the `y` of `yarn` or an Enter, so the lines wait and

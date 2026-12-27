@@ -49,9 +49,18 @@ fn longest(text: &[u8], so_far: usize) -> usize {
     lines.fold(first, usize::max)
 }
 
+/// Whether `bytes` are text for a line, not a key's or a mouse's sequence, nor a
+/// marked paste, which only a program with its terminal raw asks for.
+fn is_text(bytes: &[u8]) -> bool {
+    bytes.first() != Some(&0x1b)
+}
+
 impl Pane {
     /// Note `bytes`, about to be sent.
     pub(super) fn note_line(&mut self, bytes: &[u8]) {
+        if !is_text(bytes) {
+            return;
+        }
         // An Enter, `^c` and `^u` leave none of the line.
         let ends = |b: &u8| matches!(b, b'\n' | b'\r' | 0x03 | 0x15);
         let line = &mut self.line;
@@ -67,7 +76,7 @@ impl Pane {
 
     /// Say that `text`, about to be sent, may be cut, if it may.
     pub(super) fn say_if_cut(&mut self, text: &[u8]) {
-        if self.is_long(text) && self.host.reads_by_the_line() {
+        if is_text(text) && self.is_long(text) && self.host.reads_by_the_line() {
             self.note_input(format!(
                 "the tab's program reads by the line: its terminal may have cut what was sent, a \
                  line of over {MOST} bytes, and lost its Enter"
@@ -95,9 +104,9 @@ impl Pane {
     /// aren't text put on a prompt.
     fn long_text<'a>(&self, held: &'a Held) -> Option<&'a [u8]> {
         let text = match held {
-            Held::Bytes(bytes) => bytes,
+            Held::Bytes(bytes) if is_text(bytes) => bytes,
             Held::Paste(text, _) | Held::Lines(text, _) => text.as_bytes(),
-            Held::Key(_) | Held::Pipe(_) => return None,
+            Held::Key(_) | Held::Bytes(_) | Held::Pipe(_) => return None,
         };
         self.is_long(text).then_some(text)
     }
