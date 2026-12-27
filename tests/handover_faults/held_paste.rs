@@ -12,7 +12,7 @@ const SCREEN: (usize, usize) = (30, 120);
 const LINES: &[u8] = b"\x1b[200~echo one >> $RAN\necho two >> $RAN\n\x1b[201~";
 
 /// Programs that leave a terminal's paste marks to whoever comes next.
-const STAND_INS: [(&str, &str); 4] = [
+const STAND_INS: [(&str, &str); 5] = [
     // A far shell that asks for them, its connection then lost.
     (
         "ssh",
@@ -22,6 +22,11 @@ const STAND_INS: [(&str, &str); 4] = [
     ("killed", "printf '\\033[?2004h'; kill -9 $$"),
     // On and off in one write.
     ("blink", "printf '\\033[?2004h\\033[?2004l'"),
+    // On, and off again later, with nothing typed between.
+    (
+        "early",
+        "printf '\\033[?2004hstarting'; read x < $GO; printf '\\033[?2004lstarted'; read x < $ON",
+    ),
     // A job behind the shell, once it is let go.
     ("late", "read x < $ON; printf '\\033[?2004hasked behind'"),
 ];
@@ -279,6 +284,31 @@ fn asked_behind(jars: bool) {
     sh.shows("dropped 2 lines");
     sh.is_back(2);
     sh.holds("after a job behind asked");
+    sh.quit();
+}
+
+/// A program's own marks, on for its start alone, are seen as its output comes
+/// and not only as something is sent: a paste after them waits.
+#[test]
+fn marks_on_for_a_start_alone_let_nothing_in() {
+    on_for_a_start(true);
+}
+
+#[test]
+fn marks_on_for_a_start_alone_let_nothing_in_without_a_jar() {
+    on_for_a_start(false);
+}
+
+fn on_for_a_start(jars: bool) {
+    let _turn = Turn::take();
+    let sh = Shell::open(jars, "/bin/bash --norc", "");
+    sh.shows("bash-3.2$");
+    sh.a.type_keys(b"$BIN/early\r");
+    sh.shows("starting");
+    sh.lets_go("go");
+    sh.shows("started");
+    sh.holds("a program whose marks are off by now");
+    sh.lets_go("on");
     sh.quit();
 }
 
