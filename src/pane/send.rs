@@ -225,6 +225,11 @@ impl Pane {
         !self.held_input.held.is_empty()
     }
 
+    /// Whether a key sent now would wait here.
+    pub(crate) const fn would_hold_a_key(&self) -> bool {
+        self.starting || self.early.is_some() || self.holds_input()
+    }
+
     /// The bytes [`Self::undelivered_input`] counts, when the user wasn't told
     /// of that many as the tab was to move; told by this.
     pub(crate) fn undelivered_unsaid(&self) -> Option<usize> {
