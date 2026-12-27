@@ -367,6 +367,42 @@ fn a_copys_remote_tab_names_no_jar_of_the_originals() {
     });
 }
 
+/// `:start-held` in a copy starts a remote tab on its own host, which the
+/// question names, and counts it as started.
+#[test]
+fn start_held_starts_a_copys_remote_tab_on_its_host() {
+    let Some(scene) = Scene::new("rt-held") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        let first = scene.tab(&mut app);
+        let (_, tab) = saved(&mut app);
+        let mut copy = scene.app();
+        assert!(copy.restore_far_tab(&tab, Some("another-spyc"), false));
+        let _ = copy.dispatch_command("start-held");
+        let mut rows = Vec::new();
+        if let Mode::Prompting(p) = &copy.state.mode
+            && let PromptKind::StartHeld { tabs, .. } = &p.kind
+        {
+            rows.extend(tabs.iter().map(|t| t.row.clone()));
+        }
+        copy.note_frame_drawn(copy.runtime.inputs_handled);
+        copy.runtime.inputs_handled += 1;
+        copy.handle_key(key('y')).expect("answer y");
+        let said = copy.flash_text().unwrap_or_default().to_owned();
+        lands_jarred(&mut copy);
+        let second = scene.start(2);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(rows[0].contains("may still run on rt-held"), "{rows:?}");
+        assert_eq!(said, "start-held: starting 1 held tab");
+        assert!(alive(first) && alive(second), "the original was ended");
+        copy.close_active_tab_now();
+        copy.see_closes_out("test");
+        scene.close(&mut app);
+    });
+}
+
 /// A handed-over tab whose program ran and has gone, nothing left that names
 /// it, isn't started: a handover starts nothing.
 #[test]

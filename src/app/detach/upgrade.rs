@@ -83,7 +83,8 @@ impl App {
     pub(in crate::app) fn accept_upgrade(&mut self, ask: u64) -> crate::mcp_cmd::McpResponse {
         use crate::mcp_cmd::McpResponse;
         // A question would go unanswered: no terminal need be attached.
-        let refused = (self.upgrade_refusal())
+        let refused = (self.leaves_already())
+            .or_else(|| self.upgrade_refusal())
             .or_else(|| self.unwritten_archives())
             .or_else(|| self.files_cut_short())
             .or_else(|| self.unread_input());
@@ -116,17 +117,38 @@ impl App {
             return Some("the session has no name".into());
         }
         if self.runtime.own_jar.is_some() {
-            return (self.would_end_in_place()).or_else(|| self.upgrade_too_soon());
+            return (self.would_end_in_place())
+                .or_else(|| self.upgrade_too_soon())
+                .or_else(|| self.closed_start_goes());
         }
-        self.unjarred()
-            .map(|what| what.said(" and would end with spyc", "; try again in a moment"))
+        self.cant_go_now()
             .or_else(|| self.not_in_its_conversation())
+    }
+
+    /// Why a handover asked for from elsewhere can't start now: what would end
+    /// with spyc, or a start under way, which only a `^d` here waits for as
+    /// long as it takes.
+    pub(in crate::app) fn cant_go_now(&mut self) -> Option<String> {
+        self.open_in_front()
+            .or_else(|| {
+                let what = self.unjarred()?;
+                Some(what.said(" and would end with spyc", "; try again in a moment"))
+            })
+            .or_else(|| self.closed_start_goes())
     }
 
     /// Why an upgrade in place is refused, when it would end something.
     pub(super) fn would_end_in_place(&mut self) -> Option<String> {
-        self.ends_in_place()
-            .map(|what| what.said(" and would end", ""))
+        self.open_in_front()
+            .or_else(|| Some(self.ends_in_place()?.said(" and would end", "")))
+    }
+
+    /// Why a session isn't let go while a closed tab's start goes on.
+    pub(in crate::app) fn closed_start_goes(&self) -> Option<String> {
+        let what = self.closed_start()?;
+        Some(format!(
+            "{what}'s start hasn't ended; try again in a moment"
+        ))
     }
 
     /// Why an upgrade in place, in spyc's own jar, must wait: the new image

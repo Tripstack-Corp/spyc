@@ -47,7 +47,7 @@ No silence counts as gone: a hung SSH link, a sleeping computer and a user who
 types nothing look the same from here. So with the terminal there only
 `spyc attach -d` takes the session, by a request to its spyc
 (`mcp::let_go`), which hands over as `^d` does and refuses what `^d` would
-ask about. The request is acted on or withdrawn, never both: an asker told
+ask about or wait for. The request is acted on or withdrawn, never both: an asker told
 that the loop didn't answer has it withdrawn, so no spyc detaches later, once
 its editor is closed. A spyc in no session jar has no jar to check a token, so
 it makes one of its own, compares with its copy in memory and refuses the four
@@ -270,8 +270,9 @@ then the tab waits instead of saying who owns it. The spyc a `:detach` leaves
 runs on, and owns a moved jar again only through an `:attach`, which has the
 moved spyc let its jars go first. An `:upgrade` in the session's own jar drops
 the pid: the binary installed may be an older build, and is run with none of
-these flags. So it is refused while a tab or task is still being taken back
-from its jar and a spyc the session came from runs (`App::upgrade_too_soon`),
+these flags. So it waits (`app/detach/start_wait.rs`), and `spyc/upgrade` is
+refused after a moment, while a tab or task is still being taken back from its
+jar and a spyc the session came from runs (`App::upgrade_too_soon`),
 or the new image would read a jar that spyc still names as another's and leave
 the tab detached (#2153). Once that spyc has gone the new image knows it for
 gone, so a jar that never answers holds no upgrade up.
@@ -289,7 +290,13 @@ another name. A jar that never answers is waited for with no time limit:
 after a few seconds `^d` says so, and `^d` again ends the start's own jar by
 its pid. Read from a clock instead, a slow welcome, or a jar that bound and
 died before its welcome, was called another session's, and `^d` renamed away
-for nothing. Every start in a sessions
+for nothing. For a `^d` that waited for a tab (`app/detach/at_work.rs`), input
+read while that jar starts is kept and ends the start the same way. Its jar
+running, the worker asks the loop before it lets go of it
+(`StartNotes::keeps`), and the loop looks for input and leaves in one step: no
+later look could end a jar whose spyc had begun to take tabs. Ended then, the
+start returns once the spyc in that jar has gone, so the save this one makes
+next is the last. Every start in a sessions
 directory holds `starting.lock`, a `flock`, from its look at the
 name until then. Two `^d` under one name at once each found the name free,
 each saved its token over the other's, and each took the jar that bound first

@@ -693,6 +693,7 @@ mod tests {
             can_fork: false,
             fork_source: false,
             exited: true,
+            held: false,
         }));
         assert!(
             rows.iter()

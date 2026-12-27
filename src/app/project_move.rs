@@ -154,11 +154,10 @@ impl App {
     /// not back in its conversation, or what a tab's program hasn't read.
     pub(super) fn what_cant_move(&mut self, id: ProjectId) -> Option<String> {
         self.in_project(id, |app| {
-            let project = app.runtime.project_mut();
-            if project.top_overlay.is_some() || project.top_overlay_right.is_some() {
-                return Some("its editor would end; quit it first".into());
+            if let Some(open) = app.open_in_front_of(id) {
+                return Some(open);
             }
-            let tabs = project.pane_tabs.as_mut()?.tabs_mut();
+            let tabs = app.runtime.project_mut().pane_tabs.as_mut()?.tabs_mut();
             if let Some(e) = tabs
                 .iter()
                 .find(|e| e.pane.starting() && !e.waits_for_its_host())
@@ -711,6 +710,9 @@ impl App {
 
     /// What would end, or not come along, if this spyc let its session go.
     fn what_cant_be_released(&mut self) -> Option<String> {
+        if let Some(open) = self.open_in_front() {
+            return Some(open);
+        }
         if let Some(what) = self.unjarred() {
             return Some(what.said(" and would end", ""));
         }
@@ -722,7 +724,8 @@ impl App {
             }
         }
         // No one need be at this spyc's terminal to answer a question.
-        self.unwritten_archives()
+        (self.closed_start_goes())
+            .or_else(|| self.unwritten_archives())
             .or_else(|| self.files_cut_short())
             .or_else(|| self.unread_in_jars())
     }

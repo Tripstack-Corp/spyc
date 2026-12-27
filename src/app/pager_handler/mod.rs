@@ -326,7 +326,8 @@ impl App {
 
     /// Spawn `cmd` as a top-overlay editor/`$PAGER` PTY (overlay geometry,
     /// focused listing dir as cwd) and install it into the focused column's
-    /// slot, then focus it. The right column (`b`) uses its own
+    /// slot, then focus it; `shows` is the file it opens, as the user knows it.
+    /// The right column (`b`) uses its own
     /// `top_overlay_right` slot so it coexists with a `V`/`D` in `a`; both
     /// auto-dismiss on exit. Shared by `V` (`edit_in_pane`), `D` on a huge file,
     /// and the in-pager `v` editor handoff.
@@ -334,7 +335,7 @@ impl App {
     /// Inside an archive the cwd is the directory holding it, not the staged
     /// copy's: the editor is handed that copy by its absolute path, and a file
     /// it writes beside it in spyc's staging tree is no member.
-    pub(super) fn spawn_top_overlay(&mut self, cmd: &str) {
+    pub(super) fn spawn_top_overlay(&mut self, cmd: &str, shows: &std::path::Path) {
         // The column `install_overlay_pty` puts it in.
         let size = self.overlay_start_size(Some(if self.overlay_targets_right() {
             state::Side::Right
@@ -344,7 +345,10 @@ impl App {
         let cwd = self.state.cur_real_dir().to_path_buf();
         let wake = self.make_pane_wake();
         match self.overlay_pane(cmd, size, &cwd, wake) {
-            Ok(p) => self.install_overlay_pty(p),
+            Ok(p) => {
+                let name = shows.file_name().unwrap_or(shows.as_os_str());
+                self.install_overlay_pty(p, name.to_string_lossy().into_owned());
+            }
             Err(e) => self.state.flash_error(format!("spawn: {e:#}")),
         }
     }
@@ -380,11 +384,13 @@ impl App {
         )
     }
 
-    pub(super) fn install_overlay_pty(&mut self, p: Pane) {
+    fn install_overlay_pty(&mut self, p: Pane, shows: String) {
         if self.overlay_targets_right() {
             self.runtime.project_mut().top_overlay_right = Some(p);
+            self.runtime.project_mut().overlay_shows.1 = shows;
         } else {
             self.runtime.project_mut().top_overlay = Some(p);
+            self.runtime.project_mut().overlay_shows.0 = shows;
             // Interactive overlay (editor / pager): on exit, return to spyc
             // immediately rather than holding a "press any key" frame.
             self.view.project_mut().overlay_auto_dismiss = true;
@@ -656,7 +662,7 @@ impl App {
             argv.join(" "),
             shell::shell_quote(&path.display().to_string()),
         );
-        self.spawn_top_overlay(&cmd);
+        self.spawn_top_overlay(&cmd, path);
     }
 
     /// `D` — open the cursor file in spyc's in-app pager mounted in
@@ -912,6 +918,6 @@ impl App {
             return;
         }
         let cmd = format!("{} {}", argv.join(" "), file_view::quoted_for_pager(path));
-        self.spawn_top_overlay(&cmd);
+        self.spawn_top_overlay(&cmd, path);
     }
 }
