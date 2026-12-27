@@ -43,6 +43,7 @@ pub mod launch_env;
 pub mod modes;
 pub mod paste;
 pub mod pty_host;
+mod runs_input;
 mod scroll;
 mod send;
 pub mod unread;

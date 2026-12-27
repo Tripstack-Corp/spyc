@@ -15,11 +15,11 @@
 //! its pastes go by its mode, on or off, as in any terminal: what a shell runs
 //! turns the marks off and reads its own input.
 
-use std::path::Path;
 use std::time::Instant;
 
 use super::Pane;
 use super::pty_host::ProgramEnd;
+use super::runs_input::runs_its_input;
 use super::send::Held;
 
 /// What a tab still starting says of what is typed at it.
@@ -50,38 +50,6 @@ pub struct PasteQuestion {
     pub since: Instant,
     /// The lines held.
     pub lines: usize,
-}
-
-/// Whether what `command` starts runs the lines it reads: a shell with no
-/// command of its own, one on another machine or as another user, or an
-/// agent, which takes each line as a prompt.
-pub(super) fn runs_its_input(command: &str) -> bool {
-    if crate::shell::command_is_shell(command) {
-        return !given_a_command(command);
-    }
-    let program = crate::shell::program_word(command)
-        .and_then(|word| Path::new(word).file_name())
-        .and_then(|name| name.to_str());
-    program.is_some_and(|name| matches!(name, "mosh" | "su") || crate::remote::ssh::is_ssh(name))
-        || crate::agent::detect(command).kind() != crate::state::sessions::AgentKind::Other
-}
-
-/// Whether a shell's `command` hands it what to run (`sh -c '…'`, `bash -lc`,
-/// `sh run.sh`), so that it runs none of the pane's input itself.
-fn given_a_command(command: &str) -> bool {
-    let program = crate::shell::program_word(command);
-    let mut words = (command.split_whitespace()).skip_while(|word| Some(*word) != program);
-    words.next();
-    while let Some(word) = words.next() {
-        match word {
-            // The option's own value, no script.
-            "--rcfile" | "--init-file" | "-o" | "+o" | "-O" | "+O" => drop(words.next()),
-            _ if word.starts_with("--") || word.starts_with('+') => {}
-            _ if word.starts_with('-') && !word.contains('c') => {}
-            _ => return true,
-        }
-    }
-    false
 }
 
 /// The lines in `text`, however they end.
@@ -192,64 +160,7 @@ impl Pane {
 
 #[cfg(test)]
 mod tests {
-    use super::{lines_of, runs_its_input};
-
-    #[test]
-    fn a_shell_runs_what_it_reads_unless_it_is_given_a_command() {
-        for command in [
-            "",
-            "zsh",
-            "/bin/sh",
-            "bash -l",
-            "FOO=1 zsh -i",
-            "bash --rcfile notes -o noclobber",
-            "ssh host",
-            "claude",
-        ] {
-            assert!(runs_its_input(command), "{command:?}");
-        }
-        for command in [
-            "cat",
-            "sh -c 'exec cat'",
-            "FOO=1 bash -lc cat",
-            "sh run.sh",
-            "vim notes.txt",
-        ] {
-            assert!(!runs_its_input(command), "{command:?}");
-        }
-    }
-
-    /// The shell is found behind the words in front, in quotes, and where a
-    /// program runs it for the user elsewhere.
-    #[test]
-    fn a_shell_is_found_behind_the_words_in_front() {
-        let runs = "exec zsh|exec -a name zsh|exec $SHELL|env zsh|env -u A B=1 zsh|nice zsh|\
-                    nice -n 5 zsh|arch -arm64 zsh|arch -arch arm64 zsh|time caffeinate -i zsh|\
-                    sudo -s|sudo -i|sudo -u me -i|sudo su -|sudo zsh|doas zsh|doas -s|\
-                    cd /tmp && zsh|cd '/a && b'; exec zsh|FOO='a b' zsh|'/bin/zsh'|\
-                    \"/opt/my shells/zsh\" -l|bash -s one|bash -eo pipefail|bash --rcfile=x|\
-                    zsh -o vi|zsh --emulate sh|fish -C 'set x 1'|fish --init-command 'set x 1'|\
-                    bash -ic 'x; exec bash'|rbash|nu|pwsh -NoLogo|xonsh|tmux|\
-                    docker exec -it box bash|podman run -it --rm box sh|\
-                    docker compose exec web sh|kubectl exec -it pod -- bash|\
-                    ssh -p 22 -t host|/usr/bin/ssh host|ssh host zsh|autossh -M 0 host|\
-                    mosh host|et host|su - me|su me -c zsh|exec claude|env A=1 codex";
-        let doesnt = "ssh host 'cat > file'|ssh host vim x|ssh -N host|ssh -L 1:h:2 -N host|\
-                      su me -c vim|sudo vim x|sudo -u me cat|zsh run.zsh|bash -x run.sh|\
-                      bash < run.sh|env|env FOO=1|env vim|exec cat|cd /tmp && vim x|\
-                      echo zsh|vim zsh|claude -p hello|claude --print hi|codex exec hi|\
-                      codex -m o3 exec hi|docker exec box ls|docker exec -it box vim x|\
-                      pwsh -Command ls|nu -c ls|mosh host -- vim";
-        let mut wrong = Vec::new();
-        for (wanted, commands) in [(true, runs), (false, doesnt)] {
-            let commands = commands.split('|').map(str::trim);
-            wrong.extend(commands.filter(|c| runs_its_input(c) != wanted));
-        }
-        // What a pipe feeds reads that, not the pane.
-        let piped = ["cat notes | sh", "FOO=1 cat notes | zsh"];
-        wrong.extend(piped.into_iter().filter(|c| runs_its_input(c)));
-        assert_eq!(wrong, Vec::<&str>::new(), "each read the other way");
-    }
+    use super::lines_of;
 
     #[test]
     fn lines_are_counted_however_they_end() {
