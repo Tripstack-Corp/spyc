@@ -104,9 +104,10 @@ impl App {
     }
 
     /// Why `:upgrade` can't start now, as [`Self::upgrade`] would find: no
-    /// newer spyc installed, a session with no name, or a tab, capture or task
-    /// outside a jar; outside a session jar of its own, one whose jar is still
-    /// starting too, and in one, [`Self::upgrade_too_soon`].
+    /// newer spyc installed, a session with no name, a tab, capture or task
+    /// outside a jar, or a `/resume` still to be typed; outside a session jar of
+    /// its own, one whose jar is still starting too, and in one,
+    /// [`Self::upgrade_too_soon`].
     fn upgrade_refusal(&mut self) -> Option<String> {
         let (newer, now) = self.newer_install();
         if !newer {
