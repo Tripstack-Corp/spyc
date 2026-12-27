@@ -134,13 +134,23 @@ fn tabs_saved_by(world: &World, pid: i32) -> Vec<serde_json::Value> {
 }
 
 /// Wait for spyc `pid` to have saved a session of `tabs` tabs, none of them
-/// starting: whatever it was to start has started.
+/// starting: whatever it was to start has started. A tab still being taken back
+/// is saved as running too, so each that runs is that spyc's own by now.
 fn came_back(world: &World, pid: i32, tabs: usize) {
+    let own = |tab: &serde_json::Value| {
+        let jar = tab["jar_socket"].as_str().map(Path::new);
+        jar.is_some_and(|jar| pid_of(jar, "owner_pid") == Some(pid))
+    };
     eventually(
         &format!("spyc {pid} has its {tabs} tabs back, none starting"),
         || {
-            let states = states_saved_by(world, pid);
-            states.len() == tabs && states.iter().all(|s| s == "running" || s == "ended")
+            let saved = tabs_saved_by(world, pid);
+            let (running, rest): (Vec<_>, Vec<_>) =
+                (saved.iter()).partition(|t| t["program_state"] == "running");
+            saved.len() == tabs
+                && rest.iter().all(|t| t["program_state"] == "ended")
+                && ready::tabs_landed(world, pid) >= running.len()
+                && running.into_iter().all(own)
         },
         || {
             let (states, noted) = (states_saved_by(world, pid), noted_by(world, pid));

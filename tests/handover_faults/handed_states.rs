@@ -69,11 +69,6 @@ fn typed_as_taken_back(world: &World) -> (i32, PathBuf, Terminal, PathBuf, detac
     );
     let silent = detach_window::Stopped::jars(std::slice::from_ref(&jar));
     drop(stalled);
-    eventually(
-        "spyc takes the tab back",
-        || saved_tabs(world)[0]["program_state"] == "starting",
-        || format!("{:?}", saved_tabs(world)),
-    );
     let terminal = Terminal::attach(world, &socket);
     terminal.type_keys(b"\x011");
     eventually(

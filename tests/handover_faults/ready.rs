@@ -106,7 +106,7 @@ pub fn left_session(world: &World, landing: &Path) -> (String, i32, Vec<PathBuf>
 /// How many of spyc `pid`'s tabs have landed on its loop, their stand-ins
 /// replaced: each says so in its event log as it lands, started or taken
 /// back from its jar.
-fn tabs_landed(world: &World, pid: i32) -> usize {
+pub fn tabs_landed(world: &World, pid: i32) -> usize {
     noted_by(world, pid)
         .iter()
         .filter(|l| l.contains("tab started: ") || l.contains(": taken back from its jar"))
