@@ -7,6 +7,7 @@ use super::resaved::{SAVED, badge, noticed, save, save_in_a_new_folder, text, wr
 use super::*;
 use crate::app::archive_ops::MaterializeThen;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, chown, symlink};
+use std::time::Duration;
 
 const AGAIN: &str = "and saved again\n";
 
@@ -226,7 +227,7 @@ fn a_write_of_an_archive_inside_a_watched_one_is_a_change_to_that_one() {
                 };
                 let written = run_archive_op(op);
                 // Each wake of the watch, before the write's own.
-                while (woken.recv_timeout(std::time::Duration::from_millis(300))).is_ok() {
+                while (woken.recv_timeout(Duration::from_millis(300))).is_ok() {
                     app.settle_archive_edits();
                 }
                 app.file_archive_outcome(written);
@@ -234,6 +235,14 @@ fn a_write_of_an_archive_inside_a_watched_one_is_a_change_to_that_one() {
                 settle(app, more);
             }
             app.scan_archive_edits();
+            // The watch may name it later still, and spyc settles that wake too.
+            let mut late = crate::patience::Patience::new("the watch to name the write");
+            while badge(app, &outer) != "~1" {
+                late.tick(|| format!("{name}: {:?}", app.flash_text()));
+                if woken.recv_timeout(Duration::from_millis(10)).is_ok() {
+                    app.settle_archive_edits();
+                }
+            }
             assert_eq!(badge(app, &outer), "~1", "{name}: {:?}", app.flash_text());
         });
     }
