@@ -340,8 +340,10 @@ pub fn undone(op: &ArchiveOp) -> Box<dyn FnOnce(String) -> ArchiveOutcome + Send
                 }
             })
         }
-        ArchiveOp::Materialize { entry, .. } => none_extracted(entry.inner.clone()),
-        ArchiveOp::MaterializeMany { .. } => none_extracted("archive".to_string()),
+        ArchiveOp::Materialize { entry, .. } => none_extracted(entry.inner.clone(), None),
+        ArchiveOp::MaterializeMany { picks, .. } => {
+            none_extracted("archive".to_string(), picks.clone())
+        }
         ArchiveOp::Write { index, .. } => {
             let archive = index.archive.clone();
             Box::new(move |error| ArchiveOutcome::WriteFailed { archive, error })
@@ -351,10 +353,14 @@ pub fn undone(op: &ArchiveOp) -> Box<dyn FnOnce(String) -> ArchiveOutcome + Send
     }
 }
 
-fn none_extracted(what: String) -> Box<dyn FnOnce(String) -> ArchiveOutcome + Send> {
+fn none_extracted(
+    what: String,
+    picks: Option<Box<WorkedOn>>,
+) -> Box<dyn FnOnce(String) -> ArchiveOutcome + Send> {
     Box::new(move |why| ArchiveOutcome::MaterializeFailed {
         error: format!("{what}: {why}"),
         staged: Vec::new(),
+        picks,
     })
 }
 

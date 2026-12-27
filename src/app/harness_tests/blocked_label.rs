@@ -744,10 +744,10 @@ fn files_under(dir: &std::path::Path) -> Vec<(std::path::PathBuf, String)> {
 /// log says what kind of thing it was, and for which tool.
 #[test]
 fn with_detail_on_it_is_shown_and_never_kept() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let state = tmp.path().join("state");
     crate::state::with_state_root(&state, || {
-        let mut app = detailed_claude(tmp.path());
+        let mut app = detailed_claude(&tmp, tmp.path());
         app.state.session_name = Some("QUIET_NAME".into());
         app.start_event_log();
         let input = json!({"description":"private-description"});
@@ -797,9 +797,9 @@ fn with_detail_on_it_is_shown_and_never_kept() {
 /// holds neither.
 #[test]
 fn a_ping_from_another_project_keeps_no_detail() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
-        let mut app = detailed_claude(tmp.path());
+        let mut app = detailed_claude(&tmp, tmp.path());
         let (asking, other) = (app.state.active, tmp.path().join("other"));
         app.state.active_project_mut().config.notify.visual = true;
         std::fs::create_dir(&other).unwrap();

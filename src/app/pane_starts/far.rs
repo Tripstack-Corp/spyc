@@ -8,6 +8,7 @@ use super::{
     A_LAPSED_TAB, App, END_WAIT, Earlier, Pane, PaneStart, ProjectId, Wake, jar, place_while,
     spawn_worker,
 };
+use crate::pane::in_hand::ParserThread;
 use crate::pane::jar::bytes_of;
 use crate::pane::jar::remote::{FarStart, FarTab, Why};
 
@@ -56,17 +57,18 @@ fn run_far_tab(
     command: &str,
     size: (u16, u16),
     watch: &jar::Watch,
-) -> anyhow::Result<jar::Jarred> {
-    let started = place_while(tab.place.as_ref(), watch).and_then(|place| {
-        FarStart {
+) -> anyhow::Result<(ParserThread, jar::Jarred)> {
+    // Had before anything is asked of the host, as a local tab's is.
+    let started = ParserThread::start().and_then(|thread| {
+        let start = FarStart {
             tab,
             reason: why,
             command,
             size,
-            place,
+            place: place_while(tab.place.as_ref(), watch)?,
             watch: Some(watch),
-        }
-        .run_far_start()
+        };
+        Ok((thread, start.run_far_start()?))
     });
     started.or_else(|e| {
         if !watch.wanted() || !tab.jar().may_run() {
@@ -77,7 +79,8 @@ fn run_far_tab(
              again; ^a x ends it, if it can, and closes this tab.",
             tab.host
         );
-        Ok(jar::ended(&said, jar::Lost::Held, size))
+        let thread = ParserThread::start()?;
+        Ok((thread, jar::ended(&said, jar::Lost::Held, size)))
     })
 }
 
@@ -191,7 +194,7 @@ impl App {
             results,
             move || {
                 let pane = run_far_tab(&far, why, &command, size, &watch)
-                    .and_then(|jarred| Pane::on_its_host(jarred, size, marked, wake));
+                    .and_then(|(thread, jar)| Pane::on_its_host(thread, jar, size, marked, wake));
                 if pane.is_ok() {
                     crate::pause::at("tab.jar-started");
                 }
