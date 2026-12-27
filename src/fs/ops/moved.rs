@@ -1,34 +1,45 @@
 //! What a move to another disk gives its copy, since a rename would have kept it and the
-//! source is about to go: times, extended attributes (on Linux an ACL is one) and a
-//! folder's mode. A disk may hold none of one kind, or another user's group can't be
-//! given: the copy has all its bytes without, so it isn't an error.
+//! source is about to go: times, extended attributes (on Linux an ACL is one), the group
+//! and a folder's mode. A disk may hold none of one kind, or another user's group can't
+//! be given: the copy has all its bytes without, so it isn't an error. It is never open
+//! to more than its source is.
 //!
-//! `std::fs::copy` gives a file its mode, and on macOS all the rest too.
+//! `std::fs::copy` gives a file its mode, and on macOS its attributes and times too.
 
 use super::mode_for;
+use super::own_source::Copies;
 use rustix::fs::{AtFlags, CWD, Timespec, Timestamps, XattrFlags, utimensat};
 use std::fs::{self, DirBuilder, Metadata, Permissions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _, chown};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-/// Give the file `to`, a copy of `from`, which was as `was` says, what it is without.
-pub(super) fn file(from: &Path, was: &Metadata, to: &Path) {
-    if cfg!(not(target_os = "macos"))
-        && let Ok(now) = fs::metadata(to)
-        && !attributes(from).is_empty()
-    {
+/// A folder made by a move, and the mode it is to have once its source has gone: one
+/// that lets not even its owner write there.
+pub(super) type Closes = (PathBuf, u32);
+
+/// Give the file `to`, a copy of `from`, which was as `was` says, what it is without. One
+/// that `replaces` another has that one's owner, group and mode.
+pub(super) fn file(from: &Path, was: &Metadata, to: &Path, replaces: bool) {
+    let mode = if replaces {
+        fs::metadata(to).map(|now| now.mode() & 0o7777).ok()
+    } else {
+        mode_as(was, to)
+    };
+    if cfg!(not(target_os = "macos")) && !attributes(from).is_empty() {
         // A read-only file takes no attribute from its owner either.
         let _ = fs::set_permissions(to, Permissions::from_mode(0o600));
         give_attributes(from, to);
-        // An ACL brings a mode of its own.
-        let _ = fs::set_permissions(to, now.permissions());
+    }
+    // An ACL brings a mode of its own.
+    if let Some(mode) = mode {
+        let _ = fs::set_permissions(to, Permissions::from_mode(mode));
     }
     times(was, to);
 }
 
 /// Make the folder `to`, a copy of one that is as `was` says. It is no more open than
-/// that one, and takes files until [`folder`] closes it.
+/// that one, and takes files until [`Copies::close`].
 pub(super) fn make_folder(was: &Metadata, to: &Path) -> io::Result<()> {
     if let Some(above) = to.parent() {
         fs::create_dir_all(above)?;
@@ -38,19 +49,42 @@ pub(super) fn make_folder(was: &Metadata, to: &Path) -> io::Result<()> {
 }
 
 /// Give the folder `to`, made by [`make_folder`] and with all in it that it is to have,
-/// what `from` has.
-pub(super) fn folder(from: &Path, was: &Metadata, to: &Path) {
+/// what `from` has. A mode that would close it to a second try is left for later.
+pub(super) fn folder(from: &Path, was: &Metadata, to: &Path, copies: &mut Copies) {
     give_attributes(from, to);
-    let _ = chown(to, None, Some(was.gid()));
-    if let Ok(now) = fs::metadata(to) {
-        let same_group = now.gid() == was.gid();
-        let mut mode = mode_for(was.mode() & 0o777, same_group) | was.mode() & 0o1000;
-        if same_group && now.uid() == was.uid() {
-            mode |= was.mode() & 0o6000;
+    if let Some(mode) = mode_as(was, to) {
+        let _ = fs::set_permissions(to, Permissions::from_mode(mode | 0o700));
+        if mode & 0o700 != 0o700 {
+            copies.closes.push((to.to_path_buf(), mode));
         }
-        let _ = fs::set_permissions(to, Permissions::from_mode(mode));
     }
     times(was, to);
+}
+
+impl Copies {
+    /// Close the folders that were made to be closed: what they are copies of has gone.
+    pub(super) fn close(&mut self) {
+        // One in another comes first, as it was brought first.
+        for (at, mode) in self.closes.drain(..) {
+            let _ = fs::set_permissions(at, Permissions::from_mode(mode));
+        }
+    }
+}
+
+/// Give `to`, new, the group that `was` has, and say which mode it is then to have: that
+/// one's, but no more for another group or as another user than for anyone.
+fn mode_as(was: &Metadata, to: &Path) -> Option<u32> {
+    let _ = chown(to, None, Some(was.gid()));
+    let now = fs::metadata(to).ok()?;
+    let same_group = now.gid() == was.gid();
+    let mut mode = mode_for(was.mode() & 0o777, same_group);
+    if was.is_dir() {
+        mode |= was.mode() & 0o1000;
+    }
+    if same_group && now.uid() == was.uid() {
+        mode |= was.mode() & 0o6000;
+    }
+    Some(mode)
 }
 
 /// Give what is at `to`, a link itself, the times that `was` has.

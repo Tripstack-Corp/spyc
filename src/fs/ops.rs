@@ -225,19 +225,14 @@ fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Resul
         } else {
             fs::create_dir_all(dst).at(dst)?;
         }
-        for entry in fs::read_dir(src).at(src)? {
-            let entry = entry.at(src)?;
-            let child_src = entry.path();
-            let child_dst = dst.join(entry.file_name());
-            copy_tree_recursive(&child_src, &child_dst, copies)?;
-        }
+        let brought = copy_entries(src, dst, copies);
         if made_as_it_was {
-            // What spyc made the files in goes first: it has a place in the folder, which
-            // may be about to close.
+            // What spyc made the files in goes first, as that changes the folder's time.
             copies.apart.leave();
-            moved::folder(src, &md, dst);
+            // After a failure too: the next move finds the folder there, and leaves it.
+            moved::folder(src, &md, dst, copies);
         }
-        return Ok(());
+        return brought;
     }
     copies.sources.not_at(src, dst)?;
     if let Some(what) = special::what(md.file_type()) {
@@ -247,6 +242,15 @@ fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Resul
     copies.one_each(src, dst, |copies| {
         copy_file(src, dst, was, &mut copies.apart)
     })
+}
+
+/// Copy what the folder `src` holds into the folder `dst`.
+fn copy_entries(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
+    for entry in fs::read_dir(src).at(src)? {
+        let entry = entry.at(src)?;
+        copy_tree_recursive(&entry.path(), &dst.join(entry.file_name()), copies)?;
+    }
+    Ok(())
 }
 
 /// Copy the file `src` to `dst`, following a link there. The copy takes the place
@@ -297,11 +301,12 @@ fn copy_file(
         let old = old.as_ref().map(|_| at.as_path());
         kept = kept::as_if_written_into(old, src, &made, kept);
     }
+    let replaces = old.is_some();
     let copied = copied
         .and_then(|()| old.map_or(Ok(()), |old| as_the_old_one(&made, &old, &at)))
         .inspect(|()| {
             if let Some(was) = was {
-                moved::file(src, was, &made);
+                moved::file(src, was, &made, replaces);
             }
         })
         .and_then(|()| take_its_place(&made, &at))
@@ -428,12 +433,15 @@ fn move_tree_by(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
 
 /// Move `src` to `dst` on another disk. What can't be copied keeps all of it.
 fn move_by_copying(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
+    copies.closes.clear();
     copy_tree_by(src, dst, copies)?;
     copies.whole().map_err(|e| {
         let name = in_brief(src.file_name().unwrap_or_default());
         io::Error::new(e.kind(), format!("'{name}' is kept, {e}"))
     })?;
-    copies.sources.remove_moved(src, dst)
+    copies.sources.remove_moved(src, dst)?;
+    copies.close();
+    Ok(())
 }
 
 /// Refuse a copy/move whose destination is the same file as the source,

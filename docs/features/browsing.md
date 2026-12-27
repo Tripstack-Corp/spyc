@@ -308,8 +308,8 @@ Picks feed into file operations and shell commands, where they become
   name is replaced only once the new one is whole: a copy that fails, as on a
   full disk, leaves the old file as it was and no part of the new one. A link
   there stays a link, and the file it leads to is replaced. A link you copy is made
-  again as a link, and replaces nothing: one there that leads to the same place stays,
-  so a `c` that failed part-way can be made again, and anything else there is refused.
+  again as a link, and replaces nothing: one there with the same text stays, as when a
+  `c` that failed part-way is made again, and anything else there is refused.
   A named pipe is made anew and never read. A socket or a device can't be copied: spyc
   brings the rest, names what it left out, `not copied: 'run/app.sock' (a socket)`, and
   keeps what had it picked. A read-only file,
@@ -349,12 +349,13 @@ Picks feed into file operations and shell commands, where they become
   as above if a link there leads back, then a removal. Each source is removed only
   once every file of it has one of its own there: if not, it all stays, and spyc
   says which file and why. A file that another program changes or adds while the
-  source is moved isn't removed. The copy keeps each file's and folder's mode, time and
-  extended attributes, as far as the other disk can hold them; a folder that was there
-  already keeps its own. A folder with a socket or a device in it isn't removed, as
-  those can't be copied. On a disk that ignores case, `Case` and `case`
-  are one name: spyc brings the first and stops at the second, with `c` too, and
-  in a folder.
+  source is moved isn't removed. The copy keeps each file's and folder's mode, group, time
+  and extended attributes, as far as the other disk can hold them and you may set them. On
+  macOS a folder's ACL entries and flags are not kept. A folder that was there already
+  keeps what it has, also when an `M` that failed is made again. A folder with a socket
+  or a device in it isn't removed, as those can't be copied. On a disk that ignores
+  case, `Case` and `case` are one name: spyc brings the first and stops at the second,
+  with `c` too, and in a folder.
 - **R** remove selection (with confirmation). The prompt counts
   files inside any selected directory and surfaces the total
   (`remove 2 file(s) + 1 dir(s) (recursive, 40 file(s))? (y/N):`) so the blast

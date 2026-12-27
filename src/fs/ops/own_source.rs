@@ -9,6 +9,7 @@
 //! ([`Sources::remove_moved`]).
 
 use super::apart::{self, Apart};
+use super::moved::Closes;
 use super::named::Named as _;
 use super::special::{self, LeftOut};
 use super::{in_brief, led_to, reject_self_or_nested};
@@ -42,6 +43,8 @@ pub struct Copies {
     brought: HashMap<Id, PathBuf>,
     /// What it didn't, though nothing failed.
     pub(super) left_out: Vec<LeftOut>,
+    /// The folders that a move is to close at its end.
+    pub(super) closes: Vec<Closes>,
 }
 
 impl Copies {
@@ -59,6 +62,7 @@ impl Copies {
             sources,
             brought: HashMap::new(),
             left_out: Vec::new(),
+            closes: Vec::new(),
         }
     }
 
