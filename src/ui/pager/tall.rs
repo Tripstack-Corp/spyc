@@ -392,9 +392,8 @@ impl PagerView {
     }
 
     /// The top row that puts line `line`, one no taller than the viewport,
-    /// `above` rows further down, or fewer if it needs them or the line above
-    /// would be cut and isn't tall. `None` if all of `line` is on the screen as
-    /// it is.
+    /// `above` rows further down, or fewer if it needs them. `None` if all of
+    /// `line` is on the screen as it is.
     pub(super) fn place_if_below_the_screen(
         &self,
         line: usize,
@@ -432,7 +431,12 @@ impl PagerView {
             }
             let taken = whole(top - 1);
             if taken > left {
-                break;
+                let mut byte = 0;
+                for _ in left..taken {
+                    let tabs = self.tabs(text).starting_at(text, byte);
+                    byte = row_below(text, byte, width, tabs).unwrap_or(byte);
+                }
+                return Some((top - 1, byte));
             }
             left -= taken;
             top -= 1;
