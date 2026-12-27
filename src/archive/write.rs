@@ -63,12 +63,12 @@ pub struct RepackReport {
     pub sums: Sums,
 }
 
-/// What a write refused for an archive another program changed says to do.
-const CHANGED: &str = "copy your changed files out of it, `:archive unmount` it, and open it again";
+/// What a write refused for an archive another program changed says to do. It comes
+/// before the reason, since the message row is clipped.
+const CHANGED: &str = "copy your changed files out, `:archive unmount` it, open it again";
 
 /// The same for one that isn't at its path any more.
-const MOVED: &str =
-    "copy your changed files out of it, `:archive unmount` it, and open the one you have now";
+const MOVED: &str = "copy your changed files out, `:archive unmount` it, open the one you have now";
 
 /// Whether each of the archives `within` is where it was read, and the one read.
 ///
@@ -81,10 +81,10 @@ pub fn each_is_there(within: Vec<Origin>) -> Result<()> {
         };
         let name = outer.name();
         if e.is::<Changed>() {
-            bail!("another program changed {name}, which it is in, on disk: {CHANGED}");
+            bail!("{CHANGED} (another program changed {name}, which it is in, on disk)");
         }
         if is_gone(&e) {
-            bail!("{name}, which it is in, was moved or removed: {MOVED}");
+            bail!("{MOVED} ({name}, which it is in, was moved or removed)");
         }
         return Err(e.context(format!("reading {name}, which it is in")));
     }
@@ -126,7 +126,7 @@ impl Original {
     fn is_still_at(&self, archive: &Path, index: &ArchiveIndex) -> Result<()> {
         let now = || std::fs::metadata(archive).map(|md| Stat::from(&md)).ok();
         let Some(found) = now() else {
-            bail!("another program moved it while spyc was writing it: {CHANGED}");
+            bail!("{CHANGED} (another program moved it while spyc was writing it)");
         };
         if found == self.was {
             return Ok(());
@@ -139,7 +139,7 @@ impl Original {
         #[cfg(test)]
         LOOKED.with(|run| run.take().map(|run| run()));
         if !chmod || again.is_as_read(index).is_err() || now() != Some(again.was) {
-            bail!("another program changed it on disk while spyc was writing it: {CHANGED}");
+            bail!("{CHANGED} (another program changed it on disk while spyc was writing it)");
         }
         Ok(())
     }
@@ -155,7 +155,7 @@ impl Original {
 
 fn same_print(now: &[u8], index: &ArchiveIndex) -> Result<()> {
     if index.print.is_empty() || now != index.print {
-        bail!("another program changed it on disk since spyc opened it: {CHANGED}");
+        bail!("{CHANGED} (another program changed it on disk since spyc opened it)");
     }
     Ok(())
 }
@@ -198,7 +198,7 @@ pub fn repack(
 
     let original = Original::opened(archive).map_err(|e| {
         if is_gone(&e) {
-            anyhow::anyhow!("it was moved or removed: {MOVED}")
+            anyhow::anyhow!("{MOVED} (it was moved or removed)")
         } else {
             e
         }
