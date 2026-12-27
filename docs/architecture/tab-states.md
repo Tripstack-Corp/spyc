@@ -138,7 +138,7 @@ refused.
 | the start fails | 3, 7 or 8 to 2, 11, 12, 13 or 14 | `failed_start` |
 | `^a R` | 2 to 14, to 8 or 3 | `restart_tab_now`; `restart_claude_tab` for `:hooks on!` |
 | the restart's kill | 8 to told | `end_held` |
-| the program ends | 4, 5 or 6 to 9 or 10 | `try_harvest_exit_status`; its label, `mark_exited` |
+| the program ends | 4, 5 or 6 to 9 or 10 | `try_harvest_exit_status`; its label, `mark_exited`. A task's end is seen the same, where the tab it was had read it (`PtyHost::drain`) |
 | the jar goes, no exit seen | 4, 5 or 6 to 14 | `src/pane/jar/link.rs` |
 | `^z` | 4 to 6 and back | `toggle_pane_suspend`, then `Effect::SignalPane`, which puts the mark back when the signal fails |
 | the jar ends the lease | 4, 5 or 6 to 7 | `retake_lapsed_tabs` |

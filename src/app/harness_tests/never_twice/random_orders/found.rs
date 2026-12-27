@@ -25,9 +25,9 @@ fn a_tab_stopped_as_its_lease_ends_is_shown_as_its_program_is() {
 /// A tab made a task after its program ended and before spyc saw it: the parser
 /// has taken the end, so the task reads `Running` for good.
 #[test]
-#[ignore = "red until a task sees an end its tab's parser took"]
 fn a_tab_made_a_task_as_its_program_ends_is_a_task_that_ended() {
     holds(&[Open, Exits, ToTask]);
+    holds(&[Open, Lapse, ToTask]);
 }
 
 /// A program that ends as its tab is taken back, an upgrade in place just then:

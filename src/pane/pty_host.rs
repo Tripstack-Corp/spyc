@@ -547,9 +547,14 @@ impl PtyHost {
     /// did pre-refactor — extracted here so `BackgroundTask` can
     /// reuse the same lifecycle.
     pub fn drain<F: FnMut(&[u8])>(&mut self, mut on_bytes: F) -> DrainResult {
-        let mut newly_closed = false;
+        // Read before the channel, which has all the reader read by then. A
+        // tab's parser may have taken the close, its host a task's since.
+        let read_out = self.closed_atomic.load(Ordering::Acquire);
+        let mut closes = false;
         let Some(rx) = self.event_rx.as_ref() else {
-            return DrainResult { newly_closed };
+            return DrainResult {
+                newly_closed: false,
+            };
         };
         while let Ok(event) = rx.try_recv() {
             if self.debug_dump
@@ -566,19 +571,18 @@ impl PtyHost {
                     }
                     on_bytes(&bytes);
                 }
-                PtyEvent::Closed => {
-                    if !self.closed {
-                        newly_closed = true;
-                    }
-                    self.closed = true;
-                    // Non-blocking harvest — never call wait() here,
-                    // it blocks the render loop. mark_exited (a
-                    // helper on the consumer) can retry on
-                    // subsequent ticks.
-                    if let Ok(Some(status)) = self.child.try_wait() {
-                        self.exit_status = Some(status);
-                    }
-                }
+                PtyEvent::Closed => closes = true,
+            }
+        }
+        let newly_closed = !self.closed && (closes || read_out);
+        if closes || newly_closed {
+            self.closed = true;
+            // Non-blocking harvest — never call wait() here,
+            // it blocks the render loop. mark_exited (a
+            // helper on the consumer) can retry on
+            // subsequent ticks.
+            if let Ok(Some(status)) = self.child.try_wait() {
+                self.exit_status = Some(status);
             }
         }
         DrainResult { newly_closed }
