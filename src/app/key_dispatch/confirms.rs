@@ -456,7 +456,9 @@ impl App {
         };
         match key.code {
             KeyCode::Char('y' | 'Y') => {
-                self.start_skill_work(crate::app::skill::SkillOp::Refresh);
+                self.start_skill_work(crate::app::skill::SkillOp::Refresh {
+                    over_edits: overwrites_edits,
+                });
             }
             KeyCode::Char('n' | 'N') => {
                 crate::state::skill_prompt::decline(&fingerprint);

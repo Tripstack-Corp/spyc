@@ -260,7 +260,8 @@ so it applies in every project without touching any repo.
 All three agents read the same skill format, so the one copy spyc carries is
 installed to each unchanged; only the directory differs. With
 `$CLAUDE_CONFIG_DIR` set, a copy already in `~/.claude/skills/spyc/` stays as it
-is: spyc names it, and neither updates nor removes it.
+is: spyc names it, and neither updates nor removes it. One that isn't an absolute
+path names no one folder, so Claude Code gets no copy and spyc says why.
 
 Contents:
 
@@ -288,17 +289,24 @@ skill's content, so spyc asks again when the skill itself changes, not on every
 version bump. The question waits for `y` or `n`: any other key, or a click,
 pulses the screen's border so it's seen.
 
-**Your edits are safe.** A `.spyc-skill.json` manifest records what spyc wrote,
-which is what lets it tell "spyc's copy moved on" from "you edited this." An
-edited skill is reported as such and never overwritten without saying so.
+**What is yours is safe.** A `.spyc-skill.json` manifest records what spyc wrote,
+which is what lets it tell "spyc's copy moved on" from "you edited this." A
+`spyc` skill you wrote yourself, or one of spyc's that you edited, is left as it
+is by `--install-skill`, `:skill update` and `:skill remove`: they say so, and
+`:skill` opens a page with its folder and what to do. Move it away, or type
+`:skill update replace` to have spyc's in the place of every such copy; your
+words in the files spyc writes are then gone. A `y` to the question at startup
+replaces edits only when that question said so. Notes you keep beside spyc's
+files are never replaced or removed.
 
 Manage it in-app with `:skill`:
 
 | Arg | Does |
 |---|---|
-| `:skill` / `:skill status` | report installed version and whether it's stale or edited |
-| `:skill update` | install/overwrite now (also clears a remembered decline) |
-| `:skill remove` | delete `$CLAUDE_CONFIG_DIR/skills/spyc/` (default `~/.claude`), `$CODEX_HOME/skills/spyc/` (default `~/.codex`), and `~/.gemini/config/skills/spyc/` |
+| `:skill` / `:skill status` | report installed version and whether it's stale, edited or not spyc's; a page when there is more to say than the message row holds |
+| `:skill update` | install now, or update a copy you haven't edited (also clears a remembered decline) |
+| `:skill update replace` | the same, and replace the copies you wrote or edited |
+| `:skill remove` | delete spyc's files, and each folder that leaves empty, from `$CLAUDE_CONFIG_DIR/skills/spyc/` (default `~/.claude`), `$CODEX_HOME/skills/spyc/` (default `~/.codex`), and `~/.gemini/config/skills/spyc/` |
 | `:skill ask` | forget a decline, so the next launch offers again |
 
 ## Native agent HUD

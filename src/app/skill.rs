@@ -6,6 +6,7 @@ use std::time::Duration;
 use crate::app::landing::spawn_worker;
 use crate::app::{App, Effect, Mode, Prompt, PromptKind, Wake};
 use crate::skill;
+use crate::ui::pager::PagerView;
 
 /// How long spyc, leaving, waits for the skill's files before it says so, and
 /// in all: a few small files, each synced.
@@ -15,11 +16,14 @@ const LEAVE_AFTER: Duration = Duration::from_secs(10);
 /// What the skill's worker is asked to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SkillOp {
-    /// Install it for every host.
+    /// `:skill update`.
     Install,
-    /// Update it for the hosts that have it: accepting the startup offer
-    /// never adopts a host the user never installed to.
-    Refresh,
+    /// `:skill update replace`.
+    Replace,
+    /// A `y` to the startup offer, which said whether it is `over_edits`.
+    Refresh {
+        over_edits: bool,
+    },
     Remove,
 }
 
@@ -28,17 +32,65 @@ pub(super) enum SkillOp {
 pub(super) struct SkillDone {
     /// The hosts it was done for.
     hosts: Vec<&'static str>,
-    /// [`skill::copy_left`], once it was done.
-    left: Option<String>,
+    /// Those whose skill is the user's own or edited, and was left.
+    kept: Vec<&'static str>,
+    /// Whether notes of the user's stay in a folder it was removed from.
+    notes: bool,
+    /// Whether [`skill::copy_left`] has something to say, once it was done.
+    left: bool,
+    /// Whether [`skill::no_claude_folder`] has.
+    unplaced: bool,
+}
+
+impl SkillDone {
+    fn of(done: skill::Outcome, left: bool) -> Self {
+        Self {
+            hosts: done.done.iter().map(|(host, _)| host.label()).collect(),
+            kept: done.kept.iter().map(|(host, ..)| host.label()).collect(),
+            notes: done.notes,
+            left,
+            unplaced: skill::no_claude_folder().is_some(),
+        }
+    }
+
+    /// `said`, and in a few words what wasn't touched: a message row is short,
+    /// so `:skill` has the folders, the reasons and what to do.
+    fn with_rest(&self, mut said: String) -> String {
+        if self.notes {
+            said.push_str("; your notes stay");
+        }
+        let mut kept: Vec<String> = self.kept.iter().map(|host| format!("{host}'s")).collect();
+        if self.left {
+            kept.push("an old copy".into());
+        }
+        let mut rest = Vec::new();
+        if self.unplaced {
+            rest.push("none for claude".to_string());
+        }
+        if !kept.is_empty() {
+            rest.push(format!("kept {}", kept.join(" + ")));
+        }
+        if rest.is_empty() {
+            return said;
+        }
+        format!("{said}; {}: see `:skill`", rest.join(", "))
+    }
 }
 
 pub(super) type SkillOutcome = (SkillOp, anyhow::Result<SkillDone>);
 
-/// `said`, and then what `left` says of a copy in the old place.
-fn with_left(said: String, left: Option<&str>) -> String {
-    match left {
-        Some(left) => format!("{said}; {left}"),
-        None => said,
+/// A host's skill in a word or two.
+fn state_of(status: &skill::Status) -> String {
+    match status {
+        skill::Status::NotInstalled => "not installed".into(),
+        skill::Status::NotOurs => "not spyc's".into(),
+        skill::Status::UpToDate { version } => format!("v{version} ok"),
+        skill::Status::Stale { version } => format!("v{version} STALE"),
+        skill::Status::Modified {
+            version,
+            stale: true,
+        } => format!("v{version} EDITED + STALE"),
+        skill::Status::Modified { version, .. } => format!("v{version} EDITED"),
     }
 }
 
@@ -84,7 +136,9 @@ impl App {
             .filter(|(_, s)| {
                 !matches!(
                     s,
-                    skill::Status::NotInstalled | skill::Status::UpToDate { .. }
+                    skill::Status::NotInstalled
+                        | skill::Status::NotOurs
+                        | skill::Status::UpToDate { .. }
                 )
             })
             .map(|(h, _)| h.label())
@@ -108,50 +162,59 @@ impl App {
         ));
     }
 
-    /// `:skill [status|update|remove|ask]` — manage the installed skill.
-    /// Bare `:skill` reports status, which is the common case.
+    /// Bare `:skill`: each agent's skill, on the message row. What it can't
+    /// hold, as whose is kept and why, is said in the pager.
+    fn say_skill_status(&mut self) {
+        let embedded = skill::embedded_version();
+        let hosts = skill::hosts();
+        let states: Vec<_> = hosts
+            .iter()
+            .map(|(host, dir)| (host.label(), dir, state_of(&skill::status_in(dir))))
+            .collect();
+        let kept = hosts
+            .iter()
+            .filter_map(|(host, dir)| Some(skill::Kept::of(dir)?.says(*host, dir)));
+        let left = skill::copy_left(skill::default_claude_dir().as_deref(), &hosts);
+        let more: Vec<String> = kept.chain(skill::no_claude_folder()).chain(left).collect();
+        if more.is_empty() {
+            let parts: Vec<String> = states.iter().map(|(h, _, s)| format!("{h}: {s}")).collect();
+            self.state.flash_info(format!(
+                "spyc skill (v{embedded} available) — {} — `:skill update`",
+                parts.join(", ")
+            ));
+            return;
+        }
+        let mut lines = vec![format!("spyc skill (v{embedded} available)"), String::new()];
+        lines.extend(
+            states
+                .iter()
+                .map(|(host, dir, state)| format!("{host}: {state}, in {}", dir.display())),
+        );
+        for line in more {
+            lines.extend([String::new(), line]);
+        }
+        let mut view = PagerView::new_plain("skill", lines);
+        view.wrap = true;
+        self.set_pager(view);
+    }
+
+    /// `:skill [status|update [replace]|remove|ask]` — manage the installed
+    /// skill. Bare `:skill` reports status, which is the common case.
     pub(super) fn cmd_skill(&mut self, arg: &str) -> Vec<Effect> {
-        match arg.trim() {
-            "" | "status" => {
-                let embedded = skill::embedded_version();
-                // One line per host, so it's clear which agents have it.
-                let parts: Vec<String> = skill::status_all()
-                    .iter()
-                    .map(|(host, status)| {
-                        let h = host.label();
-                        match status {
-                            skill::Status::NotInstalled => format!("{h}: not installed"),
-                            skill::Status::UpToDate { version } => format!("{h}: v{version} ok"),
-                            skill::Status::Stale { version } => {
-                                format!("{h}: v{version} STALE")
-                            }
-                            skill::Status::Modified { version, stale } => {
-                                if *stale {
-                                    format!("{h}: v{version} EDITED + STALE")
-                                } else {
-                                    format!("{h}: v{version} EDITED")
-                                }
-                            }
-                        }
-                    })
-                    .collect();
-                let left =
-                    skill::copy_left(skill::default_claude_dir().as_deref(), &skill::hosts());
-                let said = format!(
-                    "spyc skill (v{embedded} available) — {} — `:skill update`",
-                    parts.join(", ")
-                );
-                self.state.flash_info(with_left(said, left.as_deref()));
-            }
-            "update" | "install" => self.start_skill_work(SkillOp::Install),
-            "remove" | "uninstall" => self.start_skill_work(SkillOp::Remove),
-            "ask" => {
+        let words: Vec<&str> = arg.split_whitespace().collect();
+        match words[..] {
+            [] | ["status"] => self.say_skill_status(),
+            ["update" | "install"] => self.start_skill_work(SkillOp::Install),
+            ["update" | "install", "replace"] => self.start_skill_work(SkillOp::Replace),
+            ["remove" | "uninstall"] => self.start_skill_work(SkillOp::Remove),
+            ["ask"] => {
                 crate::state::skill_prompt::clear();
                 self.state
                     .flash_info("skill update will be offered again on next launch");
             }
-            other => self.state.flash_error(format!(
-                "unknown :skill arg '{other}' — status | update | remove | ask"
+            _ => self.state.flash_error(format!(
+                "unknown :skill arg '{}' — status | update [replace] | remove | ask",
+                arg.trim()
             )),
         }
         Vec::new()
@@ -177,18 +240,18 @@ impl App {
             landed,
             move || {
                 let _cooking = cooking;
-                let installed = |only_installed| {
-                    skill::install_to(targets.clone(), only_installed)
-                        .map(|done| done.into_iter().map(|(host, _)| host).collect())
-                };
+                let install = |which| skill::install_to(targets.clone(), which);
                 let done = match op {
-                    SkillOp::Install => installed(false),
-                    SkillOp::Refresh => installed(true),
+                    SkillOp::Install => install(skill::Install::All),
+                    SkillOp::Replace => install(skill::Install::Replacing),
+                    SkillOp::Refresh { over_edits } => {
+                        install(skill::Install::Installed { over_edits })
+                    }
                     SkillOp::Remove => skill::remove_from(targets.clone()),
                 };
-                let done = done.map(|hosts: Vec<skill::Host>| SkillDone {
-                    hosts: hosts.into_iter().map(skill::Host::label).collect(),
-                    left: skill::copy_left(default.as_deref(), &targets),
+                let done = done.map(|done| {
+                    let left = skill::copy_left(default.as_deref(), &targets);
+                    SkillDone::of(done, left.is_some())
                 });
                 (op, done)
             },
@@ -207,7 +270,7 @@ impl App {
     }
 
     fn apply_skill_outcome(&mut self, op: SkillOp, done: anyhow::Result<SkillDone>) {
-        let SkillDone { hosts, left } = match done {
+        let done = match done {
             Ok(done) => done,
             Err(e) => {
                 let what = if op == SkillOp::Remove {
@@ -220,29 +283,34 @@ impl App {
                 return;
             }
         };
-        let where_ = hosts.join(" + ");
+        let where_ = done.hosts.join(" + ");
+        let none = done.hosts.is_empty();
         let said = match op {
-            SkillOp::Install if hosts.is_empty() => {
-                self.state.flash_error("nowhere to install the skill");
-                return;
-            }
-            SkillOp::Install => {
+            SkillOp::Install | SkillOp::Replace => {
                 // A manual update is an explicit decision, so clear any
                 // remembered decline — otherwise a later edit to the skill
                 // would stay silenced by a stale "no".
                 crate::state::skill_prompt::clear();
-                format!(
-                    "spyc skill v{} installed for {where_}",
-                    skill::embedded_version(),
-                )
+                if none {
+                    "spyc skill not installed".to_string()
+                } else {
+                    format!(
+                        "spyc skill v{} installed for {where_}",
+                        skill::embedded_version(),
+                    )
+                }
             }
-            SkillOp::Refresh => {
+            SkillOp::Refresh { .. } if none => "spyc skill not updated".to_string(),
+            SkillOp::Refresh { .. } => {
                 format!("spyc skill updated for {where_} (`:skill` to manage)")
             }
-            SkillOp::Remove if hosts.is_empty() => "spyc skill was not installed".to_string(),
+            SkillOp::Remove if none && !done.kept.is_empty() => {
+                "spyc skill not removed".to_string()
+            }
+            SkillOp::Remove if none => "spyc skill was not installed".to_string(),
             SkillOp::Remove => format!("spyc skill removed from {where_}"),
         };
-        self.state.flash_info(with_left(said, left.as_deref()));
+        self.state.flash_info(done.with_rest(said));
     }
 
     /// Wait for the skill's worker, if one runs, as spyc leaves (`leaving`, as
@@ -373,7 +441,7 @@ mod tests {
             for arg in ["update", "remove"] {
                 let said = said_to(app, arg);
                 assert!(
-                    said.contains("an old copy") && said.ends_with("`:skill`"),
+                    said.contains("an old copy") && said.ends_with("see `:skill`"),
                     ":skill {arg}: {said}"
                 );
                 assert!(old.join("SKILL.md").is_file(), ":skill {arg} took it");
@@ -408,7 +476,7 @@ mod tests {
                     assert_eq!(words(), "my own words", ":skill {arg}: {said}");
                     assert_eq!(agy.join("SKILL.md").exists(), theirs, "{said}");
                     assert!(
-                        said.contains("kept claude's") && said.ends_with("`:skill`"),
+                        said.contains("kept claude's") && said.ends_with("see `:skill`"),
                         ":skill {arg}: {said}"
                     );
                 }

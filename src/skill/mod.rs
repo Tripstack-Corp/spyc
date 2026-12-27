@@ -20,7 +20,7 @@
 //! made to the skill during that cycle. The recorded version is display-only.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Directory name under each host's `skills/` directory, and the skill's `name:` field.
 pub const SKILL_NAME: &str = "spyc";
@@ -58,9 +58,10 @@ const ASSETS: &[Asset] = &[
 /// What an install found on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
-    /// No skill directory (or no manifest — an unrecognizable dir is treated as
-    /// absent so `--install-skill` can adopt it).
+    /// None of spyc's, and nothing an install would replace.
     NotInstalled,
+    /// A `spyc` skill that spyc has no record of writing.
+    NotOurs,
     /// On disk and byte-identical to the embedded copy.
     UpToDate { version: String },
     /// spyc's own copy has changed since it was installed.
@@ -75,7 +76,7 @@ impl Status {
     #[must_use]
     pub const fn installed_version(&self) -> Option<&str> {
         match self {
-            Self::NotInstalled => None,
+            Self::NotInstalled | Self::NotOurs => None,
             Self::UpToDate { version }
             | Self::Stale { version }
             | Self::Modified { version, .. } => Some(version.as_str()),
@@ -100,9 +101,10 @@ const fn host_offer(status: &Status) -> Option<bool> {
         // would nag about a feature they never opted into), already current, or
         // edited but with nothing newer to move to (overwriting their work for
         // no gain).
-        Status::NotInstalled | Status::UpToDate { .. } | Status::Modified { stale: false, .. } => {
-            None
-        }
+        Status::NotInstalled
+        | Status::NotOurs
+        | Status::UpToDate { .. }
+        | Status::Modified { stale: false, .. } => None,
     }
 }
 
@@ -242,7 +244,7 @@ pub fn default_claude_dir() -> Option<PathBuf> {
 #[must_use]
 pub fn copy_left(default: Option<&Path>, targets: &[(Host, PathBuf)]) -> Option<String> {
     let default = default?;
-    if matches!(status_in(default), Status::NotInstalled) {
+    if matches!(status_in(default), Status::NotInstalled | Status::NotOurs) {
         return None;
     }
     let real = |dir: &Path| std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
@@ -250,18 +252,40 @@ pub fn copy_left(default: Option<&Path>, targets: &[(Host, PathBuf)]) -> Option<
     if targets.iter().any(|(_, dir)| real(dir) == at) {
         return None;
     }
+    let why = if relative_claude_dir().is_some() {
+        "isn't an absolute path"
+    } else {
+        "names another folder"
+    };
     Some(format!(
-        "another copy stays in {}, which spyc leaves alone as CLAUDE_CONFIG_DIR names another folder",
+        "another copy stays in {}, which spyc leaves alone as CLAUDE_CONFIG_DIR {why}",
         default.display()
+    ))
+}
+
+/// `CLAUDE_CONFIG_DIR`, when it is one [`host_dir`] can't take.
+fn relative_claude_dir() -> Option<PathBuf> {
+    let dir = PathBuf::from(std::env::var_os("CLAUDE_CONFIG_DIR")?);
+    (!dir.is_empty() && !dir.is_absolute()).then_some(dir)
+}
+
+/// Why [`hosts`] has no folder for Claude Code, if that is its
+/// `CLAUDE_CONFIG_DIR`.
+#[must_use]
+pub fn no_claude_folder() -> Option<String> {
+    let dir = relative_claude_dir()?;
+    Some(format!(
+        "claude: no folder for its skill, as CLAUDE_CONFIG_DIR isn't an absolute path ({})",
+        dir.display()
     ))
 }
 
 /// FNV-1a. Change detection only — never a security boundary — so a short
 /// non-cryptographic hash is the right tool, and being dependency-free keeps it
 /// stable across toolchains (`DefaultHasher` explicitly is not).
-fn content_hash(body: &str) -> String {
+fn content_hash(body: impl AsRef<[u8]>) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in body.as_bytes() {
+    for b in body.as_ref() {
         h ^= u64::from(*b);
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
@@ -289,23 +313,86 @@ fn read_manifest(dir: &Path) -> Option<(String, BTreeMap<String, String>)> {
     Some((version, files))
 }
 
-/// Inspect the skill at `dir`. Split from [`status`] so tests can point it at a
-/// tempdir instead of the real `$HOME`.
+/// Whether `at` is there, be it a link to nothing. What can't be asked is.
+fn is_there(at: &Path) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    std::fs::symlink_metadata(at)
+        .map_or_else(|e| !matches!(e.kind(), NotFound | NotADirectory), |_| true)
+}
+
+/// Whether a file at `dir` that an install would write, or that spyc wrote
+/// (`recorded`), holds words that are none of spyc's. One an update cut short
+/// left with this build's text is spyc's; one that can't be read isn't.
+fn holds_others_words(dir: &Path, recorded: &BTreeMap<String, String>) -> bool {
+    let embedded = embedded_hashes();
+    let mut rels = recorded.keys().chain(embedded.keys());
+    rels.any(|rel| {
+        let at = dir.join(rel);
+        is_there(&at)
+            && std::fs::read(&at).map_or(true, |on_disk| {
+                let hash = content_hash(on_disk);
+                [recorded, &embedded]
+                    .iter()
+                    .all(|hashes| hashes.get(rel) != Some(&hash))
+            })
+    })
+}
+
+/// Why spyc neither replaces nor removes the skill in a folder unasked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kept {
+    /// [`Status::NotOurs`].
+    NotOurs,
+    /// spyc's, with words of the user's in it.
+    Edited,
+}
+
+impl Kept {
+    /// That of the skill at `dir`, if it is one to keep. A file of spyc's the
+    /// user deleted loses them nothing when an update restores it.
+    #[must_use]
+    pub fn of(dir: &Path) -> Option<Self> {
+        let manifest = read_manifest(dir);
+        let why = if manifest.is_some() {
+            Self::Edited
+        } else {
+            Self::NotOurs
+        };
+        let recorded = manifest.map_or_default(|(_, files)| files);
+        holds_others_words(dir, &recorded).then_some(why)
+    }
+
+    /// The sentence that says so of `host`'s at `dir`, and what to do.
+    #[must_use]
+    pub fn says(self, host: Host, dir: &Path) -> String {
+        let why = match self {
+            Self::NotOurs => "isn't one spyc wrote",
+            Self::Edited => "has your edits",
+        };
+        format!(
+            "{}: the skill in {} {why}, so spyc leaves it as it is. Move it away, or replace it with `:skill update replace` in spyc",
+            host.label(),
+            dir.display()
+        )
+    }
+}
+
+/// Inspect the skill at `dir`. Split from [`status_all`] so tests can point it
+/// at a tempdir instead of the real `$HOME`.
 #[must_use]
 pub fn status_in(dir: &Path) -> Status {
     let Some((version, recorded)) = read_manifest(dir) else {
-        return Status::NotInstalled;
+        return match Kept::of(dir) {
+            Some(_) => Status::NotOurs,
+            None => Status::NotInstalled,
+        };
     };
-    let embedded = embedded_hashes();
-    let stale = recorded != embedded;
+    let stale = recorded != embedded_hashes();
 
-    // Modified = a file on disk differs from what the manifest says we wrote.
     // A file we wrote that has since been DELETED counts too: restoring it is
     // exactly what an update should do.
-    let modified = recorded.iter().any(|(rel, recorded_hash)| {
-        std::fs::read_to_string(dir.join(rel))
-            .map_or(true, |on_disk| &content_hash(&on_disk) != recorded_hash)
-    });
+    let modified =
+        holds_others_words(dir, &recorded) || recorded.keys().any(|rel| !is_there(&dir.join(rel)));
 
     match (modified, stale) {
         (true, _) => Status::Modified { version, stale },
@@ -324,15 +411,9 @@ pub fn status_all() -> Vec<(Host, Status)> {
 }
 
 /// Write every asset + the manifest into `dir`, creating it if needed.
-/// Overwrites unconditionally — callers decide whether that is allowed (the
-/// startup prompt refuses to clobber a [`Status::Modified`] skill unprompted).
-/// Both halves go through [`crate::fs::write_atomic`], and the manifest is the
-/// one that matters: [`read_manifest`] returns `None` for anything it can't
-/// parse, [`status_in`] turns that into [`Status::NotInstalled`], and a
-/// `NotInstalled` skill is overwritten *unconditionally*. So a manifest torn by
-/// a crash or a full disk converts "locally edited, never clobbered unprompted"
-/// into "clobbered on next launch" — the user's own edits, discarded by the
-/// promise that was supposed to protect them.
+/// Overwrites unconditionally: [`install_to`] decides whether that is allowed.
+/// Both halves go through [`crate::fs::write_atomic`]: a manifest torn by a
+/// crash or a full disk would leave spyc's own copy read as the user's.
 pub fn install_in(dir: &Path) -> std::io::Result<()> {
     for asset in ASSETS {
         let path = dir.join(asset.rel);
@@ -353,46 +434,108 @@ pub fn install_in(dir: &Path) -> std::io::Result<()> {
     )
 }
 
-/// Install for every host, returning what landed where.
-///
-/// `only_installed` refreshes just the hosts that already have the skill — what
-/// the startup update offer wants, so accepting an update never silently adopts a
-/// host the user never installed into. `false` installs everywhere, which is what
-/// `--install-skill` and `:skill update` mean.
-pub fn install_all(only_installed: bool) -> anyhow::Result<Vec<(Host, PathBuf)>> {
-    install_to(hosts(), only_installed)
+/// Which copies [`install_to`] writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Install {
+    /// Every host's but those to keep ([`Kept`]): `--install-skill` and
+    /// `:skill update`.
+    All,
+    /// Every host's, whatever is there: `:skill update replace`.
+    Replacing,
+    /// That of each host that has spyc's, so that accepting the startup offer
+    /// never adopts one the user never installed for. Edits are replaced if
+    /// the offer said so.
+    Installed { over_edits: bool },
 }
 
-/// [`install_all`], for `targets`.
-pub fn install_to(
-    targets: Vec<(Host, PathBuf)>,
-    only_installed: bool,
-) -> anyhow::Result<Vec<(Host, PathBuf)>> {
+/// What was done with the hosts' folders.
+#[derive(Debug, Default)]
+pub struct Outcome {
+    /// Those written, or removed.
+    pub done: Vec<(Host, PathBuf)>,
+    /// Those left as they were.
+    pub kept: Vec<(Host, PathBuf, Kept)>,
+    /// Whether files that aren't spyc's stay in a folder it was removed from.
+    pub notes: bool,
+}
+
+/// Write the skill to each of `targets` that `which` takes.
+pub fn install_to(targets: Vec<(Host, PathBuf)>, which: Install) -> anyhow::Result<Outcome> {
     if targets.is_empty() {
         anyhow::bail!("cannot resolve $HOME — no place to install the skill");
     }
-    let mut done = Vec::new();
+    let mut outcome = Outcome::default();
     for (host, dir) in targets {
-        if only_installed && matches!(status_in(&dir), Status::NotInstalled) {
+        let replaces = match which {
+            Install::All => false,
+            Install::Replacing => true,
+            Install::Installed { over_edits } => {
+                if matches!(status_in(&dir), Status::NotInstalled | Status::NotOurs) {
+                    continue;
+                }
+                over_edits
+            }
+        };
+        if let Some(why) = Kept::of(&dir).filter(|_| !replaces) {
+            outcome.kept.push((host, dir, why));
             continue;
         }
         install_in(&dir)?;
-        done.push((host, dir));
+        outcome.done.push((host, dir));
     }
-    Ok(done)
+    Ok(outcome)
 }
 
-/// Remove the skill from each of `targets`. Returns the hosts it was removed
-/// from.
-pub fn remove_from(targets: Vec<(Host, PathBuf)>) -> anyhow::Result<Vec<Host>> {
-    let mut gone = Vec::new();
+/// Remove spyc's skill from each of `targets` but those to keep ([`Kept`]).
+pub fn remove_from(targets: Vec<(Host, PathBuf)>) -> anyhow::Result<Outcome> {
+    let mut outcome = Outcome::default();
     for (host, dir) in targets {
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir)?;
-            gone.push(host);
+        if let Some(why) = Kept::of(&dir) {
+            outcome.kept.push((host, dir, why));
+        } else if remove_in(&dir)? {
+            outcome.notes |= dir.is_dir();
+            outcome.done.push((host, dir));
         }
     }
-    Ok(gone)
+    Ok(outcome)
+}
+
+/// Remove the files spyc wrote in `dir`, and each folder that leaves empty.
+/// Whether there were any. Of a `dir` that is a link, only the link goes.
+fn remove_in(dir: &Path) -> std::io::Result<bool> {
+    let recorded = read_manifest(dir).map_or_default(|(_, files)| files);
+    let mut rels: Vec<PathBuf> = recorded
+        .into_keys()
+        .chain(ASSETS.iter().map(|asset| asset.rel.to_string()))
+        .map(PathBuf::from)
+        // A manifest that was tampered with names nothing outside `dir`.
+        .filter(|rel| rel.components().all(|c| matches!(c, Component::Normal(_))))
+        .collect();
+    // Last, so that a removal cut short can be run again.
+    rels.push(MANIFEST.into());
+    rels.retain(|rel| is_there(&dir.join(rel)));
+    if rels.is_empty() {
+        return Ok(false);
+    }
+    if dir.is_symlink() {
+        std::fs::remove_file(dir)?;
+        return Ok(true);
+    }
+    for rel in &rels {
+        match std::fs::remove_file(dir.join(rel)) {
+            // An asset the manifest names too is in `rels` twice.
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    let within = rels.iter().flat_map(|rel| rel.ancestors().skip(1));
+    let mut folders: Vec<&Path> = within.collect();
+    folders.sort_by_key(|folder| std::cmp::Reverse(folder.components().count()));
+    for folder in folders {
+        // One with something of the user's in it isn't empty, and stays.
+        let _ = std::fs::remove_dir(dir.join(folder));
+    }
+    Ok(true)
 }
 
 /// The version this binary would install.
@@ -433,12 +576,50 @@ mod tests {
     }
 
     #[test]
-    fn a_dir_without_a_manifest_is_not_installed() {
-        // An unrecognizable directory must be adoptable by --install-skill
-        // rather than reported as some in-between state.
+    fn a_dir_without_a_manifest_is_the_users_if_it_holds_their_words() {
         let tmp = tempfile::tempdir().unwrap();
-        std::fs::write(tmp.path().join("SKILL.md"), "hand-written").unwrap();
+        // What a first install cut short leaves.
+        std::fs::write(tmp.path().join("SKILL.md"), ASSETS[0].body).unwrap();
         assert_eq!(status_in(tmp.path()), Status::NotInstalled);
+        std::fs::write(tmp.path().join("SKILL.md"), "hand-written").unwrap();
+        assert_eq!(status_in(tmp.path()), Status::NotOurs);
+    }
+
+    /// A note of the user's where a newer spyc puts a file is an edit, though
+    /// the manifest doesn't name it; so is a link of theirs to nothing.
+    #[test]
+    fn a_note_where_an_update_would_write_is_an_edit() {
+        for linked in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            install_in(tmp.path()).unwrap();
+            let mut files = embedded_hashes();
+            files.remove("references/git.md");
+            let manifest = serde_json::json!({ "version": "2.0.0", "files": files });
+            std::fs::write(tmp.path().join(super::MANIFEST), manifest.to_string()).unwrap();
+            let note = tmp.path().join("references/git.md");
+            std::fs::remove_file(&note).unwrap();
+            assert_eq!(super::Kept::of(tmp.path()), None);
+            if linked {
+                std::os::unix::fs::symlink("nowhere", &note).unwrap();
+            } else {
+                std::fs::write(&note, "a note").unwrap();
+            }
+            assert_eq!(super::Kept::of(tmp.path()), Some(super::Kept::Edited));
+        }
+    }
+
+    /// Where the skill's folder is a link, as one into a user's dotfiles,
+    /// removing takes the link and leaves what it leads to.
+    #[test]
+    fn removing_a_linked_folder_takes_the_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (real, link) = (tmp.path().join("real"), tmp.path().join("link"));
+        install_in(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let gone = super::remove_from(vec![(Host::Claude, link.clone())]).unwrap();
+        assert_eq!(gone.done.len(), 1);
+        assert!(!link.is_symlink());
+        assert!(matches!(status_in(&real), Status::UpToDate { .. }));
     }
 
     #[test]

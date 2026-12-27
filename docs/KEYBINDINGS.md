@@ -415,7 +415,7 @@ at the focused column's worktree/repo root (`gw`'s target) instead, or
 | `:hooks` | Each agent's wiring into spyc: `on` / `on!` / `off` / `ask` `[agent]`; bare lists the answers |
 | `:hints` | The menu hints that have faded, in the pager; `:hints reset` brings them all back. `:hints off` / `:hints on`: hide or show every key hint for this run, the prompt row's keys included |
 | `:startup-tabs` | Where launch's pane tabs come from; `forget` re-asks about a project `.spycrc.toml`'s list |
-| `:skill` | Agent skill: `status` / `update` / `remove` / `ask` |
+| `:skill` | Agent skill: `status` / `update` / `update replace` (yours too) / `remove` / `ask` |
 | `:lua` | Lua engine: `status` / `on` / `off` / `reload` |
 | `:stderr` | What spyc's own stderr received this run, in the pager; the status bar's `⚠N` counts lines not yet seen, and clicking it opens this too |
 | `:events` / `:log` | The session's event log in the pager, newest last: every message the status line showed, with its time, its project and tab, and the pane and project ids to trace it by, kept across crashes, `^d` and `:upgrade` |
