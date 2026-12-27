@@ -8,7 +8,7 @@
 //! reads slowly may not be seen to, and is left as one that reads nothing is,
 //! and named. What was typed into a tab on another host whose link failed never
 //! went, and is asked about the same (#2182), and so is what spyc holds for a tab
-//! it is taking back (#2535, #1448).
+//! it is taking back (#2535, #1448), or held as the tab's jar went for good.
 
 use std::time::{Duration, Instant};
 

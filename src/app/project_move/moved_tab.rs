@@ -90,7 +90,12 @@ impl App {
             }
         };
         let entry = &mut tabs.tabs_mut()[index];
-        let undelivered = entry.undelivered_unsaid();
+        // An ended tab stays, so nothing it lost is for this to say.
+        let undelivered = if entry.pane.is_closed() {
+            None
+        } else {
+            entry.undelivered_unsaid()
+        };
         let away = entry.may_run_unseen_on().map(str::to_string);
         let why = if let Some(host) = &away {
             &format!("it has no link to {host}; ^d, then spyc attach, takes it back")

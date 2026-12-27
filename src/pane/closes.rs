@@ -291,23 +291,36 @@ impl super::tabs::TabEntry {
         self.info.far.is_some() && self.pane.starting()
     }
 
-    /// How many bytes typed into it, on another host, reached no program for
-    /// sure.
+    /// Whether what was typed into it can be lost with no move of the tab: it
+    /// is on another host, or its jar has gone for good.
+    fn loses_input(&self) -> bool {
+        self.info.far.is_some() || self.pane.left_for_good()
+    }
+
+    /// How many bytes typed into it reached no program for sure, when it
+    /// [loses input](Self::loses_input).
     pub(crate) fn undelivered_input(&self) -> usize {
-        (self.info.far.as_ref()).map_or(0, |_| self.pane.undelivered_input())
+        if self.loses_input() {
+            self.pane.undelivered_input()
+        } else {
+            0
+        }
     }
 
     /// Whether some of its input is still on its way to its program: queued for
     /// its jar, or held here for the jar's answer. One not landed yet holds it
-    /// for its start to send.
+    /// for its start to send, and one left for good has nobody to send it to.
     pub(crate) fn input_waits(&self) -> bool {
-        self.pane.host.input_on_its_way() || (!self.pane.starting() && self.pane.holds_input())
+        let held = self.pane.holds_input() && !self.pane.starting() && !self.pane.left_for_good();
+        held || self.pane.host.input_on_its_way()
     }
 
     /// [`Self::undelivered_input`], when the user wasn't told of that many as
     /// the tab was to move; told by this.
     pub(crate) fn undelivered_unsaid(&self) -> Option<usize> {
-        (self.info.far.as_ref()).and_then(|_| self.pane.undelivered_unsaid())
+        self.loses_input()
+            .then(|| self.pane.undelivered_unsaid())
+            .flatten()
     }
 
     /// The host its program may run on yet, its pane showing none: its link
