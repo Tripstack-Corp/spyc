@@ -160,13 +160,15 @@ impl Graveyard {
     /// can decide what to do on failure (don't unlink if archiving
     /// fails).
     pub fn write_entry(src: &Path) -> std::io::Result<Entry> {
-        let basename = src
+        let name = src
             .file_name()
-            .ok_or_else(|| std::io::Error::other("path has no filename"))?
-            .to_string_lossy()
-            .into_owned();
-        let orig_path = std::fs::canonicalize(src).unwrap_or_else(|_| src.to_path_buf());
-        Self::write_entry_as(src, &basename, orig_path)
+            .ok_or_else(|| std::io::Error::other("path has no filename"))?;
+        // Of the folder alone: `src` may be a link, whose place isn't that of what it
+        // leads to.
+        let folder = src.parent().filter(|at| !at.as_os_str().is_empty());
+        let folder = std::fs::canonicalize(folder.unwrap_or(Path::new(".")));
+        let orig_path = folder.map_or_else(|_| src.to_path_buf(), |folder| folder.join(name));
+        Self::write_entry_as(src, &name.to_string_lossy(), orig_path)
     }
 
     /// Like `write_entry` but with caller-supplied display name (the
