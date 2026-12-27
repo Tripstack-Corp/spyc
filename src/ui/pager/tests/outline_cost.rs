@@ -125,3 +125,19 @@ fn a_key_beside_the_outline_looks_at_a_few_headings() {
     });
     assert_eq!(looked, 0);
 }
+
+/// The headings are laid out once for a width, not at each frame.
+#[test]
+fn the_headings_are_laid_out_once_for_a_width() {
+    let mut view = drawn(true);
+    for width in [40, 60] {
+        view.outline.look.by_hand = Some(width);
+        let first = looked_at::during(|| draw(&view));
+        assert!(first >= HEADINGS, "the layout is counted: {first}");
+        for place in [0, LINES / 2] {
+            view.scroll = place;
+            let next = looked_at::during(|| draw(&view));
+            assert!(next <= 40 + 32, "{next} looked at at {width}");
+        }
+    }
+}

@@ -1298,10 +1298,10 @@ mod tests {
     fn the_outline_starts_open_and_its_width_stays_within_bounds() {
         let by_default = Config::default().pager;
         assert!(by_default.outline);
-        assert_eq!(by_default.outline_width, 15);
+        assert_eq!(by_default.outline_width, 30);
         let tmp = tempdir().unwrap();
         let path = tmp.path().join("rc.toml");
-        for (width, kept) in [(30, 30), (0, 5), (100, 60)] {
+        for (width, kept) in [(15, 15), (0, 5), (100, 60)] {
             let text = format!("[pager]\noutline = false\noutline_width = {width}\n");
             std::fs::write(&path, text).unwrap();
             let cfg = Config::load_from(&[Some(&path)]).unwrap();

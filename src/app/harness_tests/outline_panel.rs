@@ -189,8 +189,8 @@ fn a_markdown_file_opens_with_its_outline() {
             [" Guide", "   Alpha", "     Deep", "   Beta", "   Omega"]
         );
         assert!(top(app).contains("Guide"));
-        assert_eq!(right_edge(app) - edge(app).0, 24, "the narrowest it gets");
-        assert!(widest(app) > 90, "the text has the rest");
+        assert_eq!(right_edge(app) - edge(app).0, 37, "30% of 124");
+        assert!(widest(app) > 75, "the text has the rest");
     });
 }
 
@@ -304,10 +304,10 @@ fn o_hides_the_outline_until_o_shows_it() {
 fn the_outline_is_as_wide_as_it_is_set() {
     with_page(|app, path| {
         let width = |app: &mut App| right_edge(app) - edge(app).0;
-        assert_eq!(width(app), 24);
+        assert_eq!(width(app), 37);
         press(app, ">");
-        assert_eq!(width(app), 28);
-        press(app, "<<<");
+        assert_eq!(width(app), 41);
+        press(app, "<<<<<<");
         assert_eq!(width(app), 24, "no narrower");
         let (x, y) = edge(app);
         mouse(app, MouseEventKind::Down(MouseButton::Left), (x, y));
@@ -570,8 +570,8 @@ fn the_config_says_how_the_outline_starts() {
         std::fs::write(&path, page()).unwrap();
         for (config, width) in [
             ("[pager]\noutline = false\n", None),
-            ("[pager]\noutline_width = 30\n", Some(53)),
-            ("", Some(26)),
+            ("[pager]\noutline_width = 15\n", Some(26)),
+            ("", Some(53)),
         ] {
             let file = work.join("rc.toml");
             std::fs::write(&file, config).unwrap();
@@ -675,5 +675,52 @@ fn a_click_on_a_heading_ends_a_placement() {
         click(app, beta);
         press(app, "j");
         assert_eq!(section(app), "Beta");
+    });
+}
+
+/// Every row of a heading that wraps is its own to a click, `j` and `k` go by
+/// heading, and `<` and `>` lay the headings out again.
+#[test]
+fn a_heading_that_wraps_is_one_heading() {
+    listing(|app, work| {
+        app.view.term_size = (140, 30);
+        let path = work.join("long.md");
+        let part = |i| {
+            let body = "text\n\n".repeat(30);
+            format!("# {i}. A heading with more words than its row has room for\n\n{body}")
+        };
+        std::fs::write(&path, (1..5).map(part).collect::<String>()).unwrap();
+        open(app, &path);
+        let two = [
+            " 2. A heading with more words than",
+            "    its row has room for",
+        ];
+        assert_eq!(outline(app)[2..4], two);
+        let (x, y) = edge(app);
+        for (row, number) in [(3, "2."), (6, "4."), (2, "2."), (5, "3."), (1, "1.")] {
+            click(app, (x + 6, y + row));
+            settle(app);
+            assert!(section(app).starts_with(number), "row {row}");
+            assert!(top(app).contains(number), "row {row}: {}", top(app));
+        }
+        press(app, "\tj");
+        assert!(section(app).starts_with("2."), "{}", section(app));
+        press(app, "j");
+        assert!(section(app).starts_with("3."), "{}", section(app));
+        press(app, "k");
+        assert!(section(app).starts_with("2."), "{}", section(app));
+        press(app, "G");
+        assert!(section(app).starts_with("4."), "{}", section(app));
+        press(app, "g<<<<");
+        assert_eq!(
+            outline(app)[..3],
+            [
+                " 1. A heading with more",
+                "    words than its row",
+                "    has room for"
+            ]
+        );
+        press(app, ">>>>>>>>>>");
+        assert_eq!(outline(app).len(), 4, "a row for each");
     });
 }
