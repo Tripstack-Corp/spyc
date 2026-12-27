@@ -51,7 +51,7 @@ spyc still tells you about every tab.
 | `both` | both |
 
 So with `auto`, a notification reaches the computer you are sitting at, not the
-remote machine.
+remote machine. After `spyc attach`, that is the computer you attached from.
 
 ## Recipes
 
@@ -131,4 +131,4 @@ spyc shows the first line only, in at most 60 columns. If it cuts the line, it
 says how many characters are hidden. It shows control and invisible characters
 as codes, such as `\u{202e}`. spyc keeps the text in memory only while the agent
 waits, and never puts it in `:activity dump`, `:why-status` or a saved session.
-The event log (`:events`) has the tool's name alone.
+The event log (`:events`) keeps the label alone.

@@ -88,10 +88,12 @@ tmux draws 24-bit colour, so nothing changes there.
 
 ## When you attach from another terminal
 
-After `^d` and `spyc attach`, spyc follows the terminal you attach from. `auto`
-is worked out again for each terminal. A session started in 24-bit colour is
-drawn in 256 colours on a terminal that can't do better, and in 24-bit colour
-again when you come back. `NO_COLOR` is followed the same way.
+When you attach to a session, spyc follows the terminal you attach from. It does
+so after `^d` and `spyc attach`, and when `spyc attach -d` takes the session
+from another terminal. `auto` is worked out again for each terminal. A session
+started in 24-bit colour is drawn in 256 colours on a terminal that can't do
+better, and in 24-bit colour again when you come back. `NO_COLOR` is followed
+the same way.
 
 A program that takes over the whole terminal, such as the `$` shell, gets that
 terminal's `$COLORTERM` too, unless `:setenv` sets one. A tab or a `;` command
