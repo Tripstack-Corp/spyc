@@ -71,7 +71,8 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
   (the leading space keeps `?` in the unstaged column), and `!!` conflicted
   — a conflict sets both halves. Each char is coloured independently
   (modified=amber, added/untracked=green, deleted=red, renamed=lavender,
-  conflicted=bold red). Directories containing changes are tinted too.
+  conflicted=bold red); on the cursor's red bar the red ones take the name's
+  colour, so that they are seen. Directories containing changes are tinted too.
 
   > **`!!` here means CONFLICTED, not ignored.** In `git status -s`, `!!` is
   > an ignored file — the least urgent state there is; in spyc's gutter it's a
@@ -80,6 +81,14 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
   > actually ambiguous — ignored files are dropped when status is decoded and
   > never reach the gutter — but the notation inverts git's urgency, which is
   > worth knowing before you skim past one.
+- **Claim marks**: while a file or a folder of the list is claimed by an agent
+  (`register_scope`), a column at the left of Git's pair shows `=` beside it, or
+  `#` when several agents claimed it, and both beside a folder for the claimed
+  files in it. The column is there in a project with an agent's tab, blank while
+  nothing is claimed, and comes and goes only as you change folder, page, filter,
+  sort or size: a claim never moves the names. The status bar and the file's menu
+  (`.`) say who. [Which claims mark a
+  row](../AGENT_ORCHESTRATION.md#inspecting-it).
 - **`]g` / `[g`** jump the cursor to the next / previous file or dir
   with a non-clean git status. Wraps end-to-end so the chord is
   hold-to-cycle. Flashes "no git changes in this directory" when

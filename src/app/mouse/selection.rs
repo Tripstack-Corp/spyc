@@ -570,6 +570,7 @@ impl super::super::App {
         };
         crate::ui::list_view::ListView {
             rows: cached,
+            claims: self.view.project().claims_of(side),
             cursor: commander.cursor.index,
             view_top: commander.cursor.view_top,
             empty_marker: false,

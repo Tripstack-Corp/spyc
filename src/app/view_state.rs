@@ -237,8 +237,9 @@ pub(super) struct ProjectView {
     /// Cached `build_rows()` output; invalidated by `list_generation`.
     pub(super) cached_rows: Vec<Row>,
     pub(super) cached_rows_gen: u64,
-    /// Page settle cache key: (list_gen, view_top, cursor, width, height).
-    pub(super) cached_grid_key: (u64, usize, usize, u16, u16),
+    /// Page settle cache key: (list_gen, view_top, cursor, width, height,
+    /// marker prefix).
+    pub(super) cached_grid_key: (u64, usize, usize, u16, u16, u16),
     /// Where the left column's fixed pages start, measured over `cached_rows`.
     pub(super) pages: crate::ui::list_view::Pages,
     /// The same row cache, grid key and page starts for the **right** column's
@@ -246,8 +247,13 @@ pub(super) struct ProjectView {
     /// `MAX` gen) while no second commander is open.
     pub(super) right_cached_rows: Vec<Row>,
     pub(super) right_cached_rows_gen: u64,
-    pub(super) right_cached_grid_key: (u64, usize, usize, u16, u16),
+    pub(super) right_cached_grid_key: (u64, usize, usize, u16, u16, u16),
     pub(super) right_pages: crate::ui::list_view::Pages,
+    /// The marks of the claimed files among each column's cached rows, by
+    /// [`super::state::Side`] (`app::claimed_files`).
+    pub(super) claim_marks: [super::claimed_files::ClaimMarks; 2],
+    /// Whether each column's list has the cell those go in.
+    pub(super) claim_cells: [super::claimed_files::ClaimCell; 2],
     pub(super) overlay_awaiting_dismiss: bool,
     /// When the current top overlay's child exits, return to spyc **immediately**
     /// instead of holding the "[process exited — press any key]" frame. Set for
@@ -289,12 +295,14 @@ impl ProjectView {
             help_from: None,
             cached_rows: Vec::new(),
             cached_rows_gen: u64::MAX, // force first build
-            cached_grid_key: (u64::MAX, 0, 0, 0, 0),
+            cached_grid_key: (u64::MAX, 0, 0, 0, 0, 0),
             pages: crate::ui::list_view::Pages::default(),
             right_cached_rows: Vec::new(),
             right_cached_rows_gen: u64::MAX, // force first build
-            right_cached_grid_key: (u64::MAX, 0, 0, 0, 0),
+            right_cached_grid_key: (u64::MAX, 0, 0, 0, 0, 0),
             right_pages: crate::ui::list_view::Pages::default(),
+            claim_marks: <[super::claimed_files::ClaimMarks; 2]>::default(),
+            claim_cells: <[super::claimed_files::ClaimCell; 2]>::default(),
             overlay_awaiting_dismiss: false,
             overlay_auto_dismiss: false,
             overlay_column: None,
@@ -331,6 +339,16 @@ impl ProjectView {
                     view.covered.as_deref_mut().filter(|view| is_it(view))
                 }
             })
+    }
+
+    /// The claim marks of `side`'s rows, as last settled; `None` while its list
+    /// has no cell for them.
+    pub(super) fn claims_of(
+        &self,
+        side: super::state::Side,
+    ) -> Option<&[Option<crate::ui::list_view::ClaimMark>]> {
+        let cell = self.claim_cells[side as usize].is_on();
+        cell.then(|| self.claim_marks[side as usize].rows())
     }
 }
 

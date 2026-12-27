@@ -200,6 +200,7 @@ const OTHER_MODE_SECTIONS: &[&str] = &["## Pager"];
 const OTHER_MODE_HELP: &[&str] = &[
     "Inventory view (inside i)",
     "Capture mode (! / !!) — substitution & runtime keys",
+    "Claim marks (left of a row)",
     "Divider glyphs",
     "CLI Flags",
 ];
