@@ -320,7 +320,10 @@ prompt is up, and records the answer in `state::wiring_consent`; `:hooks on|off|
 `spyc --install-agents` / `--remove-agents` change it later. The install runs
 on a worker, because claude's MCP entry goes through its CLI, and wakes the
 loop with `Wake::Wiring`. Agents that read their hooks only at startup (codex,
-agy) are flagged for a restart when an install changes their hooks. At startup
+agy) are flagged for a restart when an install changes their hooks. Every agent
+finds a new MCP entry only as it starts, so each tab that ran the agent as its
+install landed is offered a restart, once, while it is in front
+(`app::wiring::restart`); spyc restarts nothing unasked. At startup
 spyc refreshes every wired agent's files, so a moved or renamed spyc command is
 caught up. Nothing is removed at exit: the wiring serves every spyc and every
 later session. The files:

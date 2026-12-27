@@ -357,6 +357,7 @@ impl AppState {
             }
             PromptKind::RemoveConfirm
             | PromptKind::HookConsent { .. }
+            | PromptKind::RestartWired { .. }
             | PromptKind::SkillUpdate { .. }
             | PromptKind::ProjectTabsConsent { .. }
             | PromptKind::ClosePane
