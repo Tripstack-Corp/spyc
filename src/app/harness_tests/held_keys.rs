@@ -1,0 +1,524 @@
+//! What is typed into a tab that is still starting is held and goes to its
+//! program once that is there: in order, once, and to no other. A start that
+//! starts nothing drops it and says so. A jar's slowness comes from a gate the
+//! test opens, a program's from a file it waits for, never from timing.
+
+use super::jar_paste::paste;
+use super::jar_start::{built_jar, end, eventually, gated_jar, jar_app, script, short_dir, tabs};
+use super::*;
+use crate::app::effect::{PaneInput, PaneTarget};
+use crate::pane::jar::place::HOLD;
+use crossterm::event::KeyEventKind;
+use std::path::{Path, PathBuf};
+
+const SHIFT_ENTER: (KeyCode, KeyModifiers) = (KeyCode::Enter, KeyModifiers::SHIFT);
+const CTRL_C: (KeyCode, KeyModifiers) = (KeyCode::Char('c'), KeyModifiers::CONTROL);
+
+/// Type `(code, mods)` into the tab in view, as the loop's executor does.
+fn press(app: &mut App, (code, mods): (KeyCode, KeyModifiers)) {
+    let input = PaneInput::Key(KeyEvent::new(code, mods));
+    app.execute_pane_input(PaneTarget::Active, input, None, None);
+}
+
+fn types(app: &mut App, text: &str) {
+    for c in text.chars() {
+        press(app, (KeyCode::Char(c), KeyModifiers::empty()));
+    }
+}
+
+/// A program that reads what it is typed byte for byte into `dir/name`, once
+/// `dir/name.go` is there and it has printed `asks`, a `printf` format.
+fn reader(dir: &Path, name: &str, asks: &str) -> String {
+    let at = |ext: &str| dir.join(format!("{name}{ext}")).display().to_string();
+    let body = format!(
+        "stty raw -echo\nwhile [ ! -e '{go}' ] && [ -d '{dir}' ]; do sleep 0.05; done\n\
+         printf '{asks}'\nexec cat > '{got}'\n",
+        go = at(".go"),
+        dir = dir.display(),
+        got = at(""),
+    );
+    script(dir, &format!("{name}.sh"), &body)
+        .display()
+        .to_string()
+}
+
+fn go(dir: &Path, name: &str) {
+    std::fs::write(dir.join(format!("{name}.go")), "").unwrap();
+}
+
+/// Drain and settle as a pass of the loop does.
+fn pass(app: &mut App) {
+    app.apply_pane_starts();
+    app.drain_pane_output();
+}
+
+/// Wait until every tab's start has landed.
+fn all_land(app: &mut App) {
+    eventually("every tab to land", || {
+        pass(app);
+        tabs(app).tabs().iter().all(|t| !t.pane.starting())
+    });
+}
+
+/// Wait until `dir/name` holds `last` at its end; all it holds.
+fn read_to(app: &mut App, dir: &Path, name: &str, last: &[u8]) -> String {
+    let got = dir.join(name);
+    let mut read = Vec::new();
+    eventually("the program to read all it was typed", || {
+        pass(app);
+        read = std::fs::read(&got).unwrap_or_default();
+        read.ends_with(last)
+    });
+    String::from_utf8_lossy(&read).into_owned()
+}
+
+fn end_all(app: &mut App) {
+    for tab in tabs(app).tabs_mut() {
+        tab.pane
+            .shutdown_reporting(std::time::Duration::from_millis(500), || {});
+    }
+}
+
+/// An app whose jars start once `dir/go` is there.
+fn gated(dir: &Path) -> App {
+    jar_app(dir, gated_jar(dir), HOLD)
+}
+
+fn open_gate(dir: &Path) {
+    std::fs::write(dir.join("go"), "").unwrap();
+}
+
+/// What the event log and the flash say.
+fn said(app: &App) -> String {
+    let events: Vec<String> = (app.state.events.iter())
+        .map(|event| event.text.clone())
+        .collect();
+    format!("{}\n{}", events.join("\n"), app.flash_text().unwrap_or(""))
+}
+
+/// The screen as drawn, a line a row.
+fn drawn(app: &mut App) -> String {
+    let (w, h) = (100, 30);
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+    terminal.draw(|f| app.render(f)).unwrap();
+    let buf = terminal.backend().buffer();
+    (0..h)
+        .map(|y| {
+            (0..w)
+                .map(|x| buf.cell((x, y)).map_or(" ", |c| c.symbol()))
+                .collect::<String>()
+                + "\n"
+        })
+        .collect()
+}
+
+/// Two tabs start at once, each typed into, the focus moved between: each
+/// program reads what was typed into its own tab, whole, once and in order.
+#[test]
+fn each_starting_tabs_program_reads_what_was_typed_into_its_tab() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = gated(dir.path());
+        for name in ["a", "b"] {
+            go(dir.path(), name);
+            let program = reader(dir.path(), name, "\\033[?2004h");
+            assert!(app.open_pane_tab_in(&program, dir.path()));
+        }
+        tabs(&mut app).switch_to(0);
+        types(&mut app, "one ");
+        tabs(&mut app).switch_to(1);
+        types(&mut app, "two ");
+        tabs(&mut app).switch_to(0);
+        types(&mut app, "three ");
+        tabs(&mut app).switch_to(1);
+        open_gate(dir.path());
+        all_land(&mut app);
+        types(&mut app, "after.");
+        let b = read_to(&mut app, dir.path(), "b", b".");
+        tabs(&mut app).switch_to(0);
+        types(&mut app, "after.");
+        let a = read_to(&mut app, dir.path(), "a", b".");
+        end_all(&mut app);
+        assert_eq!((a.as_str(), b.as_str()), ("one three after.", "two after."));
+    });
+}
+
+/// What is typed goes to its tab's program though its project is left before
+/// the tab has started.
+#[test]
+fn a_starting_tab_whose_project_is_left_gets_what_was_typed() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = gated(dir.path());
+        let home = app.state.active;
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let other = app.add_test_project(&elsewhere);
+        app.make_active(home);
+        go(dir.path(), "a");
+        let program = reader(dir.path(), "a", "\\033[?2004h");
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        types(&mut app, "typed.");
+        app.make_active(other);
+        open_gate(dir.path());
+        let read = read_to(&mut app, dir.path(), "a", b".");
+        app.make_active(home);
+        end_all(&mut app);
+        assert_eq!(read, "typed.");
+    });
+}
+
+/// An arrow and Shift+Enter typed before the program runs wait for it to say
+/// how it wants its keys: it turns the kitty keyboard flags on well after its
+/// tab has landed, and gets Shift+Enter as `CSI 13;2u`, never as the newline
+/// of the legacy encoding.
+#[test]
+fn keys_typed_early_are_encoded_as_the_program_asks_once_it_runs() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = gated(dir.path());
+        let program = reader(dir.path(), "a", "\\033[?2004h\\033[>1u");
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        press(&mut app, (KeyCode::Up, KeyModifiers::empty()));
+        press(&mut app, SHIFT_ENTER);
+        types(&mut app, ".");
+        open_gate(dir.path());
+        all_land(&mut app);
+        go(dir.path(), "a");
+        let read = read_to(&mut app, dir.path(), "a", b".");
+        end(&mut app);
+        assert_eq!(read, "\x1b[A\x1b[13;2u.");
+    });
+}
+
+/// A paste goes whole and marked, in its place among the keys, to a program
+/// that asks for marks only after its tab has landed.
+#[test]
+fn a_paste_into_a_starting_tab_keeps_its_place_and_its_marks() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = gated(dir.path());
+        let program = reader(dir.path(), "a", "\\033[?2004h");
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        types(&mut app, "k");
+        paste(&mut app, "one\ntwo\n");
+        types(&mut app, ".");
+        open_gate(dir.path());
+        all_land(&mut app);
+        go(dir.path(), "a");
+        let read = read_to(&mut app, dir.path(), "a", b".");
+        end(&mut app);
+        assert_eq!(read, "k\x1b[200~one\ntwo\n\x1b[201~.");
+    });
+}
+
+/// More keys than the program's input queue takes at once all arrive.
+#[test]
+fn more_keys_than_the_queue_takes_all_arrive() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = gated(dir.path());
+        go(dir.path(), "a");
+        let program = reader(dir.path(), "a", "\\033[?2004h");
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        let typed: String = (0..1500).map(|n| format!("{:x}", n % 16)).collect();
+        types(&mut app, &typed);
+        types(&mut app, ".");
+        open_gate(dir.path());
+        let read = read_to(&mut app, dir.path(), "a", b".");
+        end(&mut app);
+        assert_eq!(read, typed + ".");
+    });
+}
+
+/// `^c` in a starting tab drops what was typed before it, as in a terminal's
+/// line, and goes on to the program with what is typed after.
+#[test]
+fn an_interrupt_drops_what_was_held_and_goes_on() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = gated(dir.path());
+        go(dir.path(), "a");
+        let program = reader(dir.path(), "a", "\\033[?2004h");
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        types(&mut app, "wrong");
+        press(&mut app, CTRL_C);
+        types(&mut app, "right.");
+        open_gate(dir.path());
+        let read = read_to(&mut app, dir.path(), "a", b".");
+        end(&mut app);
+        assert_eq!(read, "\x03right.");
+    });
+}
+
+/// A key let go in a starting tab isn't held: its press was spyc's, as the
+/// `y` that restarts a tab is, or goes as a press alone.
+#[test]
+fn a_key_let_go_in_a_starting_tab_is_not_held() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = gated(dir.path());
+        assert!(app.open_pane_tab_in("cat", dir.path()));
+        let let_go = KeyEvent::new_with_kind(
+            KeyCode::Char('y'),
+            KeyModifiers::empty(),
+            KeyEventKind::Release,
+        );
+        app.execute_pane_input(
+            PaneTarget::Active,
+            PaneInput::KeyRelease(let_go),
+            None,
+            None,
+        );
+        assert!(!tabs(&mut app).active().holds_input(), "the release waits");
+        types(&mut app, "y");
+        assert!(tabs(&mut app).active().holds_input(), "premise: keys wait");
+        open_gate(dir.path());
+        all_land(&mut app);
+        end(&mut app);
+    });
+}
+
+/// While keys are held the tab says so, and once they have gone it doesn't.
+#[test]
+fn a_tab_that_holds_keys_says_so() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = gated(dir.path());
+        go(dir.path(), "a");
+        let program = reader(dir.path(), "a", "\\033[?2004h");
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        assert!(!drawn(&mut app).contains("[input held]"), "nothing typed");
+        types(&mut app, "x.");
+        let held = drawn(&mut app);
+        open_gate(dir.path());
+        read_to(&mut app, dir.path(), "a", b".");
+        let gone = drawn(&mut app);
+        end(&mut app);
+        assert!(held.contains("[input held]"), "{held}");
+        assert!(!gone.contains("[input held]"), "{gone}");
+    });
+}
+
+/// `^d` and `:upgrade` ask about what a starting tab holds, naming the tab.
+#[test]
+fn what_a_starting_tab_holds_is_asked_about() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = gated(dir.path());
+        go(dir.path(), "a");
+        let program = reader(dir.path(), "a", "\\033[?2004h");
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        assert_eq!(app.unread_input(), None, "premise: nothing was typed");
+        types(&mut app, "x.");
+        let asks = app.unread_input().unwrap_or_default();
+        open_gate(dir.path());
+        read_to(&mut app, dir.path(), "a", b".");
+        eventually("nothing left to ask about", || {
+            pass(&mut app);
+            app.unread_input().is_none()
+        });
+        end(&mut app);
+        assert!(asks.contains("hasn't read all its input"), "{asks:?}");
+    });
+}
+
+/// A `spyc-jar` that ends at once until `dir/answers` is there.
+fn failing_jar(dir: &Path) -> PathBuf {
+    let body = format!(
+        "if [ -e '{}' ]; then exec '{}' \"$@\"; fi\nexit 3\n",
+        dir.join("answers").display(),
+        built_jar().display()
+    );
+    script(dir, "failing-jar", &body)
+}
+
+/// A start that fails drops what was typed and says how much. `^a R` then
+/// starts a program that reads none of it, nor what was typed into the tab
+/// that had failed.
+#[test]
+fn a_failed_start_drops_what_was_typed_and_says_so() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), failing_jar(dir.path()), HOLD);
+        go(dir.path(), "a");
+        let program = reader(dir.path(), "a", "\\033[?2004h");
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        types(&mut app, "early");
+        all_land(&mut app);
+        let told = said(&app);
+        types(&mut app, "between");
+        std::fs::write(dir.path().join("answers"), "").unwrap();
+        app.restart_active_tab_now();
+        all_land(&mut app);
+        types(&mut app, "after.");
+        let read = read_to(&mut app, dir.path(), "a", b".");
+        end(&mut app);
+        assert!(
+            told.contains("5 bytes") && told.contains("wasn't sent"),
+            "{told}"
+        );
+        assert_eq!(read, "after.");
+    });
+}
+
+/// A program that ends before it asked for anything never had what was typed:
+/// said, and no longer asked about.
+#[test]
+fn a_program_that_ends_at_once_drops_what_was_typed_and_says_so() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = gated(dir.path());
+        assert!(app.open_pane_tab_in("sh -c 'exit 0'", dir.path()));
+        // The paste has it wait for longer than the program runs.
+        paste(&mut app, "a\nb\nc");
+        open_gate(dir.path());
+        eventually("what was typed to be said not to have gone", || {
+            pass(&mut app);
+            said(&app).contains("wasn't sent")
+        });
+        assert!(said(&app).contains("5 bytes"), "{}", said(&app));
+        assert_eq!(app.unread_input(), None);
+    });
+}
+
+/// A starting tab that is closed, or started again by `^a R`, drops what was
+/// typed into it and says how much; the program `^a R` starts reads only what
+/// is typed after it.
+#[test]
+fn a_closed_or_replaced_start_drops_what_was_typed_and_says_so() {
+    for restarts in [false, true] {
+        let dir = short_dir();
+        crate::state::with_state_root(dir.path(), || {
+            let mut app = gated(dir.path());
+            assert!(app.open_pane_tab_in("cat", dir.path()));
+            types(&mut app, "early");
+            if restarts {
+                app.restart_active_tab_now();
+                assert!(!tabs(&mut app).active().holds_input(), "handed on");
+            } else {
+                app.drop_active_tab();
+            }
+            let told = said(&app);
+            open_gate(dir.path());
+            eventually("the starts to end", || {
+                pass(&mut app);
+                app.runtime.pane_starts.awaited() == 0
+            });
+            assert!(
+                told.contains("5 bytes") && told.contains("wasn't sent"),
+                "restarts {restarts}: {told}"
+            );
+            if restarts {
+                end(&mut app);
+            }
+        });
+    }
+}
+
+/// `^a R` on a live tab: what is typed while the old program is ended goes to
+/// the new one, and to it alone. With jars off since, the new program runs
+/// outside a jar, and has it all the same.
+#[test]
+fn what_is_typed_as_a_tab_restarts_goes_to_the_new_program() {
+    for jars in [true, false] {
+        let dir = short_dir();
+        crate::state::with_state_root(dir.path(), || {
+            let mut app = jar_app(dir.path(), built_jar(), HOLD);
+            go(dir.path(), "a");
+            let program = reader(dir.path(), "a", "\\033[?2004h");
+            assert!(app.open_pane_tab_in(&program, dir.path()));
+            all_land(&mut app);
+            types(&mut app, "old.");
+            read_to(&mut app, dir.path(), "a", b"old.");
+            app.state.active_project_mut().config.pane.jars = jars;
+            app.restart_active_tab_now();
+            assert!(tabs(&mut app).active().starting(), "premise: it starts");
+            types(&mut app, "new!");
+            let read = read_to(&mut app, dir.path(), "a", b"!");
+            end(&mut app);
+            assert_eq!(read, "new!", "jars {jars}");
+        });
+    }
+}
+
+/// A Claude put back in its conversation reads its `/resume` first, whole,
+/// and what was typed as its tab started after it.
+#[test]
+fn what_was_typed_goes_after_the_resume_spyc_types() {
+    use crate::pane::tabs::PendingResumeSend;
+    use std::time::{Duration, Instant};
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = gated(dir.path());
+        go(dir.path(), "a");
+        let program = reader(dir.path(), "a", "\\033[?2004h");
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        tabs(&mut app).tabs_mut()[0].info.pending_resume_send = Some(PendingResumeSend::Text {
+            sid: "sid".into(),
+            after: Instant::now(),
+        });
+        types(&mut app, "typed.");
+        open_gate(dir.path());
+        all_land(&mut app);
+        // Past each of the three steps' times.
+        let mut at = Instant::now();
+        eventually("the program to read all it was typed", || {
+            at += Duration::from_secs(5);
+            app.send_pending_resumes(at);
+            pass(&mut app);
+            std::fs::read(dir.path().join("a")).is_ok_and(|read| read.ends_with(b"."))
+        });
+        let read = std::fs::read_to_string(dir.path().join("a")).unwrap();
+        end(&mut app);
+        assert_eq!(read, "/resume sid\rtyped.");
+    });
+}
+
+/// A tab holds so much and no more, and says so: past the limit nothing is
+/// kept, so no key goes without what was typed before it.
+#[test]
+fn past_the_limit_nothing_more_is_held() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = gated(dir.path());
+        go(dir.path(), "a");
+        let program = reader(dir.path(), "a", "\\033[?2004h");
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        types(&mut app, "kept.");
+        paste(&mut app, &"x".repeat(2 << 20));
+        let told = said(&app);
+        types(&mut app, "\u{e9}");
+        open_gate(dir.path());
+        let read = read_to(&mut app, dir.path(), "a", b".");
+        eventually("nothing is held any more", || {
+            pass(&mut app);
+            !tabs(&mut app).active().holds_input()
+        });
+        types(&mut app, "after!");
+        let all = read_to(&mut app, dir.path(), "a", b"!");
+        end(&mut app);
+        assert!(told.contains("MiB"), "{told}");
+        assert_eq!((read.as_str(), all.as_str()), ("kept.", "kept.after!"));
+    });
+}
+
+/// `:pane-to-task` waits until what a tab holds has gone: a task holds none.
+#[test]
+fn a_tab_that_holds_input_isnt_made_a_task() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = gated(dir.path());
+        let program = reader(dir.path(), "a", "\\033[?2004h");
+        assert!(app.open_pane_tab_in(&program, dir.path()));
+        paste(&mut app, "one\ntwo.");
+        open_gate(dir.path());
+        all_land(&mut app);
+        app.demote_pane_to_task();
+        assert_eq!(app.runtime.background_tasks.tasks.len(), 0, "a task");
+        go(dir.path(), "a");
+        let read = read_to(&mut app, dir.path(), "a", b"\x1b[201~");
+        end(&mut app);
+        assert_eq!(read, "\x1b[200~one\ntwo.\x1b[201~");
+    });
+}

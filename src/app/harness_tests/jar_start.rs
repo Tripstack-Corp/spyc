@@ -1,6 +1,6 @@
 //! A jarred tab's start, off the loop: the tab opens at once on a stand-in
 //! saying it's starting while its jar is slow, goes live when the jar answers
-//! with its program run once, and drops what's typed meanwhile. A jar that
+//! with its program run once, which reads what's typed meanwhile. A jar that
 //! never answers fails the tab, having run nothing, and `^a R` starts it
 //! again. A restored tab whose jar is stopped is taken back once it answers.
 //! Slowness comes from wrapper binaries held on a file and from `SIGSTOP`,
@@ -352,10 +352,11 @@ fn an_agent_that_printed_nothing_is_drawn_idle() {
     });
 }
 
-/// What's typed into a starting tab is dropped: it never reaches the
-/// program once the tab goes live, and what's typed after does.
+/// What's typed into a starting tab goes to its program once the tab is live,
+/// ahead of what's typed after. `cat` never says how it wants its input, so
+/// this is the wait for that ending by itself.
 #[test]
-fn keys_typed_into_a_starting_tab_are_dropped() {
+fn keys_typed_into_a_starting_tab_reach_its_program() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(
@@ -365,12 +366,11 @@ fn keys_typed_into_a_starting_tab_are_dropped() {
         );
         assert!(app.open_pane_tab_in("cat", dir.path()));
         eventually("the jar began", || dir.path().join("began").exists());
-        type_into(&mut app, b"early\r");
+        type_into(&mut app, b"early-");
         std::fs::write(dir.path().join("go"), "").unwrap();
         land(&mut app);
         type_into(&mut app, b"late\r");
-        shows(&mut app, "late");
-        assert!(!screen(&mut app).contains("early"), "{}", screen(&mut app));
+        shows(&mut app, "early-late");
         end(&mut app);
     });
 }
