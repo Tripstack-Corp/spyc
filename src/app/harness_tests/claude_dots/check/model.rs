@@ -208,7 +208,7 @@ impl Run<'_> {
             match self.rng.next(10) {
                 0..=2 if tool != "Read" => self.asks(true, tool),
                 3 if way.forms && !asking => self.asks(true, "AskUserQuestion"),
-                4 if !asking => {
+                4 if self.questions.is_empty() => {
                     self.open = false;
                     self.hook("Stop", "");
                     self.line(TURN_ENDED, "", 0);
@@ -216,8 +216,8 @@ impl Run<'_> {
                 _ => self.starts(tool),
             }
         }
-        // A subagent asks only while the turn is open, to leave out what a
-        // Stop hook does to a question today.
+        // No Stop runs while a question is open: what it does to one today is
+        // no part of this.
         if self.open && self.rng.one_in(way.subs) && !self.questions.iter().any(|q| !q.main) {
             let tool = ["Bash", "Write"][self.rng.next(2) as usize];
             self.asks(false, tool);
