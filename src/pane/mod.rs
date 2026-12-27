@@ -47,6 +47,7 @@ mod runs_input;
 mod scroll;
 mod send;
 pub mod unread;
+mod who_asked;
 
 /// The engine `Pane` runs.
 ///
@@ -306,6 +307,11 @@ impl Pane {
         if new {
             self.last_seen_gen = gen_now;
             self.saw_output();
+        }
+        // A jar says who is in front with no output as well; without one it
+        // takes a system call.
+        if new || self.host.jarred() {
+            self.look_who_asked();
         }
         // A taken-back tab's jar may have answered with no output since.
         self.settle_kitty_answer();

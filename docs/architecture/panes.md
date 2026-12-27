@@ -305,12 +305,26 @@ marks. A program's silence never says that it won't ask, so nothing is concluded
 from a wait: the lines stay until the user sends or drops them. That is no
 question, which would take a key meant for the shell as its answer: the divider
 says what waits, and only spyc's own prefix (`^a >`, `^a Del`) or a click on it
-settles it (`app::held_lines`). A program that has asked before is sent its
-pastes by its mode of the moment, on or off, since a shell turns marks off for a
-program it runs. What the pane knows of that, and that the user let the pastes
-in, is handed on with the held input when its tab is taken back; another spyc
-that takes the jar knows what the jar's snapshot and replay show. Any other
-program (`cat`, or one `pane::runs_input` doesn't know) gets its paste at once. A tab made of a task holds nothing either.
+settles it (`app::held_lines`). Lines that wait go in only while the marks are
+on: a shell turns them off again at once for a command typed ahead, and lines
+sent then would run at its next prompt.
+
+A shell that has asked before is sent a new paste by its mode of the moment, on
+or off, since it turns marks off for a program it runs. An editor's asking says
+nothing of the shell it was run from, though, and macOS's bash never asks. So
+`pane::who_asked` keeps the process groups seen in front, each above the one
+that ran it, and puts an asking down to the one in front. A group that runs
+under one that asked is let in with it; once a group is back in front, what was
+above it is forgotten, its asking too. The group is read as output comes, never
+on a timer. An asking seen only once it is over lets in what its group runs, not
+the group, until something is sent to that group with the marks on: a wrong hold
+costs a chord, a wrong send runs commands.
+
+What the pane knows of that, and that the user let the pastes in, is handed on
+with the held input when its tab is taken back; another spyc that takes the jar
+knows what the jar's snapshot and replay show and who is in front. Any other
+program (`cat`, or one `pane::runs_input` doesn't know) gets its paste at once.
+A tab made of a task holds nothing either.
 
 Key repeats and releases (flag 2) take three steps. spyc pushes
 disambiguation on the host terminal, and the loop-bottom reconcile

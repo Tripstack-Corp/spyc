@@ -20,7 +20,15 @@
 //! ([`runs_its_input`]): `cat` never asks and gets its paste at once. Once the
 //! program has asked, its pastes go by its mode, on or off, as in any
 //! terminal: what a shell runs turns the marks off and reads its own input.
-//! That it asked, and that the user let its pastes in, goes on to the pane
+//! What a program in front of the shell asked for says nothing of the shell
+//! ([`super::who_asked`]).
+//!
+//! That is for a paste to come. Lines that wait already go in only while the
+//! marks are on: a shell's first asking can be over as spyc sees it, turned
+//! off for a command typed ahead, and lines sent then would be read at the
+//! next prompt as typed.
+//!
+//! Who asked, and that the user let the tab's pastes in, goes on to the pane
 //! that takes the tab back ([`Knew`]).
 
 use std::fmt;
@@ -29,6 +37,7 @@ use super::Pane;
 use super::pty_host::ProgramEnd;
 use super::runs_input::runs_its_input;
 use super::send::Held;
+use super::who_asked::WhoAsked;
 
 /// What a tab still starting says of what is typed at it.
 const DROPPED: &str =
@@ -39,11 +48,11 @@ const DROPPED_BEFORE: &str =
 const ENDED: &str = "not pasted: the program ended before it asked for pastes to be marked";
 
 /// What a pane knows of its program's pastes that the pane taking its place
-/// can't read for itself: its jar's snapshot says the mode, not what it was.
-#[derive(Clone, Copy, Debug, Default)]
+/// can't read for itself: its jar's snapshot says the mode, not whose it is.
+#[derive(Clone, Debug, Default)]
 pub(super) struct Knew {
-    /// The program asked for marks once.
-    asked: bool,
+    /// Who has asked for marks.
+    who: WhoAsked,
     /// The user has said to send its pastes as they are.
     allowed: bool,
 }
@@ -54,6 +63,8 @@ pub(super) struct Pastes {
     /// The program runs what it reads.
     guarded: bool,
     knew: Knew,
+    /// The count of askings at the last look ([`super::modes`]).
+    asks_seen: u8,
     /// What the user is to be told ([`Pane::take_input_notes`]).
     notes: Vec<String>,
 }
@@ -76,7 +87,7 @@ impl LinesHeld {
         use crossterm::event::KeyEventKind;
         match held {
             Held::Key(key) => self.keys += usize::from(key.kind != KeyEventKind::Release),
-            Held::Paste(text) => self.lines += lines_of(text.as_bytes()),
+            Held::Paste(text) | Held::Lines(text) => self.lines += lines_of(text.as_bytes()),
             Held::Bytes(bytes) | Held::Pipe(bytes) => {
                 // A key sent as its byte, or what a file or a chord sends.
                 if bytes.len() > 1 && bytes.contains(&b'\n') {
@@ -118,31 +129,81 @@ impl Pane {
         self.pastes.guarded = runs_its_input(command);
     }
 
-    /// Whether the paste `text` would run by itself, as things are: its
-    /// program has never asked for marks, and the user hasn't said to send it.
+    /// Whether the paste `text` would run by itself, as things are: the marks
+    /// are off, who is in front hasn't asked for them, and the user hasn't
+    /// said to send it.
     pub(super) fn would_run(&self, text: &str) -> bool {
-        let Knew { asked, allowed } = self.knew();
-        self.pastes.guarded && !allowed && !asked && text.contains(['\n', '\r'])
+        self.pastes.guarded
+            && !self.user_lets_in()
+            && !self.bracketed_paste_enabled()
+            && !self.pastes.knew.who.lets_in()
+            && text.contains(['\n', '\r'])
     }
 
-    /// What this pane knows for the pane that takes its place.
-    pub(super) fn knew(&self) -> Knew {
-        let Knew { asked, allowed } = self.pastes.knew;
-        Knew {
-            asked: asked || self.modes.asked_for_marks(),
-            allowed,
+    /// Whether the user has said to send this program's pastes as they are.
+    pub(super) const fn user_lets_in(&self) -> bool {
+        self.pastes.knew.allowed
+    }
+
+    /// Note who is in front and what was asked for since the last look. Not
+    /// before the replay is read: it is told of now, not of what is replayed.
+    pub(super) fn look_who_asked(&mut self) {
+        if !self.pastes.guarded || self.starting || !self.host.replay_ended() {
+            return;
+        }
+        // The marks first: the jar names who is in front ahead of what that
+        // program printed, so what is read next is as new as they are.
+        let (asks, on) = self.modes.marks_asked();
+        let front = self.foreground_pgrp();
+        let program = self.process_id();
+        let pastes = &mut self.pastes;
+        let asked = asks != pastes.asks_seen;
+        if pastes.knew.who.look(program, front, asked, on) {
+            pastes.asks_seen = asks;
         }
     }
 
+    /// Something is about to be sent: with the marks on, it says who asked.
+    pub(super) fn settle_who_asked(&mut self) {
+        if self.pastes.knew.who.unsettled() && self.bracketed_paste_enabled() {
+            let front = self.foreground_pgrp();
+            self.pastes.knew.who.sent_with_marks_on(front);
+        }
+    }
+
+    /// What this pane knows for the pane that takes its place.
+    pub(super) fn knew(&mut self) -> Knew {
+        self.look_who_asked();
+        self.pastes.knew.clone()
+    }
+
     /// Take over what the pane this one replaces knew: the program is the same.
-    pub(super) const fn know(&mut self, earlier: Knew) {
-        self.pastes.knew.asked |= earlier.asked;
+    pub(super) fn know(&mut self, earlier: Knew) {
+        self.pastes.knew.who.take_over(earlier.who);
         self.pastes.knew.allowed |= earlier.allowed;
     }
 
     /// Whether `held` is a paste that waits for marks.
     pub(super) fn waits_for_marks(&self, held: &Held) -> bool {
-        matches!(held, Held::Paste(text) if self.would_run(text))
+        match held {
+            Held::Paste(text) => self.would_run(text),
+            Held::Lines(_) => !self.user_lets_in() && !self.bracketed_paste_enabled(),
+            _ => false,
+        }
+    }
+
+    /// Have each paste held for another reason that would run now wait for the
+    /// marks to be on, whoever asks for them meanwhile.
+    pub(super) fn keep_what_would_run(&mut self) {
+        let mut all = std::mem::take(&mut self.held_input.0);
+        for held in &mut all {
+            if let Held::Paste(text) = held
+                && self.would_run(text)
+            {
+                *held = Held::Lines(std::mem::take(text));
+            }
+        }
+        self.held_input.0 = all;
     }
 
     /// Hold `held` behind what is held already.
@@ -199,7 +260,7 @@ impl Pane {
 
     /// Whether this pane holds a paste its program hasn't been sent.
     pub fn holds_a_paste(&self) -> bool {
-        (self.held_input.0.iter()).any(|held| matches!(held, Held::Paste(_)))
+        (self.held_input.0.iter()).any(|held| matches!(held, Held::Paste(_) | Held::Lines(_)))
     }
 
     /// Send the lines held as they are, and this program's pastes from now on:

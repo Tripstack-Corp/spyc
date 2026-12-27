@@ -342,7 +342,11 @@ Multiple tabs, each running an independent pty:
   shell hasn't yet while it reads its startup files. From those spyc holds the
   paste and says so beside the tabs: `2 lines held till bash asks for paste
   marks · ^a > send · ^a Del drop`.
-  - They go in by themselves, marked, once the shell asks.
+  - They go in by themselves, marked, once the shell asks. Behind a command
+    typed ahead, that is at the prompt after it.
+  - What you run from such a shell may ask for marks: vim, the editor of `git
+    commit`, a zsh. That says nothing of the shell, so lines pasted once you are
+    back wait again.
   - **^a >** sends them as they are, so the shell runs them, and lets that
     program's later pastes straight in. **^a Del** (Delete, or a Mac laptop's
     delete key) drops them. A click on either does the same.
@@ -356,7 +360,11 @@ Multiple tabs, each running an independent pty:
 
   So it is in an `ssh` tab and an agent's, and behind `sudo`, `env`, `docker
   exec` and the like. A program that is no shell, such as `cat`, gets its paste
-  at once, and so does one spyc doesn't know for a shell.
+  at once, and so does one spyc doesn't know for a shell. spyc can't tell a
+  shell's asking from that of a program inside its own command substitution
+  (`$(fzf)`), nor one shell from another at the far end of `ssh`, nor a bash 3.2
+  run from a zsh or an editor from what else those run: lines pasted there after
+  marks were asked for once do run.
 - **^a p / ^a [** prev tab
 - **^a n / ^a ]** next tab
 - **^a ^a** jump to the last-active tab (screen/tmux "last window")

@@ -338,6 +338,8 @@ fn a_program_a_shell_runs_gets_its_paste_at_once_after_a_take_back() {
         assert!(app.open_pane_tab_in(&program, &dir));
         land(&mut app);
         shows(&mut app, "prompt");
+        app.set_pane_focus(true);
+        type_keys(&mut app, "cat\r");
         slow.goes_on();
         shows(&mut app, "running");
         lapse(&mut app);
@@ -362,13 +364,21 @@ fn a_shells_asking_is_known_after_a_take_back_past_what_the_jar_kept() {
     let slow = Slow::new();
     crate::state::with_state_root(slow.dir.path(), || {
         let dir = slow.dir.path().to_path_buf();
-        let body = "stty raw -echo\nprintf '\\033[?2004hprompt\\033[?2004l'\n\
-                    head -c 5000000 /dev/zero | tr '\\000' y\n\
-                    printf '\\r\\nrunning'\nexec cat > /dev/null\n";
-        let program = script(&dir, "zsh", body).display().to_string();
+        let body = format!(
+            "stty raw -echo\nmkfifo '{dir}/go'\nprintf '\\033[?2004hprompt'\n\
+             : < '{dir}/go'\nprintf '\\033[?2004l'\n\
+             head -c 5000000 /dev/zero | tr '\\000' y\n\
+             printf '\\r\\nrunning'\nexec cat > /dev/null\n",
+            dir = dir.display()
+        );
+        let program = script(&dir, "zsh", &body).display().to_string();
         let mut app = jar_app(&dir, built_jar(), crate::pane::jar::place::HOLD);
         assert!(app.open_pane_tab_in(&program, &dir));
         land(&mut app);
+        shows(&mut app, "prompt");
+        app.set_pane_focus(true);
+        type_keys(&mut app, "cat\r");
+        slow.goes_on();
         shows(&mut app, "running");
         lapse(&mut app);
         assert!(app.retake_lapsed_tabs(), "the tab is taken back");
@@ -405,17 +415,27 @@ fn lines_that_wait_arent_sent_unmarked_as_a_shell_first_asks() {
     });
 }
 
-/// Marks turned on and off again in one write were asked for.
+/// Marks turned on and off again in one write, for a command typed ahead, were
+/// asked for: the command, a job of the shell's as a real one makes it, gets
+/// its paste at once.
 #[test]
 fn marks_on_and_off_in_one_write_were_asked_for() {
     let slow = Slow::new();
     crate::state::with_state_root(slow.dir.path(), || {
-        let mut app = slow.open("zsh", "\\033[?2004h\\033[?2004lready");
-        slow.goes_on();
+        let dir = slow.dir.path().to_path_buf();
+        let body = "stty raw -echo\nset -m\nprintf '\\033[?2004h\\033[?2004l'\n\
+                    /bin/sh -c 'printf ready; exec cat > /dev/null'\n";
+        let program = script(&dir, "zsh", body).display().to_string();
+        let mut app = jar_app(&dir, built_jar(), crate::pane::jar::place::HOLD);
+        assert!(app.open_pane_tab_in(&program, &dir));
+        land(&mut app);
         shows(&mut app, "ready");
+        let pane = tabs(&mut app).active();
+        let is_a_job = pane.foreground_pgrp() != pane.process_id();
         paste(&mut app, "one\ntwo\n");
         let holds = tabs(&mut app).active().holds_a_paste();
         end(&mut app);
-        assert!(!holds, "held from a shell that has asked for marks");
+        assert!(is_a_job, "premise: it has a group of its own");
+        assert!(!holds, "held from what a shell that asked runs");
     });
 }

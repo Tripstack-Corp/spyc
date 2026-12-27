@@ -846,11 +846,9 @@ impl App {
         // SPYC-TRAP(jar-unreached-exit): nothing else says that this jar ended.
         pane.host.watch_unreached_jar(exit_wake);
         let held = entry.pane.take_held_input();
-        pane.carry_held_input(if adopted {
-            held
-        } else {
-            held.for_another_program()
-        });
+        // Held for the program taken back, whether that worked or not: a
+        // stand-in for a new start holds nothing.
+        pane.carry_held_input(held);
         let stand_in = std::mem::replace(&mut entry.pane, pane);
         stand_in.shutdown_detached(END_WAIT, A_CLOSED_TAB.into(), self.closes());
         self.runtime.jar_takes += u64::from(adopted);

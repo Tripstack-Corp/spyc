@@ -26,6 +26,8 @@ pub(super) enum Held {
     Bytes(Vec<u8>),
     /// A paste's text, marked by the program's mode as it goes.
     Paste(String),
+    /// A paste's text that would run by itself: it goes once the marks are on.
+    Lines(String),
     /// A confirmed file-pipe's payload.
     Pipe(Vec<u8>),
     /// Something a starting tab dropped here, for its pane to say so.
@@ -37,14 +39,6 @@ pub(super) enum Held {
 /// ([`Pane::take_held_input`], [`Pane::carry_held_input`]).
 #[derive(Default)]
 pub struct HeldInput(pub(super) Vec<Held>, pub(super) Knew);
-
-impl HeldInput {
-    /// The same input for a program that isn't the one it was held for, of
-    /// whose pastes nothing is known.
-    pub fn for_another_program(self) -> Self {
-        Self(self.0, Knew::default())
-    }
-}
 
 impl Pane {
     /// Forward a crossterm key to the child as ANSI bytes; held, in order,
@@ -86,11 +80,17 @@ impl Pane {
             self.note_dropped();
             return Ok(());
         }
-        if self.holding() || !self.host.replay_ended() || self.would_run(text) {
+        self.look_who_asked();
+        let replayed = self.host.replay_ended();
+        if replayed && self.would_run(text) {
+            self.hold(Held::Lines(text.to_owned()));
+            return Ok(());
+        }
+        if self.holding() || !replayed {
             self.hold(Held::Paste(text.to_owned()));
             return Ok(());
         }
-        self.send_paste_now(text)
+        self.send_paste_now(text, self.bracketed_paste_enabled())
     }
 
     /// Whether the program wants pastes marked, when this pane knows: not
@@ -120,7 +120,8 @@ impl Pane {
     /// What this pane holds for its jar's answer, taken: for the pane that
     /// takes its place when its tab is taken back again.
     pub fn take_held_input(&mut self) -> HeldInput {
-        HeldInput(std::mem::take(&mut self.held_input.0), self.knew())
+        let knew = self.knew();
+        HeldInput(std::mem::take(&mut self.held_input.0), knew)
     }
 
     /// What this pane's jar never took, its connection ended (#2535), then what
@@ -170,14 +171,15 @@ impl Pane {
                     preview_bytes(&bytes),
                 ));
             }
+            self.settle_who_asked();
             self.host.write_all(&bytes)?;
         }
         Ok(())
     }
 
-    /// [`Self::send_paste`], now.
-    fn send_paste_now(&mut self, text: &str) -> anyhow::Result<()> {
-        let bytes = super::paste::paste_bytes_for_pane(text, self.bracketed_paste_enabled());
+    /// [`Self::send_paste`], now, marked or not.
+    fn send_paste_now(&mut self, text: &str, marked: bool) -> anyhow::Result<()> {
+        let bytes = super::paste::paste_bytes_for_pane(text, marked);
         self.send_bytes_now(&bytes)
     }
 
@@ -190,6 +192,7 @@ impl Pane {
                 preview_bytes(bytes),
             ));
         }
+        self.settle_who_asked();
         self.host.write_all(bytes)
     }
 
@@ -221,6 +224,8 @@ impl Pane {
         {
             return;
         }
+        self.look_who_asked();
+        self.keep_what_would_run();
         self.drop_pastes_of_the_ended();
         let waits = (self.held_input.0.iter()).position(|h| self.waits_for_marks(h));
         let later = waits.map_or_else(Vec::new, |at| self.held_input.0.split_off(at));
@@ -228,7 +233,13 @@ impl Pane {
             let sent = match held {
                 Held::Key(key) => self.send_key_now(key),
                 Held::Bytes(bytes) => self.send_bytes_now(&bytes),
-                Held::Paste(text) => self.send_paste_now(&text),
+                Held::Paste(text) => self.send_paste_now(&text, self.bracketed_paste_enabled()),
+                // The marks were on just now, or the user sends them as the
+                // mode has it: a mode read again could be off by now.
+                Held::Lines(text) => {
+                    let marked = !self.user_lets_in() || self.bracketed_paste_enabled();
+                    self.send_paste_now(&text, marked)
+                }
                 Held::Pipe(bytes) => self.host.write_confirmed_pipe(bytes),
                 Held::Dropped => {
                     self.say_dropped_before();
