@@ -157,6 +157,14 @@ fn reopened_after(t: &mut Three, mode: &str) -> Vec<Option<AgentHudMode>> {
     assert_eq!(t.app.state.open_projects().count(), 1, "premise: closed");
     home_says(t, &hud(mode));
     leader(&mut t.app, 'j');
+    t.app.land_closed_rows(|app| {
+        let pager = app.view.project().pager.as_ref();
+        pager.is_some_and(|v| {
+            v.lines
+                .iter()
+                .any(|line| line.to_string().contains("closed"))
+        })
+    });
     t.app.handle_key(key('2')).unwrap();
     t.app.land_open_folders();
     let modes = modes(&t.app);
