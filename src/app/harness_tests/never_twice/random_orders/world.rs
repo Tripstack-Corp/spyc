@@ -382,7 +382,7 @@ impl World {
     /// is drawn with it.
     pub fn known(&self, mv: Move) -> bool {
         match mv {
-            Close | CloseProject | CtrlZ => self.lapsed,
+            CtrlZ => self.lapsed,
             ToTask => self.unseen || self.front().is_some_and(|f| f.resume_waits),
             Lapse => self.front().is_some_and(|f| f.resume_waits),
             Upgrade => self.ended_as_it_is_taken_back(),

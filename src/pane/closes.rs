@@ -76,6 +76,19 @@ struct Going {
 }
 
 impl Going {
+    /// End the program in the jar `left` names, which `what` names: whether
+    /// it has ended. One whose end isn't seen is named with its jar, and why.
+    fn end_left(&self, what: &str, left: &LeftJar) -> bool {
+        let leaving = || self.closes.0.lock().leaving;
+        left.end_its_program(CLOSE_GRACE, leaving)
+            .unwrap_or_else(|e| {
+                let jar = left.socket.display();
+                let unseen = format!("{what} (in its jar at {jar}: {e:#})");
+                self.closes.never_saw_end(unseen);
+                false
+            })
+    }
+
     fn end_far(&self, what: String, far: &FarTab) {
         if let Err(e) = end_there(far) {
             let why = e.why;
@@ -158,11 +171,19 @@ impl Closes {
         let thread = threads::refusable(std::thread::Builder::new());
         let ending = thread.spawn(move || {
             let mut host = closed.into_host();
-            if let Some(unseen) = end_program(what, &mut host, grace) {
-                going.closes.0.lock().unseen.push(unseen);
-            }
+            let named = with_pid(&what, host.process_id());
+            let unseen = end_program(what, &mut host, grace);
+            // A jar that let this spyc go before the loop saw it took no ask
+            // to end.
+            let refused = unseen.as_ref().is_some_and(|u| !u.unsent.is_empty());
+            let left = host.let_go_by(refused);
             // Its drop signals what still runs, so before the count goes.
             drop(host);
+            if let Some(left) = left {
+                going.end_left(&named, &left);
+            } else if let Some(unseen) = unseen {
+                going.closes.0.lock().unseen.push(unseen);
+            }
             drop(going);
         });
         if ending.is_err() {
@@ -232,17 +253,9 @@ impl Closes {
         let (asked, jar) = (what.clone(), left.socket.clone());
         let thread = threads::refusable(std::thread::Builder::new());
         let ending = thread.spawn(move || {
-            match left.end_its_program(CLOSE_GRACE, || going.closes.0.lock().leaving) {
+            if going.end_left(&what, &left) {
                 // Nobody may wait to hear it.
-                Ok(true) => {
-                    let _ = ended.send(());
-                }
-                Ok(false) => {}
-                Err(e) => {
-                    let jar = left.socket.display();
-                    let unseen = format!("{what} (in its jar at {jar}: {e:#})");
-                    going.closes.never_saw_end(unseen);
-                }
+                let _ = ended.send(());
             }
             drop(going);
         });

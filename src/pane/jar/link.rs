@@ -940,6 +940,7 @@ pub(super) fn stand_in(
         signals: None,
         snapshots: None,
         socket: socket.map(std::path::Path::to_path_buf),
+        tokens: None,
         adoption: None,
         process: None,
         unreached: false,

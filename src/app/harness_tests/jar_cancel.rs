@@ -191,3 +191,19 @@ fn an_interrupt_while_a_task_is_taken_back_reaches_its_program() {
         });
     });
 }
+
+/// `^\\` as the capture's jar has ended its lease, before spyc saw it: its
+/// program ends there all the same.
+#[test]
+fn a_capture_killed_as_its_lease_ends_ends_its_program() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = running(dir.path());
+        let host = &app.runtime.pending_capture.as_ref().unwrap().host;
+        let pid = i32::try_from(host.process_id().unwrap()).unwrap();
+        host.lapse_jar();
+        ctrl(&mut app, '\\');
+        assert!(app.closes().wait().is_empty(), "it wasn't seen to end");
+        assert!(!crate::running::runs(pid), "its program runs on");
+    });
+}

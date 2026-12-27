@@ -184,6 +184,8 @@ pub struct PtyHost {
     snapshots: Option<super::jar::SnapshotSink>,
     /// The jar's socket, which a saved session records.
     jar_socket: Option<std::path::PathBuf>,
+    /// Where this spyc keeps that jar's token; `None` for one on another host.
+    jar_tokens: Option<std::path::PathBuf>,
     /// That jar as a process, whether it couldn't be reached, and the program
     /// it runs, which only a welcome or a spawn's pid names (#1792): read
     /// through `jar_facts()`, never written outside this module.
@@ -362,6 +364,7 @@ impl PtyHost {
         self.jar = jar.signals;
         self.snapshots = jar.snapshots;
         self.jar_socket = jar.socket;
+        self.jar_tokens = jar.tokens;
         self.jar_facts = jar.facts;
         self.start = jar.start;
         self.adopted = jar.adoption.is_some();
@@ -424,6 +427,7 @@ impl PtyHost {
             jar: None,
             snapshots: None,
             jar_socket: None,
+            jar_tokens: None,
             jar_facts: super::jar::JarFacts::NONE,
             unreached_exit: None,
             start: None,
@@ -905,6 +909,7 @@ struct JarFields {
     signals: Option<super::jar::Signals>,
     snapshots: Option<super::jar::SnapshotSink>,
     socket: Option<std::path::PathBuf>,
+    tokens: Option<std::path::PathBuf>,
     adoption: Option<super::jar::Adoption>,
     facts: super::jar::JarFacts,
     start: Option<super::jar::Watch>,
@@ -926,6 +931,7 @@ fn jar_parts(j: super::jar::Jarred) -> anyhow::Result<(Option<JarFields>, Spawne
         signals: j.signals,
         snapshots: j.snapshots,
         socket: j.socket,
+        tokens: j.tokens,
         adoption: j.adoption,
         facts,
         start: j.start,

@@ -337,6 +337,8 @@ pub struct Jarred {
     /// The jar's socket, which a saved session records: `None` for a tab
     /// whose jar hasn't been started.
     pub socket: Option<PathBuf>,
+    /// Where its token is kept, for a jar of this machine this spyc owns.
+    pub tokens: Option<PathBuf>,
     /// Set when a running program was taken back rather than started.
     pub adoption: Option<Adoption>,
     /// The jar as a process, which a saved session records with `socket`.
@@ -789,7 +791,8 @@ pub fn spawn(
     };
     let left = (process, process_of(child_pid));
     let connects = || connect(client, from, &socket, (rows, cols), place.repaint_hold);
-    let jarred = marked.connects((place, &socket), left, forget, connects)?;
+    let mut jarred = marked.connects((place, &socket), left, forget, connects)?;
+    jarred.tokens = Some(place.tokens.clone());
     Ok(jarred.or_process(process))
 }
 
@@ -1032,6 +1035,7 @@ fn connect(
         signals: Some(Signals(Arc::clone(&link))),
         snapshots: Some(SnapshotSink(link)),
         socket: Some(socket.to_path_buf()),
+        tokens: None,
         adoption: None,
         process: None,
         unreached: false,

@@ -109,6 +109,31 @@ impl PtyHost {
         Some((self.jar_socket.clone()?, jar.reached()))
     }
 
+    /// The jar that ended this spyc's lease with its program running, to end
+    /// that program in once its tab, capture or task is closed. `None` for one
+    /// spyc let go of itself (a take-back, a restart, a handover), or on
+    /// another host. With `refused`, the connection took nothing more: it has
+    /// ended, though a jar that answers nothing keeps it from saying how.
+    pub fn let_go_by(&mut self, refused: bool) -> Option<crate::pane::jar::LeftJar> {
+        let jar = self.jar.as_ref()?;
+        if jar.severed() || jar.handed_over() {
+            return None;
+        }
+        let tokens = self.jar_tokens.clone()?;
+        let unsaid = refused && jar.met().is_none() && matches!(self.child.try_wait(), Ok(None));
+        if !unsaid {
+            self.lapsed_lease()?;
+        }
+        let socket = self.jar_socket.clone()?;
+        let crate::pane::jar::JarFacts { process, .. } = self.jar_facts;
+        Some(crate::pane::jar::LeftJar {
+            socket,
+            process,
+            program: self.jar_facts.program().filter(|_| process.is_some()),
+            tokens,
+        })
+    }
+
     /// Whether the jar, on another host, let this spyc go while the link there
     /// stood still, the ssh connection living on (`jar::remote`): its tab is to
     /// be taken back.

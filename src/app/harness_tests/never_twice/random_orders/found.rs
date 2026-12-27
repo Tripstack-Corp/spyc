@@ -8,9 +8,9 @@ use super::shrink::holds;
 /// A tab closed after its jar let spyc go and before spyc saw it: its program
 /// runs on with nothing naming it, and the user is told only that the tab closed.
 #[test]
-#[ignore = "red until a close ends the program of a tab whose lease has just ended"]
 fn a_tab_closed_as_its_lease_ends_ends_its_program() {
     holds(&[Open, Lapse, Close]);
+    holds(&[Open, Lapse, CloseProject]);
 }
 
 /// `^z` as a tab's jar has let spyc go and before spyc saw it: the signal is lost

@@ -568,7 +568,8 @@ fn try_once(spec: &Spec, socket: &Path, size: (u16, u16), known: &mut Option<Jar
         _ => size,
     };
     match take(client, welcome, place, socket, size, spec.replay_from, None) {
-        Ok(jarred) => {
+        Ok(mut jarred) => {
+            jarred.tokens = Some(place.tokens.clone());
             marked.runs(jarred.program);
             marked.keep();
             Try::Taken(Box::new(jarred.or_process(*known)))

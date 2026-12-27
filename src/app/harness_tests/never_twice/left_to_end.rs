@@ -161,3 +161,28 @@ fn a_start_no_tab_wants_leaves_a_jar_an_open_tab_has() {
         assert!(!alive(program), "its program runs on");
     });
 }
+
+/// A tab closed as its jar's lease ends, that jar answering nothing: a quit
+/// names it and its jar, as its program may run on.
+#[test]
+fn a_tab_closed_as_its_lease_ends_whose_jar_is_silent_is_named() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (program, socket) = marked_tab(&mut app, dir.path());
+        let jar = jar_says(&socket, "pid").unwrap().parse().unwrap();
+        let jar = rustix::process::Pid::from_raw(jar).unwrap();
+        stop(jar);
+        tabs(&mut app).active().host.lapse_jar();
+        close(&mut app);
+        let unseen = app.closes().wait();
+        rustix::process::kill_process(jar, rustix::process::Signal::CONT).unwrap();
+        let [named] = &unseen[..] else {
+            panic!("named otherwise than once: {unseen:?}");
+        };
+        for part in [program.to_string(), socket.display().to_string()] {
+            assert!(named.what.contains(&part), "{part} isn't named: {named:?}");
+        }
+        super::survivors::end_it(program);
+    });
+}

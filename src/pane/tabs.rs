@@ -832,9 +832,13 @@ impl PaneTabs {
     pub fn replace_at(&mut self, idx: usize, mut entry: TabEntry, closes: &Closes) {
         if idx < self.tabs.len() {
             // A restart's stand-in keeps a kill gone to the program in the
-            // jar it ends first (#1792); it names no program.
-            let was = &self.tabs[idx].pane;
+            // jar it ends first (#1792); it names no program. With the lease
+            // over, the restart alone ends it there.
+            let was = &mut self.tabs[idx].pane;
             if entry.pane.starting() && entry.pane.jar_socket() == was.jar_socket() {
+                if was.host.lapsed_lease().is_some() {
+                    was.host.sever_jar();
+                }
                 entry
                     .pane
                     .host

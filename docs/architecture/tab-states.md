@@ -143,7 +143,7 @@ refused.
 | `^z` | 4 to 6 and back | `toggle_pane_suspend`, then `Effect::SignalPane`, which puts the mark back when the signal fails |
 | the jar ends the lease | 4, 5 or 6 to 7 | `retake_lapsed_tabs` |
 | a message of a kind spyc doesn't know | 4 to 13 | SPYC-TRAP `jar-client-rule` |
-| `^a x` | 2 to 14, to 15 | `drop_active_tab`; a start no tab waits for, `end_unwanted_start` |
+| `^a x` | 2 to 14, to 15 | `drop_active_tab`; a start no tab waits for, `end_unwanted_start`. With the lease over and not yet seen, the program is ended in its jar all the same, or named with it (`PtyHost::let_go_by`) |
 | `:q` | any, to gone | `end_session`, `end_starts_in_flight`, `see_closes_out` |
 | `^d` | any, to 16 | `prepare_handover`, `apply_handover_starts`, `hand_over` |
 | `:upgrade` in place | any, to 16 | `upgrade`, `hand_over` |
