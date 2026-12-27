@@ -33,15 +33,15 @@ starts the harpoon keys, and `z` empties the inventory.
 | `map <KEY> patternpick =<glob>` | picks the files that match a glob |
 | `map <KEY> jump =<path>` | takes the file list to a directory |
 | `map <KEY> <action>` | does an action, by its [name](#action-names) |
-| `map <KEY> <action> =<value>` | does an action that needs a value, as in `harpoon_jump =3` or `set_mark =a` |
+| `map <KEY> <action> =<value>` | does an action that needs a value, as in `harpoon_jump =3` |
 | `unmap <KEY>` | does nothing; the same as `map <KEY> noop` |
 
 `<KEY>` is one character (`f`), Ctrl with a key (`^P`) or a key with a name
-(`<F2>`). You can't bind a chord, which is two or more keys in a row, here or
-with `spyc.map` in `init.lua`.
+(`<F2>`). You can't bind a chord, two or more keys in a row, here or with
+`spyc.map` in `init.lua`.
 
-When two lines bind one key, the later line wins. So a `map` after an `unmap` of
-the same key binds it again.
+When two lines bind one key, the later line wins. So a `map` after an `unmap`
+binds the key again.
 
 If you bind or `unmap` a key that starts a chord, such as `g`, `y` or `H`, you
 lose all of its chords. Binding any other key leaves the chords that end in it
@@ -51,8 +51,7 @@ alone: `map f unix file %` doesn't change `gf`.
 
 Some features have a `:` command and no key: the graveyard (`:graveyard`), the
 activity monitor (`:activity`), `:filetype` and `:chmod`. Bind the ones you use
-with a `command` line, as `A` and `^Y` in the example do. `spyc --print-config`
-prints a config file that has examples for the first two.
+with a `command` line. `spyc --print-config` has examples for the first two.
 
 ## What only your own files can bind
 
@@ -72,18 +71,18 @@ it. To send one to a shell or an agent:
 - `^w ^w` or `^w ↓` sends `^w`, which deletes the word before the cursor.
 - With `ctrl_w_prefix = false` under `[pane]`, `^w` goes to the program as you
   type it while the pane has the keyboard. `^a` still starts the pane keys. In
-  the file list, `^w` still starts them too.
+  the file list, `^w` still starts them.
 
 Inside tmux, choose a prefix for tmux other than `^a`. Also set
-`set -s escape-time 0` in tmux, so that keys arrive at once.
+`set -s escape-time 0`, so that keys arrive at once.
 
 ## Action names
 
 `map <KEY> <name>` binds any of these. Those with `=N`, `=LETTER` or `=MODE`
-need that value, as in `map <F8> harpoon_jump =2`. `spyc.action` in a [Lua
-script](lua.md#the-spyc-api) takes the same names, except `set_mark` and
-`jump_mark`. Older short names, such as `pick` and `search`, still work in a
-`map` line.
+need that value. `spyc.action` in a [Lua script](lua.md#the-spyc-api) takes the
+same names, except `set_mark` and `jump_mark`. It can't give a value, so
+`harpoon_jump` there goes to slot 1. Older short names, such as `pick` and
+`search`, still work.
 
 | Name | What it does |
 |------|------|
@@ -108,13 +107,13 @@ script](lua.md#the-spyc-api) takes the same names, except `set_mark` and
 | `pick_pattern_prompt` | pick by a pattern you type |
 | `pick_toggle_all` | pick all, or none |
 | `take` | copy into the inventory |
-| `untake` | remove from the inventory |
+| `untake` | in the file list, remove the entry from the inventory |
 | `drop` | in the file list, put the inventory's files here; in the inventory, remove the entry |
 | `toggle_inventory_view` | show or hide the inventory |
 | `empty_inventory` | empty the inventory |
 | `yank_prompt` | copy what the pane shows to the clipboard |
 | `yank_last_prompt` | copy the last prompt you typed to the clipboard |
-| `yank_scrollback` | copy the pane's whole scrollback to the clipboard |
+| `yank_scrollback` | copy the pane's scrollback, up to 10,000 lines, to the clipboard |
 | `yank_paths` | copy the path of the entry under the cursor, or of the picks, to the clipboard |
 | `yank_dir` | copy the path of the column's directory to the clipboard |
 | `toggle_mask =N` | turn ignore mask `N` on or off (1 or 2) |
@@ -133,16 +132,16 @@ script](lua.md#the-spyc-api) takes the same names, except `set_mark` and
 | `remove_prompt` | remove, asking first |
 | `make_dir_prompt` | make a directory, asking its name |
 | `new_file_prompt` | make a file in your editor, asking its name |
-| `long_list` | long listing; for one directory, the sizes beneath it |
+| `long_list` | long listing; for one directory, the sizes beneath it, except in an archive |
 | `file_type` | say what type the file is |
 | `sort_cycle` | change the sort: name, size, time, extension |
 | `set_mark =LETTER` | set mark `LETTER` (a to z) |
 | `jump_mark =LETTER` | go to mark `LETTER` |
 | `jump_prev_dir` | go to the previous directory |
 | `jump_start_dir` | go to the start directory |
-| `jump_project_home` | go to the project home (`PROJECT_HOME`) |
+| `jump_project_home` | go to the project home |
 | `jump_worktree_root` | go to the root of the focused column's worktree or repo |
-| `set_project_home_here` | make the current directory the project home (`PROJECT_HOME`) |
+| `set_project_home_here` | make the current directory the project home |
 | `project_open` | open a directory as a project (`Space n`) |
 | `project_close` | close the project in view (`Space x`) |
 | `project_list` | list the open projects, to go to one (`Space j`) |
@@ -153,8 +152,8 @@ script](lua.md#the-spyc-api) takes the same names, except `set_mark` and
 | `project_prev` | go to the previous open project; before the first comes the last (`Space [`) |
 | `project_by_index =N` | go to open project `N` (1 to 9; `Space 1`..`Space 9`) |
 | `set_start_dir_here` | make the current directory the start directory |
-| `edit_in_pane` | open the editor in the top pane, with the bottom pane in view |
-| `display_in_pane` | open `$PAGER` in the top pane, with the bottom pane in view |
+| `edit_in_pane` | open the editor above the pane |
+| `display_in_pane` | open `$PAGER` above the pane |
 | `date` | show the date |
 | `version` | show the version |
 | `show_memory` | show session info |
@@ -174,7 +173,7 @@ script](lua.md#the-spyc-api) takes the same names, except `set_mark` and
 | `pane_send_ctrl_w` | send a literal `^w` to the pane (your own files only) |
 | `pane_grow` | make the pane taller, or the focused column wider |
 | `pane_shrink` | make the pane shorter, or the focused column narrower |
-| `toggle_pane_zoom` | zoom the pane or the list to the whole screen, and back |
+| `toggle_pane_zoom` | zoom what has the keyboard, the pane or a column, and back |
 | `pane_scroll_enter` | scroll the pane's history |
 | `pane_scroll_save` | save the pane's scrollback |
 | `pane_new_tab` | open a new pane tab |
@@ -190,7 +189,7 @@ script](lua.md#the-spyc-api) takes the same names, except `set_mark` and
 | `pane_toggle_suspend` | suspend the pane tab, or resume it |
 | `pane_to_task` | move the pane tab to the background tasks |
 | `pane_info` | show what the active tab runs (`:pane-info`) |
-| `pane_start_held` | start this project's held tabs (`:start-held`) |
+| `pane_start_held` | start the project's tabs that a copy of a session left unstarted (`:start-held`) |
 | `pane_pipe_content` | send the file's contents to the pane (your own files only) |
 | `pane_pipe_inventory` | send the contents of the inventory's files to the pane (your own files only) |
 | `vsplit_toggle` | open or close the vertical split |
