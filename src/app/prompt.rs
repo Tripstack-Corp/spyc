@@ -229,6 +229,10 @@ pub enum PromptKind {
     /// `:upgrade` found an older spyc installed (`detach::upgrade_ask`): move
     /// the session to it? Only `y` does; any other key stays.
     OlderUpgrade,
+    /// `:attach project` or `:attach tab` of a session a terminal has
+    /// (`project_move::take_ask`): take it? Only `y` does; any other key leaves
+    /// it there.
+    TakeSession,
     /// `:start-held`: start the held tabs of `project`, each named? Only `y`
     /// does; any other key starts none.
     StartHeld {
@@ -279,6 +283,7 @@ impl PromptKind {
                 | Self::ProjectTabsConsent { .. }
                 | Self::JarlessFallback
                 | Self::OlderUpgrade
+                | Self::TakeSession
                 | Self::StartHeld { .. }
                 | Self::OrphanJars
                 | Self::OrphanJarsDiscard { .. }
