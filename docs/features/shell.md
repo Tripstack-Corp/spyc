@@ -416,6 +416,9 @@ each event of the session's life:
 - an agent that needs you, finishes or fails;
 - projects opened and closed, and config reloaded.
 
+A command typed at `:` that spyc doesn't know is named without its settings'
+values too (`unknown command: FOO=… make`, the `!` forgotten).
+
 Hints about what you just did, such as where focus went, show on the status
 line but aren't kept.
 

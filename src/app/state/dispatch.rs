@@ -277,7 +277,9 @@ impl AppState {
             return CommandResult::NotHandled;
         }
 
-        self.flash_error(format!("unknown command: {input}"));
+        // A shell command with its `!` forgotten may open with a setting.
+        let shown = crate::shell::assignments::without_values(input);
+        self.flash_error(format!("unknown command: {shown}"));
         CommandResult::Handled
     }
 
