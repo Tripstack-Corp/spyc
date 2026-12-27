@@ -657,6 +657,11 @@ impl PagerView {
         let scroll = target.max(0);
         self.scroll = usize::try_from(scroll).unwrap_or(usize::MAX);
         self.clamp_scroll(viewport_height);
+        // The lines above it may take more rows than there are.
+        if let Some(place) = self.place_if_below_the_screen(line_idx, rows, viewport_height) {
+            self.put_on_top(place);
+            self.clamp_scroll(viewport_height);
+        }
     }
 
     /// For the render layer: is the given line index one of the search

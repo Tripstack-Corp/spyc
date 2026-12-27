@@ -16,7 +16,7 @@ use ratatui::text::Line;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-use super::layout::visual_rows_capped;
+use super::layout::{rows_from, visual_rows_capped};
 use super::tabs::Tabs;
 use super::{PagerView, VisualKind};
 use crate::ui::hidden;
@@ -389,6 +389,55 @@ impl PagerView {
             byte
         };
         Some((line, rows_above(text, row, above, width, self.tabs(text)).0))
+    }
+
+    /// The top row that puts line `line`, one no taller than the viewport,
+    /// `above` rows further down, or fewer if it needs them or the line above
+    /// would be cut and isn't tall. `None` if all of `line` is on the screen as
+    /// it is.
+    pub(super) fn place_if_below_the_screen(
+        &self,
+        line: usize,
+        above: usize,
+        viewport_height: u16,
+    ) -> Option<(usize, usize)> {
+        let width = self.wrap_width()?;
+        let vh = usize::from(viewport_height);
+        let rows = |i: usize, most: usize| {
+            let (text, (byte, columns)) = (&self.lines[i], self.starts_at(i));
+            rows_from(text, byte, width, self.tabs(text).after(columns), most)
+        };
+        let mut left = vh;
+        let shown = (self.scroll..=line).all(|i| {
+            let taken = rows(i, left + 1);
+            let fits = taken <= left;
+            left = left.saturating_sub(taken);
+            fits
+        });
+        if shown {
+            return None;
+        }
+        let whole = |i: usize| {
+            let text = &self.lines[i];
+            visual_rows_capped(text, width, self.tabs(text), vh)
+        };
+        let mut left = above.min(vh.saturating_sub(whole(line)));
+        let mut top = line;
+        while left > 0 && top > 0 {
+            let text = &self.lines[top - 1];
+            if self.is_tall(text, width, vh) {
+                let tabs = self.tabs(text);
+                let (byte, _) = rows_above(text, text_len(text), left, width, tabs);
+                return Some((top - 1, byte));
+            }
+            let taken = whole(top - 1);
+            if taken > left {
+                break;
+            }
+            left -= taken;
+            top -= 1;
+        }
+        Some((top, 0))
     }
 }
 
