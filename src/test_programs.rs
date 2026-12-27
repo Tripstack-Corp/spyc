@@ -794,8 +794,15 @@ pub struct Program {
     pub ends: Ends,
 }
 
-/// One entry of the [`catalog`].
-fn p(name: &'static str, script: String, ends: Ends) -> Program {
+/// An entry of the [`catalog`] that ends soon after its terminal.
+fn term(name: &'static str, script: String) -> Program {
+    let ends = Ends::WithItsTerminal;
+    Program { name, script, ends }
+}
+
+/// One that ends once its test's directory goes.
+fn outlasts(name: &'static str, script: String) -> Program {
+    let ends = Ends::WithItsDirectory;
     Program { name, script, ends }
 }
 
@@ -803,142 +810,108 @@ fn p(name: &'static str, script: String, ends: Ends) -> Program {
 /// and `stop` never made), its script as `sh -c` runs it: a pane's command
 /// is a command line, `sh -c` and all, which `sh -c` runs too.
 pub fn catalog(dir: &Path) -> Vec<Program> {
-    use Ends::{WithItsDirectory as Dir, WithItsTerminal as Term};
     let (go, stop, file) = (dir.join("go"), dir.join("stop"), dir.join("file"));
     let mut all = vec![
-        p("echoes_lines", echoes_lines(), Term),
-        p("echoes_lines_quietly", echoes_lines_quietly(), Term),
-        p(
+        term("echoes_lines", echoes_lines()),
+        term("echoes_lines_quietly", echoes_lines_quietly()),
+        term(
             "echoes_lines_flooding_on_request",
             echoes_lines_flooding_on_request(),
-            Term,
         ),
-        p(
+        term(
             "prints_lines_then_echoes",
             prints_lines_then_echoes(1_000_000),
-            Term,
         ),
-        p("numbered_lines", numbered_lines(20_000), Term),
-        p(
+        term("numbered_lines", numbered_lines(20_000)),
+        outlasts(
             "prints_lines_held_halfway",
             prints_lines_held_halfway(2000, &go),
-            Dir,
         ),
-        p("echoes_lines_and_size", echoes_lines_and_size(), Term),
-        p("notes_each_size_in", notes_each_size_in(&file), Term),
-        p(
-            "draws_only_at_a_new_size",
-            draws_only_at_a_new_size(dir),
-            Term,
-        ),
-        p("counts_to", counts_to(3000), Term),
-        p("counts_flat_out", counts_flat_out(), Term),
-        p("counts_and_echoes", counts_and_echoes(), Term),
-        p("ticks_and_copies_to", ticks_and_copies_to(&file), Term),
-        p(
+        term("echoes_lines_and_size", echoes_lines_and_size()),
+        term("notes_each_size_in", notes_each_size_in(&file)),
+        term("draws_only_at_a_new_size", draws_only_at_a_new_size(dir)),
+        term("counts_to", counts_to(3000)),
+        term("counts_flat_out", counts_flat_out()),
+        term("counts_and_echoes", counts_and_echoes()),
+        term("ticks_and_copies_to", ticks_and_copies_to(&file)),
+        term(
             "says_lines_from_and_copies_to",
             says_lines_from_and_copies_to(&dir.join("said"), &file),
-            Term,
         ),
-        p(
+        term(
             "says_ready_and_lines_then_copies_to",
             says_ready_and_lines_then_copies_to(200, &file),
-            Term,
         ),
-        p("reads_slowly_to", reads_slowly_to(&file), Term),
-        p(
-            "reads_in_steps_to",
-            reads_in_steps_to(&file, 4096, "0.2"),
-            Term,
-        ),
-        p(
+        term("reads_slowly_to", reads_slowly_to(&file)),
+        term("reads_in_steps_to", reads_in_steps_to(&file, 4096, "0.2")),
+        term(
             "names_the_terminals_it_inherited",
             names_the_terminals_it_inherited(),
-            Term,
         ),
-        p("says_which_it_holds", says_which_it_holds([3, 4]), Term),
-        p("floods_until", floods_until(&stop, &file), Term),
-        p("floods_marked_lines", floods_marked_lines(), Term),
-        p("ignores_hangup", ignores_hangup(), Term),
-        p("outlives_its_terminal", outlives_its_terminal(dir), Dir),
-        p(
+        term("says_which_it_holds", says_which_it_holds([3, 4])),
+        term("floods_until", floods_until(&stop, &file)),
+        term("floods_marked_lines", floods_marked_lines()),
+        term("ignores_hangup", ignores_hangup()),
+        outlasts("outlives_its_terminal", outlives_its_terminal(dir)),
+        outlasts(
             "outlives_its_terminal_noting_pid",
             outlives_its_terminal_noting_pid(&file, dir),
-            Dir,
         ),
-        p(
+        outlasts(
             "outlives_its_terminal_with_a_family",
             outlives_its_terminal_with_a_family(dir),
-            Dir,
         ),
-        p(
+        outlasts(
             "calls_itself",
             calls_itself("\u{202e}kill -9 -1", &file, dir),
-            Dir,
         ),
-        p("ticks_until_told", ticks_until_told(), Term),
-        p("answers_pokes_at", answers_pokes_at(dir, &file), Term),
+        term("ticks_until_told", ticks_until_told()),
+        term("answers_pokes_at", answers_pokes_at(dir, &file)),
         // Typed into a shell, its line ends in the `\r` that enters it.
-        p(
+        term(
             "dots_until_interrupted",
             dots_until_interrupted(Path::new("sh"))
                 .trim_end()
                 .to_string(),
-            Term,
         ),
-        p(
-            "repaints_on_resize_after",
-            repaints_on_resize_after(&go),
-            Term,
-        ),
+        term("repaints_on_resize_after", repaints_on_resize_after(&go)),
     ];
-    all.push(p("held_until", held_until(&go), Dir));
+    all.push(outlasts("held_until", held_until(&go)));
     all.extend(waiting_for_go(dir));
     all.extend(asked_to_end(dir));
     all.extend(letting_go(dir));
     all.extend(leaving_a_job(dir));
     all.extend(jars(dir));
-    all.push(p(
+    all.push(term(
         "spyc_refusing_all_but_restore",
         spyc_refusing_all_but_restore(&file),
-        Term,
     ));
     all
 }
 
 /// The [`catalog`]'s programs that hold off until `go` exists.
 fn waiting_for_go(dir: &Path) -> Vec<Program> {
-    use Ends::WithItsTerminal as Term;
     let go = dir.join("go");
     let copies = waits_then_prints_and_copies_to(&go, 1000, &dir.join("file"));
     vec![
-        p("marks_then_waits_for", marks_then_waits_for(&go), Term),
-        p("runs_once_written", runs_once_written(&go), Term),
-        p("waits_then_prints_and_copies_to", copies, Term),
-        p(
-            "drops_enter_until_ready",
-            drops_enter_until_ready(dir),
-            Term,
-        ),
+        term("marks_then_waits_for", marks_then_waits_for(&go)),
+        term("runs_once_written", runs_once_written(&go)),
+        term("waits_then_prints_and_copies_to", copies),
+        term("drops_enter_until_ready", drops_enter_until_ready(dir)),
     ]
 }
 
 /// The [`catalog`]'s programs that a test asks to end.
 fn asked_to_end(dir: &Path) -> Vec<Program> {
-    use Ends::WithItsTerminal as Term;
     let ignores = ignores_terminate_until(&dir.join("go"));
     let much = prints_much_when_asked_to_end(&dir.join("file"));
     let bye = prints_much_then_bye_on_hangup(3_000_000, &dir.join("go"));
     vec![
-        p("prints_much_then_bye_on_hangup", bye, Term),
-        p("ignores_terminate_until", ignores, Term),
-        p("prints_much_when_asked_to_end", much, Term),
-        p(
-            "notes_its_starts_and_lines",
-            notes_its_starts_and_lines(),
-            Term,
-        ),
-        p("leaves_a_job_printing", leaves_a_job_printing(dir), Term),
+        term("prints_much_then_bye_on_hangup", bye),
+        term("ignores_terminate_until", ignores),
+        term("prints_much_when_asked_to_end", much),
+        term("notes_its_starts_and_lines", notes_its_starts_and_lines()),
+        term("leaves_a_job_printing", leaves_a_job_printing(dir)),
     ]
 }
 
@@ -946,38 +919,23 @@ fn asked_to_end(dir: &Path) -> Vec<Program> {
 fn letting_go(dir: &Path) -> Vec<Program> {
     let open = drops_a_terminal_that_stays_open(dir, true);
     vec![
-        p(
-            "drops_its_terminal",
-            drops_its_terminal(dir, true),
-            Ends::WithItsDirectory,
-        ),
-        p(
-            "drops_a_terminal_that_stays_open",
-            open,
-            Ends::WithItsDirectory,
-        ),
+        outlasts("drops_its_terminal", drops_its_terminal(dir, true)),
+        outlasts("drops_a_terminal_that_stays_open", open),
     ]
 }
 
 /// The [`catalog`]'s programs that end and leave a job running, their
 /// paths under `dir` as the catalogue's.
 fn leaving_a_job(dir: &Path) -> Vec<Program> {
-    use Ends::{WithItsDirectory as Dir, WithItsTerminal as Term};
     vec![
-        p(
+        term(
             "leaves_a_job_on_its_terminal",
             leaves_a_job_on_its_terminal(),
-            Term,
         ),
-        p(
-            "leaves_a_job_in_its_group",
-            leaves_a_job_in_its_group(dir),
-            Dir,
-        ),
-        p(
+        outlasts("leaves_a_job_in_its_group", leaves_a_job_in_its_group(dir)),
+        outlasts(
             "writes_a_variable_leaving_a_job",
             writes_a_variable_leaving_a_job("SPYC_CATALOG_SEEN", &dir.join("file"), dir),
-            Dir,
         ),
     ]
 }
@@ -985,46 +943,32 @@ fn leaving_a_job(dir: &Path) -> Vec<Program> {
 /// The [`catalog`]'s stand-ins for `spyc-jar` and `ssh`, each running
 /// `/bin/true` as its own, their paths under `dir` as the catalogue's.
 fn jars(dir: &Path) -> Vec<Program> {
-    use Ends::WithItsDirectory as Dir;
     let (go, stop, file) = (dir.join("go"), dir.join("stop"), dir.join("file"));
     let jar = Path::new("/bin/true");
     vec![
-        p("gated_jar", gated_jar(Some(&file), &go, jar), Dir),
-        p("jar_held_by", jar_held_by(&file, jar), Dir),
-        p(
+        outlasts("gated_jar", gated_jar(Some(&file), &go, jar)),
+        outlasts("jar_held_by", jar_held_by(&file, jar)),
+        outlasts(
             "far_side_held",
             far_side_held(&file, &go, "head -c 16 >/dev/null || exit 1"),
-            Dir,
         ),
-        p(
-            "jar_outliving_its_end",
-            jar_outliving_its_end(&go, jar),
-            Dir,
-        ),
-        p(
+        outlasts("jar_outliving_its_end", jar_outliving_its_end(&go, jar)),
+        outlasts(
             "jar_starting_on_go",
             jar_starting_on_go(&file, &go, dir, jar),
-            Dir,
         ),
-        p(
+        outlasts(
             "jar_numbering_its_starts",
             jar_numbering_its_starts(&file, "true", jar),
-            Dir,
         ),
-        p(
+        outlasts(
             "jar_stopping_its_spyc_once_saved",
             jar_stopping_its_spyc_once_saved(&file, dir, dir, &stop, jar),
-            Dir,
         ),
-        p(
+        outlasts(
             "ssh_holding_a_start",
             ssh_holding_a_start(&dir.join("held"), &go, jar),
-            Dir,
         ),
-        p(
-            "ssh_answering_on_go",
-            ssh_answering_on_go(&file, &go, jar),
-            Dir,
-        ),
+        outlasts("ssh_answering_on_go", ssh_answering_on_go(&file, &go, jar)),
     ]
 }

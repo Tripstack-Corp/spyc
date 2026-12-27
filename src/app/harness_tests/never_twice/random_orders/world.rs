@@ -6,6 +6,7 @@ use super::super::super::{claude_home, jar_signals, jar_start, left_by_a_gone_sp
 use super::super::*;
 use super::moves::Move::{self, *};
 use super::promises::{self, Broken};
+use crate::app::session_restore::resumes::Kept;
 use crate::app::tasks::TaskStatus;
 use crate::pane::jar::session::OwnJar;
 use crate::pane::pty_host::PtyHost;
@@ -133,8 +134,6 @@ pub(super) struct World {
     pub same: Option<Roll>,
     /// Whether spyc has said that input may not have reached its program.
     pub told_of_loss: bool,
-    /// Whether a move met a fault known.
-    pub knew: bool,
     pub words: usize,
     pub sessions: usize,
     pub said: Vec<String>,
@@ -158,7 +157,7 @@ fn waiting_tasks(app: &App) -> Vec<usize> {
     let capture =
         (runtime.pending_capture.iter()).filter_map(|c| Some((c.original_id?, &c.cmd_display)));
     (tasks.chain(capture))
-        .filter(|(id, _)| (runtime.background_tasks.resumes.get(id)).is_some_and(|k| k.waits()))
+        .filter(|(id, _)| (runtime.background_tasks.resumes.get(id)).is_some_and(Kept::waits))
         .filter_map(|(_, command)| slot_of(command))
         .collect()
 }
@@ -289,7 +288,6 @@ impl World {
             closed: None,
             same: None,
             told_of_loss: false,
-            knew: false,
             words: 0,
             sessions: 0,
             said: Vec::new(),
@@ -353,7 +351,8 @@ impl World {
         let reads = live && !front.as_ref().is_some_and(|f| f.suspended);
         let tasks = !app.runtime.background_tasks.tasks.is_empty();
         let two = app.state.open_projects().nth(1).is_some();
-        let count = (app.runtime.project().pane_tabs.as_ref()).map_or(0, |t| t.len());
+        let count =
+            (app.runtime.project().pane_tabs.as_ref()).map_or(0, crate::pane::PaneTabs::len);
         let runs = front.as_ref().and_then(|f| self.slots[f.slot].runs());
         // The pager `:fg` opened has the keys.
         if app.runtime.pending_capture.is_some() {
@@ -390,30 +389,11 @@ impl World {
         }
     }
 
-    /// Whether `mv` meets a fault that has its own red test in `super`: no order
-    /// is drawn with it.
-    pub fn known(&self, mv: Move) -> bool {
-        match mv {
-            Upgrade => self.ended_as_it_is_taken_back(),
-            _ => false,
-        }
-    }
-
-    /// Whether a tab this spyc had is being taken back, its program ended.
-    fn ended_as_it_is_taken_back(&self) -> bool {
-        let tabs = (self.app.iter())
-            .flat_map(|a| a.runtime.every_tab_set())
-            .flat_map(|(_, t)| t.tabs());
-        (tabs.filter(|e| e.pane.starting()).filter_map(entry_slot))
-            .any(|n| self.slots[n].landed && self.slots[n].runs().is_none())
-    }
-
     /// Make `mv`, when it can be, and look at every promise.
     pub fn step(&mut self, mv: Move) -> Result<(), Broken> {
         if !self.can(mv) {
             return Ok(());
         }
-        self.knew |= self.known(mv);
         if matches!(
             mv,
             Restart

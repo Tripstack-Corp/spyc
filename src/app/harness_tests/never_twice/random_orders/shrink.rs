@@ -14,8 +14,6 @@ use super::world::World;
 pub(super) struct Played {
     pub order: Vec<Move>,
     pub broke: Option<Broken>,
-    /// Whether it met a fault known (`World::known`).
-    pub knew: bool,
     /// What spyc said at each move.
     pub said: Vec<String>,
 }
@@ -55,7 +53,6 @@ fn play(mut next: impl FnMut(&World, usize) -> Option<Move>) -> Played {
             Played {
                 order,
                 broke,
-                knew: world.knew,
                 said: std::mem::take(&mut world.said),
             }
         })
@@ -182,8 +179,8 @@ pub(super) fn hunt(seeds: RangeInclusive<u64>, long: usize, at_once: usize) -> F
                     all.broke.insert(broke.promise.clone(), kind);
                     drop(all);
                     let same = |order: &[Move]| {
-                        let less = played(order);
-                        !less.knew && less.broke.is_some_and(|b| b.promise == broke.promise)
+                        let less = played(order).broke;
+                        less.is_some_and(|b| b.promise == broke.promise)
                     };
                     let least = shortest(one.order, same);
                     let again = played(&least);

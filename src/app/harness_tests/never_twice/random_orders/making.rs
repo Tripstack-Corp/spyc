@@ -121,7 +121,7 @@ impl World {
 
     fn line(&mut self, line: &str) -> bool {
         let codes = line.chars().map(KeyCode::Char).chain([KeyCode::Enter]);
-        self.keys(codes.map(KeyEvent::from).collect::<Vec<_>>())
+        self.keys(codes.map(KeyEvent::from))
     }
 
     fn type_word(&mut self, paste: bool) {
@@ -314,7 +314,7 @@ impl World {
     }
 
     /// Until each program has had the signal spyc says it sent it.
-    fn signals_arrive(&mut self) {
+    fn signals_arrive(&self) {
         let app = self.app.as_ref().expect("a spyc");
         if app.flash_text().is_some_and(|said| said.contains("failed")) {
             return;

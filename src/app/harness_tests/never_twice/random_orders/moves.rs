@@ -135,7 +135,7 @@ impl Dice {
         z ^ (z >> 31)
     }
 
-    /// One of the moves that can be made in `world`, and meet no fault known.
+    /// One of the moves that can be made in `world`.
     pub(super) fn draw(&mut self, world: &World) -> Move {
         let front = world.front();
         let holds = front.as_ref().is_some_and(|f| f.holds_input);
@@ -149,7 +149,7 @@ impl Dice {
             _ => n,
         };
         let can: Vec<(Move, u64)> = (ALL.into_iter())
-            .filter(|(m, _)| world.can(*m) && !world.known(*m))
+            .filter(|(m, _)| world.can(*m))
             .map(|(m, n)| (m, often(m, n)))
             .collect();
         let mut at = self.next() % can.iter().map(|(_, n)| n).sum::<u64>();

@@ -1,6 +1,4 @@
 //! What the random orders found: each the shortest order that broke a promise.
-//! `World::known` keeps the orders of one not mended yet out of the draw; its
-//! mend lifts its test's `ignore` and its line there.
 
 use super::moves::Move::*;
 use super::shrink::holds;
@@ -55,7 +53,6 @@ fn a_tab_made_a_task_as_its_program_ends_is_a_task_that_ended() {
 /// A program that ends as its tab is taken back, an upgrade in place just then:
 /// the save has the tab as starting, and the next spyc starts it again.
 #[test]
-#[ignore = "red until a tab saved as it is taken back comes back ended when its program has"]
 fn an_upgrade_as_a_tab_whose_program_has_ended_is_taken_back_starts_nothing() {
     holds(&[OpenStubborn, Upgrade, Hold, Lapse, Killed, Type, Upgrade]);
 }
