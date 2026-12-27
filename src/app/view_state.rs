@@ -313,15 +313,14 @@ impl ProjectView {
         }
     }
 
-    /// The view that load `id` fills, wherever it is kept, under a help too.
-    pub(super) fn view_of_load(&mut self, id: u32) -> Option<&mut PagerView> {
+    /// Each of the project's views, open or closed, but for one under a help.
+    fn views_mut(&mut self) -> impl Iterator<Item = &mut PagerView> {
         let slots = [
             &mut self.pager,
             &mut self.pager_right,
             &mut self.right_pager,
             &mut self.scroll_pager,
         ];
-        let is_it = |view: &PagerView| view.loading.as_ref().is_some_and(|l| l.id == id);
         slots
             .into_iter()
             .flatten()
@@ -332,13 +331,28 @@ impl ProjectView {
                     .and_then(super::navigate::BeforeB::preview_mut),
             )
             .chain(self.pager_history.iter_mut())
-            .find_map(|view| {
-                if is_it(view) {
-                    Some(view)
-                } else {
-                    view.covered.as_deref_mut().filter(|view| is_it(view))
-                }
-            })
+    }
+
+    /// Do `what` to each view, wherever it is kept, under a help too.
+    fn each_view(&mut self, mut what: impl FnMut(&mut PagerView)) {
+        for view in self.views_mut() {
+            what(view);
+            if let Some(covered) = view.covered.as_deref_mut() {
+                what(covered);
+            }
+        }
+    }
+
+    /// The view that load `id` fills, wherever it is kept, under a help too.
+    pub(super) fn view_of_load(&mut self, id: u32) -> Option<&mut PagerView> {
+        let is_it = |view: &PagerView| view.loading.as_ref().is_some_and(|l| l.id == id);
+        self.views_mut().find_map(|view| {
+            if is_it(view) {
+                Some(view)
+            } else {
+                view.covered.as_deref_mut().filter(|view| is_it(view))
+            }
+        })
     }
 
     /// The claim marks of `side`'s rows, as last settled; `None` while its list
@@ -407,6 +421,8 @@ pub struct ViewState {
     pub(super) theme: Theme,
     /// One-shot full buffer clear/redraw request.
     pub(super) needs_full_repaint: bool,
+    /// The copy last asked for that waits for its file: gone once its view is.
+    pub(super) asked_copy: Option<std::sync::Weak<()>>,
     /// A frame held while the terminal took the last one (#2188), drawn once
     /// it has (`App::settle_terminal`).
     pub(super) frame_owed: bool,
@@ -653,6 +669,13 @@ pub struct ViewState {
 }
 
 impl ViewState {
+    /// Do `what` to each pager view of each project, wherever it is kept.
+    pub(super) fn each_pager(&mut self, mut what: impl FnMut(&mut PagerView)) {
+        for project in self.projects.values_mut() {
+            project.each_view(&mut what);
+        }
+    }
+
     /// Draw with `colours` from the next frame on, for the terminal that
     /// attached. `C`'s choice stands unless this terminal's `$NO_COLOR` says
     /// other than the last one's.
@@ -730,6 +753,7 @@ impl ViewState {
             pager_positions: crate::state::pager_positions::PagerPositions::load(),
             theme,
             needs_full_repaint: false,
+            asked_copy: None,
             frame_owed: false,
             clear_owed: false,
             last_term_title: None,

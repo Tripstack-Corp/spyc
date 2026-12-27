@@ -639,6 +639,7 @@ mod second_commander;
 mod send_selection;
 mod sessions_elsewhere;
 mod setenv;
+mod slow_clipboard;
 mod ssh_agent_links;
 mod start_fresh;
 mod startup_commands;

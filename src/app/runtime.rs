@@ -523,13 +523,7 @@ pub(super) struct Runtime {
     pub(super) worktree_rows: super::worktree_picker::RowReads,
     /// The make menu's Makefile reads.
     pub(super) makefile_reads: super::make_menu::MakefileReads,
-    /// Where off-thread clipboard *writes* land. One value per dispatched
-    /// write: `None` succeeded, `Some(msg)` is what to flash.
-    ///
-    /// The write runs off the loop because the helpers legitimately outlive it —
-    /// `xclip`/`xsel` keep running to serve the X11 selection, so the reap poll
-    /// spends its whole budget on every yank. Yanks can overlap.
-    pub(super) clipboard_copy_results: Landing<Option<String>>,
+    pub(super) copies: super::clipboard::CopyWork,
     /// The watcher-driven listing refresh (`FileOp::RefreshListing`) reads the
     /// dir off-thread; `inflight` keeps a single read in flight at a time, and
     /// `dirty` records a refresh requested while one was running so the result
@@ -698,7 +692,7 @@ impl Runtime {
             closed_rows_results: Landing::default(),
             makefile_reads: super::make_menu::MakefileReads::default(),
             worktree_rows: super::worktree_picker::RowReads::default(),
-            clipboard_copy_results: Landing::default(),
+            copies: super::clipboard::CopyWork::default(),
             listing_refresh: ListingRefresh::default(),
             inventory_results: Landing::default(),
             worktree_results: Landing::default(),

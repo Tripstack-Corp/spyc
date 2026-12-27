@@ -118,11 +118,11 @@ fn a_selection_with_the_last_line_in_waits() {
         let mut view = loading(false);
         view.enter_visual();
         view.visual_jump_to(last, H);
-        assert_eq!(view.copy_waits(Copied::Selection), waits);
+        assert_eq!(view.copy_waits(Copied::Selection).is_some(), waits);
         view.no_more_below();
-        assert!(!view.copy_waits(Copied::Selection));
+        assert!(view.copy_waits(Copied::Selection).is_none());
         let due = waits.then_some(Copied::Selection);
-        assert_eq!(view.copy_due, due);
+        assert_eq!(view.copy_due.map(|copy| copy.what), due);
     }
 }
 
@@ -172,7 +172,7 @@ fn other_text_under_a_search_and_a_place_in_a_line_is_drawn() {
     let Search::Active { matches, .. } = &view.search else {
         panic!("the search is on in the other side");
     };
-    assert_eq!(matches[0].bytes, (2, 4));
+    assert_eq!(matches.get(0).map(|hit| hit.bytes), Some((2, 4)));
 
     // Now deep in the line, and its text is replaced as a task's output is.
     view.toggle_markdown();

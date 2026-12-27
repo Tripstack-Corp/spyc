@@ -286,6 +286,12 @@ Two levels of selection for flexible file management.
   Quick Select and the image overlay's `Y` — goes the same way, so the SSH and
   override behaviour is the same whichever one you reach for.
 
+  spyc says `copying to the clipboard…` and then `yanked`, or `copied` for a
+  drag, once the helper has all of the text, or why it doesn't. A helper that
+  never reads it is ended by your next yank, whose text is the one that comes.
+  If it hasn't read the last yank as spyc ends, spyc says that the copy may not
+  be on the clipboard.
+
 - **Y** remove cursor file from inventory
 - **p** put all inventory files to the current directory
 - **i** toggle the inventory view (replaces the file listing)

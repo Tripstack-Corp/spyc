@@ -179,7 +179,8 @@ impl super::super::App {
         let Some(view) = self.pager_in_slot_mut(slot) else {
             return Vec::new();
         };
-        if view.copy_waits(Copied::Drag) {
+        if let Some(asked) = view.copy_waits(Copied::Drag) {
+            self.view.asked_copy = Some(asked);
             return Vec::new();
         }
         // Captured before `visual_yank_text` consumes it (exits visual mode — the

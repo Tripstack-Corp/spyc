@@ -244,3 +244,48 @@ fn a_hit_below_wrapped_lines_is_on_the_screen() {
         }
     }
 }
+
+/// A line of a few hundred bytes is one hit, and on a low or narrow screen it
+/// can be taller than that: the place in it that matches is on the screen.
+#[test]
+fn a_hit_in_a_short_line_taller_than_the_screen_is_on_it() {
+    let show = |view: &PagerView, (w, h): (u16, u16)| {
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+        let theme = Theme::default();
+        terminal
+            .draw(|f| super::super::render(f, f.area(), view, &theme))
+            .unwrap();
+        let cells = terminal.backend().buffer().content();
+        let text: String = cells.iter().map(ratatui::buffer::Cell::symbol).collect();
+        text.split_whitespace().collect::<String>()
+    };
+    let mut off = Vec::new();
+    for fill in ["word ", "漢字 ", "a\tb ", "\u{202e}x "] {
+        for before in [0, 20, 60, 110] {
+            let line = format!("{}Ne\u{e9}dle{}", fill.repeat(before), " and".repeat(20));
+            assert!(line.len() <= 1024, "premise");
+            for screen in [(24, 7), (40, 9), (16, 20)] {
+                for query in ["/ne\u{e9}dle", "?ne\u{e9}dle"] {
+                    let lines = vec!["top".to_owned(), line.clone(), "end".to_owned()];
+                    let mut view = PagerView::new_plain("a.txt", lines);
+                    view.full_width = true;
+                    show(&view, screen);
+                    let height = view.last_viewport_h.get();
+                    if query.starts_with('?') {
+                        view.begin_search_backward();
+                    } else {
+                        view.begin_search();
+                    }
+                    query.chars().skip(1).for_each(|c| view.search_push_char(c));
+                    assert!(view.commit_search(height));
+                    assert!(view.status_text().is_some_and(|said| said.ends_with("1/1")));
+                    let drawn = show(&view, screen);
+                    if !drawn.contains("Ne\u{e9}dle") {
+                        off.push(format!("{fill:?} x{before} on {screen:?}, {query}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(off.is_empty(), "{} off the screen: {off:#?}", off.len());
+}

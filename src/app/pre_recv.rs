@@ -39,8 +39,8 @@ impl App {
         if self.drain_pager_stream() {
             ctx.draw.mark(3);
         }
-        let copies = self.take_due_copy();
-        self.take_landing((!copies.is_empty(), copies), ctx, terminal, foreground_exec);
+        let copies = self.land_due_copies();
+        self.take_landing(copies, ctx, terminal, foreground_exec);
         self.settle_closed_views();
     }
 
@@ -124,7 +124,7 @@ impl App {
         // `Message::Wake(Wake::ClipboardPaste)`). Routing runs here, against the
         // focus of *now* — see `apply_clipboard_pastes`.
         // A clipboard write that landed (woke us via
-        // `Message::Wake(Wake::ClipboardCopy)`). Only failures have anything to say.
+        // `Message::Wake(Wake::ClipboardCopy)`). It says how it went.
         if self.apply_clipboard_writes() {
             ctx.draw.mark(3);
         }

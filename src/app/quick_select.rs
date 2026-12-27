@@ -8,6 +8,7 @@
 
 use ratatui::Frame;
 
+use super::clipboard::SaidIn;
 use super::{App, Effect};
 
 impl App {
@@ -158,23 +159,17 @@ impl App {
             // IPv4 and template-less Custom: fall back to yank with a hint
             // that explains why nothing else happened.
             QsAction::YankNoHandler => {
-                self.yank_quick_select(&m.text, &kind_label);
-                self.state
-                    .flash_info(format!("yanked {kind_label} (no open handler)"));
+                let ok = format!("yanked {kind_label} (no open handler)");
+                self.copy_and_say(m.text.clone(), ok, SaidIn::Status);
             }
         }
     }
 
     fn yank_quick_select(&mut self, text: &str, kind_label: &str) {
-        match self.deliver_clipboard(text) {
-            Ok(()) => {
-                let preview: String = text.chars().take(60).collect();
-                let ellipsis = if text.len() > 60 { "…" } else { "" };
-                self.state
-                    .flash_info(format!("yanked {kind_label}: {preview}{ellipsis}"));
-            }
-            Err(e) => self.state.flash_error(format!("yank failed: {e:#}")),
-        }
+        let preview: String = text.chars().take(60).collect();
+        let ellipsis = if text.len() > 60 { "…" } else { "" };
+        let ok = format!("yanked {kind_label}: {preview}{ellipsis}");
+        self.copy_and_say(text.to_owned(), ok, SaidIn::Status);
     }
 
     /// Hand `target` to the system handler via the `open` crate

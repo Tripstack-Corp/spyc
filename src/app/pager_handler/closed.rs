@@ -56,26 +56,18 @@ pub(super) fn look_again(path: &Path) -> Result<Option<Stamp>, String> {
     Ok(Stamp::of(&file))
 }
 
-/// Add `more` to what `view` says.
-fn say_too(view: &mut PagerView, more: &str) {
-    view.flash = Some(match view.flash.take() {
-        Some(said) => format!("{said} · {more}"),
-        None => more.to_owned(),
-    });
-}
-
 /// The file is there, to be read again into `view`: it says so if it isn't as
 /// it was. `view.file` stays as it was until the text is in, so a file that
 /// can't be read this time says so the next time too.
 pub(super) fn found_again(view: &mut PagerView, file: Option<&Stamp>) {
     if file != view.file.as_ref() {
-        say_too(view, "the file has changed since it was closed");
+        view.say_too("the file has changed since it was closed");
     }
 }
 
 /// None of the file could be read again, and `why`: `view` is a row once more.
 pub(super) fn back_to_a_row(view: &mut PagerView, why: &str) {
-    view.wait_no_more();
+    let lost = view.wait_no_more();
     view.no_other_side();
     view.no_more_below();
     view.line_count_hint = None;
@@ -83,5 +75,8 @@ pub(super) fn back_to_a_row(view: &mut PagerView, why: &str) {
     view.show_only(format!(
         "[its text is gone, and can't be read again: {why}]"
     ));
-    say_too(view, "it can't be read again");
+    view.say_too("it can't be read again");
+    if lost {
+        view.say_too("nothing was copied");
+    }
 }

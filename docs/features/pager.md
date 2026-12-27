@@ -16,7 +16,9 @@ spyc.
   end so far and then to the end, in a selection too, `:N` goes to its line
   once that is in, a search says `no matches so far` and goes to its first hit
   as it comes, and `y`, `Y` and a drag to the last line say that they wait and
-  copy once the rest is in, if you are still in that file. Moving on ends a
+  copy once the rest is in. What you do next in that file changes nothing of
+  the copy; leave the file and the pager or the status bar says `nothing was
+  copied`. Moving on ends a
   wait of `G`, `:N` or a search; a selection begun after `:N` waits with it and
   starts on that line, and `Esc` drops the selection. Colours, rendered Markdown and laid-out
   JSON follow. A file is shown up to 64 MB or a million lines; past that its

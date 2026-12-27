@@ -7,6 +7,7 @@ use crate::Tui;
 use crate::ui::pager::PagerView;
 
 use super::Effect;
+use crate::app::clipboard::SaidIn;
 use crate::app::{App, ForegroundExec, PagerReturn, image_ops, mermaid_ops};
 
 impl App {
@@ -47,29 +48,16 @@ impl App {
             };
             match effect {
                 Effect::AgentHud(binding) => self.execute_agent_hud(binding),
-                // A-class: copy + flash synchronously, same tick. Never
-                // `?`-propagate a clipboard error — a failed copy flashes
-                // and the loop survives (unlike the former inline sites,
-                // which were not in `?` scope, this arm must not abort the
-                // run loop on a transient backend failure).
-                Effect::CopyToClipboard { text, ok } => match self.deliver_clipboard(&text) {
-                    Ok(()) => self.state.flash_info(ok.success(&text)),
-                    // `{e:#}` even though `deliver_clipboard` returns a String: it is
-                    // a no-op for Display, and the guard that requires it here is
-                    // worth more than the one saved character. `deliver_clipboard`
-                    // has already rendered each backend's own chain with `{e:#}`.
-                    Err(e) => self.state.flash_error(format!("yank failed: {e:#}")),
-                },
-                // A-class: copy + flash the ACTIVE PAGER's title (not the status
-                // bar), so a yank inside a pager confirms where the user is
-                // looking — the former inline `view.flash` behaviour, now after a
-                // copy that runs in the executor.
+                // A failed copy flashes and the loop goes on, so nothing here is
+                // `?`-propagated.
+                Effect::CopyToClipboard { text, ok } => {
+                    let ok = ok.success(&text);
+                    self.copy_and_say(text, ok, SaidIn::Status);
+                }
+                // Said in the active pager's title, not the status bar, so a yank
+                // inside a pager confirms where the user is looking.
                 Effect::CopyToPagerClipboard { text, ok_msg } => {
-                    let msg = match self.deliver_clipboard(&text) {
-                        Ok(()) => ok_msg,
-                        Err(e) => format!("yank failed: {e}"),
-                    };
-                    self.set_active_pager_flash(msg);
+                    self.copy_and_say(text, ok_msg, SaidIn::Pager);
                 }
                 // A-class: write the pager body to a timestamped file in the
                 // process cwd, then flash the path/error in the active pager's

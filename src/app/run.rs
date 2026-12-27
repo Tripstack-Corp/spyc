@@ -629,6 +629,7 @@ impl App {
     /// back as a background task. A start or a take-back still under way is
     /// left as it stands (#2556, `pane_starts::left`).
     pub fn end_loop(&mut self, result: &Result<()>) {
+        self.end_copies();
         let crash = match super::proc::ending(result) {
             Ending::Quit => return self.run_teardown(),
             Ending::ReaderPanicked => "the input reader panicked",

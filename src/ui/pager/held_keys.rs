@@ -76,6 +76,13 @@ impl PagerView {
         });
     }
 
+    /// Whether a `y` is among the keys held.
+    pub fn holds_a_copy(&self) -> bool {
+        let is_y = |key: &KeyEvent| matches!(key.code, KeyCode::Char('y' | 'Y'));
+        let held = self.held_keys.as_ref();
+        held.is_some_and(|held| held.keys.iter().any(is_y))
+    }
+
     /// Whether keys are held now.
     pub fn holds_keys(&self) -> bool {
         self.held_keys.is_some() && self.is_on_its_way_to_a_line()

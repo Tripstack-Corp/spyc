@@ -6,6 +6,7 @@ use std::borrow::Cow;
 
 use ratatui::text::Line;
 
+use super::hits::Hits;
 use super::{Hit, Mount, PagerView, Search, VisualKind};
 
 use super::layout::partition_lines_static;
@@ -31,7 +32,17 @@ pub(super) fn hits_in<'a>(
     lines: impl IntoIterator<Item = &'a Line<'static>>,
     query: &str,
     rule: TabRule,
-) -> Vec<Hit> {
+) -> Hits {
+    places_in(lines, query, rule, LONG_LINE)
+}
+
+/// [`hits_in`], where a line of up to `whole` bytes is one hit.
+fn places_in<'a>(
+    lines: impl IntoIterator<Item = &'a Line<'static>>,
+    query: &str,
+    rule: TabRule,
+    whole: usize,
+) -> Hits {
     let needle = query.to_lowercase();
     let spaces_too = rule.stops.is_some() && needle.contains(' ') && !needle.contains('\t');
     // Reuse one plain-text scratch buffer across the whole buffer rather
@@ -41,7 +52,7 @@ pub(super) fn hits_in<'a>(
     // per line instead of 2, which matters on a large file pager where a
     // single search commit scans every line.)
     let mut plain = String::new();
-    let mut hits = Vec::new();
+    let mut hits = Hits::default();
     for (line, text) in lines.into_iter().enumerate() {
         #[cfg(test)]
         super::layout::text_read::copied(text);
@@ -52,7 +63,7 @@ pub(super) fn hits_in<'a>(
         let tabs = (spaces_too && plain.contains('\t')).then(|| rule.of(text));
         let searched = tabs.map_or(Cow::Borrowed(&*plain), |tabs| tabs.laid_out(&plain));
         let lower = searched.to_lowercase();
-        if plain.len() <= LONG_LINE || needle.is_empty() {
+        if plain.len() <= whole || needle.is_empty() {
             if lower.contains(&needle) {
                 let bytes = (0, 0);
                 hits.push(Hit { line, bytes });
@@ -60,11 +71,12 @@ pub(super) fn hits_in<'a>(
             continue;
         }
         let found = lower.match_indices(&needle).map(|(at, _)| at);
-        let mut places = in_the_original(&searched, &lower, found, needle.len());
-        if let Some(tabs) = tabs {
-            places = tabs.in_the_tabbed(&plain, &places);
+        let mut add = |bytes| hits.push(Hit { line, bytes });
+        let places = in_the_original(&searched, &lower, found, needle.len());
+        match tabs {
+            Some(tabs) => tabs.in_the_tabbed(&plain, places).for_each(&mut add),
+            None => places.for_each(&mut add),
         }
-        hits.extend(places.into_iter().map(|bytes| Hit { line, bytes }));
     }
     hits
 }
@@ -77,15 +89,16 @@ fn in_the_original(
     lower: &str,
     found: impl Iterator<Item = usize>,
     len: usize,
-) -> Vec<(usize, usize)> {
-    if plain.is_ascii() {
-        return found.map(|at| (at, at + len)).collect();
-    }
+) -> impl Iterator<Item = (usize, usize)> {
+    let same = plain.is_ascii();
     let mut chars = plain.chars();
     let (mut at, mut lowered) = (0, 0);
     // The end of the character of `plain` that byte `to` of `lower` is in or
     // starts.
-    let mut upto = |to: usize| {
+    let mut upto = move |to: usize| {
+        if same {
+            return to;
+        }
         while lowered < to {
             let Some(c) = chars.next() else { break };
             at += c.len_utf8();
@@ -94,9 +107,7 @@ fn in_the_original(
         at
     };
     debug_assert!(lower.len() >= len);
-    found
-        .map(|start| (upto(start), upto(start + len)))
-        .collect()
+    found.map(move |start| (upto(start), upto(start + len)))
 }
 
 impl Hit {
@@ -475,10 +486,13 @@ impl PagerView {
         else {
             return;
         };
-        let places: Vec<_> = matches.iter().map(Hit::place).collect();
-        *cursor = Self::select_match(&places, from, *backward);
-        let hit = matches[*cursor];
-        self.scroll_to_match(hit, viewport_height);
+        if matches.is_empty() {
+            return;
+        }
+        *cursor = matches.nearest(from, *backward);
+        if let Some(hit) = matches.get(*cursor) {
+            self.scroll_to_match(hit, viewport_height);
+        }
     }
 
     /// Put the search where `n` goes to the hit nearest to the picker's cursor
@@ -497,14 +511,14 @@ impl PagerView {
         if matches.is_empty() {
             return;
         }
-        let at = matches.binary_search_by_key(&from, Hit::place);
-        *cursor = at.unwrap_or_else(|next| {
-            if *backward {
-                next % matches.len()
-            } else {
-                next.checked_sub(1).unwrap_or(matches.len() - 1)
-            }
-        });
+        let next = matches.first_from(from);
+        *cursor = if matches.get(next).is_some_and(|hit| hit.place() == from) {
+            next
+        } else if *backward {
+            next % matches.len()
+        } else {
+            next.checked_sub(1).unwrap_or(matches.len() - 1)
+        };
     }
 
     /// Search the lines again after they were replaced, so `n` and `N` go to
@@ -523,25 +537,6 @@ impl PagerView {
             return;
         }
         self.put_search_before_the_reader();
-    }
-
-    /// Pick the match-list cursor for a freshly committed search, relative to
-    /// the scroll `anchor` and direction. Forward → the first match at or
-    /// after `anchor`; backward → the last match at or before it. Each wraps
-    /// to the far end when nothing lies on the requested side.
-    ///
-    /// `matches` must be sorted ascending and non-empty (`commit_search`
-    /// guarantees both — it collects in line order and returns early when
-    /// empty).
-    pub(super) fn select_match<T: Ord + Copy>(matches: &[T], anchor: T, backward: bool) -> usize {
-        if backward {
-            matches
-                .iter()
-                .rposition(|&m| m <= anchor)
-                .unwrap_or(matches.len() - 1)
-        } else {
-            matches.iter().position(|&m| m >= anchor).unwrap_or(0)
-        }
     }
 
     /// Step the active-search cursor by one match in match-index order
@@ -564,9 +559,11 @@ impl PagerView {
         } else {
             *cursor - 1
         };
-        let hit = matches[*cursor];
+        let hit = matches.get(*cursor);
         self.has_gone_to_a_hit();
-        self.scroll_to_match(hit, viewport_height);
+        if let Some(hit) = hit {
+            self.scroll_to_match(hit, viewport_height);
+        }
     }
 
     /// True when the active search was initiated backward (`?`).
@@ -623,6 +620,17 @@ impl PagerView {
         }
     }
 
+    /// Where in its line `hit` starts: for a line that is one hit, at the first
+    /// place that matches.
+    fn first_byte_of(&self, hit: Hit) -> usize {
+        let (Search::Active { query, .. }, (0, 0)) = (&self.search, hit.bytes) else {
+            return hit.bytes.0;
+        };
+        let line = self.lines.get(hit.line);
+        let places = places_in(line, query, self.tab_rule(), 0);
+        places.get(0).map_or(0, |place| place.bytes.0)
+    }
+
     /// Scroll the viewport so `line_idx` is roughly a third of the way
     /// down — gives context above and more content below.
     ///
@@ -637,7 +645,8 @@ impl PagerView {
     fn scroll_to_match(&mut self, hit: Hit, viewport_height: u16) {
         let line_idx = hit.line;
         let rows = usize::from(viewport_height) / 3;
-        if let Some(place) = self.place_showing(line_idx, hit.bytes.0, rows, viewport_height) {
+        let byte = self.first_byte_of(hit);
+        if let Some(place) = self.place_showing(line_idx, byte, rows, viewport_height) {
             self.put_on_top(place);
             self.clamp_scroll(viewport_height);
             return;
@@ -672,8 +681,8 @@ impl PagerView {
                 matches, cursor, ..
             } => (
                 matches
-                    .binary_search_by_key(&line_idx, |hit| hit.line)
-                    .is_ok(),
+                    .get(matches.first_from((line_idx, 0)))
+                    .is_some_and(|hit| hit.line == line_idx),
                 matches.get(*cursor).is_some_and(|hit| hit.line == line_idx),
             ),
             _ => (false, false),
@@ -694,13 +703,13 @@ impl PagerView {
         else {
             return None;
         };
-        let first = matches.partition_point(|hit| hit.place() < (line, shown.start));
-        let of_line = |hit: Option<&Hit>| hit.is_some_and(|h| h.line == line && h.bytes.1 > 0);
+        let first = matches.first_from((line, shown.start));
+        let of_line = |hit: Option<Hit>| hit.is_some_and(|h| h.line == line && h.bytes.1 > 0);
         let before = first.checked_sub(1).and_then(|i| matches.get(i));
         if !of_line(before) && !of_line(matches.get(first)) {
             return None;
         }
-        let hits = matches[first..].iter().enumerate();
+        let hits = matches.from(first).enumerate();
         let hits = hits.take_while(|(_, hit)| hit.line == line && hit.bytes.0 < shown.end);
         Some(
             hits.map(|(i, hit)| {

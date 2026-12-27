@@ -12,6 +12,7 @@ use crate::app::Effect;
 
 #[cfg(test)]
 mod gone_back_to;
+mod waiting_copies;
 
 const BIG: Limits = Limits {
     bytes: 1 << 30,
