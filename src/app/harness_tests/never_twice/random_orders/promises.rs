@@ -23,6 +23,7 @@ fn broken(promise: &str, why: String) -> Result<(), Broken> {
 /// What holds at every moment, whatever spyc has yet to see.
 pub(super) fn at_any_time(world: &World) -> Result<(), Broken> {
     one_program(world)?;
+    no_other_conversation(world)?;
     ended_stays_ended(world)?;
     starts_what_was_asked(world)
 }
@@ -298,6 +299,24 @@ pub(super) fn in_its_conversation(slot: &Slot, n: usize) -> bool {
                     .iter()
                     .any(|l| *l == format!("/resume {sid}"))
         })
+}
+
+/// No claude is given another's conversation, one spyc said it leaves without its
+/// own included.
+fn no_other_conversation(world: &World) -> Result<(), Broken> {
+    for (n, slot) in world.slots.iter().enumerate() {
+        let own = Slot::conversation(n);
+        for pid in slot.starts() {
+            let mut given = slot.read_by(pid);
+            given.push(slot.args_of(pid));
+            if let Some(other) = (given.iter()).find(|g| g.contains("resume ") && !g.contains(&own))
+            {
+                let why = format!("slot {n}'s claude was given {other:?}");
+                return broken("no other conversation", why);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A claude started again is given back the conversation spyc knew, or is still to be

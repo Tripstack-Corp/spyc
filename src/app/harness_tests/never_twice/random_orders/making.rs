@@ -5,6 +5,7 @@ use super::super::super::{jar_paste, jar_signals, projects_open};
 use super::super::*;
 use super::moves::Move::{self, *};
 use super::world::{Kind, Owed, Typed, World, entry_slot, roll, wait};
+use crate::app::detach::SavedReleased;
 use crate::handover_fault::Point;
 use crate::mcp_cmd::{McpResponse, ReleaseAnswer};
 use crate::pane::tabs::PendingResumeSend;
@@ -76,6 +77,7 @@ impl World {
                 self.held = true;
             }
             Release => self.release(),
+            LateStart => self.next_start_is_late(),
             Lapse => self.lapse(),
             SpycKilled => self.killed_and_restored(),
             JarKilled => self.jar_killed(),
@@ -449,8 +451,18 @@ impl World {
         app.see_closes_out("detach");
         let saved = app.save_released(Point::DetachSaved).unwrap();
         app.runtime.released = true;
-        app.release_jars(saved, Point::DetachReleased);
-        self.handed_over();
+        self.lets_jars_go(saved, Point::DetachReleased);
+    }
+
+    /// Let the jars go to the next spyc, which takes them: with what spyc says as
+    /// it leaves.
+    fn lets_jars_go(&mut self, saved: SavedReleased, point: Point) {
+        let app = self.app();
+        let before = app.state.events.len();
+        app.release_jars(saved, point);
+        let events = app.state.events.iter().skip(before);
+        let said = events.map(|e| e.text.clone()).collect();
+        self.handed_over(said);
     }
 
     fn upgrade(&mut self) {
@@ -471,8 +483,18 @@ impl World {
             return self.lets_go();
         };
         app.see_closes_out("upgrade");
-        app.release_jars(handover.saved, Point::UpgradeReleased);
-        self.handed_over();
+        self.lets_jars_go(handover.saved, Point::UpgradeReleased);
+    }
+
+    fn next_start_is_late(&mut self) {
+        let tab = jar_start::tabs(self.app()).active_info().id.clone();
+        let (late, held) = std::sync::mpsc::channel::<()>();
+        let waits = Box::new(move || {
+            let _ = held.recv();
+        });
+        let before = &crate::app::pane_starts::BEFORE_LAUNCH;
+        before.lock().unwrap().push((tab, waits));
+        self.late = Some(late);
     }
 
     fn detach_tab(&mut self) {

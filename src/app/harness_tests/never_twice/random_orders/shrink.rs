@@ -22,7 +22,7 @@ pub(super) struct Played {
 
 /// Play what `next` gives until it gives no more or a promise breaks. A panic, a
 /// wait's guard included, is a promise broken.
-fn play(mut next: impl FnMut(&World, usize) -> Option<Move>) -> Played {
+pub(super) fn play(mut next: impl FnMut(&World, usize) -> Option<Move>) -> Played {
     let dir = super::short_dir();
     let state = dir.path().join("state");
     crate::state::with_state_root(&state, || {

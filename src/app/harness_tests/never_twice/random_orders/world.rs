@@ -64,7 +64,8 @@ pub(super) struct Slot {
     pub told: bool,
     /// The program that outlived its jar: nothing ends it but the user.
     pub outlived: Option<i32>,
-    /// The start whose `/resume` went with a killed spyc.
+    /// The start that may be in no conversation: its `/resume` went with a killed
+    /// spyc, or spyc left it and said so.
     pub adrift: Option<usize>,
 }
 
@@ -125,6 +126,8 @@ pub(super) struct World {
     pub slots: Vec<Slot>,
     /// Nothing started lands until `Release`.
     pub held: bool,
+    /// Dropped, it lets a `LateStart` go on.
+    pub late: Option<std::sync::mpsc::Sender<()>>,
     /// The last move befell spyc, which has yet to see it.
     pub unseen: bool,
     /// That move was `Lapse`.
@@ -168,6 +171,20 @@ fn waiting_tasks(app: &App) -> Vec<usize> {
     (tasks.chain(capture))
         .filter(|(id, _)| (runtime.background_tasks.resumes.get(id)).is_some_and(Kept::waits))
         .filter_map(|(_, command)| slot_of(command))
+        .collect()
+}
+
+/// The slots whose tab one of the lines `said` names, with the `/resume` of its
+/// own conversation to type there.
+fn tabs_said_adrift(app: &App, said: &[String]) -> Vec<usize> {
+    (app.runtime.every_tab_set().flat_map(|(_, t)| t.tabs()))
+        .filter_map(|e| Some((entry_slot(e)?, format!("tab {} ", e.info.shown_label()))))
+        .filter(|(n, tab)| {
+            let typed = format!(" type /resume {} there", Slot::conversation(*n));
+            said.iter()
+                .any(|s| s.starts_with(tab) && s.ends_with(&typed))
+        })
+        .map(|(n, _)| n)
         .collect()
 }
 
@@ -291,6 +308,7 @@ impl World {
             other: None,
             slots: Vec::new(),
             held: false,
+            late: None,
             unseen: false,
             lapsed: false,
             cut: None,
@@ -398,6 +416,7 @@ impl World {
             Attach | SwitchSpyc => self.other.is_some(),
             Hold => !self.held,
             Release => self.held,
+            LateStart => front.is_some(),
         }
     }
 
@@ -608,6 +627,7 @@ impl World {
         for (n, slot) in self.slots.iter_mut().enumerate() {
             if !starting.contains(&n) {
                 slot.may = slot.starts().len();
+                slot.adrift = slot.adrift.filter(|&start| start <= slot.may);
             }
         }
     }
@@ -662,10 +682,12 @@ impl World {
     pub fn release(&mut self) {
         let _ = std::fs::remove_file(self.dir.join("gate"));
         self.held = false;
+        self.late = None;
     }
 
-    /// The next spyc, in the session's own jar, takes the session handed over.
-    pub fn handed_over(&mut self) {
+    /// The next spyc, in the session's own jar, takes the session handed over by
+    /// one that `said` what it leaves.
+    pub fn handed_over(&mut self, said: Vec<String>) {
         let name = (self.app().state.session_name.clone()).expect("a session's name");
         let same = roll(self.app());
         // It starts no tab whose program has ended.
@@ -682,10 +704,14 @@ impl World {
         // It says that a task's claude is given back no conversation.
         for n in waiting_tasks(&gone) {
             let typed = format!("type /resume {}", Slot::conversation(n));
-            if gone.state.events.iter().any(|e| e.text.contains(&typed)) {
+            if said.iter().any(|s| s.contains(&typed)) {
                 self.slots[n].told = false;
             }
         }
+        for n in tabs_said_adrift(&gone, &said) {
+            self.slots[n].adrift = Some(self.slots[n].may);
+        }
+        self.said.extend(said);
         self.leave(gone);
         self.leftovers_go();
         self.app = Some(self.takes_own_session(&name, id));

@@ -67,6 +67,10 @@ pub(super) enum Move {
     /// From here on nothing started or taken back is there yet.
     Hold,
     Release,
+    /// The next start of the tab in front waits before it looks for what the tab
+    /// had, as on a busy machine, until `Release` or until spyc has gone. Never
+    /// drawn.
+    LateStart,
     /// The jar ends spyc's lease, which spyc has yet to see.
     Lapse,
     /// spyc is killed, and `spyc -r` takes its session.
