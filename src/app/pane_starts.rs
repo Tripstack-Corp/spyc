@@ -877,15 +877,8 @@ impl App {
         if counts {
             self.landed_fresh(kind);
         }
-        for (note, flash) in notes.into_iter().filter(|_| ran) {
-            if flash {
-                if let Some(last) = last.clone() {
-                    self.look_for_what_it_left(last, &tab, &note);
-                }
-                self.state.flash_info(note);
-            } else {
-                self.state.note_event(&note);
-            }
+        if ran {
+            self.say_started(&tab, notes, last.as_ref());
         }
         if let Some(why) = unusable
             && !retake
