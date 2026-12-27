@@ -28,7 +28,7 @@ use anyhow::{Context, Result, bail};
 
 use super::index::{ArchiveEntryKind, ArchiveIndex, Locator, normalize};
 use super::journal::{RepackStep, StepSource};
-use super::read::print::Stat;
+use super::read::print::{Changed, Origin, Stat};
 use super::scan::IndexFacts;
 use super::zip_parts::{NewZip, Renamed, ZipParts};
 use super::{ArchiveFormat, read, tar_parts};
@@ -65,6 +65,37 @@ pub struct RepackReport {
 
 /// What a write refused for an archive another program changed says to do.
 const CHANGED: &str = "copy your changed files out of it, `:archive unmount` it, and open it again";
+
+/// The same for one that isn't at its path any more.
+const MOVED: &str =
+    "copy your changed files out of it, `:archive unmount` it, and open the one you have now";
+
+/// Whether each of the archives `within` is where it was read, and the one read.
+///
+/// A write of one inside them goes into the outer one's staging tree, and from there
+/// into no file the user has when that one has gone or is another.
+pub fn each_is_there(within: Vec<Origin>) -> Result<()> {
+    for mut outer in within {
+        let Err(e) = outer.is_there() else {
+            continue;
+        };
+        let name = outer.name();
+        if e.is::<Changed>() {
+            bail!("another program changed {name}, which it is in, on disk: {CHANGED}");
+        }
+        if is_gone(&e) {
+            bail!("{name}, which it is in, was moved or removed: {MOVED}");
+        }
+        return Err(e.context(format!("reading {name}, which it is in")));
+    }
+    Ok(())
+}
+
+/// Whether `e` is of a file that isn't there.
+fn is_gone(e: &anyhow::Error) -> bool {
+    let found = e.root_cause().downcast_ref::<std::io::Error>();
+    found.is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
 
 /// The archive as a write found it: open, so that every byte comes from one
 /// file, whatever is at its path by then.
@@ -165,7 +196,13 @@ pub fn repack(
         );
     }
 
-    let original = Original::opened(archive)?;
+    let original = Original::opened(archive).map_err(|e| {
+        if is_gone(&e) {
+            anyhow::anyhow!("it was moved or removed: {MOVED}")
+        } else {
+            e
+        }
+    })?;
     // The temp file lives in the archive's own directory so the final rename
     // stays on one filesystem, where it is atomic.
     let tmp = tempfile::NamedTempFile::new_in(parent)

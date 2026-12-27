@@ -217,6 +217,17 @@ impl Origin {
         got
     }
 
+    /// Whether the archive is still at its path, and the one read there.
+    pub fn is_there(&mut self) -> Result<()> {
+        self.read(|_| Ok(()))
+    }
+
+    /// The archive's file name.
+    pub fn name(&self) -> String {
+        let name = self.path.file_name().unwrap_or(self.path.as_os_str());
+        name.to_string_lossy().into_owned()
+    }
+
     fn is_print_of(&self, file: &File) -> bool {
         #[cfg(test)]
         PRINTS.update(|n| n + 1);
@@ -230,9 +241,8 @@ impl Origin {
     }
 
     fn changed(&self) -> anyhow::Error {
-        let name = self.path.file_name().unwrap_or(self.path.as_os_str());
         anyhow::Error::new(Changed {
-            archive: name.to_string_lossy().into_owned(),
+            archive: self.name(),
         })
     }
 }

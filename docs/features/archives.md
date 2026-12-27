@@ -269,6 +269,15 @@ mounted. You still see the list spyc read as you entered it.
   another one's contents. Your changes stay pending. Copy your changed files out,
   `:archive unmount` the archive and enter it again.
 
+**When it was moved, renamed or removed**, or a folder above it was, `:archive write`
+is refused in the same way, and your changes stay pending. spyc doesn't look for the
+archive under another name. You can still get at your changed files: `:cd` to the path
+the archive had, and `c` copies them out. If the archive comes back to its path, spyc
+writes it.
+
+An archive inside another is written only while the outer one is where it was and
+unchanged. Otherwise its changes stay pending too.
+
 If the archive's contents are the same, because it was only touched or copied over
 itself, spyc reads and writes it as before.
 

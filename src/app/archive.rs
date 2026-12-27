@@ -609,10 +609,7 @@ impl App {
     }
 
     fn flash_write_failed(&mut self, archive: &Path, error: &str) {
-        self.state.flash_error(format!(
-            "{} NOT written: {error} — changes are still pending",
-            display_name(archive)
-        ));
+        self.state.flash_error(not_written(archive, error));
     }
 
     /// A mount landed: record it in the (global) mount table, then enter it,
@@ -969,6 +966,14 @@ const fn holds_back_work(then: &MaterializeThen) -> bool {
     matches!(
         then,
         MaterializeThen::Retry(_) | MaterializeThen::Mount { then: Some(_), .. }
+    )
+}
+
+/// What is said of a write of `archive` that didn't happen, for `why`.
+fn not_written(archive: &Path, why: &str) -> String {
+    format!(
+        "{} NOT written: {why} — changes are still pending",
+        display_name(archive)
     )
 }
 

@@ -4,10 +4,12 @@
 use std::path::{Path, PathBuf};
 
 use super::kept::all_named;
-use super::{clean_effects, differs, display_name};
+use super::{clean_effects, differs, display_name, not_written};
 use crate::app::archive_ops::ArchiveOp;
 use crate::app::{App, Effect, Mode, Prompt, PromptKind};
+use crate::archive::ArchiveMount;
 use crate::archive::given::Given;
+use crate::archive::read::print::Origin;
 use crate::mcp_cmd::UnwrittenArchive;
 use crate::ui::{display_width, status::truncate_middle};
 
@@ -405,6 +407,30 @@ impl App {
         self.unmount_archive(archive)
     }
 
+    /// Each archive `mount` is inside, nearest first, for a write to find it where it
+    /// was read. One that isn't open, or that is to lose what `mount` is of, can't
+    /// take the write: the reason.
+    fn archives_around(&self, mount: &ArchiveMount) -> Result<Vec<Origin>, String> {
+        let mut around = Vec::new();
+        let mut inner = mount;
+        while inner.depth > 0 {
+            let source = inner.source();
+            let mut mounts = self.state.mounts.iter();
+            let outer = mounts.find(|m| source.starts_with(&m.staging_root));
+            let name = display_name(inner.archive());
+            let outer = outer.ok_or_else(|| format!("the archive {name} is in was closed"))?;
+            let rel = source.strip_prefix(&outer.staging_root).unwrap_or(source);
+            let entry = outer.placed_at(rel).map(|entry| entry.inner.as_str());
+            if entry.is_some_and(|entry| outer.journal.is_deleted(entry)) {
+                let outer = display_name(outer.archive());
+                return Err(format!("{name} is removed in {outer}, not written yet"));
+            }
+            around.push(Origin::of(&outer.index));
+            inner = outer;
+        }
+        Ok(around)
+    }
+
     /// The write-back op for a mount, or `None` when there is nothing to write.
     ///
     /// The plan is built here, on the main thread, from the journal plus a fresh
@@ -430,6 +456,7 @@ impl App {
         let prepared = {
             let mount = self.state.mounts.get(archive)?;
             let now = self.staged_now(mount);
+            let within = self.archives_around(mount);
             if !mount.is_dirty() && !differs(&mount.staged, &now) {
                 None
             } else if let Some(why) =
@@ -438,6 +465,8 @@ impl App {
                 // Each edit is refused when it's made; this catches an edit
                 // saved outside spyc, which nothing could refuse.
                 Some(Err(why))
+            } else if let Err(why) = &within {
+                Some(Err(not_written(archive, why)))
             } else {
                 let op = ArchiveOp::Write {
                     steps: crate::archive::plan_repack(
@@ -446,6 +475,7 @@ impl App {
                         &mount.staged,
                         &now,
                     ),
+                    within: within.unwrap_or_default(),
                     index: Box::new(mount.index.clone()),
                     staging_root: mount.staging_root.clone(),
                     opts: crate::archive::write::RepackOptions {
