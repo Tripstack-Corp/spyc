@@ -191,3 +191,24 @@ fn the_context_says_where_each_is() {
         assert_eq!(at("K.txt"), "the second\n");
     });
 }
+
+/// A yes lets go what the file is where it is kept, which the list that outlives
+/// spyc says: one saved since is no part of it.
+#[test]
+fn a_file_kept_apart_is_looked_at_and_listed_where_it_is() {
+    entered("pkg.zip", false, |app, archive, _| {
+        for (folder, (name, body)) in ["one", "two"].iter().zip(&ALL[2..4]) {
+            let from = outside(archive, folder, name, body);
+            copy_in(app, from, archive.to_path_buf());
+        }
+        let mount = app.state.mounts.get(archive).unwrap();
+        let (root, rel) = (mount.staging_root.clone(), mount.place_of("K.txt"));
+        assert_ne!(rel, Path::new("K.txt"), "premise: it is apart");
+        let named = app.unwritten_named();
+        std::fs::write(root.join(&rel), "saved after the question\n").unwrap();
+        assert_ne!(app.unwritten_named(), named, "the save was let go too");
+        app.settle_unwritten_notes();
+        let list = std::fs::read_to_string(format!("{}.changed", root.display())).unwrap();
+        assert!(list.contains(&format!("(in {})", rel.display())), "{list}");
+    });
+}
