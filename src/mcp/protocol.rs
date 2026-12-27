@@ -737,6 +737,9 @@ fn handle_tools_call(
                 Err(msg) => send_tool_error(w, id, &format!("git_diff timed out: {msg}")),
             }
         }
+        "claim_worktree" | "release_worktree" if cmd_tx.is_none() => {
+            send_tool_error(w, id, caller.not_run_here())
+        }
         "claim_worktree" => {
             let path = args["path"].as_str().unwrap_or("");
             if path.trim().is_empty() {
