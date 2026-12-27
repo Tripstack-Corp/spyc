@@ -1,8 +1,8 @@
 //! Bounded, privacy-preserving Claude Code telemetry from one session's transcript.
 //!
 //! The fields and their sources are the ones `spikes/claude-hud` observed.
-//! Snapshots never change the semantic activity authority: the tab's dot,
-//! `waiting` included, comes from the status hooks.
+//! The tab's dot, `waiting` included, comes from the status hooks. Only
+//! [`Snapshot::turns`] mends it, where no hook runs ([`crate::agent::turn_facts`]).
 //!
 //! Claude's token counts are not Codex's: `input` excludes the cache reads and
 //! cache writes, which are separate and additive. That is why its usage is
@@ -159,6 +159,8 @@ pub struct Snapshot {
     /// The organization the session's Claude Code is logged into, from its
     /// config file rather than this transcript ([`account`]).
     pub organization: Option<String>,
+    /// The latest turn and calls, for the dot.
+    pub turns: crate::agent::turn_facts::TurnFacts,
 }
 
 #[cfg(test)]

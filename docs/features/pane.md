@@ -85,7 +85,10 @@ clipboard writes. How it answers:
   The pulse animates only while something is working, so an idle spyc draws
   nothing. **`blocked` stays red** until you answer the pane by pressing
   **Enter** in it, or the agent reports again; a Codex question stays red until
-  that question is answered.
+  that question is answered. A Claude Code question answered by its **number**
+  turns off the red once the tool starts, and a prompt you queued shows as
+  working in its turn, while the tab is in view with its agent strip on
+  (`[pane] agent_hud`).
 
   Where the state comes from, best first: the agent's own reports, through
   spyc's `report_status` tool and the status hooks spyc installs (claude and

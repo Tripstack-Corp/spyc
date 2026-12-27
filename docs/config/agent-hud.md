@@ -50,8 +50,10 @@ nine. It follows the active live
 Codex, Claude Code, or Antigravity tab, including pane zoom, vertical splits and
 scrollback. Hidden panes, closed tabs and other agents have no strip or metric
 subscription. An image over the whole window covers the strip and stops its
-collection, but the strip keeps its rows, so the agent is told no new size. The
-native composer and status line stay inside
+collection, but the strip keeps its rows, so the agent is told no new size. For a
+Claude Code tab the strip also makes its
+[dot](../AGENT_ORCHESTRATION.md#claude-codes-session-file-mends-the-dot) follow
+the session file where no hook runs. The native composer and status line stay inside
 the resized child.
 
 The activity row is the tab's own dot and state, the session's UUID suffix, the

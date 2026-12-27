@@ -22,6 +22,7 @@ use crate::config::NotifyConfig;
 use crate::pane::{AgentActivity, ReportedStatus, TabInfo};
 
 mod notify;
+pub(super) mod session_file;
 use notify::{Subject, notification_for_transition, notification_text};
 
 /// How long after a tab's last pane output it still counts as `Working`. Long
@@ -65,6 +66,7 @@ const AGENT_ANIM_INTERVAL: Duration = Duration::from_millis(100);
 fn forget_closed_agent(info: &mut crate::pane::tabs::TabInfo) {
     info.reported = None;
     info.held_waiting = None;
+    info.answered = None;
     info.turn_open = false;
     info.scrape_status = None;
     info.scrape_dirty = false;

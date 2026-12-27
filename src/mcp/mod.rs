@@ -558,7 +558,7 @@ const fn route(env: &PaneEnv, under_daemon: bool) -> Route {
 ///
 /// An empty or unparseable payload leaves the configured state unchanged. Pure
 /// + tested.
-fn effective_report_state<'a>(configured: &'a str, hook_payload: &str) -> &'a str {
+pub fn effective_report_state<'a>(configured: &'a str, hook_payload: &str) -> &'a str {
     let Some(event) = crate::agent::status_hook::StatusHookEvent::from_payload(hook_payload) else {
         return configured;
     };
@@ -583,7 +583,7 @@ fn effective_report_state<'a>(configured: &'a str, hook_payload: &str) -> &'a st
 /// hook event, agy uses camelCase `conversationId` (protojson — its whole payload
 /// is camelCase). Checked in that order; a payload carrying both is not a case
 /// that arises, since only one agent produces any given payload.
-fn session_id_from_hook_payload(payload: &str) -> Option<String> {
+pub fn session_id_from_hook_payload(payload: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(payload).ok()?;
     ["session_id", "conversationId"]
         .into_iter()
