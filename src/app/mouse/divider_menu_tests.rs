@@ -350,7 +350,16 @@ fn a_right_click_on_the_agent_strip_can_hide_it() {
         for row in [":agent hud off", ":agent hud compact", ":agent hud info"] {
             assert!(offers(&menu, row), "{row}: {menu:?}");
         }
-        assert!(!offers(&menu, ":agent hud full"), "in force: {menu:?}");
+        // A mode the user names takes a smaller pane than the default does.
+        assert!(
+            offers(&menu, ":agent hud full  four rows (in force)"),
+            "{menu:?}"
+        );
+        assert_eq!(
+            menu.iter().filter(|row| row.contains("in force")).count(),
+            1,
+            "{menu:?}"
+        );
         assert!(!app.state.pane_focused(), "the keyboard stays in the list");
         for key in [KeyCode::Down, KeyCode::Enter] {
             app.handle_key(KeyEvent::new(key, KeyModifiers::NONE))
