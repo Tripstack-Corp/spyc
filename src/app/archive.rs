@@ -137,11 +137,17 @@ impl App {
             self.join_read(source, then);
             return Vec::new();
         }
-        let depth = self
-            .state
-            .mounts
-            .resolve(at)
-            .map_or(0, |(parent, _)| parent.depth + 1);
+        // The outer one may have gone while this was extracted, and what is
+        // written to this one goes nowhere without it.
+        let outer = self.state.mounts.lister_of(at);
+        let Some((outer, _)) = outer.filter(|(outer, _)| outer.member_at(at).is_some()) else {
+            self.state.flash_error(format!(
+                "{} didn't open: the archive it is in was closed meanwhile",
+                display_name(at)
+            ));
+            return Vec::new();
+        };
+        let depth = outer.depth + 1;
         let max = self.state.active_project().config.archive.max_depth;
         if depth > max {
             self.state.flash_error(format!(
@@ -691,6 +697,9 @@ impl App {
             .mounts
             .get(&archive)
             .and_then(|m| (m.depth > 0).then(|| m.source().to_path_buf()));
+        if let Some(copy) = &nested {
+            self.watch_for_edits(copy);
+        }
         let hold = self.end_write(&archive, report.sums);
         let effects = self.request_remount(&archive, nested, hold);
         // Writing an archive that lives inside another one changes a file
@@ -783,34 +792,6 @@ impl App {
         let mut dirs = self.state.every_column_dir();
         dirs.extend(self.view.covered_folders());
         dirs
-    }
-
-    /// Archives that must not be evicted: one a column is standing in, or one
-    /// carrying changes the user hasn't written back.
-    fn protected_archives(&self) -> Vec<PathBuf> {
-        let mut out: Vec<PathBuf> = Vec::new();
-        for (_, dir) in self.column_dirs() {
-            if let Some((mount, _)) = self.state.mounts.resolve(&dir) {
-                out.push(mount.archive().to_path_buf());
-            }
-        }
-        out.extend(
-            self.state
-                .mounts
-                .iter()
-                .filter(|m| m.is_dirty())
-                .map(|m| m.archive().to_path_buf()),
-        );
-        // A nested mount reads from a staged copy inside the mount above it, so
-        // evicting the parent would take the child's bytes with it.
-        for child in self.state.mounts.iter() {
-            if child.depth > 0
-                && let Some((parent, _)) = self.state.mounts.resolve(child.archive())
-            {
-                out.push(parent.archive().to_path_buf());
-            }
-        }
-        out
     }
 }
 

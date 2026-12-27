@@ -48,14 +48,7 @@ pub fn unpack_new(from: impl io::Read, name: &str, dest: &Path) -> io::Result<()
     // In the folder it joins, which may be on another disk than `dest`, or be the
     // only one of the two that takes a new file.
     let tree = apart.for_a_tree(if there { &at } else { dest }, &elsewhere)?;
-    let mut archive = tar::Archive::new(UntilEnding::new(from));
-    archive.set_preserve_permissions(true);
-    archive.set_preserve_mtime(true);
-    archive.set_overwrite(false);
-    archive.unpack(&tree).map_err(|e| {
-        let why = format!("{name}: {}", first_cause(&e));
-        io::Error::new(e.kind(), why)
-    })?;
+    unpack(from, name, &tree)?;
     let joined = move_all_in(&tree, dest)?;
     drop(apart);
     // Last, the innermost first: one may be read-only. A folder of another user's
@@ -64,6 +57,36 @@ pub fn unpack_new(from: impl io::Read, name: &str, dest: &Path) -> io::Result<()
         let _ = fs::set_permissions(folder, Permissions::from_mode(mode));
     }
     Ok(())
+}
+
+fn unpack(from: impl io::Read, name: &str, tree: &Path) -> io::Result<()> {
+    let mut archive = tar::Archive::new(UntilEnding::new(from));
+    archive.set_preserve_permissions(true);
+    archive.set_preserve_mtime(true);
+    archive.set_overwrite(false);
+    archive.unpack(tree).map_err(|e| {
+        let why = format!("{name}: {}", first_cause(&e));
+        io::Error::new(e.kind(), why)
+    })
+}
+
+/// Unpack the tarball `from`, of a file or a folder `name`, in a copy's folder in
+/// `within`, and hand `take` the paths of what it holds, to move from there. The
+/// folder goes after, with what is still in it.
+#[cfg(not(target_os = "macos"))]
+pub fn unpack_for(
+    from: impl io::Read,
+    name: &str,
+    within: &Path,
+    take: impl FnOnce(&[PathBuf]) -> io::Result<()>,
+) -> io::Result<()> {
+    // Dropped after the folder, as in `unpack_new`.
+    let elsewhere = SignalsElsewhere::now();
+    let mut apart = Apart::default();
+    let tree = apart.for_a_tree(within, &elsewhere)?;
+    unpack(from, name, &tree)?;
+    let held = fs::read_dir(&tree)?.map(|entry| entry.map(|entry| entry.path()));
+    take(&held.collect::<io::Result<Vec<_>>>()?)
 }
 
 /// What `e` says at its root: `tar`'s errors name only the file.
