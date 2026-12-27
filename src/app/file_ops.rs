@@ -285,7 +285,7 @@ impl FileOutcome {
 /// What a file operation whose worker stopped lands as: a listing or folder
 /// read as a failed read, so what waits for it ends, and anything else as
 /// stopped.
-fn stopped_outcome(op: &FileOp) -> impl FnOnce(String) -> FileOutcome + Send + 'static {
+fn stopped_outcome(op: &FileOp) -> impl FnOnce(String) -> FileOutcome + Send + 'static + use<> {
     enum Read {
         Listing(Side, u64),
         Folder(u64),
@@ -903,16 +903,29 @@ impl App {
             },
             op => op,
         };
+        let results = self
+            .runtime
+            .file_results
+            .sender(self.runtime.pane_wake_tx.clone(), Wake::FileOp);
+        let (work, stopped) = self.file_work(op);
+        super::landing::spawn_worker(results, work, stopped);
+    }
+
+    /// What the worker does for `op`, and what lands when it panics. A copy into an
+    /// archive runs from now on.
+    pub(in crate::app) fn file_work(
+        &mut self,
+        op: FileOp,
+    ) -> (
+        impl FnOnce() -> Landed + Send + use<>,
+        impl FnOnce(String) -> Landed + Send + use<>,
+    ) {
         let work = op
             .reads()
             .and_then(|reads| self.state.folders.work.take(&reads));
         let picks = work.and_then(|on| self.state.unpick_worked_on(on));
         let at_a_stop = picks.clone();
         let origin = self.state.active;
-        let results = self
-            .runtime
-            .file_results
-            .sender(self.runtime.pane_wake_tx.clone(), Wake::FileOp);
         let stopped = stopped_outcome(&op);
         // The user waits on none of these, and one of a dead disk may never end.
         let cooks = !matches!(
@@ -925,20 +938,21 @@ impl App {
         };
         let places = || copied(&op).into_iter().map(|(_, at)| at).collect();
         let copy_in = copies_to(&op).and_then(|dest| self.copy_in(dest, places));
-        super::landing::spawn_worker(
-            results,
-            move || {
-                let _cooking = cooking;
-                let outcome = match copy_in {
-                    Some(copy_in) => run_copy_in(&op, &copy_in),
-                    None => run_file_op(op),
-                };
-                (origin, outcome.of(picks))
-            },
-            move |message| (origin, stopped(message).of(at_a_stop)),
-        );
+        let work = move || {
+            let _cooking = cooking;
+            let outcome = match copy_in {
+                Some(copy_in) => run_copy_in(&op, &copy_in),
+                None => run_file_op(op),
+            };
+            (origin, outcome.of(picks))
+        };
+        let stopped = move |message| (origin, stopped(message).of(at_a_stop));
+        (work, stopped)
     }
 }
+
+/// What came of an op, and the project it was asked in.
+type Landed = (super::state::ProjectId, FileOutcome);
 
 #[cfg(test)]
 mod own_source_tests;
@@ -994,7 +1008,7 @@ mod tests {
         let pairs = [&folder, &after].map(|at| (at.clone(), dest.clone()));
         let ops = [
             FileOp::Copy {
-                paths: vec![folder.clone(), after.clone()],
+                paths: vec![folder, after.clone()],
                 dest: dest.clone(),
             },
             FileOp::RenameEach {
@@ -1014,7 +1028,7 @@ mod tests {
             };
             let why = result.unwrap_err();
             assert!(why.contains("d/s") && why.contains("a socket"), "{why}");
-            assert_eq!(arrived, [after.clone()]);
+            assert_eq!(arrived, std::slice::from_ref(&after));
             assert_eq!(std::fs::read(dest.join("z.txt")).unwrap(), b"zeta");
             std::fs::remove_file(dest.join("z.txt")).unwrap();
         }

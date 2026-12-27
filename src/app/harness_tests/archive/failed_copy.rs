@@ -1,6 +1,6 @@
 //! A copy into an archive that fails, or that the user takes back while it
-//! runs: what it didn't bring isn't pending. The copies run on their own
-//! worker; one of a FIFO fails there, as an archive takes files only.
+//! runs: what it didn't bring isn't pending. One of a FIFO fails, as an archive
+//! takes files only.
 
 use super::put_again::{NEW, copy_in, outside, remove, rename};
 use super::replaced::{NAMES, entered, opened};
@@ -24,26 +24,17 @@ fn fifo(archive: &Path, name: &str) -> PathBuf {
     at
 }
 
-/// Copy `paths` into the archive on the worker, one of them the FIFO `held`,
-/// and do `meanwhile` before what came of it lands.
-fn fails(
-    app: &mut App,
-    archive: &Path,
-    paths: Vec<PathBuf>,
-    held: &Path,
-    meanwhile: impl FnOnce(&mut App),
-) {
+/// Copy `paths`, one of them a FIFO, into the archive as its worker does, and do
+/// `meanwhile` once that has started, with nothing brought yet.
+fn fails(app: &mut App, archive: &Path, paths: Vec<PathBuf>, meanwhile: impl FnOnce(&mut App)) {
     let dest = archive.to_path_buf();
     let op = Effect::FileOp(FileOp::Copy { paths, dest });
     let Some(Effect::FileOp(op)) = app.screen_archive_effect(op) else {
         panic!("not copied: {:?}", app.flash_text());
     };
-    app.spawn_file_op(op);
+    let (work, _) = app.file_work(op);
     meanwhile(app);
-    // Open for both, it waits for no reader.
-    let mut both = std::fs::File::options();
-    let _open = both.read(true).write(true).open(held).unwrap();
-    app.runtime.file_results.wait_for_one();
+    app.runtime.file_results.land(work());
     app.apply_file_outcomes();
 }
 
@@ -64,10 +55,10 @@ fn of_several_files_those_that_arrived_are_pending() {
         let held = fifo(archive, FIFO);
         let paths = vec![
             outside(archive, "one.txt"),
-            held.clone(),
+            held,
             outside(archive, "three.txt"),
         ];
-        fails(app, archive, paths, &held, |_| {});
+        fails(app, archive, paths, |_| {});
         let said = app.flash_text().unwrap_or_default();
         assert!(
             said.contains(&format!("fifo.txt and 1 more not copied into {how}")),
@@ -139,7 +130,7 @@ fn a_file_it_was_to_go_over_is_as_it_was() {
             ("new.txt", NEW),
         ] {
             let held = fifo(archive, member);
-            fails(app, archive, vec![held.clone()], &held, |_| {});
+            fails(app, archive, vec![held], |_| {});
             assert_eq!(badge(app, archive), "+1 ~1", "{how}, {member}");
             let _ = opened(app, archive, member);
             assert_eq!(text(app, archive, member), had, "{how}");
@@ -178,7 +169,7 @@ fn a_link_that_went_over_a_member_is_pending() {
 fn a_change_made_while_it_ran_stays() {
     each(|app, archive, how| {
         let held = fifo(archive, "b.txt");
-        fails(app, archive, vec![held.clone()], &held, |app| {
+        fails(app, archive, vec![held], |app| {
             rename(app, archive, "a.txt", "old.txt");
             remove(app, archive, "c.txt");
             let b = app.state.mounts.get(archive).unwrap().staging_root.clone();
@@ -197,7 +188,7 @@ fn it_fails_while_another_project_is_in_view() {
         std::fs::create_dir(&other).unwrap();
         let other = app.add_test_project(&other);
         let held = fifo(archive, FIFO);
-        fails(app, archive, vec![held.clone()], &held, |app| {
+        fails(app, archive, vec![held], |app| {
             app.make_active(other);
         });
         assert_eq!(badge(app, archive), "", "{how}");
@@ -347,17 +338,17 @@ fn a_file_named_as_another_but_for_case_that_didnt_arrive_isnt_pending() {
     each(|app, archive, how| {
         let member = opened(app, archive, "a.txt");
         let held = fifo(archive, "A.txt");
-        fails(app, archive, vec![held.clone()], &held, |_| {});
+        fails(app, archive, vec![held], |_| {});
         assert_eq!(badge(app, archive), "", "{how}, beside a member");
         assert_eq!(std::fs::read_to_string(member).unwrap(), "original a\n");
 
         let held = fifo(archive, "K.txt");
         let both = vec![outside(archive, "k.txt"), held.clone()];
-        fails(app, archive, both, &held, |_| {});
+        fails(app, archive, both, |_| {});
         assert_eq!(badge(app, archive), "+1", "{how}, in one copy");
         assert_eq!(text(app, archive, "k.txt"), NEW, "{how}");
 
-        fails(app, archive, vec![held.clone()], &held, |_| {});
+        fails(app, archive, vec![held], |_| {});
         assert_eq!(badge(app, archive), "+1", "{how}, brought in before");
         write_back(app);
         assert_eq!(badge(app, archive), "", "{how}");
@@ -384,7 +375,7 @@ fn a_file_named_as_another_but_for_case_that_arrived_stays_pending() {
         app.apply_file_outcomes();
         assert_eq!(badge(app, archive), "+2", "{how}");
         let held = fifo(archive, "K.txt");
-        fails(app, archive, vec![held.clone()], &held, |_| {});
+        fails(app, archive, vec![held], |_| {});
         assert_eq!(badge(app, archive), "+2", "{how}, after one that failed");
         assert_eq!(text(app, archive, "K.txt"), SAVED, "{how}");
     });
@@ -424,7 +415,7 @@ fn a_member_isnt_changed_by_a_file_named_as_it_but_for_case() {
         copy_in(app, folder.join("A.txt"), archive.to_path_buf());
         assert_eq!(badge(app, archive), "+1", "{how}, brought in");
         let held = fifo(archive, "a.txt");
-        fails(app, archive, vec![held.clone()], &held, |_| {});
+        fails(app, archive, vec![held], |_| {});
         assert_eq!(badge(app, archive), "+1", "{how}");
         let _ = opened(app, archive, "a.txt");
         assert_eq!(text(app, archive, "a.txt"), "original a\n", "{how}");
