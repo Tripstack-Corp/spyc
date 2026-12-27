@@ -41,6 +41,8 @@ pub(super) struct Needs {
     /// The kitty keyboard flags: a key is held that the legacy encoding
     /// gives as another.
     kitty: bool,
+    /// That other key does nearly the same.
+    near: bool,
 }
 
 impl Needs {
@@ -49,11 +51,13 @@ impl Needs {
         Self {
             marks: matches!(held, Held::Paste(text, _) | Held::Lines(text, _) if lines(text)),
             kitty: matches!(held, Held::Key(key) if only_kitty_tells(*key)),
+            near: matches!(held, Held::Key(key) if near_its_plain_form(*key)),
         }
     }
 
-    const fn any(self) -> bool {
-        self.marks || self.kitty
+    /// Whether a program that asks for nothing would do something else with it.
+    const fn differs(self) -> bool {
+        self.marks || (self.kitty && !self.near)
     }
 }
 
@@ -72,6 +76,14 @@ fn only_kitty_tells(key: crossterm::event::KeyEvent) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether `key` does nearly what it does without its modifiers: a shell, which
+/// may never ask for kitty keys, would hold up what follows it for nothing.
+fn near_its_plain_form(key: crossterm::event::KeyEvent) -> bool {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    key.modifiers - KeyModifiers::ALT == KeyModifiers::SHIFT
+        && matches!(key.code, KeyCode::Enter | KeyCode::Backspace | KeyCode::Esc)
 }
 
 /// Whether a program in `modes` has asked for something of its input, and for
@@ -119,7 +131,7 @@ impl Early {
         }
         Some(if self.taken_back {
             Duration::ZERO
-        } else if self.agent || needs.any() {
+        } else if self.agent || needs.differs() {
             SURE
         } else {
             PLAIN
