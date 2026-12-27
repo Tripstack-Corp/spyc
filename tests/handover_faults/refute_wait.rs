@@ -78,6 +78,12 @@ fn as_it_stands(world: &World, silent: usize) -> Before {
     }
 }
 
+/// Whether a session's own jar runs. One killed as it starts may leave its
+/// socket, its lock free: no jar's.
+fn a_session_jar_runs(world: &World) -> bool {
+    (world.sessions().iter()).any(|s| spyc_jar::lock::state(s) != spyc_jar::lock::LockState::Free)
+}
+
 /// spyc draws `what`, words run together, after its first `at` bytes.
 fn says(a: &Spyc, at: usize, what: &str) {
     eventually(
@@ -625,7 +631,7 @@ fn what_is_typed_as_the_sessions_jar_starts_stops_it_and_reaches_its_program() {
     assert!(a.child.try_wait().unwrap().is_none(), "spyc went");
     eventually(
         "no session's jar is left",
-        || world.sessions().is_empty(),
+        || !a_session_jar_runs(&world),
         || format!("{:?}", world.sessions()),
     );
     nothing_lost(&world, &before, "typed as the session's jar started");
@@ -665,6 +671,6 @@ fn esc_as_the_sessions_jar_starts_stops_it() {
     // Drawn over "stopping; the session's jar is ended", cell by cell.
     says(&a, at, "ed;spyc");
     assert!(a.child.try_wait().unwrap().is_none(), "spyc went");
-    assert!(world.sessions().is_empty(), "it moved the session");
+    assert!(!a_session_jar_runs(&world), "it moved the session");
     nothing_lost(&world, &before, "a start stopped with Esc");
 }
