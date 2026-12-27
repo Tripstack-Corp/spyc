@@ -57,6 +57,7 @@ mod unseen;
 
 pub(super) use codex::note_codex_launch;
 use held::held_by_its_saves_jar;
+pub(super) use in_flight::ClosedStart;
 use landed::{settle_landed_tab, size_landed_tab, stand_in_of, taken_back_note};
 use taking::{SeesItsExit, Taking, carry_over};
 use unseen::{
@@ -758,7 +759,7 @@ impl App {
                     app.land_in(start.project, |app| app.land_pane_start(start));
                 });
             } else {
-                self.end_unwanted_start(start.pane, start.left);
+                self.end_closed_start(start);
             }
         }
         self.far_question_outdated(&tabs);

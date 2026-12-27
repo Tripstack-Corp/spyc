@@ -90,7 +90,9 @@ The save says what a tab's program was at in `SavedTab::program_state`, from
 `Pane::program_state`. A crash leaves the last save, and it is read with the
 marks of the starts made since (`state::sessions::started_since`, SPYC-TRAP
 `restart-read-with-marks`). After a crash the programs run on in their jars.
-A closed project opened again (`Space j`) comes back as after a quit.
+A closed project opened again (`Space j`) comes back as after a quit. A tab
+that was starting as the project closed is then what its start began
+(`ClosedStart`), and the project isn't opened before that is known.
 
 | # | Saved as | `spyc -r` after a quit or a crash | After a handover |
 |---|---|---|---|

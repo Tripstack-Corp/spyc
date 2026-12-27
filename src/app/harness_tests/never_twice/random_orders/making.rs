@@ -362,13 +362,7 @@ impl World {
     }
 
     fn reopen(&mut self) {
-        let (_, tabs) = self.closed.take().expect("a closed project");
-        for n in tabs {
-            let slot = &mut self.slots[n];
-            slot.may = slot.starts().len() + 1;
-            slot.over = None;
-            slot.landed = false;
-        }
+        let started: Vec<usize> = self.slots.iter().map(|s| s.starts().len()).collect();
         let app = self.app();
         app.clear_pager();
         app.set_pane_focus(false);
@@ -386,12 +380,20 @@ impl World {
         jar_signals::run(app, fx);
         let fx = app.land_open_folders();
         jar_signals::run(app, fx);
-        assert_eq!(
-            app.state.open_projects().count(),
-            open + 1,
-            "it reopens: {:?}",
-            app.flash_text()
-        );
+        let said = app.flash_text().unwrap_or_default().to_string();
+        let opened = app.state.open_projects().count() - open;
+        // A tab's start is still being ended.
+        if self.held && opened == 0 && said.contains("try again in a moment") {
+            return;
+        }
+        assert_eq!(opened, 1, "it reopens: {said:?}");
+        let (_, tabs) = self.closed.take().expect("a closed project");
+        for n in tabs {
+            let slot = &mut self.slots[n];
+            slot.may = started[n] + 1;
+            slot.over = None;
+            slot.landed = false;
+        }
     }
 
     /// The question whether to leave with input unread, answered `y`: what it

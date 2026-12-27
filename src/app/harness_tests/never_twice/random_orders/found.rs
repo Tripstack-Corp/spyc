@@ -1,6 +1,6 @@
-//! What the random orders found that isn't mended: each the shortest order that
-//! breaks a promise, red. `World::known` keeps them out of the draw; a mend
-//! lifts its test's `ignore` and its line there.
+//! What the random orders found: each the shortest order that broke a promise.
+//! `World::known` keeps the orders of one not mended yet out of the draw; its
+//! mend lifts its test's `ignore` and its line there.
 
 use super::moves::Move::*;
 use super::shrink::holds;
@@ -11,6 +11,29 @@ use super::shrink::holds;
 fn a_tab_closed_as_its_lease_ends_ends_its_program() {
     holds(&[Open, Lapse, Close]);
     holds(&[Open, Lapse, CloseProject]);
+}
+
+/// A project closed while a tab of it was starting, then reopened: its save named
+/// no program, so the tab could never be started again, though its start had
+/// ended. It is opened again once what that start began is known.
+#[test]
+fn a_project_closed_as_its_tab_starts_reopens_with_the_tab_running() {
+    holds(&[Hold, Open, CloseProject, Reopen, Release, Reopen]);
+    holds(&[Hold, OpenClaude, CloseProject, Release, Reopen, Detach]);
+    holds(&[
+        Hold,
+        OpenClaude,
+        Close,
+        Release,
+        Hold,
+        OpenClaude,
+        Type,
+        CloseProject,
+        OpenClaude,
+        Reopen,
+        Release,
+        Reopen,
+    ]);
 }
 
 /// `^z` as a tab's jar has let spyc go and before spyc saw it: the signal is lost

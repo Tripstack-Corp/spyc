@@ -318,6 +318,17 @@ impl App {
             self.state.flash_info(format!("project {label} is open"));
             return;
         }
+        // Nothing says yet whether a tab caught starting ran a program.
+        let saved = &match self.as_its_starts_left_it(saved.clone()) {
+            Ok(saved) => saved,
+            Err(tab) => {
+                self.state.flash_error(format!(
+                    "project {label} not reopened: its tab {tab} is still being ended; try again \
+                     in a moment"
+                ));
+                return;
+            }
+        };
         let held = self.held_conversations();
         let jars: Vec<&Path> = (saved.tabs.iter())
             .filter_map(|t| t.jar_socket.as_deref())
@@ -574,6 +585,7 @@ impl App {
     ///   `Space j` to reopen ([`Self::closed_snapshot`]).
     pub(super) fn drop_project(&mut self, id: ProjectId) {
         let snapshot = self.closed_snapshot(id);
+        self.note_closed_starts(id);
         let ids: Vec<String> = self
             .runtime
             .every_tab_set()

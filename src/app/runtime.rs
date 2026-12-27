@@ -453,6 +453,8 @@ pub(super) struct Runtime {
     /// Where a jarred tab's pane lands once a worker launched it
     /// (`start_jarred_pane`); `apply_pane_starts` puts it in its tab.
     pub(super) pane_starts: Landing<super::pane_starts::PaneStart>,
+    /// By tab id, the starts of closed projects' tabs (`as_its_starts_left_it`).
+    pub(super) closed_starts: std::collections::BTreeMap<String, super::pane_starts::ClosedStart>,
     /// A restarted tab, and what its last program was found to have left running
     /// (`App::look_for_what_it_left`), said by `apply_pane_starts`.
     pub(super) left_running: Landing<Option<(String, String)>>,
@@ -662,6 +664,7 @@ impl Runtime {
             clipboard_paste_results: Landing::default(),
             jump_default_results: Landing::default(),
             pane_starts: Landing::default(),
+            closed_starts: std::collections::BTreeMap::new(),
             left_running: Landing::default(),
             capture_starts: Landing::default(),
             capture_start_ids: super::capture_starts::StartIds::default(),

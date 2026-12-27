@@ -71,7 +71,9 @@ highlighted open project up or down one place: it comes back beside
 the others with its columns, tabs and split as they were, as `spyc -r` brings
 a project back, and you go to it. A tab that would resume a conversation an
 agent is in, in another spyc or in one of your tabs here, starts fresh
-instead, and the message says how many did. Reopening doesn't start the
+instead, and the message says how many did. A project you closed while a tab
+of it was still starting can be reopened once that tab has been ended: until
+then spyc says so, and you try again in a moment. Reopening doesn't start the
 project's `[pane] tabs`; `Space n` opens it afresh instead, and it is no
 longer listed as closed. `/` searches, and `q` closes the list. Opened from
 inside an editor, it has the keyboard until it closes, as help does.
