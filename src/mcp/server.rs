@@ -205,6 +205,7 @@ pub fn sweep_orphan_root_markers(state_dir: &Path, our_pid: u32) -> usize {
             let rest = n.strip_prefix("mcp-")?;
             rest.strip_suffix(".root")
                 .or_else(|| rest.strip_suffix(".sock"))
+                .or_else(|| rest.strip_suffix(".token"))
                 .or_else(|| rest.strip_suffix(super::behind::RESTARTING))?
                 .parse::<u32>()
                 .ok()
@@ -446,6 +447,7 @@ pub fn start_socket_server(
     // stdio discovery. Done before any connection is served.
     if let Some(dir) = state_dir() {
         write_root_marker(&dir, &[root]);
+        super::let_go::make_token(&dir);
     }
 
     let ctx_path = Arc::new(ctx_path);
@@ -497,6 +499,7 @@ pub fn cleanup_socket() {
     }
     if let Some(dir) = state_dir() {
         let _ = crate::state::private::remove(&root_marker_path_in(&dir, std::process::id()));
+        super::let_go::forget_token(&dir);
     }
 }
 

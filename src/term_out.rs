@@ -251,6 +251,25 @@ pub fn drain() {
     );
 }
 
+/// Wait up to `most` for the writer to have written everything handed to it;
+/// whether it has.
+pub fn drained_within(most: std::time::Duration) -> bool {
+    let w = writer();
+    let (queue, _) = w
+        .drained
+        .wait_timeout_while(w.lock(), most, |queue| !queue.idle())
+        .unwrap_or_else(PoisonError::into_inner);
+    queue.idle()
+}
+
+/// Drop what the writer hasn't begun to write, and all that is handed over
+/// after: the terminal is let go without waiting for it (`terminal::taken`).
+pub fn abandon() {
+    let mut queue = writer().lock();
+    queue.bytes.clear();
+    queue.over = true;
+}
+
 /// spyc's last write, for a panic that ends it (#2209): `bytes` behind all the
 /// writer holds, and nothing after them, as a frame the unwinding still
 /// flushes would draw on the terminal just put back. Waits as [`drain`] does.

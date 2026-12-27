@@ -489,7 +489,7 @@ fn no_number_is_signalled_outside_the_listed_sites() {
              group is still its own",
         ),
         (
-            "src/pane/jar/attach.rs",
+            "src/pane/jar/attach/takeover.rs",
             "rustix::process::kill_process(target, signal)",
             "`spyc attach` ends the attach client the session's jar names, never a jar's program",
         ),

@@ -4,10 +4,11 @@
 //! takes the one session running, or asks which of several; with none, it
 //! says so and what to do (`or_restore`): `spyc -r` when a saved session's
 //! programs still run in their jars or could start again, else `spyc`.
-//! A session attached elsewhere is taken over: its client, the
-//! `owner_pid` its jar describes, is sent SIGTERM, and a `spyc attach`
-//! restores its terminal on the way out, as spyc does when killed, without
-//! waiting on a terminal that has stopped reading. One still attached a
+//! A session attached in another terminal is left there, and `spyc attach -d`
+//! takes it over (`takeover`), whether or not it was ever detached: its
+//! client, the `owner_pid` its jar describes, is sent SIGTERM, and a `spyc
+//! attach` restores its terminal on the way out, as spyc does when killed,
+//! without waiting on a terminal that has stopped reading. One still attached a
 //! moment later is sent SIGKILL. A jar
 //! accepts only its user's processes, so that pid is the user's own. The jar
 //! is asked again once any question is answered, and the pid is signalled
@@ -39,7 +40,8 @@
 //! of it then is no refusal either. A takeover and a question each wait,
 //! and the session may go between its images meanwhile, so `spyc attach`
 //! looks again just before it attaches, waits the same way, and takes over
-//! a client that attached during that wait, or a jar silent then. A spyc
+//! a client that attached during that wait, or without `-d` leaves the
+//! session to it. A spyc
 //! whose socket takes the question and gives no answer, as once its loop
 //! is leaving for an upgrade (`mcp::leaving_for_upgrade`), is waited for
 //! the same way, never taken for one that answered; a loop that waits on a
@@ -59,7 +61,13 @@
 //! back, says that the session ended and that `spyc -r` brings it back
 //! (`session_over`).
 //!
-//! The terminal's SSH agent goes with it: `spyc attach` names it, and the
+//! With no name, it says which other sessions are open in another terminal
+//! (`way_on::open_elsewhere`): on this one before it attaches, where it stands
+//! again after a detach, and by the session's spyc on its own screen, which hides
+//! that at once.
+//!
+//! The terminal's SSH agent goes with it: `spyc attach` names it just before
+//! it attaches, so one that is refused moves no other terminal's, and the
 //! session's spyc points its tabs there (`pane::ssh_agent`).
 //!
 //! What the terminal is goes with it too (`terminal::named`): the session's
@@ -81,13 +89,21 @@ use super::place::{SocketState, socket_state, this_users_sessions, tokens_dir};
 use crate::state::sessions::Manifest;
 
 mod offer;
+/// A session that was never detached.
+mod plain;
 mod restart;
+mod takeover;
 mod way_on;
+mod which;
 
 pub(super) use restart::between_images;
 #[cfg(test)]
 use restart::{OutOfReach, spyc_runs_by};
 use restart::{Wait, after_restart, out_of_reach, spyc_runs, waited_for_restart};
+#[cfg(test)]
+use takeover::take_over;
+use takeover::{client_of, take_or_leave};
+pub use which::ask;
 
 /// How long a takeover waits for the old client to let go: past the longest
 /// a jar is silent, parked for an upgrade (asserted in `super`), so a busy
@@ -99,6 +115,9 @@ pub(super) const TAKEOVER_WAIT: Duration = Duration::from_secs(20);
 /// can't reach and that doesn't say it is restarting ([`Wait`]), before it
 /// ends unattached. A spyc's start, not a wait on a jar.
 const UPGRADE_WAIT: Duration = Duration::from_secs(20);
+
+const NEEDS_A_TERMINAL: &str =
+    "`spyc attach` needs a terminal to attach: over SSH, `ssh -t HOST spyc attach` gives it one";
 
 /// How often a takeover looks at the jar while it waits.
 const TAKEOVER_POLL: Duration = Duration::from_millis(50);
@@ -125,38 +144,46 @@ pub struct Running {
 
 /// `spyc attach [NAME]`: attach to the session `name`, or the one running,
 /// until this terminal detaches or spyc quits.
-pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
+/// `detach` takes one from the terminal it is attached or open in.
+pub fn run(name: Option<&str>, detach: bool, force: bool) -> anyhow::Result<()> {
     if !force && let Some(why) = inside_spyc_here() {
         anyhow::bail!(
             "{why}: attaching here would show spyc inside itself. `spyc attach --force` attaches anyway"
         );
     }
+    let has_a_terminal = std::io::stdin().is_terminal();
+    anyhow::ensure!(has_a_terminal || !detach, "{NEEDS_A_TERMINAL}");
     let running = running_in(&this_users_sessions())?;
-    let chosen = match choose(&running, name)
-        .map_err(|why| anyhow::Error::msg(or_restore(why, &running, name, restorable)))?
-    {
-        Some(one) => one.clone(),
-        None => ask(
-            &running,
-            "Attach to which? ",
-            &mut std::io::stdin().lock(),
-            &mut std::io::stderr(),
-        )?
-        .clone(),
+    let chosen = choose(&running, name);
+    // The others open in another terminal, with no name given.
+    let mut elsewhere = None;
+    let found = match (name, &chosen) {
+        (Some(_), Ok(Some(one))) => Some((*one).clone()),
+        (Some(name), _) => plain::taken(name, detach)?,
+        (None, _) => which::taken(&running, detach)?.map(|found| {
+            elsewhere = found.elsewhere;
+            found.session
+        }),
     };
+    let chosen = found.ok_or_else(|| {
+        let why = chosen.err().unwrap_or_default();
+        anyhow::Error::msg(or_restore(why, &running, name, restorable))
+    })?;
     let token = super::tokens::load_in(&tokens_dir()?, &chosen.socket)
         .ok_or_else(|| anyhow::Error::msg(no_token("attach", &chosen)))?;
     // Before the takeover, which would end another terminal's client for one
     // that can't attach (#2194).
-    anyhow::ensure!(
-        std::io::stdin().is_terminal(),
-        "`spyc attach` needs a terminal to attach: over SSH, `ssh -t HOST spyc attach` gives it one"
-    );
-    follow_this_agent(&chosen.address);
+    anyhow::ensure!(has_a_terminal, "{NEEDS_A_TERMINAL}");
+    // Before any wait, and after each: who has it may come during one.
+    if !detach {
+        take_or_leave(&chosen, false)?;
+    }
     // Before the takeover: an attach that ends here leaves the attached
-    // client be, and a client attached during the wait is taken over.
-    let offer = behind(&chosen.socket).map_err(|e| unattached(&chosen.name, &e))?;
-    take_over_or_say(&chosen)?;
+    // client be.
+    let stays = |e: anyhow::Error| unattached(&chosen.name, detach, &e);
+    let offer = behind(&chosen.socket).map_err(stays)?;
+    take_or_leave(&chosen, detach)?;
+    let mut asked = offer.is_some();
     if let Some(offer) = offer
         && offer.taken(
             &chosen.name,
@@ -176,12 +203,18 @@ pub fn run(name: Option<&str>, force: bool) -> anyhow::Result<()> {
         )?;
     }
     // The takeover and the question each wait, and the session may have
-    // gone between its images meanwhile: looked at again just before the
-    // attach, and a client attached during a wait for it is taken over.
-    while waited_for_restart(&chosen.socket).map_err(|e| unattached(&chosen.name, &e))? {
-        take_over_or_say(&chosen)?;
+    // gone between its images meanwhile, or another terminal attached: looked
+    // at again just before the attach.
+    while waited_for_restart(&chosen.socket).map_err(stays)? || std::mem::take(&mut asked) {
+        take_or_leave(&chosen, detach)?;
     }
-    name_this_terminal(&chosen.socket);
+    follow_this_agent(&chosen.address);
+    // Here for once this terminal has detached: spyc's screen is over it at once,
+    // and the session's spyc says it there.
+    if let Some(line) = &elsewhere {
+        eprintln!("spyc: {line}");
+    }
+    name_this_terminal(&chosen.socket, elsewhere.as_deref());
     crate::terminal::restore_on_signal(&displaced(&chosen.name));
     let spyc = session_spyc(&chosen.socket);
     crate::pause::at("attach.connects");
@@ -208,7 +241,7 @@ fn displaced(name: &str) -> String {
     let name = spyc_jar::clean::shown_name(name);
     format!(
         "spyc: {name} was detached here by SIGTERM, as when another terminal attaches to it; \
-         `spyc attach {name}` takes it back"
+         `spyc attach -d {name}` takes it back"
     )
 }
 
@@ -224,11 +257,13 @@ fn session_over(name: &str, died: bool) -> Option<String> {
     Some(format!("the session {name} ended{hint}"))
 }
 
-/// `e`, why `spyc attach` of the session `name` ends before it attaches,
-/// with what to do about it.
-fn unattached(name: &str, e: &anyhow::Error) -> anyhow::Error {
+/// `e`, why `spyc attach` of the session `name`, with `-d` as `detach` says,
+/// ends before it attaches, with what to do about it.
+fn unattached(name: &str, detach: bool, e: &anyhow::Error) -> anyhow::Error {
+    let flag = if detach { "-d " } else { "" };
     anyhow::anyhow!(
-        "{name}: {e:#}; this terminal hasn't attached: `spyc attach {name}` again in a moment"
+        "{name}: {e:#}; this terminal hasn't attached: `spyc attach {flag}{name}` again in a \
+         moment"
     )
 }
 
@@ -257,22 +292,6 @@ fn jar_spyc(socket: &Path, wait: Duration) -> anyhow::Result<Option<u32>> {
         );
         std::thread::sleep(TAKEOVER_POLL);
     }
-}
-
-/// [`take_over`], saying, when the session ended meanwhile, what its tabs
-/// still run and that `spyc -r` brings them back (`way_on::left_hint`): its
-/// spyc's `exec` of a new image may have failed.
-fn take_over_or_say(session: &Running) -> anyhow::Result<()> {
-    take_over(session).map_err(|e| {
-        let over = matches!(
-            socket_state(&session.socket),
-            SocketState::Stale | SocketState::Missing
-        ) || ended(&session.socket);
-        match way_on::left_hint(&session.name).filter(|_| over) {
-            Some(hint) => anyhow::anyhow!("{e:#}; {hint}"),
-            None => e,
-        }
-    })
 }
 
 /// Whether the session at `socket` has ended, on evidence only
@@ -339,13 +358,13 @@ fn inside_spyc(pane: Option<&std::ffi::OsStr>, jar: Option<&Path>) -> Option<Str
     }
 }
 
-/// Say what this terminal is where the spyc of the session at `socket` looks
-/// as it hears it attach (#1864). Just before the attach, so one that ends
-/// sooner leaves what the attached terminal said.
-fn name_this_terminal(socket: &Path) {
+/// Say what this terminal is, and the `line` to show on it, where the spyc of
+/// the session at `socket` looks as it hears it attach (#1864). Just before the
+/// attach, so one that ends sooner leaves what the attached terminal said.
+fn name_this_terminal(socket: &Path, line: Option<&str>) {
     use crate::terminal::named;
     named::have_tmux_pass_on();
-    if let Err(e) = super::session::name_terminal(socket, &named::Named::of_process()) {
+    if let Err(e) = super::session::name_terminal(socket, &named::Named::of_process(), line) {
         eprintln!("spyc: the session isn't told what terminal this is: {e:#}");
     }
 }
@@ -583,11 +602,16 @@ pub fn named_elsewhere(sessions: &Path, name: &str, own: Option<&str>) -> bool {
 /// Whether `running` is the session `name` means: the name it goes by or its
 /// address, as typed or as `:name` would spell it.
 fn answers_to(running: &Running, name: &str) -> bool {
+    goes_by(&running.name, &running.address, name)
+}
+
+/// [`answers_to`], of a session that goes by `its_name` and has `address`.
+fn goes_by(its_name: &str, address: &str, name: &str) -> bool {
     let spelled = crate::state::session_names::normalize(name);
     [Some(name), spelled.as_deref()]
         .into_iter()
         .flatten()
-        .any(|n| running.name == n || running.address == n)
+        .any(|n| its_name == n || address == n)
 }
 
 /// The address of the session a socket in the sessions directory holds: its
@@ -599,62 +623,14 @@ fn address_of(socket: &Path) -> Option<String> {
     socket.file_stem()?.to_str().map(String::from)
 }
 
-/// An error saying so once `session`'s jar has gone, or holds only its spyc's
-/// exit.
-fn unless_over(session: &Running) -> anyhow::Result<()> {
-    let gone = matches!(
-        socket_state(&session.socket),
-        SocketState::Stale | SocketState::Missing
-    );
-    anyhow::ensure!(
-        !gone && !ended(&session.socket),
-        "{} ended while `spyc attach` asked; nothing to attach to",
-        session.name
-    );
-    Ok(())
-}
-
-/// The client attached to `session` now, read from its jar after any
-/// question, and when it started: `None` with none attached. A pid is the
-/// jar's client only while the jar names it, so the jar is asked on each
-/// side of reading the start time. A session whose jar has gone, or holds
-/// only its spyc's exit, ended while `spyc attach` asked.
-fn attached_now(session: &Running) -> anyhow::Result<Option<(i32, Identity)>> {
-    let until = Instant::now() + TAKEOVER_WAIT;
-    loop {
-        unless_over(session)?;
-        if let Some(first) = unless_met(client_of(&session.socket))? {
-            let Some(pid) = first else {
-                return Ok(None);
-            };
-            if let Some(started) = u32::try_from(pid).ok().and_then(identity)
-                && unless_met(client_of(&session.socket))?.flatten() == Some(pid)
-            {
-                return Ok(Some((pid, started)));
-            }
-        }
-        anyhow::ensure!(
-            Instant::now() < until,
-            "can't tell which terminal is attached to {}; run `spyc attach` again",
-            session.name
-        );
-        std::thread::sleep(TAKEOVER_POLL);
-    }
-}
-
-/// `answer`, a lookup of a session's jar, unless the client rule closed it on
-/// a critical kind spyc doesn't know (SPYC-TRAP `jar-client-rule`): that ends
-/// the takeover, naming the kind, and the jar isn't asked again.
-fn unless_met<T>(answer: anyhow::Result<T>) -> anyhow::Result<Option<T>> {
-    match answer {
-        Ok(answer) => Ok(Some(answer)),
-        Err(e) if spyc_jar::client::met_in(&e).is_some() => Err(e),
-        Err(_) => Ok(None),
-    }
-}
-
 /// When a process started: in epoch seconds, and exactly (#1708).
 type Identity = (u64, crate::proc_group::Exact);
+
+/// Whether no process has `pid`: one whose start can't be read just now has.
+fn no_process(pid: i32) -> bool {
+    let read = |pid| crate::proc_group::read_of(pid).start;
+    u32::try_from(pid).is_ok_and(|pid| matches!(read(pid), crate::proc_group::Start::Gone))
+}
 
 /// When process `pid` started, in epoch seconds and exactly: two reads
 /// name one process only when they are equal, so a pid reused within the
@@ -667,20 +643,6 @@ fn identity(pid: u32) -> Option<Identity> {
         crate::proc_group::Start::At(secs) => Some((secs, read.exact)),
         crate::proc_group::Start::Gone | crate::proc_group::Start::Unreadable => None,
     }
-}
-
-/// The pid of the client attached to the jar at `socket`, as it describes it.
-fn client_of(socket: &Path) -> anyhow::Result<Option<i32>> {
-    let fields = super::place::describe(socket)?;
-    let field = |key: &str| {
-        fields
-            .iter()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v.as_str())
-    };
-    Ok((field("owner") == Some("connected"))
-        .then(|| field("owner_pid")?.parse().ok())
-        .flatten())
 }
 
 /// Which of `running` `name` means: `Ok(None)` when there are several and
@@ -744,6 +706,7 @@ fn or_restore(
         return why;
     }
     let way_on = restore_hint(&restorable(&saved))
+        .or_else(|| way_on::open_hint(&saved, asked))
         .unwrap_or_else(|| way_on::said(way_on::to_restore(&saved, asked).as_deref()));
     format!("{why}; {way_on}")
 }
@@ -875,111 +838,6 @@ fn saved_elsewhere(name: &str) -> Option<String> {
         .filter(|m| m.name == name)
         .max_by_key(|m| m.epoch_secs)?
         .saved_where()
-}
-
-/// List `running` on `output`, ask `question`, and read which one from
-/// `input`: its number or its name.
-pub fn ask<'a>(
-    running: &'a [Running],
-    question: &str,
-    input: &mut impl BufRead,
-    output: &mut impl Write,
-) -> anyhow::Result<&'a Running> {
-    for (i, r) in running.iter().enumerate() {
-        let attached = if r.client.is_some() {
-            "  (attached elsewhere)"
-        } else {
-            ""
-        };
-        let was = if r.name == r.address {
-            String::new()
-        } else {
-            format!(" ({})", r.address)
-        };
-        writeln!(output, "{:>3}  {}{was}{attached}", i + 1, r.name)?;
-    }
-    write!(output, "{question}")?;
-    output.flush()?;
-    let mut line = String::new();
-    input.read_line(&mut line)?;
-    let answer = line.trim();
-    answer
-        .parse::<usize>()
-        .ok()
-        .and_then(|n| n.checked_sub(1))
-        .and_then(|i| running.get(i))
-        .or_else(|| running.iter().find(|r| answers_to(r, answer)))
-        .with_context(|| format!("{answer:?} is none of them"))
-}
-
-/// End the client attached to `session` now, if one is, and wait until its
-/// jar has let it go. A client still attached [`TERM_GRACE`] after its
-/// SIGTERM gets SIGKILL: the session is taken back from a client that doesn't
-/// let go, never waited on (#2189).
-fn take_over(session: &Running) -> anyhow::Result<()> {
-    use rustix::process::Signal;
-    let Some((pid, started)) = attached_now(session)? else {
-        return Ok(());
-    };
-    eprintln!(
-        "spyc: {} is attached elsewhere (pid {pid}); taking it over",
-        session.name
-    );
-    signal_client(session, pid, started, Signal::TERM)?;
-    let until = Instant::now() + TAKEOVER_WAIT;
-    let mut kill_at = Some(Instant::now() + TERM_GRACE);
-    loop {
-        unless_over(session)?;
-        match client_of(&session.socket) {
-            Ok(Some(still)) if still == pid => {
-                if kill_at.is_some_and(|at| Instant::now() >= at) {
-                    kill_at = None;
-                    eprintln!(
-                        "spyc: the client attached to {} (pid {pid}) didn't end on SIGTERM; ending it",
-                        session.name
-                    );
-                    signal_client(session, pid, started, Signal::KILL)?;
-                }
-            }
-            Ok(Some(other)) => anyhow::bail!(
-                "another terminal attached to {} meanwhile (pid {other}); `spyc attach` takes it over",
-                session.name
-            ),
-            Ok(None) => return Ok(()),
-            Err(e) if spyc_jar::client::met_in(&e).is_some() => return Err(e),
-            Err(_) => {}
-        }
-        anyhow::ensure!(
-            Instant::now() < until,
-            "the client attached to {} (pid {pid}) didn't let go",
-            session.name
-        );
-        std::thread::sleep(TAKEOVER_POLL);
-    }
-}
-
-/// Send `signal` to the client `pid` the jar of `session` named, started at
-/// `started`.
-fn signal_client(
-    session: &Running,
-    pid: i32,
-    started: Identity,
-    signal: rustix::process::Signal,
-) -> anyhow::Result<()> {
-    let target = rustix::process::Pid::from_raw(pid)
-        .with_context(|| format!("{} names no client pid", session.name))?;
-    // SPYC-TRAP(takeover-signals-the-client-now): the process the jar named,
-    // by its start time, just before the signal; one gone since needs none.
-    let signalled = if u32::try_from(pid).ok().and_then(identity) == Some(started) {
-        rustix::process::kill_process(target, signal)
-    } else {
-        Ok(())
-    };
-    match signalled {
-        Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
-        Err(e) => Err(e)
-            .with_context(|| format!("end the client attached to {} (pid {pid})", session.name)),
-    }
 }
 
 #[cfg(test)]
@@ -1292,6 +1150,71 @@ mod tests {
         let _ = client.kill();
         let _ = client.wait();
         stopped_naming_it(&said, met).unwrap_or_else(|why| panic!("{why}"));
+    }
+
+    /// What `spyc attach` with no `-d` makes of a jar that answers each of its
+    /// looks, one of `answers` each, then no more.
+    fn looked_at(answers: &[&[(&str, &str)]]) -> Result<(), String> {
+        // Each look asks whether the session ended, then who has it.
+        let twice = answers.iter().flat_map(|a| [says(a), says(a)]).collect();
+        let jar = LaterSession::start(twice);
+        take_or_leave(&jar.running, false).map_err(|e| format!("{e:#}"))
+    }
+
+    /// A session is left to a terminal the jar names twice, one it has no pid of
+    /// as well, and to one it dropped for its silence, and the words give the
+    /// command that takes it.
+    #[test]
+    fn a_session_another_terminal_has_is_left_to_it() {
+        let me = std::process::id().to_string();
+        let attached = [("owner", "connected"), ("owner_pid", me.as_str())];
+        let silent = [("owner", "none"), ("owner_left", "silent")];
+        let no_pid = [("owner", "connected"), ("owner_pid", "")];
+        for has in [&attached[..], &no_pid, &silent] {
+            let answers = &[has, has];
+            let why = looked_at(answers).expect_err("it wasn't left");
+            assert!(why.contains("`spyc attach -d LATER`"), "{why}");
+        }
+    }
+
+    /// What one look makes of a jar: a terminal has the session only while the
+    /// client it names runs, and one that names none, or doesn't answer, says
+    /// neither that one has it nor that none does.
+    #[test]
+    fn one_look_sees_a_terminal_only_by_a_client_that_runs() {
+        use takeover::{Seen, seen};
+        let me = std::process::id().to_string();
+        let no_one = i32::MAX.to_string();
+        let attached = |pid| [("owner", "connected"), ("owner_pid", pid)];
+        let left = |how| [("owner", "none"), ("owner_left", how)];
+        for (answer, sees) in [
+            (attached(&me), Seen::Attached),
+            (attached(&no_one), Seen::Free),
+            (attached(""), Seen::CantTell),
+            (left("silent"), Seen::CantTell),
+            (left("detached"), Seen::Free),
+        ] {
+            let jar = LaterSession::start(vec![says(&answer)]);
+            assert_eq!(seen(&jar.running.socket), sees, "{answer:?}");
+        }
+        let mute = LaterSession::start(Vec::new());
+        assert_eq!(seen(&mute.running.socket), Seen::CantTell);
+    }
+
+    /// One detached between two looks is free, as is one whose client's process
+    /// has ended once its jar no longer names it.
+    #[test]
+    fn a_session_whose_terminal_let_go_is_free() {
+        let me = std::process::id().to_string();
+        let attached = [("owner", "connected"), ("owner_pid", me.as_str())];
+        let no_one = i32::MAX.to_string();
+        let ended = [("owner", "connected"), ("owner_pid", no_one.as_str())];
+        for left in ["detached", "closed"] {
+            let free = [("owner", "none"), ("owner_left", left)];
+            assert_eq!(looked_at(&[&free]), Ok(()));
+            assert_eq!(looked_at(&[&attached, &free]), Ok(()));
+            assert_eq!(looked_at(&[&ended, &ended, &ended, &free]), Ok(()));
+        }
     }
 
     /// `state` as spyc makes its state directory, `0700`: `spyc attach`

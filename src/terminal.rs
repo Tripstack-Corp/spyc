@@ -12,6 +12,7 @@ pub mod named;
 pub mod reply_strings;
 mod signal_end;
 pub mod stranded;
+pub mod taken;
 mod typed_early;
 
 use std::io;

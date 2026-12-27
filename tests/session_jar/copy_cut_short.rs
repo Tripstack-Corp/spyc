@@ -46,11 +46,17 @@ fn copying(dirs: &Dirs) -> (Attached, spyc_jar::pause::Gate) {
         ("SPYC_END_UNTIMED", Path::new("1")),
     ];
     let spyc = started(dirs, env);
+    let held = copies(dirs, &spyc, &pauses);
+    (spyc, held)
+}
+
+/// `c` of `big.txt` typed in `spyc`, held at [`POINT`] in `pauses`.
+fn copies(dirs: &Dirs, spyc: &Attached, pauses: &Path) -> spyc_jar::pause::Gate {
     // Folders are listed first.
     spyc.type_keys(b"j");
     eventually("on the file", || dirs.context_shows("big.txt"));
     spyc.type_keys(b"cdest\r");
-    (spyc, held_at(pauses.join(POINT)))
+    held_at(pauses.join(POINT))
 }
 
 /// The folder a copy to `dest` is made in, beside what else is there.
@@ -129,6 +135,31 @@ fn a_detach_agreed_to_takes_its_copys_folder_along() {
     spyc.type_keys(b"y");
     assert!(spyc.exit().success(), "{:?}", spyc.text());
     only_the_old_file(&dest);
+}
+
+/// `spyc attach -d` would end the copy too, and who types it can't see that it
+/// runs: it is refused, naming the copy, which goes on.
+#[test]
+fn a_takeover_is_refused_while_a_copy_runs_and_names_it() {
+    let (dirs, dest) = project();
+    let _sessions = EndSessions(&dirs);
+    let pauses = pauses(&dirs, POINT);
+    let env: &[(&str, &Path)] = &[
+        ("SPYC_PAUSE", Path::new(POINT)),
+        ("SPYC_PAUSE_DIR", &pauses),
+    ];
+    let mut old = never_detached::plain(&dirs, env);
+    let held = copies(&dirs, &old.term, &pauses);
+    let said = never_detached::refused_there(&dirs, &["attach", "-d", &old.name]);
+    assert!(
+        said.contains("the copy to ") && said.contains(CUT_SHORT),
+        "{said:?}"
+    );
+    old.assert_stayed(&dirs);
+    drop(held);
+    wait_shown(&old.term, "the copy is done", "copied 1 item");
+    assert_eq!(std::fs::read_to_string(dest.join("big.txt")).unwrap(), NEW);
+    old.term.quit_spyc();
 }
 
 /// Finder's Locked: a clone has it before spyc takes it off.

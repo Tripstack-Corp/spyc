@@ -223,7 +223,7 @@ fn a_session_whose_terminal_stopped_reading_is_taken_over() {
     // Every buffer to the first terminal full, so its client waits in a
     // write when the SIGTERM comes.
     mcp.fill(&two);
-    let second = Attached::start(&dirs, &["attach", NAME]);
+    let second = Attached::start(&dirs, &["attach", "-d", NAME]);
     second.wait_for("the takeover said", "taking it over");
     taken_over(&second);
     drop(stalled);
@@ -255,7 +255,7 @@ fn a_client_that_ignores_the_takeovers_sigterm_is_ended_and_the_session_taken() 
     eventually("the session's client is the one ignoring SIGTERM", || {
         jar.described("owner_pid").as_deref() == Some(pid.as_str())
     });
-    let mut second = Attached::start(&dirs, &["attach", NAME]);
+    let mut second = Attached::start(&dirs, &["attach", "-d", NAME]);
     second.wait_for("the takeover said", "taking it over");
     taken_over(&second);
     let ended = deaf.exit();

@@ -58,24 +58,75 @@ pub(super) fn of_asked(
         .filter(|m| named(m, asked) && !m.saved_elsewhere())
         .cloned()
         .collect();
-    let name = spyc_jar::clean::shown_name(&mine.first()?.name);
+    let first = mine.first()?;
     if let Some(hint) = super::restore_hint(&restorable(&mine)) {
         return Some(hint);
     }
     if let Some(ended) = to_restore(&mine, None) {
         return Some(said(Some(&ended)));
     }
-    let bound = super::named_elsewhere(&super::this_users_sessions(), &mine[0].name, None);
-    (mine[0].running() && !bound).then(|| {
-        format!(
-            "{name} is open in another terminal: `^d` there leaves it running for `spyc attach`"
-        )
+    super::plain::open_in_a_terminal(first).then(|| is_open(first))
+}
+
+/// That `session` is open in a terminal, and what takes it from there: `-d`,
+/// unless its spyc is one that can't be asked.
+fn is_open(session: &Manifest) -> String {
+    let name = spyc_jar::clean::shown_name(&session.name);
+    if let Some(pid) = session.pid.filter(|pid| crate::mcp::is_older(*pid)) {
+        return super::plain::why_kept(&crate::mcp::Kept::Older, &name, pid);
+    }
+    format!(
+        "{name} is open in another terminal, or one whose link hangs: `spyc attach -d {name}` \
+         takes it from there, as `^d` there does"
+    )
+}
+
+/// With no session `asked` for, the newest of `manifests` open in a terminal,
+/// and what takes it from there.
+pub(super) fn open_hint(manifests: &[Manifest], asked: Option<&str>) -> Option<String> {
+    let open = |m: &&Manifest| !m.saved_elsewhere() && super::plain::open_in_a_terminal(m);
+    let one = manifests.iter().filter(|_| asked.is_none()).find(open)?;
+    Some(is_open(one))
+}
+
+/// That the session `name` is attached in another terminal, and what takes it
+/// from there.
+pub(super) fn is_attached(name: &str) -> String {
+    format!(
+        "{name} is attached in another terminal, or one whose link hangs: `spyc attach -d {name}` \
+         takes it from there. If it was detached there just now, `spyc attach {name}` again in a \
+         moment"
+    )
+}
+
+/// That each of the sessions `names` is in another terminal, and what takes one
+/// from there.
+pub(super) fn all_attached(names: &[String]) -> String {
+    format!(
+        "each session is attached in another terminal, or one whose link hangs: `spyc attach -d \
+         NAME` takes one from there, NAME being one of {}",
+        names.join(", ")
+    )
+}
+
+/// What `spyc attach` says as it takes another session: that those `names` are
+/// open in other terminals, and what takes one from there.
+pub(super) fn open_elsewhere(names: &[String]) -> Option<String> {
+    Some(match names {
+        [] => return None,
+        [one] => {
+            format!("{one} is open in another terminal: `spyc attach -d {one}` takes it")
+        }
+        [most @ .., last] => format!(
+            "{} and {last} are open in other terminals: `spyc attach -d NAME` takes one",
+            most.join(", ")
+        ),
     })
 }
 
 /// Whether `manifest` is the session `asked` for, as typed or as `:name`
 /// spells it.
-fn named(manifest: &Manifest, asked: &str) -> bool {
+pub(super) fn named(manifest: &Manifest, asked: &str) -> bool {
     manifest.name == asked
         || crate::state::session_names::normalize(asked).is_some_and(|s| s == manifest.name)
 }
@@ -88,7 +139,7 @@ pub(super) fn or_lost(name: &str, e: anyhow::Error) -> anyhow::Error {
         return e;
     }
     anyhow::anyhow!(
-        "another terminal attached to {name} meanwhile; `spyc attach {name}` takes it over"
+        "another terminal attached to {name} meanwhile; `spyc attach -d {name}` takes it from there"
     )
 }
 
