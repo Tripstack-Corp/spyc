@@ -99,6 +99,12 @@ impl Apart {
         }
     }
 
+    /// What a failure to copy `from` to `at` is said of: a place in a folder of spyc's
+    /// own tells the user nothing.
+    pub(super) const fn named<'a>(&self, from: &'a Path, at: &'a Path) -> &'a Path {
+        if self.unlocked { from } else { at }
+    }
+
     /// Where to make the file that goes to `at`, a copy of `from` if that is one, and
     /// what is there. [`Apart::done`] is to follow.
     pub(super) fn file_for(

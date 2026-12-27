@@ -9,6 +9,7 @@
 //! ([`Sources::remove_moved`]).
 
 use super::apart::{self, Apart};
+use super::named::Named as _;
 use super::{in_brief, led_to, reject_self_or_nested};
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -268,17 +269,17 @@ impl Sources {
     }
 
     fn all_there(&self, src: &Path, dst: &Path, files: &mut HashSet<Id>) -> io::Result<()> {
-        let from = fs::symlink_metadata(src)?;
+        let from = fs::symlink_metadata(src).at(src)?;
         if !from.is_dir() {
             self.unchanged(src, dst, &from)?;
         }
         let there = if from.is_symlink() {
-            fs::read_link(dst)? == fs::read_link(src)?
+            fs::read_link(dst).at(dst)? == fs::read_link(src).at(src)?
         } else {
             let to = fs::metadata(dst).map_err(|e| kept(src, dst, &e.to_string()))?;
             if from.is_dir() {
-                for entry in fs::read_dir(src)? {
-                    let entry = entry?;
+                for entry in fs::read_dir(src).at(src)? {
+                    let entry = entry.at(src)?;
                     self.all_there(&entry.path(), &dst.join(entry.file_name()), files)?;
                 }
                 to.is_dir() && id(&to) != id(&from)
@@ -304,21 +305,21 @@ impl Sources {
 
     /// Remove what of `src` is as it was copied. What has gone already is no error.
     fn remove_as_copied(&self, src: &Path, dst: &Path) -> io::Result<()> {
-        let Some(there) = unless_gone(fs::symlink_metadata(src))? else {
+        let Some(there) = unless_gone(fs::symlink_metadata(src)).at(src)? else {
             return Ok(());
         };
         if !there.is_dir() {
             self.unchanged(src, dst, &there)?;
-            return unless_gone(fs::remove_file(src)).map(drop);
+            return unless_gone(fs::remove_file(src)).at(src).map(drop);
         }
         if !dst.is_dir() {
             return Err(kept(src, dst, "it came since the copy"));
         }
-        let Some(listed) = unless_gone(fs::read_dir(src))? else {
+        let Some(listed) = unless_gone(fs::read_dir(src)).at(src)? else {
             return Ok(());
         };
         // Listed first: a removal may upset the rest of the listing.
-        for entry in listed.collect::<io::Result<Vec<_>>>()? {
+        for entry in listed.collect::<io::Result<Vec<_>>>().at(src)? {
             self.remove_as_copied(&entry.path(), &dst.join(entry.file_name()))?;
         }
         unless_gone(fs::remove_dir(src))

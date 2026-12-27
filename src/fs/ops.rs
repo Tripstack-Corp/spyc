@@ -14,6 +14,7 @@
 mod apart;
 mod arrive;
 mod kept;
+mod named;
 mod own_source;
 
 pub use apart::{Apart, Left, end_running, end_with_the_last, take_away_now, untimed};
@@ -22,6 +23,7 @@ pub use own_source::Copies;
 
 use super::atomic;
 use apart::There;
+use named::Named as _;
 use std::fs;
 use std::io;
 use std::io::BufRead as _;
@@ -181,15 +183,17 @@ pub fn copy_tree_by(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<(
 }
 
 fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
-    let md = fs::symlink_metadata(src)?;
+    let md = fs::symlink_metadata(src).at(src)?;
     if !md.is_dir() {
         copies.sources.copies_next(src, &md);
     }
     if md.file_type().is_symlink() {
         #[cfg(unix)]
         {
-            let target = fs::read_link(src)?;
-            copies.one_each(src, dst, |_| std::os::unix::fs::symlink(target, dst))?;
+            let target = fs::read_link(src).at(src)?;
+            copies.one_each(src, dst, |copies| {
+                std::os::unix::fs::symlink(target, dst).at(copies.apart.named(src, dst))
+            })?;
         }
         #[cfg(not(unix))]
         {
@@ -201,9 +205,9 @@ fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Resul
     }
     if md.is_dir() {
         copies.sources.not_a_folder(dst)?;
-        fs::create_dir_all(dst)?;
-        for entry in fs::read_dir(src)? {
-            let entry = entry?;
+        fs::create_dir_all(dst).at(dst)?;
+        for entry in fs::read_dir(src).at(src)? {
+            let entry = entry.at(src)?;
             let child_src = entry.path();
             let child_dst = dst.join(entry.file_name());
             copy_tree_recursive(&child_src, &child_dst, copies)?;
@@ -227,25 +231,27 @@ fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Resul
 /// into the old file, or made in the folder it goes to. On macOS it has its flags and
 /// its ACL only once it is in place: some refuse the rename.
 fn copy_file(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
-    let at = led_to(dst)?;
+    let at = led_to(dst).at(dst)?;
+    let place = apart.named(src, &at).to_path_buf();
     let old = match fs::metadata(&at) {
         Ok(old) => Some(old),
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e),
+        Err(e) => return Err(e).at(&place),
     };
     if let Some(old) = &old {
         if !old.is_file() && !old.is_dir() {
             // A device or a FIFO is written into.
-            return copy_bytes(src, &at, &There::Nothing);
+            let copied = copy_bytes(src, &at, &There::Nothing);
+            return copied.map_err(|e| named::copying(e, src, &at));
         }
         let opened = fs::OpenOptions::new().write(true).open(&at);
         opened.map_err(|e| {
-            let why = format!("{} can't be replaced: {e}", at.display());
+            let why = format!("'{}' can't be replaced: {e}", brief(&at));
             io::Error::new(e.kind(), why)
         })?;
     }
     let (made, there) = apart.file_for(&at, Some(src))?;
-    let copied = copy_bytes(src, &made, &there);
+    let copied = copy_bytes(src, &made, &there).map_err(|e| named::copying(e, src, &place));
     if copied.is_ok() {
         crate::pause::at_once_made("copy.made");
     }
@@ -255,8 +261,9 @@ fn copy_file(src: &Path, dst: &Path, apart: &mut Apart) -> io::Result<()> {
         kept = kept::as_if_written_into(old, src, &made, kept);
     }
     let copied = copied
-        .and_then(|()| old.map_or(Ok(()), |old| as_the_old_one(&made, &old)))
-        .and_then(|()| take_its_place(&made, &at));
+        .and_then(|()| old.map_or(Ok(()), |old| as_the_old_one(&made, &old, &at)))
+        .and_then(|()| take_its_place(&made, &at))
+        .at(&place);
     apart.done(&made, copied.is_ok());
     copied?;
     atomic::did(atomic::Step::Renamed);
@@ -279,14 +286,14 @@ fn take_its_place(made: &Path, at: &Path) -> io::Result<()> {
     fs::rename(made, at).inspect_err(|_| had.put_back())
 }
 
-/// Give `made`, whole and about to replace `old`, that one's owner and group, and
-/// have its bytes on the disk: one that fills up may say so only then.
-fn as_the_old_one(made: &Path, old: &fs::Metadata) -> io::Result<()> {
+/// Give `made`, whole and about to replace `old` at `at`, that one's owner and group,
+/// and have its bytes on the disk: one that fills up may say so only then.
+fn as_the_old_one(made: &Path, old: &fs::Metadata, at: &Path) -> io::Result<()> {
     use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, chown};
     let new = fs::metadata(made)?;
     if new.uid() != old.uid() {
         chown(made, Some(old.uid()), None).map_err(|e| {
-            let why = format!("the file there is another user's, and is kept: {e}");
+            let why = format!("'{}' is another user's, and is kept: {e}", brief(at));
             io::Error::new(e.kind(), why)
         })?;
     }
@@ -376,7 +383,7 @@ fn move_tree_by(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
             copy_tree_by(src, dst, copies)?;
             copies.sources.remove_moved(src, dst)
         }
-        Err(e) => Err(e),
+        Err(e) => Err(named::moving(e, src, dst)),
     })
 }
 

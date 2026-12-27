@@ -309,7 +309,8 @@ Picks feed into file operations and shell commands, where they become
   full disk, leaves the old file as it was and no part of the new one. A link
   there stays a link, and the file it leads to is replaced. A read-only file,
   another user's file and a file in a folder you can't write to are not
-  replaced, and spyc says why. The file's other hard links keep the old text.
+  replaced, and spyc says why. A `c` or an `M` that fails names the file it failed
+  at. The file's other hard links keep the old text.
   A new file gets the ACL entries its folder gives to files, as any file made there.
   One that replaces a file has what that one would have with the new text written
   into it: on macOS the attributes, flags and ACL entries of the file you copied and

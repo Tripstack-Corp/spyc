@@ -88,7 +88,7 @@ pub(super) fn rename_each(
             ops::copy_selection_by(&one, dest, &mut copies)
         };
         if let Err(e) = r {
-            result = Err(format!("{}: {e}", src.display()));
+            result = Err(e.to_string());
             break;
         }
         arrived.push(src.clone());
