@@ -2483,3 +2483,6 @@ fn the_picker_number_is_read_off_the_row_that_names_the_session() {
     assert_eq!(picker_number(text, "ANISE_MACE"), Some(b'2'));
     assert_eq!(picker_number(text, "NUTMEG"), None);
 }
+
+#[path = "handover_faults/checker_typed.rs"]
+mod checker_typed;

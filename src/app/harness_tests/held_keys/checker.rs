@@ -222,7 +222,8 @@ impl World {
         if !v.starting && (v.closed || v.held == 0 && (v.resuming || !self.is_raw(&v.id))) {
             return;
         }
-        let (id, kind) = (v.id, self.tabs[&v.id].kind);
+        let kind = self.tabs[&v.id].kind;
+        let id = v.id;
         for _ in 0..=self.rng.below(4) {
             self.next += 1;
             let c = char::from_u32(0x4e00 + self.next).unwrap();
