@@ -870,6 +870,25 @@ fn refused_tars() -> Vec<(&'static str, Vec<u8>, &'static str)> {
     ]
 }
 
+/// A folder copied out of the archive names it so.
+#[test]
+fn a_sparse_file_is_said_to_be_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("pkg.tar");
+    let sparse = refused_tars()
+        .into_iter()
+        .filter(|(what, ..)| what.starts_with("a sparse file"));
+    let mut seen = 0;
+    for (what, bytes, _) in sparse {
+        std::fs::write(&archive, bytes).unwrap();
+        let left = listed(&archive, tmp.path()).unwrap().index.unlisted;
+        let why: Vec<_> = left.iter().map(|member| member.why).collect();
+        assert_eq!(why, ["a sparse file"], "{what}");
+        seen += 1;
+    }
+    assert_eq!(seen, 2);
+}
+
 #[test]
 fn a_tar_with_something_a_write_would_drop_is_not_written() {
     assert_refused(

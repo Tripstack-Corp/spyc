@@ -110,13 +110,24 @@ mod checks {
         cwd: &Path,
         notes: impl StartNotes + Send + 'static,
     ) -> std::thread::JoinHandle<Ended> {
+        start_running(vec!["/bin/sh".into()], place, state, cwd, notes)
+    }
+
+    /// [`start_on`], its jar running `argv`.
+    fn start_running(
+        argv: Vec<String>,
+        place: Place,
+        state: &Path,
+        cwd: &Path,
+        notes: impl StartNotes + Send + 'static,
+    ) -> std::thread::JoinHandle<Ended> {
         let (state, cwd) = (state.to_path_buf(), cwd.to_path_buf());
         std::thread::spawn(move || {
             crate::state::with_state_root(&state, || {
                 start_noting(
                     Some(place),
                     NAME,
-                    crate::pane::jar::session::Program(vec!["/bin/sh".into()], Vec::new()),
+                    crate::pane::jar::session::Program(argv, Vec::new()),
                     &cwd,
                     (24, 80),
                     notes,
@@ -240,6 +251,38 @@ mod checks {
                 open
             },
             "it was moved aside",
+        );
+    }
+
+    /// #2119: a `spyc-jar` kept in spyc's state is run from the state root
+    /// spyc's start checked and holds: with a link to another folder swapped in
+    /// for the root since, whose file at that path only exits, the session's
+    /// jar still runs.
+    #[test]
+    fn a_session_jars_binary_is_run_from_the_held_state_root() {
+        use std::os::unix::fs::PermissionsExt;
+        let (tmp, dir) = (tempfile::tempdir().unwrap(), TestDir::new("hr"));
+        let (root, mine) = (tmp.path().join("spyc"), tmp.path().join("mine"));
+        let kept = Path::new("jar-bin/e/spyc-jar");
+        for top in [&root, &mine] {
+            std::fs::create_dir_all(top.join(kept).parent().unwrap()).unwrap();
+        }
+        for own in [root.clone(), root.join("jar-bin"), root.join("jar-bin/e")] {
+            std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        crate::fork_lock::copy_program(built_jar(), root.join(kept)).unwrap();
+        std::fs::set_permissions(root.join(kept), std::fs::Permissions::from_mode(0o700)).unwrap();
+        super::super::warmed(root.join(kept));
+        crate::fork_lock::write_program(mine.join(kept), "#!/bin/sh\nexit 3\n").unwrap();
+        crate::state::private::settle_root_at(&root).expect("this user's own state directory");
+        std::fs::rename(&root, tmp.path().join("moved")).unwrap();
+        std::os::unix::fs::symlink(&mine, &root).unwrap();
+        let hold = Duration::from_secs(3600);
+        let place = place(dir.path(), &root, root.join(kept), hold);
+        let ended = wait_for(start_on(place, &root, dir.path(), || {}));
+        assert!(
+            ended.is_ok(),
+            "the start ran the binary the link swapped in for the state root leads to: {ended:?}"
         );
     }
 
@@ -542,7 +585,7 @@ mod checks {
             || started.is_finished() || notes.slow.load(Ordering::SeqCst),
         );
         let said = notes.slow.load(Ordering::SeqCst);
-        let jar = jar_pid(dir.path());
+        let jar = said.then(|| super::super::test_dir::written_pid(dir.path()));
         notes.stop.store(true, Ordering::SeqCst);
         crate::patience::until("the start to end once stopped", LOOK, || {
             started.is_finished()
@@ -575,6 +618,58 @@ mod checks {
         assert!(
             decoy_alive,
             "a process going by the jar's name was ended too"
+        );
+    }
+
+    /// The pid a program noted in `at`, once it has.
+    fn noted_pid(at: &Path) -> Option<u32> {
+        let noted = std::fs::read_to_string(at).ok()?;
+        noted.strip_suffix('\n')?.parse().ok()
+    }
+
+    /// Notes that don't want the jar once its program has written its pid.
+    struct Unwanted(PathBuf);
+
+    impl StartNotes for Unwanted {
+        fn keeps(&mut self) -> bool {
+            crate::patience::until("the jar's program to run", LOOK, || {
+                noted_pid(&self.0).is_some()
+            });
+            false
+        }
+    }
+
+    /// A start no longer wanted once its jar runs ends that jar and, before it
+    /// returns, the program in it, one that ignores its terminal's end too;
+    /// the name is free then.
+    #[test]
+    fn a_start_unwanted_once_it_runs_leaves_no_jar_and_no_program() {
+        let state = tempfile::tempdir().unwrap();
+        let dir = TestDir::new("su");
+        let place = place(
+            dir.path(),
+            state.path(),
+            built_jar(),
+            Duration::from_secs(3600),
+        );
+        let socket = socket_in(&place.prepare_sessions().unwrap(), NAME).unwrap();
+        let noted = dir.path().join("program");
+        let runs_on = crate::test_programs::outlives_its_terminal_noting_pid(&noted, dir.path());
+        let argv = vec!["/bin/sh".into(), "-c".into(), format!("exec {runs_on}")];
+        let notes = Unwanted(noted.clone());
+        let ended = wait_for(start_running(argv, place, state.path(), dir.path(), notes));
+        let program = noted_pid(&noted).unwrap();
+        let runs = alive(program);
+        if runs {
+            kill(program);
+        }
+        let (taken, why) = ended.expect_err("a start unwanted once its jar ran");
+        assert!(!taken && why.contains("stopped waiting"), "{why}");
+        assert!(!runs, "its program {program} runs on: {why}");
+        let holder = spyc_jar::lock::holder(&socket);
+        assert!(
+            matches!(holder, Holder::Free | Holder::Missing),
+            "{holder:?}"
         );
     }
 

@@ -28,13 +28,17 @@ use std::io::Write;
 /// `.show()` D-Bus/system round trip runs on a detached thread that exits as soon
 /// as it returns.
 pub fn send(summary: String, body: String) {
-    std::thread::spawn(move || {
+    let thread = crate::threads::refusable(std::thread::Builder::new());
+    let started = thread.spawn(move || {
         let _ = notify_rust::Notification::new()
             .appname("spyc")
             .summary(&summary)
             .body(&body)
             .show();
     });
+    if let Err(e) = started {
+        crate::spyc_debug!("desktop notification: {}", crate::threads::refused(&e));
+    }
 }
 
 /// Ring the terminal bell (BEL). Cheap enough to run inline on the loop; a bare

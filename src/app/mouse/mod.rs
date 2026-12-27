@@ -759,7 +759,8 @@ impl super::App {
     /// show act, so they are the ones that work next, and the object's menu
     /// opens. A row, the pane or a pager takes it as a left click would; the
     /// divider sends it to the pane its menu is about, and the split's `^a`
-    /// keys work from anywhere, so its menu leaves it where it is. A status-bar
+    /// keys and the strip's commands work from anywhere, so their menus leave
+    /// it where it is. A status-bar
     /// segment takes it as [`Self::open_status_menu_at`] says.
     fn open_menu_at(&mut self, at: MenuAt, region: Option<route::Region>) -> Vec<Effect> {
         match at {
@@ -786,6 +787,7 @@ impl super::App {
                 self.open_divider_menu()
             }
             MenuAt::VDivider => self.open_split_menu(),
+            MenuAt::AgentHud => self.open_agent_hud_menu(),
             MenuAt::Pager(slot) => {
                 self.focus_pager_slot(slot);
                 self.open_pager_menu()

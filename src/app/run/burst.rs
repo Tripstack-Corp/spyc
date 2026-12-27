@@ -58,7 +58,7 @@ impl RunCtx {
         };
         let owed = self.draw.is_urgent();
         let mut flow = take(self, first, false)?;
-        if of.is_none() || owed {
+        if of.is_none() || owed || !self.kept_input.is_empty() || self.next_input.is_some() {
             return Ok(flow);
         }
         let mut taken = 1;

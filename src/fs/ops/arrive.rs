@@ -3,32 +3,33 @@
 //! ([`super::apart`]) and moved in from there, never over what another program put
 //! at the name meanwhile.
 
-use super::apart::{self, Apart, UntilEnding};
+use super::apart::{Apart, There, UntilEnding, is_beside_a_file};
 use super::{atomic, kept};
 use crate::signals_elsewhere::SignalsElsewhere;
-use std::fs::{self, Permissions};
+use std::fs::{self, File, Permissions};
 use std::io;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 /// Make a file at `at`, where nothing is, by `fill`, which is handed the path to
-/// make it at. One that fails leaves nothing.
+/// make it at, and the file itself where an empty one had to be made. One that fails
+/// leaves nothing.
 pub fn new_file<T>(
     at: &Path,
     apart: &mut Apart,
-    fill: impl FnOnce(&Path) -> io::Result<T>,
+    fill: impl FnOnce(&Path, Option<File>) -> io::Result<T>,
 ) -> io::Result<T> {
     nothing_at(at)?;
-    let folder = at.parent().filter(|p| !p.as_os_str().is_empty());
-    let folder = folder.unwrap_or(Path::new("."));
-    let made = apart.inside(folder)?.join(apart::NEW);
-    let filled = fill(&made).and_then(|filled| {
+    let (made, there) = apart.file_for(at, None)?;
+    let there = match there {
+        There::Empty(file) => Some(file),
+        There::Nothing | There::Copy => None,
+    };
+    let filled = fill(&made, there).and_then(|filled| {
         crate::pause::at_once_made("copy.made");
-        move_new(&made, at).map(|()| filled)
+        move_new(&made, at, apart.had()).map(|()| filled)
     });
-    if filled.is_err() {
-        let _ = fs::remove_file(&made);
-    }
+    apart.done(&made, filled.is_ok());
     filled
 }
 
@@ -83,12 +84,12 @@ fn move_all_in(tree: &Path, dest: &Path) -> io::Result<Vec<(PathBuf, u32)>> {
         return Err(io::Error::other("there is nothing in its archive"));
     }
     for (n, (from, to)) in moves.iter().enumerate() {
-        if let Err(e) = move_new(from, to) {
+        if let Err(e) = move_new(from, to, None) {
             if went_along(from) {
                 continue;
             }
             for (from, to) in moves[..n].iter().rev() {
-                let _ = move_new(to, from);
+                let _ = move_new(to, from, None);
             }
             return Err(e);
         }
@@ -99,12 +100,7 @@ fn move_all_in(tree: &Path, dest: &Path) -> io::Result<Vec<(PathBuf, u32)>> {
 /// Whether `at` is where macOS keeps a file's attributes on a disk with none, and
 /// has gone where that file did.
 fn went_along(at: &Path) -> bool {
-    is_beside_a_file(at) && fs::symlink_metadata(at).is_err()
-}
-
-fn is_beside_a_file(at: &Path) -> bool {
-    at.file_name()
-        .is_some_and(|name| name.as_encoded_bytes().starts_with(b"._"))
+    at.file_name().is_some_and(is_beside_a_file) && fs::symlink_metadata(at).is_err()
 }
 
 /// Each move that brings what `from` holds into the folder `to`, and each folder
@@ -118,7 +114,7 @@ fn what_goes_where(
     let listed = fs::read_dir(from)?.map(|entry| entry.map(|entry| entry.path()));
     let mut listed = listed.collect::<io::Result<Vec<_>>>()?;
     // The file first, whose move takes the other along.
-    listed.sort_by_key(|at| is_beside_a_file(at));
+    listed.sort_by_key(|at| at.file_name().is_some_and(is_beside_a_file));
     for from in listed {
         let to = to.join(from.file_name().expect("it was listed"));
         let is_folder = |at: &Path| fs::symlink_metadata(at).is_ok_and(|there| there.is_dir());
@@ -151,9 +147,10 @@ fn already(at: &Path) -> io::Error {
 }
 
 /// Rename `from`, made by spyc, to `to`, where nothing is. It keeps its mode, and
-/// the flags and the ACL the system gave it.
-fn move_new(from: &Path, to: &Path) -> io::Result<()> {
-    let kept = kept::let_go(from);
+/// the flags and the ACL the system gave it, which is `had` when it was let be removed
+/// since.
+fn move_new(from: &Path, to: &Path, had: Option<kept::Had>) -> io::Result<()> {
+    let kept = kept::let_go(from, had);
     // A folder moves to another only when its owner may write in it.
     let there = fs::symlink_metadata(from)?;
     let mode = there.permissions().mode();

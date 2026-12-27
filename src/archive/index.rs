@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::ArchiveFormat;
-use super::given::{GivenOut, Places};
+use super::given::{GivenOut, Places, fold};
 use super::scan::IndexFacts;
 
 /// What an entry is. Narrower than `fs::EntryKind` — an archive member is a
@@ -198,6 +198,30 @@ impl Reject {
     }
 }
 
+/// A member the archive has and the index doesn't, for a copy of the folder it
+/// is in to name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unlisted {
+    /// As the archive has it, but for its separators.
+    pub name: String,
+    pub why: &'static str,
+}
+
+impl Unlisted {
+    /// The folder of the archive's its name is in, as far as any `..` in it.
+    pub fn folder(&self) -> String {
+        let all = self
+            .name
+            .split('/')
+            .filter(|part| !matches!(*part, "" | "."));
+        let mut parts: Vec<&str> = all.take_while(|part| *part != "..").collect();
+        if !self.name.split('/').any(|part| part == "..") {
+            parts.pop();
+        }
+        parts.join("/")
+    }
+}
+
 /// A member name cleaned up for use as a relative path, plus the quirks that
 /// were fixed on the way (the caller counts them so the mount can warn).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -257,7 +281,7 @@ pub enum Pushed {
     /// write somewhere the finished index won't look.
     Staged(PathBuf),
     /// It has no entry. Keep walking; the reason is in `facts`, or it is one a
-    /// write carries across ([`ArchiveIndex::unlisted`]).
+    /// write carries across ([`ArchiveIndex::carried`]).
     Skipped,
     /// The entry cap is reached and the index is marked truncated. Stop walking.
     Full,
@@ -270,7 +294,7 @@ pub struct IndexBuilder {
     entries: Vec<IndexEntry>,
     /// Inner path → position in `entries`, for last-wins duplicate handling.
     positions: HashMap<String, usize>,
-    /// Case-folded inner path → how many members have claimed it, which is the
+    /// [`fold`]ed inner path → how many members have claimed it, which is the
     /// next [`IndexEntry::case_rank`].
     ///
     /// Ranked **on arrival** rather than over the finished table, because a
@@ -282,11 +306,12 @@ pub struct IndexBuilder {
     pub facts: IndexFacts,
     /// The place in the archive of the member being read.
     pub at: usize,
-    unlisted: Vec<usize>,
+    carried: Vec<usize>,
     /// Every name so far starts with `./`.
     dotted: bool,
     cap: usize,
     truncated: bool,
+    unlisted: Vec<Unlisted>,
     places: Places,
 }
 
@@ -298,11 +323,20 @@ impl IndexBuilder {
             case_seen: HashMap::new(),
             facts: IndexFacts::default(),
             at: 0,
-            unlisted: Vec::new(),
+            carried: Vec::new(),
             dotted: true,
             cap,
             truncated: false,
+            unlisted: Vec::new(),
             places: Places::default(),
+        }
+    }
+
+    /// The member `name` gets no entry.
+    pub fn leave_out(&mut self, name: &str, why: &'static str) {
+        if self.unlisted.len() < self.cap {
+            let name = name.replace('\\', "/");
+            self.unlisted.push(Unlisted { name, why });
         }
     }
 
@@ -321,7 +355,7 @@ impl IndexBuilder {
         if let Some(&pos) = self.positions.get(inner) {
             return self.entries[pos].case_rank;
         }
-        let slot = match self.case_seen.entry(inner.to_lowercase()) {
+        let slot = match self.case_seen.entry(fold(inner)) {
             Entry::Occupied(slot) => {
                 self.facts.case_collisions += 1;
                 slot.into_mut()
@@ -339,7 +373,7 @@ impl IndexBuilder {
     }
 
     const fn is_full(&mut self) -> bool {
-        self.truncated |= self.entries.len() + self.unlisted.len() >= self.cap;
+        self.truncated |= self.entries.len() + self.carried.len() >= self.cap;
         self.truncated
     }
 
@@ -348,7 +382,7 @@ impl IndexBuilder {
         if self.is_full() {
             return Pushed::Full;
         }
-        self.unlisted.push(self.at);
+        self.carried.push(self.at);
         Pushed::Skipped
     }
 
@@ -370,6 +404,7 @@ impl IndexBuilder {
             }
             Err(reject) => {
                 self.facts.record_reject(reject);
+                self.leave_out(raw_name, reject.reason());
                 return Pushed::Skipped;
             }
         };
@@ -435,9 +470,12 @@ impl IndexBuilder {
                 entries: self.entries,
                 apart,
                 truncated: self.truncated,
+                // Of a zip, whose directory is whole, the members left out are named.
+                damaged: self.facts.damaged > 0 && format.is_tar(),
+                unlisted: self.unlisted,
                 total_uncompressed,
                 compressed_size,
-                unlisted: self.unlisted,
+                carried: self.carried,
                 dotted,
                 print: Vec::new(),
                 seen: None,
@@ -516,6 +554,10 @@ pub struct ArchiveIndex {
     pub apart: Vec<(String, PathBuf)>,
     /// True when the walk stopped at the entry cap; the listing says so.
     pub truncated: bool,
+    /// True when the archive couldn't be read to its end.
+    pub damaged: bool,
+    /// The members with no entry whose names are known.
+    pub unlisted: Vec<Unlisted>,
     /// Summed size of file members — what a full extraction would cost.
     pub total_uncompressed: u64,
     /// Size of the archive file itself.
@@ -523,7 +565,7 @@ pub struct ArchiveIndex {
     /// The members a write carries across that have no entry, by their place in the
     /// archive, in order: its own root, as `tar cf x.tar .` has it, and a tar's
     /// volume label.
-    pub unlisted: Vec<usize>,
+    pub carried: Vec<usize>,
     /// Every member's name starts with `./` there, so a new one's does too.
     pub dotted: bool,
     /// What tells the file this was read from ([`super::read::print`]). Empty
@@ -543,9 +585,11 @@ impl ArchiveIndex {
             entries: Vec::new(),
             apart: Vec::new(),
             truncated: false,
+            damaged: false,
+            unlisted: Vec::new(),
             total_uncompressed: 0,
             compressed_size: 0,
-            unlisted: Vec::new(),
+            carried: Vec::new(),
             dotted: false,
             print: Vec::new(),
             seen: None,
@@ -841,6 +885,16 @@ mod tests {
             normalize(&format!("{STAGING_RESERVED}/anything")).is_err(),
             "a member may not name the escape namespace"
         );
+    }
+
+    /// So do two that differ only by how an accent is composed.
+    #[test]
+    fn names_that_differ_by_how_an_accent_is_composed_are_staged_apart() {
+        let (one, two) = ("caf\u{e9}", "cafe\u{301}");
+        let file = ArchiveEntryKind::File;
+        let (index, facts) = build(&[(one, file, 1), (two, file, 2)]);
+        let ranks = [one, two].map(|name| index.get(name).unwrap().case_rank);
+        assert_eq!((ranks, facts.case_collisions), ([0, 1], 1));
     }
 
     #[test]

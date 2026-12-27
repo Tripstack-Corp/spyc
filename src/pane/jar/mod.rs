@@ -56,6 +56,7 @@ pub mod image;
 mod kitty_owner;
 mod link;
 pub mod listing;
+mod not_started;
 mod offsets;
 pub mod orphans;
 mod owner_word;
@@ -63,12 +64,14 @@ pub mod place;
 mod ps_name;
 mod quit_ended;
 mod refused;
+pub mod remote;
 mod repaint;
 mod said;
 pub mod session;
 pub mod shutdown;
 pub mod snapshots;
 mod spec;
+mod stand_ins;
 pub mod start_mark;
 mod start_token;
 pub mod store;
@@ -160,13 +163,16 @@ pub use end_held::{GoneFirst, GoneUnseen, OwnLink, ToldToEnd, end_held, wait_to_
 pub use end_left::LeftJar;
 pub use exit_watch::ExitWatch;
 pub use facts::JarFacts;
-pub use kitty_owner::{KittyOwnerAnswer, KittyWake};
+pub use kitty_owner::{KittyOwnerAnswer, KittyWake, SuspendedAnswer};
+pub use link::bytes_of;
 pub use link::{EXIT_UNKNOWN, Lost};
+pub use not_started::{NoUsableJar, StillRuns, no_usable_jar};
 pub use place::Place;
 use session::LINK_WAIT;
 use snapshots::choose;
 pub use snapshots::{SnapshotSink, Snapshotter};
 pub use spec::{Spec, caught_starting, jar_of, spec_for};
+pub use stand_ins::{detached, ended, ended_at, ended_unknown, no_token_screen, starting_watched};
 pub use take::{
     ASK_AGAIN_EVERY, ASK_AGAIN_FOR, HANDED_INSTANCE, NoJarToTake, NoToken, OtherSpyc, Owned,
     OwnedElsewhere, a_giver_runs, held_says, instance_to_hand, may_answer_later, owned,
@@ -181,27 +187,15 @@ pub use tokens::{
 pub use upgrade_answer::UpgradeAnswer;
 pub use watch::Watch;
 pub use welcome::Unwelcomed;
-use welcome::{jar_ended, said_of_start, start_refused, why_unwelcomed};
+use welcome::{
+    closed_after_hello, jar_ended, no_jar_started, ran_nothing, said_of_start, start_refused,
+    why_unwelcomed,
+};
 pub use whose::{Whose, whose};
 
 use link::{JarChild, JarMaster, JarReader, JarReplies, Link, ReplayGate};
 use place::{SocketState, socket_state};
 use ps_name::jar_name;
-
-/// No `spyc-jar` this session can start: none beside spyc, one that can't
-/// run, or another build's. Jars on, a tab fails with it, and spyc offers to
-/// run tabs without jars (`app::jarless`).
-#[derive(Debug)]
-pub struct NoUsableJar(pub String);
-
-impl std::fmt::Display for NoUsableJar {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let hint = welcome::CHECK_INSTALL;
-        write!(f, "no usable spyc-jar: {}. {hint}", self.0)
-    }
-}
-
-impl std::error::Error for NoUsableJar {}
 
 /// The jar a start's record names, when it may still hold that program: its
 /// lock is held, or nothing can tell. The one question every start of a tab,
@@ -257,28 +251,6 @@ pub fn process_of(pid: u32) -> Option<JarProcess> {
         }),
         crate::proc_group::Start::Gone | crate::proc_group::Start::Unreadable => None,
     }
-}
-
-/// A start refused because the jar its record names may still hold its
-/// program.
-#[derive(Debug)]
-pub struct StillRuns(pub PathBuf);
-
-impl std::fmt::Display for StillRuns {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "its program may still run in its jar at {}; it wasn't started twice",
-            self.0.display()
-        )
-    }
-}
-
-impl std::error::Error for StillRuns {}
-
-/// Why a tab's start failed for no usable jar, when it did.
-pub fn no_usable_jar(e: &anyhow::Error) -> Option<&str> {
-    e.downcast_ref::<NoUsableJar>().map(|n| n.0.as_str())
 }
 
 /// The warning for a file of your own that turns jars off: running tabs
@@ -348,6 +320,13 @@ pub struct Jarred {
 }
 
 impl Jarred {
+    /// Whether this is a stand-in whose text is all there, and which runs
+    /// nothing and waits for no start: its pane needs no thread, so that a tab
+    /// can say why it runs nothing when there is none to be had (#2698).
+    pub const fn is_final(&self) -> bool {
+        self.signals.is_none() && self.start.is_none()
+    }
+
     /// This, naming its jar as `process` where it names a jar but no
     /// process.
     #[must_use]
@@ -367,46 +346,15 @@ pub struct Adoption {
     /// The jar's answer to who turned the kitty keyboard flags on, asked off
     /// the take-back (`kitty_owner.rs`).
     pub kitty_owner: KittyOwnerAnswer,
-    /// Wakes the loop once that answer has come: set when the pane is built.
+    /// Its word on whether its program was stopped, asked with it. The host
+    /// takes it.
+    pub suspended: Option<SuspendedAnswer>,
+    /// Wakes the loop once those answers have come: set when the pane is built,
+    /// or the task's host lands.
     pub kitty_wake: KittyWake,
-}
-
-/// A tab's stand-ins while its jar starts or is taken back: `note` on its
-/// screen, what's typed dropped, open until spyc replaces them. `socket` is a
-/// restored tab's jar, which a session saved meanwhile still records. The
-/// [`Watch`] is what its worker sees it through.
-pub fn starting_watched(note: &str, socket: Option<&Path>, size: (u16, u16)) -> (Jarred, Watch) {
-    link::stand_in(as_screen(note).as_bytes(), socket, None, size)
-}
-
-/// A tab with no program here: `why` on its screen, the tab ended as `lost`
-/// labels it.
-pub fn ended(why: &str, lost: Lost, size: (u16, u16)) -> Jarred {
-    ended_at(why, lost, None, size)
-}
-
-/// [`ended`], keeping the record of the jar at `socket`, which may still
-/// hold the program: a session saved meanwhile records it, and a restart
-/// asks it first.
-pub fn ended_at(why: &str, lost: Lost, socket: Option<&Path>, size: (u16, u16)) -> Jarred {
-    link::stand_in(as_screen(why).as_bytes(), socket, Some(lost.label()), size).0
-}
-
-/// A tab whose program ended, its exit not kept: `why` on its screen.
-pub fn ended_unknown(why: &str, size: (u16, u16)) -> Jarred {
-    link::stand_in(as_screen(why).as_bytes(), None, Some(EXIT_UNKNOWN), size).0
-}
-
-/// A tab whose jar at `socket` runs on without this spyc: `why` on its
-/// screen, the tab labelled `[detached]`, nothing started.
-pub fn detached(socket: &Path, why: &str, size: (u16, u16)) -> Jarred {
-    link::detached(socket, why, size)
-}
-
-/// The screen of a tab whose jar this spyc has no token for; `told` once a
-/// kill went to its program, its end unseen.
-pub fn no_token_screen(socket: &Path, told: bool) -> String {
-    take::no_token_told(socket, told)
+    /// The (rows, cols) the program has: the tab's, or its own
+    /// ([`Watch::may_keep`]).
+    pub size: (u16, u16),
 }
 
 /// `text`'s lines as a terminal shows them.
@@ -508,8 +456,24 @@ impl Signals {
         self.0.answer_upgrade(UpgradeAnswer::NoAnswer);
     }
 
+    /// Ask the jar to signal its program, which it is told of when that stops
+    /// or continues it, for the spyc that takes it back ([`kitty_owner`]): of a
+    /// stop first and of a continue after, so a spyc that dies between the two
+    /// leaves a program shown stopped that runs, which one `^z` mends. Shown
+    /// running while stopped, it would take two.
     pub fn send(&self, signal: JarSignal) -> std::io::Result<()> {
-        self.0.signal(signal)
+        let suspended = |word| self.tell(&[(kitty_owner::SUSPENDED, word)]);
+        if signal == JarSignal::Stop {
+            suspended("yes");
+        }
+        let sent = self.0.signal(signal);
+        if matches!(
+            (signal, &sent),
+            (JarSignal::Continue, Ok(())) | (JarSignal::Stop, Err(_))
+        ) {
+            suspended("");
+        }
+        sent
     }
 
     /// The program's output is wanted no more: it is read and dropped up to
@@ -549,7 +513,10 @@ impl Signals {
 
     /// What the jar refused of this connection since last asked.
     pub fn take_notes(&self) -> Vec<String> {
-        std::mem::take(&mut *self.0.notes.lock().unwrap_or_else(PoisonError::into_inner))
+        let kept = &mut *self.0.notes.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut notes = std::mem::take(kept);
+        notes.extend((self.0.far.as_deref()).and_then(|h| self.0.undelivered.take_note(h)));
+        notes
     }
 
     /// Have `wake` called whenever the jar refuses something, so its note
@@ -750,21 +717,7 @@ pub fn spawn(
         Ok(crate::pane::earlier::Started::Pty(_)) => {
             anyhow::bail!("a jar's start started no jar");
         }
-        Err(e) => {
-            if crate::pane::earlier::refused(&e).is_some() {
-                return Err(e);
-            }
-            let why = format!("the tab's jar, {}, didn't start", place.binary.display());
-            if let Some(io) = e.downcast_ref::<std::io::Error>()
-                && matches!(
-                    io.kind(),
-                    std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
-                )
-            {
-                return Err(NoUsableJar(format!("{why}: {io}")).into());
-            }
-            return Err(e.context(why));
-        }
+        Err(e) => return Err(no_jar_started(e, &place.binary)),
     };
     marked.jar_started(process_of(jar.id()));
     // A test holds the start here, its jar running and unowned.
@@ -775,9 +728,13 @@ pub fn spawn(
         Err(e) => {
             // Gone before `token` is given back.
             let _ = jar.kill();
-            let _ = jar.wait();
-            marked.jar_ended(forget, start_refused(&e));
-            return Err(said_of_start(e, cwd));
+            // Its own exit, however the start saw it go.
+            let failed = jar.wait().ok().filter(|s| ran_nothing(*s));
+            marked.jar_ended(forget, start_refused(&e) || failed.is_some());
+            return Err(match failed {
+                Some(status) if e.is::<Unwelcomed>() => jar_ended(status),
+                _ => said_of_start(e, cwd),
+            });
         }
     };
     token.its_jar_runs();
@@ -793,6 +750,7 @@ pub fn spawn(
         replay: base,
         offsets: offsets::Offsets::new(base),
         gate: ReplayGate::open(),
+        far: None,
     };
     let left = (process, process_of(child_pid));
     let connects = || connect(client, from, &socket, (rows, cols), place.repaint_hold);
@@ -810,7 +768,7 @@ fn take_back_or_look(
     let _asking = spec.watch.as_ref().map(Watch::reads_while_wanted);
     let mut earlier = earlier;
     if let Some(at) = held(spec.adopt.as_deref(), spec.adopt_process) {
-        match take::back(spec, at, size)? {
+        match quit_ended::back(spec, at, size, earlier)? {
             take::Back::Taken(jarred) => return Ok(ControlFlow::Break(jarred)),
             // The jar said its program ended, so what the save names is looked
             // for: only a jar that went with no word may have run another.
@@ -854,10 +812,10 @@ fn set_last_record_aside(socket: &Path, watch: Option<&Watch>) {
 /// inherits it does), saying on `:stderr` a jar that ended other than well,
 /// with its record (#1427). That line doesn't count as the record shown: the
 /// user may never open `:stderr`, so the record stays until a tab's note or
-/// `spyc --jars` names it.
+/// `spyc --jars` names it. With no thread to be had it is left to spyc's exit.
 fn reap(mut jar: spyc_jar::spawn::Child, socket: PathBuf) -> Option<JarProcess> {
     let process = process_of(jar.id());
-    std::thread::spawn(move || {
+    let _ = crate::threads::refusable(std::thread::Builder::new()).spawn(move || {
         if let Ok(status) = jar.wait()
             && !status.success()
         {
@@ -877,6 +835,9 @@ struct Resume {
     replay: u64,
     offsets: offsets::Offsets,
     gate: ReplayGate,
+    /// The host of a jar on another one (#2182), whose pids are its own:
+    /// `pid` is then 0.
+    far: Option<String>,
 }
 
 /// Reach the jar just started as `jar` at `socket` and take its welcome.
@@ -885,11 +846,13 @@ struct Resume {
 /// made, and then its welcome is waited for on that one connection, each for
 /// as long as the jar runs and the tab wants it, however slow its program is
 /// to start: never failed on time alone (#1473, #1924). A jar no connection
-/// reaches within its hold ends itself, having started nothing. Only the
-/// connection is tried again: once a hello is sent, the jar may take it as
-/// its owner, and another would be refused for it. After [`START_NOTICE`],
-/// `watch`'s tab says the program hasn't started; the jar's exit ends the
-/// wait at once.
+/// reaches within its hold ends itself, having started nothing. While its
+/// connection stands, no other is made: the jar may take that one as its
+/// owner, and another would be refused for it. One the jar closes unanswered
+/// is made again while the jar runs, as it has no thread for that one, or is
+/// ending (#2698): it starts its program once at most, and then its welcome
+/// names it. After [`START_NOTICE`], `watch`'s tab says the program hasn't
+/// started; the jar's exit ends the wait at once.
 fn answer(
     jar: &mut spyc_jar::spawn::Child,
     place: &Place,
@@ -927,11 +890,21 @@ fn answer(
         tell(false);
         std::thread::sleep(ANSWER_TRY);
     }
-    let got = place::connect_owner_asking(place, socket, token, || {
+    let mut waiting = || {
         tell(true);
         // A tab closed meanwhile wants it no longer.
         matches!(jar.try_wait(), Ok(None)) && watch.is_none_or(Watch::wanted)
-    });
+    };
+    let mut closed = false;
+    let got = loop {
+        let got = place::connect_owner_asking(place, socket, token, &mut waiting);
+        let Err(e) = &got else { break got };
+        closed |= closed_after_hello(e);
+        if !closed || e.is::<spyc_jar::client::Refusal>() || !waiting() {
+            break got;
+        }
+        std::thread::sleep(ANSWER_TRY);
+    };
     got.or_else(|e| {
         let ended = jar.try_wait().context("wait for spyc-jar")?;
         Err(why_unwelcomed(e, ended, socket))
@@ -951,11 +924,12 @@ fn connect(
     }
     // Read before the replay starts: a repaint's sizes go out as it arrives,
     // and a pane that lands late leaves the jar to read them together.
-    let program = process_of(from.pid);
+    let here = from.far.is_none();
+    let program = here.then(|| process_of(from.pid)).flatten();
     let jar = client
         .peer_pid()
         .ok()
-        .filter(|pid| *pid != 0)
+        .filter(|pid| here && *pid != 0)
         .and_then(process_of);
     let (rx, out) = client
         .split_queued(PING_EVERY, WRITE_STALL)
@@ -964,7 +938,7 @@ fn connect(
     // The jar names its owner's MCP socket to the pane's proxy and hooks, which
     // follow it to this spyc after a crash, a handover or an upgrade. The jar
     // forgets it when this connection goes.
-    if let Some(mcp) = crate::mcp::socket_path() {
+    if let Some(mcp) = crate::mcp::socket_path().filter(|_| here) {
         out.send(&Msg::SetInfo {
             key: OWNER_MCP.into(),
             value: mcp.display().to_string(),
@@ -978,6 +952,7 @@ fn connect(
     let link = Arc::new(Link {
         out,
         pid: from.pid,
+        far: from.far,
         jar,
         fg: std::sync::atomic::AtomicU32::new(0),
         exit: Mutex::new(None),
@@ -1006,8 +981,10 @@ fn connect(
         handed: std::sync::atomic::AtomicBool::new(false),
         untaken: std::sync::atomic::AtomicBool::new(false),
         severed: std::sync::atomic::AtomicBool::new(false),
+        stalled: std::sync::atomic::AtomicBool::new(false),
         answered: std::sync::atomic::AtomicBool::new(false),
         input: link::Answers::default(),
+        undelivered: link::Undelivered::default(),
     });
     let (bytes_tx, bytes_rx) = mpsc::sync_channel::<Vec<u8>>(64);
     {

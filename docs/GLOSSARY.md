@@ -10,10 +10,10 @@ alphabetical order. Each entry is short: the page it links to has the rest.
   Antigravity (`agy`) or zot. It runs in a tab of the pane.
 - **Agent board**: the list of every agent in every open project, and why each needs
   you. `Space b` opens it.
-- **Agent strip**: two or four rows below an agent, with facts about its session such
-  as its model and usage. It is off until you turn it on. Its command is
-  `:agent hud`, so some pages call it the agent HUD
-  ([details](config/agent-hud.md)).
+- **Agent strip**: two or four rows below a Claude Code, Codex or Antigravity tab,
+  with facts about its session such as its model and usage. It is on, with all four
+  rows where there is room. `:agent hud off` hides it, so some pages call it the
+  agent HUD ([details](config/agent-hud.md)).
 - **Archive**: a zip file or a tarball. `Enter` opens one as if it were a directory
   ([details](features/archives.md)).
 - **Attach**: connect your terminal to a spyc that you detached from, with

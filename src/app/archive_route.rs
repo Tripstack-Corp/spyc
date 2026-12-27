@@ -18,11 +18,13 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use crate::archive::given::{Places, fold};
 use crate::archive::mount::MemberRef;
 use crate::archive::{ArchiveMount, Mounts};
 use crate::fs::EntryKind;
 
 use super::Effect;
+use super::archive_ops::Unread;
 use super::file_ops::FileOp;
 use super::inventory_ops::{InventoryOp, YankSource as InventoryYankSource};
 
@@ -38,6 +40,9 @@ pub enum ArchiveSink {
         members: Vec<PathBuf>,
         then: Box<Effect>,
     },
+    /// A copy out: what it copies is made whole first, folders and all
+    /// ([`super::archive::CopyOut`]).
+    TakeOut(Effect),
     /// Can't be done inside an archive; the string is shown to the user.
     Refuse(Cow<'static, str>),
     /// The op takes the archive *file* — deleting, moving or renaming it. Drop
@@ -76,6 +81,8 @@ pub enum PendingChange {
     Add {
         archive: PathBuf,
         inner: String,
+        /// Where its bytes go under the staging root.
+        place: PathBuf,
     },
     /// A member whose staged bytes a copy in overwrites.
     Replace {
@@ -120,6 +127,7 @@ pub fn route_archive_effect(
             then: Box::new(rewrite_paths(effect, &staged)),
         },
         Verdict::Staged(staged) => ArchiveSink::PassThrough(rewrite_paths(effect, &staged)),
+        Verdict::TakeOut => ArchiveSink::TakeOut(effect),
         Verdict::Refuse(why) => ArchiveSink::Refuse(Cow::Borrowed(why)),
         Verdict::TakesContainer(archives) => ArchiveSink::UnmountFirst {
             archives,
@@ -156,6 +164,8 @@ enum Verdict {
     },
     /// Every member named is on disk already — only the paths need substituting.
     Staged(HashMap<PathBuf, PathBuf>),
+    /// Copy some of its sources out of an archive.
+    TakeOut,
     Refuse(&'static str),
     TakesContainer(Vec<PathBuf>),
     Record(Vec<PendingChange>),
@@ -190,12 +200,12 @@ fn classify(
         // container, which is a different feature.
         Effect::FileOp(FileOp::Copy { paths, dest }) => {
             if mounts.contains(dest) {
-                if paths.iter().any(|p| mounts.holds_member(p)) {
+                if paths.iter().any(|p| mounts.lists(p)) {
                     return Verdict::Refuse(COPY_WITHIN);
                 }
                 return bring_in(paths, dest, mounts, is_dir);
             }
-            need(paths, mounts, is_staged)
+            copy_out(paths, mounts)
         }
 
         Effect::FileOp(FileOp::OpenSpecialFile { path, .. }) => {
@@ -205,34 +215,16 @@ fn classify(
         // --- writes: not this feature ---
         // A move out of an archive removes the member, and a rename inside it
         // rewrites the container.
-        Effect::FileOp(FileOp::Move { paths, dest }) => {
-            if !mounts.contains(dest)
-                && let Some(verdict) = takes_container(paths, mounts)
-            {
-                return verdict;
-            }
-            let sources_in = paths.iter().filter(|p| mounts.holds_member(p)).count();
-            let dest_in = mounts.contains(dest);
-            if sources_in == 0 && !dest_in {
-                return Verdict::Pass;
-            }
-            if sources_in == paths.len() && dest_in {
-                return rename_within(paths, dest, mounts);
-            }
-            // Moving across the boundary is a copy plus a delete, in one of two
-            // orders, with two different failure halves. The user can do both
-            // steps deliberately.
-            Verdict::Refuse("archive: move in or out isn't a single step — copy, then delete")
-        }
+        Effect::FileOp(FileOp::Move { paths, dest }) => move_to(paths, dest, mounts),
         // A `%` destination's fan-out, one pair per source.
         Effect::FileOp(FileOp::RenameEach { pairs, is_move }) => {
             if *is_move {
                 move_each(pairs, mounts)
             } else {
-                copy_each(pairs, mounts, is_staged)
+                copy_each(pairs, mounts)
             }
         }
-        Effect::Inventory(InventoryOp::Put { dest_dir, ids }) => {
+        Effect::Inventory(InventoryOp::Put { dest_dir, ids, .. }) => {
             put_in(dest_dir, ids, mounts, inventory_names)
         }
         // Deleting a member is an edit to the container's index, not a file
@@ -330,7 +322,8 @@ const OVER_A_LINK: &str = "archive: a link has that name";
 
 /// The refusal for a copy over a member staged apart from its name because
 /// another's differs only in case: on some disks they are one file.
-const BUT_FOR_CASE: &str = "archive: two members share that name but for case — rename one first";
+const BUT_FOR_CASE: &str =
+    "archive: two members share that name but for case or an accent's form — rename one first";
 
 /// The refusal for a put to a name already listed, as a put on disk refuses.
 const TAKEN: &str = "archive: that name is taken — a put doesn't overwrite";
@@ -338,21 +331,54 @@ const TAKEN: &str = "archive: that name is taken — a put doesn't overwrite";
 /// A `%` copy fan-out, answered pair by pair as [`FileOp::Copy`] is. Its
 /// sources stay where they are, so no pair is ever journaled as a rename, and a
 /// mounted archive among them is a file to read, not one being taken away.
-fn copy_each(
-    pairs: &[(PathBuf, PathBuf)],
-    mounts: &Mounts,
-    is_staged: &dyn Fn(&Path) -> bool,
-) -> Verdict {
-    let sources: Vec<PathBuf> = pairs.iter().map(|(src, _)| src.clone()).collect();
+fn copy_each(pairs: &[(PathBuf, PathBuf)], mounts: &Mounts) -> Verdict {
     if pairs.iter().any(|(_, dst)| mounts.contains(dst)) {
-        if sources.iter().any(|src| mounts.holds_member(src)) {
+        if pairs.iter().any(|(src, _)| mounts.lists(src)) {
             return Verdict::Refuse(COPY_WITHIN);
         }
         // One file to a new name goes through `bring_in`; a fan-out of them
         // is refused whole rather than staged pair by pair.
         return Verdict::Refuse(UNDER_OWN_NAMES);
     }
-    need(&sources, mounts, is_staged)
+    copy_out(pairs.iter().map(|(src, _)| src), mounts)
+}
+
+/// A copy to a place on disk.
+fn copy_out<'a>(sources: impl IntoIterator<Item = &'a PathBuf>, mounts: &Mounts) -> Verdict {
+    if sources.into_iter().any(|src| mounts.lists(src)) {
+        Verdict::TakeOut
+    } else {
+        Verdict::Pass
+    }
+}
+
+/// The refusal for a move across the boundary, which is a copy plus a delete, in
+/// one of two orders, with two different failure halves. The user can do both steps
+/// deliberately.
+const MOVE_ACROSS: &str = "archive: move in or out isn't a single step — copy, then delete";
+
+fn move_to(paths: &[PathBuf], dest: &Path, mounts: &Mounts) -> Verdict {
+    let dest_in = mounts.contains(dest);
+    if !dest_in {
+        // One open in another archive is a member there, not a file of its own.
+        if paths
+            .iter()
+            .any(|p| mounts.get(p).is_some() && mounts.lists(p))
+        {
+            return Verdict::Refuse(MOVE_ACROSS);
+        }
+        if let Some(verdict) = takes_container(paths, mounts) {
+            return verdict;
+        }
+    }
+    let sources_in = paths.iter().filter(|p| mounts.holds_member(p)).count();
+    if sources_in == 0 && !dest_in {
+        return Verdict::Pass;
+    }
+    if sources_in == paths.len() && dest_in {
+        return rename_within(paths, dest, mounts);
+    }
+    Verdict::Refuse(MOVE_ACROSS)
 }
 
 /// A `%` move fan-out: inside one archive, each pair is a rename.
@@ -425,18 +451,23 @@ fn into_dir(paths: &[PathBuf], mount: &ArchiveMount, shown: &str) -> Verdict {
         return Verdict::Refuse("archive: nothing to copy in");
     }
     let mut changes = Vec::new();
-    // A member's bytes may be at another name than its own (`Places`).
+    // A file's bytes may be at another name than its own (`Places`).
+    let mut places = mount.places();
     let mut pairs = Vec::new();
     let mut apart = false;
     for (path, landing) in landings {
-        let place = mount.place_of(&landing);
+        let change = match land(mount, landing.clone(), &mut places) {
+            Ok(change) => change,
+            Err(why) => return Verdict::Refuse(why),
+        };
+        let place = match &change {
+            PendingChange::Add { place, .. } => place.clone(),
+            _ => mount.place_of(&landing),
+        };
         apart |= place != Path::new(&landing);
         let folder = place.parent().unwrap_or(Path::new(""));
         pairs.push((path.clone(), mount.staging_root.join(folder)));
-        match land(mount, landing) {
-            Ok(change) => changes.push(change),
-            Err(why) => return Verdict::Refuse(why),
-        }
+        changes.push(change);
     }
     let (paths, dest) = (paths.to_vec(), mount.staging_root.join(shown));
     let op = match pairs.as_slice() {
@@ -460,12 +491,17 @@ fn into_dir(paths: &[PathBuf], mount: &ArchiveMount, shown: &str) -> Verdict {
 /// does there, as a copy on disk does: a free name takes an addition, and a
 /// file's name a replacement of its bytes, a file copied in before staying the
 /// one addition it is.
-fn land(mount: &ArchiveMount, landing: String) -> Result<PendingChange, &'static str> {
+fn land(
+    mount: &ArchiveMount,
+    landing: String,
+    places: &mut Places,
+) -> Result<PendingChange, &'static str> {
     let archive = mount.archive().to_path_buf();
     match shown_kind(mount, &landing) {
         None if claimed(mount, &landing) => Err(HELD),
         None => Ok(PendingChange::Add {
             archive,
+            place: places.place(&landing),
             inner: landing,
         }),
         Some(EntryKind::Dir) => Err(OVER_A_DIRECTORY),
@@ -474,8 +510,8 @@ fn land(mount: &ArchiveMount, landing: String) -> Result<PendingChange, &'static
             match mount.member_at(&mount.index.mount_path(&landing)) {
                 // Shown under a name a pending rename gave it.
                 Some(member) if member.inner() != landing => Err(HELD),
-                Some(member)
-                    if member.staging_rel() != Path::new(&landing)
+                Some(MemberRef::Archived(entry))
+                    if entry.staging_rel() != Path::new(&landing)
                         && named_but_for_case(mount, &landing) =>
                 {
                     Err(BUT_FOR_CASE)
@@ -484,9 +520,10 @@ fn land(mount: &ArchiveMount, landing: String) -> Result<PendingChange, &'static
                     archive,
                     inner: landing,
                 }),
-                Some(MemberRef::Added { .. }) => Ok(PendingChange::Add {
+                Some(MemberRef::Added { rel, .. }) => Ok(PendingChange::Add {
                     archive,
                     inner: landing,
+                    place: rel,
                 }),
                 None => Err(HELD),
             }
@@ -494,10 +531,10 @@ fn land(mount: &ArchiveMount, landing: String) -> Result<PendingChange, &'static
     }
 }
 
-/// Whether another member's name differs from `landing` only in case.
+/// Whether some disk takes another member's name for `landing` ([`fold`]).
 fn named_but_for_case(mount: &ArchiveMount, landing: &str) -> bool {
-    let folded = landing.to_lowercase();
-    (mount.index.entries.iter()).any(|e| e.inner != landing && e.inner.to_lowercase() == folded)
+    let folded = fold(landing);
+    (mount.index.entries.iter()).any(|e| e.inner != landing && fold(&e.inner) == folded)
 }
 
 /// A put of the inventory items `ids` into `dest_dir`: inside a mount, an
@@ -518,14 +555,22 @@ fn put_in(
     // pointing it at the staging tree is all it takes; the names it will
     // write are the yanked files' own.
     let mut changes: Vec<PendingChange> = Vec::new();
-    for name in &inventory_names(ids) {
-        let inner = join_inner(&inner_dir, name);
+    let mut places = mount.places();
+    let mut apart = Vec::new();
+    for name in inventory_names(ids) {
+        let inner = join_inner(&inner_dir, &name);
         if let Some(why) = put_refusal(mount, &inner, &changes) {
             return Verdict::Refuse(why);
+        }
+        let place = places.place(&inner);
+        if place != Path::new(&inner) {
+            let folder = place.parent().unwrap_or(Path::new(""));
+            apart.push((name, mount.staging_root.join(folder)));
         }
         changes.push(PendingChange::Add {
             archive: mount.archive().to_path_buf(),
             inner,
+            place,
         });
     }
     if changes.is_empty() {
@@ -535,6 +580,7 @@ fn put_in(
         effect: Box::new(Effect::Inventory(InventoryOp::Put {
             dest_dir: mount.staging_root.join(&inner_dir),
             ids: ids.to_vec(),
+            apart,
         })),
         changes,
     }
@@ -561,7 +607,7 @@ fn put_refusal(
 }
 
 /// One file to `shown`, where the mount shows nothing: an addition under that
-/// name, its bytes copied to that path in the staging tree.
+/// name, its bytes copied to its place in the staging tree.
 fn to_new_name(path: &Path, dest: &Path, mount: &ArchiveMount, shown: String) -> Verdict {
     if shown_kind(mount, &shown).is_some() {
         return Verdict::Refuse(INTO_A_DIR_OR_A_NEW_NAME);
@@ -576,14 +622,16 @@ fn to_new_name(path: &Path, dest: &Path, mount: &ArchiveMount, shown: String) ->
     if claimed(mount, &shown) {
         return Verdict::Refuse(UNDER_OWN_NAMES);
     }
+    let place = mount.places().place(&shown);
     Verdict::RewriteAndRecord {
         effect: Box::new(Effect::FileOp(FileOp::Copy {
             paths: vec![path.to_path_buf()],
-            dest: mount.staging_root.join(&shown),
+            dest: mount.staging_root.join(&place),
         })),
         changes: vec![PendingChange::Add {
             archive: mount.archive().to_path_buf(),
             inner: shown,
+            place,
         }],
     }
 }
@@ -730,11 +778,12 @@ fn join_inner(dir: &str, name: &str) -> String {
 /// `demo.tar.gz/src/main.rs: Not a directory`.
 ///
 /// A mounted archive named here is a real file already and needs neither: a read
-/// of `pkg.zip` itself is a read of `pkg.zip`, mounted or not.
+/// of `pkg.zip` itself is a read of `pkg.zip`, mounted or not. One in another
+/// archive is a member of that one.
 fn need(paths: &[PathBuf], mounts: &Mounts, is_staged: &dyn Fn(&Path) -> bool) -> Verdict {
     let mut wanted: Vec<PathBuf> = Vec::new();
     let mut staged: HashMap<PathBuf, PathBuf> = HashMap::new();
-    for path in paths.iter().filter(|p| mounts.holds_member(p)) {
+    for path in paths.iter().filter(|p| mounts.lists(p)) {
         match staging_path(path, mounts).filter(|_| is_staged(path)) {
             Some(real) => {
                 staged.insert(path.clone(), real);
@@ -761,7 +810,7 @@ fn need(paths: &[PathBuf], mounts: &Mounts, is_staged: &dyn Fn(&Path) -> bool) -
 
 /// Where a member's extracted bytes live, or would.
 fn staging_path(member: &Path, mounts: &Mounts) -> Option<PathBuf> {
-    let (mount, _) = mounts.member_of(member)?;
+    let (mount, _) = mounts.lister_of(member)?;
     mount.bytes_at(member)
 }
 
@@ -794,6 +843,7 @@ pub fn rewrite_paths(effect: Effect, staged: &HashMap<PathBuf, PathBuf>) -> Effe
                 .map(|s| InventoryYankSource {
                     read: map(&s.read),
                     record_as: s.record_as.clone(),
+                    unread: s.unread.clone(),
                 })
                 .collect(),
         }),
@@ -844,6 +894,20 @@ pub fn rewrite_paths(effect: Effect, staged: &HashMap<PathBuf, PathBuf>) -> Effe
         // anything else reaches here unchanged by construction.
         other => other,
     }
+}
+
+/// `effect`, told which of the members it reads couldn't be extracted, and why. Only
+/// a yank says it.
+pub fn told_of_unread(mut effect: Effect, unread: &[Unread]) -> Effect {
+    if let Effect::Inventory(InventoryOp::Yank { sources }) = &mut effect {
+        for source in sources {
+            // One of another archive may have been told already.
+            if let Some(its) = unread.iter().find(|un| un.member == source.record_as) {
+                source.unread = Some(its.why.clone());
+            }
+        }
+    }
+    effect
 }
 
 #[cfg(test)]
@@ -1005,7 +1069,7 @@ mod tests {
         });
         assert!(matches!(
             route_archive_effect(effect, &mounts, &nothing_staged, &no_names, &no_dirs),
-            ArchiveSink::Materialize { .. }
+            ArchiveSink::TakeOut(_)
         ));
     }
 
@@ -1036,6 +1100,7 @@ mod tests {
             [PendingChange::Add {
                 archive: PathBuf::from("/src/pkg.zip"),
                 inner: "d/x.txt".to_string(),
+                place: PathBuf::from("d/x.txt"),
             }]
         );
     }

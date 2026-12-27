@@ -12,10 +12,11 @@ use nix::sys::ptrace::{self, Options};
 use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
 use nix::unistd::Pid;
 
-use super::super::detach_window::{LOOKED, looked};
+use super::super::detach_window::{LOOKED, listed, looked};
 use super::super::held_sync;
 use super::super::kept_for_later::jars_listed;
 use super::super::panics::{quit, tokens_alone};
+use super::super::two_restores::spyc_r_held;
 use super::*;
 
 /// The thread that writes what spyc sends a jar (`Client::split_queued`).
@@ -387,11 +388,15 @@ fn an_end_a_restore_doesnt_see(closes: bool) {
     let _turn = Turn::take();
     let left = a_failed_start_then_a_crash(false, false);
     let name = session_name(&left.world);
-    let (mut r, _, number) = spyc_r_row_in(&left.world, &name, "hr");
+    let (mut r, fifo) = spyc_r_held(&left.world);
+    let number = listed(&r, &name);
     let jar = rustix::process::Pid::from_raw(pid_of(&left.jar, "pid").unwrap()).unwrap();
     let signal = |s| rustix::process::kill_process(jar, s).unwrap();
-    signal(rustix::process::Signal::STOP);
     r.type_keys(&[number]);
+    // The pick asks the jar again, so it stops once that is answered.
+    let gate = hold(&fifo, "the restore stands, its jar asked");
+    signal(rustix::process::Signal::STOP);
+    drop(gate);
     eventually(
         "the tab says its program's end wasn't seen, or a program starts",
         || {

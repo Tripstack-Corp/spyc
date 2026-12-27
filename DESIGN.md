@@ -181,11 +181,17 @@ rather than create a new modal type.
 
 ### Native agent strip
 
-The opt-in agent HUD occupies rows below an Antigravity, Codex or Claude Code child, under a
-dim rule that keeps it from reading as more of the agent's footer. Compact is two rows; full
-adds the tools row and the mode row. Keep six child rows, collapse full to compact when
-needed, then hide the strip with its rule. The native composer
-stays visible within the child, including in zoom and splits.
+The agent HUD occupies rows below an Antigravity, Codex or Claude Code child, under a
+dim rule that keeps it from reading as more of the agent's footer. Compact is two rows; full,
+the default, adds the tools row and the mode row. Keep six child rows under a mode the user
+named and 14 under the default, the tallest question an agent is known to ask at an ordinary
+width; collapse full to compact when needed, then hide the strip with its rule. The native
+composer stays visible within the child, including in zoom and splits.
+
+A strip nobody asked for explains itself: until its agent has answered, each row says what it
+will hold, and its rule ends in the command that hides it until the user names a mode or opens
+its menu. One with nothing to read is not drawn. Its rows are decided as the agent starts and
+don't change as figures arrive, since each change resizes the agent.
 
 ```text
 ● working     df17b585       opus-5-5 xhigh   spyc ⎇ main    32m
@@ -231,7 +237,7 @@ cell shows the active underlying step model (`Orch → plan <model>`,
 `Orch → exec <model>`, or `Orch → <model>`). The full list is the dump's, which
 `:agent hud dump` (or `info`) opens, and so does a double-click anywhere on the
 strip. The strip is spyc's text, never the child's input: a press there selects,
-a drag copies, and the wheel does nothing.
+a drag copies, a right-click opens its menu, and the wheel does nothing.
 
 The activity cell is the tab's own dot in its own colour, with the state in
 bold beside it, so the strip and the tab never disagree. The rows below hang

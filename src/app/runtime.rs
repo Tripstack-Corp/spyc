@@ -26,6 +26,8 @@ use crate::pane::{Pane, PaneTabs};
 pub(super) struct ProjectRuntime {
     /// Bottom pane tabs (each owns a `PtyHost`).
     pub(super) pane_tabs: Option<PaneTabs>,
+    /// Its agents started fresh, their conversations never learned.
+    pub(super) fresh_starts: super::session_restore::unlearned::FreshStarts,
     /// `:pane-info`'s reads in this project.
     pub(super) pane_info: super::activity_diagnostics::pane_info::Flight,
     /// Where this project's `:remote connect` lands (`Effect::RemoteConnect`).
@@ -42,6 +44,9 @@ pub(super) struct ProjectRuntime {
     /// ever holds an auto-dismiss editor/pager (never a `;cmd`), so it has no
     /// await-dismiss state. `None` outside a split or when `b` has no overlay.
     pub(super) top_overlay_right: Option<Pane>,
+    /// What `top_overlay` and `top_overlay_right` show, for a refusal to name:
+    /// a file's name, or a `;cmd`'s command.
+    pub(super) overlay_shows: (String, String),
     /// A git view whose model is being built off-thread, before any pager is
     /// mounted. `drain_pending_git_view` mounts the overlay only when a
     /// non-empty model arrives (an empty result just flashes "no changes"), so
@@ -139,8 +144,25 @@ pub(super) struct HandoverState {
     pub(super) name_hold: Option<crate::state::name_hold::NameHold>,
     /// A handover, for `lib.rs` once the loop ends.
     pub(super) handover: Option<super::detach::Handover>,
+    /// Who asked for this handover from another terminal (`spyc attach -d`).
+    pub(super) taker: Option<crate::mcp::Taker>,
+    /// What was typed at this terminal for that session wasn't kept: a prompt
+    /// left open, or input dropped as its jar started.
+    pub(super) typed: bool,
+    /// The `^d`, `:upgrade` or other spyc's request that waits for a start
+    /// under way.
+    pub(super) start_wait: super::detach::StartWait,
+    /// What the user did since, and the `^d` or `:upgrade` its end began.
+    pub(super) at_work: super::detach::AtWork,
     /// `:upgrade`'s look at the installed spyc.
     pub(super) upgrade_ask: super::detach::UpgradeAsk,
+    /// The `spyc/upgrade`s accepted, their answers still to be written.
+    pub(super) upgrade_answers: super::detach::AnswersDue,
+    /// How many `^c` had come as this quit began (`App::quit_begins`).
+    pub(super) quit_at: Option<u32>,
+    /// A test's `^c`, beside the process's.
+    #[cfg(test)]
+    pub(super) interrupts: std::sync::Arc<std::sync::atomic::AtomicU32>,
     /// The closed tabs' and captures' programs still ending, which a handover
     /// and a quit wait for (`App::see_closes_out`).
     pub(super) closes: crate::pane::Closes,
@@ -262,10 +284,6 @@ pub(super) struct Runtime {
     pub(super) next_sink_id: u64,
     /// The debounced autosave: what was last saved, and the next save.
     pub(super) autosave: super::session::Autosave,
-    /// How many jars this spyc has taken back. A take-back marks its jar until
-    /// a save lists it (#1793), so each is a change the next autosave writes,
-    /// though nothing the session lists has changed.
-    pub(super) jar_takes: u64,
     /// The autosave in flight, on its worker (`session::autosave_worker`).
     pub(super) autosaves: Landing<super::session::Autosaved>,
     /// A deferred terminal scrollback snapshot: when to take it, and which tab
@@ -346,12 +364,12 @@ pub(super) struct Runtime {
     /// `apply_landed_agent_status`).
     pub(super) agent_status_pending: Landing<AgentStatusCache>,
     pub(super) agent_status_refreshing: bool,
-    /// Option B (`codex_pin`): the off-thread home-scoped scan's landing, and
-    /// whether one is in flight. A worker lands a rollout snapshot here and wakes
-    /// the loop with `Message::Wake(Wake::CodexSession)`; `apply_codex_session_pins`
-    /// assigns session uuids to unpinned codex tabs.
+    /// Option B (`codex_pin`): the off-thread home-scoped scan's landing. A
+    /// worker lands a rollout snapshot here and wakes the loop with
+    /// `Message::Wake(Wake::CodexSession)`; `apply_codex_session_pins` assigns
+    /// session uuids to unpinned codex tabs.
     pub(super) codex_pin_pending: Landing<Vec<super::codex_pin::HomeSnapshot>>,
-    pub(super) codex_scan_in_flight: bool,
+    pub(super) codexes: super::codex_pin::Codexes,
     /// The graveyard's work off the loop: where it lands, and the counts out.
     pub(super) graveyard: graveyard_ops::GraveyardWork,
     /// Where each `-r` picker session's worker lands what its jars said
@@ -447,6 +465,9 @@ pub(super) struct Runtime {
     /// Where a jarred tab's pane lands once a worker launched it
     /// (`start_jarred_pane`); `apply_pane_starts` puts it in its tab.
     pub(super) pane_starts: Landing<super::pane_starts::PaneStart>,
+    /// A restarted tab, and what its last program was found to have left running
+    /// (`App::look_for_what_it_left`), said by `apply_pane_starts`.
+    pub(super) left_running: Landing<Option<(String, String)>>,
     /// Where a capture's host lands once a worker started its jar
     /// (`capture_host`); `apply_capture_starts` puts it in its capture or
     /// task.
@@ -608,7 +629,6 @@ impl Runtime {
             loop_wake: std::sync::Arc::default(),
             next_sink_id: 0,
             autosave: super::session::Autosave::default(),
-            jar_takes: 0,
             autosaves: Landing::default(),
             pane_scroll_settle: None,
             scope_waiters: Vec::new(),
@@ -629,7 +649,7 @@ impl Runtime {
             agent_status_pending: Landing::default(),
             agent_status_refreshing: false,
             codex_pin_pending: Landing::default(),
-            codex_scan_in_flight: false,
+            codexes: super::codex_pin::Codexes::default(),
             graveyard: graveyard_ops::GraveyardWork::default(),
             wiring: super::wiring::WiringWork::default(),
             skill_work: Landing::default(),
@@ -654,6 +674,7 @@ impl Runtime {
             clipboard_paste_results: Landing::default(),
             jump_default_results: Landing::default(),
             pane_starts: Landing::default(),
+            left_running: Landing::default(),
             capture_starts: Landing::default(),
             capture_start_ids: super::capture_starts::StartIds::default(),
             orphan_jars: super::orphan_jars::OrphanJars::default(),
@@ -721,6 +742,17 @@ impl Runtime {
     pub(super) fn started(&mut self, pane: &Pane, ids: Vec<String>) {
         pane.host.forget.replacing(ids);
         self.autosave.start_landed = true;
+    }
+
+    /// What project `id`'s editor shows, or any program open in its top pane
+    /// or column `b`, not yet ended: a name, empty where none was given.
+    pub(super) fn shown_in_front(&self, id: super::state::ProjectId) -> Option<&str> {
+        let project = self.projects.get(&id)?;
+        let runs = |pane: &Option<Pane>| pane.as_ref().is_some_and(|p| !p.is_closed());
+        if runs(&project.top_overlay) {
+            return Some(&project.overlay_shows.0);
+        }
+        runs(&project.top_overlay_right).then_some(&project.overlay_shows.1)
     }
 
     /// Every open project's tab set, by project. What spyc does for its tabs

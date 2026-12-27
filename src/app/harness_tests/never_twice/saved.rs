@@ -18,6 +18,54 @@ pub(super) fn saved_now(app: &mut App) -> SavedTab {
     crate::app::session::claimed_saved_tab(&tabs.tabs()[i], &mut claims, None)
 }
 
+/// #2680: a tab taken back from its jar keeps the conversation its save
+/// names, one spyc can't resume by the tab's command too (claude hasn't
+/// written it yet, codex was started with a prompt), so a save taken before
+/// its agent reports again names it as well.
+#[test]
+fn a_tab_taken_back_keeps_the_conversation_its_save_names() {
+    const SID: &str = "11111111-1111-4111-8111-111111111111";
+    for (agent, args) in [("claude", ""), ("codex", " 'fix it'")] {
+        let dir = short_dir();
+        crate::state::with_state_root(dir.path(), || {
+            let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+            let bin = dir.path().join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            let body = format!(
+                "echo $$ >> '{}'\nexec cat\n",
+                dir.path().join("pid").display()
+            );
+            let program = super::super::jar_start::script(&bin, agent, &body);
+            let command = format!("{}{args}", program.display());
+            let (first, socket) = tab_noting_its_pid(&mut app, dir.path(), &command);
+            let info = tabs(&mut app).active_info_mut();
+            if agent == "codex" {
+                info.codex_home = Some(dir.path().to_path_buf());
+                info.codex_session_id = Some(SID.into());
+            } else {
+                info.live_session_id = Some(SID.into());
+            }
+            let mut saved = app.build_manifest();
+            assert_eq!(
+                saved.projects[0].tabs[0].agent_session_id.as_deref(),
+                Some(SID),
+                "premise: {agent}'s save names it"
+            );
+            left_by_a_gone_spyc(&mut saved);
+            crate::state::sessions::save_session(&saved).unwrap();
+            crash_away(&mut app, &socket);
+
+            app.restore_session(&saved);
+            land(&mut app);
+            assert!(tabs(&mut app).active().adopted(), "premise: {agent}: back");
+            let again = saved_now(&mut app).agent_session_id;
+            assert_eq!(again.as_deref(), Some(SID), "{agent}'s was lost");
+            assert_eq!(starts(dir.path()), [first], "{agent} started again");
+            end(&mut app);
+        });
+    }
+}
+
 /// Restore `saved` as a new tab: what it shows once it has started a copy
 /// past the `before` started already, or settled.
 pub(super) fn restored(app: &mut App, dir: &Path, saved: &SavedTab, before: usize) -> String {

@@ -232,7 +232,10 @@ fn a_shutdown_drops_only_the_archives_it_names() {
                 serde_json::from_value(answer["archives"][0].clone()).expect("named");
             assert!(archive.path.ends_with("/pkg.zip"), "{answer}");
             let drop = if named { vec![archive] } else { Vec::new() };
-            app.execute_mcp_command(McpCommand::Shutdown { drop });
+            app.execute_mcp_command(McpCommand::Shutdown {
+                drop,
+                unanswered: None,
+            });
             assert!(app.state.should_quit);
             app.run_teardown();
             assert_eq!(copies_changed(archives), left, "named: {named}");
@@ -440,6 +443,7 @@ fn a_list_that_could_not_be_written_is_said_and_tried_again() {
         assert_eq!(lists(archives), 0, "premise: nothing can be written there");
         let said = app.flash_text().unwrap_or_default().to_string();
         assert!(said.contains("pkg.zip"), "nothing says so: {said:?}");
+        app.state.note_flash_drawn();
         app.state.flash_info("something else");
         app.settle_unwritten_notes();
         assert_eq!(

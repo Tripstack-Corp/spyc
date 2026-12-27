@@ -533,3 +533,37 @@ fn a_name_too_long_for_the_disk_is_said_to_be() {
     let e = read::stream_mount(&archive, format, &staging, u64::MAX, 9, &off).unwrap_err();
     assert!(format!("{e:#}").ends_with(said), "{e:#}");
 }
+
+/// A copy out reads a compressed tar again for the members whose extracted copy is
+/// gone.
+#[test]
+fn a_member_is_copied_out_of_a_compressed_tar_with_a_label() {
+    use super::read::{print::Origin, take_out::take_out};
+    use super::taking::{Piece, What};
+    for format in [ArchiveFormat::TarGz, ArchiveFormat::TarZst] {
+        let (name, bytes) = packed(GNU_LABEL, format);
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = tmp.path().join(name);
+        std::fs::write(&archive, bytes).unwrap();
+        let staging = tmp.path().join("staging");
+        let index = listed(&archive, &staging).unwrap().index;
+        std::fs::remove_file(staging.join("a.txt")).unwrap();
+        let entry = index.get("a.txt").unwrap().clone();
+        let changed = false;
+        let piece = Piece {
+            at: "a.txt".to_string(),
+            what: What::Stored { entry, changed },
+        };
+        let (out, mut left) = (tmp.path().join("out"), Vec::new());
+        let done = take_out(
+            &mut Origin::of(&index),
+            &staging,
+            &out,
+            vec![piece],
+            &mut left,
+        );
+        assert!(done.is_ok(), "{name}: {done:#?}");
+        assert_eq!(left, [], "{name}");
+        assert!(out.join("a.txt").is_file(), "{name}");
+    }
+}

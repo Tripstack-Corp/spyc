@@ -40,6 +40,9 @@ use crate::mcp_cmd::UnwrittenArchive;
 /// of dead processes takes it.
 const KEPT: &str = "unwritten-";
 
+/// The most columns of the archives' names in a refusal.
+const NAMED_COLS: usize = 80;
+
 /// The extracted files in a kept folder, the changed ones among them.
 pub(super) const FILES: &str = "files";
 
@@ -145,6 +148,20 @@ impl App {
     pub(in crate::app) fn unwritten_archives(&mut self) -> Option<String> {
         self.scan_archive_edits();
         self.said_unwritten()
+    }
+
+    /// [`Self::unwritten_archives`], for someone who can't see this screen: the
+    /// archives named.
+    pub(in crate::app) fn unwritten_by_name(&mut self) -> Option<String> {
+        let said = self.unwritten_archives()?;
+        let named: Vec<String> = (self.dirty_mounts().iter())
+            .map(|archive| super::display_name(archive))
+            .collect();
+        if named.is_empty() {
+            return Some(said);
+        }
+        let named = spyc_jar::clean::shown(&named.join(", "), NAMED_COLS);
+        Some(format!("{said}: {named}"))
     }
 
     /// [`Self::unwritten_archives`], for a question whose yes drops them.
@@ -445,7 +462,7 @@ fn unwritten_now(mount: &ArchiveMount) -> Vec<String> {
 /// Where the staging tree has the file of `change`, for one that has a file.
 fn changed_file(mount: &ArchiveMount, change: &Change) -> Option<PathBuf> {
     match change {
-        Change::Added { inner } => Some(mount.staging_root.join(inner)),
+        Change::Added { inner } => Some(mount.staging_root.join(mount.journal.place_of(inner))),
         Change::Replaced { inner } => mount.index.get(inner).map(|e| mount.staging_path(e)),
         Change::Deleted { .. } | Change::Renamed { .. } => None,
     }
@@ -514,16 +531,18 @@ pub(super) fn note_of(archive: &Path, changes: &[Change]) -> String {
     lines.join("\n") + "\n"
 }
 
-/// The same of `mount`'s changes. One to a member extracted somewhere other than
-/// at its own name says where, and one whose file is among `coming`, still being
-/// copied in, says that. It is listed all the same: the list is what keeps the
-/// tree, and the file may arrive before the next one is written.
+/// The same of `mount`'s changes. One whose file is somewhere other than at its own
+/// name says where, and one whose file is among `coming`, still being copied in,
+/// says that. It is listed all the same: the list is what keeps the tree, and the
+/// file may arrive before the next one is written.
 fn note_in(mount: &ArchiveMount, coming: &[PathBuf]) -> String {
     let mut lines = vec![mount.archive().display().to_string(), String::new()];
     lines.extend(mount.journal.changes().iter().map(|change| {
         let said = said_change(change);
         let place = match change {
-            Change::Replaced { inner } => Some(mount.place_of(inner)).filter(|at| at != inner),
+            Change::Added { inner } | Change::Replaced { inner } => {
+                Some(mount.place_of(inner)).filter(|at| at != inner)
+            }
             _ => None,
         };
         let at = changed_file(mount, change);

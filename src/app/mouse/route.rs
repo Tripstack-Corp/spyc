@@ -181,6 +181,8 @@ pub enum MenuAt {
     Divider,
     /// The split's vertical divider.
     VDivider,
+    /// The agent strip.
+    AgentHud,
     /// The open pager in this slot: a live capture's, the task viewer, a
     /// scrollback or a `D` pager.
     Pager(PagerSlot),
@@ -350,8 +352,8 @@ impl MouseSnapshot {
     }
 
     /// The object a right-click opens a menu for: a tab label, a pager, the
-    /// background tasks' indicator, the pane divider or the split's, a
-    /// status-bar segment, a file row, or the body of a live pane. A
+    /// background tasks' indicator, the pane divider or the split's, the agent
+    /// strip, a status-bar segment, a file row, or the body of a live pane. A
     /// pager or chrome painted over the layout hides what is beneath it, and
     /// blank space is no object.
     const fn menu_at(self) -> Option<MenuAt> {
@@ -375,6 +377,10 @@ impl MouseSnapshot {
             && has_a_menu(segment)
         {
             return Some(MenuAt::Status(segment));
+        }
+        // And the agent strip.
+        if matches!(self.region, Some(Region::AgentHud)) {
+            return Some(MenuAt::AgentHud);
         }
         if self.over_chrome_row {
             return None;

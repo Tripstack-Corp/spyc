@@ -22,10 +22,18 @@ pub enum Leaving {
 }
 
 impl Leaving {
-    const fn verb(self) -> &'static str {
+    pub(super) const fn verb(self) -> &'static str {
         match self {
             Self::Detach => "detach",
             Self::Upgrade => "upgrade",
+        }
+    }
+
+    /// What the user types for it.
+    pub(super) const fn key(self) -> &'static str {
+        match self {
+            Self::Detach => "^d",
+            Self::Upgrade => ":upgrade",
         }
     }
 }

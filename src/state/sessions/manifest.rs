@@ -746,8 +746,8 @@ pub struct Held {
     /// Each conversation saved by a name, claude's, with its agent and the
     /// directory the name is claude's in: a name is unique only within it.
     names: HashSet<(AgentKind, PathBuf, String)>,
-    /// Each directory an agent runs in, with its agent and codex home: a
-    /// resume with no conversation to name picks that agent's newest there.
+    /// Each directory an agent runs in, with its agent and codex home: which
+    /// conversation of that directory's it is in isn't always known.
     dirs: HashSet<(AgentKind, PathBuf, Option<PathBuf>)>,
 }
 
@@ -808,9 +808,9 @@ impl Held {
     }
 
     /// Whether resuming `tab` in `cwd` puts it in something held: the
-    /// conversation it saved, by uuid or by a name, or, with none saved, its
-    /// agent's newest in `cwd`, which an agent of that kind and codex home
-    /// running there may be in.
+    /// conversation it saved, by uuid or by a name, or, with none saved, one
+    /// only its command names (`zot -s NAME`), which an agent of that kind and
+    /// codex home running in `cwd` may be in.
     pub fn holds(&self, tab: &SavedTab, cwd: &Path) -> bool {
         let kind = tab.effective_kind();
         if tab.agent_session_id.is_none() {
@@ -851,12 +851,17 @@ pub fn parse_manifest(value: serde_json::Value) -> Option<Manifest> {
                 .iter()
                 .any(|v| version.as_u64() == Some(u64::from(*v))) =>
         {
-            serde_json::from_value::<Manifest>(value)
-                .ok()
-                .map(|m| Manifest {
+            serde_json::from_value::<Manifest>(value).ok().map(|m| {
+                let mut m = Manifest {
                     version: MANIFEST_VERSION,
                     ..m
-                })
+                };
+                let closed = m.closed_projects.iter_mut().map(|c| &mut c.project);
+                (m.projects.iter_mut().chain(closed))
+                    .flat_map(|p| &mut p.tabs)
+                    .for_each(SavedTab::names_no_jar_here_if_remote);
+                m
+            })
         }
         Some(_) => None,
     }
@@ -1025,7 +1030,7 @@ mod tests {
         held.add(&agent_tab("zot", None, None, "/w", None));
         assert!(
             held.holds(&zot, Path::new("/w")),
-            "zot's `--continue` would join it"
+            "it may be in the session zot's command names"
         );
     }
 
@@ -1077,6 +1082,7 @@ mod tests {
                     program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
                     copy_of: None,
                     built_by_spyc: false,
+                    remote: None,
                 })
                 .collect(),
             active_tab: 0,

@@ -35,14 +35,8 @@ pub(super) struct EventWriter {
 }
 
 impl App {
-    /// Start the writer, once `run` can wake the loop. A start error spyc
-    /// set before the loop ran is noted too.
+    /// Start the writer, once `run` can wake the loop.
     pub(super) fn start_event_log(&mut self) {
-        if let Some(flash) = self.state.flash.clone()
-            && matches!(flash.kind, super::FlashKind::Error)
-        {
-            self.state.note_error(&flash.text);
-        }
         let Some(root) = crate::state::state_root() else {
             return;
         };

@@ -23,6 +23,7 @@ pub mod listing;
 pub mod mount;
 pub mod read;
 pub mod scan;
+pub mod taking;
 pub mod tar_parts;
 pub mod write;
 pub mod zip_parts;

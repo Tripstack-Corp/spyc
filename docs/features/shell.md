@@ -291,7 +291,9 @@ a capture runs, as it is for a tab.
   pausing an over-eager build to focus on something else. Inside
   the task viewer, **`S`** and **`C`** are the shorthand
   equivalents. Paused tasks render as `[N⏸]` in the divider;
-  `:fg` on a paused task auto-resumes before re-attaching.
+  `:fg` on a paused task auto-resumes before re-attaching. A paused task
+  brought back after a detach, an `:upgrade` or a crash is still paused
+  and says so.
 - A task that completes while in the background fires a flash:
   `task #N: cmd — exit 0 (43s)`, or `— signal 9`, `— exit unknown`,
   `— jar lost`, `— jar unreachable` as it ended.
@@ -415,6 +417,9 @@ Each event says where it happened: its project, and the tab when a tab did
 it, numbered as the pane's tab bar numbers it (`web tab 2`). What a tab does
 shows that way on the status line too, so `web tab 2: claude finished` or
 `web tab 2: [mcp] created worktree …` says which agent it was.
+
+An error stays on the status line until it has been drawn once: a notice that
+comes in the same moment is in `:events` alone.
 
 - **`:events`** (or **`:log`**) opens the log in the pager, newest last: the
   time, where it happened, what happened (an error in red), then, dimmed, the

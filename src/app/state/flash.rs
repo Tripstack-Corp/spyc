@@ -5,11 +5,20 @@ use super::{AppState, EventKind, Origin, ProjectId};
 use crate::app::{FlashKind, FlashMessage};
 
 impl FlashMessage {
-    pub const fn error(text: String) -> Self {
+    const fn new(text: String, kind: FlashKind) -> Self {
         Self {
             text,
-            kind: FlashKind::Error,
+            kind,
+            drawn: false,
         }
+    }
+
+    pub const fn error(text: String) -> Self {
+        Self::new(text, FlashKind::Error)
+    }
+
+    const fn is_error(&self) -> bool {
+        matches!(self.kind, FlashKind::Error)
     }
 }
 
@@ -29,10 +38,33 @@ impl AppState {
         })
     }
 
+    /// Put `flash` on the flash line, as everything that flashes does. An error
+    /// stays there until a frame has shown it: a notice that comes in the same
+    /// pass isn't shown (#2677). The next error takes its place at once.
+    pub fn raise(&mut self, flash: FlashMessage) {
+        let unseen = |shown: &FlashMessage| shown.is_error() && !shown.drawn;
+        if flash.is_error() || !self.flash.as_ref().is_some_and(unseen) {
+            self.flash = Some(flash);
+        }
+    }
+
+    /// A frame was written with the flash in it.
+    pub const fn note_flash_drawn(&mut self) {
+        if let Some(flash) = &mut self.flash {
+            flash.drawn = true;
+        }
+    }
+
     /// Flash `text`, and note it in the session's event log (`:events`),
     /// where it stays after the flash is gone. A tab's flash says which.
     pub fn flash_info<S: Into<String>>(&mut self, text: S) {
         self.flash_noted(EventKind::Info, text.into());
+    }
+
+    /// Flash `text`, and note `kept` in the session's event log in its place:
+    /// what is shown may say more than is kept.
+    pub fn flash_info_noting(&mut self, text: String, kept: &str) {
+        self.flash_as(EventKind::Info, text, kept);
     }
 
     /// Flash `text` as an error, and note it in the session's event log.
@@ -41,23 +73,25 @@ impl AppState {
     }
 
     fn flash_noted(&mut self, kind: EventKind, text: String) {
-        let origin = self.origin();
-        self.events.note(kind, &text, &origin);
-        self.flash = Some(FlashMessage {
-            text: origin.flashed(text),
-            kind: match kind {
-                EventKind::Info => FlashKind::Info,
-                EventKind::Error => FlashKind::Error,
-            },
-        });
+        let kept = text.clone();
+        self.flash_as(kind, text, &kept);
     }
 
-    /// Whether the flash is an error. A notice that can wait, waits while it is:
-    /// it may come in the pass that raised the error, before a frame has drawn it.
+    fn flash_as(&mut self, kind: EventKind, text: String, kept: &str) {
+        let origin = self.origin();
+        self.events.note(kind, kept, &origin);
+        let kind = match kind {
+            EventKind::Info => FlashKind::Info,
+            EventKind::Error => FlashKind::Error,
+        };
+        self.raise(FlashMessage::new(origin.flashed(text), kind));
+    }
+
+    /// Whether the flash is an error. A notice that can wait for a key, rather
+    /// than only until the error has been drawn ([`Self::raise`]), waits while
+    /// it is.
     pub fn error_shows(&self) -> bool {
-        self.flash
-            .as_ref()
-            .is_some_and(|flash| matches!(flash.kind, FlashKind::Error))
+        self.flash.as_ref().is_some_and(FlashMessage::is_error)
     }
 
     /// Note an event of the session's life in its log without flashing it.
@@ -87,10 +121,7 @@ impl AppState {
     /// Flash a hint about what the user just did (where focus went), which
     /// tells the session's log nothing: it isn't noted.
     pub fn flash_hint<S: Into<String>>(&mut self, text: S) {
-        self.flash = Some(FlashMessage {
-            text: text.into(),
-            kind: FlashKind::Info,
-        });
+        self.raise(FlashMessage::new(text.into(), FlashKind::Info));
     }
 
     /// Announce work that is starting, to be replaced or cleared when it lands.
@@ -99,10 +130,8 @@ impl AppState {
     /// replaces it — so an in-flight message left behind by a completion that had
     /// nothing to say goes on claiming the work is still running.
     pub fn flash_progress<S: Into<String>>(&mut self, text: S) {
-        self.flash = Some(FlashMessage {
-            text: text.into(),
-            kind: FlashKind::Progress(self.active),
-        });
+        let kind = FlashKind::Progress(self.active);
+        self.raise(FlashMessage::new(text.into(), kind));
     }
 
     /// Drop the active project's in-flight message now that its operation has

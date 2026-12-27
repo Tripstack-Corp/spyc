@@ -67,7 +67,8 @@ the full list:
 - symlinks that point out of the archive, in a compressed tar
 - duplicate names: spyc shows the last member of that name, the one an extraction
   would leave
-- names that differ only by case
+- names that differ only by case or by how an accent is composed (each is still its
+  own file)
 - encrypted members
 - damaged members. A `.tar` that is damaged part of the way, or cut short, is
   listed up to that place. spyc doesn't open a damaged `.tar.gz` or `.tar.zst`.
@@ -91,6 +92,26 @@ the full list:
 - `:filetype` and `L` report on members.
 
 Each of these extracts what it needs first, and nothing else.
+
+If some members can't be read, the others are still yanked. spyc says how many
+weren't, names the first and says why.
+
+### Copy a folder
+
+`c` on a folder, or with several rows picked, copies everything the archive lists
+there, as it is now:
+
+- a member you edited comes with your edit
+- a member you renamed comes under its new name
+- a file you brought in comes too
+- a member you removed doesn't
+
+`y` takes files only.
+
+If a member can't come, such as an encrypted one or one with an unsafe name, spyc
+copies the rest. It names what it didn't copy: `1 of 12 files not copied:
+in/key.txt (encrypted or unsupported compression)`. When the archive is damaged,
+or spyc cut its index short, spyc says that some of the folder may be missing.
 
 The inventory remembers a yanked member by its path inside the archive, such as
 `pkg.zip/src/main.rs`. So the member's row shows as taken, and yanking it again
@@ -170,7 +191,7 @@ rename. What was written isn't pending any more.
 You can write or discard changes from outside the archive too. spyc takes the
 archive under the cursor if it has changes, which is when its row shows `~`.
 Otherwise it takes the only archive with changes. When several have changes, it
-doesn't guess.
+doesn't guess: it names them, and you put the cursor on the one you mean.
 
 ### While a write runs
 

@@ -64,13 +64,13 @@ Full reference: [Browsing files](docs/features/browsing.md).
 
 ## The agent pane
 
-The bottom of the screen is a full terminal, running `claude` by default, with as many tabs as you open. Each agent tab carries an activity dot saying whether the agent is working, needs you, failed, or is done, and any program can set its tab's dot with OSC 7501. `^a z` zooms, `^a F` forks the conversation into a new tab, `^z` suspends a tab's program, `^a s` sends the selection to it, `^a v` scrolls back through its output or timestamped transcript, and `^a u` labels printed URLs, paths and SHAs to yank or open. Each tab's program runs in a jar outliving spyc (see `spyc --jars`). `:remote connect` readies an ssh host.
+The bottom of the screen is a full terminal, running `claude` by default, with as many tabs as you open. Each agent tab carries an activity dot saying whether the agent is working, needs you, failed, or is done, and any program can set its tab's dot with OSC 7501. `^a z` zooms, `^a F` forks the conversation into a new tab, `^z` suspends a tab's program, `^a s` sends the selection to it, `^a v` scrolls back through its output or timestamped transcript, and `^a u` labels printed URLs, paths and SHAs to yank or open. Each tab's program runs in a jar outliving spyc (see `spyc --jars`). `:tab @host` runs one over ssh.
 
 Full reference: [The agent pane](docs/features/pane.md).
 
 ## Agents and MCP
 
-Every agent spyc launches reaches spyc's MCP server: tools to read the user's view, drive the file list, search, read git in-process, manage worktrees and report the agent's status. `spyc --install-skill` installs a guide that teaches an agent those tools. `:agent hud` shows a strip of the agent's own session facts below its pane, `^a g` lists the images an agent actually received, and `^a t` pages an `agy` tab's thinking history.
+Every agent spyc launches reaches spyc's MCP server: tools to read the user's view, drive the file list, search, read git in-process, manage worktrees and report the agent's status. `spyc --install-skill` installs a guide that teaches an agent those tools. A strip below its pane shows an agent's session facts (`:agent hud off`), `^a g` lists the images an agent actually received, and `^a t` pages an `agy` tab's thinking history.
 
 Full reference: [Agents and MCP](docs/features/agents.md).
 

@@ -92,6 +92,7 @@ fn a_worktrees_removal_is_answered_once_its_column_is_home() {
                 mutated: true,
                 open_path: None,
                 removed: Some(sub),
+                leave_for: None,
                 created_path: None,
             },
             completion: WorktreeCompletion::Mcp(reply),

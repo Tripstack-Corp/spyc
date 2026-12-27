@@ -8,7 +8,10 @@
 //! names what it started (#1792), and `^a x` closes the tab. One refused beside
 //! what the tab's program left started nothing, and `^a R` starts the tab once
 //! that has gone (#1910); one that failed before it looked leaves the program
-//! for `^a R` to look for (#2494).
+//! for `^a R` to look for (#2494). A start's stand-in is replaced once the
+//! start is over, whatever came of it: left there, the tab would read as
+//! starting for good. So the stand-in of one that failed needs no thread
+//! (#2698).
 //!
 //! A live tab whose jar ended this spyc's lease, as a spyc stopped past its
 //! jars' deadline finds, is taken back the same way: it stays labelled
@@ -36,7 +39,7 @@ use std::path::{Path, PathBuf};
 
 use crate::pane::earlier::Earlier;
 use crate::pane::jar;
-use crate::pane::tabs::{AsGiven, StartEnv};
+use crate::pane::tabs::StartEnv;
 use crate::state::sessions::SavedTab;
 
 use super::landing::spawn_worker;
@@ -44,16 +47,20 @@ use super::state::ProjectId;
 use super::{App, Pane, Wake};
 
 mod codex;
+mod far;
 mod held;
 mod in_flight;
+mod landed;
 mod left;
+mod left_running;
 mod still_there;
-mod store_wait;
+pub(super) mod store_wait;
 mod taking;
 mod unseen;
 
 pub(super) use codex::note_codex_launch;
 use held::held_by_its_saves_jar;
+use landed::{settle_landed_tab, size_landed_tab, stand_in_of, taken_back_note};
 use taking::{SeesItsExit, Taking, carry_over};
 use unseen::{
     LastJar, failed_start, left_behind, refused_at, refused_beside, restored_beside_survivors,
@@ -265,19 +272,24 @@ impl JarredLaunch {
             }
             Taking::Start { .. } | Taking::Retake(..) => {}
         }
-        if !taking.takes_back(tab, place.as_ref()) {
+        let waiting = if taking.takes_back(tab, place.as_ref()) {
+            None
+        } else {
+            crate::pause::at("start.looks");
             earlier
                 .shown_ended()
                 .map_err(|e| said(e.into(), LastJar::at(asked.as_deref(), jar_process)))?;
             watch.found_ended();
-        }
+            let marks = || jar::start_mark::mark_waiting(place.as_ref(), &self.forget, Some(watch));
+            matches!(taking, Taking::Start { .. }).then(marks).flatten()
+        };
         let spec = jar_spec(taking, place.as_ref(), tab, watch)?;
         let env: Vec<(&str, &str)> = self
             .extra_env
             .iter()
             .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect();
-        Pane::launch(
+        let pane = Pane::launch(
             crate::pane::Launch {
                 command: &self.command,
                 rows: self.rows,
@@ -296,7 +308,10 @@ impl JarredLaunch {
             },
             wake,
         )
-        .map_err(|e| said(e, LastJar::at(asked.as_deref(), jar_process)))
+        .map_err(|e| said(e, LastJar::at(asked.as_deref(), jar_process)));
+        // Its own mark says more by now, or nothing was begun.
+        drop(waiting);
+        pane
     }
 }
 
@@ -532,7 +547,7 @@ impl App {
         for (project, tab) in &lapsed {
             self.retake_tab(*project, tab);
         }
-        !lapsed.is_empty()
+        self.retake_stalled_tabs() || !lapsed.is_empty()
     }
 
     /// Take back the jar of `project`'s tab `tab`, its pane in a stand-in's
@@ -644,6 +659,12 @@ impl App {
                 .forget
                 .asks(socket.clone().unwrap_or_else(|| self.own_socket(tab)));
             launch.forget.goes_by(launch.earlier);
+            if let Some(saved) = taking.restored() {
+                launch.forget.restores(saved.jar_program);
+            }
+        }
+        if taking.only_takes_back() {
+            launch.forget.takes_back_only();
         }
         // The jar as the record names it, or as the replaced tab's own
         // connection reaches it, read as the restart takes that connection
@@ -655,6 +676,7 @@ impl App {
         let retake = matches!(taking, Taking::Retake(..));
         let kept = launch.kept;
         let (jarred, watch) = jar::starting_watched(taking.note(), socket.as_deref(), size);
+        self.may_keep_its_agents_size(&watch, &launch.command);
         // What the tab knew of its program (#1582). A retake's tab keeps its own.
         let replaced = match &taking {
             Taking::Start {
@@ -737,9 +759,11 @@ impl App {
 
     /// Put each landed pane in its tab's place. Whether any landed.
     pub(crate) fn apply_pane_starts(&mut self) -> bool {
+        let left = self.runtime.left_running.drain();
+        let said = self.say_what_was_left(left);
         let landed = self.runtime.pane_starts.drain();
         if landed.is_empty() {
-            return false;
+            return said;
         }
         let tabs: Vec<String> = landed.iter().map(|start| start.tab.clone()).collect();
         for start in landed {
@@ -754,7 +778,9 @@ impl App {
                 self.end_unwanted_start(start.pane, start.left);
             }
         }
+        self.far_question_outdated(&tabs);
         self.remake_links(&tabs);
+        self.say_landed_fresh();
         for note in crate::pane::jar::take_token_notes() {
             self.state.flash_info(note);
         }
@@ -811,14 +837,13 @@ impl App {
                     "tab {} didn't start: {e:#}",
                     entry.info.shown_label()
                 ));
-                match failed_start(
-                    e,
-                    &entry.pane,
-                    kept,
-                    (socket.as_deref(), process, retake),
-                    size,
-                    wake,
-                ) {
+                let stand_in = if let Some(far) = &entry.info.far {
+                    far::failed(&e, far, size, wake)
+                } else {
+                    let had = (socket.as_deref(), process, retake);
+                    failed_start(e, &entry.pane, kept, had, size, wake)
+                };
+                match stand_in {
                     Ok(pane) => pane,
                     Err(e) => {
                         self.state.flash_error(format!("pane: {e:#}"));
@@ -827,40 +852,48 @@ impl App {
                 }
             }
         };
-        let _ = pane.resize(size.0, size.1);
+        size_landed_tab(&mut entry.info, &mut pane, &start, size);
         // What the tab's start says once it has started the program.
-        let ran = started && !pane.detached() && !pane.adopted();
+        let ran = started
+            && !pane.detached()
+            && !pane.adopted()
+            && (entry.info.far.is_none() || pane.jarred());
         let notes = std::mem::take(&mut entry.info.when_started);
+        let last = entry.info.last_program.take().filter(|_| ran);
+        let counts = ran && std::mem::take(&mut entry.info.counts_if_started);
+        let kind = entry.info.launched_agent().kind();
         let adopted = pane.adopted();
         if adopted {
-            self.state.note_event(&format!(
-                "{}: taken back from its jar",
-                crate::pane::tabs::shown_label(&crate::pane::tabs::strip_exit_suffix(
-                    entry.info.label.as_given(AsGiven::TakenBackNote)
-                ))
-            ));
+            self.state.note_event(&taken_back_note(&entry.info));
         }
         settle_landed_tab(&mut entry.info, &pane, started);
         super::project_move::land_carried_status(&mut entry.info, adopted);
+        super::project_move::land_carried_session(&mut entry.info, adopted);
         let mut pane = pane;
         // SPYC-TRAP(jar-unreached-exit): nothing else says that this jar ended.
         pane.host.watch_unreached_jar(exit_wake);
-        pane.carry_held_input(entry.pane.take_held_input());
+        if entry.info.far.is_none() || pane.jarred() {
+            pane.carry_held_input(entry.pane.take_held_input());
+        } else if let Some(said) = far::not_sent(&entry.pane, &pane) {
+            self.state.flash_error(said);
+        }
         let stand_in = std::mem::replace(&mut entry.pane, pane);
+        let start = stand_in.host.forget.clone();
         stand_in.shutdown_detached(END_WAIT, A_CLOSED_TAB.into(), self.closes());
-        self.runtime.jar_takes += u64::from(adopted);
+        self.runtime.autosave.jar_takes += u64::from(adopted);
         self.view.needs_full_repaint = true;
-        for (note, flash) in notes.into_iter().filter(|_| ran) {
-            if flash {
-                self.state.flash_info(note);
-            } else {
-                self.state.note_event(&note);
-            }
+        if counts {
+            self.landed_fresh(kind);
+        }
+        if ran {
+            self.say_started(&tab, notes, last.as_ref());
         }
         if let Some(why) = unusable
             && !retake
         {
             self.tab_has_no_usable_jar(project, tab, (socket, process), &why);
+        } else if start.owes_a_restart() {
+            self.restart_as_asked(&tab);
         }
     }
 }
@@ -904,40 +937,6 @@ const END_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 const A_CLOSED_TAB: &str = "a tab closed as it started";
 /// A tab whose jar ended spyc's lease, its old connection put away.
 const A_LAPSED_TAB: &str = "a tab taken back";
-
-/// The tab in `tabs` that the start `start` of tab `tab` lands in: its
-/// stand-in, never just the first of that id, or a start another tab of its id
-/// comes before would be ended as a closed tab's.
-fn stand_in_of<'a>(
-    tabs: &'a mut crate::pane::PaneTabs,
-    tab: &str,
-    start: &jar::Watch,
-) -> Option<&'a mut crate::pane::TabEntry> {
-    (tabs.tabs_mut().iter_mut()).find(|e| e.info.id == tab && e.pane.stands_in_for(start))
-}
-
-/// The tab's state, for the pane that took its stand-in's place: a program
-/// taken back, or left to another spyc, is in its conversation already and
-/// gets no `/resume`; one started now gets it once its banner has settled.
-fn settle_landed_tab(info: &mut crate::pane::tabs::TabInfo, pane: &Pane, started: bool) {
-    use crate::pane::tabs::PendingResumeSend;
-    info.label =
-        crate::pane::tabs::strip_exit_suffix(info.label.as_given(AsGiven::LandedTabUnmarked))
-            .into();
-    if !started || pane.adopted() || pane.detached() {
-        info.pending_resume_send = None;
-    } else if let Some(PendingResumeSend::Text { after, .. }) = &mut info.pending_resume_send {
-        *after = std::time::Instant::now() + super::RESTORE_BANNER_SETTLE;
-    }
-    if info.launched_agent().kind() == crate::state::sessions::AgentKind::Codex
-        && info.codex_home.is_none()
-    {
-        info.codex_home = pane
-            .host
-            .launch_environment()
-            .and_then(|env| crate::agent::codex_home::from_launch(&env, &info.cwd));
-    }
-}
 
 impl App {
     /// Note in the session's log that the active project's tab `tab`

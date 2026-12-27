@@ -65,6 +65,23 @@ pub fn in_repo(dir: &Path) -> bool {
     gix::discover(dir).is_ok()
 }
 
+/// The main checkout of the repository whose shared git directory is
+/// `common_dir`, and its folder. `None` for a bare repository.
+fn main_of(common_dir: &Path) -> Option<(gix::Repository, PathBuf)> {
+    let main = gix::open(common_dir).ok()?;
+    let workdir = main.workdir()?.to_path_buf();
+    Some((main, workdir))
+}
+
+/// The folder of the main checkout of the repository `dir` is in. `None` with
+/// none on disk, as in a bare repository.
+pub fn main_checkout(dir: &Path) -> Option<PathBuf> {
+    let repo = gix::discover(dir).ok()?;
+    let common_dir = std::fs::canonicalize(repo.common_dir()).ok()?;
+    let (_, workdir) = main_of(&common_dir)?;
+    workdir.is_dir().then_some(workdir)
+}
+
 /// List the repo's worktrees, MAIN first then linked ones (matching
 /// `git worktree list --porcelain` ordering so the "← current" marker in
 /// `git_state.rs` lines up). `None` if `dir` isn't inside a repository.
@@ -84,10 +101,7 @@ pub fn list(dir: &Path) -> Option<Vec<Worktree>> {
     // Canonicalize first — gix can hand back a CWD-relative `common_dir`.
     let common_dir = std::fs::canonicalize(repo.common_dir())
         .unwrap_or_else(|_| repo.common_dir().to_path_buf());
-    match gix::open(&common_dir)
-        .ok()
-        .and_then(|main| main.workdir().map(|w| (main.clone(), w.to_path_buf())))
-    {
+    match main_of(&common_dir) {
         Some((main, workdir)) => worktrees.push(Worktree {
             path: workdir,
             head: head_short(&main),

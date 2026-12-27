@@ -1,5 +1,8 @@
-//! The opt-in pane strip preference; collection is owned by its visible consumer.
+//! The pane strip's preference; collection is owned by its visible consumer.
 
+use std::path::Path;
+
+use serde::de::{Deserializer, Error, Unexpected, Visitor};
 use serde::{Deserialize, Serialize};
 
 pub const HUD_STALE_AFTER_SECS: i64 = 60;
@@ -7,9 +10,9 @@ pub const HUD_STALE_AFTER_SECS: i64 = 60;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentHudMode {
-    #[default]
     Off,
     Compact,
+    #[default]
     Full,
 }
 
@@ -30,6 +33,32 @@ impl AgentHudMode {
             _ => None,
         }
     }
+}
+
+/// A config file's `agent_hud`. Any other value, `false` as much as a typo,
+/// fails with the words there are.
+pub(super) fn in_file<'de, D: Deserializer<'de>>(d: D) -> Result<Option<AgentHudMode>, D::Error> {
+    struct Word;
+    impl Visitor<'_> for Word {
+        type Value = AgentHudMode;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(r#""off", "compact" or "full""#)
+        }
+        fn visit_str<E: Error>(self, word: &str) -> Result<AgentHudMode, E> {
+            AgentHudMode::parse(word).ok_or_else(|| E::invalid_value(Unexpected::Str(word), &self))
+        }
+    }
+    d.deserialize_any(Word).map(Some)
+}
+
+/// The mode the config file at `path` names, though the rest of it may be
+/// wrong. `None` for a file that isn't TOML.
+pub(super) fn named_in(path: &Path) -> Option<AgentHudMode> {
+    if !path.is_file() {
+        return None;
+    }
+    let file: toml::Table = std::fs::read_to_string(path).ok()?.parse().ok()?;
+    AgentHudMode::parse(file.get("pane")?.get("agent_hud")?.as_str()?)
 }
 
 /// How the strip says when a plan window resets.
@@ -66,36 +95,54 @@ mod tests {
     }
 
     #[test]
-    fn agent_hud_is_off_by_default_and_only_home_can_enable_it() {
+    fn agent_hud_is_full_by_default_and_only_your_own_files_decide() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home.toml");
         let project = dir.path().join("project.toml");
-        assert_eq!(Config::default().pane.agent_hud, AgentHudMode::Off);
-        std::fs::write(&home, "[pane]\nagent_hud = 'full'\n").unwrap();
+        assert_eq!(AgentHudMode::default(), AgentHudMode::Full);
+        assert_eq!(Config::default().pane.agent_hud, None);
+        std::fs::write(&home, "[pane]\nagent_hud = 'compact'\n").unwrap();
         std::fs::write(
             &project,
             "[pane]\nagent_hud = 'off'\npreview_pasted_images = false\n",
         )
         .unwrap();
         let mut config = Config::load_layered(Some(&home), &project).unwrap();
-        assert_eq!(config.pane.agent_hud, AgentHudMode::Full);
+        assert_eq!(config.pane.agent_hud, Some(AgentHudMode::Compact));
         assert!(
             !config.pane.preview_pasted_images,
             "ordinary pane preferences still merge"
         );
         assert_eq!(
             Config::load_layered(None, &project).unwrap().pane.agent_hud,
-            AgentHudMode::Off
+            None,
+            "a repo can't turn the default off"
         );
         std::fs::write(&project, "[pane]\nagent_hud = 'full'\n").unwrap();
+        std::fs::write(&home, "[pane]\nagent_hud = 'off'\n").unwrap();
         assert_eq!(
-            Config::load_layered(None, &project).unwrap().pane.agent_hud,
-            AgentHudMode::Off
+            Config::load_layered(Some(&home), &project)
+                .unwrap()
+                .pane
+                .agent_hud,
+            Some(AgentHudMode::Off),
+            "nor on"
         );
-        std::fs::write(&home, "[pane]\nagent_hud = 'compact'\n").unwrap();
+        std::fs::write(&home, "[pane]\nagent_hud = 'full'\n").unwrap();
         config.load_one(&home, Trust::Trusted).unwrap();
-        assert_eq!(config.pane.agent_hud, AgentHudMode::Compact);
-        std::fs::write(&home, "[pane]\nagent_hud = 'typo'\n").unwrap();
-        assert!(Config::load_layered(Some(&home), &project).is_err());
+        assert_eq!(config.pane.agent_hud, Some(AgentHudMode::Full));
+        for (value, named) in [("'typo'", "typo"), ("false", "false"), ("4", "4")] {
+            std::fs::write(&home, format!("[pane]\nagent_hud = {value}\n")).unwrap();
+            let said = Config::load_layered(Some(&home), &project).unwrap_err();
+            let said = format!("{said:#}");
+            // Past the line it quotes, which has the value too.
+            let said = said.lines().last().unwrap_or_default();
+            assert!(
+                [named, "off", "compact", "full"]
+                    .iter()
+                    .all(|w| said.contains(w)),
+                "it names the value and the ones there are: {said}"
+            );
+        }
     }
 }

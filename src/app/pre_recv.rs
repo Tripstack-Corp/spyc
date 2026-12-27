@@ -296,15 +296,30 @@ impl App {
 
         // Each tab's jar told what it holds, where that changed.
         self.settle_jar_info();
+        if self.settle_stopped_programs() {
+            ctx.draw.mark(3);
+        }
 
         // A tab with no usable jar, its offer held while another prompt was
-        // open (`app::jarless`), and an agent to wire, held the same way.
-        if self.offer_jarless() | self.offer_older_upgrade() | self.offer_waiting_wiring() {
+        // open (`app::jarless`), an agent to wire and the questions a worker's
+        // look came to, held the same way.
+        if self.offer_jarless()
+            | self.offer_older_upgrade()
+            | self.offer_waiting_wiring()
+            | self.offer_take_session()
+        {
             ctx.draw.mark(3);
         }
         // Jars no spyc owns: looked for once startup settles, and offered once
         // nothing else is asked (`app::orphan_jars`).
         if self.settle_orphan_jars() | self.offer_orphan_jars() {
+            ctx.draw.mark(3);
+        }
+
+        // A `^d`, `:upgrade` or another spyc's request that waited for a tab to
+        // start goes on, after the questions above, which are answered first
+        // (`app/detach/start_wait.rs`).
+        if self.settle_start_wait(now_pre, ctx) {
             ctx.draw.mark(3);
         }
 
@@ -327,6 +342,7 @@ impl App {
         if self.settle_store_wait(now_pre, ctx) {
             ctx.draw.mark(3);
         }
+        self.settle_upgrade_answer(ctx);
 
         // The running tabs' SSH-agent links, made again twice a day. Nothing
         // to draw.

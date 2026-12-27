@@ -28,6 +28,7 @@ use crate::state::private;
 use print::Origin;
 
 pub mod print;
+pub mod take_out;
 
 /// An indexed archive, plus what was odd about it.
 #[derive(Debug)]
@@ -87,6 +88,9 @@ fn index_zip(archive: &Path, mut builder: IndexBuilder) -> Result<Indexed> {
         // not decompress — the reason indexing a multi-gigabyte zip is instant.
         let Ok(member) = zip.by_index_raw(i) else {
             unread += 1;
+            if let Some(Ok(name)) = zip.name_for_index(i) {
+                builder.leave_out(&name, "its record can't be read");
+            }
             print.add_unreadable();
             continue;
         };
@@ -95,6 +99,8 @@ fn index_zip(archive: &Path, mut builder: IndexBuilder) -> Result<Indexed> {
         // reads a non-UTF-8 name as CP437, which maps every byte, so a name it
         // refuses is one nothing could decode.
         let Ok(name) = member.name().map(String::from) else {
+            let name = String::from_utf8_lossy(member.name_raw()).into_owned();
+            builder.leave_out(&name, "its name can't be read");
             builder.facts.empty_names += 1;
             continue;
         };
@@ -168,7 +174,10 @@ fn index_tar(archive: &Path, mut builder: IndexBuilder) -> Result<Indexed> {
         let offset = entry.raw_file_position();
         let locator = Locator::TarData { offset };
         let (name, draft) = tar_draft(&mut entry, locator, &mut builder.facts);
-        let Some(draft) = draft else { continue };
+        let Some(draft) = draft else {
+            builder.leave_out(&name, unmodelled(&entry));
+            continue;
+        };
         if builder.push(&name, draft) == Pushed::Full {
             to_the_end = false;
             break;
@@ -245,7 +254,10 @@ pub fn stream_mount_telling(
             (builder.carry_unlisted(), None)
         } else {
             let (name, draft) = tar_draft(&mut entry, Locator::Staged, &mut builder.facts);
-            let Some(draft) = draft else { continue };
+            let Some(draft) = draft else {
+                builder.leave_out(&name, unmodelled(&entry));
+                continue;
+            };
             (builder.push(&name, draft.clone()), Some(draft))
         };
         let (staged, draft) = match (pushed, draft) {
@@ -719,6 +731,18 @@ pub(super) fn tar_draft<R: Read>(
         readable: true,
     };
     (name, Some(draft))
+}
+
+/// What a member [`tar_draft`] has no draft of is.
+fn unmodelled<R: Read>(entry: &tar::Entry<'_, R>) -> &'static str {
+    let entry_type = entry.header().entry_type();
+    if entry_type.is_hard_link() {
+        "a hard link"
+    } else if entry_type.is_file() || entry_type.is_gnu_sparse() {
+        "a sparse file"
+    } else {
+        "neither a file nor a folder"
+    }
 }
 
 /// Where member `inner` may be written under `staging_root`, or an error naming

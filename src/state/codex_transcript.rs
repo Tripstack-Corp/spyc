@@ -81,18 +81,6 @@ pub fn resume_uuid_from_command(command: &str) -> Option<String> {
         .filter(|id| crate::state::sessions::is_uuid(id))
 }
 
-/// True when `command` resumes a codex session without naming it — `resume
-/// --last`, or a spyc restore whose session id was never captured. These are
-/// the only codex tabs Signal 1 cannot pin: `codex resume <UUID>` carries its
-/// identity, and a fresh `codex` writes a rollout that postdates the pane.
-pub fn is_resume_without_id(command: &str) -> bool {
-    crate::agent::codex_command::resume_selector(command).is_some_and(|selection| {
-        selection
-            .selector
-            .is_none_or(|id| !crate::state::sessions::is_uuid(&id))
-    })
-}
-
 /// Find the rollout whose filename embeds `uuid` (codex names files
 /// `rollout-<ts>-<uuid>.jsonl`, and the uuid is unique).
 pub(super) fn find_rollout_by_uuid(sessions_dir: &Path, uuid: &str) -> Option<PathBuf> {
@@ -125,8 +113,9 @@ fn uuid_from_rollout_path(path: &Path) -> Option<String> {
     crate::state::sessions::is_uuid(uuid).then(|| uuid.to_string())
 }
 
-/// Snapshot every rollout's `(uuid, cwd, start)` for session pinning. Heavy IO
-/// (reads each file's first line) — call OFF the loop (`codex_pin`'s worker).
+/// Snapshot every rollout's `(uuid, cwd, start)` for session pinning, but a
+/// sub-agent's, which is no tab's. Heavy IO (reads each file's first line) —
+/// call OFF the loop (`codex_pin`'s worker).
 pub fn scan_rollout_metas(home: &Path) -> Vec<RolloutMeta> {
     let sessions_dir = crate::agent::codex_home::sessions(home);
     let mut out = Vec::new();
@@ -134,7 +123,11 @@ pub fn scan_rollout_metas(home: &Path) -> Vec<RolloutMeta> {
         let Some(uuid) = uuid_from_rollout_path(&path) else {
             continue;
         };
-        if let Some((cwd, started_secs)) = read_session_meta(&path) {
+        let meta = read_session_meta(&path).filter(|meta| !meta.sub_agent);
+        if let Some(SessionMeta {
+            cwd, started_secs, ..
+        }) = meta
+        {
             let mtime_secs = file_mtime_secs(&path).unwrap_or(0);
             out.push(RolloutMeta {
                 uuid,
@@ -185,10 +178,18 @@ fn rollout_files(sessions_dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Read the first line of a rollout file (the `session_meta`) and
-/// return `(cwd, started_at_secs)`. Returns `None` if the file is
-/// empty, unreadable, or the first line isn't a session_meta.
-fn read_session_meta(path: &Path) -> Option<(String, u64)> {
+/// A rollout's first line.
+struct SessionMeta {
+    cwd: String,
+    started_secs: u64,
+    /// Whether another conversation began it: `/review`, or an agent it
+    /// spawned. A `source` spyc doesn't know is an ordinary conversation's.
+    sub_agent: bool,
+}
+
+/// Read the first line of a rollout file (the `session_meta`). `None` if the
+/// file is empty, unreadable, or the first line isn't a session_meta.
+fn read_session_meta(path: &Path) -> Option<SessionMeta> {
     use std::io::BufRead;
     let file = std::fs::File::open(path).ok()?;
     let mut first = String::new();
@@ -203,7 +204,11 @@ fn read_session_meta(path: &Path) -> Option<(String, u64)> {
         .as_str()
         .and_then(crate::state::sessions::parse_iso8601_to_epoch_secs)
         .unwrap_or(0);
-    Some((cwd, started_secs))
+    Some(SessionMeta {
+        cwd,
+        started_secs,
+        sub_agent: payload["source"].get("subagent").is_some(),
+    })
 }
 
 /// Parse a codex rollout JSONL file into styled pager lines, in
@@ -433,19 +438,5 @@ mod tests {
             None
         );
         assert_eq!(uuid_from_rollout_path(Path::new("/x/notes.txt")), None);
-    }
-
-    /// `is_resume_without_id` is what selects the mode, so pin the classification
-    /// the ranking depends on.
-    #[test]
-    fn resume_classification_drives_the_ranking_mode() {
-        assert!(is_resume_without_id("codex resume --last"));
-        assert!(is_resume_without_id("codex resume"));
-        assert!(!is_resume_without_id("codex"));
-        // A named resume carries its identity, so Signal 1 pins it and Signal 2's
-        // mode never matters — but it must not classify as resume-without-id.
-        assert!(!is_resume_without_id(
-            "codex resume 019df582-fc65-7863-b349-f5c6f691f71c"
-        ));
     }
 }

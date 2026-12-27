@@ -633,9 +633,11 @@ fn hooks_on_bang_leaves_a_shell_tab_running_claude_alone() {
                 "hooks installed in user scope"
             );
             assert!(!dir.join(".claude").exists(), "nothing in the project");
+            // The status line keeps an install that partly failed.
+            app.settle_events();
+            let mut events = app.state.events.iter();
             assert!(
-                app.flash_text()
-                    .is_some_and(|f| f.contains("isn't restarted")),
+                events.any(|e| e.text.contains("isn't restarted")),
                 "{:?}",
                 app.flash_text()
             );

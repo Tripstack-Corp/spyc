@@ -19,7 +19,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use portable_pty::{PtySize, native_pty_system};
+use portable_pty::PtySize;
 use spyc_jar::client::Client;
 use spyc_jar::proto::{Msg, Role};
 
@@ -34,7 +34,7 @@ mod test_programs;
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
-use fork_lock::{Fork, pty_command, spawn_on};
+use fork_lock::{Fork, openpty_unforked, pty_command, spawn_on};
 
 #[path = "common/ssh_host.rs"]
 mod ssh_host;
@@ -161,14 +161,13 @@ struct Attached {
 impl Attached {
     /// The attach client on the jar at `socket`, `token_file` its token.
     fn start(socket: &Path, token_file: &Path) -> Self {
-        let pair = native_pty_system()
-            .openpty(PtySize {
-                rows: 24,
-                cols: 80,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .unwrap();
+        let pair = openpty_unforked(PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .unwrap();
         let keys = pair.master.take_writer().unwrap();
         let mut cmd = pty_command(env!("CARGO_BIN_EXE_spyc-jar"));
         cmd.arg("attach");

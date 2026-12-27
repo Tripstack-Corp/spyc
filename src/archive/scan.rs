@@ -27,7 +27,7 @@ pub struct IndexFacts {
     pub duplicates: usize,
     /// Directories the archive omitted and we synthesized.
     pub implied_dirs: usize,
-    /// Members that differ from another only by case.
+    /// Members that differ from another only by case or by how an accent is composed.
     pub case_collisions: usize,
     /// zip members we can't decrypt.
     pub encrypted: usize,
@@ -222,7 +222,7 @@ pub fn warnings(facts: &IndexFacts, index: &ArchiveIndex) -> Vec<String> {
     }
     if facts.case_collisions > 0 {
         out.push(format!(
-            "{} member(s) differ only by case",
+            "{} member(s) differ only by case or an accent's form",
             facts.case_collisions
         ));
     }
@@ -394,6 +394,7 @@ mod tests {
         let notes = warnings(&facts, &index);
         // Empty + NUL names share a line; implied dirs are normal and silent.
         assert_eq!(notes.len(), 14, "{notes:#?}");
+        assert!(notes.iter().any(|n| n.contains("damaged")));
         assert!(notes.iter().any(|n| n.contains("traversal")));
         assert!(notes.iter().any(|n| n.contains("unusable name")));
         assert!(notes.iter().any(|n| n.contains("reserved")));

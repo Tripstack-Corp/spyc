@@ -347,7 +347,7 @@ fn write_zip(
     parts.check(members_of(index))?;
     let (placed, new) = by_place(index, steps)?;
     let mut members: Vec<(usize, Option<(&IndexEntry, &RepackStep)>)> =
-        index.unlisted.iter().map(|&pos| (pos, None)).collect();
+        index.carried.iter().map(|&pos| (pos, None)).collect();
     for (entry, step) in placed.into_values() {
         let Locator::Zip { index: pos } = entry.locator else {
             bail!("{} is not a zip member", entry.inner);
@@ -410,7 +410,7 @@ fn write_zip(
 /// directories left out.
 fn members_of(index: &ArchiveIndex) -> usize {
     let entries = index.entries.iter();
-    entries.filter(|e| e.locator != Locator::Implied).count() + index.unlisted.len()
+    entries.filter(|e| e.locator != Locator::Implied).count() + index.carried.len()
 }
 
 /// The steps that write a member of the archive, by its name there, and the
@@ -537,7 +537,7 @@ fn write_tar_members(
         let at = members;
         members += 1;
         let size = member.size();
-        if index.unlisted.binary_search(&at).is_ok() {
+        if index.carried.binary_search(&at).is_ok() {
             return tar_parts::write_as_stored(to, headers, member, size);
         }
         let facts = &mut IndexFacts::default();
@@ -639,7 +639,7 @@ fn write_from_staging_tar(
 /// just a temp file.
 fn verify(written: &Path, was: &ArchiveIndex, steps: &[RepackStep], budget: u64) -> Result<()> {
     let format = was.format;
-    let cap = (steps.len() + was.unlisted.len()).saturating_add(1024);
+    let cap = (steps.len() + was.carried.len()).saturating_add(1024);
     let indexed = if format.is_seekable() {
         read::index_seekable(written, format, cap)?
     } else {
@@ -659,7 +659,7 @@ fn verify(written: &Path, was: &ArchiveIndex, steps: &[RepackStep], budget: u64)
         )?
     };
 
-    if indexed.index.unlisted.len() != was.unlisted.len() {
+    if indexed.index.carried.len() != was.carried.len() {
         bail!("the written archive doesn't have what spyc doesn't list of the old one");
     }
     let mut expected: Vec<&str> = steps.iter().map(|s| s.out.as_str()).collect();

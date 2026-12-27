@@ -7,11 +7,11 @@
 
 use std::path::PathBuf;
 
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 
 use super::App;
 use super::pager_stream::{DrainOutcome, PagerStream, PagerStreamMount, RenderCtx};
-use crate::ui::pager::PagerView;
+use crate::ui::pager::{PagerView, TabStops};
 
 /// A [`PagerStream`] for an active `:grep`: the worker streams match batches
 /// over `rx`; each drain appends them to the pager and refreshes the progress
@@ -35,13 +35,17 @@ impl PagerStream for GrepStream {
     }
 
     fn drain(&mut self, view: &mut PagerView, _ctx: &RenderCtx) -> DrainOutcome {
+        // Stops of four, not a file's eight, keep a hit short after its path.
+        view.tab_stops = Some(TabStops::AfterPlace(4));
         let mut got_any = false;
         let mut complete = false;
         loop {
             match self.rx.try_recv() {
                 Ok(batch) => {
                     for m in &batch {
-                        view.lines.push_back(Line::from(m.render()));
+                        let place = Span::raw(m.place());
+                        let hit = Line::from(vec![place, Span::raw(m.text.clone())]);
+                        view.lines.push_back(hit);
                     }
                     self.count += batch.len();
                     if self.count >= crate::fs::grep::MAX_MATCHES {
@@ -110,8 +114,9 @@ impl App {
                 line_count_hint: Some(crate::fs::grep::MAX_MATCHES),
             },
             move |tx| {
-                let drawn = crate::fs::grep::Lines::Drawn;
-                let _ = crate::fs::grep::search_streaming(&walk_root, &pat_for_thread, drawn, tx);
+                let as_filed = crate::fs::grep::Lines::AsFiled;
+                let _ =
+                    crate::fs::grep::search_streaming(&walk_root, &pat_for_thread, as_filed, tx);
             },
             move |id, rx| {
                 Box::new(GrepStream {

@@ -32,6 +32,18 @@ pub(super) struct Attach {
     pub(super) mark: Option<Mark>,
     /// Whether a tab's program has printed that back.
     pub(super) shown: bool,
+    /// The client whose line was shown last ([`Self::line`]).
+    told: Option<i32>,
+}
+
+impl Attach {
+    /// The line `left` by a terminal's client to show on it, once: a client the
+    /// jar dropped for silence attaches again by itself, and its line is old by
+    /// then.
+    pub(super) fn line(&mut self, left: Option<(i32, String)>) -> Option<String> {
+        let (client, line) = left?;
+        (self.told.replace(client) != Some(client)).then_some(line)
+    }
 }
 
 impl Mark {
@@ -164,6 +176,7 @@ mod tests {
             seen: 1,
             mark: Some(Mark(0x1f)),
             shown: true,
+            ..Attach::default()
         };
         let let_go = app.let_own_screen_go(&mut terminal);
         let attached = app.runtime.own_jar.as_ref().unwrap().attached();

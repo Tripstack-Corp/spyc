@@ -180,12 +180,12 @@ impl Inventory {
             crate::state::private::open_stored(&src).map_err(|e| format!("{name}: {e}"))?;
         // An item 2.4.0 yanked records no mode: its copy kept the file's.
         let mode = item.mode.unwrap_or(was) & 0o7777;
-        let refused = crate::fs::ops::new_file(&dst, apart, |made| {
+        let refused = crate::fs::ops::new_file(&dst, apart, |made, there| {
             // No wider than the item from the first byte, and for good on a disk that
             // refuses the mode below.
             let mut options = std::fs::OpenOptions::new();
             let options = options.write(true).create_new(true).mode(mode & 0o777);
-            let mut to = options.open(made)?;
+            let mut to = there.map_or_else(|| options.open(made), Ok)?;
             crate::pause::at_once_made("copy.begun");
             std::io::copy(&mut from, &mut to)?;
             // A file made with its mode has it, though the disk lets nobody give one.

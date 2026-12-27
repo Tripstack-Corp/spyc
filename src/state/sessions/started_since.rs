@@ -280,8 +280,9 @@ mod tests {
     }
 
     /// #2563: a start its spyc marked and got no further with, that spyc gone,
-    /// shows a tab saved meanwhile to run nothing. While that spyc runs, or
-    /// where nothing says which machine's it was, it shows nothing.
+    /// shows a tab saved meanwhile to run nothing, as does a mark of this process
+    /// that this spyc never wrote, an `:upgrade`'s spyc before it. While that
+    /// spyc runs, or where nothing says which machine's it was, it shows nothing.
     #[test]
     fn a_start_that_got_no_further_than_its_mark_reads_as_ended() {
         let here = serde_json::to_value(crate::proc_group::table::here()).unwrap();
@@ -292,6 +293,12 @@ mod tests {
         let mut own = serde_json::to_value(crate::proc_group::own_exact()).unwrap();
         own["pid"] = std::process::id().into();
         own["started"] = serde_json::json!(crate::proc_group::own_start_secs());
+        let runs = crate::pane::jar::process_of(std::os::unix::process::parent_id());
+        assert!(
+            runs.is_some(),
+            "premise: this test's parent's start is read"
+        );
+        let runs = serde_json::to_value(runs).unwrap();
         let read = |tab: &serde_json::Value, spyc: &serde_json::Value, table: bool| {
             let tmp = tempfile::tempdir().unwrap();
             let write = |path: &str, said: &serde_json::Value| {
@@ -325,16 +332,18 @@ mod tests {
             [
                 read(&caught, &gone, true),
                 read(&caught, &own, true),
+                read(&caught, &runs, true),
                 read(&caught, &gone, false),
                 read(&named, &gone, true),
             ],
             [
                 (SavedProgramState::Ended, None),
+                (SavedProgramState::Ended, None),
                 (SavedProgramState::Starting, None),
                 (SavedProgramState::Starting, None),
                 (SavedProgramState::Starting, Some(10)),
             ],
-            "(its spyc gone, running, on a machine not named; the save names a program)"
+            "(its spyc gone, upgraded, running, on a machine not named; the save names a program)"
         );
     }
 

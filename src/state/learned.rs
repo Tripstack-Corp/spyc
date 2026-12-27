@@ -1,7 +1,8 @@
 //! `learned.json`: how much of the keymap the user has learned. `counts` holds,
 //! per action, how many times its own key has fired it, keyed by its
 //! `.spycrc.toml` name (`Action::canonical_name`), so a rebound key keeps its
-//! count; `menu_seen` says whether an object's menu has ever opened. A menu's
+//! count, and `agent_hud` once the user knows how to hide the agent strip;
+//! `menu_seen` says whether an object's menu has ever opened. A menu's
 //! hint fades on the counts and the status bar's `. menu` goes on the flag
 //! (`app::menu_hints`).
 //!

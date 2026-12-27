@@ -266,7 +266,7 @@ fn an_upgrade_spyc_attach_asks_for_is_refused_over_unwritten_changes() {
     with_mount(true, |app, archive| {
         own_jar(app, archive);
         started_from_an_older_spyc(app, archive);
-        let answer = app.execute_mcp_command(McpCommand::Upgrade);
+        let answer = app.execute_mcp_command(McpCommand::Upgrade { ask: 1 });
         assert!(
             matches!(&answer, McpResponse::Error { message }
                 if message.contains("1 archive(s) have unwritten changes (:archive write)")),
@@ -274,6 +274,26 @@ fn an_upgrade_spyc_attach_asks_for_is_refused_over_unwritten_changes() {
         );
         assert!(!app.runtime.upgrade_pending, "an upgrade was left pending");
         assert_eq!(question(app), None);
+    });
+}
+
+/// `spyc attach -d` is refused over them too, the archive named: who asks can't
+/// see this screen.
+#[test]
+fn a_session_with_unwritten_changes_isnt_taken_and_the_archive_is_named() {
+    use crate::mcp_cmd::{McpCommand, McpResponse};
+    with_mount(true, |app, archive| {
+        app.state.session_id = Some(7);
+        app.state.session_name.get_or_insert_with(|| "ANISE".into());
+        let (ask, _outcome) = crate::mcp::DetachAsk::of(7, 1);
+        let answer = app.execute_mcp_command(McpCommand::Detach { ask });
+        let name = archive.file_name().unwrap().to_string_lossy();
+        assert!(
+            matches!(&answer, McpResponse::Error { message }
+                if message.contains("unwritten changes") && message.ends_with(&format!(": {name}"))),
+            "{answer:?}"
+        );
+        assert!(!app.runtime.handover_state.asked, "refused and begun");
     });
 }
 

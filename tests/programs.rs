@@ -10,11 +10,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use portable_pty::{PtySize, native_pty_system};
+use portable_pty::PtySize;
 
 #[path = "../src/fork_lock.rs"]
 mod fork_lock;
-use fork_lock::{Fork, close_unforked, copy_program, pipe_unforked, pty_command, spawn_on};
+use fork_lock::{
+    Fork, close_unforked, copy_program, openpty_unforked, pipe_unforked, pty_command, spawn_on,
+};
 
 /// Copies of a program made, each started at once.
 const ROUNDS: usize = 40;
@@ -23,6 +25,9 @@ const STARTERS: usize = 4;
 
 /// Readers closed while other threads start programs by a bare name.
 const CLOSED: usize = 200;
+
+/// Programs started while another thread opens terminals.
+const STARTED: usize = 300;
 
 /// Ends this test program after 120 s unless told the test is done, a hang
 /// guard and not a verdict: a start that never returns holds the fork lock,
@@ -76,10 +81,37 @@ fn a_reader_a_test_closes_is_gone_while_other_tests_start_programs() {
     assert_eq!(read, 0, "writes of {CLOSED} that found a closed reader");
 }
 
+/// A program a test starts holds no terminal that another test is opening: the
+/// other would wait for its terminal's end for as long as the program lives.
+#[test]
+fn a_program_a_test_starts_holds_no_other_tests_terminal() {
+    // Fails when a descriptor it wasn't handed is a terminal.
+    let look: Vec<String> = (3..100).map(|fd| format!("[ ! -t {fd} ]")).collect();
+    let look = look.join(" && ");
+    let done = end_if_stuck();
+    let stop = AtomicBool::new(false);
+    let holders = std::thread::scope(|s| {
+        s.spawn(|| {
+            while !stop.load(Ordering::Relaxed) {
+                drop(openpty_unforked(PtySize::default()).unwrap());
+            }
+        });
+        let holds = |_: &usize| {
+            let status = Command::new("/bin/sh").args(["-c", &look]).fork_status();
+            !status.unwrap().success()
+        };
+        let holders = (0..STARTED).filter(holds).count();
+        stop.store(true, Ordering::Relaxed);
+        holders
+    });
+    done.send(()).unwrap();
+    assert_eq!(holders, 0, "programs of {STARTED} that hold a terminal");
+}
+
 /// `true` on a PTY of its own, started as a test starts its spyc, and
 /// reaped.
 fn start_on_a_pty() {
-    let pair = native_pty_system().openpty(PtySize::default()).unwrap();
+    let pair = openpty_unforked(PtySize::default()).unwrap();
     let mut child = spawn_on(&*pair.slave, pty_command("true")).unwrap();
     drop(pair.slave);
     child.wait().unwrap();
