@@ -262,7 +262,7 @@ fn copy_folder(src: &Path, dst: &Path, md: &fs::Metadata, copies: &mut Copies) -
     let brought = copy_entries(src, dst, copies);
     if made_as_it_was {
         // What spyc made the files in goes first, as that changes the folder's time.
-        copies.apart.leave();
+        copies.apart.folder_goes();
         // After a failure too: the next move finds the folder there, and leaves it.
         moved::folder(src, md, dst, copies);
     }

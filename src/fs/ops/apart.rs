@@ -149,7 +149,7 @@ impl Apart {
     }
 
     /// Have the folder the last file was made in go now, rather than with the next.
-    pub(super) fn leave(&mut self) {
+    pub(super) fn folder_goes(&mut self) {
         self.now = None;
     }
 
