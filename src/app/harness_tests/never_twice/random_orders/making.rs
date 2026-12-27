@@ -245,7 +245,11 @@ impl World {
     fn restart_whose_jar_dies(&mut self) {
         let n = self.front().expect("a tab").slot;
         let socket = self.active_socket();
-        let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+        // It ends by itself as its program does.
+        let Some(jar) = jar_says(&socket, "pid") else {
+            return;
+        };
+        let jar: i32 = jar.parse().unwrap();
         self.app().restart_active_tab();
         if !restart_asked(self.app()) {
             return;
