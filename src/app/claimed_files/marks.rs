@@ -261,6 +261,23 @@ impl App {
         }
     }
 
+    /// Whether all is read that says which of `side`'s rows the live claims
+    /// mark, once those are settled.
+    pub(super) fn marks_are_known(&self, side: Side) -> bool {
+        let marks = &self.view.project().claim_marks[side as usize];
+        let Some(key) = marks.key.as_ref().filter(|key| key.live.contains(&true)) else {
+            return true;
+        };
+        let files = &self.view.claimed_files;
+        let rows = &files.elsewhere[side as usize];
+        let of_folder = |(project, dir, _): &(ProjectId, PathBuf, u64)| {
+            *project == self.state.active && *dir == key.dir
+        };
+        matches!(files.places.get(&key.dir), Some(Some(_)))
+            && rows.landed
+            && rows.rows.as_ref().is_some_and(of_folder)
+    }
+
     /// Settle the marks of `side`'s rows, for the frame about to be drawn.
     pub(in crate::app) fn settle_claim_marks(&mut self, side: Side) {
         let files = &self.view.claimed_files;

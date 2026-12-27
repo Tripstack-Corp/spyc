@@ -19,8 +19,10 @@
 //! it, `*` crossing a `/`, so what shows here is what a waiting merge waits on.
 //!
 //! What a claim says is never shown: only its tab's label, cleaned. Which rows
-//! of a list have a claim's mark is `marks`'s, by the claims that name them.
+//! of a list have a claim's mark is `marks`'s, by the claims that name them, and
+//! whether the list has a cell for it is `cell`'s.
 
+mod cell;
 mod marks;
 mod who;
 
@@ -35,6 +37,7 @@ use crate::pane::TabEntry;
 use crate::state::scope_registry::ScopeClaim;
 use crate::ui::status::truncate_middle;
 
+pub(super) use cell::ClaimCell;
 pub(super) use marks::ClaimMarks;
 
 /// The columns an agent's name has on the status bar, and where the words have
@@ -321,6 +324,8 @@ pub(super) struct ClaimedFiles {
     places: HashMap<PathBuf, Option<Place>>,
     /// The rows of each column, by [`Side`], that aren't where their names say.
     elsewhere: [marks::Elsewhere; 2],
+    /// The project whose lists were in view last.
+    in_view: Option<ProjectId>,
     /// How often what is known here has changed.
     changes: u64,
     /// Who claimed the cursor's file, as the frame being drawn says.

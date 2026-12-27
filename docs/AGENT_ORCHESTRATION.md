@@ -565,9 +565,14 @@ rebasing. Non-overlapping merges proceed in parallel untouched.
   beside another's claim that names the file. In a folder claimed as a whole, a
   glob counts only for the files that are named too. The folder of a worktree or
   a submodule is marked for what is claimed in it, and not for the same file
-  claimed in another worktree. The marks take one column at the left, and only
-  while a row of that list has one; a list under 11 columns has none. They go
-  with the claim, or when its agent ends or its tab closes.
+  claimed in another worktree. The marks go with the claim, or when its
+  agent ends or its tab closes. They have a column at the left of the names,
+  which a claim never brings or takes, so that the list doesn't move under your
+  hands: a list has it from when you open a folder or change its page, filter,
+  sort or size while the project has an agent's tab or a row is claimed. A claim
+  by another project's agent that lands in a list without the column is marked
+  at your next such change, and the status bar names it meanwhile. A list under
+  11 columns has none.
 - **`:agent registry`** — pager dump of every claim + how many agents are parked
   in a wait. While several projects are open, each claim names the project of
   the tab that owns it.

@@ -84,15 +84,21 @@ These are the names. Use them in code and when writing.
     pick and a take all show beside it. A folder that holds a claimed file
     has the mark too, `#` if several agents claimed files in it, so a claim
     can be followed down.
-  - The cell is there only while a row of that list has a mark, and then on
-    every row and page of it, so the names line up and hold their place from
-    page to page. The other column doesn't widen with it. A list under 11
-    columns never has it: eight columns of the name come first.
+  - A claim never moves the list. Whether it has the cell is settled only as
+    the user changes what is shown: another folder, project, filter, sort or
+    size, or a page turned. It has it then if a row is marked, or if the
+    project has an agent's tab, as agents are who claims. A claim that lands
+    in between is marked at once where the cell is there, and at the next such
+    change where it isn't; the status bar names it meanwhile. With a claim
+    gone the cell stays, blank, until such a change too.
+  - The cell is on every row and page of the list, so the names line up. The
+    other column doesn't widen with it. A list under 11 columns never has it:
+    eight columns of the name come first.
   - The two are different characters, so they read with no colour. In colour
     `=` is lavender and `#` the bold red of a conflict; on the cursor's row
-    both take its text colour.
+    both take its text colour, as Git's red marks do on its red bar.
 
-  A list with nothing claimed, then with claims:
+  A list without the cell, then with it and claims:
 
   ```
     docs/                 docs/

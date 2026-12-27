@@ -84,8 +84,10 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
 - **Claim marks**: while a file or a folder of the list is claimed by an agent
   (`register_scope`), a column at the left of Git's pair shows `=` beside it, or
   `#` when several agents claimed it, and both beside a folder for the claimed
-  files in it. It is there only while the list has such a row. The status bar and
-  the file's menu (`.`) say who. [Which claims mark a
+  files in it. The column is there in a project with an agent's tab, blank while
+  nothing is claimed, and comes and goes only as you change folder, page, filter,
+  sort or size: a claim never moves the names. The status bar and the file's menu
+  (`.`) say who. [Which claims mark a
   row](../AGENT_ORCHESTRATION.md#inspecting-it).
 - **`]g` / `[g`** jump the cursor to the next / previous file or dir
   with a non-clean git status. Wraps end-to-end so the chord is

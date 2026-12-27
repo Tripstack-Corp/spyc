@@ -527,8 +527,14 @@ impl App {
             self.view.project_mut().cached_rows_gen =
                 self.state.active_project().left.list_generation;
         }
-        self.settle_claim_marks(state::Side::Left);
-        self.settle_claim_marks(state::Side::Right);
+        self.note_project_in_view();
+        for (side, rect) in [
+            (state::Side::Left, Some(layout.list)),
+            (state::Side::Right, layout.right),
+        ] {
+            self.settle_claim_marks(side);
+            self.settle_claim_cell(side, rect);
+        }
         // Disjoint field borrows: cached_rows (read) + pages/cached_grid_key
         // (write) on `view`, and `state.left` (write) — all distinct fields, so
         // this passes the borrow checker without an accessor that locks all of
@@ -536,7 +542,7 @@ impl App {
         let pv = self.view.project_mut();
         settle_page(
             &pv.cached_rows,
-            gutter(pv.claims_of(state::Side::Left), layout.list.width),
+            &mut pv.claim_cells[state::Side::Left as usize],
             pv.cached_rows_gen,
             &mut self.state.active_project_mut().left,
             layout.list,
@@ -566,7 +572,7 @@ impl App {
                 let pv = self.view.project_mut();
                 settle_page(
                     &pv.right_cached_rows,
-                    gutter(pv.claims_of(state::Side::Right), rect.width),
+                    &mut pv.claim_cells[state::Side::Right as usize],
                     pv.right_cached_rows_gen,
                     right,
                     rect,
@@ -583,6 +589,9 @@ impl App {
 /// neighbours for PageDown / PageUp. A row's page depends only on the listing
 /// and the list's size, never on where the view was before.
 ///
+/// A page turned also settles whether the list has the claims' cell
+/// (`app::claimed_files::cell`), as the names of another page move anyway.
+///
 /// Skips the work when nothing changed since the last frame (the
 /// `cached_grid_key` guard). Pure derived state: mutates only the commander's
 /// `cursor.view_top` / `grid_dims` / `page` and the caller's caches, no drawing
@@ -590,14 +599,14 @@ impl App {
 /// `view` / `state` fields stay disjoint; called once per visible column.
 fn settle_page(
     rows: &[Row],
-    marker_w: u16,
+    cell: &mut super::claimed_files::ClaimCell,
     rows_gen: u64,
     commander: &mut state::Commander,
     rect: ratatui::layout::Rect,
     pages: &mut crate::ui::list_view::Pages,
     cached_grid_key: &mut (u64, usize, usize, u16, u16, u16),
 ) {
-    let key = |c: &state::Commander| {
+    let key = |c: &state::Commander, marker_w| {
         (
             c.list_generation,
             c.cursor.view_top,
@@ -607,10 +616,24 @@ fn settle_page(
             marker_w,
         )
     };
-    if key(commander) == *cached_grid_key {
+    let mut marker_w = gutter(cell.is_on(), rect.width);
+    if key(commander, marker_w) == *cached_grid_key {
         return;
     }
-    let page = pages.around(rows, marker_w, rect, rows_gen, commander.cursor.index);
+    let index = commander.cursor.index;
+    let mut page = pages.around(rows, marker_w, rect, rows_gen, index);
+    let (last_gen, last_top, ..) = *cached_grid_key;
+    if cell.is_changing() && last_gen == commander.list_generation && page.start != last_top {
+        // The pages are cut anew with the claims' cell or without, and the one
+        // that then holds the cursor may be the last one again. It has to be on
+        // the side the user turned to, else the cell stays as it is.
+        let changed_w = gutter(!cell.is_on(), rect.width);
+        let changed = pages.around(rows, changed_w, rect, rows_gen, index);
+        if changed.start.cmp(&last_top) == page.start.cmp(&last_top) {
+            cell.change();
+            (marker_w, page) = (changed_w, changed);
+        }
+    }
     commander.cursor.view_top = page.start;
     commander.page = page;
     commander.grid_dims = crate::ui::list_view::grid_at(rows, marker_w, page.start, rect).dims();
@@ -623,7 +646,7 @@ fn settle_page(
         page.prev,
         page.next,
     );
-    *cached_grid_key = key(commander);
+    *cached_grid_key = key(commander, marker_w);
 }
 
 #[cfg(test)]

@@ -252,6 +252,8 @@ pub(super) struct ProjectView {
     /// The marks of the claimed files among each column's cached rows, by
     /// [`super::state::Side`] (`app::claimed_files`).
     pub(super) claim_marks: [super::claimed_files::ClaimMarks; 2],
+    /// Whether each column's list has the cell those go in.
+    pub(super) claim_cells: [super::claimed_files::ClaimCell; 2],
     pub(super) overlay_awaiting_dismiss: bool,
     /// When the current top overlay's child exits, return to spyc **immediately**
     /// instead of holding the "[process exited — press any key]" frame. Set for
@@ -300,6 +302,7 @@ impl ProjectView {
             right_cached_grid_key: (u64::MAX, 0, 0, 0, 0, 0),
             right_pages: crate::ui::list_view::Pages::default(),
             claim_marks: <[super::claimed_files::ClaimMarks; 2]>::default(),
+            claim_cells: <[super::claimed_files::ClaimCell; 2]>::default(),
             overlay_awaiting_dismiss: false,
             overlay_auto_dismiss: false,
             overlay_column: None,
@@ -310,12 +313,14 @@ impl ProjectView {
         }
     }
 
-    /// The claim marks of `side`'s rows, as last settled.
+    /// The claim marks of `side`'s rows, as last settled; `None` while its list
+    /// has no cell for them.
     pub(super) fn claims_of(
         &self,
         side: super::state::Side,
-    ) -> &[Option<crate::ui::list_view::ClaimMark>] {
-        self.claim_marks[side as usize].rows()
+    ) -> Option<&[Option<crate::ui::list_view::ClaimMark>]> {
+        let cell = self.claim_cells[side as usize].is_on();
+        cell.then(|| self.claim_marks[side as usize].rows())
     }
 }
 

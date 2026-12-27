@@ -563,6 +563,10 @@ const SECTIONS: &[Section] = &[
                 "[#]",
                 "several agents did; the status bar and the file's menu (.) say who",
             ),
+            (
+                "[ ]",
+                "none did; the column stays while the project has an agent's tab",
+            ),
         ],
     },
     Section {

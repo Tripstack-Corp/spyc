@@ -11,8 +11,9 @@
 //! column. Column widths are computed per page.
 //!
 //! The marker prefix is Git's pair of cells, and left of it one for the mark of
-//! a file an agent claimed (#2443), there only while a row of the list has one:
-//! [`gutter`] is its width, for the grid, the pages and the hit-test alike.
+//! a file an agent claimed (#2443), there only while the list has marks to
+//! show or may get some (`app::claimed_files`): [`gutter`] is its width, for the
+//! grid, the pages and the hit-test alike.
 
 use ratatui::{
     buffer::Buffer,
@@ -104,9 +105,10 @@ pub enum ClaimMark {
 
 pub struct ListView<'a> {
     pub rows: &'a [Row],
-    /// Each row's claim mark, or none at all when no row has one. Beside the
-    /// rows rather than in them, as claims change without the listing.
-    pub claims: &'a [Option<ClaimMark>],
+    /// Each row's claim mark, an empty slice when no row has one; `None` for a
+    /// list without the marks' cell. Beside the rows rather than in them, as claims
+    /// change without the listing.
+    pub claims: Option<&'a [Option<ClaimMark>]>,
     pub cursor: usize,
     pub view_top: usize,
     pub empty_marker: bool,
@@ -283,10 +285,10 @@ const MARKER_W: u16 = 2;
 const CLAIM_W: u16 = 1;
 const MIN_NAME_WIDTH: u16 = 8;
 
-/// The width of the marker prefix of a list `width` wide whose rows have the
-/// marks `claims`. One too narrow for a short name beside them shows none.
-pub const fn gutter(claims: &[Option<ClaimMark>], width: u16) -> u16 {
-    if claims.is_empty() || width < CLAIM_W + MARKER_W + MIN_NAME_WIDTH {
+/// The width of the marker prefix of a list `width` wide, with the cell of the
+/// claims' marks or without. One too narrow for a short name beside it has none.
+pub const fn gutter(claims: bool, width: u16) -> u16 {
+    if !claims || width < CLAIM_W + MARKER_W + MIN_NAME_WIDTH {
         MARKER_W
     } else {
         CLAIM_W + MARKER_W
@@ -329,7 +331,7 @@ impl ListView<'_> {
 
     /// Compute the grid for the page that starts at `self.view_top`.
     pub fn grid(&self, area: Rect) -> Grid {
-        let marker_w = gutter(self.claims, area.width);
+        let marker_w = gutter(self.claims.is_some(), area.width);
         grid_at(self.rows, marker_w, self.view_top, area)
     }
     /// The pair of cells left of `row`'s name. A pick or a take overrides
@@ -509,7 +511,7 @@ impl Widget for ListView<'_> {
             return;
         }
 
-        let marker_w = gutter(self.claims, area.width);
+        let marker_w = gutter(self.claims.is_some(), area.width);
         let grid = self.grid(area);
         let x_offsets = grid.col_x_offsets(COL_GAP);
         let rows_per_col = grid.rows as usize;
@@ -560,7 +562,8 @@ impl Widget for ListView<'_> {
             };
 
             if marker_w > MARKER_W {
-                let claim = self.claims.get(abs_idx).copied().flatten();
+                let claims = self.claims.unwrap_or_default();
+                let claim = claims.get(abs_idx).copied().flatten();
                 let bar = highlighted || row.pending_delete;
                 let (mark, style) = self.claim_glyph(claim, bar);
                 buf.set_string(x, y, mark, apply_row_style(style));
@@ -685,7 +688,7 @@ mod tests {
                 let mut buf = Buffer::empty(Rect::new(0, 0, 20, buffer_h));
                 ListView {
                     rows,
-                    claims: &[],
+                    claims: None,
                     cursor: 0,
                     view_top: 0,
                     empty_marker,
@@ -719,7 +722,7 @@ mod tests {
         let rows: Vec<Row> = names.iter().map(|n| row(n)).collect();
         let lv = ListView {
             rows: &rows,
-            claims: &[],
+            claims: None,
             cursor: 0,
             view_top: 0,
             empty_marker: false,
@@ -896,7 +899,7 @@ mod tests {
                 let area = Rect::new(0, 0, w, h);
                 let lv = ListView {
                     rows,
-                    claims: &[],
+                    claims: None,
                     cursor,
                     view_top: 0,
                     empty_marker: true,
@@ -962,7 +965,12 @@ mod tests {
 
     /// `rows`, each with its claim mark, in a list `w` wide with the cursor on
     /// the last.
-    fn claimed(rows: &[Row], claims: &[Option<ClaimMark>], w: u16, theme: &Theme) -> Buffer {
+    fn claimed(
+        rows: &[Row],
+        claims: Option<&[Option<ClaimMark>]>,
+        w: u16,
+        theme: &Theme,
+    ) -> Buffer {
         let area = Rect::new(0, 0, w, rows.len() as u16);
         let mut buf = Buffer::empty(area);
         ListView {
@@ -1015,10 +1023,10 @@ mod tests {
         let (rows, theme) = (marked_rows(), Theme::default());
         let list = |claims, w| shown(&claimed(&rows, claims, w, &theme));
         let [with, without, narrow, narrower] = [
-            list(&MARKS, 40),
-            list(&[], 40),
-            list(&MARKS, 11),
-            list(&MARKS, 10),
+            list(Some(&MARKS), 40),
+            list(None, 40),
+            list(Some(&MARKS), 11),
+            list(Some(&MARKS), 10),
         ];
         insta::assert_snapshot!(format!(
             "40, none:\n{without}\n\n40:\n{with}\n\n11:\n{narrow}\n\n10:\n{narrower}"
@@ -1032,11 +1040,14 @@ mod tests {
         let rows = marked_rows();
         let (colour, mono) = (Theme::default(), Theme::default().toggled());
         let all = [Some(ClaimMark::Several); 5];
-        let drawn = claimed(&rows, &MARKS, 40, &colour);
+        let drawn = claimed(&rows, Some(&MARKS), 40, &colour);
         assert_ne!(drawn[(0, 1)].fg, drawn[(0, 2)].fg, "one and several");
-        let bar = claimed(&rows, &all, 40, &colour);
+        let bar = claimed(&rows, Some(&all), 40, &colour);
         assert_ne!(bar[(0, 4)].fg, bar[(0, 4)].bg, "on the cursor's row");
-        assert_eq!(shown(&claimed(&rows, &MARKS, 40, &mono)), shown(&drawn));
+        assert_eq!(
+            shown(&claimed(&rows, Some(&MARKS), 40, &mono)),
+            shown(&drawn)
+        );
     }
 
     /// Each of Git's marks can be told from every bar a row can have, at both
@@ -1074,7 +1085,7 @@ mod tests {
                     let mut buf = Buffer::empty(area);
                     ListView {
                         rows: &rows,
-                        claims: &[],
+                        claims: None,
                         cursor: 0,
                         view_top: 0,
                         empty_marker: true,
@@ -1155,7 +1166,7 @@ mod tests {
             .draw(|f| {
                 let lv = ListView {
                     rows: &rows,
-                    claims: &[],
+                    claims: None,
                     cursor: 0, // cursor on keep.md, so the ghost row isn't highlighted
                     view_top: 0,
                     empty_marker: true,
@@ -1210,7 +1221,7 @@ mod row_at_tests {
     fn lv<'a>(rows: &'a [Row], theme: &'a Theme, view_top: usize) -> ListView<'a> {
         ListView {
             rows,
-            claims: &[],
+            claims: None,
             cursor: 0,
             view_top,
             empty_marker: false,
