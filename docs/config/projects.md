@@ -24,9 +24,8 @@ A project needs no file, and `Space n` on a directory never makes one.
 
 ## Make or change a project's file
 
-Type `:project config`. spyc opens the file in your editor, as `V` does: in the
-top pane, so the agents below stay in view. It reads the file again when you
-save it.
+Type `:project config`. spyc opens the file in your editor, as `V` does: above
+the pane, so the agents stay in view. It reads the file again when you save it.
 
 If the project has no file, spyc first makes `<name>.toml`, named for the
 project, with `home` filled in. The project uses it from then on. If another
@@ -49,21 +48,20 @@ makes one that holds only `home`. The new name shows at once. `:project name`
 alone tells you the name.
 
 A name can have spaces, as in `:project name General Work`. It can't have a `/`
-in it or start with a `.`. spyc also refuses when:
+or start with a `.`. spyc also refuses when:
 
 - another file already has the name;
 - two files are for this project. Remove one first.
 
-While an editor is open in the project, spyc refuses `:project config`. If the
-project has a file, it refuses `:project name` too, since the editor may hold the
-file. Close the editor first.
+While an editor or the `D` pager is open in the project, spyc refuses
+`:project config`. If the project has a file, it refuses `:project name` too,
+since the editor may hold the file.
 
 ## Which project a file is for
 
-The file's `home` decides which project it is for. The file's name doesn't
-decide it. `home` is the directory that is its project home (`PROJECT_HOME`), or
-its start directory if it has none. It must start with `~`, which is your home
-directory, or be an absolute path.
+The file's `home` decides which project it is for, not its name. `home` is the
+directory that is its project home (`PROJECT_HOME`), or its start directory if
+it has none. It must be an absolute path or start with `~`, your home directory.
 
 - **Two files with the same `home`:** the first by name applies. spyc warns you
   and names them.
@@ -94,15 +92,19 @@ Three settings work differently:
 
 ## What the file may set
 
-The file is yours, so spyc trusts this file as it does `~/.spycrc.toml`. Key
-bindings that run commands, `[prompts]`, `[clipboard] command` and startup tabs
-all work in it. You can set everything here except `codex_mcp`, which affects
-every project and is read from `~/.spycrc.toml` alone.
+The file is yours, so spyc trusts it as it does `~/.spycrc.toml`. Key bindings
+that run commands, `[prompts]`, `[clipboard] command` and startup tabs all work.
+You can set everything here except `codex_mcp`, which affects every project and
+is read from `~/.spycrc.toml` alone.
 
-A repo's `.spycrc.toml` is someone else's text. spyc ignores those bindings,
-prompts and clipboard commands there, and opens its startup tabs only once you
-approve them. spyc also ignores a `home` setting in any other file, and warns
-you.
+A repo's `.spycrc.toml` is someone else's text, so spyc takes less from it:
+
+- It ignores those bindings, prompts and clipboard commands, `agent_hud` (the
+  [agent strip](agent-hud.md)) and `[remote.hosts]` ([remote hosts](remote.md)).
+- It opens the repo's startup tabs only once you approve them, and none of them
+  if one has a `host`.
+
+spyc ignores a `home` setting in any other file, and warns you.
 
 ## When spyc reads it
 
