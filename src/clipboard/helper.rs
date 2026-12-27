@@ -35,7 +35,7 @@ const LAST_LOOK: Duration = Duration::from_millis(50);
 const LAST_LOOK_ONCE_READ: Duration = Duration::from_secs(60);
 
 /// How long the end of spyc waits for a helper to read its text, then for one
-/// that didn't to be ended.
+/// that didn't to be ended and for the user's command to end.
 const AT_THE_END: Duration = Duration::from_millis(300);
 
 /// The copies under way.
@@ -139,7 +139,8 @@ impl Copies {
 
     /// spyc ends: give a helper that reads the time to get all of its text, and
     /// end one that hasn't been sent it all, lest it takes the part it has for
-    /// the whole. Whether a helper hasn't read its text.
+    /// the whole. Then give a command of the user's the time to end. Whether a
+    /// helper hasn't read its text.
     pub fn end(&self) -> bool {
         let wait = |waits: fn(&mut State) -> bool| {
             let waited = (self.changed).wait_timeout_while(self.lock(), AT_THE_END, waits);
@@ -185,8 +186,11 @@ impl Copying {
 
     /// The text is on the clipboard, for all that spyc can tell.
     fn is_on_the_clipboard(&self) {
-        self.copies
-            .note(|state| state.on_the_clipboard = state.on_the_clipboard.max(self.number));
+        // Said once: a change ends each wait, its own too.
+        if self.copies.lock().on_the_clipboard < self.number {
+            self.copies
+                .note(|state| state.on_the_clipboard = state.on_the_clipboard.max(self.number));
+        }
     }
 
     /// Leave the turn to a newer copy, its own helper stopped. Whether that one
@@ -441,10 +445,15 @@ pub fn run(
                 }
                 helper.programs.go_on();
             }
-            // It has all it needs in its pipe, whether spyc is there or not.
+            // It has all it needs in its pipe, whether spyc is there or not. But the
+            // end of a spyc that leads its session hangs up its group, and with it a
+            // command of the user's, so that one has until `Copies::end` stops waiting.
             Standing::Ending if wrote.is_some() => {
                 copying.is_on_the_clipboard();
-                return Ok(Copied::GivenUp);
+                if group == Group::Its {
+                    return Ok(Copied::GivenUp);
+                }
+                look = look.min(LAST_LOOK);
             }
             Standing::Over | Standing::Ending => {
                 helper.end();
