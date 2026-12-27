@@ -486,6 +486,12 @@ only each rollout's times, and it uses a rollout only where it can be one tab's:
   seconds, or started earlier and still waits. A codex that takes longer to start, behind a slow shell rc for one,
   gets none, and neither does one whose file system doesn't say when a file was
   made.
+- **A codex in another spyc's tab** in the same directory, as after `:detach
+  tab` or `:detach project`, counts too, from that session's saved file. Its
+  session is given to no tab here. A tab taken back from its jar beside one gets
+  only the rollout begun as its own codex started: anything else written there
+  may be either's. Used first by `/resume`, or by a codex that took longer than
+  two seconds to start, it gets none.
 - **A sub-agent's rollout**, from `/review` for one, is no tab's, and neither is
   one codex begins for itself. codex says so in the first line.
 
@@ -496,15 +502,16 @@ open. Trust the hooks to avoid all of this.
 
 What the times can't show (#2736):
 
-- **A codex in a terminal, or in another spyc, in the same directory.** While
-  just one of your tabs there has no session yet, one that codex begins, or an
-  older one it goes on in, looks like the tab's, and the tab keeps it after its
-  own first prompt. In a copied session, spyc leaves out the sessions the copy's
+- **A codex in a terminal in the same directory.** While just one of your tabs
+  there has no session yet, one that codex begins, or an older one it goes on
+  in, looks like the tab's, and the tab keeps it after its own first prompt. In a copied session, spyc leaves out the sessions the copy's
   record names as the original's. It can't leave out one the record doesn't
   name, such as one the original began later.
 - **A `/new`, or a second `/resume`, in a tab without hooks.** spyc keeps the
   first session it matched to the tab, and may take the new one for a waiting
-  tab's.
+  tab's. So may a tab you open yourself while a codex in another spyc does the
+  same.
+- **What another spyc has yet to save.** Its file is a couple of seconds behind.
 - **A codex started in a shell tab.** spyc doesn't look for its program once it
   has left, so its session is given to no other tab.
 

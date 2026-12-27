@@ -10,10 +10,12 @@ use std::path::PathBuf;
 use super::{App, Wake};
 use crate::pane::pty_host::LaunchEnvironment;
 use crate::state::codex_transcript::RolloutMeta;
-use crate::state::sessions::{AgentKind, Manifest};
+use crate::state::sessions::{AgentKind, Manifest, load_manifests_in};
 
+mod elsewhere;
 mod whose;
 
+use elsewhere::Elsewhere;
 use whose::{CodexRun, Seen, assign_codex_sessions};
 
 /// Quiesce discovery after this long without pane output. A reader stays
@@ -40,9 +42,34 @@ pub(super) struct Codexes {
     pub scanning: bool,
     /// Each one it has had in a tab, those gone among them.
     runs: Vec<CodexRun>,
+    /// Those in other spycs' tabs that may write beside them.
+    elsewhere: Vec<CodexRun>,
     /// The conversations of the sessions this one was copied from, whose own
     /// codexes may go on in them.
     originals: HashSet<String>,
+}
+
+/// What a scan found.
+#[derive(Default)]
+pub(super) struct Look {
+    pub homes: Vec<HomeSnapshot>,
+    /// The codexes in other sessions' tabs, read after the homes: whoever
+    /// wrote what is found there may have been saved since.
+    elsewhere: Vec<Elsewhere>,
+    /// [`crate::proc_group::starts_hold`], as the scan ended.
+    starts_hold: bool,
+}
+
+#[cfg(test)]
+impl From<Vec<HomeSnapshot>> for Look {
+    /// What a scan finds with no other session and a clock never set.
+    fn from(homes: Vec<HomeSnapshot>) -> Self {
+        Self {
+            homes,
+            elsewhere: Vec::new(),
+            starts_hold: true,
+        }
+    }
 }
 
 /// Worker result scoped to the home and pane ids that requested its scan.
@@ -166,6 +193,10 @@ impl App {
                 program: (entry.pane.host.jar_facts().program()).filter(|_| entry.pane.adopted()),
             })
             .collect();
+        let own = self.state.session_id;
+        let saved = crate::state::sessions::sessions_dir();
+        let started = self.runtime.codexes.runs.iter().map(CodexRun::started);
+        let since = started.min().unwrap_or(u64::MAX);
         let pending = self
             .runtime
             .codex_pin_pending
@@ -176,10 +207,16 @@ impl App {
                 // Brief wait so a not-yet-written rollout gets a chance to appear
                 // and repeated kicks poll at ~SCAN_DELAY rather than spin.
                 std::thread::sleep(SCAN_DELAY);
-                collect_home_snapshots(records)
+                let homes = collect_home_snapshots(records);
+                let sessions = saved.as_deref().map_or_default(load_manifests_in);
+                Look {
+                    homes,
+                    elsewhere: elsewhere::codexes(&sessions, own, since),
+                    starts_hold: crate::proc_group::starts_hold(),
+                }
             },
             // Stopped before the scan finished: no rollouts, so nothing pins.
-            |_| Vec::new(),
+            |_| Look::default(),
         );
     }
 
@@ -213,8 +250,18 @@ impl App {
             here[at] = true;
             runs[at].note(entry, now);
         }
-        for (run, _) in (runs.iter_mut().zip(here)).filter(|(_, here)| !here) {
-            run.leaves(now);
+        let (open, gone): (Vec<_>, Vec<_>) =
+            runs.into_iter().zip(here).partition(|(_, here)| *here);
+        let mut runs: Vec<CodexRun> = open.into_iter().map(|(run, _)| run).collect();
+        for (mut before, _) in gone {
+            before.leaves(now);
+            let program = before.process();
+            let same = |run: &&mut CodexRun| program.is_some() && run.process() == program;
+            // Moved away and brought back, it is the codex that left.
+            match runs.iter_mut().find(same) {
+                Some(back) => back.was(before),
+                None => runs.push(before),
+            }
         }
         for at in 0..runs.len() {
             let Some(id) = runs[at].wrongly_in(&runs) else {
@@ -255,6 +302,23 @@ impl App {
         learned
     }
 
+    /// Remember the codexes a look found in other spycs' tabs.
+    fn note_codexes_elsewhere(&mut self, look: Vec<Elsewhere>, starts_hold: bool) {
+        let mut known = std::mem::take(&mut self.runtime.codexes.elsewhere);
+        for run in &mut self.runtime.codexes.runs {
+            let same = |codex: &Elsewhere| codex.program == run.process();
+            run.moved |= run.process().is_some() && !run.open() && look.iter().any(same);
+        }
+        let own = self.runtime.codexes.runs.iter();
+        let own = own.filter_map(CodexRun::process).collect();
+        let tabs = self.runtime.every_tab_set();
+        let panes = tabs.flat_map(|(_, tabs)| tabs.tabs());
+        let panes = panes.map(|entry| entry.info.id.as_str()).collect();
+        let now = crate::sysinfo::epoch_secs();
+        elsewhere::note(&mut known, look, &own, &panes, starts_hold, now);
+        self.runtime.codexes.elsewhere = known;
+    }
+
     /// Drain a landed rollout snapshot, ending the scan in flight, and pin
     /// unclaimed sessions onto unpinned codex tabs ([`whose`]).
     /// Every project's tabs are one pool: a session one project's tab holds is
@@ -263,9 +327,10 @@ impl App {
     /// forces a redraw. Called from the pre-recv scan.
     pub(crate) fn apply_codex_session_pins(&mut self) -> bool {
         self.note_codex_runs();
-        let Some(mut snapshots) = self.runtime.codex_pin_pending.latest() else {
+        let Some(look) = self.runtime.codex_pin_pending.latest() else {
             return false;
         };
+        let (mut snapshots, starts_hold) = (look.homes, look.starts_hold);
         self.runtime.codexes.scanning = false;
         // jar_adopt's codex_moved test counts these.
         crate::spyc_debug!("codex tabs: a look at their conversations landed");
@@ -275,7 +340,9 @@ impl App {
         }
         let learned = self.learn_codex_homes(&snapshots);
         self.note_codex_runs();
+        self.note_codexes_elsewhere(look.elsewhere, starts_hold);
         let mut runs = std::mem::take(&mut self.runtime.codexes.runs);
+        let elsewhere = std::mem::take(&mut self.runtime.codexes.elsewhere);
         let mut tabs: Vec<&mut crate::pane::TabEntry> = self
             .runtime
             .every_tab_set_mut()
@@ -283,14 +350,22 @@ impl App {
             .collect();
         for snapshot in &snapshots {
             let there = runs.iter().filter(|run| run.may_be_in(&snapshot.home));
-            let seen: Vec<Seen> = there
-                .map(|run| {
-                    let tab = tabs.iter().position(|entry| run.is(&entry.info));
-                    run.seen(tab, &snapshot.rollouts)
-                })
-                .collect();
+            let here = there.map(|run| {
+                let tab = tabs.iter().position(|entry| run.is(&entry.info));
+                run.seen(tab, &snapshot.rollouts)
+            });
+            let others = elsewhere
+                .iter()
+                .filter(|run| run.may_be_in(&snapshot.home))
+                .map(|run| Seen {
+                    elsewhere: true,
+                    ..run.seen(None, &snapshot.rollouts)
+                });
+            let seen: Vec<Seen> = here.chain(others).collect();
             let unpinned = unpinned_tabs(&tabs, snapshot);
-            for (idx, uuid) in assign_codex_sessions(&unpinned, &seen, &snapshot.rollouts) {
+            for (idx, uuid) in
+                assign_codex_sessions(&unpinned, &seen, &snapshot.rollouts, starts_hold)
+            {
                 let info = &mut tabs[idx].info;
                 let file = snapshot.rollouts.iter().find(|r| r.uuid == uuid);
                 let run = runs.iter_mut().find(|run| run.is(info));
@@ -302,6 +377,7 @@ impl App {
         }
         drop(tabs);
         self.runtime.codexes.runs = runs;
+        self.runtime.codexes.elsewhere = elsewhere;
         for home in learned {
             self.wire_codex_home(&home);
         }
@@ -344,6 +420,7 @@ mod tests {
     ) -> Vec<(usize, String)> {
         let seen = |tab: Option<&UnpinnedTab>, had: Vec<String>| Seen {
             tab: tab.map(|tab| tab.idx),
+            elsewhere: false,
             cwd: tab.map_or("/repo", |tab| &tab.cwd).to_string(),
             anywhere: false,
             start: tab.map_or(0, |tab| tab.spawn),
@@ -357,7 +434,7 @@ mod tests {
         let waiting = unpinned.iter().map(|tab| seen(Some(tab), Vec::new()));
         let elsewhere = claimed.iter().map(|id| seen(None, vec![id.clone()]));
         let seen: Vec<Seen> = waiting.chain(elsewhere).collect();
-        super::assign_codex_sessions(unpinned, &seen, snapshot)
+        super::assign_codex_sessions(unpinned, &seen, snapshot, true)
     }
 
     /// A landed snapshot ends the scan in flight, so a codex tab still
@@ -366,7 +443,7 @@ mod tests {
     fn a_landed_snapshot_ends_the_scan_in_flight() {
         let mut app = App::test_app(std::path::PathBuf::from("/tmp/proj"));
         app.runtime.codexes.scanning = true;
-        app.runtime.codex_pin_pending.land(Vec::new());
+        app.runtime.codex_pin_pending.land(Look::default());
         app.apply_codex_session_pins();
         assert!(!app.runtime.codexes.scanning);
     }

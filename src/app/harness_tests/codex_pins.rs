@@ -513,7 +513,10 @@ impl Desk<'_> {
             pane_ids: panes.map(|tab| tab.info.id.clone()).collect(),
             rollouts: self.files.clone(),
         };
-        self.app.runtime.codex_pin_pending.land(vec![snapshot]);
+        self.app
+            .runtime
+            .codex_pin_pending
+            .land(vec![snapshot].into());
         self.app.apply_codex_session_pins();
         ids(&mut self.app)
     }

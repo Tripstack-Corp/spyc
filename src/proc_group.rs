@@ -465,6 +465,20 @@ fn boot_time() -> u64 {
     read_boot_time()
 }
 
+/// Whether a process's start, as [`start_of`] reads it, and a time that process
+/// noted itself as it started are by one clock.
+pub fn starts_hold() -> bool {
+    clock_unmoved(boot_time(), read_boot_time())
+}
+
+/// Whether the clock is as it was when the boot's start was `kept`: that start
+/// reads the same `now`. Starts on Linux are counted from the kept one, so once
+/// the clock was set back or forward each is as much later or earlier than what
+/// its process noted. 0 is unread.
+const fn clock_unmoved(kept: u64, now: u64) -> bool {
+    kept != 0 && kept == now
+}
+
 /// When the machine booted, as `sysinfo` reads it now, 0 when unread:
 /// Linux's `btime` (read only to keep the boot's start) and macOS's
 /// `kern.boottime`, each of which a clock step moves by the step; a test's

@@ -368,7 +368,7 @@ pub(super) struct Runtime {
     /// worker lands a rollout snapshot here and wakes the loop with
     /// `Message::Wake(Wake::CodexSession)`; `apply_codex_session_pins` assigns
     /// session uuids to unpinned codex tabs.
-    pub(super) codex_pin_pending: Landing<Vec<super::codex_pin::HomeSnapshot>>,
+    pub(super) codex_pin_pending: Landing<super::codex_pin::Look>,
     pub(super) codexes: super::codex_pin::Codexes,
     /// The graveyard's work off the loop: where it lands, and the counts out.
     pub(super) graveyard: graveyard_ops::GraveyardWork,
