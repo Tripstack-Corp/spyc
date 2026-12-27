@@ -146,7 +146,8 @@ closed tabs are discarded. Pending image bytes remain in memory only.
 
 The optional strip is a visible consumer of `codex_metrics` for a Codex tab,
 `claude_metrics` for a Claude Code tab and `agy_metrics` for an agy tab, not an
-activity authority. Claude's and agy's readers fill one set of types,
+activity authority, but for what a Claude Code session file says of its turns
+where no hook runs (`agent::turn_facts`). Claude's and agy's readers fill one set of types,
 `agent::metrics`, whose token counts are disjoint; Codex's overlap, so it keeps
 its own.
 `AppState.pane.agent_hud` holds one bounded snapshot keyed by its feed, stable
@@ -196,7 +197,7 @@ without forwarding its remaining events. Fullscreen images disable the strip.
 Drawing reads cached facts and timestamps. Metric landings compare the same
 visible projection the renderer uses, so hidden fields cause no repaint. One
 finite freshness edge can mark stale data; no recurring elapsed-time timer is
-added. Semantic dots, hook trust and child input retain their existing paths.
+added. Hook trust and child input retain their existing paths.
 
 ## Process & TTY ownership
 

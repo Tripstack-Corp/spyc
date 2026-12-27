@@ -1,6 +1,7 @@
 //! Reconcile the one visible agent strip consumer, for a Codex, Claude Code
 //! or Antigravity tab, through effects. Metric wakes supplement the display
-//! without changing the agent's semantic activity.
+//! without changing the agent's semantic activity, but for what a Claude Code
+//! session file says of its turns (`agent_status/session_file.rs`).
 
 use jiff::Timestamp;
 use ratatui::layout::Rect;
@@ -139,7 +140,12 @@ impl App {
         self.land_agent_hud_update(update, work, Timestamp::now())
     }
 
-    pub(super) fn land_agent_hud_update(&mut self, update: Update, work: (u64, u64), now: Timestamp) -> bool {
+    pub(super) fn land_agent_hud_update(
+        &mut self,
+        update: Update,
+        work: (u64, u64),
+        now: Timestamp,
+    ) -> bool {
         let (cols, rows) = self.view.term_size;
         let Some(rect) = self.frame_layout(Rect::new(0, 0, cols, rows)).agent_hud else {
             return false;
@@ -150,6 +156,7 @@ impl App {
             .pane
             .agent_hud
             .accept(update, work, now);
+        self.hear_session_file(now);
         before != self.agent_hud_lines(rect)
     }
 

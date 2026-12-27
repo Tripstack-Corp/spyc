@@ -587,7 +587,13 @@ fn a_renamed_field_changes_what_is_read() {
          input run_in_background tool_use_id effort permissionMode",
         &strip,
     );
-    check("the metrics", "approval", "is_error", &strip);
+    check(
+        "the metrics",
+        "approval",
+        "is_error promptId toolDenialKind toolUseId text",
+        &strip,
+    );
+    check("the metrics", "plain", "turnPromptId", &strip);
     check(
         "the metrics",
         "compaction",

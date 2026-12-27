@@ -106,8 +106,8 @@ impl Desk {
 
     fn dot(&mut self, tab: usize) -> AgentActivity {
         let mut ctx = RunCtx::for_test();
-        self.app
-            .settle_agent_activity(std::time::Instant::now(), &mut ctx);
+        let now = self.app.view.started_at;
+        self.app.settle_agent_activity(now, &mut ctx);
         self.info(tab).activity
     }
 
@@ -167,8 +167,8 @@ impl Desk {
     /// and lands, and no other tab's is.
     fn follow(&mut self) {
         let mut ctx = RunCtx::for_test();
-        self.app
-            .settle_agent_hud(std::time::Instant::now(), &mut ctx);
+        let now = self.app.view.started_at;
+        self.app.settle_agent_hud(now, &mut ctx);
         let hud = &self.app.state.active_project().pane.agent_hud;
         let Some(Binding::Claude(bound)) = hud.binding.clone() else {
             return;
@@ -345,6 +345,54 @@ fn a_number_answers_only_the_question_it_was_pressed_for() {
     });
 }
 
+/// Two calls ask at once, one question on the screen after the other: the
+/// first's answer isn't the second's.
+#[test]
+fn two_questions_need_two_answers() {
+    on("approval", |desk| {
+        // The second call's line, under an id of its own.
+        let started = desk.tapes[0].lines.iter().find(|l| l.contains(STARTED));
+        let second = started.unwrap().replace("toolu_000017", "toolu_000018");
+        asked(desk);
+        assert_eq!(desk.hook(0, 1), Blocked);
+        desk.press(digit('1'));
+        assert_eq!(desk.file_to(0, STARTED), Blocked);
+        assert_eq!(desk.file_to(0, RESULT), Blocked, "the first call again");
+        let unanswered = second.replace("toolu_000018", "toolu_000019");
+        assert_eq!(desk.write(0, &[unanswered]), Blocked, "no second number");
+        desk.press(digit('1'));
+        assert_eq!(desk.write(0, &[second]), Working);
+    });
+}
+
+/// A refusal that interrupts takes the other question with it, though the
+/// interruption is read after it.
+#[test]
+fn an_interruption_takes_every_question() {
+    on("approval", |desk| {
+        asked(desk);
+        desk.press(digit('1'));
+        desk.file_to(0, RESULT);
+        asked_again(desk);
+        assert_eq!(desk.hook(0, 4), Blocked);
+        desk.press(digit('3'));
+        assert_eq!(desk.file_to(0, REFUSED), Blocked);
+        assert_eq!(desk.file_to(0, INTERRUPTED), Idle);
+    });
+}
+
+/// Claude's reminder that it waits is about the question asked, not one more.
+#[test]
+fn a_reminder_is_no_second_question() {
+    on("approval", |desk| {
+        asked(desk);
+        let reminder = r#"{"session_id":"00000000-0000-4000-8000-000000000001","prompt_id":"00000000-0000-4000-8000-000000000004","hook_event_name":"Notification","notification_type":"permission_prompt"}"#;
+        assert_eq!(desk.hook_line(0, reminder), Blocked);
+        desk.press(digit('1'));
+        assert_eq!(desk.file_to(0, STARTED), Working);
+    });
+}
+
 /// A question that takes a text shows red until its own answer: its start
 /// isn't one, though a digit was typed.
 #[test]
@@ -467,6 +515,37 @@ fn a_queued_turn_that_is_interrupted_leaves_the_agent_idle() {
     });
 }
 
+/// A queued turn whose `Stop` hook didn't run ends where the file says.
+#[test]
+fn a_queued_turn_with_no_stop_hook_is_done_by_the_file() {
+    on("queued", |desk| {
+        first_turn_done(desk);
+        assert_eq!(desk.file_to(0, PROMPT), Working);
+        assert_eq!(desk.file_to(0, TURN_ENDED), Done);
+    });
+}
+
+/// The agent's own `done` names no prompt, but it is about the turn at work.
+#[test]
+fn a_queued_turn_works_after_the_agents_own_done() {
+    on("queued", |desk| {
+        first_turn_done(desk);
+        let response = desk.app.execute_mcp_command(McpCommand::ReportStatus {
+            pane_id: Some(desk.tapes[0].pane.clone()),
+            pane: None,
+            status: "done".into(),
+            ttl_ms: None,
+            note: None,
+            session_id: None,
+            claude_home: None,
+            claude_credential: None,
+            hook_event: None,
+        });
+        assert!(matches!(response, McpResponse::Ok { .. }), "{response:?}");
+        assert_eq!(desk.file_to(0, PROMPT), Working);
+    });
+}
+
 /// A background job and a subagent: the wait stays, and the turn its end
 /// starts has a hook of its own.
 #[test]
@@ -572,6 +651,71 @@ fn with_no_file_followed_the_hooks_and_the_keys_decide() {
         assert_eq!(desk.press(digit('1')), Blocked);
         assert_eq!(desk.file_to(0, STARTED), Blocked);
         assert_ne!(desk.press(KeyCode::Enter), Blocked);
+    });
+}
+
+/// A number pressed before the file was first read: what that read finds may
+/// be older than the key.
+#[test]
+fn a_file_first_read_after_the_number_answers_nothing_old() {
+    on("approval", |desk| {
+        desk.app.cmd_agent_hud("off");
+        asked(desk);
+        desk.file_to(0, STARTED);
+        desk.press(digit('1'));
+        desk.app.cmd_agent_hud("full");
+        desk.follow();
+        assert_eq!(desk.dot(0), Blocked);
+        assert_eq!(desk.file_to(0, RESULT), Blocked);
+    });
+}
+
+/// More call lines between two reads than are kept: where the key was is gone.
+#[test]
+fn a_number_whose_place_in_the_file_is_gone_answers_nothing() {
+    on("approval", |desk| {
+        asked(desk);
+        let started = desk.tapes[0].lines.iter().find(|l| l.contains(STARTED));
+        let other = |n: usize| {
+            started
+                .unwrap()
+                .replace("\"name\":\"Bash\"", "\"name\":\"Read\"")
+                .replace("toolu_000017", &format!("toolu_0001{n:02}"))
+        };
+        let (first, many) = (other(0), (1..40).map(other).collect::<Vec<_>>());
+        desk.write(0, &[first]);
+        desk.press(digit('1'));
+        desk.write(0, &many);
+        assert_eq!(desk.file_to(0, STARTED), Blocked);
+    });
+}
+
+/// A subagent asks once the turn is over: with its answer, no turn is left
+/// for a hook to end, so the output decides, as after Enter.
+#[test]
+fn a_subagents_question_answered_after_the_turn_opens_none() {
+    on("approval", |desk| {
+        asked(desk);
+        let ask = desk.tapes[0].hooks[1].clone();
+        assert_eq!(desk.hook(0, 2), Done);
+        assert_eq!(desk.hook_line(0, &ask), Blocked);
+        desk.press(digit('1'));
+        assert_eq!(desk.file_to(0, STARTED), Idle);
+        assert!(desk.info(0).reported.is_none());
+        assert!(!desk.info(0).turn_open);
+    });
+}
+
+/// Hooks that name no prompt, as an older Claude Code's or an older reporter's,
+/// can't be matched with the file's turns.
+#[test]
+fn with_no_prompt_named_by_the_hooks_the_file_changes_no_turn() {
+    each("queued", |queued| {
+        let queued = queued.renamed("prompt_id", "promptID");
+        on_these(&[&queued], &mut |desk| {
+            first_turn_done(desk);
+            assert_eq!(desk.file_to(0, PROMPT), Done);
+        });
     });
 }
 

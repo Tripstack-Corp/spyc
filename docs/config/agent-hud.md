@@ -19,7 +19,9 @@ compact below eleven available pane rows, and the strip and its rule hide below
 nine. It follows the active live
 Codex, Claude Code, or Antigravity tab, including pane zoom, vertical splits and
 scrollback. Hidden panes, closed tabs, other agents and a fullscreen image have
-no strip or metric subscription. The native composer and status line stay inside
+no strip or metric subscription. For a Claude Code tab the strip also makes its
+[dot](../AGENT_ORCHESTRATION.md#claude-codes-session-file-mends-the-dot) follow
+the session file where no hook runs. The native composer and status line stay inside
 the resized child.
 
 The activity row is the tab's own dot and state, the session's UUID suffix, the

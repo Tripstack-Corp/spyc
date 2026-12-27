@@ -19,6 +19,7 @@ enum Field {
     HookEventName,
     ToolName,
     TurnId,
+    PromptId,
     ToolUseId,
     NotificationType,
     SessionId,
@@ -28,10 +29,11 @@ enum Field {
 }
 
 impl Field {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::HookEventName,
         Self::ToolName,
         Self::TurnId,
+        Self::PromptId,
         Self::ToolUseId,
         Self::NotificationType,
         Self::SessionId,
@@ -45,6 +47,7 @@ impl Field {
             "hook_event_name" => Some(Self::HookEventName),
             "tool_name" => Some(Self::ToolName),
             "turn_id" => Some(Self::TurnId),
+            "prompt_id" => Some(Self::PromptId),
             "tool_use_id" => Some(Self::ToolUseId),
             "notification_type" => Some(Self::NotificationType),
             "session_id" => Some(Self::SessionId),
@@ -60,6 +63,7 @@ impl Field {
             Self::HookEventName => "hook_event_name",
             Self::ToolName => "tool_name",
             Self::TurnId => "turn_id",
+            Self::PromptId => "prompt_id",
             Self::ToolUseId => "tool_use_id",
             Self::NotificationType => "notification_type",
             Self::SessionId => "session_id",

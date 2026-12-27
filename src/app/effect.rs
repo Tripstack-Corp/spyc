@@ -500,6 +500,19 @@ impl PaneInput {
         }
     }
 
+    /// A digit but 0, alone: it picks an answer where the agent asks with a
+    /// numbered list, and is text anywhere else, so it settles nothing.
+    pub(super) const fn is_a_number(&self) -> bool {
+        use crossterm::event::KeyCode;
+        match self {
+            Self::Key(key) => {
+                matches!(key.code, KeyCode::Char('1'..='9')) && key.modifiers.is_empty()
+            }
+            Self::Bytes(bytes) => matches!(bytes.as_slice(), [b'1'..=b'9']),
+            _ => false,
+        }
+    }
+
     /// Whether this input settles a prompt the agent is blocked on — the signal
     /// that clears a latched `Blocked` dot. Enter answers it; **Esc and `^c`
     /// dismiss it**, which ends the block just as decisively (the agent's
@@ -992,6 +1005,17 @@ mod tests {
         assert!(!key(KeyCode::Down).settles_prompt());
         assert!(!PaneInput::Bytes(b"line1\nline2".to_vec()).settles_prompt());
         assert!(!PaneInput::Bytes(b"1".to_vec()).settles_prompt());
+        assert!(PaneInput::Bytes(b"1".to_vec()).is_a_number());
+        assert!(key(KeyCode::Char('3')).is_a_number());
+        for other in [
+            key(KeyCode::Char('0')),
+            key(KeyCode::Char('y')),
+            ctrl(KeyCode::Char('1')),
+            PaneInput::Bytes(b"12".to_vec()),
+            PaneInput::Paste { text: "1".into() },
+        ] {
+            assert!(!other.is_a_number(), "{other:?}");
+        }
         // A bare `c` is a letter, not an interrupt — only the modifier makes it one.
         assert!(!key(KeyCode::Char('c')).settles_prompt());
         assert!(!PaneInput::Bytes(b"c".to_vec()).settles_prompt());
