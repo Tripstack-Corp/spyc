@@ -258,7 +258,10 @@ impl App {
         let Some(view) = self.active_pager_ref().filter(|v| v.let_go.is_none()) else {
             return;
         };
-        let (key, line) = (view.position_key.clone(), view.reading_line() as u64);
+        let (key, line) = (
+            view.position_key.clone(),
+            view.reading_line_as_opened() as u64,
+        );
         let Some(path) = view.source_path.clone() else {
             return;
         };

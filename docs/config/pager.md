@@ -26,8 +26,8 @@ outline_width = 15              # how wide they are, in percent of the pager (5 
 - **`outline`** says whether a markdown file opens with its headings listed at the right. With
   `false`, press `O` in the pager to see them.
 - **`outline_width`** is how wide that list is, in percent of the pager. It is never narrower
-  than 24 columns, and it always leaves the text 60. In a pager narrower than 84 columns it
-  doesn't show.
+  than 24 columns, and it always leaves the text 60, line numbers included. In a pager less
+  than 86 columns wide it doesn't show.
 
 `O`, `<`, `>` and a drag of the list's edge change both for every file you open, until you
 quit spyc. [The outline](../features/pager.md#see-the-outline-beside-the-text) has the keys.

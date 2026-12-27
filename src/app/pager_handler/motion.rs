@@ -325,7 +325,7 @@ impl App {
                 // scrollback pager doesn't return as a centred
                 // overlay (reported as a regression).
                 let (scroll, mount, pane_scroll) =
-                    (view.reading_line(), view.mount, view.pane_scroll);
+                    (view.reading_line_as_opened(), view.mount, view.pane_scroll);
 
                 // Top-pane pager (D) with a real source path: route
                 // the editor through the same top-overlay path as `V`

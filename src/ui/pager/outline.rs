@@ -40,6 +40,13 @@ pub struct MarkdownFold {
     /// The worker that lays it out again, by the number it was given, and for
     /// how many columns.
     asked: Option<(u32, u16)>,
+    /// The line of each heading and the end, as the page was opened. Empty
+    /// until it is laid out again.
+    opened: Vec<usize>,
+    /// The reader's place when it was last laid out again, and the top row
+    /// then. It holds while the view stays there: read off the lines anew each
+    /// time, the place would creep up to the start of its paragraph.
+    place: Option<(super::place::InSection, (usize, usize))>,
 }
 
 /// A page is laid out again for more columns only when it leaves this many
@@ -65,6 +72,8 @@ impl MarkdownFold {
             source,
             laid_for,
             asked: None,
+            opened: Vec::new(),
+            place: None,
         }
     }
 }
@@ -169,7 +178,7 @@ impl PagerView {
             return false;
         };
         self.scroll = row.min(self.scroll_max(viewport));
-        self.now_reading(heading);
+        self.now_reading(Some(heading));
         true
     }
 
@@ -225,7 +234,7 @@ impl PagerView {
         };
         self.stop_wanting();
         self.go_to_line(self.row_showing(line));
-        self.now_reading(h);
+        self.now_reading(Some(h));
     }
 
     /// Go to heading `h` to read there: the folds that hide it open.
@@ -248,6 +257,7 @@ impl PagerView {
             }
             if fold.folded.len() != folds {
                 self.reapply_folds(Some(h), self.height_or_a_guess());
+                self.find_matches_again();
             }
         }
         self.show_section(h);
@@ -255,8 +265,13 @@ impl PagerView {
 
     /// The heading the viewport currently sits in, in outline indices.
     pub(super) fn section_at_the_top(&self) -> Option<usize> {
+        self.section_of(self.scroll)
+    }
+
+    /// The heading line `row` is under, in outline indices.
+    pub(super) fn section_of(&self, row: usize) -> Option<usize> {
         let fold = self.md_fold.as_ref()?;
-        outline::heading_at_or_above(&fold.headings, self.unfolded_index(self.scroll))
+        outline::heading_at_or_above(&fold.headings, self.unfolded_index(row))
     }
 
     /// Rebuild `lines` from the master copy and the fold set, then put `anchor`'s
@@ -297,8 +312,9 @@ impl PagerView {
             .unwrap_or(self.scroll)
             .min(self.scroll_max(viewport));
         self.inside = None;
-        if let Some(h) = anchor {
-            self.now_reading(h);
+        self.now_reading(anchor);
+        if let Some(fold) = self.md_fold.as_mut() {
+            fold.place = None;
         }
     }
 
@@ -354,11 +370,20 @@ impl PagerView {
         if marks || !shows {
             return false;
         }
-        let (read, place) = (self.section_read(), self.place_in_section());
+        let kept = fold.place;
+        let top = self.top_place();
+        let kept = kept.filter(|(_, at)| *at == top);
+        let place = kept.map_or_else(|| self.place_in_section(), |(place, _)| place);
+        let (read, hit) = (self.section_read(), self.current_hit());
         let Some(old) = self.md_fold.as_mut() else {
             return false;
         };
         new.folded = std::mem::take(&mut old.folded);
+        new.opened = std::mem::take(&mut old.opened);
+        if new.opened.is_empty() {
+            new.opened = old.headings.iter().map(|h| h.line).collect();
+            new.opened.push(old.lines.len());
+        }
         let whole = new.folded.is_empty();
         **old = *new;
         self.md_kept = Vec::new();
@@ -371,10 +396,34 @@ impl PagerView {
         self.inside = None;
         self.scroll = self.row_showing(self.line_at(place));
         self.clamp_scroll_auto();
-        if let Some(h) = read {
-            self.now_reading(h);
+        self.now_reading(read);
+        let top = self.top_place();
+        if let Some(fold) = self.md_fold.as_mut() {
+            fold.place = Some((place, top));
         }
         self.find_matches_again();
+        self.stay_on_hit(hit);
         true
+    }
+
+    /// The line being read, as the page had it when it was opened: another
+    /// opening lays it out like that, so that is the one to go back to.
+    pub fn reading_line_as_opened(&self) -> usize {
+        let line = self.reading_line();
+        let Some(fold) = self.md_fold.as_ref().filter(|_| self.has_outline()) else {
+            return line;
+        };
+        let Some(end) = fold.opened.last() else {
+            return line;
+        };
+        let line = self.unfolded_index(line);
+        let h = outline::heading_at_or_above(&fold.headings, line);
+        let next = h.map_or(0, |h| h + 1);
+        let from = h.map_or(0, |h| fold.headings[h].line);
+        let to = fold.headings.get(next).map_or(fold.lines.len(), |h| h.line);
+        let was_from = h.map_or(0, |h| *fold.opened.get(h).unwrap_or(end));
+        let was_to = fold.opened.get(next).unwrap_or(end);
+        // As far into its section as it is now.
+        was_from + (line - from) * (was_to - was_from) / (to - from).max(1)
     }
 }

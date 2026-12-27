@@ -70,7 +70,13 @@ impl App {
     /// take does what it does in the text.
     pub(super) fn handle_pager_outline(&mut self, key: KeyEvent) -> Option<Vec<Effect>> {
         let view = active_pager_mut!(self)?;
-        if view.picker.is_some() || key.modifiers.contains(KeyModifiers::CONTROL) {
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            // `^v` marks a place in the text, as `V` does.
+            let marks = key.code == KeyCode::Char('v');
+            view.give_outline_the_keys(view.outline_has_the_keys() && !marks);
+            return None;
+        }
+        if view.picker.is_some() {
             return None;
         }
         let in_it = view.outline_has_the_keys();

@@ -117,10 +117,13 @@ impl App {
         view.give_outline_the_keys(false);
         match view.outline_spot(ev.column, ev.row) {
             Some(Spot::Edge) => {
+                // What a drag left selected would hold the page to its width.
+                view.cancel_visual();
                 self.view.mouse_selection = Some(MouseDragTarget::OutlineEdge(slot));
             }
             Some(Spot::Entry(entry)) => {
                 view.cancel_visual();
+                view.cancel_placement();
                 view.go_to_section(entry);
             }
             Some(Spot::Nothing) => {}

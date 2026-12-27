@@ -147,12 +147,13 @@ impl PagerView {
     }
 
     /// `entry` is the one being read, for as long as the view stays where it is.
-    pub(super) fn now_reading(&mut self, entry: usize) {
-        self.outline.went_to = Some((entry, self.top_place()));
+    /// `None` leaves that to the top row.
+    pub(super) fn now_reading(&mut self, entry: Option<usize>) {
+        self.outline.went_to = entry.map(|entry| (entry, self.top_place()));
     }
 
     /// Take over what `old`, the same file as it was, had: who has the keys, and
-    /// the entry last gone to if the file still has it there.
+    /// the entry last gone to if the file still has it on that line.
     pub(super) fn take_the_outline_of(&mut self, old: &Self) {
         self.outline.look = old.outline.look;
         self.outline.focused = old.outline.focused;
@@ -161,9 +162,9 @@ impl PagerView {
         if let Some((entry, place)) = old.outline.went_to
             && place == old.top_place()
             && let (Some(is), Some(was)) = (self.entries().get(entry), old.entries().get(entry))
-            && is.text == was.text
+            && (is.line, &is.text) == (was.line, &was.text)
         {
-            self.now_reading(entry);
+            self.now_reading(Some(entry));
         }
     }
 
@@ -181,6 +182,7 @@ impl PagerView {
             Some(entry) => entry.saturating_add_signed(by).min(last),
             // Above the first heading.
             None if by > 0 => by.unsigned_abs().saturating_sub(1).min(last),
+            None if by == isize::MIN => 0,
             None => return,
         };
         self.show_section(to);
