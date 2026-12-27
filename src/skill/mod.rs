@@ -5,8 +5,8 @@
 //! Claude Code, codex, and Antigravity (`agy`) converged on the same format —
 //! `<skills-dir>/<name>/SKILL.md` with YAML frontmatter, plus optional
 //! `references/` sub-files — so one embedded copy serves all three verbatim. Only
-//! the directory differs: `~/.claude/skills/`, `$CODEX_HOME/skills/`
-//! (default `~/.codex/skills/`), and `~/.gemini/config/skills/`.
+//! the directory differs: `$CLAUDE_CONFIG_DIR/skills/` (default
+//! `~/.claude/skills/`), `$CODEX_HOME/skills/` (default `~/.codex/skills/`), and `~/.gemini/config/skills/`.
 //!
 //! Why a skill at all, when MCP `initialize` already carries
 //! `SERVER_INSTRUCTIONS`: that field must stay short (it is prepended to every
@@ -158,12 +158,20 @@ fn home() -> Option<PathBuf> {
 }
 
 /// Where each host looks for personal skills:
-/// `~/.claude/skills/spyc`, `$CODEX_HOME/skills/spyc` (codex honours
-/// `CODEX_HOME`, defaulting to `~/.codex`), and `~/.gemini/config/skills/spyc`.
+/// `$CLAUDE_CONFIG_DIR/skills/spyc` (Claude Code's own rule, defaulting to
+/// `~/.claude`; `None` for one that isn't absolute, which names no one place),
+/// `$CODEX_HOME/skills/spyc` (codex honours `CODEX_HOME`, defaulting to
+/// `~/.codex`), and `~/.gemini/config/skills/spyc`.
 #[must_use]
 pub fn host_dir(host: Host) -> Option<PathBuf> {
     match host {
-        Host::Claude => Some(home()?.join(".claude").join("skills").join(SKILL_NAME)),
+        Host::Claude => {
+            let base = crate::agent::claude_metrics::home(
+                std::env::var_os("CLAUDE_CONFIG_DIR"),
+                home().map(PathBuf::into_os_string),
+            )?;
+            Some(base.join("skills").join(SKILL_NAME))
+        }
         Host::Codex => {
             let base = match std::env::var_os("CODEX_HOME") {
                 Some(v) if !v.is_empty() => PathBuf::from(v),
@@ -214,6 +222,38 @@ pub fn hosts() -> Vec<(Host, PathBuf)> {
         .into_iter()
         .filter_map(|h| host_dir(h).map(|d| (h, d)))
         .collect()
+}
+
+/// Where Claude Code's copy goes with no `CLAUDE_CONFIG_DIR`, and went from an
+/// earlier spyc whatever that said.
+#[must_use]
+pub fn default_claude_dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(root) = TEST_ROOT.with(|r| r.borrow().clone()) {
+        return Some(root.join("old-claude"));
+    }
+    Some(home()?.join(".claude").join("skills").join(SKILL_NAME))
+}
+
+/// What to say of a copy of the skill at `default` ([`default_claude_dir`])
+/// that is none of `targets`: Claude Code doesn't read it there with this
+/// `CLAUDE_CONFIG_DIR`. spyc leaves it, as a Claude Code started without that
+/// variable does read it.
+#[must_use]
+pub fn copy_left(default: Option<&Path>, targets: &[(Host, PathBuf)]) -> Option<String> {
+    let default = default?;
+    if matches!(status_in(default), Status::NotInstalled) {
+        return None;
+    }
+    let real = |dir: &Path| std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let at = real(default);
+    if targets.iter().any(|(_, dir)| real(dir) == at) {
+        return None;
+    }
+    Some(format!(
+        "another copy stays in {}, which spyc leaves alone as CLAUDE_CONFIG_DIR names another folder",
+        default.display()
+    ))
 }
 
 /// FNV-1a. Change detection only — never a security boundary — so a short
@@ -575,11 +615,14 @@ mod tests {
         // Guards the install locations themselves — each agent only discovers
         // personal skills from its own directory, and a wrong path fails
         // silently (the skill simply never triggers).
+        // `tests/install_skill.rs` has the case with `CLAUDE_CONFIG_DIR` set.
         let claude = host_dir(Host::Claude).expect("HOME resolvable in tests");
-        assert!(
-            claude.ends_with(".claude/skills/spyc"),
-            "unexpected claude path: {claude:?}"
-        );
+        if std::env::var_os("CLAUDE_CONFIG_DIR").is_none() {
+            assert!(
+                claude.ends_with(".claude/skills/spyc"),
+                "unexpected claude path: {claude:?}"
+            );
+        }
         let codex = host_dir(Host::Codex).expect("HOME resolvable in tests");
         // With CODEX_HOME unset this is the documented default. (Not asserting
         // the override path: setting env in-process is unsafe in edition 2024.)

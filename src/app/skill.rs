@@ -23,8 +23,24 @@ pub(super) enum SkillOp {
     Remove,
 }
 
-/// What it did: the hosts it was done for.
-pub(super) type SkillOutcome = (SkillOp, anyhow::Result<Vec<&'static str>>);
+/// What it did.
+#[derive(Debug, Default)]
+pub(super) struct SkillDone {
+    /// The hosts it was done for.
+    hosts: Vec<&'static str>,
+    /// [`skill::copy_left`], once it was done.
+    left: Option<String>,
+}
+
+pub(super) type SkillOutcome = (SkillOp, anyhow::Result<SkillDone>);
+
+/// `said`, and then what `left` says of a copy in the old place.
+fn with_left(said: String, left: Option<&str>) -> String {
+    match left {
+        Some(left) => format!("{said}; {left}"),
+        None => said,
+    }
+}
 
 /// The update offer's question for `who` (e.g. `claude + codex skill`).
 /// Staleness is a content hash, and a `-CURRENT` build keeps one version for
@@ -119,10 +135,13 @@ impl App {
                         }
                     })
                     .collect();
-                self.state.flash_info(format!(
+                let left =
+                    skill::copy_left(skill::default_claude_dir().as_deref(), &skill::hosts());
+                let said = format!(
                     "spyc skill (v{embedded} available) — {} — `:skill update`",
                     parts.join(", ")
-                ));
+                );
+                self.state.flash_info(with_left(said, left.as_deref()));
             }
             "update" | "install" => self.start_skill_work(SkillOp::Install),
             "remove" | "uninstall" => self.start_skill_work(SkillOp::Remove),
@@ -148,12 +167,12 @@ impl App {
             return;
         }
         let targets = skill::hosts();
+        let default = skill::default_claude_dir();
         let cooking = self.start_cooking();
         let landed = self
             .runtime
             .skill_work
             .sender_awaited(self.loop_waker(Wake::Skill));
-        let labels = |done: Vec<skill::Host>| done.into_iter().map(skill::Host::label).collect();
         spawn_worker(
             landed,
             move || {
@@ -167,7 +186,11 @@ impl App {
                     SkillOp::Refresh => installed(true),
                     SkillOp::Remove => skill::remove_from(targets.clone()),
                 };
-                (op, done.map(labels))
+                let done = done.map(|hosts: Vec<skill::Host>| SkillDone {
+                    hosts: hosts.into_iter().map(skill::Host::label).collect(),
+                    left: skill::copy_left(default.as_deref(), &targets),
+                });
+                (op, done)
             },
             move |why| (op, Err(anyhow::anyhow!(why))),
         );
@@ -183,9 +206,9 @@ impl App {
         any
     }
 
-    fn apply_skill_outcome(&mut self, op: SkillOp, done: anyhow::Result<Vec<&'static str>>) {
-        let hosts = match done {
-            Ok(hosts) => hosts,
+    fn apply_skill_outcome(&mut self, op: SkillOp, done: anyhow::Result<SkillDone>) {
+        let SkillDone { hosts, left } = match done {
+            Ok(done) => done,
             Err(e) => {
                 let what = if op == SkillOp::Remove {
                     "remove"
@@ -198,30 +221,28 @@ impl App {
             }
         };
         let where_ = hosts.join(" + ");
-        match op {
+        let said = match op {
             SkillOp::Install if hosts.is_empty() => {
                 self.state.flash_error("nowhere to install the skill");
+                return;
             }
             SkillOp::Install => {
                 // A manual update is an explicit decision, so clear any
                 // remembered decline — otherwise a later edit to the skill
                 // would stay silenced by a stale "no".
                 crate::state::skill_prompt::clear();
-                self.state.flash_info(format!(
+                format!(
                     "spyc skill v{} installed for {where_}",
                     skill::embedded_version(),
-                ));
+                )
             }
-            SkillOp::Refresh => self.state.flash_info(format!(
-                "spyc skill updated for {where_} (`:skill` to manage)"
-            )),
-            SkillOp::Remove if hosts.is_empty() => {
-                self.state.flash_info("spyc skill was not installed");
+            SkillOp::Refresh => {
+                format!("spyc skill updated for {where_} (`:skill` to manage)")
             }
-            SkillOp::Remove => self
-                .state
-                .flash_info(format!("spyc skill removed from {where_}")),
-        }
+            SkillOp::Remove if hosts.is_empty() => "spyc skill was not installed".to_string(),
+            SkillOp::Remove => format!("spyc skill removed from {where_}"),
+        };
+        self.state.flash_info(with_left(said, left.as_deref()));
     }
 
     /// Wait for the skill's worker, if one runs, as spyc leaves (`leaving`, as
@@ -342,7 +363,7 @@ mod tests {
             let landed = (app.runtime.skill_work).sender_awaited(std::sync::Arc::new(|| {}));
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_mins(1));
-                let _ = landed.send((super::SkillOp::Install, Ok(Vec::new())));
+                let _ = landed.send((super::SkillOp::Install, Ok(super::SkillDone::default())));
             });
             app.see_closes_out("quit");
             assert_eq!(
@@ -362,7 +383,7 @@ mod tests {
             let landed = (app.runtime.skill_work).sender_awaited(std::sync::Arc::new(|| {}));
             std::thread::spawn(move || {
                 std::thread::sleep(super::SAY_AFTER * 2);
-                let _ = landed.send((super::SkillOp::Install, Ok(Vec::new())));
+                let _ = landed.send((super::SkillOp::Install, Ok(super::SkillDone::default())));
             });
             app.see_closes_out("quit");
             assert_eq!(

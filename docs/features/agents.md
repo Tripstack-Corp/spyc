@@ -249,7 +249,7 @@ jump from Claude's output back to the file list.
 
 ```sh
 spyc --install-skill
-#  → ~/.claude/skills/spyc/          (Claude Code)
+#  → ~/.claude/skills/spyc/          (Claude Code; honors $CLAUDE_CONFIG_DIR)
 #  → ~/.codex/skills/spyc/           (codex; honors $CODEX_HOME)
 #  → ~/.gemini/config/skills/spyc/   (agy / Antigravity)
 ```
@@ -258,7 +258,9 @@ Writes an embedded usage guide into each agent's **personal** skills directory,
 so it applies in every project without touching any repo.
 
 All three agents read the same skill format, so the one copy spyc carries is
-installed to each unchanged; only the directory differs.
+installed to each unchanged; only the directory differs. With
+`$CLAUDE_CONFIG_DIR` set, a copy already in `~/.claude/skills/spyc/` stays as it
+is: spyc names it, and neither updates nor removes it.
 
 Contents:
 
@@ -296,7 +298,7 @@ Manage it in-app with `:skill`:
 |---|---|
 | `:skill` / `:skill status` | report installed version and whether it's stale or edited |
 | `:skill update` | install/overwrite now (also clears a remembered decline) |
-| `:skill remove` | delete `~/.claude/skills/spyc/`, `$CODEX_HOME/skills/spyc/` (default `~/.codex`), and `~/.gemini/config/skills/spyc/` |
+| `:skill remove` | delete `$CLAUDE_CONFIG_DIR/skills/spyc/` (default `~/.claude`), `$CODEX_HOME/skills/spyc/` (default `~/.codex`), and `~/.gemini/config/skills/spyc/` |
 | `:skill ask` | forget a decline, so the next launch offers again |
 
 ## Native agent HUD

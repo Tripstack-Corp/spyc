@@ -199,7 +199,8 @@ struct Cli {
 
     /// Install spyc's agent skill and exit — the usage guide that teaches an
     /// agent spyc's worktree / search / git tools. Written to every host that
-    /// supports personal skills: `~/.claude/skills/spyc/` (Claude Code),
+    /// supports personal skills: `$CLAUDE_CONFIG_DIR/skills/spyc/` (Claude Code,
+    /// default `~/.claude/skills/`),
     /// `$CODEX_HOME/skills/spyc/` (codex, default `~/.codex/skills/`) and
     /// `~/.gemini/config/skills/spyc/` (Antigravity). Re-run to
     /// update; spyc also offers an update on startup when its embedded copy has
@@ -373,6 +374,9 @@ fn install_skill() -> Result<()> {
             dir.display(),
             note
         );
+    }
+    if let Some(left) = skill::copy_left(skill::default_claude_dir().as_deref(), &skill::hosts()) {
+        println!("{left}");
     }
     Ok(())
 }
