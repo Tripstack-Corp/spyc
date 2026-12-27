@@ -8,6 +8,7 @@ use crate::archive::mount::MAX_MOUNTS;
 mod deeper;
 mod moved;
 mod pressed;
+mod taken;
 
 /// A directory of archives, `z0.zip` and on.
 struct Many {

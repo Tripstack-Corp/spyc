@@ -57,11 +57,15 @@ impl Waiting {
 
     fn write_is_refused(&self, t: &mut Many) {
         let said = self.write(t);
-        assert!(
-            said.contains("NOT written") && said.contains("copy your changed files out"),
-            "{}: {said:?}",
-            self.how
-        );
+        // What a terminal of 100 columns shows of it.
+        let seen: String = said.chars().take(100).collect();
+        for part in [
+            "NOT written",
+            "copy your changed files out",
+            ":archive unmount",
+        ] {
+            assert!(seen.contains(part), "{}: {part}: {said:?}", self.how);
+        }
         self.is_pending(t);
     }
 
