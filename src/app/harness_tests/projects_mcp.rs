@@ -528,6 +528,27 @@ fn a_target_that_names_no_tab_is_refused() {
     });
 }
 
+/// JSON has one kind of number, so `1.0` is as whole as `1`: some clients
+/// write it so.
+#[test]
+fn a_whole_number_with_a_point_names_a_tab() {
+    with_projects(|p| {
+        let a_pane = p.a_pane.clone();
+        let own = json!({"status": "done", "pane": 1.0});
+        p.call_from(&a_pane, "report_status", own);
+        let reported = Projects::reported(&p.app, &a_pane);
+        assert_eq!(reported, Some(AgentActivity::Done));
+
+        for pane in [json!(1e300), json!(-1.0)] {
+            let args = json!({"status": "blocked", "pane": pane});
+            let reply = p.reply_from(&a_pane, "report_status", args.clone());
+            assert!(refused(&reply), "{args}: {reply}");
+            let said = reply["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(said.contains("a whole number"), "{args}: {said}");
+        }
+    });
+}
+
 /// A conversation id is the status hook's to report, over its own one-shot:
 /// an agent's connection can't re-pin its tab's conversation for `-r` and the
 /// HUD, while the hook still does (#916).
