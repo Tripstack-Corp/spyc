@@ -649,7 +649,7 @@ fn a_makefile_make_would_not_pick_runs_with_f() {
         assert!(title.contains(" make · Makefile "), "{title}");
         assert!(!offers(&lines, ":make gnu"), "{lines:#?}");
 
-        let at = make_row_at(&mut app, ":make plain");
+        let at = make_row_at(&mut app, ":make -f Makefile plain");
         click(&mut app, at);
 
         let title = pager_title(&app).unwrap_or_default();

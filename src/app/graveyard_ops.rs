@@ -486,7 +486,10 @@ mod tests {
             failures: Vec::new(),
         });
         assert!(app.apply_graveyard_outcomes());
-        assert!(app.flash_text().unwrap().contains("removed 3"));
+        assert_eq!(
+            app.flash_text(),
+            Some("removed 3 item(s) (:undo or :graveyard brings them back)")
+        );
         assert!(!app.apply_graveyard_outcomes());
     }
 

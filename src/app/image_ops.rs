@@ -799,7 +799,7 @@ mod tests {
     }
 
     /// Without a graphics protocol the refusal must still name the way out
-    /// (`o` opens externally) rather than dead-ending.
+    /// rather than dead-ending: a command, as `o` in the list is a mask's key.
     #[test]
     fn no_picker_refuses_with_the_alternative() {
         let out = open_image_file(
@@ -813,7 +813,8 @@ mod tests {
         match out {
             ImageOutcome::Failed(reason) => {
                 assert!(reason.contains("no image protocol"), "got: {reason}");
-                assert!(reason.contains('o'), "names the external-open way out");
+                assert!(reason.contains("open %"), "names the way out: {reason}");
+                assert!(!reason.contains("`o`"), "{reason}");
             }
             _ => panic!("expected a refusal without a picker"),
         }
