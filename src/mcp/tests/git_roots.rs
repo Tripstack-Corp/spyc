@@ -118,14 +118,15 @@ fn a_repository_that_doesnt_answer_ends_the_call_at_its_limit() {
             .unwrap();
         assert!(made.success(), "premise: mkfifo");
 
-        let (tx, rx) = std::sync::mpsc::channel();
         let args = json!({"root": repo.display().to_string()});
         let call = std::thread::spawn(move || {
             let limit = Duration::from_millis(100);
-            let found = read_at_root(limit, "git_status", &args, &ctx_path, |_| Ok(()));
-            let _ = tx.send(found);
+            read_at_root(limit, "git_status", &args, &ctx_path, |_| Ok(()))
         });
-        let found = rx.recv_timeout(Duration::from_secs(20));
+        crate::patience::until("the call's end", Duration::from_millis(10), || {
+            call.is_finished()
+        });
+        let found = call.join().unwrap();
 
         // The config back, then the FIFO's reader let go: with none there, the
         // open fails and there is no one to let go.
@@ -137,8 +138,6 @@ fn a_repository_that_doesnt_answer_ends_the_call_at_its_limit() {
             .custom_flags(nonblocking)
             .open(git.join("fifo"));
         drop(writer);
-        call.join().unwrap();
-        let found = found.expect("the call outlasted its limit");
         assert_eq!(found, Err("git_status timed out: timed out".to_string()));
     });
 }
