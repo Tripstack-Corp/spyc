@@ -22,7 +22,7 @@ pub fn expand(input: &str) -> PathBuf {
 /// `~` and `~/rest` as [`expand`] reads them, any `$VAR` left as printed: for
 /// a path read from a program's output, which no shell has expanded.
 pub fn expand_tilde(printed: &str) -> PathBuf {
-    expand_with(printed, home().as_deref(), |_| None)
+    PathBuf::from(shellexpand::tilde_with_context(printed, home).into_owned())
 }
 
 fn home() -> Option<String> {
@@ -203,6 +203,20 @@ mod containment_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`expand`] would make one `$` of a `$$`.
+    #[test]
+    fn a_printed_path_keeps_its_dollars() {
+        crate::envset::set("HOME", "/h");
+        crate::envset::set("LAMBDA", "x");
+        for (printed, path) in [
+            ("~/out/Outer$$LAMBDA.class", "/h/out/Outer$$LAMBDA.class"),
+            ("out/${LAMBDA}/$LAMBDA", "out/${LAMBDA}/$LAMBDA"),
+            ("~other/x", "~other/x"),
+        ] {
+            assert_eq!(expand_tilde(printed), PathBuf::from(path), "{printed}");
+        }
+    }
 
     #[test]
     fn display_tilde_collapses_home_prefix() {
