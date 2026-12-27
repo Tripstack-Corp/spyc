@@ -106,13 +106,11 @@ fn open(sessions: &[Session]) -> Vec<String> {
     names
 }
 
-/// The names `open`, as shown, but any that means `session` too, which `-d`
-/// might take for it.
-fn others(open: Vec<String>, session: &Running) -> Vec<String> {
-    open.into_iter()
-        .filter(|name| !super::answers_to(session, name))
-        .map(|name| spyc_jar::clean::shown_name(&name))
-        .collect()
+/// The names `open`, but any that means `session` too, which `-d` might take
+/// for it.
+fn others(mut open: Vec<String>, session: &Running) -> Vec<String> {
+    open.retain(|name| !super::answers_to(session, name));
+    open
 }
 
 /// The sessions `placed` that aren't among those `running`. One just detached is
