@@ -75,7 +75,9 @@ fn a_project_file_configures_the_project_it_names() {
                 "keymap = [\"map j unix make %\"]\n[pane]\ntabs = [\"cat\"]\n",
             );
             std::fs::write(t.z_home.join(".spycrc.toml"), "[pane]\ntabs = [\"sh\"]\n").unwrap();
+            std::fs::write(t.home.join(".spycrc.toml"), "[pane]\njars = true\n").unwrap();
             open(&mut t.app, &t.z_home);
+            t.app.land_started_pane();
             let app = &t.app;
             assert!(!asks_consent(app), "the user's own file asked for consent");
             assert_eq!(
@@ -909,6 +911,7 @@ fn a_reload_says_jars_off_is_deprecated_only_when_it_is_new() {
         app.adopt_config(jarless());
         let flash = app.flash_text().unwrap_or_default().to_string();
         assert!(flash.contains("deprecated"), "the first says it: {flash}");
+        app.state.note_flash_drawn();
         app.adopt_config(jarless());
         let flash = app.flash_text().unwrap_or_default().to_string();
         assert!(

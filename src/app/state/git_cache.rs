@@ -126,7 +126,7 @@ pub struct GitStatusCache {
 /// per-file markers always reflect the same `git status` snapshot. (The git
 /// *caches* — `raw_cache`, `repo_root`, `generation`, … — are `AppState`
 /// fields; clustering them would be pure relocation, not a fix.)
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct GitState {
     pub info: Option<String>,
     pub files: std::collections::HashMap<String, crate::ui::list_view::GitFileStatus>,

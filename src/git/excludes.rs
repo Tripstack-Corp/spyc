@@ -115,6 +115,7 @@ pub fn with_checker<R>(
 ) -> Option<R> {
     #[cfg(test)]
     CHECKER_BUILDS.update(|n| n + 1);
+    crate::reads_here::reading();
     let repo = gix::open(repo_root).ok()?;
     // `index_or_empty` tolerates a fresh repo with no `.git/index` yet (the
     // `Worktree::excludes()` shortcut errors there). Gitignore rules come from

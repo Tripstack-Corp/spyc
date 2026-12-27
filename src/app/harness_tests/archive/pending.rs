@@ -502,10 +502,7 @@ fn put_a_file_into(app: &mut App, archive: &Path, staging: &Path, name: &str, bo
     settle(
         app,
         vec![Effect::Inventory(
-            crate::app::inventory_ops::InventoryOp::Put {
-                dest_dir: archive.to_path_buf(),
-                ids,
-            },
+            crate::app::inventory_ops::InventoryOp::put(archive.to_path_buf(), ids),
         )],
     );
 }
@@ -1465,7 +1462,7 @@ fn a_file_brought_into_an_archive_has_a_plus_on_its_row() {
             settle(app, vec![Effect::Inventory(InventoryOp::Yank { sources })]);
             let ids = app.state.inventory.items().map(|i| i.id.clone()).collect();
             let dest_dir = archive.to_path_buf();
-            let put = InventoryOp::Put { dest_dir, ids };
+            let put = InventoryOp::put(dest_dir, ids);
             settle(app, vec![Effect::Inventory(put)]);
             assert!(gutter(app, "put.txt").contains('+'), "{format}, put");
 

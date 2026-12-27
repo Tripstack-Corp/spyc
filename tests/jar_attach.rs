@@ -545,6 +545,10 @@ fn a_client_attaching_a_window_behind_is_shown_what_comes_next() {
 /// included, and the client stays attached; `^\` read alone still detaches
 /// (#1433). A bracketed paste cut at the byte would leave the program in paste
 /// mode with half of it.
+///
+/// The program's terminal is raw before it answers `ready`, so the paste,
+/// sent once the answer is shown, never meets a cooked terminal, where `^\`
+/// is the quit key and ends the program (#2438).
 #[test]
 fn a_paste_holding_the_detach_byte_reaches_the_program_whole() {
     let out = tempfile::Builder::new()
@@ -555,7 +559,7 @@ fn a_paste_holding_the_detach_byte_reaches_the_program_whole() {
     let jar = Jar::start_running(
         &[],
         &format!(
-            "stty -echo; read l; echo got=$l; stty raw; exec cat > '{}'",
+            "stty -echo; read l; stty raw; echo got=$l; exec cat > '{}'",
             got.display()
         ),
     );

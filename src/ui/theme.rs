@@ -25,7 +25,7 @@ pub const SPICE_HEAT: [(u8, u8, u8); 4] = [
 
 /// Runtime colour theme. Every field corresponds to a named colour that can be
 /// overridden by the user's `.spycrc.toml` `[colors]` table.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Theme {
     pub dir: Color,
     pub exec: Color,

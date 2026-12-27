@@ -66,7 +66,7 @@ impl App {
             if !self.flash_names_its_tab() {
                 flash.text = format!("{label}: {}", flash.text);
             }
-            self.state.flash = Some(flash);
+            self.state.raise(flash);
         }
         Some(out)
     }
@@ -84,18 +84,16 @@ impl App {
         self.state.in_background = true;
         let out = f(self);
         self.state.in_background = false;
-        self.state.flash = match self.state.flash.take() {
-            Some(mut flash) => {
-                if let Some(label) = self.state.label_of(origin)
-                    && !self.flash_names_its_tab()
-                {
-                    let label = spyc_jar::clean::shown_name_joined(&label);
-                    flash.text = format!("{label}: {}", flash.text);
-                }
-                Some(flash)
+        let raised = std::mem::replace(&mut self.state.flash, users);
+        if let Some(mut flash) = raised {
+            if let Some(label) = self.state.label_of(origin)
+                && !self.flash_names_its_tab()
+            {
+                let label = spyc_jar::clean::shown_name_joined(&label);
+                flash.text = format!("{label}: {}", flash.text);
             }
-            None => users,
-        };
+            self.state.raise(flash);
+        }
         out
     }
 

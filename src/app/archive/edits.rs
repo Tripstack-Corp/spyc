@@ -517,9 +517,8 @@ impl App {
             let additions: Vec<String> =
                 mount.journal.additions().map(ToString::to_string).collect();
             for inner in additions {
-                // An addition stages at its journal path directly — it has no
-                // index entry to carry a case rank.
-                let Ok(md) = std::fs::metadata(mount.staging_root.join(&inner)) else {
+                let at = mount.staging_root.join(mount.journal.place_of(&inner));
+                let Ok(md) = std::fs::metadata(at) else {
                     continue;
                 };
                 mount.staged.insert(
@@ -714,7 +713,7 @@ impl App {
             // next unrelated listing change. Either column may show the archive,
             // or the directory it lives in.
             for side in self.state.active_sides() {
-                self.state.rebuild_rows_for(side);
+                self.state.rebuild_rows_keeping_cursor_for(side);
             }
         }
         any

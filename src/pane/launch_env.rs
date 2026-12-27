@@ -20,6 +20,7 @@ pub struct LaunchEnvironment {
 impl LaunchEnvironment {
     /// Incomplete, missing or oversized records stay unbound; no process-env fallback.
     pub fn read(path: &Path) -> Option<Self> {
+        crate::reads_here::reading();
         let mut bytes = Vec::new();
         std::fs::File::open(path)
             .ok()?

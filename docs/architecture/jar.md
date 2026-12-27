@@ -2,6 +2,10 @@
 
 Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): the `spyc-jar` process.
 
+This page is for changing the jar: why its code is as it is. What a jar is and
+promises is in [the jar's overview](../JAR_PROTOCOL.md) and the pages it links
+to, among them [version 1's format](jars/wire-v1.md).
+
 ## A jar's upgrade keeps its sockets in a holder
 
 <!-- SPYC-TRAP: jar-upgrade-holder -->
@@ -53,7 +57,7 @@ killer's does (#2070): then the upgrade is busy (reason 5), and spyc asks
 again later.
 
 Removing the holder passes on Linux and on a quiet Mac. The spike measured it
-on macOS (`docs/drafts/PANE_JAR_SPIKE.md`): with a loop closing socketpairs in
+on macOS (`docs/archive/PANE_JAR_SPIKE.md`): with a loop closing socketpairs in
 the background, every upgrade failed in 10 runs of 10 without it and none in 10
 with it. `tests/jar_process.rs`'s
 `an_upgrade_survives_unix_sockets_closing_elsewhere` runs that loop, and is

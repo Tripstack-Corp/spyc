@@ -63,6 +63,8 @@ mod terminal_close;
 mod terminal_gone_as_spyc_ends;
 #[path = "handover_faults/typed_with_a_resize.rs"]
 mod typed_with_a_resize;
+#[path = "handover_faults/window_closed_in_a_put.rs"]
+mod window_closed_in_a_put;
 
 #[path = "handover_faults/typed_as_continued.rs"]
 mod typed_as_continued;
@@ -86,6 +88,8 @@ mod restart;
 #[path = "handover_faults/foreground.rs"]
 mod foreground;
 
+#[path = "handover_faults/about_to_keep.rs"]
+mod about_to_keep;
 #[path = "handover_faults/kept_for_later.rs"]
 mod kept_for_later;
 

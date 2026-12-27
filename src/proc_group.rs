@@ -34,11 +34,13 @@
 #[cfg(any(target_os = "linux", test))]
 mod boot;
 pub mod exact;
+mod left_running;
 pub mod table;
 #[cfg(not(all(test, target_os = "linux")))]
 use crate::running::signalable;
 pub use crate::running::{Signalable, runs as alive};
 pub use exact::{Exact, same as exact_same};
+pub use left_running::left_running;
 #[cfg(test)]
 pub mod exact_tests;
 #[cfg(all(test, target_os = "linux"))]
@@ -60,6 +62,7 @@ pub struct Member {
 /// Every process in group `pgid`.
 pub fn members(pgid: u32) -> Vec<Member> {
     use sysinfo_crate::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    crate::reads_here::reading();
     let pids: Vec<Pid> = group_pids(pgid).into_iter().map(Pid::from_u32).collect();
     if pids.is_empty() {
         return Vec::new();

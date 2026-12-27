@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
+use super::jar_start::short_dir;
 use super::project_tabs::{agent_tab_in, report_at};
 use super::*;
 use crate::pane::AgentActivity;
@@ -12,7 +13,7 @@ use crate::state::scope_registry::{ScopeClaim, ScopeIntent};
 
 /// `xproj` in view and `yproj` beside it, the state directory the test's.
 fn with_two(test: impl FnOnce(&mut App, [state::ProjectId; 2], &[PathBuf; 2], &std::path::Path)) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let base = std::fs::canonicalize(tmp.path()).unwrap();
     let state_dir = base.join("state");
     let homes = [base.join("xproj"), base.join("yproj")];
@@ -20,7 +21,7 @@ fn with_two(test: impl FnOnce(&mut App, [state::ProjectId; 2], &[PathBuf; 2], &s
         std::fs::create_dir_all(d).unwrap();
     }
     crate::state::with_state_root(&state_dir, || {
-        let mut app = App::test_app(homes[0].clone());
+        let mut app = App::test_app_in_jars(homes[0].clone(), &tmp);
         let x = app.state.active;
         app.ready_test_project(x, &homes[0]);
         let y = app.add_test_project(&homes[1]);
@@ -82,6 +83,7 @@ fn a_project_named_by_no_open_one_isnt_detached() {
 #[test]
 fn a_detach_is_refused_while_a_tab_of_the_project_runs_outside_a_jar() {
     with_two(|app, [x, _], homes, state| {
+        app.state.active_project_mut().config.pane.jars = false;
         agent_tab_in(app, x, &homes[0], "claude");
         app.detach_project("xproj");
         let flash = app.flash_text().unwrap_or_default().to_string();
@@ -470,6 +472,7 @@ fn attaching_this_sessions_own_projects_is_refused() {
 #[test]
 fn a_session_with_a_tab_outside_a_jar_isnt_released() {
     with_two(|app, [x, _], homes, state| {
+        app.state.active_project_mut().config.pane.jars = false;
         agent_tab_in(app, x, &homes[0], "claude");
         let answer = app.release_session(crate::mcp_cmd::ReleaseAnswer::written());
         assert!(
@@ -652,6 +655,7 @@ fn a_taken_session_opens_beside_this_one_and_its_file_goes() {
 #[test]
 fn a_tab_outside_a_jar_or_past_the_last_isnt_detached() {
     with_two(|app, [x, _], homes, state| {
+        app.state.active_project_mut().config.pane.jars = false;
         agent_tab_in(app, x, &homes[0], "claude");
         app.detach_tab("");
         let flash = app.flash_text().unwrap_or_default().to_string();

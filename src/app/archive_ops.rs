@@ -22,6 +22,7 @@ use crate::archive::{detect_at, read};
 
 use super::archive::{Extracted, Placed};
 use super::file_ops::PagerDest;
+use super::state::worked_on::WorkedOn;
 
 /// What to do with a member once its bytes are on disk.
 #[derive(Debug)]
@@ -111,6 +112,8 @@ pub enum ArchiveOp {
         entries: Vec<(PathBuf, IndexEntry)>,
         staging_root: PathBuf,
         then: MaterializeThen,
+        /// What a copy or move waiting for them was of.
+        picks: Option<Box<WorkedOn>>,
         /// Told of each file before it is there.
         placed: Placed,
     },
@@ -185,12 +188,14 @@ pub enum ArchiveOutcome {
     MaterializedMany {
         staged: Vec<(PathBuf, PathBuf)>,
         then: MaterializeThen,
+        picks: Option<Box<WorkedOn>>,
     },
     /// `staged` is what of the selection was extracted before the failure:
     /// spyc's own, though nothing is done with it.
     MaterializeFailed {
         error: String,
         staged: Vec<PathBuf>,
+        picks: Option<Box<WorkedOn>>,
     },
     /// The archive was replaced. `archive` identifies the mount whose journal
     /// should now be considered clean.
@@ -279,6 +284,7 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
             Err(e) => ArchiveOutcome::MaterializeFailed {
                 error: format!("{}: {e:#}", entry.inner),
                 staged: Vec::new(),
+                picks: None,
             },
         },
         ArchiveOp::MaterializeMany {
@@ -286,8 +292,9 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
             entries,
             staging_root,
             then,
+            picks,
             placed,
-        } => materialize_many(from, &entries, &staging_root, then, &placed),
+        } => materialize_many(from, &entries, &staging_root, (then, picks), &placed),
         ArchiveOp::Write {
             index,
             steps,
@@ -305,6 +312,56 @@ pub fn run_archive_op(op: ArchiveOp) -> ArchiveOutcome {
             ArchiveOutcome::Cleaned
         }
     }
+}
+
+/// What `op` lands as when its worker stops, or none can be started, made of why.
+/// A re-read after a write then holds what was saved, as one that fails does.
+pub fn undone(op: &ArchiveOp) -> Box<dyn FnOnce(String) -> ArchiveOutcome + Send> {
+    match op {
+        ArchiveOp::Mount {
+            path,
+            address,
+            hold,
+            ..
+        } => {
+            let (path, address, hold) = (path.clone(), address.clone(), hold.clone());
+            Box::new(move |error| {
+                let failed = ArchiveOutcome::Failed { path, error };
+                let Some(hold) = hold else {
+                    return failed;
+                };
+                hold.give_up();
+                match address {
+                    Some(archive) => ArchiveOutcome::ReadBack {
+                        archive,
+                        outcome: Box::new(failed),
+                    },
+                    None => failed,
+                }
+            })
+        }
+        ArchiveOp::Materialize { entry, .. } => none_extracted(entry.inner.clone(), None),
+        ArchiveOp::MaterializeMany { picks, .. } => {
+            none_extracted("archive".to_string(), picks.clone())
+        }
+        ArchiveOp::Write { index, .. } => {
+            let archive = index.archive.clone();
+            Box::new(move |error| ArchiveOutcome::WriteFailed { archive, error })
+        }
+        // The next start's sweep takes what is left.
+        ArchiveOp::Clean { .. } => Box::new(|_| ArchiveOutcome::Cleaned),
+    }
+}
+
+fn none_extracted(
+    what: String,
+    picks: Option<Box<WorkedOn>>,
+) -> Box<dyn FnOnce(String) -> ArchiveOutcome + Send> {
+    Box::new(move |why| ArchiveOutcome::MaterializeFailed {
+        error: format!("{what}: {why}"),
+        staged: Vec::new(),
+        picks,
+    })
 }
 
 /// What a test does as this thread's next re-read of an archive reaches one of
@@ -386,7 +443,7 @@ fn materialize_many(
     mut from: Origin,
     entries: &[(PathBuf, IndexEntry)],
     staging_root: &Path,
-    then: MaterializeThen,
+    (then, picks): (MaterializeThen, Option<Box<WorkedOn>>),
     placed: &Placed,
 ) -> ArchiveOutcome {
     let mut staged = Vec::with_capacity(entries.len());
@@ -399,6 +456,7 @@ fn materialize_many(
                 return ArchiveOutcome::MaterializeFailed {
                     error: format!("{e:#}"),
                     staged: staged.into_iter().map(|(_, real)| real).collect(),
+                    picks,
                 };
             }
             // One unreadable member must not sink the whole selection —
@@ -413,9 +471,14 @@ fn materialize_many(
         ArchiveOutcome::MaterializeFailed {
             error: "archive: nothing could be extracted".to_string(),
             staged: Vec::new(),
+            picks,
         }
     } else {
-        ArchiveOutcome::MaterializedMany { staged, then }
+        ArchiveOutcome::MaterializedMany {
+            staged,
+            then,
+            picks,
+        }
     }
 }
 

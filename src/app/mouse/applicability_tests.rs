@@ -9,6 +9,7 @@ use super::tests::{FRAME, drawn_menu, press};
 use crate::app::state::Side;
 use crate::app::{App, Effect};
 use crate::keymap::Action;
+use crate::pane::jar::test_dir::TestDir;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -16,14 +17,19 @@ use std::path::{Path, PathBuf};
 /// Run `body` over a fresh state root, in a canonical temp dir, with mouse
 /// reporting on, as a click needs it.
 fn with_mouse(body: impl FnOnce(&Path)) {
+    with_mouse_and_jars(|base, _| body(base));
+}
+
+/// [`with_mouse`], with the directory its tabs' stand-in jars go in.
+fn with_mouse_and_jars(body: impl FnOnce(&Path, &TestDir)) {
     let _lock = crate::mouse_test_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = TestDir::new("js");
     let base = std::fs::canonicalize(tmp.path()).unwrap();
     let state = base.join("state");
     std::fs::create_dir_all(&state).unwrap();
     crate::state::with_state_root(&state, || {
         crate::set_mouse_capture_for_test(true);
-        body(&base);
+        body(&base, &tmp);
         crate::set_mouse_capture_for_test(false);
     });
 }
@@ -240,16 +246,16 @@ fn fake_agent(base: &Path, name: &str) -> String {
 
 /// An App over `work/` with one tab running a fake `name` agent, labelled
 /// `agent`, the keyboard in the file list; codex with its launch home.
-fn app_with_agent_tab(base: &Path, name: &str) -> App {
+fn app_with_agent_tab(base: &Path, jars: &TestDir, name: &str) -> App {
     let dir = base.join("work");
     std::fs::create_dir_all(&dir).unwrap();
     let cmd = fake_agent(base, name);
-    let mut app = App::test_app(dir.clone());
+    let mut app = App::test_app_in_jars(dir.clone(), jars);
     app.view.term_size = (FRAME.width, FRAME.height);
     let home = base.join("codex-home");
     let home = (name == "codex").then_some(home.as_path());
     assert!(
-        app.open_pane_tab_in_home(&cmd, &dir, home),
+        app.open_landed_tab_in_home(&cmd, &dir, home),
         "premise: it runs"
     );
     let info = active_info(&mut app);
@@ -290,8 +296,8 @@ const FORK: &str = "^a F  fork pane tab's conversation";
 /// session, it does.
 #[test]
 fn a_claude_tabs_menu_offers_fork_only_with_a_conversation() {
-    with_mouse(|base| {
-        let mut app = app_with_agent_tab(base, "claude");
+    with_mouse_and_jars(|base, jars| {
+        let mut app = app_with_agent_tab(base, jars, "claude");
 
         let rows = tab_menu(&mut app);
 
@@ -310,8 +316,8 @@ fn a_claude_tabs_menu_offers_fork_only_with_a_conversation() {
 /// still refuses; with both it forks.
 #[test]
 fn a_codex_tabs_menu_offers_fork_only_with_a_rollout_and_its_home() {
-    with_mouse(|base| {
-        let mut app = app_with_agent_tab(base, "codex");
+    with_mouse_and_jars(|base, jars| {
+        let mut app = app_with_agent_tab(base, jars, "codex");
         app.apply(&Action::PaneForkTab).unwrap();
         let said = flash(&app).unwrap_or_default();
         assert!(

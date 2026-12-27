@@ -18,6 +18,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use crate::archive::given::{Places, fold};
 use crate::archive::mount::MemberRef;
 use crate::archive::{ArchiveMount, Mounts};
 use crate::fs::EntryKind;
@@ -76,6 +77,8 @@ pub enum PendingChange {
     Add {
         archive: PathBuf,
         inner: String,
+        /// Where its bytes go under the staging root.
+        place: PathBuf,
     },
     /// A member whose staged bytes a copy in overwrites.
     Replace {
@@ -232,7 +235,7 @@ fn classify(
                 copy_each(pairs, mounts, is_staged)
             }
         }
-        Effect::Inventory(InventoryOp::Put { dest_dir, ids }) => {
+        Effect::Inventory(InventoryOp::Put { dest_dir, ids, .. }) => {
             put_in(dest_dir, ids, mounts, inventory_names)
         }
         // Deleting a member is an edit to the container's index, not a file
@@ -330,7 +333,8 @@ const OVER_A_LINK: &str = "archive: a link has that name";
 
 /// The refusal for a copy over a member staged apart from its name because
 /// another's differs only in case: on some disks they are one file.
-const BUT_FOR_CASE: &str = "archive: two members share that name but for case — rename one first";
+const BUT_FOR_CASE: &str =
+    "archive: two members share that name but for case or an accent's form — rename one first";
 
 /// The refusal for a put to a name already listed, as a put on disk refuses.
 const TAKEN: &str = "archive: that name is taken — a put doesn't overwrite";
@@ -425,18 +429,23 @@ fn into_dir(paths: &[PathBuf], mount: &ArchiveMount, shown: &str) -> Verdict {
         return Verdict::Refuse("archive: nothing to copy in");
     }
     let mut changes = Vec::new();
-    // A member's bytes may be at another name than its own (`Places`).
+    // A file's bytes may be at another name than its own (`Places`).
+    let mut places = mount.places();
     let mut pairs = Vec::new();
     let mut apart = false;
     for (path, landing) in landings {
-        let place = mount.place_of(&landing);
+        let change = match land(mount, landing.clone(), &mut places) {
+            Ok(change) => change,
+            Err(why) => return Verdict::Refuse(why),
+        };
+        let place = match &change {
+            PendingChange::Add { place, .. } => place.clone(),
+            _ => mount.place_of(&landing),
+        };
         apart |= place != Path::new(&landing);
         let folder = place.parent().unwrap_or(Path::new(""));
         pairs.push((path.clone(), mount.staging_root.join(folder)));
-        match land(mount, landing) {
-            Ok(change) => changes.push(change),
-            Err(why) => return Verdict::Refuse(why),
-        }
+        changes.push(change);
     }
     let (paths, dest) = (paths.to_vec(), mount.staging_root.join(shown));
     let op = match pairs.as_slice() {
@@ -460,12 +469,17 @@ fn into_dir(paths: &[PathBuf], mount: &ArchiveMount, shown: &str) -> Verdict {
 /// does there, as a copy on disk does: a free name takes an addition, and a
 /// file's name a replacement of its bytes, a file copied in before staying the
 /// one addition it is.
-fn land(mount: &ArchiveMount, landing: String) -> Result<PendingChange, &'static str> {
+fn land(
+    mount: &ArchiveMount,
+    landing: String,
+    places: &mut Places,
+) -> Result<PendingChange, &'static str> {
     let archive = mount.archive().to_path_buf();
     match shown_kind(mount, &landing) {
         None if claimed(mount, &landing) => Err(HELD),
         None => Ok(PendingChange::Add {
             archive,
+            place: places.place(&landing),
             inner: landing,
         }),
         Some(EntryKind::Dir) => Err(OVER_A_DIRECTORY),
@@ -474,8 +488,8 @@ fn land(mount: &ArchiveMount, landing: String) -> Result<PendingChange, &'static
             match mount.member_at(&mount.index.mount_path(&landing)) {
                 // Shown under a name a pending rename gave it.
                 Some(member) if member.inner() != landing => Err(HELD),
-                Some(member)
-                    if member.staging_rel() != Path::new(&landing)
+                Some(MemberRef::Archived(entry))
+                    if entry.staging_rel() != Path::new(&landing)
                         && named_but_for_case(mount, &landing) =>
                 {
                     Err(BUT_FOR_CASE)
@@ -484,9 +498,10 @@ fn land(mount: &ArchiveMount, landing: String) -> Result<PendingChange, &'static
                     archive,
                     inner: landing,
                 }),
-                Some(MemberRef::Added { .. }) => Ok(PendingChange::Add {
+                Some(MemberRef::Added { rel, .. }) => Ok(PendingChange::Add {
                     archive,
                     inner: landing,
+                    place: rel,
                 }),
                 None => Err(HELD),
             }
@@ -494,10 +509,10 @@ fn land(mount: &ArchiveMount, landing: String) -> Result<PendingChange, &'static
     }
 }
 
-/// Whether another member's name differs from `landing` only in case.
+/// Whether some disk takes another member's name for `landing` ([`fold`]).
 fn named_but_for_case(mount: &ArchiveMount, landing: &str) -> bool {
-    let folded = landing.to_lowercase();
-    (mount.index.entries.iter()).any(|e| e.inner != landing && e.inner.to_lowercase() == folded)
+    let folded = fold(landing);
+    (mount.index.entries.iter()).any(|e| e.inner != landing && fold(&e.inner) == folded)
 }
 
 /// A put of the inventory items `ids` into `dest_dir`: inside a mount, an
@@ -518,14 +533,22 @@ fn put_in(
     // pointing it at the staging tree is all it takes; the names it will
     // write are the yanked files' own.
     let mut changes: Vec<PendingChange> = Vec::new();
-    for name in &inventory_names(ids) {
-        let inner = join_inner(&inner_dir, name);
+    let mut places = mount.places();
+    let mut apart = Vec::new();
+    for name in inventory_names(ids) {
+        let inner = join_inner(&inner_dir, &name);
         if let Some(why) = put_refusal(mount, &inner, &changes) {
             return Verdict::Refuse(why);
+        }
+        let place = places.place(&inner);
+        if place != Path::new(&inner) {
+            let folder = place.parent().unwrap_or(Path::new(""));
+            apart.push((name, mount.staging_root.join(folder)));
         }
         changes.push(PendingChange::Add {
             archive: mount.archive().to_path_buf(),
             inner,
+            place,
         });
     }
     if changes.is_empty() {
@@ -535,6 +558,7 @@ fn put_in(
         effect: Box::new(Effect::Inventory(InventoryOp::Put {
             dest_dir: mount.staging_root.join(&inner_dir),
             ids: ids.to_vec(),
+            apart,
         })),
         changes,
     }
@@ -561,7 +585,7 @@ fn put_refusal(
 }
 
 /// One file to `shown`, where the mount shows nothing: an addition under that
-/// name, its bytes copied to that path in the staging tree.
+/// name, its bytes copied to its place in the staging tree.
 fn to_new_name(path: &Path, dest: &Path, mount: &ArchiveMount, shown: String) -> Verdict {
     if shown_kind(mount, &shown).is_some() {
         return Verdict::Refuse(INTO_A_DIR_OR_A_NEW_NAME);
@@ -576,14 +600,16 @@ fn to_new_name(path: &Path, dest: &Path, mount: &ArchiveMount, shown: String) ->
     if claimed(mount, &shown) {
         return Verdict::Refuse(UNDER_OWN_NAMES);
     }
+    let place = mount.places().place(&shown);
     Verdict::RewriteAndRecord {
         effect: Box::new(Effect::FileOp(FileOp::Copy {
             paths: vec![path.to_path_buf()],
-            dest: mount.staging_root.join(&shown),
+            dest: mount.staging_root.join(&place),
         })),
         changes: vec![PendingChange::Add {
             archive: mount.archive().to_path_buf(),
             inner: shown,
+            place,
         }],
     }
 }
@@ -771,7 +797,9 @@ fn graveyard_paths(op: &super::graveyard_ops::GraveyardOp) -> Vec<PathBuf> {
         // Restoring, purging, or enforcing the cap targets the graveyard's own
         // store, never a mount.
         super::graveyard_ops::GraveyardOp::Restore { dest, .. } => vec![dest.clone()],
+        // Nor does a count change one.
         super::graveyard_ops::GraveyardOp::PurgeAll { .. }
+        | super::graveyard_ops::GraveyardOp::Count { .. }
         | super::graveyard_ops::GraveyardOp::CascadeToCap { .. } => Vec::new(),
     }
 }
@@ -1034,6 +1062,7 @@ mod tests {
             [PendingChange::Add {
                 archive: PathBuf::from("/src/pkg.zip"),
                 inner: "d/x.txt".to_string(),
+                place: PathBuf::from("d/x.txt"),
             }]
         );
     }

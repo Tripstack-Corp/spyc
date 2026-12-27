@@ -3,7 +3,8 @@
 //! A frame is `[len: u32 BE][kind: u8][flags: u8][payload]`, where `len`
 //! counts kind, flags and payload. Every integer is big-endian. A message the
 //! reader doesn't know is skipped if its flags don't mark it critical, and
-//! refused if they do (`JAR_PROTOCOL.md` → "How the protocol grows").
+//! refused if they do (`docs/architecture/jars/wire-v1.md` → "How the protocol
+//! grows").
 
 use std::io::{self, Read, Write};
 

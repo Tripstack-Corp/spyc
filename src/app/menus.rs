@@ -1,6 +1,6 @@
 //! The menu of an object: `.` opens the entry under the cursor's, `^a .` the
 //! active pane tab's, and a right-click the menu of the row, pane, tab label,
-//! divider, open pager or status-bar segment it lands on (`mouse/`): off the
+//! divider, agent strip, open pager or status-bar segment it lands on (`mouse/`): off the
 //! pane divider's labels, the tabs' menu; on the split's divider, the split's;
 //! on a project's label, that project's; on the collapsed count, the open
 //! projects'; and on the git, agent or session segment, the repo's, the
@@ -22,6 +22,8 @@
 //! row's own key does what the row says. The make menu's filter takes the
 //! characters first (`make_menu.rs`).
 
+use std::path::{Path, PathBuf};
+
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
@@ -38,6 +40,21 @@ use crate::keymap::menu::{
 };
 use crate::keymap::{Action, ChordEntry};
 use crate::ui::status_segments::StatusSegment;
+
+/// What the rows of an open menu act on in the focused column: the folder in
+/// it, and for an entry's menu the entry, with the files that stand for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct About {
+    dir: PathBuf,
+    entry: Option<AboutEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AboutEntry {
+    name: String,
+    path: PathBuf,
+    selection: Vec<PathBuf>,
+}
 
 impl App {
     /// The focused column's cursor entry as a menu target, with its name for
@@ -101,7 +118,60 @@ impl App {
             self.note_staging_edits();
             rows.extend(self.archive_rows());
         }
-        self.show_menu(format!("{title}{}", self.all_keys_hint()), rows)
+        let about = match target {
+            Target::Entry(_) => Some(self.menu_about(Some(title.clone()))),
+            Target::Project(_) => Some(self.menu_about(None)),
+            _ => None,
+        };
+        let learned = self.show_menu(format!("{title}{}", self.all_keys_hint()), rows);
+        self.note_menu_about(about);
+        learned
+    }
+
+    /// What a menu opened now is about; `name` is its entry's.
+    fn menu_about(&self, name: Option<String>) -> About {
+        let c = self.state.cur();
+        let row = c.rows.get(c.cursor.index);
+        let entry = name.zip(row).map(|(name, row)| AboutEntry {
+            name,
+            path: row.path.clone(),
+            selection: self
+                .state
+                .selection_paths()
+                .into_iter()
+                .map(Path::to_path_buf)
+                .collect(),
+        });
+        About {
+            dir: c.listing.dir.clone(),
+            entry,
+        }
+    }
+
+    fn note_menu_about(&mut self, about: Option<About>) {
+        if let Some(menu) = self.view.chord_hint.as_mut().and_then(|h| h.menu.as_mut()) {
+            menu.about = about;
+        }
+    }
+
+    /// Close the open menu if its rows would act on another folder or entry
+    /// than the one it was opened for, as after a folder an agent opens (#60),
+    /// and say so.
+    pub(super) fn closed_a_menu_of_elsewhere(&mut self) -> bool {
+        let menu = self.view.chord_hint.as_ref().and_then(|h| h.menu.as_ref());
+        let Some(was) = menu.and_then(|menu| menu.about.clone()) else {
+            return false;
+        };
+        let name = was.entry.as_ref().map(|entry| entry.name.clone());
+        if self.menu_about(name) == was {
+            return false;
+        }
+        self.clear_chord_hint();
+        self.state.flash_info(was.entry.map_or_else(
+            || "nothing done: the menu was for the folder shown before".to_string(),
+            |entry| format!("nothing done: the menu was for {}", entry.name),
+        ));
+        true
     }
 
     /// `target`'s rows, each `(keys, label, entry)`, with the key that fires it
@@ -150,7 +220,9 @@ impl App {
     /// The git segment's menu: the repo's rows, `gM` among them.
     fn open_git_menu(&mut self) -> Option<Effect> {
         let rows = self.menu_rows(self.git_target());
-        self.show_menu(format!("git{}", self.all_keys_hint()), rows)
+        let learned = self.show_menu(format!("git{}", self.all_keys_hint()), rows);
+        self.note_menu_about(Some(self.menu_about(None)));
+        learned
     }
 
     /// Inside a mounted archive, a row for each `:archive` verb that would
@@ -314,6 +386,30 @@ impl App {
             .collect()
     }
 
+    /// A right-click on the agent strip: a row for each other mode and one for
+    /// where its figures come from, each run as typing its command runs it.
+    pub(super) fn open_agent_hud_menu(&mut self) -> Vec<Effect> {
+        let shown = self.agent_hud_preference().as_str();
+        let rows = [
+            ("off", "hide the strip"),
+            ("compact", "two rows"),
+            ("full", "four rows"),
+            ("info", "where each figure comes from"),
+        ]
+        .into_iter()
+        .filter(|(word, _)| *word != shown)
+        .map(|(word, label)| {
+            let line = format!("agent hud {word}");
+            let run = HintEntry::Command(Some(CommandRow::Typed(line.clone())));
+            (format!(":{line}"), label.to_string(), run)
+        })
+        .collect();
+        let menu = self.show_menu("agent strip".to_string(), rows);
+        let hint = self.learn_agent_hud();
+        // Each writes the whole file: the later holds both.
+        hint.or(menu).into_iter().collect()
+    }
+
     /// The menu of the status bar's `segment`, as the app stands: a project's
     /// label's is the project in view's, since a right-click has gone there.
     pub(super) fn open_status_menu(&mut self, segment: StatusSegment) -> Vec<Effect> {
@@ -402,6 +498,9 @@ impl App {
     /// A key while a menu is open: the menu's own, or any other, which closes
     /// the menu and is dispatched as though none had been open.
     pub(super) fn handle_menu_key(&mut self, key: KeyEvent) -> Result<Vec<Effect>> {
+        if key.code != KeyCode::Esc && self.closed_a_menu_of_elsewhere() {
+            return Ok(Vec::new());
+        }
         let plain = !key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);

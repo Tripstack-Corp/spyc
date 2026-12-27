@@ -12,9 +12,7 @@ use crate::ui::list_view::ListView;
 use crate::ui::pager;
 use crate::ui::status::StatusBar;
 
-use crate::app::{
-    App, FlashKind, FlashMessage, FrameLayout, Mode, View, path_basename_display, state,
-};
+use crate::app::{App, FlashKind, FlashMessage, FrameLayout, Mode, path_basename_display, state};
 
 /// What the prompt row shows: the open prompt, else a flash, else the
 /// chord-arming hint or a folder slow to open.
@@ -43,22 +41,16 @@ impl App {
         // overlay does, so the bottom pane (claude / zsh) keeps running visibly
         // below. The pager's own title bar provides the visual identity; status
         // / prompt rows aren't drawn behind it. While the pager-help overlay is
-        // open, the underlying pager (stashed for restore on dismiss) still
-        // owns its slot — peek into the stash so the user doesn't see the pane
+        // open, the pager it covers (given back on dismiss) still owns its
+        // slot — draw that under it so the user doesn't see the pane
         // "jump" back to live-pty / file-list rendering for the lifetime of the
         // help overlay.
-        let in_help = self.pager_help_is_open();
         if self.top_pane_pager_is_open() {
             // Same spyc-unit region as the `;cmd` overlay above (see the
             // `top_unit` note); anchoring at `status.y` panics under
             // `status_position = "bottom"`.
             let top_area = layout.top_unit;
-            let underlying = if in_help {
-                self.view.project().pager_help_stash.as_ref()
-            } else {
-                self.view.project().pager.as_ref()
-            };
-            if let Some(view) = underlying {
+            if let Some(view) = self.top_pager_under_help() {
                 crate::ui::pager::render(frame, top_area, view, &self.view.theme);
                 // The pager lives in the left (or only) column (`overlay_column`)
                 // and fades whenever that column lacks the keys, as the list it
@@ -96,7 +88,8 @@ impl App {
             // top of the just-drawn slot before returning. The
             // standard branch's centred-overlay tail (further down)
             // never runs in this path.
-            if in_help && let Some(help) = self.view.project().pager.as_ref() {
+            let top = self.view.project().pager.as_ref();
+            if let Some(help) = top.filter(|view| view.is_help()) {
                 crate::ui::pager::render(frame, frame.area(), help, &self.view.theme);
             }
             return;
@@ -134,7 +127,7 @@ impl App {
             // output_dirty cleared in `prepare_panes`.
         }
         // Cursor placement for the bottom-pane branch is folded into the
-        // `with_screen` block above (single lock window for grid + cursor).
+        // `with_frame` block above (grid + cursor of one moment).
 
         if let Some(divider_rect) = layout.divider {
             self.render_pane_status_line(frame, divider_rect);
@@ -177,8 +170,8 @@ impl App {
     /// by all three top-region branches (file list, `D` TopPane pager, and the
     /// `;cmd`/`$EDITOR` overlay) so a top surface and a bottom scrollback
     /// coexist — routing it through here is what keeps `^a v` working under an
-    /// open overlay. Cursor placement folds into the pane's `with_screen` lock
-    /// (grid + cursor from one snapshot — no off-by-one tear during fast
+    /// open overlay. Cursor placement comes from the frame the pane was drawn
+    /// from (grid + cursor of one moment — no off-by-one tear during fast
     /// input). `suppress_cursor` hides the pty cursor even when the pane is
     /// focused — the overlay branch passes `overlay_awaiting_dismiss` so the
     /// "[process exited — press any key]" frame shows no stray cursor. A modal
@@ -219,7 +212,7 @@ impl App {
                 // live cursor placement resumes on release.
                 return;
             }
-            tabs.active().with_screen(|screen| {
+            tabs.active().with_frame(|screen| {
                 frame.render_widget(
                     PaneWidget {
                         screen,
@@ -240,24 +233,21 @@ impl App {
         }
     }
 
-    /// The pager-help overlay is up; the pager it covers is stashed.
-    fn pager_help_is_open(&self) -> bool {
-        self.view
-            .project()
-            .pager
-            .as_ref()
-            .is_some_and(|v| v.title == crate::ui::pager::PAGER_HELP_TITLE)
+    /// The top pager, or the one its help covers.
+    fn top_pager_under_help(&self) -> Option<&crate::ui::pager::PagerView> {
+        let view = self.view.project().pager.as_ref()?;
+        if view.is_help() {
+            view.covered.as_deref()
+        } else {
+            Some(view)
+        }
     }
 
-    /// A `TopPane` pager (`D`) owns the spyc unit, counting one the pager-help
-    /// overlay has stashed.
+    /// A `TopPane` pager (`D`) owns the spyc unit, counting one that the
+    /// pager-help overlay covers.
     fn top_pane_pager_is_open(&self) -> bool {
-        if self.pager_help_is_open() {
-            self.view.project().pager_help_stash.as_ref()
-        } else {
-            self.view.project().pager.as_ref()
-        }
-        .is_some_and(|v| matches!(v.mount, crate::ui::pager::Mount::TopPane))
+        self.top_pager_under_help()
+            .is_some_and(|v| matches!(v.mount, crate::ui::pager::Mount::TopPane))
     }
 
     /// What the prompt row has to show, if anything. A prompt that draws as a
@@ -273,6 +263,35 @@ impl App {
         arming
             .or_else(|| self.folder_notice())
             .map(PromptRow::Waiting)
+    }
+
+    /// A frame was written: its flash has been drawn, unless something hid it.
+    pub(in crate::app) fn note_flash_drawn(&mut self) {
+        if self.flash_in_sight() {
+            self.state.note_flash_drawn();
+        }
+    }
+
+    /// Whether the flash was in the last frame: on its row, with no pager or
+    /// image over that.
+    fn flash_in_sight(&self) -> bool {
+        let Some(PromptRow::Flash(flash)) = self.prompt_row() else {
+            return false;
+        };
+        let rows = self.view.chrome_rows.borrow();
+        let holds = |row: &&crate::app::mouse::ChromeRow| matches!(&row.line.spans[..], [text] if text.content == flash.text);
+        let Some(row) = rows.iter().find(holds) else {
+            return false;
+        };
+        let (width, height) = self.view.term_size;
+        let covers = |pager: &pager::PagerView| {
+            let frame = ratatui::layout::Rect::new(0, 0, width, height);
+            let over = pager::pager_inner_area(frame, pager);
+            (over.y..over.y + over.height).contains(&row.y)
+        };
+        let pager = self.view.project().pager.as_ref();
+        self.view.image_view.is_none()
+            && !pager.is_some_and(|pager| self.modal_pager_open() && covers(pager))
     }
 
     /// Where the prompt row goes while a full-screen `V` editor or `D` pager
@@ -322,8 +341,9 @@ impl App {
                     FlashKind::Info | FlashKind::Progress(_) => self.view.theme.take,
                     FlashKind::Error => self.view.theme.cursor_bg,
                 };
+                let text = crate::ui::before_a_cut_command(&flash.text, rect.width.into());
                 let line = Line::from(Span::styled(
-                    flash.text.clone(),
+                    text.to_owned(),
                     Style::default().fg(color).add_modifier(Modifier::BOLD),
                 ));
                 // A flashed error is the single most copy-worthy string spyc
@@ -536,7 +556,7 @@ impl App {
         let held = held?;
         let ordered = self.pane_selection_screen_coords()?;
         // A released highlight must still identify the bytes copied. Compare
-        // under the render's parser lock so output racing release cannot move it.
+        // with the frame being drawn, so output racing release cannot move it.
         (crate::pane::selection_text(held, ordered.0, ordered.1)
             == crate::pane::selection_text(screen, ordered.0, ordered.1))
         .then_some(ordered)
@@ -568,7 +588,7 @@ impl App {
                 rows: &self.view.project().cached_rows,
                 cursor: self.state.active_project().left.cursor.index,
                 view_top: self.state.active_project().left.cursor.view_top,
-                empty_marker: self.state.active_project().left.view == View::Dir,
+                empty_marker: self.state.active_project().left.lists_a_read_folder(),
                 focused: list_focused,
                 theme: &self.view.theme,
                 selection: self.list_selection_for(state::Side::Left),
@@ -612,7 +632,7 @@ impl App {
                 // when `b` owns the keyboard (dims on `^a h` to `a`). Always
                 // auto-dismisses on exit (no "press any key" frame), so no
                 // dismiss-prompt branch here.
-                overlay.with_screen(|screen| {
+                overlay.with_frame(|screen| {
                     frame.render_widget(
                         PaneWidget {
                             screen,
@@ -643,7 +663,7 @@ impl App {
                         rows: &self.view.project().right_cached_rows,
                         cursor: right.cursor.index,
                         view_top: right.cursor.view_top,
-                        empty_marker: right.view == View::Dir,
+                        empty_marker: right.lists_a_read_folder(),
                         focused,
                         theme: &self.view.theme,
                         selection: self.list_selection_for(state::Side::Right),
@@ -802,7 +822,7 @@ impl App {
         let want_overlay_cursor = overlay_focused
             && !self.view.project().overlay_awaiting_dismiss
             && !self.modal_pager_open();
-        overlay.with_screen(|screen| {
+        overlay.with_frame(|screen| {
             frame.render_widget(
                 PaneWidget {
                     screen,

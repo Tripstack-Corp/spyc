@@ -6,6 +6,7 @@
 //! unless `[notify] blocked_detail` asks for one line of it after the label.
 
 use super::agent_readiness::{agent_app, dump, why_status};
+use super::jar_start::short_dir;
 use super::project_tabs::agent_tab_in;
 use super::*;
 use crate::agent::codex_recovery::QUESTION_START;
@@ -13,13 +14,14 @@ use crate::agent::status_hook::{StatusHookEvent, read_payload};
 use crate::app::effect::{PaneInput, PaneTarget};
 use crate::config::AgentHudMode;
 use crate::mcp_cmd::{McpCommand, McpResponse};
+use crate::pane::jar::test_dir::TestDir;
 use ratatui::layout::Rect;
 use serde_json::json;
 use std::time::{Duration, Instant};
 
 /// An agent tab named for `name`, as spyc labels one it launched.
-fn agent(dir: &std::path::Path, name: &str) -> App {
-    let mut app = agent_app(dir, name);
+fn agent(jars: &TestDir, dir: &std::path::Path, name: &str) -> App {
+    let mut app = agent_app(jars, dir, name);
     let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
     tabs.active_info_mut().label = name.into();
     app
@@ -89,7 +91,7 @@ fn summary(effects: &[Effect]) -> Option<String> {
 fn hud_row(app: &mut App) -> String {
     app.view.term_size = (160, 40);
     let project = app.state.active_project_mut();
-    project.config.pane.agent_hud = AgentHudMode::Compact;
+    project.config.pane.agent_hud = Some(AgentHudMode::Compact);
     project.pane.pane_height_pct = 50;
     let rect = app
         .frame_layout(Rect::new(0, 0, 160, 40))
@@ -102,9 +104,9 @@ fn hud_row(app: &mut App) -> String {
 /// HUD's activity row.
 #[test]
 fn a_bash_permission_request_says_claude_needs_you_bash() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent(tmp.path(), "claude");
+        let mut app = agent(&tmp, tmp.path(), "claude");
         hook(&mut app, "working", &prompt());
         assert_eq!(ping(&mut app), None);
         hook(&mut app, "blocked", &permission("Bash"));
@@ -119,7 +121,7 @@ fn a_bash_permission_request_says_claude_needs_you_bash() {
 /// agent, and Claude's plan approval reads `plan`.
 #[test]
 fn the_tools_that_ask_read_question_and_plan() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let asking = |tool: &str| {
             json!({
@@ -134,7 +136,7 @@ fn the_tools_that_ask_read_question_and_plan() {
             ("codex", QUESTION_START, "request_user_input", "question"),
             ("agy", "blocked", "ask_question", "question"),
         ] {
-            let mut app = agent(tmp.path(), name);
+            let mut app = agent(&tmp, tmp.path(), name);
             hook(&mut app, "working", &prompt());
             ping(&mut app);
             hook(&mut app, state, &asking(tool));
@@ -151,13 +153,13 @@ fn the_tools_that_ask_read_question_and_plan() {
 /// spyc's own tools keep theirs, as in the HUD's tools row.
 #[test]
 fn another_servers_tool_reads_mcp() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         for (tool, label) in [
             ("mcp__private__tool", "mcp"),
             ("mcp__spyc__navigate_to", "mcp__spyc__navigate_to"),
         ] {
-            let mut app = agent(tmp.path(), "claude");
+            let mut app = agent(&tmp, tmp.path(), "claude");
             hook(&mut app, "working", &prompt());
             ping(&mut app);
             hook(&mut app, "blocked", &permission(tool));
@@ -178,9 +180,9 @@ fn another_servers_tool_reads_mcp() {
 /// no second time.
 #[test]
 fn a_permission_prompt_keeps_the_label_of_the_request_before_it() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent(tmp.path(), "claude");
+        let mut app = agent(&tmp, tmp.path(), "claude");
         hook(&mut app, "working", &prompt());
         ping(&mut app);
         hook(&mut app, "blocked", &permission("Edit"));
@@ -201,9 +203,9 @@ fn a_permission_prompt_keeps_the_label_of_the_request_before_it() {
 /// names itself.
 #[test]
 fn the_label_goes_with_the_blocked_that_carried_it() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent(tmp.path(), "claude");
+        let mut app = agent(&tmp, tmp.path(), "claude");
         hook(&mut app, "working", &prompt());
         ping(&mut app);
         hook(&mut app, "blocked", &permission("Bash"));
@@ -238,9 +240,9 @@ fn the_label_goes_with_the_blocked_that_carried_it() {
 /// A failed turn shows its failure where a permission shows its tool.
 #[test]
 fn a_failed_turn_says_why_where_a_permission_names_its_tool() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent(tmp.path(), "claude");
+        let mut app = agent(&tmp, tmp.path(), "claude");
         hook(&mut app, "working", &prompt());
         ping(&mut app);
         let failed = json!({
@@ -260,9 +262,9 @@ fn a_failed_turn_says_why_where_a_permission_names_its_tool() {
 /// `Space !` says where it landed and what the agent there asks for.
 #[test]
 fn space_bang_says_which_tab_and_what_it_asks_for() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent(tmp.path(), "claude");
+        let mut app = agent(&tmp, tmp.path(), "claude");
         let here = app.state.active;
         agent_tab_in(&mut app, here, tmp.path(), "claude");
         let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
@@ -282,9 +284,9 @@ fn space_bang_says_which_tab_and_what_it_asks_for() {
 /// one's label goes.
 #[test]
 fn a_waiting_agents_note_still_ends_the_hud_row() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent(tmp.path(), "claude");
+        let mut app = agent(&tmp, tmp.path(), "claude");
         hook(&mut app, "working", &prompt());
         ping(&mut app);
         let stop = json!({
@@ -303,9 +305,9 @@ fn a_waiting_agents_note_still_ends_the_hud_row() {
 /// ping, which can leave the machine: only hook metadata names the wait.
 #[test]
 fn the_agents_own_note_stays_out_of_the_ping() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent(tmp.path(), "claude");
+        let mut app = agent(&tmp, tmp.path(), "claude");
         let response = app.execute_mcp_command(McpCommand::ReportStatus {
             pane_id: None,
             pane: None,
@@ -327,9 +329,9 @@ fn the_agents_own_note_stays_out_of_the_ping() {
 /// diagnostics.
 #[test]
 fn no_tool_input_enters_spycs_state() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = agent(tmp.path(), "claude");
+        let mut app = agent(&tmp, tmp.path(), "claude");
         hook(&mut app, "working", &prompt());
         ping(&mut app);
         hook(&mut app, "blocked", &permission("Bash"));
@@ -362,8 +364,8 @@ fn no_tool_input_enters_spycs_state() {
 
 /// A tab running `name` whose screen shows `fixture`, a wait the agent draws
 /// with no hook of its own, behind the `working` its last prompt reported.
-fn showing(dir: &std::path::Path, name: &str, fixture: &str) -> App {
-    let mut app = App::test_app(dir.to_path_buf());
+fn showing(jars: &TestDir, dir: &std::path::Path, name: &str, fixture: &str) -> App {
+    let mut app = App::test_app_in_jars(dir.to_path_buf(), jars);
     super::agent_approval::draw_fixture(&mut app, dir, name, fixture);
     let info = app
         .runtime
@@ -406,7 +408,7 @@ fn ping_after_reading_the_screen(app: &mut App) -> Option<String> {
 /// names its tool: in the ping and at the end of the HUD's activity row.
 #[test]
 fn a_wait_read_off_codexs_screen_names_its_form() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         for (fixture, label) in [
             (
@@ -430,7 +432,7 @@ fn a_wait_read_off_codexs_screen_names_its_form() {
                 "question",
             ),
         ] {
-            let mut app = showing(tmp.path(), "codex", fixture);
+            let mut app = showing(&tmp, tmp.path(), "codex", fixture);
             assert_eq!(
                 ping_after_reading_the_screen(&mut app),
                 Some(format!("codex needs you: {label}")),
@@ -445,7 +447,7 @@ fn a_wait_read_off_codexs_screen_names_its_form() {
 /// agy's dialogs, the same: each names what its question asks to allow.
 #[test]
 fn a_wait_read_off_agys_screen_names_its_form() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         for (fixture, label) in [
             (
@@ -473,7 +475,7 @@ fn a_wait_read_off_agys_screen_names_its_form() {
                 "mcp",
             ),
         ] {
-            let mut app = showing(tmp.path(), "agy", fixture);
+            let mut app = showing(&tmp, tmp.path(), "agy", fixture);
             assert_eq!(
                 ping_after_reading_the_screen(&mut app),
                 Some(format!("agy needs you: {label}")),
@@ -489,10 +491,10 @@ fn a_wait_read_off_agys_screen_names_its_form() {
 /// hook's.
 #[test]
 fn space_bang_names_a_wait_read_off_the_screen() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let fixture = include_str!("../../../tests/fixtures/codex-approval-exec.txt");
-        let mut app = showing(tmp.path(), "codex", fixture);
+        let mut app = showing(&tmp, tmp.path(), "codex", fixture);
         ping_after_reading_the_screen(&mut app);
         app.state.active_project_mut().focus = state::Focus::FileList;
         app.handle_key(key(' ')).unwrap();
@@ -505,10 +507,10 @@ fn space_bang_names_a_wait_read_off_the_screen() {
 /// asks that, read again or not, and until it asks something else.
 #[test]
 fn another_wait_on_the_screen_ends_later() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let fixture = include_str!("../../../tests/fixtures/codex-approval-exec.txt");
-        let mut app = showing(tmp.path(), "codex", fixture);
+        let mut app = showing(&tmp, tmp.path(), "codex", fixture);
         let mut read_after = |was: Option<&'static str>| {
             ping_after_reading_the_screen(&mut app);
             let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
@@ -530,10 +532,10 @@ fn another_wait_on_the_screen_ends_later() {
 /// block the agent reports itself names nothing.
 #[test]
 fn a_forms_label_goes_once_it_is_answered() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let fixture = include_str!("../../../tests/fixtures/agy-output/approval-command.txt");
-        let mut app = showing(tmp.path(), "agy", fixture);
+        let mut app = showing(&tmp, tmp.path(), "agy", fixture);
         assert_eq!(
             ping_after_reading_the_screen(&mut app).as_deref(),
             Some("agy needs you: command")
@@ -576,8 +578,8 @@ fn asking_with(tool: &str, input: serde_json::Value) -> serde_json::Value {
 }
 
 /// A Claude tab, its option on, that has started a turn.
-fn detailed_claude(dir: &std::path::Path) -> App {
-    let mut app = agent(dir, "claude");
+fn detailed_claude(jars: &TestDir, dir: &std::path::Path) -> App {
+    let mut app = agent(jars, dir, "claude");
     with_detail(&mut app, dir);
     hook(&mut app, "working", &prompt());
     ping(&mut app);
@@ -589,9 +591,9 @@ fn detailed_claude(dir: &std::path::Path) -> App {
 /// activity row.
 #[test]
 fn with_detail_on_a_bash_request_says_what_it_runs() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = detailed_claude(tmp.path());
+        let mut app = detailed_claude(&tmp, tmp.path());
         let input = json!({"command":"private-command", "description":"Run the test suite"});
         hook(&mut app, "blocked", &asking_with("Bash", input));
         let pinged = ping(&mut app).unwrap_or_default();
@@ -608,10 +610,10 @@ fn with_detail_on_a_bash_request_says_what_it_runs() {
 /// An edit or a write names the file it is for, by its name alone.
 #[test]
 fn with_detail_on_an_edit_names_its_file() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         for tool in ["Edit", "Write"] {
-            let mut app = detailed_claude(tmp.path());
+            let mut app = detailed_claude(&tmp, tmp.path());
             let input = json!({
                 "file_path":"/work/private-dir/src/main.rs",
                 "old_string":"private-old", "new_string":"private-new", "content":"private-content"
@@ -629,9 +631,9 @@ fn with_detail_on_an_edit_names_its_file() {
 /// cut short when long with a count of what's hidden.
 #[test]
 fn a_detail_is_one_clean_line() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = detailed_claude(tmp.path());
+        let mut app = detailed_claude(&tmp, tmp.path());
         let input = json!({"description":"Run \u{1b}[31mthe tests\u{7}\nand then private-more"});
         hook(&mut app, "blocked", &asking_with("Bash", input));
         let pinged = ping(&mut app).unwrap_or_default();
@@ -640,7 +642,7 @@ fn a_detail_is_one_clean_line() {
             r"claude needs you: Bash · Run \u{1b}[31mthe tests\u{7}"
         );
 
-        let mut app = detailed_claude(tmp.path());
+        let mut app = detailed_claude(&tmp, tmp.path());
         let long = "word ".repeat(60);
         hook(
             &mut app,
@@ -659,9 +661,9 @@ fn a_detail_is_one_clean_line() {
 /// `Space !` says it where it lands.
 #[test]
 fn with_detail_space_bang_says_what_the_tool_acts_on() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = detailed_claude(tmp.path());
+        let mut app = detailed_claude(&tmp, tmp.path());
         let input = json!({"description":"Run the test suite"});
         hook(&mut app, "blocked", &asking_with("Bash", input));
         ping(&mut app);
@@ -679,9 +681,9 @@ fn with_detail_space_bang_says_what_the_tool_acts_on() {
 /// detail of the request before it, as it keeps that request's label.
 #[test]
 fn a_permission_prompt_keeps_the_detail_of_the_request_before_it() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = detailed_claude(tmp.path());
+        let mut app = detailed_claude(&tmp, tmp.path());
         let input = json!({"file_path":"/work/src/main.rs"});
         hook(&mut app, "blocked", &asking_with("Edit", input));
         ping(&mut app);
@@ -698,9 +700,9 @@ fn a_permission_prompt_keeps_the_detail_of_the_request_before_it() {
 /// debug print of its reports.
 #[test]
 fn with_detail_on_it_stays_out_of_the_diagnostics() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
-        let mut app = detailed_claude(tmp.path());
+        let mut app = detailed_claude(&tmp, tmp.path());
         let input = json!({"description":"private-description"});
         hook(&mut app, "blocked", &asking_with("Bash", input));
         let pinged = ping(&mut app).unwrap_or_default();
@@ -722,14 +724,115 @@ fn with_detail_on_it_stays_out_of_the_diagnostics() {
     });
 }
 
+/// Every file under `dir`, and what each holds.
+fn files_under(dir: &std::path::Path) -> Vec<(std::path::PathBuf, String)> {
+    let mut held = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            held.extend(files_under(&path));
+        } else {
+            let bytes = std::fs::read(&path).unwrap_or_default();
+            held.push((path, String::from_utf8_lossy(&bytes).into_owned()));
+        }
+    }
+    held
+}
+
+/// The message shows what the tool acts on, and nothing that is kept holds it:
+/// not `:events`, its log, the saved session or any other file of spyc's. The
+/// log says what kind of thing it was, and for which tool.
+#[test]
+fn with_detail_on_it_is_shown_and_never_kept() {
+    let tmp = short_dir();
+    let state = tmp.path().join("state");
+    crate::state::with_state_root(&state, || {
+        let mut app = detailed_claude(&tmp, tmp.path());
+        app.state.session_name = Some("QUIET_NAME".into());
+        app.start_event_log();
+        let input = json!({"description":"private-description"});
+        hook(&mut app, "blocked", &asking_with("Bash", input));
+        let pinged = ping(&mut app).unwrap_or_default();
+        assert_eq!(pinged, "claude needs you: Bash · private-description");
+
+        app.state.active_project_mut().focus = state::Focus::FileList;
+        app.handle_key(key(' ')).unwrap();
+        app.handle_key(key('!')).unwrap();
+        let went = "tab 1: permission: Bash · private-description";
+        assert_eq!(app.flash_text(), Some(went), "Space ! shows it");
+        app.state.flash = None;
+        app.go_to_agent(app.state.active, 0);
+        assert_eq!(
+            app.flash_text(),
+            Some(went),
+            "and so does the board's Enter"
+        );
+
+        app.flush_events();
+        app.save_session();
+        app.write_context();
+        app.dispatch_command("events");
+        let events: Vec<String> = app.state.events.iter().map(|e| e.text.clone()).collect();
+        for said in ["claude needs you: Bash", "tab 1: permission: Bash"] {
+            assert!(events.iter().any(|e| e == said), "{said:?}: {events:#?}");
+        }
+        let pager = app.view.project().pager.as_ref().expect(":events is open");
+        let shown: Vec<String> = pager.lines.iter().map(ToString::to_string).collect();
+        assert!(!shown.join("\n").contains("private-"), "{shown:#?}");
+        let files = files_under(&state);
+        let log = files
+            .iter()
+            .find(|(path, _)| path.ends_with("events/QUIET_NAME.log"));
+        let (_, log) = log.expect("premise: the event log is written");
+        assert!(log.contains("claude needs you: Bash"), "{log}");
+        for (path, held) in &files {
+            assert!(!held.contains("private-"), "{}: {held}", path.display());
+        }
+        let context = std::fs::read_to_string(&app.view.project().context_path);
+        assert!(!context.unwrap_or_default().contains("private-"));
+    });
+}
+
+/// From another project the tab bar's note and its bell show it, and the log
+/// holds neither.
+#[test]
+fn a_ping_from_another_project_keeps_no_detail() {
+    let tmp = short_dir();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let mut app = detailed_claude(&tmp, tmp.path());
+        let (asking, other) = (app.state.active, tmp.path().join("other"));
+        app.state.active_project_mut().config.notify.visual = true;
+        std::fs::create_dir(&other).unwrap();
+        let elsewhere = app.add_test_project(&other);
+        app.make_active(elsewhere);
+        let input = json!({"description":"private-description"});
+        app.as_project(asking, |app| {
+            hook(app, "blocked", &asking_with("Bash", input));
+        });
+        ping(&mut app);
+        let shown = app.flash_text().unwrap_or_default().to_owned();
+        assert!(shown.contains("private-description"), "premise: {shown:?}");
+        app.settle_events();
+        let events: Vec<String> = app.state.events.iter().map(|e| e.text.clone()).collect();
+        assert!(
+            events.iter().any(|e| e.contains("needs you: Bash")),
+            "{events:#?}"
+        );
+        assert!(
+            !events.iter().any(|e| e.contains("private-")),
+            "{events:#?}"
+        );
+    });
+}
+
 /// No tool input is held but the detail the option asks for: with it off, as
 /// by default, none on the tab's reports; on or off, none in its hook history.
 #[test]
 fn no_detail_is_held_but_the_one_the_option_asks_for() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         for on in [false, true] {
-            let mut app = agent(tmp.path(), "claude");
+            let mut app = agent(&tmp, tmp.path(), "claude");
             if on {
                 with_detail(&mut app, tmp.path());
             }

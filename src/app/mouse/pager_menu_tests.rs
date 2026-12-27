@@ -8,26 +8,27 @@ use super::hint_tests::{count_on_disk, run};
 use super::menu_tests::{app_over_entries, app_with_tab, cursor_on, flash, offers, right_click};
 use super::tests::{FRAME, centre, click, drawn, press};
 use crate::app::{App, Effect, SigOk};
+use crate::pane::jar::test_dir::TestDir;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
-use std::path::Path;
 
 /// Run `body` over a fresh state root, with mouse reporting on, as a click
 /// needs it.
-fn with_mouse(body: impl FnOnce(&Path)) {
+fn with_mouse(body: impl FnOnce(&TestDir)) {
     let _lock = crate::mouse_test_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = TestDir::new("js");
     crate::state::with_state_root(tmp.path(), || {
         crate::set_mouse_capture_for_test(true);
-        body(tmp.path());
+        body(&tmp);
         crate::set_mouse_capture_for_test(false);
     });
 }
 
 /// An App over `work/` running `cat` as a live `!` capture.
-fn app_with_capture(tmp: &Path) -> App {
+fn app_with_capture(tmp: &TestDir) -> App {
     let mut app = app_over_entries(tmp);
-    app.start_capture("cat", "cat", "cat");
+    app.take_stand_in_jars(tmp);
+    app.start_landed_capture("cat", "cat", "cat");
     assert!(
         app.runtime.pending_capture.is_some(),
         "premise: the capture runs"
@@ -37,10 +38,11 @@ fn app_with_capture(tmp: &Path) -> App {
 
 /// An App whose `cat` captures went to the background, one per `count`
 /// (tasks #1 to #`count`), with the task viewer open on the newest by `gB`.
-fn app_in_the_task_viewer(tmp: &Path, count: usize) -> App {
+fn app_in_the_task_viewer(tmp: &TestDir, count: usize) -> App {
     let mut app = app_over_entries(tmp);
+    app.take_stand_in_jars(tmp);
     for _ in 0..count {
-        app.start_capture("cat", "cat", "cat");
+        app.start_landed_capture("cat", "cat", "cat");
         app.background_capture();
     }
     press(&mut app, 'g');
@@ -755,15 +757,15 @@ fn plain(c: char) -> KeyEvent {
     KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)
 }
 
-fn one_task(tmp: &Path) -> App {
+fn one_task(tmp: &TestDir) -> App {
     app_in_the_task_viewer(tmp, 1)
 }
 
-fn two_tasks(tmp: &Path) -> App {
+fn two_tasks(tmp: &TestDir) -> App {
     app_in_the_task_viewer(tmp, 2)
 }
 
-fn a_paused_task(tmp: &Path) -> App {
+fn a_paused_task(tmp: &TestDir) -> App {
     let mut app = app_in_the_task_viewer(tmp, 1);
     // What the executor does once `S`'s SIGSTOP is delivered.
     app.runtime.background_tasks.tasks[0].paused = true;
@@ -783,8 +785,8 @@ fn written_count(fx: &[Effect], name: &str) -> Option<u32> {
 /// `]t` and `[t`, and `s` and `q`.
 #[test]
 fn each_pager_rows_key_counts_under_its_name() {
-    type Open = fn(&Path) -> App;
-    with_mouse(|tmp| {
+    type Open = fn(&TestDir) -> App;
+    with_mouse(|_| {
         let cases: [(&str, Open, Vec<KeyEvent>, &str); 10] = [
             (
                 "a capture's ^Z",
@@ -827,9 +829,8 @@ fn each_pager_rows_key_counts_under_its_name() {
             ("s", one_task, vec![plain('s')], "pager_save"),
             ("q", one_task, vec![plain('q')], "pager_close"),
         ];
-        for (i, (typed, open, keys, name)) in cases.into_iter().enumerate() {
-            let root = tmp.join(format!("case{i}"));
-            std::fs::create_dir(&root).unwrap();
+        for (typed, open, keys, name) in cases {
+            let root = TestDir::new("js");
             let mut app = open(&root);
 
             let fx: Vec<Effect> = keys

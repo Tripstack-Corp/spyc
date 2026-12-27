@@ -69,6 +69,12 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
         "`update` is the value published, not `App::update`",
     ),
     (
+        "src/app/agent_hud/collector.rs",
+        "take",
+        "update",
+        "`update` is the reading a tail folded, not `App::update`",
+    ),
+    (
         "src/app/archive/edits.rs",
         "stat_staged",
         "update",
@@ -108,6 +114,12 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "src/archive/read/print.rs",
+        "is_print_of",
+        "update",
+        "`PRINTS` is a test's `Cell` counter: `Cell::update`",
+    ),
+    (
+        "src/archive/read/print.rs",
         "digest_more",
         "update",
         "`sum` is a SHA-256 taken on: `Digest::update`, not `App::update`",
@@ -117,6 +129,18 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
         "walk",
         "run",
         "the `ignore` crate's parallel walker: `WalkParallel::run`",
+    ),
+    (
+        "src/git/excludes.rs",
+        "with_checker",
+        "update",
+        "`CHECKER_BUILDS` is a test's `Cell` counter: `Cell::update`",
+    ),
+    (
+        "src/state/graveyard.rs",
+        "read_entries",
+        "update",
+        "`DIR_SCANS` is a test's `Cell` counter: `Cell::update`",
     ),
     (
         "src/app/pane_starts.rs",
@@ -186,6 +210,18 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
         "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
     ),
     (
+        "src/pane/jar/watch.rs",
+        "may_keep",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
+        "src/pane/jar/watch.rs",
+        "keeps",
+        "upgrade",
+        "`tab` is the stand-in's `Weak<Starting>`: `Weak::upgrade`, not `:upgrade`",
+    ),
+    (
         "src/pane/pty_host/reader.rs",
         "ring",
         "upgrade",
@@ -212,6 +248,12 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
 /// here starts no thread a step must avoid; one that starts a thread and
 /// isn't, does, and so does each function that calls it.
 pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
+    (
+        "src/pane/in_hand.rs",
+        "start",
+        false,
+        "a pane's reader or parser: reads its program's output, into memory",
+    ),
     (
         "src/pane/in_turn.rs",
         "run",
@@ -275,36 +317,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "collects an agent's HUD metrics: it reads, and writes nothing",
     ),
     (
-        "src/app/archive.rs",
-        "spawn_archive_op_from",
-        false,
-        "an archive's mount or repack, on the user's files and the cache",
-    ),
-    (
-        "src/app/away_recap.rs",
-        "start_away_recap",
-        false,
-        "reads an agent's transcript for the away recap",
-    ),
-    (
         "src/app/bootstrap.rs",
         "new",
         true,
         "spyc's start, before any handover. The thread it starts itself, the git worker, reads \
          and writes no file; the write is a startup tab's, its start marked as asking its jar \
          (`start_mark::asking`) on a worker of `spawn_worker`'s",
-    ),
-    (
-        "src/app/clipboard.rs",
-        "spawn_clipboard_write",
-        false,
-        "the system clipboard",
-    ),
-    (
-        "src/app/clipboard.rs",
-        "spawn_clipboard_read",
-        false,
-        "the system clipboard",
     ),
     (
         "src/app/find_picker.rs",
@@ -319,34 +337,16 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "reads git for a pager",
     ),
     (
-        "src/app/git_view_session.rs",
-        "highlight_parallel",
+        "src/app/git_view_session/colouring.rs",
+        "drop_off_loop",
         false,
-        "highlights a pager's lines, in memory",
+        "frees a pager's rows or a git view's model, in memory",
     ),
     (
-        "src/app/graveyard_ops.rs",
-        "spawn_graveyard_op",
+        "src/app/git_view_session/colouring.rs",
+        "colour",
         false,
-        "the graveyard's archive of the user's files",
-    ),
-    (
-        "src/app/image_ops.rs",
-        "spawn_image_work",
-        false,
-        "decodes an image for display",
-    ),
-    (
-        "src/app/inventory_ops.rs",
-        "spawn_inventory_op",
-        false,
-        "the inventory's copy of the user's files",
-    ),
-    (
-        "src/app/jump_default.rs",
-        "spawn_jump_default",
-        false,
-        "reads a pane's output for `J`",
+        "colours a pager's lines, in memory",
     ),
     (
         "src/app/pager_stream.rs",
@@ -373,12 +373,6 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "waits on the terminal for its close: it reads nothing, and writes nothing",
     ),
     (
-        "src/app/recently_closed.rs",
-        "spawn_closed_rows",
-        false,
-        "reads the closed projects' saved sessions: it reads, and writes nothing",
-    ),
-    (
         "src/app/run.rs",
         "run_setup",
         false,
@@ -398,31 +392,13 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     ),
     (
         "src/app/wiring.rs",
-        "start_wiring",
-        false,
-        "writes an agent's own configuration, no session or token",
-    ),
-    (
-        "src/app/wiring.rs",
         "wire_at_startup",
         false,
         "writes an agent's own configuration, no session or token",
     ),
     (
-        "src/app/worktree_ops.rs",
-        "spawn_worktree_job",
-        false,
-        "a git worktree's files",
-    ),
-    (
         "src/app/worktree_picker.rs",
         "read_rows",
-        false,
-        "reads the worktrees for the picker",
-    ),
-    (
-        "src/app/worktree_picker.rs",
-        "worktree_list",
         false,
         "reads the worktrees for the picker",
     ),
@@ -566,7 +542,7 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     ),
     (
         "src/pane/jar/store.rs",
-        "start",
+        "start_unless",
         false,
         "the store of spyc-jar binaries, started before any handover",
     ),
@@ -575,12 +551,6 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "wake_at_end",
         false,
         "waits for a tab's program of spyc's own to end, reaping nothing, and wakes the loop: it writes nothing",
-    ),
-    (
-        "src/pane/mod.rs",
-        "adopt",
-        false,
-        "a taken-back tab's parser, in memory",
     ),
     (
         "src/pane/closes.rs",
@@ -605,12 +575,6 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "end_in_its_jar",
         true,
         "ends the program a closed tab's start was to take back, in its old jar; a tab open at a handover keeps its start, and its jar isn't asked. The write is that jar's start mark, saying it is asked (`start_mark::asking`)",
-    ),
-    (
-        "src/pane/pty_host.rs",
-        "running",
-        false,
-        "a program's reader: carries its output",
     ),
     (
         "src/pane/pty_host/input_writer.rs",
@@ -659,6 +623,13 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
 /// reviewer against the callers.
 pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
     (
+        "src/pane/in_hand.rs",
+        "start",
+        "run",
+        "a pane's `reader_loop`, which reads its program's output, or its `parser_worker`, \
+         which feeds it to the engine",
+    ),
+    (
         "src/pane/in_turn.rs",
         "run",
         "job",
@@ -690,21 +661,6 @@ pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
         "start_set",
         "wake",
         "sends one wake to the HUD collector's channel",
-    ),
-    (
-        "src/app/clipboard.rs",
-        "spawn_clipboard_write",
-        "write",
-        "hands the yanked text to the clipboard helper or the user's \
-         `[clipboard] command`",
-    ),
-    (
-        "src/app/image_ops.rs",
-        "spawn_image_work",
-        "work",
-        "one image job of `run_effects`: reads and decodes an image, indexes a \
-         transcript's images, reads the clipboard's image, or renders a mermaid \
-         diagram to a scratch file (`viewer_scratch_path`)",
     ),
     (
         "src/app/pager_stream.rs",
@@ -765,19 +721,6 @@ pub(super) const HANDED_WORK: &[(&str, &str, &str, &str)] = &[
         "wake_at_end",
         "wake",
         "a tab's `PaneWake` (`make_pane_wake`): sends one `Wake::Pane` to the loop",
-    ),
-    (
-        "src/pane/mod.rs",
-        "adopt",
-        "wake",
-        "a task's `PaneWake` (`make_pane_wake`): sends one `Wake::Pane` to the loop",
-    ),
-    (
-        "src/pane/pty_host.rs",
-        "running",
-        "(master, reader, input, child)",
-        "the program's pty or jar ends (`Spawned`): only `reader` goes to the \
-         thread, which reads the program's output from it",
     ),
     (
         "src/pane/jar/exit_watch.rs",
@@ -857,6 +800,16 @@ pub(super) const DATA_TRAITS: &[&str] = &[
 /// run-time check, and why what it changes is no handover's: a session,
 /// a token, a session jar's socket and name, or a jar's connection.
 pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
+    (
+        "src/mcp/let_go.rs",
+        "make_token",
+        "the token `spyc attach -d` sends, which every spyc makes for itself as it starts to listen",
+    ),
+    (
+        "src/mcp/let_go.rs",
+        "forget_token",
+        "the token `spyc attach -d` sends, which every spyc makes for itself as it starts to listen",
+    ),
     (
         "src/terminal.rs",
         "own_terminal",
@@ -1277,9 +1230,59 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "the file commander's copy, move, remove or chmod of the user's files",
     ),
     (
+        "src/fs/ops.rs",
+        "take_its_place",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
+        "src/fs/ops/kept.rs",
+        "as_if_written_into",
+        "the file commander's copy, move, remove or chmod of the user's files",
+    ),
+    (
         "src/fs/ops/apart.rs",
         "remove",
         "the folder a copy makes its files in, beside the user's",
+    ),
+    (
+        "src/fs/ops/apart.rs",
+        "for_a_tree",
+        "the folder a copy makes its files in, beside the user's",
+    ),
+    (
+        "src/fs/ops/apart.rs",
+        "made_in",
+        "the folder a copy makes its files in, beside the user's",
+    ),
+    (
+        "src/fs/ops/apart.rs",
+        "remove_file",
+        "the folder a copy makes its files in, beside the user's",
+    ),
+    (
+        "src/fs/ops/apart.rs",
+        "remove_tree",
+        "the folder a copy makes its files in, beside the user's",
+    ),
+    (
+        "src/fs/ops/arrive.rs",
+        "unpack_new",
+        "a file put from the inventory, or what the graveyard restores, among the user's files",
+    ),
+    (
+        "src/fs/ops/arrive.rs",
+        "what_goes_where",
+        "a file put from the inventory, or what the graveyard restores, among the user's files",
+    ),
+    (
+        "src/fs/ops/arrive.rs",
+        "move_new",
+        "a file put from the inventory, or what the graveyard restores, among the user's files",
+    ),
+    (
+        "src/fs/ops/arrive.rs",
+        "rename_new",
+        "a file put from the inventory, or what the graveyard restores, among the user's files",
     ),
     (
         "src/fs/ops.rs",
@@ -1474,10 +1477,10 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/pane/jar/start_mark.rs",
-        "mark",
-        "marks a jar's start, or its take-back, beside its token: no session, token or socket, \
-         and a mark names its spyc only while that spyc runs; what else it says is of a start a \
-         save has yet to list",
+        "mark_held",
+        "marks a jar's start, its take-back or a restore's asking of it, or puts back the mark \
+         one of those replaced, beside its token: no session, token or socket, and a mark names \
+         its spyc only while that spyc runs; what else it says is of a start a save has yet to list",
     ),
     (
         "src/pane/jar/start_mark.rs",
@@ -1494,7 +1497,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/pane/jar/start_token.rs",
-        "alone_at",
+        "now_at",
         "makes the empty lock file one start of a tab's jar at a time holds, which no spyc reads \
          to find or take a session",
     ),

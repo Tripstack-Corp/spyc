@@ -136,7 +136,10 @@ and a new, restarted or restored tab starts at the same size (`tab_start_size`),
 its split restored before it. A program that already runs as it becomes a tab is
 told that size there: one taken back from its jar (`pane/jar/take.rs`), one whose
 pane changed while it started (`app/pane_starts.rs`), a task moved to a pane
-(`app/tasks.rs`). Window resizes used to give a pane the window's full width and
+(`app/tasks.rs`). A restored shell may be running an agent, which its record
+doesn't say: one whose jar has the size an agent's strip leaves keeps it until a
+look says what runs there (`TabInfo::size_kept`), or that agent would be told the
+shell's size and its own again. Window resizes used to give a pane the window's full width and
 the next frame the split's. Lines drawn for the first size wrapped on the second
 until the program next looked at its size. Given its old size again after a wider
 one, a program that prints full rows, leans on the wrap and draws only at a new
@@ -173,8 +176,9 @@ file-commander* on the right — has since landed: a second cwd + per-column git
 `tool_root`/`harpoon_root`), focus-aware MCP context, and **dual fs-watch** —
 the watch worker (`watch.rs`) re-points a second recursive-tree + non-recursive
 gitdir watch onto column `b`, and the fs-event predicates (`config::
-is_listing_path` / `is_gitdir_status_path`) accept either column, so `b`'s
-markers refresh on edits, not just the 1 Hz poll. Session restore reopens both
+listings_of` / `is_gitdir_status_path`) accept either column. A change flags
+the column it was heard in (`Commander::heard`), and the debounced refresh reads
+the focused column's folder and that of any other column flagged. Session restore reopens both
 columns: the saved split persists `b`'s cwd (`SavedVsplit::right_cwd`) and `-r`
 reopens the second commander there.
 

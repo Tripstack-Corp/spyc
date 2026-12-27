@@ -45,7 +45,8 @@ impl AppState {
 
     /// [`Self::rebuild_rows_keeping_cursor`] for one specific column. A row
     /// with an id is left to [`Self::rebuild_rows_for`], which follows the id:
-    /// its path may be another row's too.
+    /// its path may be another row's too. One a restore put on its file goes to
+    /// that as soon as it is listed.
     pub fn rebuild_rows_keeping_cursor_for(&mut self, side: Side) {
         let col = self.col(side);
         let at = col.rows.get(col.cursor.index);
@@ -53,8 +54,14 @@ impl AppState {
         let at = at.map(|row| row.path.clone());
         self.rebuild_rows_for(side);
         let col = self.col_mut(side);
+        if col.is_on_restored() {
+            return;
+        }
         if let Some(i) = at.and_then(|at| col.rows.iter().position(|r| r.path == at)) {
             col.cursor.index = i;
+            if let Some(restored) = col.restored_cursor.as_mut() {
+                restored.at = i;
+            }
         }
     }
 
@@ -310,7 +317,7 @@ impl AppState {
             let listing = mount.listing_for(&inner);
             let side = self.focused_side();
             self.install_listing(side, listing);
-            self.rebuild_rows_for(side);
+            self.rebuild_rows_keeping_cursor_for(side);
             return;
         }
         // Never read: its opening does that, or the look flagged above.
@@ -434,7 +441,7 @@ impl AppState {
             if let Some((mount, inner)) = self.mounts.resolve(&dir) {
                 let listing = mount.listing_for(&inner);
                 self.install_listing(side, listing);
-                self.rebuild_rows_for(side);
+                self.rebuild_rows_keeping_cursor_for(side);
             } else if !self.col(side).unread {
                 reads.push(side);
             }
@@ -620,14 +627,14 @@ impl AppState {
     /// and non-existent paths with a descriptive error.
     pub fn resolve_dir_arg(&self, arg: &str) -> std::result::Result<PathBuf, String> {
         let target = if arg == "." {
-            self.cur().listing.dir.clone()
+            self.asked_dir().to_path_buf()
         } else {
             crate::paths::expand(arg)
         };
         let abs = if target.is_absolute() {
             target
         } else {
-            self.cur().listing.dir.join(&target)
+            self.asked_dir().join(&target)
         };
         let canon = std::fs::canonicalize(&abs).map_err(|e| e.to_string())?;
         if !canon.is_dir() {

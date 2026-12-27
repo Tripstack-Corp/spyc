@@ -1,7 +1,7 @@
 //! `AppState::apply` — the pure `Action` dispatcher (the MVU update core).
 //! Split from `state` verbatim.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::keymap::Action;
 
@@ -9,16 +9,6 @@ use crate::app::file_ops::FileOp;
 use crate::app::{Effect, Mode, PaneTextKind, PaneTextSink, PostAction, Prompt, PromptKind, View};
 
 use super::{AppState, ApplyResult};
-
-use super::count_files_in_dir_capped;
-
-/// Upper bound on the recursive file count surfaced by the `R` confirm prompt.
-/// The count is purely informational ("remove DIR (recursive, N file(s))?"), so
-/// once the tree is "obviously huge" the exact number stops mattering — we cap
-/// the walk here to keep the pure `apply` off the blocking-IO-on-input path
-/// (a `node_modules` / `target/` would otherwise freeze the loop). At/over the
-/// cap the prompt shows `N+`.
-const REMOVE_COUNT_CAP: u64 = 50_000;
 
 impl AppState {
     /// Handle the pure-domain arms of `Action` dispatch.
@@ -125,7 +115,7 @@ impl AppState {
                         self.flash_error("not in inventory");
                     }
                 }
-                self.rebuild_rows();
+                self.rebuild_rows_keeping_cursor();
             }
             Action::Drop => {
                 // In dir view, p = put (handled by App, not here).
@@ -150,7 +140,7 @@ impl AppState {
                 } else if *n == 2 {
                     self.cur_mut().masks.toggle_mask2();
                 }
-                self.rebuild_rows();
+                self.rebuild_rows_keeping_cursor();
             }
             Action::LimitPrompt => {
                 let prefix = if self.cur().temp_filter.is_some() {
@@ -258,81 +248,7 @@ impl AppState {
             Action::NewFilePrompt => {
                 self.mode = Mode::Prompting(Prompt::simple(PromptKind::NewFile, "new file: "));
             }
-            Action::RemovePrompt(count) => {
-                // `count.is_some()` = explicit `Ndd` from the user.
-                // None = bare `R` or bare `dd` → picks-or-cursor
-                // semantics (existing `R` behaviour).
-                let paths: Vec<PathBuf> = if let Some(n) = count {
-                    // Cursor + (n-1) entries below, clamped at end
-                    // of list. No wrap. Ignores picks — the count
-                    // is the user being explicit.
-                    let start = self.cur().cursor.index;
-                    self.cur()
-                        .rows
-                        .iter()
-                        .skip(start)
-                        .take(*n)
-                        .map(|r| r.path.clone())
-                        .collect()
-                } else {
-                    self.selection_paths()
-                        .into_iter()
-                        .map(Path::to_path_buf)
-                        .collect()
-                };
-                if paths.is_empty() {
-                    return ApplyResult::Handled;
-                }
-                // Borrow the slice for the rest of the function.
-                let paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
-                // Pre-walk to count files inside any selected dirs so
-                // the user sees the actual blast radius of `R`. Cheap
-                // (interactive flow, sub-second on any sane subtree)
-                // and load-bearing for safety: today's prompt just
-                // says "N file(s)?" which a user can reflexively `y`
-                // their way through, even if N includes a directory
-                // tree that would recursively delete thousands.
-                let mut file_count = 0u64;
-                let mut dir_count = 0u64;
-                let mut dir_files = 0u64;
-                for p in &paths {
-                    match std::fs::symlink_metadata(p) {
-                        Ok(md) if md.is_dir() => {
-                            dir_count += 1;
-                            // Walk only up to the remaining budget so the whole
-                            // count stays bounded by REMOVE_COUNT_CAP across all
-                            // selected dirs (one huge tree can't freeze the loop).
-                            let remaining = REMOVE_COUNT_CAP.saturating_sub(dir_files);
-                            dir_files += count_files_in_dir_capped(p, remaining);
-                        }
-                        _ => file_count += 1,
-                    }
-                }
-                // At/over the cap the exact number is unknown — show `N+`.
-                let files_str = if dir_files >= REMOVE_COUNT_CAP {
-                    format!("{REMOVE_COUNT_CAP}+")
-                } else {
-                    dir_files.to_string()
-                };
-                let prompt = if dir_count == 0 {
-                    format!("remove {file_count} file(s)? (y/N): ")
-                } else if file_count == 0 && dir_count == 1 {
-                    format!("remove DIR (recursive, {files_str} file(s))? (y/N): ")
-                } else if file_count == 0 {
-                    format!("remove {dir_count} dir(s) (recursive, {files_str} file(s))? (y/N): ")
-                } else {
-                    format!(
-                        "remove {file_count} file(s) + {dir_count} dir(s) (recursive, {files_str} file(s))? (y/N): "
-                    )
-                };
-                // Capture the targeted paths so the list view can
-                // highlight them in the warning colour while the
-                // confirm prompt is up. Cleared on confirm/cancel
-                // in `handle_remove_confirm_key`.
-                self.pending_delete_preview =
-                    Some(paths.iter().map(|p| (*p).to_path_buf()).collect());
-                self.mode = Mode::Prompting(Prompt::simple(PromptKind::RemoveConfirm, prompt));
-            }
+            Action::RemovePrompt(count) => return self.ask_to_remove(*count),
 
             // -- Long listing (pager), or a directory's tree of sizes --
             Action::LongList => return self.long_list(),
@@ -433,11 +349,11 @@ impl AppState {
             Action::WorktreeDelete => {
                 // Refuse if the *other* column is open inside the worktree we'd
                 // remove — else it's left stranded on a deleted dir until its
-                // next chdir/refresh. The focused column is the target (it gets
-                // chdir'd to the parent on success); only the non-focused one
+                // next chdir/refresh. The focused column is in the target (it goes
+                // to the main checkout on success); only the non-focused one
                 // needs guarding. Mirrors the MCP `resolve_worktree_arg` check
                 // so the in-app key is no less safe than `remove_worktree`.
-                let target = self.cur().listing.dir.clone();
+                let target = self.focused_worktree();
                 let other_inside = self
                     .get_col(self.focused_side().other())
                     .is_some_and(|c| c.listing.dir.starts_with(&target));
@@ -478,6 +394,15 @@ impl AppState {
 }
 
 impl AppState {
+    /// The worktree the focused column is in: its root, or with none known
+    /// the folder shown.
+    fn focused_worktree(&self) -> std::path::PathBuf {
+        let col = self.cur();
+        let root = col.git_cache.current_repo_root.clone();
+        root.filter(|root| col.listing.dir.starts_with(root))
+            .unwrap_or_else(|| col.listing.dir.clone())
+    }
+
     /// `L`: one directory on its own opens the tree of sizes beneath it
     /// (`Effect::OpenDiskTree`); anything else, or anything inside a mount,
     /// the long-listing table, read off-thread by `FileOp::LongList`, since
@@ -492,7 +417,7 @@ impl AppState {
     fn long_list_effect(&self) -> Effect {
         if let [one] = self.selection_pane_paths().as_slice()
             && one.is_dir
-            && self.mounts.resolve(&self.cur().listing.dir).is_none()
+            && self.mounts.resolve(self.asked_dir()).is_none()
         {
             return Effect::OpenDiskTree {
                 root: one.path.clone(),
@@ -513,7 +438,7 @@ impl AppState {
         };
         Effect::FileOp(FileOp::LongList {
             paths,
-            title: format!("long listing — {}", self.cur().listing.dir.display()),
+            title: format!("long listing — {}", self.asked_dir().display()),
         })
     }
 }

@@ -42,7 +42,7 @@ impl App {
 
     /// Count one key-fired dispatch of what `name` names, and return the write
     /// the count needs if it moved.
-    fn learn(&mut self, name: &str) -> Option<Effect> {
+    pub(super) fn learn(&mut self, name: &str) -> Option<Effect> {
         let cap = self.key_hints().count_cap()?;
         self.state
             .learned

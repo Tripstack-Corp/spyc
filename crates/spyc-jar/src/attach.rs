@@ -330,12 +330,13 @@ fn relay_output(
         // one sends, the screen still: the relay hears that it stopped.
         let mut told = Told(Some(ended));
         let _answered = EndsWith(&typed);
-        let mut out = std::io::stdout();
+        crate::last_word::keep_the_signals_off();
+        let out = std::io::stdout();
         let end = loop {
             match rx.recv(ATTACH_PING) {
                 Ok(Some(Msg::Output { offset, bytes })) => {
                     crate::panic_at::reached(crate::panic_at::Point::AttachOutput);
-                    if out.write_all(&bytes).and_then(|()| out.flush()).is_err() {
+                    if crate::last_word::write(&out, &bytes).is_err() {
                         break Ended::Leave("the terminal went away");
                     }
                     let shown = offset + bytes.len() as u64;

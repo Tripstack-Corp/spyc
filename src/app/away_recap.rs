@@ -61,7 +61,8 @@ pub(super) struct AwayRecaps {
 /// A recap for the tab `pane_id`, ready to flash.
 pub(super) struct Recap {
     pane_id: String,
-    line: String,
+    /// What it says, or why its worker stopped.
+    line: Result<String, String>,
 }
 
 impl App {
@@ -107,9 +108,15 @@ impl App {
             .landed
             .sender(self.runtime.pane_wake_tx.clone(), Wake::AwayRecap);
         self.runtime.away_recaps.out += 1;
-        std::thread::spawn(move || {
-            let _ = results.send(job.run());
-        });
+        let pane_id = job.pane_id.clone();
+        super::landing::spawn_worker(
+            results,
+            move || job.run(),
+            move |why| Recap {
+                pane_id,
+                line: Err(format!("recap: {why}")),
+            },
+        );
     }
 
     /// Pre-recv drain: flash each landed recap whose tab is still the one in
@@ -125,7 +132,10 @@ impl App {
             });
             if in_view.as_deref() == Some(recap.pane_id.as_str()) {
                 let origin = Some(self.tab_origin(&recap.pane_id));
-                self.noting_from(origin, |app| app.state.flash_info(recap.line));
+                self.noting_from(origin, |app| match recap.line {
+                    Ok(line) => app.state.flash_info(line),
+                    Err(why) => app.state.flash_error(why),
+                });
                 shown = true;
             }
         }
@@ -146,7 +156,7 @@ impl Job {
             .as_secs();
         Recap {
             pane_id: self.pane_id,
-            line: line(self.turns, tools.as_ref(), files, ago),
+            line: Ok(line(self.turns, tools.as_ref(), files, ago)),
         }
     }
 }

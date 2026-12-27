@@ -8,7 +8,7 @@
 //! reads slowly may not be seen to, and is left as one that reads nothing is,
 //! and named. What was typed into a tab on another host whose link failed never
 //! went, and is asked about the same (#2182), and so is what spyc holds for a tab
-//! it is taking back (#2535, #1448).
+//! it is taking back (#2535, #1448), or held as the tab's jar went for good.
 
 use std::time::{Duration, Instant};
 
@@ -73,6 +73,14 @@ impl App {
             }
         }
         may_lose(&names)
+    }
+
+    /// [`Self::unread_input`] as a refusal: what never went is said once, or a
+    /// tab whose jar has gone for good would refuse until it is closed.
+    pub(super) fn unread_or_unsaid(&self) -> Option<String> {
+        let mut tabs = self.runtime.every_tab_set();
+        tabs.find_map(|(_, t)| unread_tab(t.tabs()))
+            .or_else(|| self.unread_in_jars())
     }
 
     /// [`Self::unread_input`] for a session let go where nobody need be there to

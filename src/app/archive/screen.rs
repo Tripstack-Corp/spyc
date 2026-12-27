@@ -9,6 +9,7 @@ use super::edits::let_changes_go;
 use super::{archive_ancestor_of, display_name};
 use crate::app::archive_ops::{ArchiveOp, MaterializeThen};
 use crate::app::archive_route::PendingChange;
+use crate::app::state::worked_on::WorkedOn;
 use crate::app::{App, Effect};
 use crate::archive::read::print::Origin;
 
@@ -20,7 +21,56 @@ impl App {
     /// Two questions, in order: does this effect want an archive mounted before it
     /// can run at all, and does it name something inside one that already is?
     pub(in crate::app) fn screen_archive_effect(&mut self, effect: Effect) -> Option<Effect> {
-        self.mount_and_retry(effect)
+        self.state.folders.screened = self.take_work_of(&effect);
+        let mut screened = self.mount_and_retry(effect);
+        let Some(on) = self.state.folders.screened.take() else {
+            return screened;
+        };
+        match &mut screened {
+            // Its picks go as it starts (`App::spawn_file_op`).
+            Some(Effect::FileOp(op)) => {
+                if let Some(reads) = op.reads() {
+                    self.state.folders.work.expect(&reads, on);
+                }
+            }
+            // It has begun, with what it needs out of the archive.
+            Some(Effect::Archive(ArchiveOp::MaterializeMany { picks, .. })) => {
+                *picks = self.state.unpick_worked_on(on).map(Box::new);
+            }
+            Some(_) => {
+                self.state.unpick_worked_on(on);
+            }
+            // Refused.
+            None => self.pick_again(&on),
+        }
+        screened
+    }
+
+    /// What `effect` works on, if it is a copy or a move of picks.
+    fn take_work_of(&mut self, effect: &Effect) -> Option<WorkedOn> {
+        let Effect::FileOp(op) = effect else {
+            return None;
+        };
+        self.state.folders.work.take(&op.reads()?)
+    }
+
+    /// `effect` won't run: what it was of is picked as before.
+    pub(super) fn drop_effect(&mut self, effect: &Effect) {
+        if let Some(on) = self.take_work_of(effect) {
+            self.pick_again(&on);
+        }
+    }
+
+    /// The archive nobody has mounted that `path` is, or is a place in.
+    pub(in crate::app) fn unmounted_archive_of(&self, path: &Path) -> Option<PathBuf> {
+        // An already-mounted path is served from the index by `chdir_into_mount`.
+        if !self.state.active_project().config.archive.enable || self.state.mounts.contains(path) {
+            return None;
+        }
+        // The names in the path are looked at before the disk is, which a slow
+        // folder may be on. A real directory is a real directory.
+        let (archive, _inner) = archive_ancestor_of(path).filter(|_| !path.is_dir())?;
+        Some(archive)
     }
 
     /// Hold back a `ChangeDir` that names a place inside an archive nobody has
@@ -35,14 +85,7 @@ impl App {
         let Effect::ChangeDir { path, .. } = &effect else {
             return self.screen_mount_paths(effect);
         };
-        // An already-mounted path is served from the index by `chdir_into_mount`.
-        if !self.state.active_project().config.archive.enable || self.state.mounts.contains(path) {
-            return self.screen_mount_paths(effect);
-        }
-        // The names in the path are looked at before the disk is, which a slow
-        // folder may be on. A real directory is a real directory.
-        let archive = archive_ancestor_of(path).filter(|_| !path.is_dir());
-        let Some((archive, _inner)) = archive else {
+        let Some(archive) = self.unmounted_archive_of(path) else {
             return self.screen_mount_paths(effect);
         };
         self.request_mount_then(&archive, false, Some(Box::new(effect)))
@@ -115,6 +158,9 @@ impl App {
                     // An edit from before a removal goes with the member.
                     self.scan_archive_edits();
                     self.record_pending(changes);
+                    if let Some(on) = self.state.folders.screened.take() {
+                        self.state.unpick_worked_on(on);
+                    }
                 }
                 None
             }
@@ -160,8 +206,40 @@ impl App {
             entries,
             staging_root,
             then,
+            picks: None,
             placed: self.runtime.archive_shared.placed.clone(),
         }))
+    }
+
+    /// Do `then` with the members that were extracted, `picks` being what a copy
+    /// or move among it was of.
+    pub(super) fn do_after_extraction(
+        &mut self,
+        staged: Vec<(PathBuf, PathBuf)>,
+        then: MaterializeThen,
+        picks: Option<Box<WorkedOn>>,
+    ) -> Vec<Effect> {
+        for (_, real) in &staged {
+            self.record_staged(real);
+        }
+        match then {
+            MaterializeThen::Retry(effect) => {
+                let map = staged.into_iter().collect();
+                let effect = crate::app::archive_route::rewrite_paths(*effect, &map);
+                if let (Effect::FileOp(op), Some(picks)) = (&effect, picks)
+                    && let Some(reads) = op.reads()
+                {
+                    self.state.folders.work.expect(&reads, *picks);
+                }
+                vec![effect]
+            }
+            // Opening and editing act on one member, so a batch acts on the
+            // first: the paths that produce these carry exactly one.
+            then => match staged.first() {
+                Some((_, real)) => self.do_after_materialize(then, real),
+                None => Vec::new(),
+            },
+        }
     }
 
     /// The directories the additions and replacements among `changes` are
@@ -172,8 +250,12 @@ impl App {
         let mut dirs: Vec<PathBuf> = changes
             .iter()
             .filter_map(|change| match change {
-                PendingChange::Add { archive, inner }
-                | PendingChange::Replace { archive, inner } => {
+                PendingChange::Add { archive, place, .. } => {
+                    let mount = self.state.mounts.get(archive)?;
+                    let bytes = mount.staging_root.join(place);
+                    bytes.parent().map(Path::to_path_buf)
+                }
+                PendingChange::Replace { archive, inner } => {
                     let mount = self.state.mounts.get(archive)?;
                     let bytes = mount.staging_root.join(mount.place_of(inner));
                     bytes.parent().map(Path::to_path_buf)
@@ -203,7 +285,7 @@ impl App {
                         .mounts
                         .get(&archive)
                         .filter(|mount| mount.journal.is_addition(&inner))
-                        .map(|mount| mount.staging_root.join(&inner));
+                        .map(|mount| mount.staging_root.join(mount.journal.place_of(&inner)));
                     if let Some(mount) = self.state.mounts.get_mut(&archive) {
                         let at = mount.staging_root.join(mount.place_of(&inner));
                         self.runtime.archive_shared.copies.let_go(&at);
@@ -227,12 +309,16 @@ impl App {
                 }
                 // A file copied in over one copied in before, or over a member
                 // replaced before, is still the one change.
-                PendingChange::Add { archive, inner } => {
+                PendingChange::Add {
+                    archive,
+                    inner,
+                    place,
+                } => {
                     if let Some(mount) = self.state.mounts.get_mut(&archive) {
                         if mount.journal.is_addition(&inner) {
                             replaced += 1;
                         } else {
-                            mount.journal.add(inner);
+                            mount.journal.add_at(inner, place);
                             added += 1;
                         }
                     }

@@ -16,8 +16,10 @@ While the prompt row is idle, it shows a few keys of the view you are in: the
 file list, the inventory, the graveyard, the pane, or a pager beside them. A key
 you have rebound shows as you bound it, and `?` opens on the same keys, above the
 full reference. `:hints off` clears the row for the rest of the run, and
-`[ui] menu_hints = "off"` for good. Where the row has no room for the menu's
-key, the status bar ends with `. menu` until you first open a menu.
+`[ui] menu_hints = "off"` for good. A key that would do nothing just now is left
+out, such as `^a v` over a full-screen program that isn't an agent. Where the
+row has no room for the menu's key, the status bar ends with `. menu` until you
+first open a menu.
 
 ## Navigation
 
@@ -146,7 +148,7 @@ file view.
 | `^a C` | New tab: asks for the command, then the directory |
 | `^a n` / `^a ]` | Next tab |
 | `^a p` / `^a [` | Prev tab |
-| `^a K` / `^a x` | Close tab (ends its program; confirms first while that still runs, or may, as an `[exited ?]` tab's may) |
+| `^a K` / `^a x` | Close tab (ends its program; confirms first while that still runs, or may, as an `[exited ?]` tab's may; if that tab has gone by the time you answer, no other closes) |
 | `^a 1`..`9` | Switch to tab N |
 | `^a ^a` | Jump to last-active tab |
 | `^a r` | Rename tab |
@@ -366,14 +368,14 @@ appear on the top bar and persist across `spyc -r`.
 | `?` / `F1` / `Space ?` | This help overlay |
 | `Space a` / `:about` | The about page |
 | `Space w l` / `Space w n` / `Space w d` | Worktree list / new / delete (`W l` / `W n` / `W d` in the file list) |
-| `Q` / `ZZ` / `:q` | Quit, saving the session and ending its tabs, background tasks and running `!` command. `Q` and `ZZ` want a second press within two seconds; `:q` quits at once, or asks `[y/N]` while a tab or task is still running, an `[exited ?]` tab's program may be, or an archive has unwritten changes. Where `^d` would keep them running, the warning says so |
-| `^d` / `Space d` / `:detach` | Detach: spyc runs on with its tabs, and `spyc attach` brings it back. From the agent pane, where `^d` is the program's, it's `^a Space d`. The first `^d` after `spyc` or `spyc -r` asks before it drops unwritten archive changes or input a program hasn't read |
+| `Q` / `ZZ` / `:q` | Quit, saving the session and ending its tabs, background tasks and running `!` command. `Q` and `ZZ` want a second press within two seconds; `:q` quits at once, or asks `[y/N]` while a tab or task is still running, an `[exited ?]` tab's program may be, a copy or other work on files is, or an archive has unwritten changes. Where `^d` would keep them running, the warning says so |
+| `^d` / `Space d` / `:detach` | Detach: spyc runs on with its tabs, and `spyc attach` brings it back. From the agent pane, where `^d` is the program's, it's `^a Space d`. The first `^d` after `spyc` or `spyc -r` asks before it drops unwritten archive changes or input a program hasn't read, or cuts a copy short. `spyc attach -d` in another terminal does it from there |
 | `:attach` | List the other sessions running, with their projects |
 | `:attach project NAME` | Bring session NAME's projects into this spyc, their tabs running on; that session ends |
 | `:detach project [NAME]` | Move the project in view, or the open one named, into a session of its own, its tabs running on; `spyc attach` reaches it by the name spyc shows |
 | `:attach tab NAME` | Bring session NAME's tabs into the project in view, their programs running on; that session ends |
 | `:detach tab [N]` | Move the active tab, or tab N, into a session of its own, its program running on; its project stays here |
-| `:upgrade` | Move the session to the spyc installed since this one started, its tabs running on. It asks first when that one is older, and only `y` moves it; and it asks before it drops unwritten archive changes or input a program hasn't read |
+| `:upgrade` | Move the session to the spyc installed since this one started, its tabs running on. It asks first when that one is older, and only `y` moves it; and it asks before it drops unwritten archive changes or input a program hasn't read, or cuts a copy short |
 | `q` | Doesn't quit: flashes a hint instead, keeping the key for macro recording |
 | `gV` / `:version` | Show the spyc version |
 
@@ -383,7 +385,9 @@ global/workspace menu: `Space w l\|n\|d` (worktree list/new/delete),
 `Space Space` / `Space 1-9` / `Space ]` `Space [` (projects), `Space !` (the agent that needs you),
 `Space b` (the agent board), `Space s` (session info), `Space d` (detach), `Space ?` (help),
 `Space a` (about). Hold it to see the which-key popup. `W l` / `W n` /
-`W d` is a list-focus alias for the same worktree list / new / delete.
+`W d` is a list-focus alias for the same worktree list / new / delete. Delete
+asks about the worktree you are in, by its own path from any folder of it, and
+then lists the repository's main checkout.
 
 `PROJECT_HOME` starts as the directory you launched spyc in, a repository or
 not. New pane tabs open in `PROJECT_HOME`, or the project's start dir

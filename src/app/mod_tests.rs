@@ -5,6 +5,8 @@
 
 #[cfg(test)]
 mod guard_tests {
+    use std::sync::LazyLock;
+
     /// Anti-monolith guardrail. `app/mod.rs` was a ~12k-line monolith and is
     /// now split into focused `src/app/` modules. This test fails if
     /// `mod.rs` creeps back toward that:
@@ -610,6 +612,21 @@ mod guard_tests {
     /// loop variable over `open_projects()`. A rustfmt-split chain is joined
     /// first, so a `.left` on its own line sees what it hangs off.
     fn column_field_receivers(src: &str) -> Vec<String> {
+        // Made once: a debug build takes longer to make one than to read a file.
+        static BIND_LET: LazyLock<regex::Regex> = LazyLock::new(|| {
+            regex::Regex::new(
+                r"\blet\s+(?:mut\s+)?(\w+)\s*=[^;]*?\b(\w+)\.active_project(?:_mut)?\(\)\s*;",
+            )
+            .expect("valid regex")
+        });
+        static BIND_FOR: LazyLock<regex::Regex> = LazyLock::new(|| {
+            regex::Regex::new(r"\bfor\s+(\w+)\s+in\s+[^{]*?\b(\w+)\.open_projects(?:_mut)?\(\)")
+                .expect("valid regex")
+        });
+        static FN_START: LazyLock<regex::Regex> = LazyLock::new(|| {
+            regex::Regex::new(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:const|async|unsafe)\s+)*fn\s+\w")
+                .expect("valid regex")
+        });
         let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
         let ident_at_end = |s: &str| -> String {
             let start = s
@@ -619,17 +636,6 @@ mod guard_tests {
                 .map_or(0, |(i, c)| i + c.len_utf8());
             s[start..].to_string()
         };
-        let bind_let = regex::Regex::new(
-            r"\blet\s+(?:mut\s+)?(\w+)\s*=[^;]*?\b(\w+)\.active_project(?:_mut)?\(\)\s*;",
-        )
-        .expect("valid regex");
-        let bind_for =
-            regex::Regex::new(r"\bfor\s+(\w+)\s+in\s+[^{]*?\b(\w+)\.open_projects(?:_mut)?\(\)")
-                .expect("valid regex");
-        let fn_start = regex::Regex::new(
-            r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:const|async|unsafe)\s+)*fn\s+\w",
-        )
-        .expect("valid regex");
         let mut lines: Vec<String> = Vec::new();
         for line in src.lines() {
             let trimmed = line.trim_start();
@@ -646,12 +652,12 @@ mod guard_tests {
         let mut project_locals: Vec<(String, String)> = Vec::new();
         let mut out = Vec::new();
         for code in &lines {
-            if fn_start.is_match(code) {
+            if FN_START.is_match(code) {
                 project_locals.clear();
             }
-            for binding in bind_let
+            for binding in BIND_LET
                 .captures_iter(code)
-                .chain(bind_for.captures_iter(code))
+                .chain(BIND_FOR.captures_iter(code))
             {
                 project_locals.push((binding[1].to_string(), binding[2].to_string()));
             }
@@ -729,21 +735,24 @@ mod guard_tests {
     /// by its first line. A field called `side` (`req.side`, `side: req.side`)
     /// isn't one the function holds.
     fn focused_rebuilds_naming_a_side(src: &str) -> Vec<String> {
-        let fn_start = regex::Regex::new(
-            r"(?m)^[ \t]*(?:pub(?:\([^)]*\))?\s+)?(?:(?:const|async|unsafe)\s+)*fn\s+\w",
-        )
-        .expect("valid regex");
-        let side =
+        static FN_START: LazyLock<regex::Regex> = LazyLock::new(|| {
+            regex::Regex::new(
+                r"(?m)^[ \t]*(?:pub(?:\([^)]*\))?\s+)?(?:(?:const|async|unsafe)\s+)*fn\s+\w",
+            )
+            .expect("valid regex")
+        });
+        static SIDE: LazyLock<regex::Regex> = LazyLock::new(|| {
             regex::Regex::new(r"(?:^|[^.\w])side(?:\s*[,;)}|=]|\s+in\b|\s*:\s*(?:\w+::)*Side\b)")
-                .expect("valid regex");
+                .expect("valid regex")
+        });
         let code = crate::guard_support::code_only(src);
-        let starts: Vec<usize> = fn_start.find_iter(&code).map(|m| m.start()).collect();
+        let starts: Vec<usize> = FN_START.find_iter(&code).map(|m| m.start()).collect();
         let ends = starts.iter().skip(1).copied().chain([code.len()]);
         starts
             .iter()
             .zip(ends)
             .map(|(&from, to)| &code[from..to])
-            .filter(|f| f.contains(".rebuild_rows()") && side.is_match(f))
+            .filter(|f| f.contains(".rebuild_rows()") && SIDE.is_match(f))
             .map(|f| f.lines().next().unwrap_or_default().trim().to_string())
             .collect()
     }
@@ -909,6 +918,7 @@ mod guard_tests {
             "agent_board",
             "commands",
             "detach",
+            "lua",
             "mcp",
             "project_move",
             "render",
@@ -920,6 +930,7 @@ mod guard_tests {
             "pager_handler",
             "harness_tests",
             "git_view_session",
+            "graveyard_ops",
             "pane_starts",
             "capture_starts",
             "orphan_jars",

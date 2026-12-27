@@ -84,6 +84,7 @@ impl App {
         // A question would go unanswered: no terminal need be attached.
         let refused = (self.upgrade_refusal())
             .or_else(|| self.unwritten_archives())
+            .or_else(|| self.files_cut_short())
             .or_else(|| self.unread_input());
         if let Some(why) = refused {
             let said = format!("upgrade: {why}");
@@ -130,7 +131,7 @@ impl App {
     /// isn't told which spyc this one took the session from
     /// ([`upgrade_args`]), so it would take a jar that spyc still holds for
     /// another spyc's and leave its tab detached (#2153). Nor does it type a
-    /// `/resume` this one hasn't.
+    /// `/resume` this one hasn't, or check that it was entered.
     pub(in crate::app) fn upgrade_too_soon(&self) -> Option<String> {
         self.runtime.own_jar.as_ref()?;
         let Some(what) = self.still_taken_back() else {

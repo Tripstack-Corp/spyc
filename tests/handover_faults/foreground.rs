@@ -57,14 +57,14 @@ impl Session {
         }
     }
 
-    /// `spyc attach` of the session from where it runs, with a home of its own.
-    fn attach(&self, n: &str) -> Spyc {
+    /// `spyc attach FLAGS` of the session from where it runs, with a home of its own.
+    fn attach(&self, n: &str, flags: &[&str]) -> Spyc {
         let home = self.world.home(&format!("fg-home-{n}"), 0);
         Spyc::start(
             &self.world,
             &self.installed,
             (&home, &self.world.root),
-            &["attach", &self.name],
+            &[&["attach", self.name.as_str()][..], flags].concat(),
             None,
         )
     }
@@ -84,7 +84,7 @@ impl Session {
     /// A terminal attached to the session that has opened the `$` subshell
     /// in its spyc, whose loop then waits on it.
     fn in_subshell(&self) -> Spyc {
-        let first = self.attach("first");
+        let first = self.attach("first", &[]);
         first.wait_drawn("alpha-files.txt");
         eventually(
             "the first terminal is the session's client",
@@ -182,7 +182,7 @@ fn an_attach_after_a_terminal_left_in_the_subshell_went_attaches() {
         !s.loop_answers(),
         "premise: the session's spyc still waits on its subshell"
     );
-    let mut second = s.attach("second");
+    let mut second = s.attach("second", &[]);
     let seen = watch(&s.socket, &mut second);
     assert_eq!(
         seen,
@@ -194,14 +194,14 @@ fn an_attach_after_a_terminal_left_in_the_subshell_went_attaches() {
     no_check_fired(&s.world, "after the attach");
 }
 
-/// The same, the first terminal still attached (left at work): `spyc attach`
+/// The same, the first terminal still attached (left at work): `spyc attach -d`
 /// from another takes the session over, as it does any other.
 #[test]
 fn an_attach_takes_over_a_session_in_its_subshell() {
     let _turn = Turn::take();
     let s = Session::new();
     let first = s.in_subshell();
-    let mut second = s.attach("second");
+    let mut second = s.attach("second", &["-d"]);
     let seen = watch(&s.socket, &mut second);
     assert_eq!(
         seen,

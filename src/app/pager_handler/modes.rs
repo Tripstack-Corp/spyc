@@ -73,7 +73,11 @@ impl App {
                         // Flash inside the pager itself, not on the
                         // file-list status bar -- the user is looking
                         // at the pager, the message belongs there.
-                        view.flash = Some("no matches".into());
+                        view.flash = Some(if view.more_above {
+                            "no matches so far: older lines are still loading".into()
+                        } else {
+                            "no matches".into()
+                        });
                     } else if view.picker == Some(PickerKind::History)
                         && let Some(ref mut editor) = self.view.pending_history_pick
                     {
@@ -150,7 +154,7 @@ impl App {
                         let clamped = target.min(max);
                         view.picker_cursor = Some(clamped);
                         view.scroll = clamped.saturating_sub(2);
-                    } else {
+                    } else if !view.waits_for_the_rest(":N") {
                         // Regular pager: jump to line N, clamped to the
                         // last line — a jump past EOF would otherwise leave
                         // `scroll` past the end and blank the viewport.
@@ -635,7 +639,7 @@ mod tests {
 
     /// `H` in the scrollback gives it a dedicated help in the bottom slot;
     /// pressing `H` again toggles to the full pager-keys help (separate but
-    /// linked); `Esc` restores the stashed scrollback.
+    /// linked); `Esc` gives the scrollback back.
     #[test]
     fn scrollback_help_toggles_with_pager_help_and_esc_restores() {
         use crate::app::state::Focus;
@@ -651,7 +655,12 @@ mod tests {
         sb.mount = Mount::LowerPane;
         app.view.project_mut().scroll_pager = Some(sb);
 
-        // First H → transcript help, real scrollback stashed.
+        let covers = |app: &App| {
+            let view = app.view.project().scroll_pager.as_ref();
+            view.is_some_and(|help| help.covered.is_some())
+        };
+
+        // First H → transcript help, over the real scrollback.
         app.handle_pager_key(ch('H'));
         assert_eq!(
             app.view
@@ -661,9 +670,9 @@ mod tests {
                 .map(|v| v.title.as_str()),
             Some(SCROLLBACK_HELP_TITLE)
         );
-        assert!(app.view.project().scroll_pager_help_stash.is_some());
+        assert!(covers(&app));
 
-        // H again → toggle to the full pager-keys help (still stashed).
+        // H again → toggle to the full pager-keys help (still over it).
         app.handle_pager_key(ch('H'));
         assert_eq!(
             app.view
@@ -673,7 +682,7 @@ mod tests {
                 .map(|v| v.title.as_str()),
             Some(PAGER_HELP_TITLE)
         );
-        assert!(app.view.project().scroll_pager_help_stash.is_some());
+        assert!(covers(&app));
 
         // H once more → back to transcript help (toggle is symmetric).
         app.handle_pager_key(ch('H'));
@@ -696,7 +705,7 @@ mod tests {
                 .map(|v| v.title.as_str()),
             Some("transcript")
         );
-        assert!(app.view.project().scroll_pager_help_stash.is_none());
+        assert!(!covers(&app));
     }
 
     /// App with a pager whose only `needle` sits on line 3, so a committed

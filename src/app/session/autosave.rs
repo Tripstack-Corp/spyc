@@ -52,6 +52,10 @@ pub(in crate::app) struct Autosave {
     /// What a quit saved, for its teardown to say more in
     /// (`App::save_what_a_quit_ended`).
     pub(in crate::app) at_quit: Option<Box<crate::state::sessions::Manifest>>,
+    /// How many jars this spyc has taken back. A take-back marks its jar until
+    /// a save lists it (#1793), so each is a change the next autosave writes,
+    /// though nothing the session lists has changed.
+    pub(in crate::app) jar_takes: u64,
 }
 
 /// The saves of this session that have failed since one last worked.

@@ -101,7 +101,7 @@ pub struct RunCtx {
     /// Last keypress instant — suppresses the MCP context-write for 300ms after a keystroke.
     pub(super) last_input_at: Option<std::time::Instant>,
     /// The question up as the loop's pass began (`unseen_ends`).
-    pub(super) question_up: Option<String>,
+    pub(super) question_up: Option<super::unseen_ends::QuestionUp>,
     pub(super) draw: Draw,
     /// The input that ended a burst (`burst.rs`), the next to be taken.
     next_input: Option<Event>,
@@ -278,6 +278,7 @@ impl App {
         read_err: &std::sync::mpsc::Receiver<std::io::Error>,
         ctx: &mut RunCtx,
     ) -> Result<DispatchFlow> {
+        crate::terminal::stop_if_ending();
         if matches!(effective, Ok(Message::Input(_))) {
             self.runtime.inputs_handled += 1;
         }
@@ -458,6 +459,7 @@ impl App {
             .inputs_read
             .load(std::sync::atomic::Ordering::Acquire);
         self.note_frame_drawn(inputs_seen);
+        self.note_flash_drawn();
         if self.view.show_activity && !activity_only {
             self.view.activity.live.draws += 1;
             self.view.activity.live.bytes +=

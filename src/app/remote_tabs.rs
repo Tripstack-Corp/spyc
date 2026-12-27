@@ -102,7 +102,7 @@ impl App {
         if self.state.active_project().pane.zoom == state::ZoomTarget::TopList {
             self.state.active_project_mut().pane.zoom = state::ZoomTarget::None;
         }
-        let size = self.tab_start_size(info.agent().kind());
+        let size = self.tab_start_size(info.agent().kind(), info.feeds_strip());
         let pane = match self.start_far_pane(&far, why, &info.command, size) {
             Ok(pane) => pane,
             Err(e) => {
@@ -190,7 +190,7 @@ impl App {
             },
             |doubt| doubt.question(&self.active_tab_label(), host),
         );
-        self.state.mode = Mode::Prompting(Prompt::simple(PromptKind::RestartPane, question));
+        self.ask_of_active_tab(Prompt::simple(PromptKind::RestartPane, question));
         Some(true)
     }
 
@@ -205,8 +205,9 @@ impl App {
             "close '{}'? its program may still run on {host}; this ends it there if it can [y/N] ",
             strip_exit_suffix(&label)
         );
-        self.state.mode =
-            Mode::Prompting(Prompt::simple(PromptKind::ClosePane, question).answered_once_drawn());
+        self.ask_of_active_tab(
+            Prompt::simple(PromptKind::ClosePane, question).answered_once_drawn(),
+        );
         true
     }
 
@@ -385,7 +386,7 @@ impl App {
         why: &str,
         lost: crate::pane::jar::Lost,
     ) -> bool {
-        let size = self.tab_start_size(crate::state::sessions::AgentKind::Other);
+        let size = self.tab_start_size(crate::state::sessions::AgentKind::Other, false);
         if let Some(far) = &info.far {
             info.cwd = PathBuf::from(&far.cwd);
         }

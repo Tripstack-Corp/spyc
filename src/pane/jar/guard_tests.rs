@@ -469,7 +469,7 @@ fn the_client_sets_a_jar_sockets_timeouts_in_one_place() {
     );
 }
 
-/// `JAR_PROTOCOL.md`'s version-1 text names every key a version-1 jar's
+/// `wire-v1.md`'s version-1 text names every key a version-1 jar's
 /// description carries, each in the list it belongs to, so a client knows
 /// what it may read: the `("key", …)` pairs `describe.rs` builds in the
 /// paragraph that lists a jar's keys, and those `held.rs` builds in "Contain,
@@ -480,10 +480,10 @@ fn the_protocol_names_every_key_a_jar_describes() {
     let doc = protocol_doc();
     let (_, rest) = doc
         .split_once("### What freezes for good")
-        .expect("premise: JAR_PROTOCOL.md has its version-1 sections' opening heading");
+        .expect("premise: wire-v1.md has its version-1 sections' opening heading");
     let (v1, _) = rest
         .split_once("### A jar's time limits")
-        .expect("premise: JAR_PROTOCOL.md has the heading that closes its version-1 sections");
+        .expect("premise: wire-v1.md has the heading that closes its version-1 sections");
     let mut keys = Vec::new();
     for (file, opening) in [
         (
@@ -539,7 +539,7 @@ fn the_protocol_names_every_key_a_jar_describes() {
 fn passage<'a>(text: &'a str, opening: &str) -> &'a str {
     let at = text
         .find(opening)
-        .unwrap_or_else(|| panic!("premise: JAR_PROTOCOL.md's version-1 text has {opening:?}"));
+        .unwrap_or_else(|| panic!("premise: wire-v1.md's version-1 text has {opening:?}"));
     let rest = &text[at..];
     let end = [rest.find("\n\n"), rest.find("\n- ")]
         .into_iter()
@@ -568,10 +568,11 @@ fn unique_rows<K: Ord + std::fmt::Debug, V>(
     map
 }
 
-/// `docs/JAR_PROTOCOL.md`, read whole.
+/// `docs/architecture/jars/wire-v1.md`, version 1's text, read whole.
 fn protocol_doc() -> String {
-    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/JAR_PROTOCOL.md"))
-        .expect("premise: docs/JAR_PROTOCOL.md reads")
+    let page = "docs/architecture/jars/wire-v1.md";
+    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(page))
+        .unwrap_or_else(|e| panic!("premise: {page} reads: {e}"))
 }
 
 /// The cells of each row of the first table after `heading` in `doc`, its
@@ -579,7 +580,7 @@ fn protocol_doc() -> String {
 fn table_after<'a>(doc: &'a str, heading: &str) -> Vec<Vec<&'a str>> {
     let (_, rest) = doc
         .split_once(heading)
-        .unwrap_or_else(|| panic!("premise: JAR_PROTOCOL.md has {heading:?}"));
+        .unwrap_or_else(|| panic!("premise: wire-v1.md has {heading:?}"));
     rest.lines()
         .map(str::trim)
         .skip_while(|l| !l.starts_with('|'))
@@ -598,6 +599,78 @@ fn jar_source(file: &str) -> String {
     )
     .unwrap_or_else(|e| panic!("premise: {file} reads: {e}"));
     crate::guard_support::production_half(&src)
+}
+
+/// spyc says that nothing ran where a jar refuses its first owner with reason 0
+/// (`welcome::start_refused`), so the jar may give an owner that reason only
+/// where its program's start made no process: here, each place that gives it.
+#[test]
+fn a_jar_refuses_an_owner_unspecified_only_where_its_program_didnt_start() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/spyc-jar/src");
+    let mut given = Vec::new();
+    let mut dirs = vec![src.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|x| x != "rs") {
+                continue;
+            }
+            let file = path.strip_prefix(&src).unwrap().to_str().unwrap();
+            let lines = jar_source(file);
+            given.extend(
+                (lines.lines().map(str::trim))
+                    .filter(|l| l.contains("reason::UNSPECIFIED") && !l.starts_with("//"))
+                    .map(|l| (file.to_string(), l.to_string())),
+            );
+        }
+    }
+    given.sort();
+    let expected = [
+        ("jar/accept.rs", "reason::UNSPECIFIED,"),
+        ("jar/accept.rs", "refuse(reason::UNSPECIFIED, why.clone());"),
+        ("jar/conn.rs", "reason: reason::UNSPECIFIED,"),
+    ]
+    .map(|(f, l)| (f.to_string(), l.to_string()));
+    assert_eq!(given, expected, "each place that gives reason 0");
+    let accept = jar_source("jar/accept.rs");
+    let squashed: String = accept.split_whitespace().collect::<Vec<_>>().join(" ");
+    for shape in [
+        // The first: never an owner's.
+        "Role::Lookup | Role::Owner => Ok(()), Role::Reader | Role::Program if",
+        // The second: the start's own error.
+        "match shared.start_program(&st) { Ok(Some(pid)) => \
+         super::life::watch_start(shared, pid, st.log.head), Ok(None) => {} Err(e) => { \
+         drop(st); let why = format!(\"the program didn't start:",
+    ] {
+        assert!(squashed.contains(shape), "accept.rs no longer has: {shape}");
+    }
+    // The third answers a detach, which only a welcomed owner sends.
+    let conn = jar_source("jar/conn.rs");
+    assert!(conn.contains("the owner wasn't detached: no thread for it"));
+    // The start's error is the spawn's own: nothing after it can fail, in the
+    // spawn's function or in the one that calls it.
+    for (file, to_its_end) in [
+        (
+            "pty.rs",
+            "let child = cmd.spawn().context(\"spawn the program\")?; Ok(child.id()) }",
+        ),
+        (
+            "jar/mod.rs",
+            "let pid = crate::pty::start(&self.cfg, slave); drop(fds); let pid = pid?; \
+             self.child_pid.store(pid, Ordering::SeqCst); self.wake_held(st); Ok(Some(pid)) }",
+        ),
+    ] {
+        let source = jar_source(file);
+        let squashed: String = source.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            squashed.contains(to_its_end),
+            "{file}: a jar's start can fail once its program has a process"
+        );
+    }
 }
 
 /// #2091: "A jar's time limits" gives each limit `spyc_jar::limits`

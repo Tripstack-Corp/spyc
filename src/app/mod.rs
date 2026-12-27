@@ -286,6 +286,8 @@ enum ActivateIntent {
 pub struct FlashMessage {
     pub text: String,
     pub kind: FlashKind,
+    /// Whether a frame has shown it (`AppState::raise`).
+    drawn: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -380,6 +382,7 @@ pub struct App {
 }
 
 /// Internal per-item record used to build ListView rows each frame.
+#[derive(Clone)]
 pub struct RowData {
     pub path: PathBuf,
     pub display: String,

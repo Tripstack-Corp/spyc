@@ -14,12 +14,12 @@ use crate::pane::tabs::AsGiven;
 use crate::pane::{Pane, PaneTabs, TabEntry, TabInfo};
 use crate::ui::pager::PagerView;
 
-use super::jarred_tasks::ended_words;
-use super::{App, Effect, PendingCapture, SigOk, buffer_to_lines, eof_marker_line, state};
+use super::{App, Effect, PendingCapture, SigOk, buffer_to_lines, state};
 use spyc_jar::proto::JarSignal;
 
 mod done_counts;
 pub use done_counts::DoneCounts;
+mod viewer;
 
 /// Lifecycle state of a backgrounded shell capture.
 #[derive(Debug)]
@@ -166,7 +166,7 @@ impl App {
         // Run in the FOCUSED column's dir (like `;`/`$` shell spawns + every
         // other prompt op since per-column), so `!touch foo` lands where the
         // user is looking — column `b`'s worktree, not `a`/PROJECT_HOME.
-        let dir = self.state.cur().listing.dir.clone();
+        let dir = self.state.asked_dir().to_path_buf();
         self.start_capture_in(expanded, title_cmd, cmd_display, &dir);
     }
 
@@ -408,6 +408,14 @@ impl App {
             ));
             return;
         }
+        // Had before the task is taken: with none it stays a task.
+        let thread = match crate::pane::in_hand::ParserThread::start() {
+            Ok(thread) => thread,
+            Err(e) => {
+                self.state.flash_error(format!("task #{id}: {e:#}"));
+                return;
+            }
+        };
         let Some(mut task) = self.runtime.background_tasks.take(id) else {
             self.state.flash_error(format!("no task #{id}"));
             return;
@@ -428,7 +436,8 @@ impl App {
         // htop, lazygit) won't suddenly start working. Document via
         // the flash hint below.
 
-        let (rows, cols) = self.tab_start_size(crate::agent::detect(&task.cmd_display).kind());
+        let (rows, cols) =
+            self.tab_start_size(crate::agent::detect(&task.cmd_display).kind(), false);
         // Resize before building the parser so the engine's grid sizes
         // match the child's view. ioctl is best-effort — if it
         // fails, the geometry is just slightly off until the next
@@ -471,23 +480,20 @@ impl App {
         let cwd = self.state.cur_real_dir().to_path_buf();
         let label = task.title.clone();
         let wake = self.make_pane_wake();
-        // Clear the task's reader-thread sink wake BEFORE adopt installs the
+        // Clear the task's reader-thread sink wake BEFORE `adopt_on` installs the
         // parser-worker PaneWake — the reader is shared, so a leftover sink
         // wake would fire a spurious `Wake::Sink` for what is now a pane
         // (double-wake alongside `Wake::Pane`).
         task.host.clear_wake_slot();
-        let pane = Pane::adopt(task.host, parser, wake);
+        let pane = Pane::adopt_on(thread, task.host, parser, wake);
         let mut info = TabInfo::new(&cmd, &cwd);
         info.relabel(&label);
         let entry = TabEntry::new(pane, info);
 
         self.state.active_project_mut().focus = state::Focus::Pane;
         if let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() {
+            // It comes to the front, so the user lands looking at it.
             tabs.push(entry);
-            // Switch active tab to the promoted one so the user
-            // lands looking at it.
-            let last = tabs.len().saturating_sub(1);
-            tabs.switch_to(last);
         } else {
             self.runtime.project_mut().pane_tabs = Some(PaneTabs::new(entry));
         }
@@ -511,8 +517,7 @@ impl App {
     /// `:exec`: run the executable under the cursor as a `!` capture, as
     /// `!./name` would, so its output streams into the live pager.
     pub(super) fn execute_entry(&mut self) {
-        let cur = self.state.cur();
-        let Some(row) = cur.rows.get(cur.cursor.index) else {
+        let Some(row) = self.state.asked_row() else {
             self.state.flash_error("exec: nothing under the cursor");
             return;
         };
@@ -730,134 +735,6 @@ impl App {
         }
         self.view.needs_full_repaint = true;
     }
-
-    /// Build a "task viewer" pager view -- a peek into a backgrounded
-    /// task's buffered output without taking ownership (the way `:fg`
-    /// does). The view's `task_id` is set so the main loop can refresh
-    /// it from the live buffer while the task is running.
-    fn build_task_viewer(&self, id: u32) -> Option<PagerView> {
-        let task = self
-            .runtime
-            .background_tasks
-            .tasks
-            .iter()
-            .find(|t| t.id == id)?;
-        Some(Self::build_task_viewer_for(id, task))
-    }
-
-    pub fn build_task_viewer_for(id: u32, task: &BackgroundTask) -> PagerView {
-        let elapsed = task
-            .finished_at
-            .map_or_else(|| task.started.elapsed(), |f| f - task.started)
-            .as_secs();
-        let status_text = match &task.status {
-            TaskStatus::Running => format!("running ({elapsed}s)"),
-            TaskStatus::Exited(end) => {
-                format!("{} ({elapsed}s)", ended_words(end, task.why.as_deref()))
-            }
-            TaskStatus::Crashed(msg) => format!("error: {msg} ({elapsed}s)"),
-        };
-        let title = format!(
-            "{} [task #{id}] {} — {status_text}",
-            status_glyph(&task.status),
-            spyc_jar::clean::shown_name(&task.cmd_display)
-        );
-        let mut view = PagerView::new_plain(title, Vec::new());
-        view.lines = buffer_to_lines(&task.buffer).into();
-        view.task_id = Some(id);
-        // Task viewer is a peek -- don't push it to buffer history on
-        // close UNLESS the task has exited (handled separately on
-        // close: a snapshot is built and pushed). Suppress the default
-        // close-time push.
-        view.no_history = true;
-        view.saveable = true;
-        let running = matches!(task.status, TaskStatus::Running);
-        // Suppress [EOF]/tilde markers while the underlying task is
-        // still running -- the buffer is live, not finalized.
-        view.streaming = running;
-        // Once the task has exited, anchor an EOF marker to the bottom
-        // of content so it's visible even when output exceeds the
-        // viewport. The render-time [EOF] only appears in unused
-        // viewport rows below content.
-        if !running {
-            view.lines.push_back(eof_marker_line(&status_text));
-            view.eof_in_content = true;
-        }
-        view.scroll_to_bottom_auto();
-        view
-    }
-
-    /// `gB` from the file list, or `:task N` colon command. Open the
-    /// task viewer for `target` (or the most-recent task if `None`).
-    /// Pushes the current pager (if any, and not no_history) to buffer
-    /// history first so `[b` can walk back.
-    pub fn open_task_viewer(&mut self, target: Option<u32>) {
-        let Some(id) = target.or_else(|| self.runtime.background_tasks.most_recent()) else {
-            self.state.flash_error("no background tasks");
-            return;
-        };
-        let Some(view) = self.build_task_viewer(id) else {
-            self.state.flash_error(format!("no task #{id}"));
-            return;
-        };
-        // Mark viewed so promotion-to-history can fire on close.
-        if let Some(task) = self
-            .runtime
-            .background_tasks
-            .tasks
-            .iter_mut()
-            .find(|t| t.id == id)
-        {
-            task.viewed_in_task_viewer = true;
-            task.has_unread_output = false;
-        }
-        // Push the prior pager (if any, eligible) so `[b` can walk back.
-        self.remember_pager_position();
-        if let Some(prev) = self.view.project_mut().pager.take() {
-            self.view.project_mut().pager_history.push(prev);
-        }
-        self.set_pager(view);
-        self.view.needs_full_repaint = true;
-    }
-
-    /// `[t`/`]t` chord while a pager is open. Cycles the task viewer
-    /// among bg tasks ordered by id. `direction = -1` for prev, `+1`
-    /// for next.
-    pub fn cycle_task_viewer(&mut self, direction: i32) {
-        if self.runtime.background_tasks.tasks.is_empty() {
-            self.state.flash_info("no background tasks");
-            return;
-        }
-        let current = self
-            .view
-            .project()
-            .pager
-            .as_ref()
-            .and_then(|v| v.task_id)
-            .and_then(|id| {
-                self.runtime
-                    .background_tasks
-                    .tasks
-                    .iter()
-                    .position(|t| t.id == id)
-            });
-        let next_pos = match current {
-            Some(pos) => {
-                let n = self.runtime.background_tasks.tasks.len() as i32;
-                let raw = pos as i32 + direction;
-                ((raw % n + n) % n) as usize
-            }
-            None => {
-                if direction < 0 {
-                    self.runtime.background_tasks.tasks.len() - 1
-                } else {
-                    0
-                }
-            }
-        };
-        let id = self.runtime.background_tasks.tasks[next_pos].id;
-        self.open_task_viewer(Some(id));
-    }
 }
 
 /// A new spill file for a `!` capture in `dir`, the session's spill
@@ -958,6 +835,7 @@ mod spill_tests {
 mod tests {
     use super::{BackgroundTasks, DoneCounts, TaskStatus, status_glyph};
     use crate::pane::jar::Lost;
+    use crate::pane::jar::test_dir::TestDir;
     use crate::pane::pty_host::ProgramEnd;
 
     #[test]
@@ -993,13 +871,13 @@ mod tests {
     /// `count` `cat` captures, each sent to the background with `^Z`: tasks
     /// #1 to #`count`, oldest first.
     fn with_background_cats(count: usize, test: impl FnOnce(&mut crate::app::App)) {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
             let dir = tmp.path().join("w");
             std::fs::create_dir(&dir).unwrap();
-            let mut app = crate::app::App::test_app(dir);
+            let mut app = crate::app::App::test_app_in_jars(dir, &tmp);
             for _ in 0..count {
-                app.start_capture("cat", "cat", "cat");
+                app.start_landed_capture("cat", "cat", "cat");
                 app.background_capture();
             }
             test(&mut app);
@@ -1024,6 +902,21 @@ mod tests {
             app.foreground_task(Some(9));
             assert_eq!(app.flash_text(), Some("no task #9"));
             assert_eq!(resumed(app), None);
+        });
+    }
+
+    /// `:task-to-pane` with a tab already open: the task's tab comes to the
+    /// front, the keyboard in it.
+    #[test]
+    fn a_task_moved_to_a_tab_is_the_tab_in_front() {
+        with_background_cats(1, |app| {
+            assert!(app.open_landed_tab("tail -f /dev/null"));
+            app.set_pane_focus(false);
+            app.dispatch_command("task-to-pane");
+            let tabs = app.runtime.project().pane_tabs.as_ref().expect("the tabs");
+            assert_eq!(tabs.len(), 2, "premise: {:?}", app.flash_text());
+            assert_eq!(tabs.active_info().command, "cat", "the tab in front");
+            assert!(app.state.pane_focused(), "the keyboard is in it");
         });
     }
 
@@ -1080,6 +973,7 @@ mod tests {
 #[cfg(test)]
 pub(super) mod menu_action_tests {
     use crate::app::App;
+    use crate::pane::jar::test_dir::TestDir;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use std::os::unix::fs::PermissionsExt;
 
@@ -1120,9 +1014,10 @@ pub(super) mod menu_action_tests {
     /// live pager, as `!./name` would.
     #[test]
     fn exec_runs_the_executable_under_the_cursor_as_a_capture() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
             let mut app = app_on_file(tmp.path(), "hello.sh", 0o755);
+            app.take_stand_in_jars(&tmp);
 
             app.dispatch_command("exec");
 
@@ -1132,6 +1027,7 @@ pub(super) mod menu_action_tests {
                 .as_ref()
                 .expect("`:exec` started a capture");
             assert_eq!(capture.title, "! ./hello.sh");
+            app.land_unlanded_capture();
         });
     }
 
@@ -1157,12 +1053,12 @@ pub(super) mod menu_action_tests {
     /// background tasks, as `:pane-to-task` does.
     #[test]
     fn a_key_bound_to_pane_to_task_moves_the_active_tab_to_the_tasks() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = TestDir::new("js");
         crate::state::with_state_root(tmp.path(), || {
             let dir = tmp.path().join("work");
             std::fs::create_dir(&dir).unwrap();
-            let mut app = App::test_app(dir);
-            app.open_pane_tab("tail -f /dev/null");
+            let mut app = App::test_app_in_jars(dir, &tmp);
+            app.open_landed_tab("tail -f /dev/null");
             app.set_pane_focus(false);
             bind(&mut app, "map X pane_to_task");
 

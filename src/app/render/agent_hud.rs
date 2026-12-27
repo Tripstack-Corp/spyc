@@ -14,7 +14,11 @@ use super::super::App;
 impl App {
     pub(super) fn render_agent_hud_strip(&self, frame: &mut Frame, rect: Option<Rect>) {
         let Some(rect) = rect else { return };
-        let mut lines = vec![agent_hud::rule(rect.width, &self.view.theme)];
+        let mut lines = vec![agent_hud::rule(
+            rect.width,
+            self.agent_hud_hint(),
+            &self.view.theme,
+        )];
         lines.extend(self.agent_hud_lines(rect));
         self.draw_chrome_rows(frame, rect, lines);
     }
@@ -107,6 +111,7 @@ impl App {
                 .values()
                 .filter(|c| c.pane_id.as_deref() == Some(info.id.as_str()))
                 .count(),
+            introduce: self.introduces_agent_hud(info),
         };
         agent_hud::lines(
             &view,

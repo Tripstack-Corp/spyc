@@ -637,15 +637,15 @@ fn a_restored_task_whose_jar_runs_unreached_never_says_jar_lost() {
     });
 }
 
-/// Background tasks with every kind of end, no jars: two running, one that
+/// Background tasks with every kind of end, in stand-in jars: two running, one that
 /// exited 0, one that exited 3, one with no exit to judge by. No pane is open.
 fn with_every_end(test: impl FnOnce(&mut App, &Path)) {
     use crate::pane::pty_host::ProgramEnd;
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(tmp.path(), || {
         let dir = tmp.path().join("w");
         std::fs::create_dir(&dir).unwrap();
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         let ends = [
             None,
             Some(ProgramEnd::Code(0)),
@@ -654,7 +654,7 @@ fn with_every_end(test: impl FnOnce(&mut App, &Path)) {
             None,
         ];
         for _ in &ends {
-            app.start_capture("cat", "cat", "cat");
+            app.start_landed_capture("cat", "cat", "cat");
             app.background_capture();
         }
         let tasks = &mut app.runtime.background_tasks.tasks;

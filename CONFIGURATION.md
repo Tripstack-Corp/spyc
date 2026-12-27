@@ -1,19 +1,18 @@
 # Configuring spyc
 
-Everything spyc reads at runtime, with examples. Two surfaces:
+Everything spyc reads, with examples. Two surfaces:
 
 - **`.spycrc.toml`** — TOML: layout, notifications, colours, ignore masks, and the
   keymap DSL.
 - **`~/.config/spyc/`** — Lua: `map KEY lua <name>` scripts and an optional
   `init.lua` for keybinds, `:` commands, and event hooks.
 
-Eight sections have their own page under `docs/config/` and a summary here: the
-keymap DSL, Lua, the mouse, notifications, the agent HUD, colour depth,
-per-project files and [remote hosts](docs/config/remote.md).
+Eight sections have a page under `docs/config/` and a summary here: the keymap
+DSL, Lua, the mouse, notifications, the agent HUD, colour depth, per-project
+files and [remote hosts](docs/config/remote.md).
 
-The fastest start: `spyc --print-config` prints a fully-commented template with
-every option at its default. With no `~/.spycrc.toml` yet, write it there and
-uncomment what you want:
+`spyc --print-config` prints a commented template with every option at its default. With no
+`~/.spycrc.toml` yet, write it there and uncomment what you want:
 
 ```sh
 spyc --print-config > ~/.spycrc.toml
@@ -90,7 +89,7 @@ codex_daemon = false           # false: codex panes run `--no-daemon`, so their 
 preview_pasted_images = true   # keep a copy of images you paste into an agent pane, for `^a g`
 claude_esc_guard = true        # drop a bare Esc that would interrupt a working Claude in vim NORMAL mode
 ctrl_w_prefix = true           # ^w is a pane prefix like ^a; false sends a focused pane's ^w to its program
-agent_hud = "off"             # "off", "compact", or "full"; only your own files decide
+agent_hud = "full"            # "off", "compact" or "full"; your own files only
 agent_hud_resets = "clock"    # when a plan window resets: "clock" (3:40pm, Thu 9am) or "countdown" (2h05m)
 jars = true                   # run each tab's program in a spyc-jar, which outlives spyc; false: none, programs end with spyc
                               # (your own files only; with no usable spyc-jar, spyc offers to run without)
@@ -100,7 +99,7 @@ jars = true                   # run each tab's program in a spyc-jar, which outl
 include_pager_title = true     # prepend a source header to pager yanks (y/Y)
 
 [pager]
-tab_width = 4                  # columns a tab expands to (min 1)
+tab_width = 4                  # columns a tab takes in diffs and output (min 1); a file's go to stops of 8
 scrollback_line_numbers = false # ^a v scrollback opens with line numbers (l toggles)
 
 [markdown]
@@ -135,11 +134,12 @@ without `regex`), or a setting breaks a rule this page gives. A repo's
 `.spycrc.toml` that fails is skipped whole, with a `config:` warning, and your
 own settings apply without it, on a live reload too, until it is fixed. Your
 own file failing starts spyc on the built-in defaults with a `config error`
-flash, and a live reload keeps the config it already had.
+flash (its `agent_hud` still counts, if the file is TOML), and a live reload
+keeps the config it already had.
 
 ### Agent HUD — `[pane] agent_hud`
 
-The native agent strip below a Codex, Claude Code or Antigravity tab is **off by default**: `agent_hud = "compact"` (two rows) or `"full"` (four) in `~/.spycrc.toml`, or `:agent hud off|compact|full` for the session, and `agent_hud_resets` picks clock times or countdowns. What each row shows and where its facts come from: [`docs/config/agent-hud.md`](docs/config/agent-hud.md).
+The agent strip below a Codex, Claude Code or Antigravity tab is **on and full by default** (four rows, fewer in a small pane): `agent_hud = "off"` or `"compact"` (two rows) in `~/.spycrc.toml`, or `:agent hud off|compact|full` for the session. What each row shows: [`docs/config/agent-hud.md`](docs/config/agent-hud.md).
 
 ### Colour depth — `[layout] color_depth`
 

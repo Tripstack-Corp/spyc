@@ -144,11 +144,15 @@ closed tabs are discarded. Pending image bytes remain in memory only.
 
 ## Native agent HUD
 
-The optional strip is a visible consumer of `codex_metrics` for a Codex tab,
+The strip is a visible consumer of `codex_metrics` for a Codex tab,
 `claude_metrics` for a Claude Code tab and `agy_metrics` for an agy tab, not an
 activity authority. Claude's and agy's readers fill one set of types,
 `agent::metrics`, whose token counts are disjoint; Codex's overlap, so it keeps
 its own.
+`AppState::agent_hud_said` is the mode `:agent hud` named in this run. It is given
+to each open project as its `choice`, which is what a session saves, and to each
+project opened after. An edit of `~/.spycrc.toml`'s own `agent_hud` clears it. A
+restore finds it again where every project saved one mode, so `:upgrade` keeps it.
 `AppState.pane.agent_hud` holds one bounded snapshot keyed by its feed, stable
 pane id, session (Codex's pinned thread, or the session Claude Code's hooks
 reported), the agent's home and a monotonic worker generation. The feed is part
@@ -191,7 +195,13 @@ tool it runs now.
 `frame_layout` carves the strip after the vertical split and before prompt
 wrapping. Its child rectangle is shared by PTY resize, draw, mouse routing,
 scrollback and held-grid selection. A geometry change cancels a held pane drag
-without forwarding its remaining events. Fullscreen images disable the strip.
+without forwarding its remaining events. A fullscreen image
+covers the strip and stops its collector, and the strip keeps its rows: the child
+would be told a size as the image opens and its old one again as it closes.
+A strip's rows are known before its program starts (`App::strip_for`), from the
+agent, the mode asked for and `TabInfo::feeds_strip`, never from what has been
+collected: a program started, restored or taken back from its jar has the size it
+is drawn at, and is told none as figures arrive.
 `ui::agent_hud` budgets grapheme widths and escapes control characters in labels.
 Drawing reads cached facts and timestamps. Metric landings compare the same
 visible projection the renderer uses, so hidden fields cause no repaint. One
@@ -303,8 +313,8 @@ handling as probed on 2026-09-30.
 `src/wiring/` installs an agent's `spyc` MCP entry and its status hooks once,
 into that agent's own user configuration (#619); nothing is written into the
 directories agents run in. The first time spyc launches an agent it asks, once
-for that agent, whether to wire it (`app::wiring::offer_wiring`), and records
-the answer in `state::wiring_consent`; `:hooks on|off|ask <agent>` and
+for that agent, whether to wire it (`app::wiring::offer_wiring`), once no other
+prompt is up, and records the answer in `state::wiring_consent`; `:hooks on|off|ask <agent>` and
 `spyc --install-agents` / `--remove-agents` change it later. The install runs
 on a worker, because claude's MCP entry goes through its CLI, and wakes the
 loop with `Wake::Wiring`. Agents that read their hooks only at startup (codex,

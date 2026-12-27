@@ -439,4 +439,5 @@ a 3.0.0 spyc started may run:
   `mcp-follows-jar`), as "What a running proxy relies on from a later spyc"
   says.
 
-The jar sets a fourth, `SPYC_JAR_SOCKET`; `docs/JAR_PROTOCOL.md` holds it.
+The jar sets a fourth, `SPYC_JAR_SOCKET`; `docs/architecture/jars/wire-v1.md`
+holds it.

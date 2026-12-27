@@ -304,7 +304,7 @@ impl App {
         // Grow the prompt upward to fit a long, wrapped command line (runs after
         // the carve so it uses the final, possibly column-scoped, prompt width).
         if let Some(rect) = layout.pane {
-            let parts = crate::ui::agent_hud::partition(rect, self.agent_hud_mode());
+            let parts = crate::ui::agent_hud::partition(rect, self.active_strip());
             layout.pane = Some(parts.child);
             layout.agent_hud = parts.strip;
         }
@@ -786,6 +786,28 @@ mod render_tests {
         let mut app = demo_app(&files());
         app.state.flash_info("yanked 3 paths");
         insta::assert_snapshot!(render_to_string(&mut app, 80, 24));
+    }
+
+    /// A command of spyc's a flash gives is drawn whole or not at all: cut, it
+    /// could name another session. The words before it stay.
+    #[test]
+    fn a_flashed_command_is_drawn_whole_or_not_at_all() {
+        let mut app = demo_app(&files());
+        let command = "`spyc attach -d WORK_ALPHA`";
+        let said = "WORK_ALPHA is open in another terminal";
+        app.state.flash_info(format!("{said}: {command} takes it"));
+        let (mut whole, mut without) = (0, 0);
+        for width in 40..=120 {
+            let screen = render_to_string(&mut app, width, 24);
+            let row = screen.lines().find(|l| l.contains(said)).unwrap();
+            if row.contains(command) {
+                whole += 1;
+            } else {
+                without += 1;
+                assert!(!row.contains('`'), "at {width}: {row:?}");
+            }
+        }
+        assert_eq!((whole, without), (120 - 66, 67 - 40));
     }
 
     /// Vertical-split preview (Stage-1 `^a |`), top-only, right column focused:

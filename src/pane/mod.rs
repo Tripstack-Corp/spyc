@@ -9,6 +9,7 @@
 //! The pane is deliberately a generic pty host; agent-specific defaults
 //! (claude, send-selection) live in higher layers.
 
+mod byte_debug;
 pub mod engine;
 pub mod engine_ghostty;
 pub mod input;
@@ -33,6 +34,7 @@ pub mod closes;
 pub mod earlier;
 #[cfg(unix)]
 mod end_wake;
+pub mod in_hand;
 mod in_turn;
 pub mod jar;
 mod kitty;
@@ -63,13 +65,13 @@ pub type PaneScreen = <PaneEngine as engine::Engine>::Screen;
 // A few call sites reach the engine by method syntax, so the seam's traits
 // must be in scope.
 use crate::pane::engine::Engine as _;
-use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 use crate::pane::pty_host::{Bell, PtyEvent, PtyHost, Wake};
 use crate::ui::scrollback::{last_lines_with_text, plain_text, tail_lines_from_scrollback};
+use byte_debug::{append_pty_debug, preview_bytes};
 use waits::LOOK_AGAIN;
 #[cfg(test)]
 use waits::Waits;
@@ -77,7 +79,7 @@ use waits::Waits;
 /// An opaque wake callback the parser worker fires when new output arrives,
 /// so the unified event loop can sleep instead of polling the pane.
 /// `crate::app` builds the closure (capturing its `msg_tx` clone + the pane's
-/// `SinkId`) and hands it in at `adopt`; the worker only ever sees `dyn Fn()`
+/// `SinkId`) and hands it in at `adopt_on`; the worker only ever sees `dyn Fn()`
 /// and never names `app::Message` — the pane → app layering stays
 /// one-directional. Tests pass `Arc::new(|| {})`.
 pub type PaneWake = Arc<dyn Fn() + Send + Sync>;
@@ -94,11 +96,10 @@ pub struct Pane {
     pub host: PtyHost,
     /// Terminal emulator parser — keeps the cell grid we render.
     /// v1.50.84: shared with the parser worker thread via Mutex.
-    /// The worker thread (spawned in `adopt`) consumes bytes from
+    /// The worker thread (`adopt_on`'s) consumes bytes from
     /// the reader-thread channel and parses them into this state;
-    /// the main thread locks briefly during render to read the
-    /// grid. Lock contention is small because each lock window is
-    /// brief.
+    /// the main thread locks it to read the grid, and for a draw only
+    /// to copy out what changed ([`Pane::with_frame`]).
     parser: Arc<Mutex<PaneEngine>>,
     /// What the program asked of its terminal, as the engine behind `parser`
     /// last published it: read without its lock.
@@ -177,11 +178,16 @@ impl Pane {
     /// task's captured output), and the pty keeps running through the
     /// transition.
     ///
-    /// Takes the byte-event receiver out of the host and spawns a parser
-    /// worker thread. The thread owns the receiver and consumes bytes into
+    /// Takes the byte-event receiver out of the host and gives it to the parser
+    /// worker, on `thread`. The thread owns the receiver and consumes bytes into
     /// the (mutex-wrapped) parser. Main thread reads grid state via
     /// `with_screen` / `with_screen_mut`.
-    pub fn adopt(mut host: PtyHost, parser: PaneEngine, wake: PaneWake) -> Self {
+    pub fn adopt_on(
+        thread: in_hand::ParserThread,
+        mut host: PtyHost,
+        parser: PaneEngine,
+        wake: PaneWake,
+    ) -> Self {
         let modes = parser.modes().clone();
         let parser = Arc::new(Mutex::new(parser));
         let parser_gen = Arc::new(AtomicU64::new(0));
@@ -225,9 +231,8 @@ impl Pane {
         };
         #[cfg(test)]
         let waits = Arc::clone(&opts.waits);
-        let handle = thread::spawn(move || {
-            parser_worker(rx_guard, stop_clone, parser_clone, gen_clone, wake, opts);
-        });
+        let work = (rx_guard, stop_clone, parser_clone, gen_clone, wake, opts);
+        let handle = thread.0.give(work);
         let bell = host.bell();
         Self {
             host,
@@ -554,6 +559,14 @@ impl Pane {
         f(engine::Engine::screen(&*guard))
     }
 
+    /// Run `f` with the screen as it is now, for a draw. The parser is locked
+    /// while the rows that changed are copied out and not while `f` runs, so a
+    /// draw doesn't hold up the worker. `f` must not read this pane's screen
+    /// another way ([`engine_ghostty::read_frame`]).
+    pub fn with_frame<R>(&self, f: impl FnOnce(&engine_ghostty::Frame) -> R) -> R {
+        engine_ghostty::read_frame(self.lock_parser(), f)
+    }
+
     /// Lock the parser, tolerating poison. The worker recovers a
     /// panicked parser in place (see [`parser_worker`]); a poisoned
     /// guard here would otherwise crash the render thread, turning a
@@ -633,18 +646,6 @@ impl Pane {
     }
 }
 
-/// Append raw pty bytes to the `SPYC_PTY_DEBUG` dump. Owner-only in the
-/// state dir — never the old world-readable, symlink-followable
-/// `/tmp/spyc_pty_debug.bin` (raw pty bytes can carry secrets the child
-/// printed). One helper so the two dump sites (this worker and
-/// `PtyHost::drain`) can't drift: the /tmp→state-dir hardening once
-/// landed in `drain` but missed the copy in `parser_worker`.
-fn append_pty_debug(bytes: &[u8]) {
-    if let Some(mut f) = crate::state::open_state_file_append("spyc_pty_debug.bin") {
-        let _ = f.write_all(bytes);
-    }
-}
-
 /// Replace a torn parser with a fresh one at its CURRENT size — NOT a captured
 /// adopt-time size. (The worker's `catch_unwind` calls this when `process`
 /// panics; `Cargo.toml`'s `[profile.release]` says why that net stays.)
@@ -719,12 +720,15 @@ fn parser_worker(
             (wake.fire)();
         }
     };
-    let publish = || {
+    // `printed` where there are bytes, or a frame, for the loop to show.
+    let publish = |printed: bool| {
         // Publish the grid (UNCHANGED Release edge; pairs with
         // `drain_output`'s Acquire gen load). MUST stay BEFORE the
         // wake so a woken loop that Acquire-loads the gen always
         // sees these bytes.
-        parser_gen.fetch_add(1, Ordering::Release);
+        if printed {
+            parser_gen.fetch_add(1, Ordering::Release);
+        }
         // Wake the loop only on the 0→1 edge, so a byte storm collapses to
         // one channel message. The loop clears the flag (clear-before-read)
         // before its gen load, so a chunk racing the clear re-arms and
@@ -798,7 +802,7 @@ fn parser_worker(
                     sync_opened.get_or_insert_with(std::time::Instant::now);
                 } else {
                     sync_opened = None;
-                    publish();
+                    publish(true);
                 }
             }
             Ok(PtyEvent::Closed) => {
@@ -822,8 +826,8 @@ fn parser_worker(
             }
         }
         if let Some(s) = &mut opts.snapshots {
-            if s.note_replay(&parser) {
-                publish();
+            if let Some(reached) = s.note_replay(&parser) {
+                publish(reached > 0);
             }
             s.tick(&parser, sync_opened.is_none());
         }
@@ -834,7 +838,7 @@ fn parser_worker(
             engine::Engine::end_synchronized_update(&mut *p);
             drop(p);
             sync_opened = None;
-            publish();
+            publish(true);
         }
     }
 }
@@ -943,42 +947,8 @@ impl Pane {
 // the byte-pump thread live with the kernel. PtyHost::Drop fires when a Pane
 // is dropped (PtyHost is the only field that owns the child).
 
-/// Human-readable preview of bytes for `key_trace::log_tx`. ASCII
-/// printables stay as-is; controls render with `^X` notation
-/// (CR → `^M`, ESC → `^[`, etc.). Truncated past 32 bytes so a
-/// large paste doesn't dump the whole buffer into the log.
-fn preview_bytes(bytes: &[u8]) -> String {
-    const MAX: usize = 32;
-    let slice = &bytes[..bytes.len().min(MAX)];
-    let mut out = String::with_capacity(slice.len() * 2 + 2);
-    out.push('"');
-    for &b in slice {
-        match b {
-            0x20..=0x7e if b != b'"' && b != b'\\' => out.push(b as char),
-            b'"' => out.push_str("\\\""),
-            b'\\' => out.push_str("\\\\"),
-            b'\r' => out.push_str("^M"),
-            b'\n' => out.push_str("^J"),
-            b'\t' => out.push_str("^I"),
-            0x1b => out.push_str("^["),
-            0x00..=0x1f => {
-                use std::fmt::Write;
-                let _ = write!(out, "^{}", (b + b'@') as char);
-            }
-            _ => {
-                use std::fmt::Write;
-                let _ = write!(out, "\\x{b:02x}");
-            }
-        }
-    }
-    out.push('"');
-    if bytes.len() > MAX {
-        use std::fmt::Write;
-        let _ = write!(out, "+{}", bytes.len() - MAX);
-    }
-    out
-}
-
+#[cfg(test)]
+mod frame_tests;
 #[cfg(test)]
 mod idle_tests;
 #[cfg(test)]

@@ -204,6 +204,11 @@ pub struct TabInfo {
     /// Whether status-hook definitions were found before this process spawned.
     /// Presence does not establish that the agent loaded or trusted them.
     pub status_hooks_at_spawn: bool,
+    /// Restored with its conversation named, before its agent reports it.
+    pub conversation_saved: bool,
+    /// A shell taken back at the size an agent under a strip has: it is told
+    /// none until a look says whether it runs one.
+    pub size_kept: bool,
     /// A startup-only hook config changed after this process spawned.
     pub status_hooks_restart_needed: bool,
     /// Set on session restore when we want claude to resume a specific
@@ -331,6 +336,9 @@ pub struct TabInfo {
     /// program, each flashed too when its flag is set: a stand-in's start may
     /// start nothing (`app::pane_starts`).
     pub when_started: Vec<(String, bool)>,
+    /// The program a restart of this tab found ended: what it left running is
+    /// looked for once the tab has started again.
+    pub last_program: Option<crate::pane::earlier::LastProgram>,
 }
 
 impl TabInfo {
@@ -423,6 +431,8 @@ impl TabInfo {
             held_waiting: None,
             recent_hook_events: std::collections::VecDeque::new(),
             status_hooks_at_spawn: false,
+            conversation_saved: false,
+            size_kept: false,
             status_hooks_restart_needed: false,
             pending_resume_send: None,
             carried_live: None,
@@ -455,6 +465,7 @@ impl TabInfo {
             fg_unread: 0,
             fg_job: false,
             when_started: Vec::new(),
+            last_program: None,
         }
     }
 
@@ -466,6 +477,13 @@ impl TabInfo {
         self.codex_session_id
             .as_deref()
             .or(self.live_session_id.as_deref())
+    }
+
+    /// Whether the agent strip has something to show or will: hooks that
+    /// report, or a conversation. It turns true at most once while an agent
+    /// runs, since its strip coming or going resizes the agent.
+    pub fn feeds_strip(&self) -> bool {
+        self.status_hooks_at_spawn || self.conversation_saved || self.pinned_session_id().is_some()
     }
 }
 
@@ -607,7 +625,10 @@ impl TabEntry {
             let (tx, rx) = mpsc::channel();
             self.live_cwd_lookup = Some(rx);
             let start = self.info.cwd.clone();
-            std::thread::spawn(move || {
+            let thread = crate::threads::refusable(std::thread::Builder::new());
+            // One refused drops `tx`, which ends the lookup: a later frame asks
+            // again.
+            let _ = thread.spawn(move || {
                 let cwd = crate::proc_cwd::cwd_for_pid(pid);
                 let _ = tx.send(cwd.map(|cwd| Found::new(cwd, &start)));
             });
@@ -749,11 +770,12 @@ impl PaneTabs {
 
     /// The frame's look at *every* tab (`Pane::catch_up`), which leaves the
     /// loop's drain its own. Sets `has_activity` on background tabs that
-    /// received new output.
+    /// received new output of their programs: what a tab says while its jar
+    /// starts is spyc's.
     pub fn drain_all(&mut self) {
         for (i, entry) in self.tabs.iter_mut().enumerate() {
             let had_bytes = entry.pane.catch_up();
-            if had_bytes && i != self.active {
+            if had_bytes && i != self.active && !entry.pane.starting() {
                 entry.info.has_activity = true;
             }
         }

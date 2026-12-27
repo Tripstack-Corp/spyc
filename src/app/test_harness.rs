@@ -1,6 +1,7 @@
 //! Shared test harness: `App::test_app` / `seed_rows` / `flash_text`, used by
 //! unit tests across the app child modules.
 
+use super::harness_tests::stuck_start;
 use super::*;
 
 impl App {
@@ -14,6 +15,11 @@ impl App {
     /// Wrap callers in `crate::state::with_state_root(tmp, || …)` so the
     /// history / pager-position / inventory state dir is an isolated temp.
     pub(crate) fn test_app(cwd: std::path::PathBuf) -> Self {
+        // The test slot is taken here, on the test's own thread, so a wait
+        // for another run's slot comes before any of the test's guarded
+        // waits: a pane start that took it first would spend the wait inside
+        // one, and fail the test after its bound (#1911).
+        crate::test_jars::take_slot();
         // No MCP server / git worker is spawned. The harness never drives
         // `run()`'s drain loop, and `apply` / `handle_key` don't read these
         // receivers, so both `mcp_cmd_rx` and `git_worker.results` are `None`
@@ -46,6 +52,101 @@ impl App {
         };
         app.state.rebuild_rows();
         app
+    }
+
+    /// [`Self::test_app`], its tabs in stand-in jars in `jars`, which ends what
+    /// they leave running ([`crate::pane::jar::stand_in_tests`]).
+    pub(crate) fn test_app_in_jars(
+        cwd: std::path::PathBuf,
+        jars: &crate::pane::jar::test_dir::TestDir,
+    ) -> Self {
+        let mut app = Self::test_app(cwd);
+        app.take_stand_in_jars(jars);
+        app
+    }
+
+    /// Start what this app starts from now on in stand-in jars in `jars`, as
+    /// [`Self::test_app_in_jars`]'s does.
+    pub(crate) fn take_stand_in_jars(&mut self, jars: &crate::pane::jar::test_dir::TestDir) {
+        for project in &mut self.state.projects {
+            project.config.pane.jars = true;
+        }
+        self.runtime.jar_place = Some(crate::pane::jar::stand_in_tests::place(jars));
+    }
+
+    /// [`Self::open_landed_tab_in`] where `^a c` would open it.
+    pub(crate) fn open_landed_tab(&mut self, cmd: &str) -> bool {
+        self.open_landed_tab_in(cmd, &self.state.default_pane_cwd())
+    }
+
+    /// [`Self::open_landed_tab_in`], a codex tab's with its launch home.
+    pub(crate) fn open_landed_tab_in_home(
+        &mut self,
+        cmd: &str,
+        cwd: &std::path::Path,
+        home: Option<&std::path::Path>,
+    ) -> bool {
+        let opened = self.open_pane_tab_in_home(cmd, cwd, home);
+        self.land_opened(opened)
+    }
+
+    /// [`Self::open_pane_tab_in`], its pane landed: one in a jar starts off the
+    /// loop, and one outside a jar is there at once.
+    pub(crate) fn open_landed_tab_in(&mut self, cmd: &str, cwd: &std::path::Path) -> bool {
+        let opened = self.open_pane_tab_in(cmd, cwd);
+        self.land_opened(opened)
+    }
+
+    fn land_opened(&mut self, opened: bool) -> bool {
+        if opened && self.state.active_project().config.pane.jars {
+            self.land_started_pane();
+        }
+        opened
+    }
+
+    /// Land a tab's pane as the loop's drain does, once its start is done.
+    pub(crate) fn land_started_pane(&mut self) {
+        let mut patience = crate::patience::Patience::new("the tab's pane to land");
+        while !self
+            .runtime
+            .pane_starts
+            .wait(std::time::Duration::from_millis(50))
+        {
+            patience.tick(|| format!("no pane has landed{}", stuck_start::pane_start_dump(self)));
+        }
+        assert!(self.apply_pane_starts());
+    }
+
+    /// [`Self::start_capture`], its host landed when it is in a jar.
+    pub(crate) fn start_landed_capture(&mut self, expanded: &str, title: &str, display: &str) {
+        self.start_capture(expanded, title, display);
+        if self.state.active_project().config.pane.jars {
+            self.land_started_capture();
+        }
+    }
+
+    /// Land a `!` capture's host as the loop's drain does, once its start is
+    /// done.
+    pub(crate) fn land_started_capture(&mut self) {
+        let mut patience = crate::patience::Patience::new("the capture's host to land");
+        while !self
+            .runtime
+            .capture_starts
+            .wait(std::time::Duration::from_millis(50))
+        {
+            patience.tick(|| "no host has landed".to_string());
+        }
+        assert!(self.apply_capture_starts());
+    }
+
+    /// Land a `!` capture still starting as its test ends: left to itself, it
+    /// makes its jar's directory again once the test's has gone.
+    pub(crate) fn land_unlanded_capture(&mut self) {
+        let starting = (self.runtime.pending_capture.as_ref())
+            .is_some_and(|capture| capture.jar_start.is_some());
+        if starting {
+            self.land_started_capture();
+        }
     }
 
     /// Seed the listing with fake file rows (no real fs), mirroring the
@@ -225,7 +326,7 @@ impl App {
     /// hand its outcome here.
     pub(crate) fn file_graveyard_outcome(&self, outcome: super::graveyard_ops::GraveyardOutcome) {
         let origin = self.state.active;
-        self.runtime.graveyard_results.land((origin, outcome));
+        self.runtime.graveyard.results.land((origin, outcome));
     }
 
     /// File an inventory worker's outcome as `spawn_inventory_op` does, tagged
@@ -293,9 +394,11 @@ impl App {
     /// [`Self::ready_test_project`], with its context file where production
     /// keeps one (`process_context_path`). The active project stays active.
     pub(crate) fn add_test_project(&mut self, home: &std::path::Path) -> state::ProjectId {
-        let project = state::AppState::test_default(home.to_path_buf())
+        let mut project = state::AppState::test_default(home.to_path_buf())
             .projects
             .remove(0);
+        // Its tabs in jars where the active project's are.
+        project.config.pane.jars = self.state.active_project().config.pane.jars;
         let id = project.id;
         self.state.projects.push(project);
         self.runtime
@@ -345,6 +448,15 @@ impl App {
         landed
     }
 
+    /// The open split as a save has it, its column's picks sorted in.
+    pub(crate) fn saved_vsplit(&self) -> Option<crate::state::sessions::SavedVsplit> {
+        let (mut split, picks) = self.draft_vsplit()?;
+        if let (Some(column), Some(picks)) = (split.right_column.as_mut(), picks) {
+            column.picks = picks.sorted();
+        }
+        Some(split)
+    }
+
     /// Open a `cat` tab in project `id`, as that project's keyboard would, and
     /// return the tab's pane id.
     pub(crate) fn open_tab_in_project(
@@ -353,7 +465,7 @@ impl App {
         cwd: &std::path::Path,
     ) -> String {
         self.as_project(id, |app| {
-            assert!(app.open_pane_tab_in("cat", cwd), "the tab opens");
+            assert!(app.open_landed_tab_in("cat", cwd), "the tab opens");
             let tabs = app.runtime.project().pane_tabs.as_ref().expect("a tab");
             tabs.tabs().last().expect("a tab").info.id.clone()
         })

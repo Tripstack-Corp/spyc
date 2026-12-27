@@ -212,7 +212,19 @@ clipboard writes. How it answers:
     one-line output preview with a `(+N lines)` count. The
     transcript loads in the background, its newest lines first, so a big
     session doesn't stall spyc: older lines arrive above without moving
-    what you read, and `g` says if more are still to come. **`r`** reloads
+    what you read. A Claude Code session is read from its end, so its
+    newest messages show at once however long it is, and the view goes back
+    to the first one; past 100,000 lines the oldest are left out, and the top
+    of the view says so. A message of more than 16 MiB leaves a line in its
+    place that says how big it is, and a file that is cut short or written
+    over while it loads leaves what was read, with a line at the top that says
+    so. While older lines are still loading, the bottom row
+    says so when you are at the top, a search that finds nothing says "so
+    far", lines show no number, and `:N`, `y`, `Y`, `s` and `v`, which need
+    the whole view, ask you to wait, as they do before the first line is
+    there. `g` goes to the oldest line there is,
+    then on to the first message once it is there, unless you move
+    meanwhile. **`r`** reloads
     it, since the agent keeps appending while you read. If no transcript
     exists yet (brand-new session), spyc flashes a hint.
   - **The transcript wins whenever the terminal has nothing.** An
@@ -247,8 +259,7 @@ clipboard writes. How it answers:
     its own help (the keys above + a blurb on the transcript engine),
     shown in the bottom pane; pressing `H` again toggles to the full
     pager-keys help (separate but linked), and `Esc`/`q` returns to the
-    scrollback. (`H` is a no-op in the *generic* overlay pager only when
-    it's a bottom scrollback — there it's this transcript help.)
+    scrollback. Like the scrollback, the help stays with its tab.
 - **^a t** open the active `agy` tab's thinking history in the
   **in-app pager**, in the bottom pane: each turn's prompt (`❯ …`), then
   the reasoning agy recorded for it, oldest first, without its replies or
@@ -329,7 +340,16 @@ Multiple tabs, each running an independent pty:
 - **^a R** restart the active tab — respawns the same command in the same
   working directory, **in place**, so the tab keeps its number (and its `^a r`
   rename). Confirms first (`y`/`N`) when the child is still running, for the
-  same reason `^a x` does; an already-exited tab restarts silently. An
+  same reason `^a x` does; an already-exited tab restarts silently. Once an
+  exited tab has started again, the flash names what its last program left
+  running, each by its pid and command (a server put in the background, say),
+  and leaves it running. It names only what spyc can tie to that program, by
+  the variable that names the tab's jar in its environment. So a program whose
+  environment spyc can't read isn't named: macOS hides that of its own programs
+  (`sh`, `sleep`), and Linux that of another user's and of one that guards its
+  memory. Nor is one that changed that variable or went into a session of its
+  own, as a daemon does, and nothing is named if the last program ended before
+  spyc could tell which process it was. An
   agent's tab comes back in its conversation, the one a session save records
   for it and `spyc -r` would resume, so `^a R` is also how a running agent
   picks up an update: claude is handed it with `/resume`, and codex, agy and
@@ -426,8 +446,9 @@ does then depends on the program the tab had before:
 
 A live tab whose program `^a R` has ended, and whose new jar then can't start,
 says why too, and `^a R` starts it again. So does a tab whose jar ended before
-spyc asked it for its program, and one whose start spyc couldn't note in its
-state folder, as on a full disk: it isn't started until that can be written.
+spyc asked it for its program, one whose directory isn't there when its program
+is started, and one whose start spyc couldn't note in its state folder, as on a
+full disk: it isn't started until that can be written.
 
 You can quit while tabs are still coming back or starting: the quit ends
 their programs, and the next `spyc -r` starts each tab again. A tab or a task
@@ -499,7 +520,8 @@ a spyc took over with `t`, while it checks them, after you drop that take-over
 with `Esc`, or in the spyc that was refused it, nor one `spyc -r`
 left alone because it didn't answer and said it kept for a later restore,
 which stays that restore's once it answers, in this spyc and in any spyc
-started while it runs): `r` takes them back as
+started while it runs, nor any of a session from the moment a `spyc -r` picks
+it): `r` takes them back as
 tabs and tasks, still running, `d` asks whether to end them, which only
 `Y` (shift-y) does, and `Esc` leaves them running. A jar whose program has
 ended since is named as ended: `r` brings it back as a tab showing what the
@@ -512,7 +534,7 @@ spyc has taken is left out); when none still runs, `d` asks whether
 to discard their jars, which again only `Y` does. `Y` checks again before it
 ends anything: a jar another running spyc has saved in its session since the
 pop-up came up, as a `spyc -r` pick does when it keeps a jar for a later
-restore, is left running, and spyc names the spyc that holds it. A `spyc -r` pick of
+restore, or whose session a `spyc -r` is restoring now, is left running, and spyc names the spyc that holds it. A `spyc -r` pick of
 a session whose jars were ended this way while its picker was open names
 each program as ended, not by this spyc, as the pop-up named it, and starts
 its tab again. A tab whose jar `spyc -r` kept for a later restore
@@ -540,7 +562,9 @@ then asks first, as it would be lost. If spyc was let go just as
 it sent some, and can't tell whether the program read it, it doesn't send it twice, and says how much may be missing. A session restored
 in the moment after its quit, its jars still ending, starts again each tab whose program the
 quit's signal ended, once its jar has gone, an agent in its conversation. So it does each tab whose
-program was killed or terminated after spyc itself stopped, as in a crash. A program that handles
+program was killed or terminated after spyc itself stopped, as in a crash. A tab restored just as
+another spyc ends its jar (`d`, then `Y`, at the pop-up) says that its program has ended, waits for
+that jar to go, then starts again. A program that handles
 that signal and exits by itself comes back as a tab showing its end (`[exited 143]`, say), where
 `^a R` starts it again. When one spyc hands its tabs to another (`^d`, `:upgrade`, `:detach`,
 `:attach`), a tab whose program has ended, however it did, is started only by `^a R`. A tab left
@@ -640,11 +664,11 @@ directory is yours again.
 
 A spyc can also run in a jar of its own, so it outlives the terminal it was started in.
 `spyc attach NAME` attaches your terminal to such a session by its name (the one spyc shows,
-such as `CORIANDER_CLOVE`). With no name it attaches to the one session running, or lists them
+such as `CORIANDER_CLOVE`). With no name it attaches to the one no other terminal has, or lists them
 and asks which. With none running it says so, and names `spyc -r` when a saved session's programs
 still run in their jars, as after you quit the terminal a spyc not in a jar of its own ran in.
-A session already attached in another terminal moves to yours, and that terminal is left as
-it was before spyc. `^d` detaches (see [Projects and sessions](projects.md)).
+A session attached or open in another terminal stays there; `spyc attach -d` moves it to yours, and
+that terminal is left as it was before spyc. One whose terminal has gone needs no `-d`. `^d` detaches (see [Projects and sessions](projects.md)).
 
 A terminal stays attached while the computer sleeps. If the session drops it because `spyc
 attach` couldn't run for a while, as can happen when the computer briefly wakes in the
@@ -733,7 +757,8 @@ the terminal's type.
 
 - **`^a x`** ends the program there, and asks first while it may still run there, whatever
   the tab shows. So do `Space x` and `:q`. **`^a R`** ends it and starts it on the host again,
-  and starts one that has ended. **`^a F`** opens another tab on the host with the same
+  and starts one that has ended, though it names nothing the last program left running there.
+  **`^a F`** opens another tab on the host with the same
   command, unless that command gives an agent a prompt, which the copy would be sent again.
 - **`^d`**, `:upgrade`, `:detach project` and `:detach tab` leave it running, and the session
   that has it next takes it back, a tab still waiting for its host included. They ask first,
@@ -806,8 +831,9 @@ match is overlaid with a 1- or 2-letter label.
     yank with a flash hint
 - **`q` / `Esc`** — exit without action
 
-`^a u` labels the live pane, so leave the `^a v` scrollback with
-`Esc` first; spyc says so if you don't. In an agent that scrolls its own
+`^a u` labels the live pane, so leave the `^a v` scrollback first, with
+`Esc` in the pane or `^a j` and then `Esc` from the list; spyc says so if
+you don't. In an agent that scrolls its own
 full-screen view, scroll there and press `^a u`. At the bottom of a
 codex or agy pane it leaves out the agent's input box and footer, and an
 approval dialog on screen, so a draft you're typing gets no labels.

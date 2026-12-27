@@ -795,16 +795,25 @@ fn keys_typed_after_a_quit_are_dropped() {
 }
 
 mod agents;
+mod beside;
+mod check10;
 mod dead;
+mod empty;
 mod ends;
 mod gap;
 mod gone;
 mod jumps;
+mod kept;
 mod links;
 mod looks;
 mod meanwhile;
+mod named;
+mod ninth;
 mod projects;
+mod rarely;
 mod refute;
+mod running;
+mod scripts;
 mod traced;
 mod waits;
 mod whose;

@@ -7,6 +7,7 @@
 
 use std::path::Path;
 
+use super::landing::spawn_worker;
 use super::state::{ProjectId, RECENTLY_CLOSED, newest_per_anchor};
 use super::{App, Wake};
 use crate::state::sessions::{ClosedProject, Manifest, SavedProject};
@@ -17,7 +18,8 @@ pub(super) struct ClosedRows {
     seq: u64,
     /// The project the switcher opened in.
     project: ProjectId,
-    rows: Vec<ClosedProject>,
+    /// The rows, or why the read stopped.
+    rows: Result<Vec<ClosedProject>, String>,
 }
 
 /// The closed projects to list, newest first: `own`, this spyc's, and from
@@ -100,7 +102,7 @@ impl App {
             .closed_rows_results
             .sender(self.runtime.pane_wake_tx.clone(), Wake::ClosedRows);
         let cooking = self.start_cooking();
-        std::thread::spawn(move || {
+        let work = move || {
             let _cooking = cooking;
             let saved: Vec<(Manifest, bool)> = dir
                 .as_deref()
@@ -118,7 +120,16 @@ impl App {
                 |saved| super::projects::opened_in(&open, saved),
                 |saved| super::session_restore::opens_at(saved).is_some(),
             );
-            let _ = results.send(ClosedRows { seq, project, rows });
+            ClosedRows {
+                seq,
+                project,
+                rows: Ok(rows),
+            }
+        };
+        spawn_worker(results, work, move |why| ClosedRows {
+            seq,
+            project,
+            rows: Err(why),
         });
     }
 
@@ -132,10 +143,16 @@ impl App {
         let Some(found) = landed.into_iter().find(|rows| rows.seq == latest) else {
             return false;
         };
-        if found.rows.is_empty() || found.project != self.state.active {
+        if found.project != self.state.active {
             return false;
         }
-        self.show_closed_rows(found.rows)
+        match found.rows {
+            Ok(rows) => !rows.is_empty() && self.show_closed_rows(rows),
+            Err(why) => {
+                self.state.flash_error(format!("closed projects: {why}"));
+                true
+            }
+        }
     }
 }
 
@@ -268,7 +285,7 @@ mod tests {
         app.runtime.closed_rows_results.land(ClosedRows {
             seq,
             project,
-            rows: vec![closed("/a", 1)],
+            rows: Ok(vec![closed("/a", 1)]),
         });
     }
 

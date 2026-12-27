@@ -243,6 +243,38 @@ mod checks {
         );
     }
 
+    /// #2119: a `spyc-jar` kept in spyc's state is run from the state root
+    /// spyc's start checked and holds: with a link to another folder swapped in
+    /// for the root since, whose file at that path only exits, the session's
+    /// jar still runs.
+    #[test]
+    fn a_session_jars_binary_is_run_from_the_held_state_root() {
+        use std::os::unix::fs::PermissionsExt;
+        let (tmp, dir) = (tempfile::tempdir().unwrap(), TestDir::new("hr"));
+        let (root, mine) = (tmp.path().join("spyc"), tmp.path().join("mine"));
+        let kept = Path::new("jar-bin/e/spyc-jar");
+        for top in [&root, &mine] {
+            std::fs::create_dir_all(top.join(kept).parent().unwrap()).unwrap();
+        }
+        for own in [root.clone(), root.join("jar-bin"), root.join("jar-bin/e")] {
+            std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        crate::fork_lock::copy_program(built_jar(), root.join(kept)).unwrap();
+        std::fs::set_permissions(root.join(kept), std::fs::Permissions::from_mode(0o700)).unwrap();
+        super::super::warmed(root.join(kept));
+        crate::fork_lock::write_program(mine.join(kept), "#!/bin/sh\nexit 3\n").unwrap();
+        crate::state::private::settle_root_at(&root).expect("this user's own state directory");
+        std::fs::rename(&root, tmp.path().join("moved")).unwrap();
+        std::os::unix::fs::symlink(&mine, &root).unwrap();
+        let hold = Duration::from_secs(3600);
+        let place = place(dir.path(), &root, root.join(kept), hold);
+        let ended = wait_for(start_on(place, &root, dir.path(), || {}));
+        assert!(
+            ended.is_ok(),
+            "the start ran the binary the link swapped in for the state root leads to: {ended:?}"
+        );
+    }
+
     /// A start whose jar fails leaves the token another starter, which
     /// skipped the start lock, kept over its own meanwhile: that one's jar
     /// may run, and only that token reaches it.

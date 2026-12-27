@@ -71,7 +71,7 @@ beside it the other.
 |---|---|
 | **Left** | Focus the region under the pointer. Over a mouse-aware child (claude, vim, htop) the click also reaches it — the pane is live, so swallowing the first click just to focus would read as broken. **Dragging** is forwarded too, so the child's own text selection works. |
 | **Middle** | Paste the system clipboard wherever a paste would land (pane, `:` line, shell prompt). |
-| **Right** | Open the menu of what it lands on (a file row, the pane, a tab label, a divider, an open pager, a status-bar segment), else the leader menu. `.` opens the entry's menu from the keyboard, and `^a .` the active tab's from the pane. On iTerm2, hold ⌃: see [which right-click reaches spyc](#which-right-click-reaches-spyc). |
+| **Right** | Open the menu of what it lands on (a file row, the pane, a tab label, a divider, the agent strip, an open pager, a status-bar segment), else the leader menu. `.` opens the entry's menu from the keyboard, and `^a .` the active tab's from the pane. On iTerm2, hold ⌃: see [which right-click reaches spyc](#which-right-click-reaches-spyc). |
 
 Middle and right are **always spyc's** — never forwarded, even over a mouse-aware
 child, since otherwise the gesture would be unavailable in exactly the region where

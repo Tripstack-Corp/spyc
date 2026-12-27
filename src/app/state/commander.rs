@@ -86,6 +86,9 @@ pub struct Commander {
     /// Its folder was read before the watcher listened there, and hasn't been
     /// looked at since (`App::settle_unwatched`).
     pub unwatched: bool,
+    /// The watcher told of a change in its tree, and no refresh has begun
+    /// since (`App::reread_heard`).
+    pub heard: bool,
     /// How many listings it has been given.
     pub installs: u64,
     /// The folder this column is on its way to (#60).
@@ -117,6 +120,12 @@ impl Commander {
         }
     }
 
+    /// Whether a list with no rows is a folder's that holds nothing: one still
+    /// to be read, or that can't be, isn't known to.
+    pub fn lists_a_read_folder(&self) -> bool {
+        self.view == View::Dir && !self.unread
+    }
+
     /// A column that shows `listing`, with nothing else about it known.
     pub fn showing(listing: Listing, config: &Config) -> Self {
         let sort_order = crate::fs::listing::SortMode::Name;
@@ -144,6 +153,7 @@ impl Commander {
             restored_cursor: None,
             unread: false,
             unwatched: false,
+            heard: false,
             installs: 0,
             opening: None,
         }

@@ -290,7 +290,13 @@ fn a_remote_tab_runs_in_the_hosts_home_and_ends_with_its_close() {
         let mut app = scene.app();
         let pid = scene.tab(&mut app);
         let (_, _, cwd) = scene.starts().remove(0);
-        assert_eq!(cwd, scene.ssh.remote_dir(), "not in the far home");
+        // On macOS a temporary folder is behind a symlink.
+        let real = |dir: PathBuf| dir.canonicalize().unwrap();
+        assert_eq!(
+            real(cwd),
+            real(scene.ssh.remote_dir()),
+            "not in the far home"
+        );
         type_into(&mut app, b"typed there\r");
         shows(&mut app, "typed there");
         let info = tabs(&mut app).active_info();

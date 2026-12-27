@@ -185,6 +185,35 @@ fn a_quit_in_a_stall_says_at_once_that_ctrl_c_leaves_it() {
     assert!(!running::runs(pid), "the quit left its program");
 }
 
+/// `^c` typed as `:q` waits on a link that stands still ends the wait, and
+/// leaves the program running on its host.
+#[test]
+fn ctrl_c_ends_a_quit_in_a_stall_and_leaves_its_program() {
+    let Some(host) = SshHost::start() else {
+        return;
+    };
+    let (_dir, root) = scratch();
+    let _ends = EndsSshs(&root);
+    let _noted = EndsNoted(&root);
+    let program = keeping(&root, "left");
+    let spyc = Spyc::start(&root, &host);
+    spyc.wait_shown("\x1b[?2026l");
+    spyc.type_keys(format!(":tab @far {}\r", program.display()).as_bytes());
+    spyc.wait_shown("HERE-");
+    let pid = noted(&root)[0];
+    to_the_list(&spyc);
+    let stall = host.stall_link();
+    spyc.type_keys(b":q\r");
+    spyc.wait_shown("quit anyway?");
+    spyc.type_keys(b"y");
+    spyc.wait_shown("^c leaves");
+    spyc.type_keys(b"\x03");
+    spyc.wait_shown("remote host far was unavailable");
+    spyc.wait_shown(ENDED);
+    assert!(running::runs(pid), "the quit ended its program");
+    drop(stall);
+}
+
 /// Two spycs with tabs on one host, and one quits: the other's tab goes on.
 #[test]
 fn a_spyc_that_quits_leaves_another_spycs_tab_on_that_host() {

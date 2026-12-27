@@ -87,7 +87,7 @@ fn pick(app: &mut App, dir: &Path, names: &[&str]) {
 }
 
 /// `op` (`c` or `M`) with `dest` typed at its prompt, run to completion.
-fn run_to(app: &mut App, op: &str, dest: &str) {
+pub(super) fn run_to(app: &mut App, op: &str, dest: &str) {
     let mut effects = press(app, op);
     assert!(
         matches!(app.state.mode, Mode::Prompting(_)),

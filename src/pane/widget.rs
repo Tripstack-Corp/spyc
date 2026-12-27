@@ -5,7 +5,7 @@
 //! underline / reverse.
 
 use ratatui::{
-    buffer::Buffer,
+    buffer::{Buffer, CellWidth as _},
     layout::Rect,
     style::{Color, Modifier, Style},
     widgets::Widget,
@@ -37,6 +37,9 @@ impl<S: TerminalScreen> Widget for PaneWidget<'_, S> {
         let (screen_rows, screen_cols) = self.screen.size();
         let draw_rows = area.height.min(screen_rows);
         let draw_cols = area.width.min(screen_cols);
+        if draw_cols == 0 {
+            return;
+        }
 
         // When the pane isn't the input target, fade the whole content
         // so the user can tell at a glance which side has focus. SGR 2
@@ -48,17 +51,13 @@ impl<S: TerminalScreen> Widget for PaneWidget<'_, S> {
             Modifier::empty()
         };
 
-        // One buffer for the whole render rather than one per cell: the seam's
-        // text accessor appends, precisely so a walk like this allocates once.
-        let mut text = String::new();
         for row in 0..draw_rows {
-            for col in 0..draw_cols {
-                let Some(cs) = self.screen.cell_style(row, col) else {
-                    continue;
-                };
-                text.clear();
-                self.screen.cell_text(row, col, &mut text);
-                let ch: &str = if text.is_empty() { " " } else { &text };
+            let y = area.y + row;
+            let start = buf.index_of(area.x, y);
+            self.screen.read_row(row, |col, cs, text| {
+                if col >= draw_cols {
+                    return;
+                }
                 let mut style = cell_style(cs).add_modifier(dim);
                 if selected(self.selection, row, col) {
                     // Reverse rather than a theme bg: the pane's cells carry the
@@ -72,10 +71,15 @@ impl<S: TerminalScreen> Widget for PaneWidget<'_, S> {
                         style.add_modifier(Modifier::REVERSED)
                     };
                 }
-                let x = area.x + col;
-                let y = area.y + row;
-                buf.set_string(x, y, ch, style);
-            }
+                if fills_one_cell(text) {
+                    let symbol = if text.is_empty() { " " } else { text };
+                    buf.content[start + usize::from(col)]
+                        .set_symbol(symbol)
+                        .set_style(style);
+                } else {
+                    buf.set_string(area.x + col, y, text, style);
+                }
+            });
         }
 
         // Overlay a reverse-block cursor at the pty cursor position —
@@ -109,6 +113,19 @@ impl<S: TerminalScreen> Widget for PaneWidget<'_, S> {
             }
         }
     }
+}
+
+/// Whether a cell's text is known to be drawn in that cell and no other, so
+/// that it can be written there: a blank, or one character one column wide,
+/// as nearly all are. A wide glyph also clears the cell after it, and a
+/// cluster is measured whole: both are `Buffer::set_string`'s to do.
+fn fills_one_cell(text: &str) -> bool {
+    let mut chars = text.chars();
+    let Some(c) = chars.next() else {
+        return true;
+    };
+    chars.next().is_none()
+        && (matches!(c, ' '..='~') || (!c.is_control() && text.cell_width() == 1))
 }
 
 /// Map the seam's cell style onto ratatui's.
@@ -249,6 +266,23 @@ mod attribute_tests {
         }
     }
 
+    /// The block marks the cursor's cell and no other, and only on a focused
+    /// pane whose program shows its cursor on the main screen.
+    #[test]
+    fn the_cursor_block_is_on_the_cursors_cell_only() {
+        let reversed = |bytes: &[u8], focused| {
+            let buf = rendered(bytes, 3, 8, focused);
+            (0..3)
+                .flat_map(|y| (0..8).map(move |x| (x, y)))
+                .filter(|&(x, y)| modifiers_at(&buf, x, y).contains(Modifier::REVERSED))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(reversed(b"ab\r\ncd", true), [(2, 1)]);
+        assert_eq!(reversed(b"ab\r\ncd", false), []);
+        assert_eq!(reversed(b"ab\r\ncd\x1b[?25l", true), []);
+        assert_eq!(reversed(b"\x1b[?1049hab", true), []);
+    }
+
     /// SGR 2 reaches the buffer as `Modifier::DIM`.
     ///
     /// The adapter once read the attribute and dropped it (#452), so a child's
@@ -295,6 +329,112 @@ mod attribute_tests {
             modifiers_at(&buf, 1, 0).contains(Modifier::DIM),
             "the focus fade covers the whole pane, dim content or not"
         );
+    }
+}
+
+/// The widget writes its cells itself. What `Buffer::set_string` makes of
+/// each cell's text is the reference, for every width, cluster and edge.
+#[cfg(test)]
+mod direct_write_tests {
+    use proptest::prelude::*;
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+    use ratatui::style::Modifier;
+    use ratatui::widgets::Widget as _;
+
+    use super::{PaneWidget, cell_style, selected};
+    use crate::pane::PaneEngine;
+    use crate::pane::engine::{Engine as EngineT, TerminalScreen};
+
+    type Selection = Option<((u16, u16), (u16, u16))>;
+
+    /// Each cell through `set_string`, and no cursor.
+    fn reference(screen: &impl TerminalScreen, area: Rect, buf: &mut Buffer, sel: Selection) {
+        let (rows, cols) = screen.size();
+        for row in 0..area.height.min(rows) {
+            for col in 0..area.width.min(cols) {
+                let mut text = String::new();
+                screen.cell_text(row, col, &mut text);
+                let mut style = cell_style(screen.cell_style(row, col).expect("in the grid"));
+                if selected(sel, row, col) {
+                    style = style.add_modifier(Modifier::REVERSED);
+                }
+                let text = if text.is_empty() { " " } else { &text };
+                buf.set_string(area.x + col, area.y + row, text, style);
+            }
+        }
+    }
+
+    /// Both drawings of `bytes` into the same part of a screen that already
+    /// has other text on it.
+    fn drawn(bytes: &[u8], area: Rect, selection: Selection) -> (Buffer, Buffer) {
+        let mut e = <PaneEngine as EngineT>::new(6, 20, 0);
+        e.process(b"\x1b[?25l");
+        e.process(bytes);
+        let mut direct = Buffer::empty(Rect::new(0, 0, 24, 8));
+        for cell in &mut direct.content {
+            cell.set_symbol("#");
+        }
+        let mut wanted = direct.clone();
+        reference(e.screen(), area, &mut wanted, selection);
+        PaneWidget {
+            screen: e.screen(),
+            focused: true,
+            dimmed: false,
+            selection,
+        }
+        .render(area, &mut direct);
+        (direct, wanted)
+    }
+
+    const PIECES: [&str; 22] = [
+        "a",
+        "Z ",
+        "~",
+        "\u{e9}",
+        "e\u{301}",
+        "\u{2500}\u{2588}",
+        "\u{3042}",
+        "\u{65e5}\u{672c}",
+        "\u{1f336}\u{fe0f}",
+        "\u{2764}",
+        "\u{2764}\u{fe0f}",
+        "\u{1f1e8}\u{1f1e6}",
+        "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+        "\u{1f44d}\u{1f3fd}",
+        "\u{ff76}\u{ff9e}",
+        "\u{10eeee}",
+        "\u{ad}",
+        "\u{17d8}",
+        "\r\n",
+        "\x1b[1;38;2;9;8;7;44m",
+        "\x1b[0m",
+        "\x1b]8;;http://a.b\x07link\x1b]8;;\x07",
+    ];
+
+    proptest! {
+        #[test]
+        fn a_cell_written_directly_is_what_set_string_writes(
+            pieces in prop::collection::vec(0..PIECES.len(), 0..60),
+            x in 0..6_u16,
+            width in 1..22_u16,
+            sel in prop::option::of(((0..3_u16, 0..20_u16), (3..6_u16, 0..20_u16))),
+        ) {
+            let text: String = pieces.iter().map(|&i| PIECES[i]).collect();
+            let (direct, wanted) = drawn(text.as_bytes(), Rect::new(x, 1, width, 6), sel);
+            prop_assert_eq!(direct, wanted);
+        }
+    }
+
+    /// A wide glyph whose second half falls past the pane's right edge, and
+    /// one that doesn't fit the screen at all.
+    #[test]
+    fn a_wide_glyph_cut_at_the_edge_is_drawn_as_before() {
+        for (x, width) in [(0, 2), (5, 2), (21, 3), (22, 2)] {
+            let area = Rect::new(x, 0, width, 6);
+            let (direct, wanted) = drawn("a\u{3042}b".as_bytes(), area, None);
+            assert_eq!(direct, wanted, "at {x}, {width} wide");
+        }
     }
 }
 

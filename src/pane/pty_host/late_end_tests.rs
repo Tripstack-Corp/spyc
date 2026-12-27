@@ -33,6 +33,7 @@ fn host_apart(program: std::process::Child, output: UnixStream) -> PtyHost {
         InputWriter::new(portable_pty::MasterPty::take_writer(&master).expect("the PTY's writer"))
             .expect("the host's input");
     PtyHost::running(
+        PtyHost::reads().expect("a thread for the reader"),
         (Box::new(master), Box::new(output), input, Box::new(program)),
         (24, 80),
         false,

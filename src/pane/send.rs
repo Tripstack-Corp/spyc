@@ -110,10 +110,18 @@ impl Pane {
         HeldInput(all)
     }
 
-    /// How many bytes typed into this pane of a tab on another host reached no
-    /// program, or wait on a stand-in: `PtyHost::undelivered_input`.
+    /// Whether what this pane holds has nowhere left to go: its jar or program
+    /// has ended, and why is known. A tab whose lease lapsed is taken back, and
+    /// what it holds goes on to the pane that takes its place.
+    pub(crate) fn left_for_good(&self) -> bool {
+        self.is_closed() && !self.starting && self.exit_status().is_some() && !self.lease_lapsed()
+    }
+
+    /// How many bytes typed into this pane reached no program: those a link to
+    /// another host lost (`PtyHost::undelivered_input`), and those held on a
+    /// stand-in or [left for good](Self::left_for_good).
     pub(crate) fn undelivered_input(&self) -> usize {
-        let held = if self.starting {
+        let held = if self.starting || self.left_for_good() {
             self.held_input.bytes()
         } else {
             0

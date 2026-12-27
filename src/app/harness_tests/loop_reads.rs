@@ -1,0 +1,294 @@
+//! What the loop leaves to a worker: it reads neither the disk nor another
+//! process for a delete's question, to look for agents in shell tabs or for a
+//! debounced autosave, so none of them holds up a key. An agent that a look
+//! has just found is another matter: whether to offer its wiring is still read
+//! on the loop.
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use super::*;
+use crate::app::graveyard_ops::{GraveyardOp, GraveyardOutcome, run_graveyard_op};
+use crate::reads_here::reads_of;
+use crate::state::picks::walks_of;
+
+fn in_a_folder(body: impl FnOnce(&mut App, &Path)) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    let dir = root.join("here");
+    std::fs::create_dir(&dir).unwrap();
+    crate::state::with_state_root(&root.join("state"), || {
+        let mut app = App::test_app(dir.clone());
+        body(&mut app, &dir);
+    });
+}
+
+/// What the question up says.
+fn says(app: &App) -> String {
+    match &app.state.mode {
+        Mode::Prompting(asked) => asked.prefix.clone(),
+        Mode::Normal => String::new(),
+    }
+}
+
+#[test]
+fn asking_to_remove_a_folder_reads_nothing_on_the_loop() {
+    in_a_folder(|app, dir| {
+        std::fs::create_dir(dir.join("deep")).unwrap();
+        std::fs::write(dir.join("deep/a.txt"), "").unwrap();
+        app.state.refresh_listing();
+        let reads = reads_of(|| {
+            app.apply(&Action::RemovePrompt(None)).unwrap();
+        });
+        assert!(matches!(app.state.mode, Mode::Prompting(_)), "it asks");
+        assert_eq!(reads, 0, "read on the loop");
+    });
+}
+
+/// `y` before the count is in, once a new file has taken the cursor's row: what
+/// goes is all that was asked about and counted, and the count says nothing late.
+#[test]
+fn what_is_removed_is_what_was_counted() {
+    in_a_folder(|app, dir| {
+        let both = ["deep", "deeper"].map(|name| dir.join(name));
+        for folder in &both {
+            std::fs::create_dir(folder).unwrap();
+            app.state.cur_mut().picks.insert(folder);
+        }
+        app.state.refresh_listing();
+        let mut asked = app.apply(&Action::RemovePrompt(None)).unwrap();
+        let Some(Effect::Graveyard(GraveyardOp::Count { ask, paths })) = asked.pop() else {
+            panic!("nothing counts them");
+        };
+        assert!(paths.len() == 2 && both.iter().all(|folder| paths.contains(folder)));
+        std::fs::write(dir.join("a.txt"), "").unwrap();
+        app.state.refresh_listing();
+        app.state.cur_mut().cursor.index = 0;
+        let removed = app.handle_remove_confirm_key(key('y'));
+        assert!(
+            matches!(&removed[..], [Effect::Graveyard(GraveyardOp::Archive { paths: gone })]
+                if *gone == *paths),
+            "{removed:?}"
+        );
+        let said = app.flash_text().map(str::to_owned);
+        app.file_graveyard_outcome(run_graveyard_op(GraveyardOp::Count { ask, paths }));
+        assert!(!app.apply_graveyard_outcomes(), "a frame for nothing");
+        assert!(matches!(app.state.mode, Mode::Normal), "it asks again");
+        assert_eq!(app.flash_text().map(str::to_owned), said);
+    });
+}
+
+/// `Rn` typed in one burst on a small folder, whose count is in before the
+/// loop takes the `n`: the question is the one `R` raised, whatever it says by
+/// then, so what was typed ahead still answers it. Red at 82976c9e77: the pass
+/// takes the count's text for a new question and holds it until drawn, so the
+/// `n` is lost and a later `y` deletes what was refused.
+#[test]
+fn a_count_that_lands_leaves_the_question_to_what_was_typed_ahead() {
+    in_a_folder(|app, dir| {
+        std::fs::create_dir(dir.join("deep")).unwrap();
+        app.state.refresh_listing();
+        app.runtime.inputs_handled = 1;
+        let mut asked = app.apply(&Action::RemovePrompt(None)).unwrap();
+        let Some(Effect::Graveyard(count)) = asked.pop() else {
+            panic!("nothing counts it");
+        };
+        // The loop's next pass, as `drain_landed_work` and
+        // `settle_before_recv` take it.
+        let before = app.question_up();
+        app.file_graveyard_outcome(run_graveyard_op(count));
+        assert!(app.apply_graveyard_outcomes(), "premise: the count is said");
+        app.hold_raised_question(before.as_ref());
+        app.runtime.inputs_handled = 2;
+        app.handle_key(key('n')).unwrap();
+        assert!(matches!(app.state.mode, Mode::Normal), "the n was lost");
+        assert_eq!(app.state.pending_delete_preview, None);
+    });
+}
+
+/// `R` and `n` over and over on a folder whose disk doesn't answer: a count
+/// that has begun can't be stopped, so each would leave a thread. The question
+/// asked last is still told, once the disk answers.
+#[test]
+fn a_folder_that_never_answers_leaves_a_bounded_number_of_counts() {
+    in_a_folder(|app, dir| {
+        let dead = dir.join("dead");
+        std::fs::create_dir(&dead).unwrap();
+        std::fs::write(dead.join("a"), "").unwrap();
+        app.state.refresh_listing();
+        let held = crate::app::state::removal::held::hold(&dead);
+        let ask = |app: &mut App| {
+            let mut asked = app.apply(&Action::RemovePrompt(None)).unwrap();
+            let Some(Effect::Graveyard(count)) = asked.pop() else {
+                panic!("nothing counts it");
+            };
+            app.spawn_graveyard_op(count);
+        };
+        let before = app.runtime.cooking.count();
+        for _ in 0..40 {
+            ask(app);
+            app.handle_key(key('n')).unwrap();
+        }
+        ask(app);
+        let out = app.runtime.cooking.count() - before;
+        assert!((1..=4).contains(&out), "{out} counts wait on the disk");
+        drop(held);
+        let mut patience = crate::patience::Patience::new("the count of the question up");
+        while !says(app).contains("1 file(s)") {
+            patience.tick(|| says(app));
+            app.apply_graveyard_outcomes();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    });
+}
+
+/// With as many counts out as may be, the question about another folder says
+/// that its files aren't counted. One that stopped on a panic gives up its
+/// place.
+#[test]
+fn a_question_past_the_most_counts_says_that_it_counts_nothing() {
+    in_a_folder(|app, dir| {
+        let folders: Vec<_> = (0..33).map(|n| dir.join(format!("{n:02}"))).collect();
+        for folder in &folders {
+            std::fs::create_dir(folder).unwrap();
+        }
+        let _held: Vec<_> = (folders.iter())
+            .map(|folder| crate::app::state::removal::held::hold(folder))
+            .collect();
+        app.state.refresh_listing();
+        let ask = |app: &mut App, row: usize| {
+            app.state.cur_mut().cursor.index = row;
+            let mut asked = app.apply(&Action::RemovePrompt(None)).unwrap();
+            let Some(Effect::Graveyard(count)) = asked.pop() else {
+                panic!("nothing counts it");
+            };
+            app.spawn_graveyard_op(count);
+            let said = says(app);
+            app.handle_key(key('n')).unwrap();
+            said
+        };
+        for row in 0..32 {
+            let said = ask(app, row);
+            assert!(said.contains("counting its files…"), "{row}: {said}");
+        }
+        let said = ask(app, 32);
+        assert!(said.contains("its files not counted"), "{said}");
+        app.file_graveyard_outcome(GraveyardOutcome::Counted {
+            ask: 1,
+            removal: None,
+        });
+        assert!(!app.apply_graveyard_outcomes(), "its question has closed");
+        let said = ask(app, 32);
+        assert!(said.contains("counting its files…"), "{said}");
+    });
+}
+
+/// `R` again on the same folder, the first question never answered: the same
+/// words, but another question, which a pass of the loop raised here and no
+/// frame has shown.
+#[test]
+fn another_delete_in_the_same_words_is_another_question() {
+    in_a_folder(|app, dir| {
+        std::fs::create_dir(dir.join("deep")).unwrap();
+        app.state.refresh_listing();
+        app.runtime.inputs_handled = 1;
+        app.apply(&Action::RemovePrompt(None)).unwrap();
+        let before = app.question_up();
+        app.apply(&Action::RemovePrompt(None)).unwrap();
+        app.hold_raised_question(before.as_ref());
+        app.handle_key(key('y')).unwrap();
+        assert!(
+            matches!(app.state.mode, Mode::Prompting(_)),
+            "a key typed before it was drawn answered it"
+        );
+    });
+}
+
+#[test]
+fn a_look_for_an_agent_reads_nothing_on_the_loop() {
+    in_a_folder(|app, dir| {
+        // A loop to wake: without one, looks are taken where they are due.
+        let (wake, _woken) = std::sync::mpsc::channel();
+        app.runtime.pane_wake_tx = Some(wake);
+        assert!(app.open_pane_tab_in("sh -ic 'tail -f /dev/null; :'", dir));
+        let mut patience = crate::patience::Patience::new("the shell's job in front");
+        let front = |app: &App| {
+            let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
+            let pane = tabs.active();
+            (pane.process_id(), pane.foreground_pgrp())
+        };
+        while !matches!(front(app), (Some(shell), Some(job)) if shell != job) {
+            patience.tick(|| format!("{:?}", front(app)));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let due = app.view.started_at;
+        let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+        tabs.active_info_mut().fg_check_due = Some(due);
+        let reads = reads_of(|| {
+            app.settle_shell_agents(due, &mut RunCtx::for_test());
+        });
+        let tabs = app.runtime.project().pane_tabs.as_ref().unwrap();
+        assert_eq!(tabs.active_info().fg_checked_at, Some(due), "it looks");
+        assert_eq!(reads, 0, "read on the loop");
+    });
+}
+
+#[test]
+fn an_autosave_reads_nothing_on_the_loop() {
+    in_a_folder(|app, dir| {
+        let claude = dir.join("claude");
+        std::fs::create_dir_all(claude.join("sessions")).unwrap();
+        app.state.active_project_mut().pane.agent_hud.claude_home = Some(claude);
+        assert!(app.open_pane_tab_in("cat", dir));
+        assert!(app.open_pane_tab_in("cat", dir));
+        let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+        // A claude no hook has named, whose conversation is looked for; the
+        // other tab is a shell's, saved where its shell is.
+        tabs.tabs_mut()[0].info.command = "claude".into();
+        let at: Instant = app.view.started_at;
+        let mut ctx = RunCtx::for_test();
+        let reads = reads_of(|| {
+            app.settle_autosave(at, &mut ctx);
+            app.settle_autosave(at + Duration::from_secs(3), &mut ctx);
+        });
+        assert_eq!(app.runtime.autosaves.awaited(), 1, "it saves");
+        assert_eq!(reads, 0, "read on the loop");
+        app.finish_autosave();
+    });
+}
+
+/// A column may hold 100,000 picks, and every pass asks whether the session
+/// changed: neither that nor a save's draft goes through them on the loop.
+#[test]
+fn neither_a_pass_nor_an_autosave_goes_through_the_picks_on_the_loop() {
+    in_a_folder(|app, dir| {
+        let picks = ["b", "a", "c"].map(|name| dir.join(name));
+        for pick in &picks {
+            app.state.cur_mut().picks.insert(pick);
+        }
+        assert!(app.open_pane_tab_in("cat", dir));
+        app.state.session_id = Some(1);
+        let at: Instant = app.view.started_at;
+        let mut ctx = RunCtx::for_test();
+        let walks = walks_of(|| {
+            app.settle_autosave(at, &mut ctx);
+            app.settle_autosave(at + Duration::from_secs(3), &mut ctx);
+        });
+        assert_eq!(app.runtime.autosaves.awaited(), 1, "it saves");
+        // One more, that the save in flight doesn't have and the next one does.
+        app.state.cur_mut().picks.insert(&dir.join("d"));
+        app.finish_autosave();
+        let saved = || {
+            let saved = crate::state::sessions::load_manifests().remove(0);
+            let picks = saved.projects[0].left_column.clone().unwrap().picks;
+            let names = picks.iter().filter_map(|pick| pick.file_name()?.to_str());
+            names.collect::<String>()
+        };
+        assert_eq!(saved(), "abc");
+        app.settle_autosave(at + Duration::from_secs(10), &mut ctx);
+        app.settle_autosave(at + Duration::from_secs(13), &mut ctx);
+        app.finish_autosave();
+        assert_eq!(saved(), "abcd");
+        assert_eq!(walks, 0, "went through them on the loop");
+    });
+}

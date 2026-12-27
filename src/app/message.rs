@@ -148,7 +148,7 @@ pub enum Wake {
     AgentStatus,
     /// An off-thread graveyard op (archive / restore / purge-all,
     /// `Effect::Graveyard`) finished and landed its outcome on
-    /// `runtime.graveyard_results`. Payloadless wake — the outcome rides the
+    /// `runtime.graveyard.results`. Payloadless wake — the outcome rides the
     /// landing, drained unconditionally by `apply_graveyard_outcomes` in the
     /// pre-recv scan. Collapses to a Timeout like the other re-scan wakes
     /// (drop-safe in coalesce); the redraw is driven by the drain, not by this
@@ -206,7 +206,7 @@ pub enum Wake {
     ClipboardCopy,
     /// An agent-wiring worker (`App::start_wiring`) installed or removed an
     /// agent's user-scope wiring and landed its outcome on
-    /// `runtime.wiring_results`. Payloadless; `apply_wiring_outcomes` drains
+    /// `runtime.wiring`. Payloadless; `apply_wiring_outcomes` drains
     /// it in the pre-recv scan and flashes what happened.
     Wiring,
     /// The agent skill's worker (`App::start_skill_work`) wrote or removed its
@@ -243,6 +243,11 @@ pub enum Wake {
     /// `runtime.ignored_events`. Payloadless, same shape as `JumpDefault`;
     /// `drop_gitignored_fs_events` drains it in the pre-recv scan.
     IgnoredEvents,
+    /// A worker looked at the shell tabs whose looks were due
+    /// (`App::settle_shell_agents`), and what it saw landed on
+    /// `runtime.shell_looks`. Payloadless, same shape as `JumpDefault`; that
+    /// settle drains it.
+    ShellAgents,
     /// A terminal attached to spyc's own jar, or left it. Payloadless:
     /// `settle_own_jar` reads which at the loop's top.
     OwnJar,

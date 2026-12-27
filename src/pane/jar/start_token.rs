@@ -42,28 +42,11 @@ impl Starting {
         watch: Option<&Watch>,
         earlier: impl FnOnce() -> anyhow::Result<()>,
     ) -> anyhow::Result<Self> {
-        use rustix::fs::{FlockOperation, OFlags, flock};
-        let mut path = socket.as_os_str().to_owned();
-        path.push(".starting");
-        let path = PathBuf::from(path);
         let until = Instant::now() + END_HELD_WAIT;
         let mut earlier = Some(earlier);
         loop {
-            let file = private::open_file(&path, OFlags::empty())
-                .with_context(|| format!("open {}", path.display()))?;
-            match flock(&file, FlockOperation::NonBlockingLockExclusive) {
-                Ok(()) => {
-                    let path = path.clone();
-                    let taken = Self { file, path };
-                    if taken.is_at_its_path() {
-                        return Ok(taken);
-                    }
-                    // The start before this one removed the file since it was
-                    // opened: the next is another file.
-                    continue;
-                }
-                Err(rustix::io::Errno::WOULDBLOCK) => {}
-                Err(e) => return Err(e).with_context(|| format!("lock {}", path.display())),
+            if let Some(taken) = Self::now_at(socket)? {
+                return Ok(taken);
             }
             if let Some(earlier) = earlier.take() {
                 earlier()?;
@@ -90,6 +73,32 @@ impl Starting {
         }
     }
 
+    /// The lock for `socket`, taken without waiting; `None` while a start
+    /// there holds it.
+    fn now_at(socket: &Path) -> anyhow::Result<Option<Self>> {
+        use rustix::fs::{FlockOperation, OFlags, flock};
+        let mut path = socket.as_os_str().to_owned();
+        path.push(".starting");
+        let path = PathBuf::from(path);
+        loop {
+            let file = private::open_file(&path, OFlags::empty())
+                .with_context(|| format!("open {}", path.display()))?;
+            match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+                Ok(()) => {
+                    let path = path.clone();
+                    let taken = Self { file, path };
+                    if taken.is_at_its_path() {
+                        return Ok(Some(taken));
+                    }
+                    // The start before this one removed the file since it was
+                    // opened: the next is another file.
+                }
+                Err(rustix::io::Errno::WOULDBLOCK) => return Ok(None),
+                Err(e) => return Err(e).with_context(|| format!("lock {}", path.display())),
+            }
+        }
+    }
+
     /// Whether the file held is the one at its path still.
     fn is_at_its_path(&self) -> bool {
         private::look(&self.path).is_ok_and(|at| at.is_open_in(&self.file).unwrap_or(false))
@@ -105,6 +114,16 @@ impl Drop for Starting {
         // A child forked meanwhile and not yet exec'd has a copy of it.
         let _ = rustix::fs::flock(&self.file, rustix::fs::FlockOperation::Unlock);
     }
+}
+
+/// The jar at `socket` whose token is `token` has gone: forget that token and
+/// its start's mark, but not those of a start there since, going now or done.
+/// Whether they went.
+pub(super) fn forget_gone(place: &Place, socket: &Path, token: &[u8]) -> bool {
+    let Ok(Some(_starting)) = Starting::now_at(socket) else {
+        return false;
+    };
+    tokens::load(place, socket).as_deref() == Some(token) && tokens::forget(place, socket)
 }
 
 /// The token a start keeps for a jar that isn't up yet. Dropped before

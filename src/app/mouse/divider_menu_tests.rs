@@ -1,6 +1,7 @@
-//! The menus of the two dividers. A right-click on the pane divider, off the
-//! tab labels, opens the `pane tabs` menu, and one on the split's vertical
-//! divider opens the `split` menu. Each case goes through `handle_mouse` and
+//! The menus of the two dividers and of the agent strip. A right-click on the
+//! pane divider, off the tab labels, opens the `pane tabs` menu, one on the
+//! split's vertical divider the `split` menu and one on the strip its own. Each
+//! case goes through `handle_mouse` and
 //! reads the menu as the frame draws it.
 
 use super::menu_tests::{app_with_tab, ctrl_a, cursor_on, flash, menu_lines, offers, right_click};
@@ -9,30 +10,30 @@ use super::tab_hit::tab_at_point;
 use super::tests::{FRAME, click, drawn, drawn_row, press};
 use crate::app::App;
 use crate::app::state::{Side, VsplitMode, ZoomTarget};
+use crate::pane::jar::test_dir::TestDir;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use std::path::Path;
 
 const TABS_MENU: &str = "pane tabs";
 const SPLIT_MENU: &str = "split";
 
 /// Run `body` over a fresh state root, with mouse reporting on, as a click
 /// needs it.
-fn with_mouse(body: impl FnOnce(&Path)) {
+fn with_mouse(body: impl FnOnce(&TestDir)) {
     let _lock = crate::mouse_test_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = TestDir::new("js");
     crate::state::with_state_root(tmp.path(), || {
         crate::set_mouse_capture_for_test(true);
-        body(tmp.path());
+        body(&tmp);
         crate::set_mouse_capture_for_test(false);
     });
 }
 
 /// An App over `work/` with a pane tab running `cat` for each of `tabs`, the
 /// keyboard in the file list.
-pub(super) fn app_with_tabs(tmp: &Path, tabs: usize) -> App {
+pub(super) fn app_with_tabs(tmp: &TestDir, tabs: usize) -> App {
     let mut app = app_with_tab(tmp, "cat");
     for _ in 1..tabs {
-        app.open_pane_tab("cat");
+        app.open_landed_tab("cat");
     }
     app.set_pane_focus(false);
     assert!(
@@ -110,7 +111,7 @@ pub(super) fn on_the_split(app: &mut App) -> (u16, u16) {
 
 /// An App with the split open on `notes.txt` by `^a |`, the keyboard in the
 /// file list.
-pub(super) fn app_with_split(tmp: &Path) -> App {
+pub(super) fn app_with_split(tmp: &TestDir) -> App {
     let mut app = app_with_tabs(tmp, 1);
     cursor_on(&mut app, "notes.txt");
     ctrl_a(&mut app);
@@ -327,5 +328,36 @@ fn a_split_menu_row_names_its_key() {
         click(&mut app, row);
 
         assert_eq!(flash(&app).as_deref(), Some("^a h  focus left pane (a)"));
+    });
+}
+
+/// A right-click on the agent strip lists what turns it off, each row run as
+/// typing its command runs it, the keyboard left where it was.
+#[test]
+fn a_right_click_on_the_agent_strip_can_hide_it() {
+    with_mouse(|tmp| {
+        let mut app = app_with_tabs(tmp, 1);
+        let project = app.state.active_project_mut();
+        project.pane.pane_height_pct = 90;
+        let tabs = app.runtime.project_mut().pane_tabs.as_mut();
+        let info = tabs.expect("a tab").active_info_mut();
+        info.agent_hint = Some(crate::state::sessions::AgentKind::Claude);
+        info.status_hooks_at_spawn = true;
+        drawn(&mut app);
+        let strip = app.frame_layout(FRAME).agent_hud.expect("the strip");
+        right_click(&mut app, (strip.x + 3, strip.y + 1));
+        let menu = menu_lines(&mut app, "agent strip");
+        for row in [":agent hud off", ":agent hud compact", ":agent hud info"] {
+            assert!(offers(&menu, row), "{row}: {menu:?}");
+        }
+        assert!(!offers(&menu, ":agent hud full"), "in force: {menu:?}");
+        assert!(!app.state.pane_focused(), "the keyboard stays in the list");
+        for key in [KeyCode::Down, KeyCode::Enter] {
+            app.handle_key(KeyEvent::new(key, KeyModifiers::NONE))
+                .unwrap();
+        }
+        assert_eq!(app.frame_layout(FRAME).agent_hud, None, "hidden");
+        let said = flash(&app).unwrap_or_default();
+        assert!(said.contains("agent_hud = \"off\""), "{said}");
     });
 }

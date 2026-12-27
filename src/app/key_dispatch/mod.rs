@@ -320,7 +320,7 @@ impl App {
                 return Some(self.handle_graveyard_view_key(key));
             }
             // Any other key clears a half-typed `dd` or `gg`.
-            self.view.graveyard_pending_d = false;
+            self.view.graveyard_pending_d = None;
             self.view.graveyard_pending_g = false;
         }
         None
@@ -695,7 +695,7 @@ impl App {
                 } else if *n == 2 {
                     self.state.cur_mut().masks.toggle_mask2();
                 }
-                self.state.rebuild_rows();
+                self.state.rebuild_rows_keeping_cursor();
             }
         }
         let row_count = self.state.cur().rows.len();

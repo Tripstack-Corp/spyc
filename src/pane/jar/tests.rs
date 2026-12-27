@@ -701,7 +701,7 @@ pub(super) fn spawn_in(place: &Place, command: &str, cwd: &Path) -> anyhow::Resu
 }
 
 /// A first start of the tab `name`, its jar in `place`.
-fn new_spec(place: &Place, name: &str) -> Spec {
+pub(super) fn new_spec(place: &Place, name: &str) -> Spec {
     Spec {
         place: place.clone(),
         name: name.into(),
@@ -719,6 +719,17 @@ fn new_spec(place: &Place, name: &str) -> Spec {
 
 /// [`spawn_in`], for the tab `name`.
 fn spawn_named(place: &Place, name: &str, command: &str, cwd: &Path) -> anyhow::Result<PtyHost> {
+    let forget = crate::pane::earlier::Forget::default();
+    spawn_spec(new_spec(place, name), &forget, command, cwd)
+}
+
+/// [`spawn_in`], as `spec` says, its tab's program forgotten by `forget`.
+pub(super) fn spawn_spec(
+    spec: Spec,
+    forget: &crate::pane::earlier::Forget,
+    command: &str,
+    cwd: &Path,
+) -> anyhow::Result<PtyHost> {
     PtyHost::spawn(crate::pane::pty_host::PtySpec {
         project_env: &[],
         shell: None,
@@ -732,11 +743,11 @@ fn spawn_named(place: &Place, name: &str, command: &str, cwd: &Path) -> anyhow::
         debug_dump: false,
         exec_replace: false,
         capture_launch_env: false,
-        jar: Some(new_spec(place, name)),
+        jar: Some(spec),
         record: None,
         record_process: None,
         earlier: crate::pane::earlier::Earlier::None,
-        forget: crate::pane::earlier::Forget::default(),
+        forget: forget.clone(),
         keep_unfinished: false,
     })
 }
@@ -1123,7 +1134,7 @@ fn a_jar_that_never_reports_an_exit_cannot_hold_a_shutdown() {
 /// The exit `host`'s jar connection recorded, however long a loaded machine
 /// takes to record it. Never `wait()`, whose bound (`EXIT_WAIT`) is how long
 /// a quit waits for an exit, not how long one takes to arrive.
-fn recorded_exit(host: &mut PtyHost) -> portable_pty::ExitStatus {
+pub(super) fn recorded_exit(host: &mut PtyHost) -> portable_pty::ExitStatus {
     let mut patience = crate::patience::Patience::new("the connection to record an exit");
     loop {
         if let Some(status) = host.child.try_wait().unwrap() {
@@ -2939,56 +2950,4 @@ mod exit_ack;
 /// on `what` it waited for.
 pub(super) fn waited_for(what: &str, done: impl FnMut() -> bool) {
     crate::patience::until(what, Duration::from_millis(20), done);
-}
-
-/// A capture's start that fits a jar's standard input without what the jar
-/// holds still fits with it (#2230): a long command, said again as the jar's
-/// `command` and `label`, must not make a jar refuse a start it took before.
-/// The loop's `SetInfo` names such a jar instead.
-#[test]
-fn a_start_that_fits_without_what_its_jar_holds_still_fits() {
-    let command = format!("echo {}", "x".repeat(400 * 1024));
-    let start = spyc_jar::cli::Start {
-        token: vec![b't'; 16],
-        socket: PathBuf::from("/tmp/a-jar.sock"),
-        cwd: Some(PathBuf::from("/tmp")),
-        rows: 24,
-        cols: 80,
-        hold: None,
-        exit_linger: Some(spyc_jar::cli::UNTIL_READ),
-        argv: vec!["/bin/sh".into(), "-c".into(), command.clone()],
-    };
-    assert!(start.encode().len() as u64 <= spyc_jar::cli::START_MAX);
-    let told: spyc_jar::cli::Info = vec![
-        ("is".into(), "capture".into()),
-        ("command".into(), command.clone()),
-        ("label".into(), format!("! {command}")),
-    ];
-    let bytes = start_bytes(&start, &told);
-    assert!(
-        bytes.len() as u64 <= spyc_jar::cli::START_MAX,
-        "a start of {} bytes, over the jar's {}",
-        bytes.len(),
-        spyc_jar::cli::START_MAX
-    );
-    assert_eq!(spyc_jar::cli::Start::parse(&bytes).unwrap(), start);
-}
-
-/// A start well under the cap still carries what its jar holds.
-#[test]
-fn a_short_start_carries_what_its_jar_holds() {
-    let start = spyc_jar::cli::Start {
-        token: vec![b't'; 16],
-        socket: PathBuf::from("/tmp/a-jar.sock"),
-        cwd: None,
-        rows: 24,
-        cols: 80,
-        hold: None,
-        exit_linger: None,
-        argv: vec!["/bin/sh".into(), "-c".into(), "make".into()],
-    };
-    let told: spyc_jar::cli::Info = vec![("command".into(), "make".into())];
-    let (_, _, info) =
-        spyc_jar::cli::Start::parse_with_info(&start_bytes(&start, &told), false).unwrap();
-    assert_eq!(info, told);
 }

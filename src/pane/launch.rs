@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use super::in_hand::ParserThread;
 use super::pty_host::{PtyHost, PtySpec};
 
 use super::{Pane, PaneEngine, PaneWake, engine, jar};
@@ -140,6 +141,8 @@ impl Pane {
             env.push(("SSH_AUTH_SOCK", agent.as_str()));
         }
 
+        // Had before the program starts or is taken back, as is its reader's.
+        let thread = ParserThread::start()?;
         let watch = jar.as_ref().and_then(|j| j.watch.as_ref());
         let marked = watch.and_then(jar::Watch::pastes_marked);
         let mut host = PtyHost::spawn(PtySpec {
@@ -179,12 +182,13 @@ impl Pane {
         // A program taken back from its jar: its pane starts from the jar's
         // snapshot, and the replay brings it up to date; the jar says, when it
         // answers, who turned the kitty keyboard flags in force on.
+        let size = host.last_size;
         let (snapshot, kitty_owner) = host.take_adoption().map_or((None, None), |a| {
             let _ = a.kitty_wake.set(std::sync::Arc::clone(&wake));
             (a.snapshot, Some(a.kitty_owner))
         });
-        let parser = starting_engine(snapshot.as_ref(), marked, (rows, cols));
-        let mut pane = Self::adopt(host, parser, wake);
+        let parser = starting_engine(snapshot.as_ref(), marked, size);
+        let mut pane = Self::adopt_on(thread, host, parser, wake);
         pane.kitty_owner_asked = kitty_owner;
         pane.host.finish_start(unfinished);
         Ok(pane)
@@ -192,8 +196,10 @@ impl Pane {
 
     /// A pane around `jar`, a jar on another host this spyc has just become
     /// the owner of, or a stand-in for one; `marked`, whether its program wants
-    /// pastes marked, when the pane before it knew.
+    /// pastes marked, when the pane before it knew. `thread` is had before the
+    /// host is asked for anything.
     pub fn on_its_host(
+        thread: ParserThread,
         jar: jar::Jarred,
         (rows, cols): (u16, u16),
         marked: Option<bool>,
@@ -205,7 +211,7 @@ impl Pane {
             (a.snapshot, Some(a.kitty_owner))
         });
         let parser = starting_engine(snapshot.as_ref(), marked, (rows, cols));
-        let mut pane = Self::adopt(host, parser, wake);
+        let mut pane = Self::adopt_on(thread, host, parser, wake);
         pane.kitty_owner_asked = kitty_owner;
         Ok(pane)
     }
@@ -269,9 +275,10 @@ impl Pane {
         (rows, cols): (u16, u16),
         wake: PaneWake,
     ) -> anyhow::Result<Self> {
+        let thread = ParserThread::start()?;
         let host = PtyHost::around_jar(jar, (rows, cols))?;
         let parser = <PaneEngine as engine::Engine>::new(rows, cols, 10_000);
-        let mut pane = Self::adopt(host, parser, wake);
+        let mut pane = Self::adopt_on(thread, host, parser, wake);
         pane.starting = starting;
         Ok(pane)
     }

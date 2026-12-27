@@ -201,7 +201,7 @@ impl App {
         let host = match host {
             Ok(host) => {
                 if host.adopted() {
-                    self.runtime.jar_takes += 1;
+                    self.runtime.autosave.jar_takes += 1;
                 }
                 host
             }

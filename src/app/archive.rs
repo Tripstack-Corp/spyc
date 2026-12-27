@@ -14,7 +14,7 @@ use crate::archive::mount::ArchiveMount;
 use crate::archive::read::print::Origin;
 use crate::archive::{Journal, journal::StagedStats};
 
-use super::archive_ops::{ArchiveOp, ArchiveOutcome, MaterializeThen, mount_notes};
+use super::archive_ops::{ArchiveOp, ArchiveOutcome, MaterializeThen, mount_notes, undone};
 use super::state::ProjectId;
 use super::state::folder::{Seek, Want};
 use super::{App, Effect, Mode, Prompt, PromptKind};
@@ -380,7 +380,10 @@ impl App {
             for effect in app.apply_one_archive_outcome(outcome) {
                 match effect {
                     Effect::Archive(op) => app.spawn_archive_op(op),
-                    _ => held_back = true,
+                    effect => {
+                        app.drop_effect(&effect);
+                        held_back = true;
+                    }
                 }
             }
             if held_back {
@@ -407,10 +410,15 @@ impl App {
             .archive_results
             .sender(self.runtime.pane_wake_tx.clone(), super::Wake::Archive);
         let cooking = self.start_cooking();
-        std::thread::spawn(move || {
-            let _cooking = cooking;
-            let _ = results.send((origin, super::archive_ops::run_archive_op(op)));
-        });
+        let undone = undone(&op);
+        super::landing::spawn_worker(
+            results,
+            move || {
+                let _cooking = cooking;
+                (origin, super::archive_ops::run_archive_op(op))
+            },
+            move |why| (origin, undone(why)),
+        );
     }
 
     fn apply_one_archive_outcome(&mut self, outcome: ArchiveOutcome) -> Vec<Effect> {
@@ -476,28 +484,19 @@ impl App {
                 self.record_staged(&real);
                 self.do_after_materialize(then, &real)
             }
-            ArchiveOutcome::MaterializedMany { staged, then } => {
-                for (_, real) in &staged {
-                    self.record_staged(real);
+            ArchiveOutcome::MaterializedMany {
+                staged,
+                then,
+                picks,
+            } => self.do_after_extraction(staged, then, picks),
+            ArchiveOutcome::MaterializeFailed {
+                error,
+                staged,
+                picks,
+            } => {
+                if let Some(picks) = &picks {
+                    self.pick_again(picks);
                 }
-                match then {
-                    MaterializeThen::Retry(effect) => {
-                        let map: std::collections::HashMap<PathBuf, PathBuf> =
-                            staged.into_iter().collect();
-                        vec![super::archive_route::rewrite_paths(*effect, &map)]
-                    }
-                    // Opening and editing act on one member, so a batch acts on
-                    // the first — the paths that produce these carry exactly one.
-                    then => match staged.first() {
-                        Some((_, real)) => {
-                            let real = real.clone();
-                            self.do_after_materialize(then, &real)
-                        }
-                        None => Vec::new(),
-                    },
-                }
-            }
-            ArchiveOutcome::MaterializeFailed { error, staged } => {
                 for real in &staged {
                     self.record_staged(real);
                 }
@@ -552,7 +551,7 @@ impl App {
                 }
                 Vec::new()
             }
-            ArchiveOutcome::MaterializedMany { staged, then } => {
+            ArchiveOutcome::MaterializedMany { staged, then, .. } => {
                 for (_, real) in &staged {
                     self.record_staged(real);
                 }
@@ -710,7 +709,11 @@ impl App {
     }
 
     /// Carry out what was waiting on a member's bytes.
-    fn do_after_materialize(&mut self, then: MaterializeThen, real: &Path) -> Vec<Effect> {
+    pub(super) fn do_after_materialize(
+        &mut self,
+        then: MaterializeThen,
+        real: &Path,
+    ) -> Vec<Effect> {
         match then {
             MaterializeThen::OpenPager(dest) => {
                 self.open_staged_in_pager(real, dest);

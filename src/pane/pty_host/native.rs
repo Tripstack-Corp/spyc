@@ -71,6 +71,18 @@ pub(super) fn open(size: PtySize) -> anyhow::Result<(NativeMaster, OwnedFd)> {
     ))
 }
 
+/// A PTY of `(rows, cols)` for a test's stand-in jar: its master and its slave.
+#[cfg(test)]
+pub(in crate::pane) fn for_a_test((rows, cols): (u16, u16)) -> anyhow::Result<(OwnedFd, OwnedFd)> {
+    let (master, slave) = open(PtySize {
+        rows,
+        cols,
+        pixel_width: 0,
+        pixel_height: 0,
+    })?;
+    Ok((master.fd, slave))
+}
+
 const fn winsize(size: PtySize) -> Winsize {
     Winsize {
         ws_row: size.rows,
