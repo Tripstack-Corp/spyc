@@ -680,6 +680,8 @@ mod given_tests;
 #[cfg(target_os = "linux")]
 #[cfg(test)]
 mod moving_tests;
+#[cfg(test)]
+mod small_faults_tests;
 
 #[cfg(test)]
 mod tests {
