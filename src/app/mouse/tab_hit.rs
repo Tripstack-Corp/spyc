@@ -36,6 +36,9 @@ pub struct TabCell {
 /// What a tab's label adds while its jar answers nothing.
 pub const NOT_ANSWERING: &str = "not answering";
 
+/// What it adds while the tab waits for a host that can't be reached.
+pub const HOST_AWAY: &str = "host away";
+
 /// Fit every tab into `bar_width` display columns — the bar never overflows
 /// and never silently drops a tab.
 ///
@@ -71,9 +74,12 @@ pub fn tab_layout(tabs: &PaneTabs, is_scrolling: bool, bar_width: u16) -> Vec<Ta
             } else {
                 entry.info.shown_label()
             };
-            // A live tab whose jar answers nothing says so.
+            // A live tab whose jar answers nothing says so, as does one that
+            // waits for its host.
             let label = if entry.pane.not_answering() {
                 format!("{label} [{NOT_ANSWERING}]")
+            } else if entry.host_away() {
+                format!("{label} [{HOST_AWAY}]")
             } else {
                 label
             };

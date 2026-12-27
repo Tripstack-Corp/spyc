@@ -547,7 +547,7 @@ impl App {
         for (project, tab) in &lapsed {
             self.retake_tab(*project, tab);
         }
-        self.retake_stalled_tabs() || !lapsed.is_empty()
+        self.retake_lost_tabs() || !lapsed.is_empty()
     }
 
     /// Take back the jar of `project`'s tab `tab`, its pane in a stand-in's

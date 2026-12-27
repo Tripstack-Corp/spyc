@@ -374,11 +374,28 @@ impl super::tabs::TabEntry {
             .then_some(far.host.as_str())
     }
 
-    /// [`Self::may_run_unseen_on`], when it is the link to that host that dropped.
+    /// The host its program may run on, that host out of reach: the tab waits
+    /// for it, or gave it up.
     pub(crate) fn out_of_reach_on(&mut self) -> Option<&str> {
-        let far = self.info.far.as_ref()?;
-        let dropped = self.pane.host.link_dropped() || far.jar().link_dropped();
-        self.may_run_unseen_on().filter(|_| dropped)
+        if self.pane.starting() {
+            let far = self.info.far.as_ref()?;
+            let jar = far.jar();
+            return (jar.away() && jar.may_run()).then_some(far.host.as_str());
+        }
+        let away = self.info.far.as_ref()?.jar().away();
+        self.may_run_unseen_on().filter(|_| away)
+    }
+
+    /// Whether it waits for a host out of reach, for its label to say.
+    pub(crate) fn host_away(&self) -> bool {
+        let far = self.info.far.as_ref();
+        self.pane.starting() && far.is_some_and(|far| far.jar().away())
+    }
+
+    /// Whether [`Self::host_away`] may have changed since last asked.
+    pub(crate) fn take_away_change(&self) -> bool {
+        let far = self.info.far.as_ref();
+        far.is_some_and(crate::pane::jar::remote::FarTab::take_away_change)
     }
 
     /// End the closed tab's program off the loop, named by its label.

@@ -29,7 +29,9 @@
 //! and is quoted there all the same. What that shell prints before the
 //! script runs is no part of its answer ([`Master::run_far`]).
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 
 use super::ssh::{Hosts, Master, Ran, Ssh};
 use super::{Failure, Source, Target};
@@ -41,6 +43,40 @@ pub struct Sources {
     pub jar: Source,
     pub spyc: Source,
     pub build: (String, String),
+}
+
+/// What tells this build's two files for a target, and what its `spyc-jar`
+/// says it is.
+#[derive(Debug, Clone)]
+struct Build {
+    jar_sha256: String,
+    spyc_sha256: String,
+    says: (String, String),
+}
+
+/// This build for each target it was readied on. An install puts another spyc where
+/// this one runs from, and its files can't be read then: a host that has them
+/// already is still known by these, for its tabs to be taken back.
+#[derive(Default)]
+pub(super) struct Builds(Mutex<HashMap<Target, Build>>);
+
+impl Builds {
+    /// What `sources` are, kept for `target`; as kept before when they can't be
+    /// had.
+    fn of(&self, target: Target, sources: Result<&Sources, &Failure>) -> Result<Build, Failure> {
+        let kept = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let sources = match sources {
+            Ok(sources) => sources,
+            Err(e) => return kept().get(&target).cloned().ok_or_else(|| e.clone()),
+        };
+        let build = Build {
+            jar_sha256: sources.jar.sha256()?,
+            spyc_sha256: sources.spyc.sha256()?,
+            says: sources.build.clone(),
+        };
+        kept().insert(target, build.clone());
+        Ok(build)
+    }
 }
 
 /// A host readied.
@@ -80,7 +116,7 @@ pub fn connect(
     sources: &(dyn Fn(Target) -> Result<Sources, Failure> + Sync),
 ) -> Result<Ready, Failure> {
     let master = hosts.master(ssh, name, alias)?;
-    let readied = ready_host(&master, ssh, sources);
+    let readied = ready_host(&master, ssh, sources, &hosts.builds);
     if matches!(readied, Err(Failure::Lost { .. })) && !master.alive() {
         hosts.forget_master(name, &master);
     }
@@ -96,13 +132,15 @@ fn ready_host(
     master: &Master,
     ssh: &Ssh,
     sources: &(dyn Fn(Target) -> Result<Sources, Failure> + Sync),
+    builds: &Builds,
 ) -> Result<Ready, Failure> {
     let far = probe(master, ssh)?;
     let target = Target::from_uname(&far.uname).ok_or_else(|| Failure::NoBuild {
         uname: far.uname.clone(),
     })?;
-    let sources = sources(target)?;
-    let jar_sha256 = sources.jar.sha256()?;
+    let sources = sources(target);
+    let build = builds.of(target, sources.as_ref())?;
+    let jar_sha256 = build.jar_sha256;
     let store = format!("{}/jar-bin", far.state);
     let wanted = Wanted {
         state: far.state.clone(),
@@ -112,7 +150,7 @@ fn ready_host(
         ),
         store,
         jar_sha256,
-        spyc_sha256: sources.spyc.sha256()?,
+        spyc_sha256: build.spyc_sha256,
     };
     let entry = wanted.entry.clone();
     let jar = format!("{entry}/spyc-jar");
@@ -133,11 +171,10 @@ fn ready_host(
     };
     // Anything else there, this build's files that don't run included, is
     // replaced: `found` has refused a store spyc can't trust.
-    if found(master, ssh, &wanted, "looking for spyc's build")?
-        == Found::Build(sources.build.clone())
-    {
+    if found(master, ssh, &wanted, "looking for spyc's build")? == Found::Build(build.says) {
         return Ok(readied(false));
     }
+    let sources = sources?;
     push(master, ssh, &wanted, "spyc-jar", &sources.jar)?;
     push(master, ssh, &wanted, "spyc", &sources.spyc)?;
     match found(master, ssh, &wanted, "checking spyc's build")? {

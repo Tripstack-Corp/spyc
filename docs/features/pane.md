@@ -775,21 +775,27 @@ the terminal's type.
   says nothing of that.
 - **`:q`** ends it, and `spyc -r` starts the tab on its host again. Where a host can't be
   reached, the quit says that the host was unavailable and likely still has running jars, and
-  for which tabs; `spyc -r` takes such a program back rather than start another. Once a tab's link
-  has dropped, `:q` and `Space x` say that much as they ask: a yes ends the program only if its
+  for which tabs; `spyc -r` takes such a program back rather than start another. While a tab
+  waits for its host, `:q` and `Space x` say that much as they ask: a yes ends the program only if its
   host can be reached again. While a link stands still the quit waits, and says for what, and that
-  `^c` leaves the other hosts be. Press it at any time: spyc then says of them that they were
+`^c` leaves the other hosts be. Press it at any time: spyc then says of them that they were
   unavailable; what runs here is ended all the same.
-- **A link that stands still** for ten seconds or more, ssh itself holding on, has the
-  `spyc-jar` there let spyc go. spyc takes the tab back by itself once the link moves again,
-  its program the same one. What you typed meanwhile is sent then, once; what was on its way as
-  the link stopped may be lost, and the status line says so. A program someone else took in the
-  meantime, with `spyc attach` say, is left to them, and the tab says that.
-- **A link that drops** is said on the tab's screen as soon as `ssh` sees it, and the status
-  line says how many bytes you typed may not have arrived. None of them is sent again. What
-  you type into the tab after that isn't sent, and spyc says so. Unless the program has ended,
-  it runs on there. `^d`, then `spyc attach`, has it back; `^a R` starts it afresh once the
-  host answers.
+- **A link that drops or stands still**, as when the laptop slept, the VPN went or the wifi
+  changed, brings the tab back by itself once the host answers, its program the same one and
+  its screen whole. Meanwhile the tab says that the link dropped, and its label says `[host away]`.
+  `ssh` can take 45 seconds to see that a link has gone. spyc then tries the host again,
+  at first after a second and later every 30 seconds, once for all the tabs there.
+  What you type meanwhile is kept and sent once. What was on its way as the link stopped may
+  be lost, and the status line says how many bytes; none of them is sent again. `^a R`
+  meanwhile asks, as it does of a live tab, then ends the program and starts it again
+  once the host answers.
+- **A host that would ask for something**, a password, a key's passphrase or whether you trust
+  its key, isn't tried again by itself, and spyc never asks for it. The tab says so. Log in to
+  the host with `ssh` in a terminal, or unlock your key, then press `^a R` on the tab: it tries
+  again, and ends nothing.
+- **A program that ended or was taken while the link was gone** isn't started again or taken
+  back. When it ended, the tab shows that, and `^a R` starts it. When another spyc or
+  `spyc attach` has it, it is left to them, and the tab says that.
 - **A host that can't be reached** as a tab is restored or restarted: the tab says so and
   tries again, for as long as it is open, and nothing is started in its place. A new tab says
   why and stays `[not started]`.

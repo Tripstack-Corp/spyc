@@ -30,7 +30,7 @@ pub(super) fn not_sent(stand_in: &Pane, pane: &Pane) -> Option<String> {
 fn note(why: Why, host: &str) -> String {
     match why {
         Why::New => format!("Starting this tab on {host}…"),
-        Why::Restored | Why::TakenOver | Why::OnlyBack | Why::Stalled => {
+        Why::Restored | Why::TakenOver | Why::OnlyBack | Why::Back => {
             format!("Taking this tab's program back from its jar on {host}…")
         }
         Why::Again => format!("Ending this tab's program on {host}, then starting it there again…"),
@@ -101,21 +101,21 @@ fn may_be_lost(bytes: usize) -> String {
 }
 
 impl App {
-    /// Take back each tab on another host whose jar let this spyc go while the
-    /// link there stood still. Whether any.
-    pub(super) fn retake_stalled_tabs(&mut self) -> bool {
-        let stalled: Vec<_> = (self.runtime.every_tab_set())
+    /// Take back each tab on another host whose connection there ended by itself
+    /// (`jar::remote::Why::Back`). Whether any.
+    pub(super) fn retake_lost_tabs(&mut self) -> bool {
+        let lost: Vec<_> = (self.runtime.every_tab_set())
             .flat_map(|(project, tabs)| tabs.tabs().iter().map(move |e| (project, e)))
-            .filter(|(_, e)| e.pane.lease_lapsed() && e.pane.host.let_go_in_a_stall())
+            .filter(|(_, e)| e.pane.lease_lapsed() && e.pane.host.link_lost())
             .map(|(project, e)| (project, e.info.id.clone()))
             .collect();
-        for (project, tab) in &stalled {
-            self.retake_stalled_tab(*project, tab);
+        for (project, tab) in &lost {
+            self.retake_lost_tab(*project, tab);
         }
-        !stalled.is_empty()
+        !lost.is_empty()
     }
 
-    fn retake_stalled_tab(&mut self, project: ProjectId, tab: &str) {
+    fn retake_lost_tab(&mut self, project: ProjectId, tab: &str) {
         let Some(entry) = self.tab_of(project, tab) else {
             return;
         };
@@ -126,11 +126,12 @@ impl App {
         entry.pane.host.sever_jar();
         let (size, marked) = (entry.pane.host.last_size, entry.pane.known_paste_mode());
         let command = entry.info.command.clone();
-        let Ok(stand_in) =
-            self.start_far_pane_in(project, &far, Why::Stalled, &command, size, marked)
+        let Ok(stand_in) = self.start_far_pane_in(project, &far, Why::Back, &command, size, marked)
         else {
             return;
         };
+        // A save made meanwhile says that the program runs.
+        stand_in.host.forget.takes_back_only();
         let Some(entry) = self.tab_of(project, tab) else {
             return;
         };

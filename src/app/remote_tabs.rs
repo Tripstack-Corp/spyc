@@ -78,12 +78,14 @@ impl App {
     }
 
     /// Whether the active project's configuration names `host`: the way there
-    /// is then noted for whatever reaches it.
+    /// is then noted for whatever reaches it, which the user has just asked
+    /// for, so tabs that wait for the host have it tried at once.
     fn knows_host(&self, host: &str) -> bool {
         let hosts = &self.state.active_project().config.remote.hosts;
         let Some(alias) = hosts.get(host) else {
             return false;
         };
+        crate::remote::ssh::hosts().hurry(host);
         #[cfg(test)]
         if crate::remote::ssh::hosts().has_way(host) {
             return true;
@@ -166,8 +168,17 @@ impl App {
         let tabs = self.runtime.project().pane_tabs.as_ref()?;
         let far = tabs.active_info().far.as_ref()?;
         let pane = tabs.active();
+        // `ssh` would ask for something there, so the tab waits for this key.
+        if pane.starting() && crate::remote::ssh::hosts().waits_for_user(&far.host) {
+            let host = far.host.clone();
+            if !self.knows_host(&host) {
+                crate::remote::ssh::hosts().hurry(&host);
+            }
+            self.state.flash_info(format!("trying {host} again"));
+            return Some(true);
+        }
         let live = !pane.is_closed() && pane.exit_status().is_none() && !pane.detached();
-        if live || pane.host.saw_program_end() || !far.jar().may_run() {
+        if (live && !far.jar().away()) || pane.host.saw_program_end() || !far.jar().may_run() {
             return Some(false);
         }
         let host = &far.host;

@@ -1,0 +1,287 @@
+//! Tries at a host its tabs wait for (#2350): one at a time for each host, however
+//! many tabs wait, each pause between two of them twice the last up to
+//! [`MOST`]. Whoever waits is told how each try went ([`Hosts::reach_again`]).
+//!
+//! Nothing polls. A wait ends at the next try's time, or as something changes:
+//! a host is connected, a try ends, the user asks for one
+//! ([`Hosts::hurry`]), a tab closes ([`Hosts::look_again`]). The pauses pace the
+//! tries and decide nothing.
+//!
+//! Where `ssh` would ask for something ([`Failure::would_ask`]) another try would
+//! fail the same way, and one after another may lock an account, so none is
+//! made until the user asks for it.
+
+use std::collections::HashMap;
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use super::ssh::Hosts;
+use super::{Failure, Link, Ready};
+
+/// The pause after a first try.
+const FIRST: Duration = Duration::from_secs(1);
+/// The longest pause between two tries. A connection that has lasted as long
+/// starts the pauses over.
+const MOST: Duration = Duration::from_secs(30);
+
+/// The tries at every host, and word of each change to them.
+#[derive(Default)]
+pub(super) struct Away {
+    state: Mutex<State>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct State {
+    hosts: HashMap<String, Host>,
+    /// How many changes there have been, for a wait to miss none.
+    changes: u64,
+}
+
+/// The tries at one host.
+struct Host {
+    /// The pause the next try leaves behind it.
+    pause: Duration,
+    /// When the next try may go; `None`, at once.
+    next: Option<Instant>,
+    trying: bool,
+    /// The user asked for a try while one was under way.
+    hurried: bool,
+    /// How many tries have failed, and how the last did, until the host is
+    /// connected or the user asks for another.
+    failures: u64,
+    failed: Option<Failure>,
+    /// `ssh` would have asked for something at the last try, one under way aside.
+    asks: bool,
+    /// When it was last connected.
+    made: Option<Instant>,
+}
+
+impl Host {
+    const fn new() -> Self {
+        Self {
+            pause: FIRST,
+            next: None,
+            trying: false,
+            hurried: false,
+            failures: 0,
+            failed: None,
+            asks: false,
+            made: None,
+        }
+    }
+
+    /// A try, or a connection, has just been: the next waits its pause.
+    fn paused(&mut self, now: Instant) {
+        self.next = Some(now + self.pause);
+        self.pause = self.pause.saturating_mul(2).min(MOST);
+    }
+
+    /// Forget how the tries went.
+    fn start_over(&mut self) {
+        (self.pause, self.next) = (FIRST, None);
+        (self.failed, self.made) = (None, None);
+    }
+
+    /// What one who waits for the host does now, having been told of the first
+    /// `told` failures.
+    fn turn(&mut self, now: Instant, told: &mut u64) -> Turn {
+        if self.trying {
+            return Turn::Waits(None);
+        }
+        if let Some(failed) = &self.failed {
+            if self.failures > *told {
+                *told = self.failures;
+                return Turn::Failed(failed.clone());
+            }
+            if failed.would_ask() {
+                return Turn::Waits(None);
+            }
+        }
+        if (self.made).is_some_and(|made| now.saturating_duration_since(made) >= MOST) {
+            self.start_over();
+        }
+        match self.next {
+            Some(next) if next > now => Turn::Waits(Some(next)),
+            _ => {
+                self.trying = true;
+                Turn::Tries
+            }
+        }
+    }
+
+    /// The try this one made has ended, failed as `failed` says.
+    fn tried(&mut self, now: Instant, failed: Option<Failure>, told: &mut u64) {
+        self.trying = false;
+        let hurried = std::mem::take(&mut self.hurried);
+        let Some(failed) = failed else {
+            return;
+        };
+        self.failures += 1;
+        *told = self.failures;
+        self.paused(now);
+        self.asks = failed.would_ask();
+        self.failed = Some(failed);
+        if hurried {
+            self.start_over();
+        }
+    }
+}
+
+/// What one who waits for a host does.
+#[derive(Debug, PartialEq, Eq)]
+enum Turn {
+    /// Waits, until then at most.
+    Waits(Option<Instant>),
+    /// Hears how the last try failed.
+    Failed(Failure),
+    /// Tries the host, for all who wait.
+    Tries,
+}
+
+impl Away {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Change what is known of host `name`, and have everyone who waits look.
+    fn change(&self, name: &str, change: impl FnOnce(&mut Host)) {
+        let mut state = self.lock();
+        change(state.hosts.entry(name.into()).or_insert_with(Host::new));
+        state.changes += 1;
+        drop(state);
+        self.changed.notify_all();
+    }
+
+    /// [`Host::turn`] of host `name`, now.
+    fn turn(&self, name: &str, told: &mut u64) -> Turn {
+        let mut state = self.lock();
+        let host = state.hosts.entry(name.into()).or_insert_with(Host::new);
+        let turn = host.turn(Instant::now(), told);
+        drop(state);
+        turn
+    }
+
+    fn changes(&self) -> u64 {
+        self.lock().changes
+    }
+
+    /// Wait until `until`, or for a change after the `seen` first.
+    fn wait(&self, seen: u64, until: Option<Instant>) {
+        let unchanged = |state: &mut State| state.changes == seen;
+        if let Some(until) = until {
+            let left = until.saturating_duration_since(Instant::now());
+            drop((self.changed).wait_timeout_while(self.lock(), left, unchanged));
+        } else {
+            drop(self.changed.wait_while(self.lock(), unchanged));
+        }
+    }
+
+    /// Host `name` has been connected.
+    pub(super) fn connected(&self, name: &str) {
+        self.change(name, |host| {
+            let now = Instant::now();
+            (host.failed, host.asks) = (None, false);
+            host.made = Some(now);
+            host.paused(now);
+        });
+    }
+}
+
+/// A try at a host, ended however its thread leaves it.
+struct Trying<'a> {
+    away: &'a Away,
+    name: &'a str,
+    told: &'a mut u64,
+    failed: Option<Failure>,
+}
+
+impl Drop for Trying<'_> {
+    fn drop(&mut self) {
+        let (told, failed) = (&mut *self.told, self.failed.take());
+        self.away
+            .change(self.name, |host| host.tried(Instant::now(), failed, told));
+    }
+}
+
+impl Hosts {
+    /// Host `name` as it stands, else as the next try at it goes, made here or
+    /// by another who waits: at its time, and never while another is under way.
+    /// A failure is given once to each who waits, `told` being how many it has
+    /// been given. `None` once `wanted` no longer holds, asked as
+    /// something changes and at each try's time.
+    pub fn reach_again(
+        &self,
+        name: &str,
+        told: &mut u64,
+        wanted: impl Fn() -> bool,
+    ) -> Option<Result<(Link, Ready), Failure>> {
+        loop {
+            // Counted first, so a change from here on ends the wait below.
+            let seen = self.away.changes();
+            if !wanted() {
+                return None;
+            }
+            if let Some(standing) = self.connected(name) {
+                return Some(Ok(standing));
+            }
+            match self.away.turn(name, told) {
+                Turn::Waits(until) => self.away.wait(seen, until),
+                Turn::Failed(failed) => return Some(Err(failed)),
+                Turn::Tries => {
+                    let mut trying = Trying {
+                        away: &self.away,
+                        name,
+                        told,
+                        failed: Some(Failure::Other("the try at it stopped".into())),
+                    };
+                    let how = self.reach(name);
+                    trying.failed = how.as_ref().err().cloned();
+                    drop(trying);
+                    return Some(how);
+                }
+            }
+        }
+    }
+
+    /// Have the next try at host `name` made at once: the user asked for it, or
+    /// changed how it is reached.
+    pub fn hurry(&self, name: &str) {
+        self.away.change(name, |host| {
+            host.hurried = host.trying;
+            host.start_over();
+        });
+    }
+
+    /// Whether host `name` waits for the user, `ssh` having something to ask, or
+    /// is being tried since the user last asked for it.
+    pub fn waits_for_user(&self, name: &str) -> bool {
+        self.away.lock().hosts.get(name).is_some_and(|h| h.asks)
+    }
+
+    /// Have everyone who waits here look whether it is still wanted.
+    pub fn look_again(&self) {
+        self.away.lock().changes += 1;
+        self.away.changed.notify_all();
+    }
+
+    /// Wait out `pause`; false at once when `wanted` no longer holds, asked as
+    /// something changes.
+    pub fn pause(&self, pause: Duration, wanted: impl Fn() -> bool) -> bool {
+        let until = Instant::now() + pause;
+        loop {
+            let seen = self.away.changes();
+            if !wanted() {
+                return false;
+            }
+            if Instant::now() >= until {
+                return true;
+            }
+            self.away.wait(seen, Some(until));
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "away_tests.rs"]
+mod tests;

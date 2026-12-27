@@ -450,7 +450,8 @@ impl App {
             let active_idx = tabs.active_index();
             for (i, entry) in tabs.tabs_mut().iter_mut().enumerate() {
                 refused.extend(entry.pane.take_jar_notes());
-                if entry.pane.take_answering_change() && project == in_view {
+                let relabelled = entry.pane.take_answering_change() | entry.take_away_change();
+                if relabelled && project == in_view {
                     needs_draw = true;
                     draw_reason = 1;
                 }

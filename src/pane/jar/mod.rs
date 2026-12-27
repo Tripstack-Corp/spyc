@@ -513,10 +513,7 @@ impl Signals {
 
     /// What the jar refused of this connection since last asked.
     pub fn take_notes(&self) -> Vec<String> {
-        let kept = &mut *self.0.notes.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut notes = std::mem::take(kept);
-        notes.extend((self.0.far.as_deref()).and_then(|h| self.0.undelivered.take_note(h)));
-        notes
+        std::mem::take(&mut self.0.notes.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// Have `wake` called whenever the jar refuses something, so its note
@@ -981,7 +978,7 @@ fn connect(
         handed: std::sync::atomic::AtomicBool::new(false),
         untaken: std::sync::atomic::AtomicBool::new(false),
         severed: std::sync::atomic::AtomicBool::new(false),
-        stalled: std::sync::atomic::AtomicBool::new(false),
+        lost: std::sync::atomic::AtomicBool::new(false),
         answered: std::sync::atomic::AtomicBool::new(false),
         input: link::Answers::default(),
         undelivered: link::Undelivered::default(),

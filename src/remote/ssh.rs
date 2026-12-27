@@ -695,7 +695,8 @@ fn answer(out: &str) -> &str {
 /// `ProxyCommand`: that one says the reason, then spyc's `ssh` only that the
 /// pipe to it closed, naming its end `UNKNOWN port`. A jump's that couldn't
 /// reach the host says why, then `stdio forwarding failed`. The last line
-/// before those is taken there. A warning (`Warning: `, or `** ` as for a
+/// before those is taken there, as before `Disconnected from`, which follows
+/// a host's own reason for hanging up. A warning (`Warning: `, or `** ` as for a
 /// weak key exchange) is never the reason; empty when there is nothing else.
 ///
 /// A jump host's banner is taken for one when its `ssh` then gives none: ssh
@@ -711,6 +712,7 @@ fn why_ended(said: &str) -> String {
         l.contains("UNKNOWN port")
             || l.starts_with("kex_exchange_")
             || l == "stdio forwarding failed"
+            || l.starts_with("Disconnected from ")
     };
     let mut last = None;
     for line in said.lines().rev().map(str::trim) {
@@ -729,12 +731,20 @@ fn why_ended(said: &str) -> String {
 /// `said` that last: a login that waits for the user elsewhere, a check in a
 /// browser, says where.
 fn gave_up(said: &str) -> String {
-    let within = format!("no answer within {} s", MASTER_WAIT.as_secs());
+    let within = format!("{NO_ANSWER} {} s", MASTER_WAIT.as_secs());
     if said.is_empty() {
         within
     } else {
         format!("{within}; ssh last said: {said}")
     }
+}
+
+/// How [`gave_up`]'s words start.
+const NO_ANSWER: &str = "no answer within";
+
+/// Whether `said` is [`gave_up`]'s.
+pub(super) fn login_gave_up(said: &str) -> bool {
+    said.starts_with(NO_ANSWER)
 }
 
 /// The last line of `text` that says something.
@@ -757,15 +767,21 @@ pub struct Hosts {
     readied: Mutex<HashMap<String, (Link, super::Ready)>>,
     /// How to connect each host a tab may need, whether or not it has been.
     ways: Mutex<HashMap<String, super::Way>>,
+    /// What this build is for each target it was readied on.
+    pub(super) builds: super::bootstrap::Builds,
+    /// The tries at each host its tabs wait for.
+    pub(super) away: super::away::Away,
 }
 
 impl Hosts {
-    /// Keep `way` as how to connect host `name`, in place of an older one.
+    /// Keep `way` as how to connect host `name`, in place of an older one, and
+    /// have a tab that waits for it try that way at once.
     pub fn note_way(&self, name: &str, way: super::Way) {
         self.ways
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(name.to_string(), way);
+        self.hurry(name);
     }
 
     /// Whether a way to the host `name` is noted.
@@ -832,6 +848,12 @@ impl Hosts {
             if let Some(old) = masters.remove(name) {
                 old.end_by_pid();
             }
+            // What was readied went with it: `connected` never gives a host
+            // whose new master is still logging in.
+            self.readied
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(name);
             // Registered before it answers, so an end meanwhile ends it.
             let master = Arc::new(Master::spawn(
                 ssh,
@@ -865,6 +887,7 @@ impl Hosts {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(name.to_string(), (link, ready));
+        self.away.connected(name);
     }
 
     /// Host `name` as last readied, with how to reach it, while its master
@@ -1196,6 +1219,10 @@ mod tests {
             why_ended("a warning\nme@h: Permission denied (publickey).\n"),
             "me@h: Permission denied (publickey)."
         );
+        let many = "Received disconnect from 10.0.0.2 port 22:2: Too many authentication failures";
+        let said = why_ended(&format!("{many}\r\nDisconnected from 10.0.0.2 port 22\r\n"));
+        assert_eq!(said, many);
+        assert!(super::super::Failure::CantConnect(said).would_ask());
         assert_eq!(why_ended(""), "");
     }
 

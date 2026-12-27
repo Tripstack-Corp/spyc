@@ -28,6 +28,13 @@ pub(super) struct Starting {
     may_keep: std::sync::OnceLock<(u16, u16)>,
 }
 
+impl Drop for Starting {
+    /// The tab no longer wants its start: one that waits for its host ends now.
+    fn drop(&mut self) {
+        crate::remote::ssh::hosts().look_again();
+    }
+}
+
 /// A starting tab's stand-in, as the worker starting it sees it: whether the
 /// tab still wants what's being started, and lines to add to its screen.
 #[derive(Clone, Debug)]
