@@ -53,7 +53,7 @@ impl Place {
     /// [`MINE`], last written long ago.
     fn an_old_conversation(&self) -> PathBuf {
         let mine = self.conversation(MINE, "2026-12-01T00:00:00Z");
-        let long_ago = std::time::SystemTime::now() - Duration::from_secs(90_000);
+        let long_ago = std::time::SystemTime::now() - Duration::from_hours(25);
         let file = std::fs::File::options().append(true).open(&mine).unwrap();
         file.set_modified(long_ago).unwrap();
         mine
@@ -395,6 +395,24 @@ fn a_hook_takes_back_what_spyc_gave_another_tab() {
         desk.hook_says(0, BESIDE);
         assert_eq!(ids(&mut desk.app), known(&[Some(BESIDE), None]));
         assert_eq!(desk.scanned(), known(&[Some(BESIDE), None]));
+    });
+}
+
+/// A tab a restore held back, its codex never started, began nothing.
+#[test]
+fn a_tab_that_never_started_leaves_no_doubt() {
+    at_a_desk(0, |desk| {
+        let held = SavedTab {
+            copy_of: Some("here".into()),
+            ..desk.place.unknown()
+        };
+        desk.app.restore_session(&session_of(&[held]));
+        let info = tabs(&mut desk.app).active_info_mut();
+        assert!(info.held(), "premise: nothing was started");
+        info.spawn_epoch_secs = desk.zero;
+        desk.open(10);
+        desk.begins(MINE, 20);
+        assert_eq!(desk.scanned(), known(&[None, Some(MINE)]));
     });
 }
 

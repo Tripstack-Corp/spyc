@@ -43,14 +43,24 @@ impl Restart {
             (false, ..) => format!("pane: restarted {cmd}"),
         }
     }
+
+    /// Tell the restarted tab `entry` the conversation its agent goes back to,
+    /// or that it started fresh.
+    pub(super) fn tell(&self, entry: &mut TabEntry) {
+        if let Some(sid) = self.claude_resume.clone() {
+            hand_back(entry, sid);
+        }
+        entry.info.started_fresh = self.agent && !self.resumes;
+    }
 }
 
 /// `command`, a codex tab's that spyc can't rebuild whole, without the
 /// `resume --last` a person typed for its first start: by now the last
 /// conversation may be another tab's (#2680). `Err` when it can't go.
 fn not_the_last(command: String) -> Result<String, String> {
+    use crate::agent::codex_command::only_a_prompt_says_last;
     use crate::agent::resume::{command_without_codex_resume, has_word};
-    if !has_word(&command, "--last") {
+    if !has_word(&command, "--last") || only_a_prompt_says_last(&command) {
         return Ok(command);
     }
     let fresh = command_without_codex_resume(&command);

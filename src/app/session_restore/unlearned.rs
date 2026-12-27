@@ -26,6 +26,7 @@ impl App {
         let Some(entry) = tabs.and_then(|tabs| tabs.tabs_mut().last_mut()) else {
             return;
         };
+        entry.info.started_fresh = true;
         let kind = entry.info.launched_agent().kind();
         let label = entry.info.shown_label();
         let note = format!("{label}: started fresh: {}", unlearned::why(kind));

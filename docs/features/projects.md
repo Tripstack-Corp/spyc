@@ -509,7 +509,9 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   (`agy --conversation <id>`); one with none restores as a fresh `agy`, since agy's
   `--continue` would take whichever conversation was newest, possibly
   another tab's. A `zot` tab goes back to the session its command names
-  (`zot -s NAME`, `zot --session PATH`). A codex tab whose session spyc
+  (`zot -s NAME`, `zot --session PATH`). spyc can't always tell which codex
+  session is a tab's when several codex tabs are open in one directory, unless
+  you trust spyc's hooks in codex. A codex tab whose session spyc
   never learned, and any other zot tab, start fresh, since the last session
   in their directory may be another tab's: the restore's message counts them,
   and `/resume` in codex or `/sessions` in zot goes back to one. How each agent

@@ -266,6 +266,15 @@ pub fn gives_a_prompt(command: &str) -> bool {
     word.is_some_and(|word| word != "--" || given.next().is_some())
 }
 
+/// Whether `command` is one codex line with no `--last` before a `--`, after
+/// which every word is a prompt's.
+pub fn only_a_prompt_says_last(command: &str) -> bool {
+    words(command).is_ok_and(|words| {
+        let mut options = words.iter().take_while(|word| word.value != "--");
+        options.all(|word| word.value != "--last")
+    })
+}
+
 /// A saved baseline retains every general option, including its raw quoting.
 pub fn baseline(command: &str) -> Result<String> {
     Ok(parse(command, true)?.base)

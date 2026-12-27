@@ -1,8 +1,8 @@
 //! Pin each Codex pane to its exact session within its captured home.
 //! Explicit resume and hook ids take precedence. The off-thread discovery
 //! worker scans separate home trees and applies only to the panes it captured.
-//! Spawn-ordered claims handle staggered launches; ambiguous simultaneous
-//! launches wait for an explicit id. Readers never select an unclaimed rollout.
+//! [`whose`] says which file is which tab's, and gives a tab none where more
+//! than one could have written it. Readers never select an unclaimed rollout.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -12,6 +12,10 @@ use crate::pane::pty_host::LaunchEnvironment;
 use crate::state::codex_transcript::RolloutMeta;
 use crate::state::sessions::AgentKind;
 
+mod whose;
+
+use whose::{CodexRun, Seen, assign_codex_sessions};
+
 /// Quiesce discovery after this long without pane output. A reader stays
 /// unbound rather than substituting another session when discovery is idle.
 const PIN_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
@@ -20,16 +24,6 @@ const PIN_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
 /// kicks while the rollout hasn't appeared yet *poll* rather than busy-spin.
 const SCAN_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
 
-/// A rollout counts as a fresh tab's session when it started at/after the
-/// pane's spawn, modulo small clock jitter (same machine clock for both).
-const START_SKEW_SECS: u64 = 5;
-
-/// Pure assignment (the `route.rs` / `focus.rs` template): pin an unclaimed
-/// rollout to each unpinned codex tab. `unpinned` is `(tab index, canonical
-/// cwd, spawn secs)` **sorted by spawn ascending** so an earlier pane claims the
-/// earlier rollout; `already_claimed` holds uuids pinned to other tabs. For each
-/// tab, take the earliest-started cwd-matching rollout that began at/after its
-/// spawn and isn't yet claimed. Returns `(tab index, uuid)` to apply.
 /// One unpinned codex tab, as the pure assignment sees it.
 #[derive(Debug, Clone)]
 pub(super) struct UnpinnedTab {
@@ -37,10 +31,20 @@ pub(super) struct UnpinnedTab {
     /// Canonicalized by the caller so this stays a plain string compare.
     pub cwd: String,
     pub spawn: u64,
-    /// `resume` with no uuid on the command line. Such a tab appends to a
-    /// rollout that *predates* it, so the start-time filter can never match —
-    /// it needs the liveness fallback instead.
+    /// `resume` with no uuid on the command line, or a tab spyc started fresh,
+    /// its conversation not known, whose person `/resume` takes back to it.
+    /// Such a tab appends to a rollout that *predates* it, so its last write
+    /// is what tells.
     pub resuming: bool,
+}
+
+/// The codexes spyc knows of.
+#[derive(Default)]
+pub(super) struct Codexes {
+    /// Whether a scan of their files is in flight.
+    pub scanning: bool,
+    /// Each one it has had in a tab, those gone among them.
+    runs: Vec<CodexRun>,
 }
 
 /// Worker result scoped to the home and pane ids that requested its scan.
@@ -86,47 +90,6 @@ fn collect_home_snapshots(records: Vec<LaunchRecord>) -> Vec<HomeSnapshot> {
             }
         })
         .collect()
-}
-
-fn assign_codex_sessions(
-    unpinned: &[UnpinnedTab],
-    already_claimed: &HashSet<String>,
-    snapshot: &[RolloutMeta],
-) -> Vec<(usize, String)> {
-    let mut claimed = already_claimed.clone();
-    let mut out = Vec::new();
-    for tab in unpinned {
-        // Second-resolution start times cannot identify simultaneous panes.
-        // Wait for an explicit hook id rather than choosing their ownership.
-        if unpinned.iter().any(|other| {
-            other.idx != tab.idx && other.spawn == tab.spawn && cwd_eq(&other.cwd, &tab.cwd)
-        }) {
-            continue;
-        }
-        // A fresh session writes a rollout that starts after the pane did.
-        let eligible = |r: &&RolloutMeta| !claimed.contains(&r.uuid) && cwd_eq(&r.cwd, &tab.cwd);
-        let best = if tab.resuming {
-            // Activity proves liveness, not ownership: only a unique candidate
-            // may bind an unnamed resume. An explicit id settles ambiguous ones.
-            let mut live = snapshot
-                .iter()
-                .filter(eligible)
-                .filter(|r| r.mtime_secs >= tab.spawn);
-            let first = live.next();
-            if live.next().is_none() { first } else { None }
-        } else {
-            snapshot
-                .iter()
-                .filter(eligible)
-                .filter(|r| r.started_secs.saturating_add(START_SKEW_SECS) >= tab.spawn)
-                .min_by_key(|r| r.started_secs)
-        };
-        if let Some(r) = best {
-            claimed.insert(r.uuid.clone());
-            out.push((tab.idx, r.uuid.clone()));
-        }
-    }
-    out
 }
 
 /// Whether a codex tab is recent enough to keep trying to pin: within
@@ -184,10 +147,10 @@ impl App {
     /// does the assignment. The scan reads every rollout's first line, so it runs
     /// OFF the loop — never on the render/input path.
     pub(crate) fn kick_codex_session_scan(&mut self) {
-        if !self.needs_codex_pin() || self.runtime.codex_scan_in_flight {
+        if !self.needs_codex_pin() || self.runtime.codexes.scanning {
             return;
         }
-        self.runtime.codex_scan_in_flight = true;
+        self.runtime.codexes.scanning = true;
         let records = self
             .runtime
             .every_tab_set()
@@ -222,69 +185,110 @@ impl App {
         );
     }
 
+    /// Remember every codex now in a tab, and since when one no longer is.
+    /// Takes back from a tab a conversation worked out to be its that another
+    /// tab was told is its own.
+    fn note_codex_runs(&mut self) {
+        let now = crate::sysinfo::epoch_secs();
+        let mut runs = std::mem::take(&mut self.runtime.codexes.runs);
+        let mut here = vec![false; runs.len()];
+        let tabs = self.runtime.every_tab_set();
+        for entry in tabs.flat_map(|(_, tabs)| tabs.tabs()) {
+            if entry.info.agent().kind() != AgentKind::Codex {
+                continue;
+            }
+            let known = runs.iter().position(|run| run.is(&entry.info));
+            let at = known.unwrap_or_else(|| {
+                runs.push(CodexRun::of(entry));
+                here.push(false);
+                runs.len() - 1
+            });
+            here[at] = true;
+            runs[at].note(entry, now);
+        }
+        for (run, _) in (runs.iter_mut().zip(here)).filter(|(_, here)| !here) {
+            run.leaves(now);
+        }
+        for at in 0..runs.len() {
+            let Some(id) = runs[at].wrongly_in(&runs) else {
+                continue;
+            };
+            runs[at].never_in(&id);
+            let mut tabs = self.runtime.every_tab_set_mut();
+            let entry = tabs.find_map(|(_, tabs)| {
+                let mut tabs = tabs.tabs_mut().iter_mut();
+                tabs.find(|entry| runs[at].is(&entry.info))
+            });
+            if let Some(entry) = entry {
+                entry.info.codex_session_id = None;
+            }
+        }
+        self.runtime.codexes.runs = runs;
+    }
+
+    /// Give each tab the snapshots were taken for the home its launch told,
+    /// and return the homes learned.
+    fn learn_codex_homes(&mut self, snapshots: &[HomeSnapshot]) -> Vec<PathBuf> {
+        let mut learned: Vec<PathBuf> = Vec::new();
+        let tabs = self.runtime.every_tab_set_mut();
+        for entry in tabs.flat_map(|(_, tabs)| tabs.tabs_mut()) {
+            if entry.info.codex_home.is_some() || entry.info.agent().kind() != AgentKind::Codex {
+                continue;
+            }
+            let of = snapshots
+                .iter()
+                .find(|s| s.pane_ids.contains(&entry.info.id));
+            if let Some(snapshot) = of {
+                entry.info.codex_home = Some(snapshot.home.clone());
+                if !learned.contains(&snapshot.home) {
+                    learned.push(snapshot.home.clone());
+                }
+            }
+        }
+        learned
+    }
+
     /// Drain a landed rollout snapshot, ending the scan in flight, and pin
-    /// unclaimed sessions onto unpinned codex tabs (spawn-ordered, shared claimed-set — see [`assign_codex_sessions`]).
+    /// unclaimed sessions onto unpinned codex tabs ([`whose`]).
     /// Every project's tabs are one pool: a session one project's tab holds is
     /// claimed for all of them.
     /// Returns `false`: a pin doesn't change the rendered frame, so it never
     /// forces a redraw. Called from the pre-recv scan.
     pub(crate) fn apply_codex_session_pins(&mut self) -> bool {
-        let Some(snapshot) = self.runtime.codex_pin_pending.latest() else {
+        self.note_codex_runs();
+        let Some(snapshots) = self.runtime.codex_pin_pending.latest() else {
             return false;
         };
-        self.runtime.codex_scan_in_flight = false;
+        self.runtime.codexes.scanning = false;
+        let learned = self.learn_codex_homes(&snapshots);
+        self.note_codex_runs();
+        let mut runs = std::mem::take(&mut self.runtime.codexes.runs);
         let mut tabs: Vec<&mut crate::pane::TabEntry> = self
             .runtime
             .every_tab_set_mut()
             .flat_map(|(_, tabs)| tabs.tabs_mut().iter_mut())
             .collect();
-        let mut learned: Vec<std::path::PathBuf> = Vec::new();
-        for snapshot in snapshot {
-            for entry in &mut tabs {
-                if entry.info.codex_home.is_none()
-                    && snapshot.pane_ids.contains(&entry.info.id)
-                    && entry.info.agent().kind() == AgentKind::Codex
-                {
-                    entry.info.codex_home = Some(snapshot.home.clone());
-                    if !learned.contains(&snapshot.home) {
-                        learned.push(snapshot.home.clone());
-                    }
-                }
-            }
-            let claimed: HashSet<String> = tabs
-                .iter()
-                .filter(|entry| entry.info.codex_home.as_ref() == Some(&snapshot.home))
-                .filter_map(|entry| entry.info.codex_session_id.clone())
-                .collect();
-            let mut unpinned: Vec<UnpinnedTab> = tabs
-                .iter()
-                .enumerate()
-                .filter(|(_, entry)| {
-                    entry.info.codex_session_id.is_none()
-                        && entry.info.codex_home.as_ref() == Some(&snapshot.home)
-                        && snapshot.pane_ids.contains(&entry.info.id)
-                        && entry.info.agent().kind() == AgentKind::Codex
-                })
-                .map(|(idx, entry)| {
-                    let cwd = std::fs::canonicalize(&entry.info.cwd)
-                        .unwrap_or_else(|_| entry.info.cwd.clone());
-                    UnpinnedTab {
-                        idx,
-                        cwd: cwd.to_string_lossy().into_owned(),
-                        spawn: entry.info.agent_epoch_secs(),
-                        resuming: crate::state::codex_transcript::is_resume_without_id(
-                            &entry.info.command,
-                        ),
-                    }
+        for snapshot in &snapshots {
+            let there = || runs.iter().filter(|run| run.may_be_in(&snapshot.home));
+            let claimed: HashSet<String> = there().flat_map(|run| run.had.clone()).collect();
+            let seen: Vec<Seen> = there()
+                .map(|run| {
+                    let tab = tabs.iter().position(|entry| run.is(&entry.info));
+                    run.seen(tab, &snapshot.rollouts)
                 })
                 .collect();
-            unpinned.sort_by_key(|tab| tab.spawn);
-            for (idx, uuid) in assign_codex_sessions(&unpinned, &claimed, &snapshot.rollouts) {
-                if let Some(entry) = tabs.get_mut(idx) {
-                    entry.info.codex_session_id = Some(uuid);
+            let unpinned = unpinned_tabs(&tabs, snapshot);
+            for (idx, uuid) in assign_codex_sessions(&unpinned, &seen, &claimed, &snapshot.rollouts)
+            {
+                let info = &mut tabs[idx].info;
+                if let Some(run) = runs.iter_mut().find(|run| run.is(info)) {
+                    run.guess(&uuid);
                 }
+                info.codex_session_id = Some(uuid);
             }
         }
+        drop(tabs);
+        self.runtime.codexes.runs = runs;
         for home in learned {
             self.wire_codex_home(&home);
         }
@@ -292,19 +296,66 @@ impl App {
     }
 }
 
+/// The codex tabs `snapshot` was taken for whose conversation isn't known.
+fn unpinned_tabs(tabs: &[&mut crate::pane::TabEntry], snapshot: &HomeSnapshot) -> Vec<UnpinnedTab> {
+    tabs.iter()
+        .enumerate()
+        .filter(|(_, entry)| {
+            entry.info.codex_session_id.is_none()
+                && entry.info.codex_home.as_ref() == Some(&snapshot.home)
+                && snapshot.pane_ids.contains(&entry.info.id)
+                && entry.info.agent().kind() == AgentKind::Codex
+        })
+        .map(|(idx, entry)| {
+            let info = &entry.info;
+            let cwd = std::fs::canonicalize(&info.cwd).unwrap_or_else(|_| info.cwd.clone());
+            UnpinnedTab {
+                idx,
+                cwd: cwd.to_string_lossy().into_owned(),
+                spawn: info.agent_epoch_secs(),
+                resuming: info.started_fresh
+                    || crate::state::codex_transcript::is_resume_without_id(&info.command),
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`super::assign_codex_sessions`] where these tabs' codexes are all spyc
+    /// has had.
+    fn assign_codex_sessions(
+        unpinned: &[UnpinnedTab],
+        claimed: &HashSet<String>,
+        snapshot: &[RolloutMeta],
+    ) -> Vec<(usize, String)> {
+        let seen: Vec<Seen> = unpinned
+            .iter()
+            .map(|tab| Seen {
+                tab: Some(tab.idx),
+                cwd: tab.cwd.clone(),
+                anywhere: false,
+                start: tab.spawn,
+                from: tab.spawn,
+                left: None,
+                gone: None,
+                known: None,
+            })
+            .collect();
+        super::assign_codex_sessions(unpinned, &seen, claimed, snapshot)
+    }
 
     /// A landed snapshot ends the scan in flight, so a codex tab still
     /// unpinned gets another.
     #[test]
     fn a_landed_snapshot_ends_the_scan_in_flight() {
         let mut app = App::test_app(std::path::PathBuf::from("/tmp/proj"));
-        app.runtime.codex_scan_in_flight = true;
+        app.runtime.codexes.scanning = true;
         app.runtime.codex_pin_pending.land(Vec::new());
         app.apply_codex_session_pins();
-        assert!(!app.runtime.codex_scan_in_flight);
+        assert!(!app.runtime.codexes.scanning);
     }
 
     /// A rollout whose file was last written at `started` — the fresh-session

@@ -752,6 +752,18 @@ keeps its record, like any that isn't held, and a program of it that still runs
 is taken back first. One line counts all the tabs of a restore, with any that
 start later because their jars were still on their way out.
 
+A codex's conversation is learned from its command, its hooks or, failing both,
+the times of its file (`app::codex_pin`). Times show that a conversation was
+begun or gone on in, not by whom, so spyc remembers every codex it has had in a
+tab, closed ones too, and gives a conversation to a tab only when no other of
+them could have written it. When it can't tell it gives none, and the tab stays
+one that may have begun the next. The files' times are gone through in order, so
+a scan that comes late, or finds the files in another order, names no other tab.
+What was worked out is taken back when a hook or a command names the
+conversation as another tab's; without either, nothing later shows it wrong and
+it stands. Until 3.1 a fresh tab took the first unclaimed conversation begun
+after it, so one gone back to an old conversation was saved with the next tab's.
+
 A tab whose jar runs isn't started at all, so none of this holds it back
 (#2482): after a crash its agent is still in its own conversation, saved or
 not, and a fresh start gave up the record of its jar and left it running with

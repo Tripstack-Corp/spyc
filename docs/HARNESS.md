@@ -322,7 +322,7 @@ conversation started inside a shell isn't the shell's to resume.
 | agent | resume mechanism |
 |---|---|
 | **claude** | spyc spawns fresh, then **types `/resume <id>` into stdin** once the banner settles. The `--resume` CLI flag has a mount-crash regression, so the stdin route is deliberate, not a workaround for convenience. |
-| **codex** | baked into the spawn command — `codex resume <uuid>`. The uuid comes from the tab's *pinned* rollout claim, not from codex's exit banner, so a tab that was still running at quit resumes exactly too. With no uuid it starts fresh and says so: `--last`, the directory's last conversation, may be another tab's. `/resume` in codex, or `codex resume`, picks one. |
+| **codex** | baked into the spawn command — `codex resume <uuid>`. The uuid comes from the tab's *pinned* rollout ([how spyc tells](#which-rollout-is-a-codex-tabs)), not from codex's exit banner, so a tab that was still running at quit resumes exactly too. With no uuid it starts fresh and says so: `--last`, the directory's last conversation, may be another tab's. `/resume` in codex, or `codex resume`, picks one. |
 | **agy** | baked into the spawn command — `--conversation <uuid>` for the conversation pinned to the tab: the one its status hook reported, or the one a `--conversation` launch named. With no pin, or a conversation agy never wrote, the tab restores as a fresh `agy`: `--continue` would resume the workspace's newest conversation, which another tab may own. |
 | **zot** | the session its command names, by `-s NAME` or `--session PATH`. zot tells spyc no session of its own, so any other tab starts fresh and says so: `--continue`, the directory's last session, may be another tab's. `/sessions` in zot, or `zot --resume`, picks one. |
 
@@ -453,6 +453,8 @@ Autosave and quit preserve those entries for a later retry, including when all
 live panes have been closed. If every saved tab is refused, the current tabs
 and session identity stay intact.
 
+### Which rollout is a codex tab's
+
 **A resumed codex session appends to its original rollout file and leaves
 `session_meta` frozen at the original creation time.** So a rollout created a
 month ago can be the live one, and its recorded start time tells you nothing
@@ -460,9 +462,34 @@ about which session is current — only the file's mtime does.
 
 That is why identifying "which rollout belongs to this pane" is genuinely hard,
 and why two codex panes in the same directory is the case that breaks it. See
-**#230**; the fix ranks a *fresh* pane by start-time proximity (its rollout
-necessarily starts when the pane does) while keeping mtime primary for a
-resume-without-id, because those are opposite tells.
+**#230**. codex's status hooks, once you trust them in codex, tell spyc a tab's
+session, and so does a `codex resume <uuid>` command. For any other tab spyc has
+only the two times of each rollout, and it uses one only where it can be one
+tab's:
+
+- **A rollout begun while a tab ran** is that tab's when no other codex tab
+  there, open or since closed, could have begun it. A tab already in a session
+  is taken to stay in it. So codex tabs opened one at a time, each given its
+  first prompt before the next opens, each get their own. Two that wait side by
+  side get none.
+- **An older rollout written again since a tab started** may be that tab's, by
+  `/resume`. spyc gives it to a tab it started fresh, or one you started with
+  `codex resume --last`, when that was the only codex tab there at that write
+  and the rollout is the only one that fits. Otherwise the tab gets none, and
+  no later rollout either.
+
+**A tab with no session known starts fresh at the next restore and says so.**
+A wrong session would be worse. An idle codex tab therefore keeps spyc from
+knowing the session of one opened beside it, for as long as the idle one stays
+open. Trust the hooks to avoid all of this.
+
+What the times can't show: a codex in a terminal, or in another spyc, in the
+same directory. A session begun there while one of your tabs waits looks like
+the tab's. If that codex goes on in an older session instead, your tabs without
+one get none. A `/new` in a tab without hooks looks the same: spyc keeps the
+tab's first session, and may take the new one for a waiting tab's. If a hook
+later names a session spyc had matched to another tab, the other tab gives it
+up.
 
 ### Codex question-tool recovery
 
