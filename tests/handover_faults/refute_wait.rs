@@ -674,3 +674,23 @@ fn esc_as_the_sessions_jar_starts_stops_it() {
     assert!(!a_session_jar_runs(&world), "it moved the session");
     nothing_lost(&world, &before, "a start stopped with Esc");
 }
+
+/// The wheel, over the list and the pane, and a button let go of say nothing of
+/// the user being at work: the `^d` goes by itself once the tab has landed.
+#[test]
+fn the_wheel_during_the_wait_leaves_it() {
+    let _turn = Turn::take();
+    let (world, landing) = World::pausing_spyc_at("tab.jar-started");
+    let (mut a, held, before) = one_tab_starting(&world, &landing);
+    eventually(
+        "spyc has the mouse",
+        || a.text().contains("\x1b[?1000h"),
+        || a.tail(),
+    );
+    waits(&a);
+    a.type_keys(b"\x1b[<64;10;5M\x1b[<65;10;25M\x1b[<0;10;5m");
+    std::thread::sleep(Duration::from_millis(300));
+    drop(held);
+    assert!(a.exit().success(), "the ^d failed: {}", a.tail());
+    nothing_lost(&world, &before, "the wheel turned during the wait");
+}

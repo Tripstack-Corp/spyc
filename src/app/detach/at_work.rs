@@ -3,7 +3,8 @@
 //! who did nothing meanwhile: a key, a paste or a click taken since they asked
 //! says they are back at work, so spyc stays, says what has started and how to
 //! ask again, and the wait is over. `Esc` and `^c` stop the wait, and `^d` in
-//! the list asks again; a key let go of says nothing.
+//! the list asks again; a key let go of says nothing, nor does the mouse but
+//! for a button pressed ([`says_nothing`]).
 //!
 //! Nothing typed is lost to a handover the wait began. One read and not yet
 //! taken holds it back a pass ([`App::input_waits`]). While the session's own
@@ -20,7 +21,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind};
 
 use super::super::route::InputSink;
 use super::super::{App, Mode};
@@ -64,6 +65,12 @@ pub(super) fn stops(key: &KeyEvent) -> bool {
 /// Whether `key` is `^d`.
 fn is_ctrl_d(key: &KeyEvent) -> bool {
     key.code == KeyCode::Char('d') && key.modifiers == KeyModifiers::CONTROL
+}
+
+/// Whether `ev` says nothing of the user being at work: the wheel, a drag or a
+/// button let go of. The button pressed first says it.
+pub const fn says_nothing(ev: &Event) -> bool {
+    matches!(ev, Event::Mouse(m) if !matches!(m.kind, MouseEventKind::Down(_)))
 }
 
 impl App {
@@ -185,6 +192,9 @@ impl App {
             return false;
         }
         let first = self.runtime.handover_state.at_work.kept.is_empty();
+        if first && says_nothing(ev) {
+            return true;
+        }
         if first && let Event::Key(key) = ev {
             let slow = self.runtime.handover_state.slow;
             if key.kind == KeyEventKind::Release {

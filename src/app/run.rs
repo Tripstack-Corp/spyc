@@ -307,7 +307,9 @@ impl App {
             Ok(Message::Input(Event::Key(key))) => Some(*key),
             _ => None,
         };
-        if held && self.input_held_for_handover(key.as_ref()) {
+        let counts = self.runtime.handover_state.held()
+            || !matches!(&effective, Ok(Message::Input(ev)) if super::detach::says_nothing(ev));
+        if held && counts && self.input_held_for_handover(key.as_ref()) {
             ctx.draw.mark(2);
             return Ok(DispatchFlow::Proceed);
         }

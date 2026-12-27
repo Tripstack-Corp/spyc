@@ -40,7 +40,7 @@ mod unread;
 mod unwritten;
 pub(super) use argv::handover_argv;
 use argv::{HANDED_OVER_BY, HANDED_OVER_SESSION};
-pub(super) use at_work::AtWork;
+pub(super) use at_work::{AtWork, says_nothing};
 pub(super) use start_wait::StartWait;
 pub(super) use unjarred::Unjarred;
 #[cfg(test)]
