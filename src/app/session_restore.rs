@@ -386,7 +386,7 @@ impl App {
         self.record_open_roots();
         // Saved before it says what it kept (#2340).
         self.save_and_settle_claim(claimed.claim, (read, &judged.held), adopt);
-        self.settle_the_marks(marks);
+        self.settle_the_marks(marks, running);
         self.flash_restored(manifest, judged, &others);
         effects
     }
@@ -414,7 +414,8 @@ impl App {
             self.runtime.project_mut().pane_tabs = None;
             let mut restored = Vec::new();
             for (index, (tab, plan)) in saved_tabs.iter().zip(plans).enumerate() {
-                let saved = project.tabs.get(index);
+                // A copy keeps no jar of the original's, a silent one neither.
+                let saved = project.tabs.get(index).filter(|_| copy_of.is_none());
                 if let Some(kept) = saved.filter(|t| self.keeps_for_a_later_restore(t)) {
                     self.keep_unopened_for_a_later_restore(index, kept);
                     continue;

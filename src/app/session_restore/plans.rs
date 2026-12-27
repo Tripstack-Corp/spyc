@@ -1,9 +1,10 @@
 //! How a restore brings each tab of a saved project back: the plan its agent
 //! rebuilds, or a fresh start for one whose conversation another spyc runs.
 
+use super::shell_tab::CopyOf;
 use super::unsent::BackFrom;
 use crate::agent::ResumeAction;
-use crate::state::sessions::{Held, SavedProgramState, SavedProject, SavedTab};
+use crate::state::sessions::{Held, SavedProgramState, SavedProject, SavedRemote, SavedTab};
 
 /// A project's tabs as the restore opens them, each with how it comes back.
 #[derive(Default)]
@@ -17,7 +18,8 @@ pub(super) struct TabPlans {
 
 /// `project`'s tabs as the restore opens them, each by the plan its agent
 /// rebuilds for it in the directory it spawns in. A tab the plan refuses stays
-/// refused, its record whole. Any other tab starts fresh, with nothing resumed
+/// refused, its record whole but in a copy ([`copys_tab`]). Any other tab
+/// starts fresh, with nothing resumed
 /// ([`crate::agent::resume::fresh_command`]), when the session is still
 /// running, or when its plan would resume into something `held`: a second
 /// process in a conversation. One of the latter whose jar runs is that jar's:
@@ -36,7 +38,6 @@ pub(super) fn restore_plans(
     claude_home: Option<&std::path::Path>,
 ) -> TabPlans {
     let running = from.copy().is_some();
-    let unclaimed = from.copy().is_some_and(|copy| copy.unclaimed);
     let mut out = TabPlans::default();
     for tab in &project.tabs {
         let cwd = if tab.cwd.is_dir() {
@@ -57,10 +58,10 @@ pub(super) fn restore_plans(
             out.held.push(tab.claim_owner.clone());
         }
         let fresh = (running || is_held) && !refused;
-        out.tabs.push(if !fresh || in_its_jar {
+        out.tabs.push(if let Some(copy) = from.copy() {
+            copys_tab(tab, copy, refused)
+        } else if !fresh || in_its_jar {
             tab.clone()
-        } else if unclaimed {
-            fresh_but_for_its_program(tab)
         } else {
             fresh_tab(tab)
         });
@@ -84,6 +85,37 @@ fn resumes(plan: &crate::agent::RestorePlan, tab: &SavedTab) -> bool {
         ResumeAction::None => plan.command != crate::agent::resume::fresh_command(tab),
         ResumeAction::Refuse { .. } | ResumeAction::Unlearned => false,
     }
+}
+
+/// `tab` as `copy` keeps it, whatever becomes of it there: every record a copy
+/// has of the original's tabs is one of these.
+///
+/// SPYC-TRAP(jar-never-twice): it names no jar, nor the tab id a jar goes by.
+/// The copy reads its own record later as any session's, and would take the
+/// original's program from a jar named there, running or silent, here or on
+/// another host. One the plan `refused`, or on another host, is marked a
+/// copy's here, as a held tab is as it opens; the refused one names its
+/// conversation still, for when it can be opened.
+fn copys_tab(tab: &SavedTab, copy: &CopyOf, refused: bool) -> SavedTab {
+    let mut own = if copy.unclaimed {
+        fresh_but_for_its_program(tab)
+    } else {
+        fresh_tab(tab)
+    };
+    // A tab on another host names that one there (`remote_tabs::saved_copy_of`).
+    let far = own.remote.take().map(|far| far.host);
+    let held = own.copy_of.take().filter(|by| Some(by) != far.as_ref());
+    if refused {
+        (own.agent_session_id).clone_from(&tab.agent_session_id);
+        (own.agent_session_name).clone_from(&tab.agent_session_name);
+    }
+    let marked = refused || far.is_some();
+    own.copy_of = held.or_else(|| marked.then(|| copy.host.clone()));
+    own.remote = far.map(|host| SavedRemote {
+        host,
+        ..SavedRemote::default()
+    });
+    own
 }
 
 /// `tab` as a restore that starts it fresh keeps it, a copy of a running
@@ -180,6 +212,41 @@ mod tests {
             json(&fresh),
             "a copy took a running session's jar"
         );
+    }
+
+    /// A copy's tab on another host names that host and no jar there, started
+    /// or refused, and is a copy's: its own record, read later, takes back
+    /// none of the original's.
+    #[test]
+    fn a_copys_tab_on_another_host_names_no_jar_there() {
+        let far = SavedRemote {
+            host: "devbox".into(),
+            instance: "i".into(),
+            socket: "/run/0123456789abcdef.sock".into(),
+        };
+        let tabs = ["cat", "codex 'fix it'"].map(|command| SavedTab {
+            remote: Some(far.clone()),
+            // As every tab of no copy there is saved.
+            copy_of: Some(far.host.clone()),
+            ..tab(command, None)
+        });
+        let manifest = Manifest::one_project(1, 0, "SAGE", "/tmp", tabs.to_vec());
+        for unclaimed in [false, true] {
+            let copy = super::super::shell_tab::CopyOf {
+                host: "here".into(),
+                elsewhere: false,
+                unclaimed,
+            };
+            let from = BackFrom::Copy(&copy);
+            let plans = restore_plans(&manifest.projects[0], from, &Held::default(), None);
+            assert_eq!(plans.tabs.len(), 2);
+            for tab in &plans.tabs {
+                let there = tab.remote.as_ref().expect("still on the other host");
+                assert_eq!(there.host, "devbox");
+                assert_eq!((&*there.socket, &*there.instance), ("", ""));
+                assert_eq!(tab.copy_of.as_deref(), Some("here"), "{}", tab.command);
+            }
+        }
     }
 
     /// A tab whose program had ended when it was handed over keeps its record,

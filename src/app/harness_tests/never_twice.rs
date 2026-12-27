@@ -38,6 +38,7 @@ mod survivors;
 mod tab_states;
 mod told_right;
 mod unclaimed;
+mod unopened_in_a_copy;
 mod unreached;
 mod unsaved;
 

@@ -82,6 +82,14 @@ const fn consent_frame(kind: &PromptKind) -> Option<(&'static str, u16, &'static
                 ("[n] ", "no, stay", KeyCode::Char('n')),
             ],
         ),
+        PromptKind::TakeSession => (
+            " spyc — take a session from its terminal ",
+            76,
+            &[
+                ("[y] ", "bring it here     ", KeyCode::Char('y')),
+                ("[n] ", "no, leave it", KeyCode::Char('n')),
+            ],
+        ),
         PromptKind::StartHeld { .. } => (
             " spyc — start held tabs ",
             100,

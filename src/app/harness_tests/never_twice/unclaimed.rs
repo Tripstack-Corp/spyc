@@ -12,12 +12,14 @@ use crate::state::sessions::{Manifest, elsewhere};
 
 /// The folder the claims are in, blocked as in a state folder spyc can't
 /// write to until this is dropped.
-struct Blocked(PathBuf);
+pub(super) struct Blocked(PathBuf);
 
 impl Blocked {
-    fn claims() -> Self {
+    pub(super) fn claims() -> Self {
         let sessions = crate::state::sessions::sessions_dir().expect("a sessions directory");
         let claims = sessions.join("claims");
+        // Claims made before are set aside, back when this is dropped.
+        let _ = std::fs::rename(&claims, claims.with_extension("aside"));
         std::fs::write(&claims, "not a directory").expect("block the claims directory");
         Self(claims)
     }
@@ -26,6 +28,7 @@ impl Blocked {
 impl Drop for Blocked {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::rename(self.0.with_extension("aside"), &self.0);
     }
 }
 
