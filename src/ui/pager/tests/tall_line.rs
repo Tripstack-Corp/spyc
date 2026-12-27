@@ -230,11 +230,14 @@ fn a_hit_below_wrapped_lines_is_on_the_screen() {
             lines.extend(filler());
             let mut view = PagerView::new_plain("f", lines);
             view.full_width = true;
+            view.show_line_numbers = false;
             drawn(&view);
             assert!(search(&mut view, "needle"));
-            let rows = drawn(&view);
+            let mut rows = drawn(&view);
+            let footer = rows.pop().unwrap();
+            assert!(footer.contains("/needle"), "premise: {footer}");
             assert!(
-                body(&rows).contains("needle") || rows.concat().contains("needle"),
+                rows.concat().contains("needle"),
                 "{name}, {before} lines before: {rows:#?}"
             );
             assert!(!rows[0].contains("needle"), "{name}: with what is above it");
