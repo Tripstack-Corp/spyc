@@ -196,6 +196,7 @@ fn an_upgrade_waits_for_a_tab_taken_back_while_its_giver_runs() {
         refused_for(&mut app, "the tab sh");
         giver.goes();
         taken_up(&mut app);
+        drop(giver);
     });
 }
 
@@ -214,6 +215,7 @@ fn an_upgrade_waits_for_a_task_taken_back_while_its_giver_runs() {
         refused_for(&mut app, "task 1");
         giver.goes();
         taken_up(&mut app);
+        drop(giver);
     });
 }
 
@@ -276,6 +278,7 @@ fn an_upgrade_waits_while_an_earlier_giver_runs() {
         refused_for(&mut app, "the tab sh");
         giver.goes();
         taken_up(&mut app);
+        drop(giver);
     });
 }
 
