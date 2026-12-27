@@ -48,8 +48,10 @@ struct Reads {
 }
 
 /// Make each of `pieces` under the folder `out`, from the staging tree `staging` or
-/// the archive `from`. What can't be is added to `left`. The folders whose name another
-/// one has are returned: what is there isn't theirs.
+/// the archive `from`.
+///
+/// What can't be is added to `left`. The folders whose name another one has are
+/// returned: what is there isn't theirs.
 pub fn take_out(
     from: &mut Origin,
     staging: &Path,

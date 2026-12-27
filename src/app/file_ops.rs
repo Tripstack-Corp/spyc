@@ -575,7 +575,9 @@ impl App {
                     };
                     let skipped = did.skipped_in_full();
                     self.land_closed(origin, |app| {
-                        skipped.iter().for_each(|line| app.state.note_event(line));
+                        for line in &skipped {
+                            app.state.note_event(line);
+                        }
                         app.state.flash_error(why);
                     });
                 }

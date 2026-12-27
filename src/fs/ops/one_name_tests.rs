@@ -163,9 +163,11 @@ fn two_folders_deep_in_a_folder_are_not_mixed() {
     let second = three.at(second);
     copy_tree_recursive(&from[0], &three.at("to/k"), &mut copies).unwrap();
     copy_tree_recursive(&from[1], &second, &mut copies).unwrap();
+    let why = copies.whole().unwrap_err().to_string();
+    // With the folder it makes files in.
+    drop(copies);
     assert_eq!(names(&three.at("to/k")), ["x"]);
     assert_eq!(three.held("to/k/x"), "1");
-    let why = copies.whole().unwrap_err().to_string();
     assert!(why.contains("two/k"), "{why}");
 }
 

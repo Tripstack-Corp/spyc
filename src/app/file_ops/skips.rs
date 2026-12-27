@@ -171,7 +171,7 @@ mod tests {
         assert_eq!(taken(0).in_words("copied"), None);
         let one = "1 not copied: /from/F0 (f0 is in its place)";
         assert_eq!(taken(1).in_words("copied").as_deref(), Some(one));
-        assert!(taken(3).in_full("moved").is_empty());
+        assert_eq!(taken(3).in_full("moved"), Vec::<String>::new());
         let said = taken(250).in_words("moved").unwrap();
         assert!(said.starts_with("250 not moved: /from/F0 ("), "{said}");
         assert!(said.ends_with(" and 247 more"), "{said}");
