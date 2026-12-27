@@ -2960,6 +2960,8 @@ mod own_jar;
 mod own_refused;
 #[path = "session_jar/own_screen.rs"]
 mod own_screen;
+#[path = "session_jar/pager_copy.rs"]
+mod pager_copy;
 #[path = "session_jar/put_cut_short.rs"]
 mod put_cut_short;
 #[path = "session_jar/read_back.rs"]

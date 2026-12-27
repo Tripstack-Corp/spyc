@@ -249,3 +249,16 @@ fn a_flash_marks_the_name_in_it() {
         assert!(drawn.contains("opened a<U+202E>b"), "{mount:?}: {drawn}");
     }
 }
+
+/// In a narrow pager the name of a file that isn't UTF-8 gives way to a flash
+/// as it is drawn, its marks counted, so all of it shows.
+#[test]
+fn a_flash_with_a_mark_in_it_has_its_room_beside_the_title() {
+    let name = format!("a-rather-long-name.txt{NOT_UTF8}");
+    let mut view = PagerView::new_plain(name, vec!["x".to_owned()]);
+    view.not_utf8 = true;
+    view.flash = Some("a\u{202E}b saved".to_owned());
+    let top = rows(&view, 60, 8).join("\n");
+    assert!(top.contains("a<U+202E>b saved"), "{top}");
+    assert!(top.contains("not UTF-8"), "{top}");
+}

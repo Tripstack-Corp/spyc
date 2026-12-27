@@ -46,8 +46,8 @@ impl App {
     }
 
     /// Whether `action` does what `view` shows it for, as things stand: a mount
-    /// refuses some, a zoom pins the keyboard, and of the ways to a pane one
-    /// leads there.
+    /// refuses some, a zoom pins the keyboard, of the ways to a pane one leads
+    /// there, and a program on the alternate screen has no history.
     fn offers(&self, view: KeyView, action: &Action) -> bool {
         let pane = &self.state.active_project().pane;
         let tabs = self.runtime.project().pane_tabs.as_ref();
@@ -58,6 +58,7 @@ impl App {
             Action::PaneFocusUp => !zoomed,
             Action::TogglePane => open && pane.pane_hidden,
             Action::PaneNewTab => view == KeyView::Pane || !open,
+            Action::PaneScrollEnter => self.pane_has_a_history(),
             Action::PaneNextTab => tabs.is_some_and(|tabs| tabs.len() > 1),
             _ => self.state.mount_refusal(action).is_none(),
         }

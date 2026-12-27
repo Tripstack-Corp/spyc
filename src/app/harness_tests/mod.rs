@@ -540,6 +540,7 @@ mod codex_home;
 mod codex_images;
 mod codex_questions;
 mod column_state;
+mod copied_tabs;
 mod ctrl_w;
 mod cwd_file;
 mod disk_tree;

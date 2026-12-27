@@ -178,11 +178,13 @@ fn a_line_cut_to_what_shows_is_drawn_as_the_whole_line() {
     for (name, line) in long_lines() {
         for col in [0, 3, 9, 100_000] {
             for (how, mut view) in setups(col) {
-                for tab in [1, 4, 9] {
+                for (tab, stops) in [(1, None), (4, None), (9, None), (4, Some(8))] {
                     view.tab_width = tab;
+                    view.tab_stops = stops.map(TabStops::Line);
                     for (w, h) in [(1, 1), (1, 3), (2, 2), (3, 1), (5, 4), (13, 1), (13, 3)] {
                         let budget = if view.wrap && how != "block" { h } else { 1 };
-                        let part = shown_part(&line, w, budget, tab, view.show_whitespace);
+                        let tabs = view.tabs(&line);
+                        let part = shown_part(&line, w, budget, tabs, view.show_whitespace);
                         if part.width() < line.width() {
                             cut += 1;
                         } else {
@@ -192,7 +194,7 @@ fn a_line_cut_to_what_shows_is_drawn_as_the_whole_line() {
                         assert_eq!(
                             drawn(&part),
                             drawn(&line),
-                            "{name}, {how} at {col}, tab {tab}, {w}x{h}"
+                            "{name}, {how} at {col}, tab {tab}, stops {stops:?}, {w}x{h}"
                         );
                     }
                 }
