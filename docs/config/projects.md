@@ -55,7 +55,7 @@ or start with a `.`. spyc also refuses when:
 
 While an editor (`V`) is open in the project, spyc refuses `:project config`. If
 the project has a file, it refuses `:project name` too, since the editor may
-hold the file. A file over 5 MB that you opened with `D` counts as an editor
+hold the file. A file over 64 MB that you opened with `D` counts as an editor
 here, since `$PAGER` shows it.
 
 ## Which project a file is for

@@ -2,226 +2,286 @@
 
 Part of spyc's [feature reference](../../FEATURES.md). Running commands from spyc, a Makefile's targets, the `:` command line, taking your shell to where you quit, commands left running in the background, and where spyc's own stderr goes.
 
+This page is about running commands without leaving spyc, and about spyc's own `:`
+commands.
+
+A few words to know first:
+
+- A **capture** is a command you run with `!`. spyc shows its output as it arrives.
+- A **background task** is a capture that you sent to the background with `^Z`.
+- The **pager** is spyc's built-in viewer. [The pager](pager.md) has its keys.
+- The **pane** is the terminal in the lower part of the screen, with a tab for each
+  program.
+- A **jar** is a small process that holds one program, so the program runs on if spyc
+  crashes or you detach ([Tabs in jars](pane.md#tabs-in-jars)). Each `!` command has one,
+  unless jars are turned off.
+- To **detach**, press `^d` in the file list. Your terminal is free, and spyc and its
+  programs run on. `spyc attach` comes back
+  ([Detaching](projects.md#detaching-and-attaching)).
+- **`spyc -r`** brings back a session you quit, or one that crashed. **`:upgrade`** moves a
+  running session to a newer spyc.
+
+Other words are in the [glossary](../GLOSSARY.md). `^C` means `Ctrl+C`, and so on. `^a` begins
+the pane's keys: `^a j` is `^a` and then `j`.
+
 ## Shell integration
 
-Three modes of running commands, each for a different use case:
+There are three ways to run a command from the file list:
 
-- **!** captured — run a command and stream output into the pager in
-  real-time with an hourglass timer. Stderr is merged so build
-  progress, errors, and output all appear together. `%` expands to
-  the current selection, relative to the column's directory where the
-  command runs, so `./%` runs the selected script; anything outside
-  stays absolute, and a name starting with `-` gets a `./`. `%%` is a
-  literal `%`, so `!printf '%%s\n' %` prints each selected name. `Tab`
-  completes a path escaped, as a shell's own completion does
-  (`q3\ notes.txt`), here and in `;`, `:!` and `:;`, so a name holding
-  spaces or shell characters stays one word. `^C`
-  interrupts; `^\` hard-kills; `^Z` sends the task to the background,
-  where it keeps capturing its output (resume with `:fg` -- see
-  Background tasks). `^C` or `^\` while the command's jar is still
-  starting cancels it: it never runs. When the command ends, the pager's
-  title and its `[EOF]` line say how: `exit N`, or `signal N` when a
-  signal ended it.
-  On Linux, a command run without a jar names the signal instead, as the
-  system words it (`Killed`, `Segmentation fault`).
-  A command in a jar can end with no exit to show: `exit unknown` when
-  its jar couldn't learn how it ended, `jar lost` when its jar went, and
-  `detached` or `not started` as a tab says them. A task `spyc -r`
-  restores says `jar unreachable` when its jar can't be found or reached
-  and nothing shows that it ended, as when a logout has emptied the jars'
-  directory: its program may still run there. A `detached` one says why,
-  as in `detached: its jar refused this spyc`, and a command that ends in
-  either of these stays in the background tasks. The title's glyph is
-  `✓` for `exit 0`, `✗` for any other code or a signal, and `?` when
-  there's no exit to judge by: never a number, never success.
-- **!!** — repeat the last captured command.
-- **!?** — history editor popup. Opens instantly (no Enter needed).
-  Also reachable mid-prompt in a `!` or `;` prompt: after `Esc` puts the
-  line editor in Normal mode (e.g. you pressed `Esc k` to browse history),
-  `?` (or `Space`) opens the same viewer — not just `!?` from a fresh
-  prompt. In `J`'s prompt they open the jump history, and in the `:`
-  prompt this editor over the `:` commands you've run, where `Enter`
-  runs the line as a `:` command; other prompts open nothing.
-  Defaults to Normal mode — `j`/`k`/`G`/`gg` navigate, `/` search
-  with `n`/`N` to jump between matches, `:N` jumps to entry N.
-  Press `i` to vi-edit the highlighted command in-place.
-  `Enter` executes the (possibly edited) command, `Ctrl+D` deletes
-  an entry, `Esc`/`q` closes.
-- **;** foreground — run an interactive command (top, vim, htop, less)
-  in a top-overlay pty that replaces the file listing while the bottom
-  pane stays visible. **`^a-j` / `^a-k` flip focus between the overlay
-  and the bottom pane** so you can `;less docs/architecture.md`, pop
-  down to claude, do work, and pop back up to scroll the doc — all
-  without quitting the subprocess. The unfocused side dims; the focus
-  flash says `focus: overlay` or `focus: <tab label>`.
-- **$** shell — drop into `$SHELL` in the current directory. It opens with a
-  reverse-video `spyc subshell — exit or ^D to return` line, sets the window
-  title, and exports `SPYC_SUBSHELL=1`. The line scrolls away with the
-  shell's output; for a marker on every prompt, add one line to your shell's
-  rc file:
+| Key | Use it for |
+|---|---|
+| `!` | A command whose output you want to read, such as a build. It opens in the pager |
+| `;` | A program that needs the screen, such as `htop`, `vim` or `less`. It takes the place of the file list, and the pane stays in sight |
+| `$` | A shell of your own over the whole screen |
 
-  ```sh
-  [[ -n $SPYC_SUBSHELL ]] && PROMPT="[spyc] $PROMPT"   # zsh
-  [[ -n $SPYC_SUBSHELL ]] && PS1="[spyc] $PS1"         # bash
-  ```
+All three use your `$SHELL` as a new terminal tab would. So your aliases, functions and
+`PATH` from `.zshrc` or `.bashrc` work, with zsh, bash, fish and ksh. A plain `sh` or `dash`
+reads no such file, and just runs the command.
 
-  spyc doesn't keep a screen row for a marker, because every program the
-  subshell runs (`less`, `man`, `clear`) would then draw inside what's left.
-  A spyc launched with `SPYC_SUBSHELL` already set flashes a warning instead
-  of letting you get lost two subshells deep.
-  Type once its prompt shows: what you type or paste right behind `$`, before
-  the shell has the terminal, doesn't reach it.
-- **`^Z` in a program on spyc's screen** (the editor, a key bound to a
-  `unix` command) doesn't put it aside: spyc has nowhere to keep it, so it
-  continues the program at once, and vim redraws and carries on. So does
-  helix, and a pager behind a pipeline or `git`. Inside the `$` subshell,
-  `^Z` stops the subshell's own jobs as usual, and `stty tostop` stops a
-  background job that writes to the screen.
+They run in the directory of the column you are in.
 
-All three modes run the command in your `$SHELL` as an interactive
-shell would, so aliases, functions, and rc-file PATH entries from
-`.zshrc` / `.bashrc` work the same way they do in a regular terminal
-tab (zsh, bash, fish and ksh; a POSIX `sh` or `dash` reads no rc file
-that way, so it just runs the command).
+### Name the selected files with `%`
 
-The shell prompt uses a vi-mode line editor with persistent history
-(shared across sessions), so you get `h/l/w/b/0/$` motion, `x/D/C`
-editing, `r` and a character to replace the one under the cursor, `s` to
-delete it and type in its place, `~` to change its case, operator+motion
-(`dw`, `cw`, `db`, `d$`, `dd`, `cc`, etc.), and `i/a/I/A` mode switching —
-all within the one-line prompt.
-`j`/`k` in normal mode cycle through history without leaving normal
-mode. Ctrl+J inserts a newline in the pane (for Claude CLI
-multi-line input).
+In a command, `%` stands for the files you picked, or the one under the cursor.
 
-Pane command prompts (`^a c`) have their own dedicated history,
-separate from shell commands — so Up/Down shows `claude`, `zsh`,
-`bash` instead of mixed shell commands. The follow-up "pane cwd:"
-prompt keeps a *separate* history again, so Up/Down there recalls
-previously-used working directories without mixing them into the
-command list. History is de-duplicated (most recent use moves to the
-end).
+- A name is relative to the directory the command runs in, so `./%` runs the selected
+  script. A file elsewhere gets its absolute path.
+- A name that starts with `-` gets a `./` before it, so it isn't taken for an option.
+- `%%` is a plain `%`. So `!printf '%%s\n' %` prints each selected name.
+
+`Tab` completes a path in `!`, `;`, `:!` and `:;`, in the last two once the line has a
+space. It escapes spaces and special characters as your shell does (`q3\ notes.txt`), so the
+name stays one word.
+
+### Run a command and read its output: `!`
+
+The pager opens at once, with a timer. Errors and normal output show together, in the
+order they come. The pager follows the output. When the command ends, you can scroll and
+search as in any file, and `q` closes it.
+
+Until then, the command gets every key you type, so you can answer a question it asks. Only
+these three are spyc's:
+
+| Key | What it does |
+|---|---|
+| `^C` | Interrupts the command |
+| `^\` | Kills it |
+| `^Z` | Sends it to the [background](#background-tasks), where it runs on. `:fg` brings it back |
+
+If you press `^C` or `^\` while the command's jar is still starting, the command doesn't run,
+or is ended at once.
+
+When the command ends, the title says how: `✓` for `exit 0`, `✗` for another exit code or a
+signal, and `?` when nobody knows. The last line says it too, such as `[EOF — exit 0]` or
+`signal 9`, unless you killed the command: then the title says `interrupted`. On Linux, a
+command run without a jar shows the system's word for the signal, such as `Killed` or
+`Segmentation fault`.
+
+These endings have no exit code to show. They come with `?`, never as a success:
+
+| Words | What they mean |
+|---|---|
+| `exit unknown` | Its jar couldn't learn how it ended |
+| `jar lost` | Its jar went away |
+| `not started` | It never ran |
+| `detached` | It runs on in its jar without this spyc. The reason follows, as in `detached: its jar refused this spyc` |
+| `jar unreachable` | `spyc -r` can't find or reach its jar, and nothing shows that it ended. This can follow a logout that emptied the jars' directory. It may still run |
+
+A command that reads `detached` or `jar unreachable` stays in the background tasks, where
+you can [take it back](#a-task-that-spyc-lost-touch-with).
+
+### Run it again, or change it first
+
+- **`!!`** and then `Enter` runs the last `!` command of this run of spyc again, with `%` as
+  the files selected now. You can't change it first. For that, use `!?`.
+- **`!?`** opens the history of your commands at once.
+
+In the history, `j`, `k`, `gg` and `G` move. `/` searches, with `n` and `N` for the next
+match and the previous one. `:12` goes to entry 12. `i` edits the command, `Enter` runs it
+as a `!` command, `Ctrl+D` deletes the entry, and `Esc` closes the history.
+The places you typed for `c` and `M` are in the list too, so look before you press `Enter`.
+
+You can open the history from a prompt you have begun, too. Press `Esc`, then `?` or
+`Space`. In a `!` or `;` prompt that opens the commands, in the prompt of `J`, which jumps
+to a path, the places you jumped to, and in the `:` prompt the `:` commands. Other prompts
+have none.
+
+### Run a program that needs the screen: `;`
+
+`;less docs/architecture.md` opens the file above the pane. `^a j` moves the keyboard to
+the pane and `^a k` back, so you can read, talk to an agent and read on without closing
+`less`. The side without the keyboard is dimmed. spyc says `focus: overlay` or
+`focus: <tab label>` as you move. When the program ends, its last screen stays until you
+press a key.
+
+### Run the program under the cursor: `:exec`
+
+**`:exec`** runs the executable under the cursor, as `!./name` would. spyc refuses a file
+without the executable bit. For a program that needs the whole screen, use `;`.
+
+### Open a shell: `$`
+
+`$` opens your shell in the current directory. `exit` or `^D` brings you back. It starts with
+the line `spyc subshell — exit or ^D to return` and sets the window's title. That line
+scrolls away. For a reminder in every prompt, add one of these to your shell's own file:
+
+```sh
+[[ -n $SPYC_SUBSHELL ]] && PROMPT="[spyc] $PROMPT"   # zsh
+[[ -n $SPYC_SUBSHELL ]] && PS1="[spyc] $PS1"         # bash
+```
+
+spyc sets `SPYC_SUBSHELL=1` there. If you start a second spyc in that shell, it warns you.
+
+Wait for the shell's prompt before you type. What you type or paste right behind `$` is
+lost. spyc keeps no line of the screen for a reminder, since `less`, `man` and `clear` would
+then have a smaller screen to draw in.
+
+### `^Z` in a program on spyc's screen
+
+Your editor takes the whole screen, and so does a command you bound to a key with
+[`unix`](../config/keymap.md). spyc has nowhere to put them aside. So when you press `^Z`, the
+program goes on at once, and vim or Helix redraws. A `less` at the end of a pipeline, or that
+`git` started, does the same.
+
+In the `$` shell, `^Z` stops the shell's own jobs as usual. If a background job there writes
+over your screen, `stty tostop` makes such jobs stop instead.
+
+### Edit a line
+
+The prompt edits as vi does, on one line. It starts ready to type. `Esc` goes to Normal
+mode, where these keys work:
+
+- **Move:** `h`, `l`, `w`, `b`, `0` and `$`
+- **Change:** `x`, `D`, `C`, `r` and a character, `s`, and `~` for upper or lower case
+- **Change with a motion:** `dw`, `cw`, `db`, `d$`, `dd`, `cc` and so on
+- **Type again:** `i`, `a`, `I` and `A`
+- **Older and newer commands:** `k` and `j`. `Up` and `Down` do it in either mode
+
+spyc keeps the history for your next sessions. A command you use again moves to the end
+instead of appearing twice. The pane's prompts have histories of their own, so your shell
+commands don't mix with them: one for the command of a new tab, and one for its directory,
+which only `^a C` asks for.
 
 ## Make targets
 
-**`Space m`** opens the make menu: the targets of the Makefile under the
-cursor, or else of the one in the column's directory (`GNUmakefile`,
-`makefile`, `Makefile`, in the order make looks). A right-click on a
-Makefile, or `.` on it, offers the same as its menu's first row,
-`make target …`. Each row shows the command that runs it, `:make <target>`,
-and the label the Makefile gives it: the `## text` at the end of the rule's
-line (the `make help` idiom), or else the comment line directly above the
-rule. The default goal's label ends in `(default)`, and `.PHONY` targets come
-first. A label and a target's name are the Makefile's own text, so a long one
-is cut, with a count of what was cut, and a control or invisible character in
-it shows escaped (`\u{202e}`): in the menu, in the prompt row a click names
-it in, and in the title of the capture's pager. The target runs by its name as
-the Makefile gives it.
+**`Space m`** lists the targets of a Makefile. Click one, or go to it with the arrows and
+press `Enter`, to run it.
 
-Click a row, or pick it with the arrows and `Enter`, and the target runs as a
-`!` capture from the Makefile's directory: the live pager, `^C`, `^Z` to the
-background, `:fg` and the task viewer all work as they do for `!`, and the
-prompt row names the `:make <target>` that does the same. A Makefile that
-make wouldn't pick on its own (a `Makefile` beside a `GNUmakefile`) runs with
-`-f`. A target name is the Makefile's text, so it is quoted for the shell as
-one word.
+It takes the Makefile under the cursor, or else the one in the column's directory. Of
+several there, it takes the one make would: `GNUmakefile`, then `makefile`, then `Makefile`.
+On a Makefile, a right-click or `.` offers `make target …` first.
 
-Type to filter the menu: every character but `?` goes to a filter the title
-shows (`make · Makefile · che`), and the menu keeps only the targets whose
-name it matches, as the list's `=` filter matches a name (a substring in any
-case; `*`, `[…]` and a leading `^` or trailing `$` work as there). The
-highlight sits on the first match, so `Enter` right after typing runs it, and
-the arrows move among the matches. `Backspace` takes a character off, `Esc`
-clears the filter, and a second `Esc` closes the menu. The filter searches
-every target, the ones a long list left off the screen too; when it matches
-none, the menu says `make: no target matches "…"`. `?` still opens the key
-reference, since no target name holds one.
+The target runs as a `!` command in the Makefile's directory, so `^C`, `^Z` and `:fg` work
+as they do there. The prompt row shows the `:make <target>` that does the same, but for
+[a Makefile that make wouldn't pick](#make).
 
-- **`:make <target>`** runs a target of the column's directory's Makefile
-  directly; a bare **`:make`** opens the menu. Each word after `:make` is
-  its own argument, as at a shell: `:make fmt lint` runs both targets, and
-  `:make check V=1` passes `V` to make. Every word is quoted for the shell,
-  so one holding `;`, a backtick or `$(` reaches make as it is, and nothing
-  else runs.
-- The menu lists targets a user can type: no pattern rules (`%`), no names
-  holding a `$(…)` reference, no `.`-led special targets. A Makefile that
-  names none shows `make: no explicit targets`.
-- Reading the Makefile runs nothing. spyc parses it rather than asking
-  `make -p`, which would run every `$(shell …)` it holds, and follows an
-  `include` only when its path is written out, exists, and stays inside the
-  repository (or the Makefile's directory outside one).
-- A list taller than the screen ends in `… N more: :make <target>`: the
-  rest are a filter or a typed `:make` away.
-- Inside an archive (`Enter` on a zip or tarball) a Makefile is a member,
-  not something make can run, so `Space m` and `:make` are refused there.
+### What the menu shows
+
+Each row has the command that runs the target, and its label from the Makefile: the
+`## text` at the end of the rule's line, or else the first line of the comment directly
+above it. The default target's label ends in `(default)`. `.PHONY` targets come first.
+
+The menu leaves out what you couldn't type: pattern rules (`%`), names with a `$(…)` in
+them, and special targets that start with a dot. If there are none left, it says
+`make: no explicit targets`. When the list is taller than the screen, it ends in
+`… N more: :make <target>`.
+
+Type to filter the list by name, as [`=`](browsing.md#ignore-masks--filtering) does in the
+file list. The title shows what you typed (`make · Makefile · che`), and the first match is
+highlighted, so `Enter` runs it. The filter looks through every target, those off the
+screen too. `Backspace` takes a character off. `Esc` clears the filter, and a second `Esc`
+closes the menu. With no match it says `make: no target matches "…"`. `?` opens the key
+reference, as elsewhere.
+
+### `:make`
+
+- **`:make <target>`** runs a target of the Makefile in the column's directory. **`:make`**
+  alone opens the menu.
+- Each word is an argument of its own. `:make fmt lint` runs both targets, and
+  `:make check V=1` gives `V` to make.
+- spyc quotes each word for the shell. A `;`, a backtick or a `$(` in it reaches make as it
+  is, and nothing else runs.
+
+If make wouldn't pick the Makefile by itself, such as a `Makefile` beside a `GNUmakefile`,
+the menu runs it with `-f`. Type that yourself with `:make`: `:make -f Makefile <target>`.
+
+### Is it safe to look?
+
+Yes. To list the targets, spyc only reads the Makefile, and runs nothing in it. `make -p`
+would run every `$(shell …)`. spyc follows an `include` only if its path is written out,
+exists and is inside the repository. Outside a repository, it must be inside the Makefile's
+directory.
+
+A name or label is the Makefile's own text. spyc cuts a long one and says how much it cut.
+A control character or an invisible one shows as a code such as `\u{202e}`, and the target
+still runs by its real name.
+
+Inside an archive, `Space m` and `:make` don't work, since make can't run there.
 
 ## Command line
 
-**`:`** opens a vim-style command prompt with vi editing and history:
+**`:`** opens the prompt for spyc's own commands. It edits as the [shell
+prompt](#edit-a-line) does, with a history of its own: `Up` and `Down` step through it, and
+`Esc Space` or `Esc ?` lists it. In the list, `Enter` runs the line and `Ctrl+D` deletes it.
 
-- **`:cd <path>`** — change directory (`~` and `$VAR` expanded, a relative path
-  starts from the column's directory, bare `:cd` goes home)
-- **`:sort <mode>`** — sort listing by `name`, `size`, `mtime`, or `ext`
-  (persists across chdir), the cursor staying on its file; **`:sort reverse`**
-  toggles reverse order
-- **`:marks`** — show all marks in a pager popup
-- **`:set key=value`** — runtime settings: `:set sort=mtime`, and
-  `:set flags=auto|short|full` for how the status bar writes its state
-- **`:bprev`** / **`:bnext`** — navigate pager buffer history (also `[b`/`]b` in pager)
-- **`:mouse on|off|auto`** — turn mouse reporting on or off for this session,
-  no restart; `auto` follows `[mouse] capture` again. What the mouse does:
-  [Mouse](mouse.md).
-- **`:limit <glob>`** — temporary filter (e.g. `:limit *.rs`)
-- **`:limit !`** — show only picked files
-- **`:limit git`** / **`:limit g`** — show only files in `git status`
-- **`:limit h`** / **`:limit harpoon`** — show only harpoon entries
-- **`:limit`** — clear filter
-- **`:!<cmd>`** — captured shell command (same as `!`)
-- **`:!!`** — repeat last captured command
-- **`:;<cmd>`** — foreground shell command (same as `;`)
-- **`:fg`** / **`:fg N`** — resume a backgrounded task (see Background tasks)
-- **`:pause`** / **`:pause N`** — pause a backgrounded task (`SIGSTOP`)
-- **`:resume`** / **`:resume N`** — resume a paused task (`SIGCONT`)
-- **`:grep <pattern>`** — project-wide content search with ripgrep's
-  matcher, built in. Walks the
-  focused commander's worktree root (its repo root, else
-  `PROJECT_HOME`, else current dir) honouring `.gitignore`, smart-case
-  by default. Results stream into a pager as `path:line:col: text`.
-  Capped at 5000 matches; refine the pattern if you hit it. Power users: `! rg foo`
-  still works for ripgrep's full flag surface.
-- **`:stderr`** — what spyc's own stderr received this run, in the pager
-  (see spyc's stderr, below)
-- **`:events`** / **`:log`** — the session's event log (see below)
-- **`:q`** / **`:quit`** — quit, ending the tabs, the background tasks and
-  a running `!` command
+**Go somewhere and arrange the list**
 
-The `:` prompt keeps a history of its own, separate from the shell's:
-Up/Down cycle through previous `:` commands, and `Esc Space` (or `Esc ?`)
-lists them in the history editor described under `!?`, where `Enter` runs
-the chosen line as a `:` command and `Ctrl+D` deletes it.
+- **`:cd <path>`** changes directory. `~` and `$VAR` work, and a relative path starts from
+  the column's directory. `:cd` alone goes home.
+- **`:sort <mode>`** sorts by `name`, `size`, `mtime` or `ext`. The order stays when you
+  change directory, and the cursor stays on its file. **`:sort reverse`** turns it round, or
+  back.
+- **`:limit <text>`** is the [`=` filter](browsing.md#ignore-masks--filtering), such as
+  `:limit *.rs`. **`:limit !`** shows only picks, **`:limit git`** or `:limit g` only what
+  `git status` lists, and **`:limit h`** or `:limit harpoon` only the files you pinned with
+  [harpoon](browsing.md#harpoon--pinned-working-set). **`:limit`** alone clears it.
+- **`:marks`** lists your marks.
 
-**`spyc -c <cmd>`** runs a `:` command from the shell once spyc is up:
-after `init.lua` loads, a `-r` session is picked, and any startup question is
-answered. Repeatable, run in order, the `:` optional
-(`spyc -c "sort mtime" -c "limit *.rs"`).
+**Search and read**
+
+- **`:grep <pattern>`** searches the text of files, as ripgrep does, and lists
+  `path:line:col: text` as it finds them. It looks through the column's worktree, or else
+  `PROJECT_HOME`, or else the current directory. It leaves out what `.gitignore` names. The
+  pattern is a regular expression, and ignores case unless it holds a capital. It
+  stops at 5,000 matches, so make the pattern narrower if you reach that. If you have
+  ripgrep installed, `! rg foo` gives you all its options.
+- **`:bprev`** opens the last pager you closed, and **`:bnext`** goes forward again while one
+  is open. In the pager itself, use `[b` and `]b`.
+- **`:stderr`** shows [spyc's own errors](#spycs-stderr).
+- **`:events`** or **`:log`** shows [what happened in the session](#the-sessions-event-log).
+
+**Run and manage commands**
+
+- **`:!<cmd>`** is `!`, **`:!!`** repeats the last one, and **`:;<cmd>`** is `;`.
+- **`:fg`**, **`:pause`** and **`:resume`** act on the newest [background
+  task](#background-tasks), or on task 2 with `:fg 2`.
+
+**Settings and quitting**
+
+- **`:set key=value`** has two settings: `:set sort=mtime`, and `:set flags=auto|short|full`
+  for how the status bar writes its state.
+- **`:mouse on|off|auto`** turns the mouse on or off for this session. `auto` goes back to
+  what `[mouse] capture` says ([Mouse](mouse.md)).
+- **`:q`** or **`:quit`** quits, and ends the tabs, the background tasks and a running `!`
+  command.
+
+### Run a `:` command as spyc starts
+
+`spyc -c <cmd>` starts spyc and runs a `:` command in it. Give `-c` more than once to run
+several, in order. You may leave out the `:`.
+
+```sh
+spyc -c "sort mtime" -c "limit *.rs"
+```
+
+They run after your `init.lua` has loaded, you have picked a session for `-r`, and you have
+answered any question spyc asks at the start.
 
 ## `cd` to where you quit
 
-**`spyc --cwd-file <path>`** writes the directory you were browsing to
-`<path>` when you quit (`Q`, `ZZ` or `:q`), so a shell function can `cd`
-there once spyc exits. A detach (`^d` or `^D`) writes nothing, since spyc hasn't
-quit: your shell gets its prompt back in the directory it was in. Without the flag, `$SPYC_CWD_FILE` names the file; the
-flag wins when both are set, and a relative path is taken from the directory
-spyc started in.
-
-The directory is the focused column's, in the project in view. Inside an
-archive it's the directory holding the archive, since there's no directory to
-`cd` into within one. The file holds the path alone, with no newline, and is
-replaced in one step, so it's never read half-written. If spyc can't write it,
-the line spyc prints on exit says why, and the quit goes ahead.
-
-A function for `~/.zshrc` or `~/.bashrc`. Named `spyc`, it wraps every launch,
-and keeps spyc's exit status:
+When you quit spyc, your shell is still in the directory you started from. This function
+takes it to where you were browsing. Put it in `~/.zshrc` or `~/.bashrc`. It is named `spyc`,
+so it wraps every launch, and it keeps spyc's exit status:
 
 ```sh
 spyc() {
@@ -238,207 +298,236 @@ spyc() {
 }
 ```
 
+It uses **`spyc --cwd-file <path>`**, which writes the directory to that file when you quit
+with `Q`, `ZZ` or `:q`.
+
+- The directory is that of the column you are in, in the project in view. In an archive, it
+  is the directory that holds the archive.
+- Detaching with `^d`, or `^D` with Shift, writes nothing, since spyc hasn't quit. Your shell
+  stays where it was.
+- `$SPYC_CWD_FILE` can name the file too. The flag wins over it. A relative path starts from
+  the directory you started spyc in.
+- The file holds only the path, with no newline. spyc replaces it in one step, so nothing
+  reads half a path. If spyc can't write it, it quits all the same and prints why.
+
 ## Background tasks
 
-Long-running captured commands (`!cargo test`, `!find ...`) don't have
-to lock you out of spyc. With jars on, a capture's program runs in a jar, as
-a tab's does
-([Tabs in jars](pane.md#tabs-in-jars)): it outlives spyc, and the jar keeps
-what it printed until a spyc reads it. With no spyc running, a capture that
-has printed more than its jar holds (4 MB) waits to print more until a spyc
-comes back, rather than lose the start of its output. After a crash,
-`spyc -r` brings back each capture or background task still in its jar as
-a background task, with what it printed meanwhile; `:fg` shows it. A
-capture running across `^d` or `:upgrade` comes back the same way, as a
-background task with the last 4 MB of its output: what it printed before
-that is in no file the new spyc reads. Without jars, `^d` is refused while
-a capture runs, as it is for a tab.
+A long `!` command, such as `!cargo test`, needn't keep you waiting. Press **`^Z`** and it
+runs on in the background while you do something else. **`:fg`** brings the newest one back,
+and `:fg 2` task 2.
 
-- **^Z** while a `!` capture pager is open sends the task to the
-  background, where spyc keeps capturing its output (the latest 1 MB of
-  it). Tasks render in the pane divider,
-  right-aligned, in a distinct colour family from pane tabs:
-  `[N+]` running with new output (teal), `[N●]` running quiescent
-  (blue), `[N✓]` exited cleanly (green), `[N✗]` a non-zero exit or a
-  signal (red), `[N?]` no exit to judge by, its jar having lost it or
-  never learned it (lavender). When the pane is hidden, falls back to a status-bar
-  `bg:N●` suffix, N running, then the finished ones by how they ended:
-  `bg:0●2✓1✗1?` is two that exited cleanly, one that failed and one with
-  no exit to judge by (a count of 0 is left out). The activity monitor
-  (`:activity`) counts them the same way. A click on the tags (or on `bg:`) opens the task
-  viewer, as `gB` does; a right-click lists each task with the `:fg N`
-  that brings it back, and a click on one brings it back.
-- **`:fg`** resumes the most-recently-backgrounded task; **`:fg N`**
-  targets a specific task id. Still-running tasks come back as a
-  streaming pager seeded with everything captured so far; already-
-  exited tasks come back as a static pager titled with how the task
-  ended, in a capture's words, and the time it ran.
-- **Task viewer (peek mode).** `gB` from the file list opens the
-  most-recent task in a peek view. `[t`/`]t` while in any pager
-  cycles through bg tasks by id; `:task N` jumps to a specific task.
-  While the task is running, the viewer auto-refreshes from the live
-  buffer. On close, *exited* tasks are promoted: snapshot pushed to
-  buffer history, task dropped from the bg list. Running tasks stay
-  put -- you can come back via `gB` / `[t`.
-- **`:exec`** runs the executable under the cursor the way `!./name`
-  would: its output streams into the live pager, and `^Z` backgrounds
-  it. A file without the executable bit is refused by name. A program
-  that asks for input belongs in `;` instead.
-- **`:pause`** / **`:pause N`** sends `SIGSTOP` to the task's
-  process group, halting the whole subprocess tree (`make → cc →
-  ld` all stop together). **`:resume`** / **`:resume N`** sends
-  `SIGCONT`. Useful when switching networks, freeing CPU, or
-  pausing an over-eager build to focus on something else. Inside
-  the task viewer, **`S`** and **`C`** are the shorthand
-  equivalents. Paused tasks render as `[N⏸]` in the divider;
-  `:fg` on a paused task auto-resumes before re-attaching. A paused task
-  brought back after a detach, an `:upgrade` or a crash is still paused
-  and says so.
-- A task that completes while in the background fires a flash:
-  `task #N: cmd — exit 0 (43s)`, or `— signal 9`, `— exit unknown`,
-  `— jar lost`, `— jar unreachable` as it ended.
-- A task that reads `detached` or `jar unreachable` may still run in its
-  jar, without this spyc. It stays in the list, when you view and close it
-  too, and in the saved session, so `:upgrade` and `spyc -r` try to take it
-  back. **`:resume`**, or **`C`** in its viewer, tries at once.
-  **`:task-drop`** / **`:task-drop N`** takes a task that has ended or
-  reads so out of the list; the program of one that reads so runs on, and
-  `spyc --jars` lists its jar.
-- A task whose jar didn't answer `spyc -r` isn't among the tasks. Session info
-  (`Space s`) names it, and a later `spyc -r` of the session takes it back,
-  even while this spyc runs.
-- **`:task-to-pane`** / **`:task-to-pane N`** promotes a
-  backgrounded task to a new pane tab. The process keeps running
-  through the move, the tab opens showing what the task viewer
-  showed, and a paused task resumes. Useful
-  when an `!` task you started turns out to need persistent
-  attention (a long-running `npm run dev`, a `cargo watch`, a
-  `tail -F`) — promote it next to claude instead of shuttling
-  through `:fg` / `^z`. A task that has exited can't be
-  promoted; `:fg` shows its output instead. The tab keeps the
-  task's `TERM=dumb`, so plain shells and colour output work but a
-  full-screen program still won't.
-- **`:pane-to-task [N]`** is the symmetric inverse — moves the active
-  pane tab, or tab N, into the background-task list without killing the
-  child, which carries on as the same process. The task's buffer
-  starts empty, as after vim's `^z`: what was on screen isn't
-  carried over. A tab suspended with `^z` stays stopped and becomes a
-  paused task (`[N⏸]`), which `C` or `:resume` continues. Bring it
-  back via `:fg` or `:task-to-pane`. A tab that has exited is closed
-  instead, an `[exited ?]` one after asking, as `^a x` does. A claude
-  still to be given its conversation back (`/resume`, see
-  [Projects](projects.md)) is typed nothing as a task, and gets it once
-  it is a tab again.
-- **Right-click** on a running capture opens its menu: background,
-  interrupt and kill, each with its key. On the task viewer it offers
-  what applies to the task on screen (foreground, pause or continue,
-  interrupt, move to a pane tab, take back or drop a detached one, next and
-  previous task, save, close),
-  each with the key that does the same. See
-  [Mouse](mouse.md#right-click-the-menu-of-whats-under-it).
-- Quitting (`Q`, `ZZ`, `:q`, `spyc shutdown`) ends the tasks still
-  running, one being taken back from its jar too, as it ends the tabs, and
-  `spyc -r` brings none of them back but one the quit can't end: one that
-  read `detached` or `jar unreachable`, or whose jar hadn't answered.
-  The quit confirmation counts them alongside pane-tab processes. `^d`
-  keeps them running.
+spyc keeps the latest 1 MB of a task's output. When a task ends, spyc says so, with how it
+ended and how long it took: `task #N: cmd — exit 0 (43s)`.
+
+### See how they are doing
+
+Each task has a tag at the right of the divider, the line above the pane:
+
+| Tag | What it means |
+|---|---|
+| `[N+]`, teal | It runs, and has printed something new |
+| `[N●]`, blue | It runs, with nothing new |
+| `[N⏸]` | It is paused |
+| `[N✓]`, green | It ended well |
+| `[N✗]`, red | It failed, or a signal ended it |
+| `[N?]`, lavender | There is no exit to judge by. A `detached` or `jar unreachable` one may still run |
+
+In a project with no tabs, the status bar shows them instead. `bg:0●2✓1✗1?` is none
+running, two that ended well, one that failed and one with no exit to judge by. A count of 0
+is left out, but for the running ones. The activity monitor (`:activity`) counts them the
+same way. If the project has tabs but the pane is hidden, no tag shows.
+
+Click the tags, or `bg:`, to look at the newest task. Right-click to list them all, and click
+one there to bring it back.
+
+### Look at a task, or bring it back
+
+- **To look at a task,** press **`gB`** in the file list. This opens the *task viewer* on the
+  newest one. The task stays in the background, and the viewer follows its output. `q` closes
+  it. In any pager, `[t` and `]t` go to the previous and the next task, and `:task 2` in the
+  file list opens task 2.
+- **To bring a task back,** type **`:fg`** in the file list. It is then an ordinary `!`
+  command again: it gets your keys, and leaves the list of tasks. If it has ended, `:fg` shows
+  its output, with how it ended and its time in the title.
+
+When you close the viewer, a task that still runs stays in the list. One that has ended
+leaves it, and its output goes to the [pager's history](pager.md#pager-buffer-history).
+
+### Pause a task
+
+**`:pause`** stops a task and **`:resume`** lets it go on. In the task viewer, `S` and `C` do
+the same. A single command stops with all it started, such as `make` with the compiler and
+the linker. In a line that joins several, such as `a && b`, the one that runs can go on. Use
+it to free the CPU for a while, or while you change networks. `:fg` on a
+paused task lets it go on too. One you get back after a detach, an `:upgrade` or a crash is
+still paused, and says so.
+
+### Move a task to a tab, or a tab to the tasks
+
+- **`:task-to-pane`** makes the newest task a tab of the pane, and `:task-to-pane 2` task 2.
+  Use it when a command turns out to need watching, such as `npm run dev`, `cargo watch` or
+  `tail -F`. The program runs on, the tab opens with what the viewer showed, and a paused
+  task goes on. A `!` command runs with `TERM=dumb`, and the tab keeps that. So shells and
+  coloured output work, but a full-screen program doesn't. A task that has ended can't move:
+  `:fg` shows its output.
+- **`:pane-to-task`** does the reverse, for the tab in view or tab N. The program runs on as
+  the same process. The task starts with no output, since what was on the screen isn't
+  carried over. A tab you suspended with `^Z` becomes a paused task. A tab that has exited
+  is closed instead. One marked `[exited ?]`, whose program may still run, is closed after a
+  question, as with `^a x`. If a Claude hasn't been given its `/resume` yet
+  ([Projects](projects.md)), spyc types nothing into the task, and gives it the `/resume`
+  once it is a tab again.
+
+### Use the mouse
+
+Right-click a running capture to send it to the background, interrupt it or kill it. In the
+task viewer, the menu has what applies to that task: foreground, pause or continue,
+interrupt, move to a tab, take back or drop a detached one, the next and previous task, save
+and close. Each row shows the key or command that does the same
+([Mouse](mouse.md#right-click-the-menu-of-whats-under-it)).
+
+### When you quit, detach or crash
+
+- **Quitting** (`Q`, `ZZ`, `:q` or `spyc shutdown`) ends the tasks that run, as it ends the
+  tabs, and one being taken back from its jar too. spyc counts them with the tabs' programs
+  when it asks. `spyc -r` doesn't bring them back, except those that a quit can't end: one
+  that read `detached` or `jar unreachable`, or whose jar hadn't answered.
+- **Detaching** with `^d` keeps them running. While a `!` command is on the screen it gets
+  the `^d`, so press `^Z` first.
+- **After a crash,** `spyc -r` brings back each `!` command that is still in its jar as a
+  background task. `:fg` shows it.
+
+A `!` command runs in a jar, as a tab does. While no spyc runs, the jar keeps what it prints.
+Once that is over 4 MB, the command waits until a spyc comes back. What you get back after a
+crash, an `:upgrade` or the first `^d` after a start is the latest 1 MB, and the output before that
+isn't kept. With jars turned off, spyc refuses `^d` while a `!` command or a task runs, as it
+does for a tab.
+
+### A task that spyc lost touch with
+
+A task that reads `detached` or `jar unreachable` may still run in its jar. It stays in the
+list, even when you view and close it, and in the saved session. So `:upgrade` and `spyc -r`
+try to take it back.
+
+- **`:resume`**, or **`C`** in its viewer, tries at once.
+- **`:task-drop`** takes it out of the list, or task N with `:task-drop N`. Its program runs
+  on, and `spyc --jars` lists its jar. This works for a task that has ended too.
+
+If a jar didn't answer `spyc -r` at all, its task isn't in the list. Session info
+(`Space s`) names it. A later `spyc -r` of the session takes it back, even while this spyc
+runs.
 
 ## Environment variables
 
-- **`:setenv NAME=VALUE`** sets a variable for every program the project in
-  view starts from then on: tabs, `!` and `$` commands, the editor. Other
-  projects don't get it, and it lasts until spyc exits. The value is
-  everything after the first `=`. A bare `:setenv` prompts for
-  `NAME=VALUE`. The status line, the [event log](#the-sessions-event-log) and
-  the `:` line's history keep the variable's name without its value
-  (`setenv NAME`, which Up still finds and which sets nothing until
-  `=VALUE` is added), and the bare prompt's answer is
-  kept in no history, so a plain `:setenv` writes its value to no file.
-  A tab in a jar never gets `COLUMNS`, `LINES`, `NOTIFY_SOCKET`,
-  `LISTEN_FDS`, `LISTEN_PID`, `LISTEN_FDNAMES` or `INVOCATION_ID`, set this
-  way or not: they describe another terminal, or the service spyc runs in.
-- **`:setenv -p NAME=VALUE`** also saves it with the project, so `spyc -r`
-  gives it back before the project's tabs start. The session file holds the
-  value as plain text, so keep tokens, keys and passwords out of `-p`. A
-  later plain `:setenv` of the same name stops saving it.
-- **`:unsetenv NAME`** takes back a variable `:setenv` set in this project.
-- A program already running keeps the environment it started with: restart
-  a tab (`^a R`) for it to see a change.
-- spyc's own reads (`$EDITOR`, `$PAGER`, `$SHELL`, `$SPYC_PANE_CMD`) use the
-  project in view's variables.
+**`:setenv NAME=VALUE`** sets a variable for every program that this project starts from then
+on: tabs, `!` and `$` commands, and your editor. Other projects don't get it. A program that
+runs already keeps what it has, so restart a tab with `^a R` for it to see a change.
+
+- The value is everything after the first `=`.
+- **`:unsetenv NAME`** takes back a variable that `:setenv` set in this project.
+- spyc uses the variables itself, for `$EDITOR`, `$PAGER`, `$SHELL` and `$SPYC_PANE_CMD`.
+- It is gone when spyc exits. An `:upgrade`, and the first `^d` after you start spyc or run
+  `spyc -r`, go on in a new spyc, which doesn't have it either. Programs that run already keep it.
+
+**`:setenv -p NAME=VALUE`** saves it with the project too, so `spyc -r` sets it again before
+the project's tabs start. **The session file holds the value as plain text**, so don't use
+`-p` for tokens, keys or passwords. A later plain `:setenv` of the same name stops saving it.
+
+### Keep a value out of files
+
+A plain `:setenv` writes its value to no file. The prompt row, the [event
+log](#the-sessions-event-log) and the history of `:` keep only `setenv NAME`. You can find
+that line again with `Up`, but it sets nothing until you add `=VALUE`. Don't forget the `=`:
+spyc keeps a line without one whole in the history. **`:setenv`** alone asks for
+`NAME=VALUE`, and keeps your answer in no history.
+
+A value you type in front of a command, such as `!FOO=token npm run dev`, is in the history of
+your commands. If you then use `:task-to-pane`, it is in the event log too.
+
+A tab in a jar never gets `COLUMNS`, `LINES`, `NOTIFY_SOCKET`, `LISTEN_FDS`, `LISTEN_PID`,
+`LISTEN_FDNAMES` or `INVOCATION_ID`, even if you set them. They describe another terminal, or
+the service that spyc runs in.
 
 ## spyc's stderr
 
-Whatever spyc, or a program it starts, writes to stderr while spyc is on
-screen goes to a log instead of over the frame: a library's warning, macOS's
-`MallocStackLogging: can't turn off malloc stack logging…` as a pane starts,
-a helper program's complaint.
+Programs write warnings and errors to a place called stderr. What spyc writes there, or a
+helper program it starts, would spoil the screen, so it goes to a log. An example is macOS's
+`MallocStackLogging: can't turn off malloc stack logging…` as a tab starts.
 
-- **`⚠N`** appears right after the pepper in the status bar while the log has
-  lines you haven't seen (`⚠99+` past 99).
-- **`:stderr`** opens the log in the pager, newest last, and clears the `⚠`.
-  New lines appear in it while it's open. Clicking the `⚠` opens it too.
-- The log is also a file, `~/.local/state/spyc/stderr/<pid>.log` (under
-  `$XDG_STATE_HOME/spyc` when that's set), named in the pager's title.
-  After `:upgrade` the new spyc writes on in the same file, after what the
-  earlier one wrote, and `⚠N` and `:stderr` count only its own lines. On
-  quit spyc prints its path if anything was written to it, and deletes it if
-  not; old logs go after a week.
-- A program that takes the terminal over (`$EDITOR`, `$PAGER`, the `$`
-  subshell) writes its errors to the terminal as usual, and so does a spyc
-  panic. What a harder crash prints on its way down is in the log afterwards.
+- **`⚠N`** in the status bar, just after the 🌶️ at its start, says that the log has N lines
+  you haven't seen. Past 99 it is `⚠99+`.
+- **`:stderr`**, or a click on the `⚠`, opens the log, with the newest line last. That
+  clears the `⚠`, and new lines appear while it is open.
+
+The log is also a file, `~/.local/state/spyc/stderr/<pid>.log`, or under
+`$XDG_STATE_HOME/spyc` if you set that. The pager's title names it. When you quit, spyc
+prints the path if the file has anything in it, and deletes the file if not. Old logs go
+after a week. After an `:upgrade` the new spyc may write on in the same file, but `⚠N` and
+`:stderr` count only its own lines.
+
+A program that takes over the terminal, such as `$EDITOR`, `$PAGER` or the `$` shell, writes
+its errors there as usual. So does spyc if it panics. What a harder crash prints is in the
+log afterwards.
 
 ## The session's event log
 
-Every message the status line shows is kept, with its time, in the session's
-event log, so one that went by before you could read it is still there. So is
-each event of the session's life:
+If a message went by before you could read it, look here. **`:events`**, or `:log`, lists
+what happened in the session with its time, the newest last. New events appear while it is
+open, and `/` searches it.
 
-- spyc starting, and `:q` or `spyc shutdown` ending it;
-- `^d` moving spyc into the session's own jar, and each terminal attaching
-  (with its size) and detaching. A terminal you didn't detach says why it
-  left: its connection closed, or it went silent past the jar's deadline, as
-  a terminal can while the computer sleeps;
-- `:upgrade`, and each tab's jar moving to the new build, or why it stays on
-  its old one until the next spyc asks it again. A jar that took the new build
-  and then says nothing is named too, and no other tab's jar is asked to move
-  until it answers. If its connection is lost instead, the others stay on
-  their old build until the next spyc asks them;
-- a tab started, taken back from its jar after a restart, failing to start,
-  or ending. A command that opens with variables, `FOO=token claude`, is
-  kept as `FOO=… claude`, as is a backgrounded `!` command's when it ends;
-- the startup tabs a launch opens, or, restoring a session, each one it
-  doesn't open;
-- an agent connecting to spyc's tools or leaving them;
-- an agent that needs you, finishes or fails;
-- projects opened and closed, and config reloaded.
+From a shell, **`spyc events [NAME]`** prints the same without attaching. With no name it
+takes the one session that runs, or lists every session with a log, newest first, and asks
+which. `-n 20` prints the last 20 lines, and `-f` goes on printing what comes after.
 
-Hints about what you just did, such as where focus went, show on the status
-line but aren't kept.
+### What it keeps
 
-Each event says where it happened: its project, and the tab when a tab did
-it, numbered as the pane's tab bar numbers it (`web tab 2`). What a tab does
-shows that way on the status line too, so `web tab 2: claude finished` or
-`web tab 2: [mcp] created worktree …` says which agent it was.
+The log has the messages of the prompt row, but for hints, such as where the keyboard
+went, and progress. It also has the events of the session's life:
 
-An error stays on the status line until it has been drawn once: a notice that
-comes in the same moment is in `:events` alone.
+- spyc starting, and `:q` or `spyc shutdown` ending it
+- the first `^d` after a start, which moves spyc into a jar of its own
+- each terminal that attaches, with its size, or detaches. If you didn't detach it, the log
+  says why it left: its connection closed, or it went silent for too long, as when the
+  computer sleeps.
+- `:upgrade`, and each tab's jar moving to the new spyc's version, or why it stays on its
+  old one until the next spyc asks it again
+- a tab started, taken back from its jar after a restart, failing to start, or ending
+- the startup tabs that a launch opens, or those that a restored session doesn't open
+- an agent connecting to spyc's tools or leaving them
+- an agent that needs you, finishes or fails
+- projects opened and closed, and settings loaded again
 
-- **`:events`** (or **`:log`**) opens the log in the pager, newest last: the
-  time, where it happened, what happened (an error in red), then, dimmed, the
-  ids to trace it by: the tab's `pane=` id (its `SPYC_PANE_ID`), the
-  `project=` id, and for an agent's MCP call its `conn=` number, as
-  `:activity dump` lists it. New events appear in it while it's open, and `/`
-  searches it, ids included.
-- **`spyc events [NAME]`** prints a session's log from a shell, as `:events`
-  shows it, without attaching. With no name it takes the one session running,
-  or lists every session with a log, newest first, and asks which. `-n N`
-  prints only the last N lines, and `-f` goes on printing what comes after.
-- The log belongs to the session. It's also a file,
-  `~/.local/state/spyc/events/<SESSION>.log` (under `$XDG_STATE_HOME/spyc`
-  when that's set), so it survives a crash, `^d` and `:upgrade`: the next
-  spyc on the session shows what came before. `:name` takes it along to the
-  new name; where another running session went by the old name too, only this
-  session's own events go, and after a `^d` or a `spyc -r` only those since it
-  came back. When both of them had ended, the first to come back takes along the
-  old events of both. A file past 1 MB keeps its newer half.
+An `:upgrade` moves one tab's jar at a time. If a jar takes the new version and then says
+nothing, the log names it, and spyc asks no other jar to move until it answers. If its
+connection is lost instead, the others keep their old version until the next spyc asks them.
+Either way the programs run on.
+
+A command that starts with variables, such as `FOO=token claude`, is kept as
+`FOO=… claude`, and so is a background task's when it ends. `:task-to-pane` is an exception:
+the log then has the whole command, value and all.
+
+### What a line shows
+
+Each line has the time, where it happened, and what happened, with an error in red. Where is
+the project, and the tab if a tab did it, by its number in the pane (`web tab 2`). The
+prompt row shows that too, so `web tab 2: claude finished` says which agent it was.
+
+The dimmed ids at the end are for tracing a problem: the tab's `pane=` id (its
+`SPYC_PANE_ID`), the `project=` id, and `conn=` for an agent's connection, which
+`:activity dump` lists too. `/` finds them too.
+
+An error stays on the prompt row until it has been drawn once. A notice that comes in the
+same moment is only in `:events`.
+
+### Where it is kept
+
+The log is a file, `~/.local/state/spyc/events/<SESSION>.log`, or under
+`$XDG_STATE_HOME/spyc` if you set that. So it survives a crash, `^d` and `:upgrade`, and the
+next spyc on the session shows what came before. A file over 1 MB keeps its newer half.
+
+`:name` takes the log along to the session's new name. Two sessions can have had the same old
+name, and so the same log. Then:
+
+- If the other one is running, only this session's own events go along. After a `^d` or a
+  `spyc -r`, those are only the ones since then.
+- If both had ended, the first to come back takes the old events of both.

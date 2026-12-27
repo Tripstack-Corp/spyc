@@ -158,7 +158,7 @@ same names, except `set_mark` and `jump_mark`. It can't give a value, so
 | `project_by_index =N` | go to open project `N` (1 to 9; `Space 1`..`Space 9`) |
 | `set_start_dir_here` | make the current directory the start directory |
 | `edit_in_pane` | open the editor above the pane |
-| `display_in_pane` | open the file in the pager, above the pane; in `$PAGER` if it is over 5 MB |
+| `display_in_pane` | open the file in the pager, above the pane; in `$PAGER` if it is over 64 MB |
 | `date` | show the date |
 | `version` | show the version |
 | `show_memory` | show session info |
