@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use crate::git::model::{DiffKind, DiffModel, FileStatus, Hunk, LineOrigin};
+use crate::git::model::{DiffKind, DiffModel, FileStatus, Hunk, LineOrigin, NO_NEWLINE};
 
 /// The context file's text: read only when it is this user's own file that no
 /// one else can write, and not a link (`state::private::open_read`); a planted
@@ -805,6 +805,9 @@ fn diff_model_to_unified(model: &DiffModel) -> String {
                             LineOrigin::Remove => '-',
                         };
                         let _ = writeln!(out, "{marker}{}", line.text);
+                        if line.no_newline {
+                            let _ = writeln!(out, "{NO_NEWLINE}");
+                        }
                     }
                 }
             }
@@ -841,6 +844,67 @@ fn hunk_header(h: &Hunk) -> String {
 mod tests {
     use super::*;
     use crate::git::test_support::run_git;
+
+    /// A line's end is part of it, as in git: a file whose only change is its
+    /// line endings, or the newline at its end, is listed with the lines git
+    /// lists, and a last line with no newline is followed by git's own words.
+    #[test]
+    fn line_ends_differ_as_in_gits_own_diff() {
+        let long: Vec<_> = (0..20).map(|i| format!("line {i}\n")).collect();
+        let long = long.concat();
+        let cases: &[(&str, &str)] = &[
+            ("a\r\nb\r\n", "a\nb\n"),
+            ("a\nb\n", "a\r\nb\n"),
+            ("a\nb\n", "a\nb"),
+            ("a\nb", "a\nb\n"),
+            ("a\nb", "a\nc"),
+            ("a\nb", "a\nb\nc\n"),
+            ("a\nb\nc", "x\nb\nc"),
+            ("a\r\nb", "a\r\nb\r\n"),
+            ("a", ""),
+            ("", "a"),
+            ("a\r\nb\r\nc\r\n", "a\r\nx\r\nc\r\n"),
+            (&long, long.trim_end()),
+        ];
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        run_git(&root, &["init", "-q", "--initial-branch=main"]);
+        let write = |new: bool| {
+            for (i, (old, changed)) in cases.iter().enumerate() {
+                let text = if new { changed } else { old };
+                std::fs::write(root.join(format!("f{i:02}.txt")), text).unwrap();
+            }
+        };
+        write(false);
+        run_git(&root, &["add", "."]);
+        run_git(&root, &["commit", "-q", "-m", "one"]);
+        write(true);
+        // What spyc leaves out: the blobs' ids, and a hunk's enclosing line.
+        let git = |args: &[&str]| {
+            let said = run_git(&root, args);
+            let lines = said.split_inclusive('\n');
+            let lines = lines.filter(|l| !l.starts_with("index "));
+            let lines =
+                lines.map(
+                    |l| match l.strip_prefix("@@ ").and_then(|r| r.split_once(" @@")) {
+                        Some((at, _)) => format!("@@ {at} @@\n"),
+                        None => l.to_owned(),
+                    },
+                );
+            lines.collect::<String>()
+        };
+        let unstaged = git(&["diff"]);
+        assert_eq!(git_diff_text(&root, DiffMode::Unstaged, &[]), unstaged);
+        assert_eq!(
+            git_diff_text(&root, DiffMode::HeadToWorktree, &[]),
+            unstaged
+        );
+        run_git(&root, &["add", "."]);
+        assert_eq!(
+            git_diff_text(&root, DiffMode::Cached, &[]),
+            git(&["diff", "--cached"])
+        );
+    }
 
     /// #1977: the `Binary files`, both `Submodule` and `diff error:` lines
     /// name their file cleaned, as every line spyc writes around a patch does.
@@ -1482,6 +1546,7 @@ mod tests {
                         lines: vec![DiffLine {
                             origin: LineOrigin::Add,
                             text: "hello".into(),
+                            no_newline: false,
                         }],
                     }]),
                     lang_hint: "rs".into(),
@@ -1498,6 +1563,7 @@ mod tests {
                         lines: vec![DiffLine {
                             origin: LineOrigin::Remove,
                             text: "bye".into(),
+                            no_newline: false,
                         }],
                     }]),
                     lang_hint: String::new(),

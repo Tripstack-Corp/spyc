@@ -8,7 +8,24 @@ A built-in pager for viewing files and command output without leaving
 spyc.
 
 - **Syntax highlighting** — source files are highlighted with
-  language-aware colouring (hundreds of languages supported)
+  language-aware colouring (hundreds of languages supported), up to 5 MB. A
+  line of more than 8 KB, as a minified file has, stays plain
+- **Large files open at once** — the first screen shows while the rest is
+  read behind it, and the title counts the lines `so far`. What takes the
+  whole file says so and goes on by itself where it can: `G` goes to the
+  end so far and then to the end, in a selection too, `:N` goes to its line
+  once that is in, a search says `no matches so far` and goes to its first hit
+  as it comes, and `y`, `Y` and a drag to the last line say that they wait and
+  copy once the rest is in, if you are still in that file. Moving on ends a
+  wait of `G`, `:N` or a search. Colours, rendered Markdown and laid-out
+  JSON follow. A file is shown up to 64 MB or a million lines; past that its
+  title says `truncated`, its last line where, and `p` has all of it. One that
+  is cut or written over while spyc reads it can show some of its old lines and
+  some of its new ones: the title then says `changed as it was read`, and
+  opening the file again reads it anew
+- **A line taller than the screen** — a minified file's only one, say — is
+  read like any other text: `j`, `k`, the page keys, `G` and the wheel go
+  through it, and a search goes to each match in it
 - ANSI colour preservation — captured command output looks exactly right
 - **Streaming output** — `!` commands show output live with an
   hourglass timer, stderr merged so build progress appears in real-time
@@ -110,6 +127,14 @@ buffer in one keystroke. The help overlay is excluded from the
 stack. Walking off the end keeps the current pager open with a
 flash instead of silently closing. Scroll positions are preserved.
 
+The closed views of all projects together take no more than 128 MB of memory.
+Past that the file closed longest ago is let go of, and read again from the
+disk, at the place you left it, when you come back to it: its title says so if
+the file has changed since, or if it can't be read any more. Its folds and its
+search are gone then. Output and other views that have no file go only once no
+file is left to go, and say that their text is gone. A view of less than 1 MB is
+always kept.
+
 ## Git views — diff / show / blame
 
 Git views built into spyc rather than run through `git`:
@@ -120,7 +145,9 @@ intraline` picks the granularity: `"char"` (default) marks just the
 characters that differ, `"word"` marks the whole changed token the way
 `git --word-diff` does. A submodule shows as the commit it was at and the
 one it's at now, never the uncommitted changes inside it; one a merge left in
-conflict names each side's commit.
+conflict names each side's commit. A line's end counts as in `git diff`: a file
+whose line endings are all that changed is listed, and a last line without a
+newline has `\ No newline at end of file` below it.
 
 - **gd** — diff vs HEAD for the selection (cursor file or picks):
   staged + unstaged + new files, everything different from HEAD
@@ -149,14 +176,17 @@ conflict names each side's commit.
 - **gb** — blame the cursor file (selection ignored)
 - **|** inside a diff / show view toggles **side-by-side ⇄ unified**
   layout. Side-by-side is the default, falling back to unified when
-  the viewport is too narrow; a no-op for blame
+  the viewport is too narrow; a no-op for blame. Side by side, a line stops
+  after 512 rows and says so there; unified has all of it
 - All pager keys work: `/` search, `:N` jump, visual yank,
   buffer history
 - A view opens plain, its added and removed lines tinted, and its syntax
   colours and changed-word marks follow a part at a time, the part on the
   screen first. You can move, search, select and copy meanwhile: a part
-  that lands moves nothing. A view closed before it has all its colours
-  comes back from the buffer history (`[b`, `gp`) as it was
+  that lands moves nothing. A new layout (`|`, `f`, another size of the
+  terminal) waits for a selection you have begun, which keeps the lines it
+  was begun on, and shows once that is over. A view closed before it has all
+  its colours comes back from the buffer history (`[b`, `gp`) as it was
 - A view that takes more than a quarter second to build opens on a
   loader: a large pepper with heat running along it, what the build is
   doing ("reading the changes", then "laying out 312 / 1204 files" with

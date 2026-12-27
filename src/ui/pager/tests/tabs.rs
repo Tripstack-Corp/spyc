@@ -140,3 +140,86 @@ fn an_arrow_marks_a_tab_and_moves_nothing() {
     let bare = marks.replace(['→', '$'], " ");
     assert_eq!(bare, row(&plain, 1));
 }
+
+/// So is a line taller than the screen, wherever its top row is: by rows down
+/// and up, from its end and at each hit of a search.
+#[test]
+fn a_tall_lines_tabs_are_drawn_and_passed_as_their_spaces() {
+    let words = (0..900).map(|i| format!("w{i}{}", ["\t", " ", "\t\t", ", "][i % 4]));
+    let long = "header\t".to_owned() + &words.collect::<String>() + "end";
+    let spaced = tabs_as_spaces(&long, TabStops::Line(8));
+    let mut views = [long, spaced].map(|text| {
+        let mut view = PagerView::new_plain("f", vec!["first".into(), text, "last".into()]);
+        view.full_width = true;
+        view.show_line_numbers = false;
+        view
+    });
+    views[0].tab_stops = Some(TabStops::Line(8));
+    // Rows that end at a stop part no tab.
+    let (w, h) = (24, 10);
+    let same = |views: &[PagerView; 2], case: &str| {
+        let [tabbed, spaced] = views;
+        assert_eq!(drawn(tabbed, w, h), drawn(spaced, w, h), "{case}");
+        for (x, y) in (0..w).flat_map(|x| (0..h).map(move |y| (x, y))) {
+            assert_eq!(
+                tabbed.hit_test(x, y),
+                spaced.hit_test(x, y),
+                "{case}: {x}, {y}"
+            );
+        }
+    };
+    same(&views, "at the top");
+    let mut go = |case: &str, step: &dyn Fn(&mut PagerView)| {
+        views.iter_mut().for_each(step);
+        same(&views, case);
+    };
+    for i in 0..60 {
+        go(&format!("{i} down"), &|v| v.scroll_by(1, h));
+    }
+    for i in 0..60 {
+        go(&format!("{i} up"), &|v| v.scroll_by(-1, h));
+    }
+    go("the end", &|v| v.scroll_to_bottom(h));
+    for i in 0..60 {
+        go(&format!("{i} up from the end"), &|v| v.scroll_by(-1, h));
+    }
+    for query in ["w8", "w4\tw5", "end"] {
+        go(&format!("/{query}"), &|v| {
+            v.begin_search();
+            let query = if v.tab_stops.is_some() {
+                query.to_owned()
+            } else {
+                query.replace('\t', &" ".repeat(2))
+            };
+            query.chars().for_each(|c| v.search_push_char(c));
+            v.commit_search(h);
+        });
+        for i in 0..5 {
+            go(&format!("{i}: n for {query}"), &|v| v.search_repeat(h));
+        }
+    }
+}
+
+/// The spaces drawn for a tab are found in a long line as in a short one, and
+/// lead to the tab.
+#[test]
+fn spaces_drawn_for_a_tab_are_found_in_a_long_line() {
+    let long = "x".repeat(3000) + "ab\tcd  ef\t\tgh";
+    let mut view = PagerView::new_plain("f", vec![long]);
+    view.tab_stops = Some(TabStops::Line(8));
+    // "ab" is at column 3000, a multiple of 8, so its tab takes 6 cells.
+    for (query, hits) in [
+        ("ab      cd", vec![(3000, 3005)]),
+        ("ab cd", vec![]),
+        ("b\tc", vec![(3001, 3004)]),
+        ("d  e", vec![(3004, 3008)]),
+        (
+            "  ",
+            vec![(3002, 3003), (3005, 3007), (3009, 3010), (3010, 3011)],
+        ),
+    ] {
+        let found = super::super::scroll_search::hits_in(&view.lines, query, view.tab_rule());
+        let found: Vec<_> = found.iter().map(|hit| hit.bytes).collect();
+        assert_eq!(found, hits, "{query:?}");
+    }
+}

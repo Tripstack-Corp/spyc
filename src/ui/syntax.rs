@@ -90,7 +90,11 @@ fn syntax_of(filename: &str, first: Option<&str>) -> Option<&'static SyntaxRefer
                 .and_then(|n| n.to_str())
                 .and_then(|name| ss.find_syntax_by_extension(name))
         })
-        .or_else(|| first.and_then(|first| ss.find_syntax_by_first_line(first)))
+        .or_else(|| {
+            // Enough for a `#!` or a mode line; the file can be one line.
+            let start = first.map(|first| &first[..first.floor_char_boundary(1024)]);
+            ss.find_syntax_by_first_line(start?)
+        })
 }
 
 /// Highlight a file's content and return ratatui `Line`s.
@@ -98,6 +102,10 @@ fn syntax_of(filename: &str, first: Option<&str>) -> Option<&'static SyntaxRefer
 pub fn highlight_to_lines(filename: &str, content: &str) -> Option<Vec<Line<'static>>> {
     highlight_with(syntax_of(filename, content.lines().next())?, content)
 }
+
+/// The longest line that is coloured, in bytes. No one writes a longer one, and
+/// a minified file's one line has thousands of words, each its own colour.
+pub const LONGEST_COLOURED: usize = 8 * 1024;
 
 /// A file's highlighting, taken line by line from its first.
 pub struct Highlighter {
@@ -123,15 +131,39 @@ impl Highlighter {
     /// The next line, given without its break. `None` when syntect fails on
     /// it, and nothing after it can be highlighted.
     pub fn line(&mut self, text: &str) -> Option<Line<'static>> {
+        if text.len() >= LONGEST_COLOURED {
+            return Some(crate::ui::plain_line(text.to_owned()));
+        }
         self.line.clear();
         self.line.push_str(text);
         self.line.push('\n');
         styled(&mut self.lines, &self.line)
     }
+
+    /// The next lines, which `content` is, each with its break.
+    pub fn lines(&mut self, content: &str) -> Option<Vec<Line<'static>>> {
+        let lines = LinesWithEndings::from(content);
+        lines.map(|line| styled(&mut self.lines, line)).collect()
+    }
 }
 
-/// `line`, the next of `lines`, in its colours and without its break.
+/// Syntect fails on a line with this in it, in a test: on no text does it with
+/// the grammars there are.
+#[cfg(test)]
+pub const FAILS: &str = "syntect fails here";
+
+/// `line`, the next of `lines`, in its colours and without its break; plain
+/// when it is longer than [`LONGEST_COLOURED`].
 fn styled(lines: &mut HighlightLines<'static>, line: &str) -> Option<Line<'static>> {
+    if line.len() > LONGEST_COLOURED {
+        return Some(crate::ui::plain_line(
+            line.trim_end_matches('\n').to_string(),
+        ));
+    }
+    #[cfg(test)]
+    if line.contains(FAILS) {
+        return None;
+    }
     let ranges = lines.highlight_line(line, &SYNTAX_SET).ok()?;
     let spans: Vec<Span<'static>> = ranges
         .into_iter()
@@ -182,10 +214,7 @@ pub fn highlight_lang_to_lines(lang: &str, content: &str) -> Option<Vec<Line<'st
 
 /// The shared highlight loop: a resolved syntax + content -> styled lines.
 fn highlight_with(syntax: &SyntaxReference, content: &str) -> Option<Vec<Line<'static>>> {
-    let mut lines = Highlighter::new(syntax)?.lines;
-    LinesWithEndings::from(content)
-        .map(|line| styled(&mut lines, line))
-        .collect()
+    Highlighter::new(syntax)?.lines(content)
 }
 
 #[cfg(test)]
@@ -234,6 +263,24 @@ mod tests {
     fn unknown_filename_returns_none() {
         let lines = highlight_to_lines("nofile-xyz-zzz", "plain bytes\n");
         assert!(lines.is_none());
+    }
+
+    /// A line longer than any person writes, as a minified bundle's one line
+    /// is, is left plain. The lines round it keep their colours.
+    #[test]
+    fn a_line_no_one_wrote_by_hand_is_left_plain() {
+        let long = format!("const a = [{}];", "\"k\",1,".repeat(5_000));
+        let lines = highlight_to_lines("a.js", &format!("let b = 1;\n{long}\nlet c = 2;\n"));
+        let lines = lines.expect("JavaScript has a syntax");
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].spans.len() > 1 && lines[2].spans.len() > 1);
+        let [whole] = lines[1].spans.as_slice() else {
+            panic!("the long line is {} spans", lines[1].spans.len());
+        };
+        assert_eq!(
+            (whole.content.as_ref(), whole.style),
+            (&*long, Style::default())
+        );
     }
 
     #[test]

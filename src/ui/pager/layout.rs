@@ -14,6 +14,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use super::tabs::Tabs;
+use super::tall::clusters;
 use super::{Mount, NOT_UTF8, PagerView};
 use crate::ui::{display_width, hidden, status::truncate_middle};
 
@@ -181,26 +182,40 @@ pub(super) fn visual_rows_capped(
     tabs: Tabs,
     cap: usize,
 ) -> usize {
+    rows_from(line, 0, width, tabs, cap)
+}
+
+/// [`visual_rows_capped`] of the part of `line` from byte `from` on, a row
+/// starting there, whose tabs are `tabs`.
+pub(super) fn rows_from(
+    line: &Line<'static>,
+    from: usize,
+    width: usize,
+    tabs: Tabs,
+    cap: usize,
+) -> usize {
     if width == 0 {
         return 1;
     }
-    let (rows, stopped) = drawn_rows(line, width, tabs, cap, hidden::suspect);
+    let (rows, stopped) = drawn_rows(line, from, width, tabs, cap, hidden::suspect);
     if !stopped {
         return rows;
     }
     // Few lines come here, and of one that does only what `cap` rows can show
     // is copied: a mark makes a line longer, never shorter.
-    let part = shown_part(line, width, cap, tabs, false);
+    let part = shown_from(line, from, width, cap, tabs, false);
     let (part, _) = tabs.draw(&part, None);
     let marks = hidden::in_line(&part);
     let marked = hidden::mark_line(&part, &marks, Color::Reset);
-    drawn_rows(&marked, width, tabs, cap, |_| false).0
+    drawn_rows(&marked, 0, width, tabs, cap, |_| false).0
 }
 
-/// The rows of a line whose clusters are drawn as they are, up to `cap`, and
-/// whether it stopped short of that at the first one that is a `suspect`.
+/// The rows of a line whose clusters are drawn as they are, from byte `from` up
+/// to `cap`, and whether it stopped short of that at the first one that is a
+/// `suspect`.
 fn drawn_rows(
     line: &Line<'_>,
+    from: usize,
     width: usize,
     tabs: Tabs,
     cap: usize,
@@ -215,7 +230,7 @@ fn drawn_rows(
     // width isn't their chars' sum (a U+FE0F pair, a ZWJ emoji), which is the
     // undercount this function exists to avoid.
     // (A tab is a Control, so it is always its own cluster — GB4/GB5.)
-    for g in line.spans.iter().flat_map(|s| s.content.graphemes(true)) {
+    for (_, g) in clusters(line, from) {
         if rows >= cap {
             break;
         }
@@ -268,10 +283,12 @@ pub(super) fn visual_rows(line: &Line<'static>, width: usize, tab_width: usize) 
 /// column `col` of its visual row `row`, by index, with rows cut at `width` as
 /// [`wrap_line_capped`] cuts them, or never when it is `None`. A hidden
 /// character's mark is the one character all its columns stand for. Past the
-/// end of the row it is the row's last. It reads the line up to there, and
-/// little more.
+/// end of the row it is the row's last. Rows and characters are counted from
+/// byte `from`, and `tabs` are of the part from there on. It reads the line
+/// from there to the character, and little more.
 pub(super) fn char_at(
     line: &Line<'_>,
+    from: usize,
     width: Option<usize>,
     tabs: Tabs,
     (row, col): (usize, usize),
@@ -281,7 +298,7 @@ pub(super) fn char_at(
     let cells = width.unwrap_or(0).saturating_mul(row).saturating_add(col);
     let mut look = cells.saturating_add(8).max(64);
     loop {
-        let (text, whole) = joined_start(line, look);
+        let (text, whole) = joined(line, from, look);
         #[cfg(test)]
         text_read::add(text.len());
         if let Some(at) = char_in(&text, whole, width, tabs, (row, col)) {
@@ -426,18 +443,8 @@ pub(super) fn wrap_line_capped(
     pieces.into_iter().map(Line::from).collect()
 }
 
-/// The start of `line` that `rows` rows of `width` cells can show, or all of
-/// it: what the draw pass copies, styles and wraps, so that a line of a
-/// megabyte costs the screen and not the line.
-///
-/// It is drawn exactly as the whole line would be, which holds because
-/// - it may be longer than what shows, never shorter ([`cells_at_least`]), and
-///   is measured over its spans' text as one, since restyling joins spans of
-///   one style and so the clusters that straddled them;
-/// - whatever a line's end adds (the cell of a cursor past it, the `$` marker)
-///   falls after `width * rows` cells, out of sight;
-/// - `ends_in_text`, for the whitespace markers, takes it on to a cluster that
-///   isn't whitespace, so spaces are marked as trailing only if they are.
+/// [`shown_from`] the start of `line`.
+#[cfg(test)]
 pub(super) fn shown_part<'a>(
     line: &'a Line<'static>,
     width: usize,
@@ -445,16 +452,45 @@ pub(super) fn shown_part<'a>(
     tabs: Tabs,
     ends_in_text: bool,
 ) -> Cow<'a, Line<'static>> {
+    shown_from(line, 0, width, rows, tabs, ends_in_text)
+}
+
+/// The part of `line` from byte `from` on, a row starting there and its tabs
+/// `tabs`, that `rows` rows of `width` cells can show, or all of it: what the draw pass copies,
+/// styles and wraps, so that a line of a megabyte costs the screen and not the
+/// line.
+///
+/// It is drawn exactly as all of the line from there on would be, which holds
+/// because
+/// - it may be longer than what shows, never shorter ([`cells_at_least`]), and
+///   is measured over its spans' text as one, since restyling joins spans of
+///   one style and so the clusters that straddled them;
+/// - whatever a line's end adds (the cell of a cursor past it, the `$` marker)
+///   falls after `width * rows` cells, out of sight;
+/// - `ends_in_text`, for the whitespace markers, takes it on to a cluster that
+///   isn't whitespace, so spaces are marked as trailing only if they are.
+pub(super) fn shown_from<'a>(
+    line: &'a Line<'static>,
+    from: usize,
+    width: usize,
+    rows: usize,
+    tabs: Tabs,
+    ends_in_text: bool,
+) -> Cow<'a, Line<'static>> {
+    let to_the_end = |len: usize| match from {
+        0 => Cow::Borrowed(line),
+        _ => Cow::Owned(line_part(line, from, from + len)),
+    };
     let cells = width.saturating_mul(rows);
     // Bytes to look at first: enough for text of any script, in one go.
     let mut look = cells.saturating_mul(4).max(64);
     loop {
-        let (text, whole) = joined_start(line, look);
+        let (text, whole) = joined(line, from, look);
         #[cfg(test)]
         text_read::add(text.len());
         // A line that is short in bytes is cheap as it is.
         if whole && text.len() <= cells {
-            return Cow::Borrowed(line);
+            return to_the_end(text.len());
         }
         // Plain ASCII is a cell a byte, but for the last of it, which what
         // follows may combine with.
@@ -467,30 +503,33 @@ pub(super) fn shown_part<'a>(
             let tab = (g == "\t").then(|| tabs.cells(col));
             let takes = tab.unwrap_or_else(|| cells_at_least(g, width));
             if takes > 0 && filled >= cells && (in_text || !ends_in_text) {
-                return Cow::Owned(line_start(line, ascii + at));
+                return Cow::Owned(line_part(line, from, from + ascii + at));
             }
             filled += takes;
             col += tab.unwrap_or_else(|| g.chars().count());
             in_text = !g.ends_with(char::is_whitespace);
         }
         if whole {
-            return Cow::Borrowed(line);
+            return to_the_end(text.len());
         }
         look = look.saturating_mul(4);
     }
 }
 
-/// The text of `line`'s spans as one, up to about `max` bytes, and whether
-/// that is all of it.
-fn joined_start(line: &Line<'_>, max: usize) -> (String, bool) {
+/// The text of `line`'s spans as one from byte `from` on, up to about `max`
+/// bytes, and whether that is all of it.
+fn joined(line: &Line<'_>, from: usize, max: usize) -> (String, bool) {
     let mut text = String::new();
+    let mut skip = from;
     for span in &line.spans {
+        let part = &span.content[skip.min(span.content.len())..];
+        skip = skip.saturating_sub(span.content.len());
         let room = max - text.len();
-        if span.content.len() > room {
-            text.push_str(&span.content[..span.content.floor_char_boundary(room)]);
+        if part.len() > room {
+            text.push_str(&part[..part.floor_char_boundary(room)]);
             return (text, false);
         }
-        text.push_str(&span.content);
+        text.push_str(part);
     }
     (text, true)
 }
@@ -505,26 +544,37 @@ fn cells_at_least(g: &str, width: usize) -> usize {
     usize::from(!left_out && g.width() > 0)
 }
 
-/// `line` up to byte `end` of its text.
-fn line_start(line: &Line<'static>, end: usize) -> Line<'static> {
+fn has_tab(text: &str) -> bool {
+    #[cfg(test)]
+    text_read::add(text.len());
+    text.contains('\t')
+}
+
+/// The part of `line` between bytes `from` and `end` of its text.
+fn line_part(line: &Line<'static>, from: usize, end: usize) -> Line<'static> {
     let mut spans = Vec::new();
     let mut rest = line.spans.iter();
     let mut left = end;
+    let mut skip = from;
+    // Drawing a tab anywhere in a line drops the line's own style, so only a
+    // line with one is read to its end.
+    let plain = line.style == Style::default() && line.alignment.is_none();
     let mut tab_after = false;
     for span in rest.by_ref() {
         let kept = left.min(span.content.len());
-        if kept > 0 {
-            spans.push(Span::styled(span.content[..kept].to_string(), span.style));
+        let start = skip.min(kept);
+        if kept > start {
+            let part = span.content[start..kept].to_string();
+            spans.push(Span::styled(part, span.style));
         }
         left -= kept;
+        skip -= start;
         if left == 0 {
-            tab_after = span.content[kept..].contains('\t');
+            tab_after = !plain && has_tab(&span.content[kept..]);
             break;
         }
     }
-    let plain = line.style == Style::default() && line.alignment.is_none();
-    // Drawing a tab anywhere in a line drops the line's own style.
-    if plain || tab_after || rest.any(|s| s.content.contains('\t')) {
+    if plain || tab_after || rest.any(|s| has_tab(&s.content)) {
         return Line::from(spans);
     }
     Line {

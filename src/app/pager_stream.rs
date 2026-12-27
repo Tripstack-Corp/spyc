@@ -66,6 +66,8 @@ pub struct RenderCtx {
     pub tab_width: usize,
     /// Granularity of the diff's intra-line highlight (`[diff] intraline`).
     pub intraline: crate::config::Intraline,
+    /// A pager's text is being selected with the mouse, the button still down.
+    pub dragging: bool,
 }
 
 /// An in-pager command routed to a retained stream (via
@@ -233,9 +235,9 @@ impl App {
         }
     }
 
-    /// Drain both active pager streams (overlay + scroll) into their backing
-    /// pagers. Called every tick from the run loop (a no-op when neither stream
-    /// is active). Returns true when anything changed so the caller can request
+    /// Drain both active pager streams (overlay + scroll) and the large files
+    /// being read into their backing pagers. Called every tick from the run
+    /// loop (a no-op when none is active). Returns true when anything changed so the caller can request
     /// a redraw.
     pub(crate) fn drain_pager_stream(&mut self) -> bool {
         // Drain overlay (grep/git-view → view.pager) then scroll
@@ -244,7 +246,8 @@ impl App {
         // releases, so there is no aliasing.
         let a = self.drain_one_pager_stream(false);
         let b = self.drain_one_pager_stream(true);
-        a || b
+        let c = self.drain_file_loads();
+        a || b || c
     }
 
     /// Drain one stream slot into its view. `is_scroll` selects
@@ -361,6 +364,10 @@ impl App {
             full_width,
             tab_width: config.pager.tab_width,
             intraline: config.diff.intraline,
+            dragging: matches!(
+                self.view.mouse_selection,
+                Some(super::mouse::MouseDragTarget::Pager(_))
+            ),
         }
     }
 

@@ -16,6 +16,7 @@ use super::super::Effect;
 use super::super::pager_handler::PagerSlot;
 use super::route::clamp_to_area;
 use super::{ChromeSelection, ListSelection, MouseDragTarget};
+use crate::ui::pager::below::Copied;
 
 impl super::super::App {
     /// An owned drag keeps its press, motion and release on the same surface.
@@ -167,6 +168,18 @@ impl super::super::App {
             // A click, not a drag. Drop the zero-width selection so it doesn't
             // linger as a stray highlight, and leave the clipboard alone.
             view.visual = None;
+            return Vec::new();
+        }
+        self.copy_dragged(slot)
+    }
+
+    /// Copy what a drag selected in the pager of `slot`, once all of it has
+    /// come.
+    pub(in crate::app) fn copy_dragged(&mut self, slot: PagerSlot) -> Vec<Effect> {
+        let Some(view) = self.pager_in_slot_mut(slot) else {
+            return Vec::new();
+        };
+        if view.copy_waits(Copied::Drag) {
             return Vec::new();
         }
         // Captured before `visual_yank_text` consumes it (exits visual mode — the

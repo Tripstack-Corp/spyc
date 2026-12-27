@@ -21,6 +21,7 @@ impl PagerView {
             title: title.into(),
             lines: lines.into(),
             scroll: 0,
+            inside: None,
             search: Search::Off,
             show_line_numbers: true,
             show_times: true,
@@ -38,12 +39,16 @@ impl PagerView {
             stream_id: None,
             columns: 1,
             source_path: None,
+            file: None,
+            let_go: None,
             not_utf8: false,
             picker_cursor: None,
             picker: None,
             agent_board: None,
             picker_edit_cursor: None,
             streaming: false,
+            loading: None,
+            copy_due: None,
             more_above: false,
             top_wanted: None,
             eof_in_content: false,
@@ -94,7 +99,10 @@ impl PagerView {
     /// unstyled line. Delegates to [`Self::new_styled`] after converting
     /// the strings to unstyled `Line`s — the field defaults are identical.
     pub fn new_plain(title: impl Into<String>, lines: Vec<String>) -> Self {
-        Self::new_styled(title, lines.into_iter().map(Line::from).collect())
+        Self::new_styled(
+            title,
+            lines.into_iter().map(crate::ui::plain_line).collect(),
+        )
     }
 
     /// The first ` ```mermaid ` block whose rendered-line range overlaps the
@@ -181,6 +189,7 @@ impl PagerView {
     /// picker's cursor to the first row, the view with it; any other pager to
     /// its top. It says so when more is still to come above.
     pub fn go_top(&mut self, viewport_height: u16) {
+        self.stop_wanting();
         if self.is_placement() {
             self.placement_jump_to(0, viewport_height);
         } else if self.is_visual() {
@@ -193,14 +202,22 @@ impl PagerView {
         self.say_if_more_above();
     }
 
-    /// `G`/`End`: a picker's cursor to its last row; any other pager to its
-    /// bottom.
+    /// `G`/`End`: the cursor placed for a selection, a selection's end or a
+    /// picker's cursor to the last row; any other pager to its bottom. It says
+    /// so when more is still to come below.
     pub fn go_bottom(&mut self, viewport_height: u16) {
-        if self.picker_cursor.is_some() {
+        let last = self.lines.len().saturating_sub(1);
+        if self.is_placement() {
+            self.placement_jump_to(last, viewport_height);
+        } else if self.is_visual() {
+            self.visual_jump_to(last, viewport_height);
+        } else if self.picker_cursor.is_some() {
             self.picker_move(isize::MAX / 2, viewport_height);
+            return;
         } else {
             self.scroll_to_bottom(viewport_height);
         }
+        self.say_if_more_below();
     }
 
     pub const fn toggle_full_width(&mut self) {

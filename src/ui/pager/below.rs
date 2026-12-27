@@ -1,0 +1,494 @@
+//! Lines that arrive below the ones a view shows, as a large file is read. The
+//! view says what it can't know while they do, as one whose older lines are
+//! still to come does ([`super::above`]).
+
+use ratatui::text::Line;
+
+use super::scroll_search::hits_in;
+use super::tall::Inside;
+use super::{DisplayOnly, Hit, PagerView, Search, VisualKind, VisualSelection};
+use crate::ui::markdown::MermaidBlock;
+
+/// What a view has yet to get.
+const LOADING: &str = "the rest is still loading";
+
+/// A view whose file a worker reads.
+#[derive(Debug, Clone)]
+pub struct Loading {
+    /// The load, for the loop to find its view by.
+    pub id: u32,
+    /// Lines are still to come below the last one, which may be the start of
+    /// a longer one.
+    more: bool,
+    /// The view's other side (`m`) is still to come and is the one to show.
+    side: bool,
+    /// Where to go once that is in.
+    wanted: Option<Wanted>,
+    /// What to copy once all the lines are in.
+    copy: Option<Copied>,
+    /// The search has gone to none of its hits yet, since it began before the
+    /// first of them was in.
+    no_hit_yet: bool,
+}
+
+/// What a key or a drag asked to copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Copied {
+    /// The whole view, by `y` or `Y`.
+    Whole(char),
+    /// What `V` or `^v` selects.
+    Selection,
+    /// What the mouse selects.
+    Drag,
+}
+
+/// Where the view goes once what is there is in, if it is still on `from`.
+#[derive(Debug, Clone, Copy)]
+struct Wanted {
+    to: Goal,
+    from: (usize, usize),
+    /// A key asked for it, on the side then shown.
+    asked: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Goal {
+    /// A line and a byte in it.
+    Line(usize, usize),
+    End,
+    /// What the search finds first.
+    Hit,
+}
+
+/// A file's other side, for `m`: its markdown rendered, its JSON laid out.
+pub struct OtherSide {
+    pub lines: Vec<Line<'static>>,
+    pub mermaid_blocks: Vec<MermaidBlock>,
+    pub fold: Option<Box<super::outline::MarkdownFold>>,
+}
+
+impl PagerView {
+    /// Mark an empty view as the one load `id` fills. `side` says whether its
+    /// other side is the one to show.
+    pub const fn start_loading(&mut self, id: u32, side: bool) {
+        self.streaming = true;
+        self.loading = Some(Loading {
+            id,
+            more: true,
+            side,
+            wanted: None,
+            copy: None,
+            no_hit_yet: false,
+        });
+    }
+
+    /// Whether lines are still to come below the last one.
+    pub fn more_below(&self) -> bool {
+        self.loading.as_ref().is_some_and(|loading| loading.more)
+    }
+
+    /// Put `lines` below the view's own, the last of which was only the start
+    /// of `lines`' first if `first_again`. An active search finds its hits in
+    /// `lines` too.
+    pub fn append(&mut self, lines: Vec<Line<'static>>, first_again: bool) {
+        let to_its_end = first_again && self.selects_to_the_end_of_the_last_line();
+        if first_again {
+            self.lines.pop_back();
+        }
+        let (above, tabs) = (self.lines.len(), self.tab_rule());
+        if let Search::Active {
+            query,
+            matches,
+            cursor,
+            ..
+        } = &mut self.search
+        {
+            matches.truncate(matches.partition_point(|hit| hit.line < above));
+            matches.extend(hits_in(&lines, query, tabs).into_iter().map(|hit| Hit {
+                line: hit.line + above,
+                ..hit
+            }));
+            *cursor = (*cursor).min(matches.len().saturating_sub(1));
+        }
+        self.lines.extend(lines);
+        if to_its_end && let Some(sel) = self.visual {
+            let end = self.placement_row_len(sel.cursor).saturating_sub(1);
+            self.visual = Some(VisualSelection {
+                cursor_col: end,
+                ..sel
+            });
+        }
+        self.keep_n_near_the_reader();
+        self.go_on_to_what_is_wanted();
+    }
+
+    /// Whether the mouse selects to the last character of the last line, or
+    /// past it.
+    fn selects_to_the_end_of_the_last_line(&self) -> bool {
+        let Some(sel) = self.visual.filter(|sel| sel.kind == VisualKind::Char) else {
+            return false;
+        };
+        sel.cursor + 1 == self.lines.len()
+            && sel.cursor_col + 1 >= self.placement_row_len(sel.cursor)
+    }
+
+    /// All the lines are in.
+    pub fn no_more_below(&mut self) {
+        self.streaming = false;
+        if let Some(loading) = &mut self.loading {
+            loading.more = false;
+        }
+        if self.flash.as_deref().is_some_and(|f| f.ends_with(LOADING)) {
+            self.flash = None;
+        }
+        self.go_on_to_what_is_wanted();
+        let found_none =
+            matches!(&self.search, Search::Active { matches, .. } if matches.is_empty());
+        if found_none {
+            self.cancel_search();
+            let said = self.nothing_found();
+            self.flash.get_or_insert(said);
+        }
+        self.copy_due = self.loading.as_mut().and_then(|l| l.copy.take());
+    }
+
+    /// The rest isn't coming, so what waits for it doesn't happen.
+    pub const fn wait_no_more(&mut self) {
+        if let Some(loading) = &mut self.loading {
+            loading.wanted = None;
+            loading.copy = None;
+        }
+    }
+
+    /// A last line, for display only, that says why the text ends there.
+    pub fn say_it_ends_here(&mut self, why: Line<'static>) {
+        for line in [Line::from(""), why] {
+            self.display_only.add_line(self.lines.len());
+            self.lines.push_back(line);
+        }
+    }
+
+    /// The view's other side is in. It is shown if it was the one asked for
+    /// and the user has done nothing with this one yet.
+    pub fn add_other_side(&mut self, side: OtherSide) {
+        self.alt_lines = Some(side.lines);
+        self.markdown_rendered = false;
+        self.mermaid_blocks = side.mermaid_blocks;
+        self.md_fold = side.fold;
+        let Some(loading) = &mut self.loading else {
+            return;
+        };
+        if !std::mem::take(&mut loading.side) {
+            return;
+        }
+        let wanted = loading.wanted;
+        let from = wanted.map_or((0, 0), |wanted| wanted.from);
+        let on_a_line = |w: &Wanted| w.asked && matches!(w.to, Goal::Line(..));
+        let untouched = self.top_place() == from
+            && !wanted.as_ref().is_some_and(on_a_line)
+            && self.visual.is_none()
+            && self.placement.is_none()
+            && self.jump_buf.is_none()
+            && matches!(self.search, Search::Off);
+        if untouched {
+            self.toggle_markdown();
+            // The source wasn't visited: `m` goes to the same part of it.
+            self.saved_alt_scroll = None;
+            if let Some(wanted) = wanted {
+                self.want(wanted.to, wanted.asked);
+            }
+        } else {
+            self.flash = Some("the laid-out view is in: press m".to_owned());
+        }
+        self.go_on_to_what_is_wanted();
+    }
+
+    /// The other side isn't coming.
+    pub fn no_other_side(&mut self) {
+        if let Some(loading) = &mut self.loading {
+            loading.side = false;
+        }
+        self.go_on_to_what_is_wanted();
+    }
+
+    /// Give the lines from `from` on, of the file's own text or its `other`
+    /// side, their colours. Whether one of them is on the screen.
+    pub fn colour(&mut self, other: bool, from: usize, lines: Vec<Line<'static>>) -> bool {
+        let to = from + lines.len();
+        if other != self.markdown_rendered && self.alt_lines.is_some() {
+            let hidden = self.alt_lines.iter_mut().flatten().skip(from);
+            hidden.zip(lines).for_each(|(line, new)| *line = new);
+            return false;
+        }
+        let shown = self.lines.iter_mut().skip(from);
+        shown.zip(lines).for_each(|(line, new)| *line = new);
+        // A line takes a row at least.
+        let last = self.scroll + usize::from(self.last_viewport_h.get());
+        from <= last && to > self.scroll
+    }
+
+    /// Open on line `line`, from 0, once it is in: at once if all is.
+    pub fn open_at(&mut self, line: usize) {
+        self.want(Goal::Line(line, 0), false);
+        self.go_on_to_what_is_wanted();
+    }
+
+    /// Open on `place`, a line and a byte in it, once it is in, or on the end if
+    /// that comes first.
+    pub fn open_at_place(&mut self, (line, byte): (usize, usize)) {
+        if self.loading.is_some() {
+            self.want(Goal::Line(line, byte), false);
+            self.go_on_to_what_is_wanted();
+        } else {
+            self.go_to_place(line, byte);
+        }
+    }
+
+    fn go_to_place(&mut self, line: usize, byte: usize) {
+        self.go_to_line(line);
+        if byte > 0 && self.scroll == line {
+            self.inside = Some(Inside {
+                line,
+                byte,
+                columns: 0,
+            });
+            self.settle_inside();
+        }
+    }
+
+    fn want(&mut self, to: Goal, asked: bool) {
+        let from = self.top_place();
+        match &mut self.loading {
+            Some(loading) => loading.wanted = Some(Wanted { to, from, asked }),
+            None => {
+                if let Goal::Line(line, _) = to {
+                    self.scroll = line;
+                }
+            }
+        }
+    }
+
+    /// The user did something here, so the view stays with it. A copy of what
+    /// they had selected isn't of what they select now.
+    pub(super) const fn stop_wanting(&mut self) {
+        if let Some(loading) = &mut self.loading {
+            loading.wanted = None;
+            if !matches!(loading.copy, Some(Copied::Whole(_))) {
+                loading.copy = None;
+            }
+        }
+    }
+
+    /// The line the reader is on, or is still to be put on.
+    pub fn reading_line(&self) -> usize {
+        self.reading_place().0
+    }
+
+    /// That line, and the byte in it that is on the top row.
+    pub(super) fn reading_place(&self) -> (usize, usize) {
+        match self.wanted() {
+            Some(Goal::Line(line, byte)) => (line, byte),
+            _ => self.top_place(),
+        }
+    }
+
+    /// Whether the view shows its other side, or will once that is in.
+    pub(super) fn is_on_its_other_side(&self) -> bool {
+        self.markdown_rendered || self.loading.as_ref().is_some_and(|loading| loading.side)
+    }
+
+    /// Where to go on to, unless the user went somewhere else meanwhile. A
+    /// selection's end stays where it is when the view scrolls.
+    fn wanted(&self) -> Option<Goal> {
+        let wanted = self.loading.as_ref()?.wanted?;
+        let selects = self.visual.is_some() || self.placement.is_some();
+        (selects || wanted.from == self.top_place()).then_some(wanted.to)
+    }
+
+    /// Until the search has gone to a hit, `n` goes to the one nearest to the
+    /// reader.
+    fn keep_n_near_the_reader(&mut self) {
+        if self.loading.as_ref().is_some_and(|l| l.no_hit_yet) {
+            self.put_search_before_the_reader();
+        }
+    }
+
+    /// The search went to one of its hits.
+    pub(super) const fn has_gone_to_a_hit(&mut self) {
+        if let Some(loading) = &mut self.loading {
+            loading.no_hit_yet = false;
+        }
+    }
+
+    /// Go on with a search that found nothing in the lines there are, if more
+    /// are to come. Whether they are.
+    pub(super) fn search_goes_on(&mut self) -> bool {
+        if !self.more_below() {
+            return false;
+        }
+        self.want(Goal::Hit, true);
+        if let Some(loading) = &mut self.loading {
+            loading.no_hit_yet = true;
+        }
+        true
+    }
+
+    fn go_on_to_what_is_wanted(&mut self) {
+        let Some(loading) = &self.loading else { return };
+        let more = loading.more;
+        let asked = loading.wanted.is_some_and(|wanted| wanted.asked);
+        // Where the reader was is a line of the side still to come.
+        if loading.side && !asked {
+            return;
+        }
+        match self.wanted() {
+            Some(Goal::Line(line, byte)) => {
+                // With a screen of lines below it, it can be the top one.
+                let height = usize::from(self.last_viewport_h.get()).max(100);
+                if more && self.lines.len() <= line + height {
+                    return;
+                }
+                self.go_to_place(line, byte);
+            }
+            Some(Goal::End) if more => return,
+            Some(Goal::End) => self.go_to_the_last_line(),
+            Some(Goal::Hit) => {
+                let Search::Active {
+                    matches, backward, ..
+                } = &self.search
+                else {
+                    self.forget_what_is_wanted();
+                    return;
+                };
+                // Backward, the first hit is the last of them all.
+                if more && (matches.is_empty() || *backward) {
+                    return;
+                }
+                if !matches.is_empty() {
+                    self.go_to_the_first_hit(self.height_or_a_guess());
+                    if self.flash.as_deref().is_some_and(|f| f.ends_with(LOADING)) {
+                        self.flash = None;
+                    }
+                }
+            }
+            None => {}
+        }
+        self.forget_what_is_wanted();
+    }
+
+    const fn forget_what_is_wanted(&mut self) {
+        if let Some(loading) = &mut self.loading {
+            loading.wanted = None;
+        }
+    }
+
+    /// What `G` goes on to: the cursor or the selection's end on the last line,
+    /// or the view at its bottom.
+    fn go_to_the_last_line(&mut self) {
+        let (last, height) = (self.lines.len().saturating_sub(1), self.height_or_a_guess());
+        if self.placement.is_some() {
+            self.put_placement_on(last, height);
+        } else if self.visual.is_some() {
+            self.put_selection_end_on(last, height);
+        } else {
+            self.scroll_to_bottom_auto();
+        }
+    }
+
+    /// Say, after going to the bottom, that it isn't the last of it, and go on
+    /// to the end once that has come.
+    pub(super) fn say_if_more_below(&mut self) {
+        if self.more_below() {
+            self.flash = Some(format!("the end so far: {LOADING}"));
+            self.want(Goal::End, true);
+        }
+    }
+
+    /// Whether what `key` does has to wait for lines still to come, below or
+    /// above, which it then says: it takes the whole view.
+    pub fn waits_for_the_rest(&mut self, key: &str) -> bool {
+        if self.more_below() {
+            self.flash = Some(format!("{key} waits: {LOADING}"));
+            return true;
+        }
+        self.waits_for_the_first_line(key)
+    }
+
+    /// Go to line `line`, from 0, for `:N`; if it isn't in yet, say so and go
+    /// there once it is.
+    pub fn jump_to_line(&mut self, line: usize) {
+        if line < self.lines.len() || !self.more_below() {
+            self.stop_wanting();
+            self.go_to_line(line);
+        } else {
+            self.flash = Some(format!(":{} waits: {LOADING}", line + 1));
+        }
+        // With less than a screen below it, it isn't the top line yet.
+        if self.more_below() && self.scroll != line {
+            self.want(Goal::Line(line, 0), true);
+        }
+    }
+
+    /// Whether a copy has to wait for lines still to come, which it then says.
+    /// Once they are in, [`Self::copy_due`] is `what`. A selection waits if it
+    /// is to go on to the end, or has the last line in, which may be only the
+    /// start of one.
+    pub fn copy_waits(&mut self, what: Copied) -> bool {
+        let waits = match what {
+            Copied::Whole(key) => self.waits_for_the_rest(key.encode_utf8(&mut [0; 4])),
+            Copied::Selection | Copied::Drag => {
+                let last = self.lines.len().saturating_sub(1);
+                let to_the_end = matches!(
+                    self.loading.as_ref().and_then(|loading| loading.wanted),
+                    Some(Wanted { to: Goal::End, .. })
+                );
+                let has_last = |v: VisualSelection| v.anchor.max(v.cursor) >= last;
+                self.visual.is_some_and(|v| to_the_end || has_last(v))
+                    && self.more_below()
+                    && self.waits_for_the_rest(if what == Copied::Drag {
+                        "the copy"
+                    } else {
+                        "y"
+                    })
+            }
+        };
+        if waits && let Some(loading) = &mut self.loading {
+            loading.copy = Some(what);
+        }
+        waits
+    }
+
+    /// Put the reader where they were in `old`, the same file as it was.
+    pub fn go_on_from(&mut self, old: &Self) {
+        let last = self.lines.len().saturating_sub(1);
+        self.scroll = old.reading_line().min(last);
+        self.inside = old.inside.filter(|inside| inside.line == self.scroll);
+        self.settle_inside();
+    }
+
+    /// What a search that found nothing says.
+    pub fn nothing_found(&self) -> String {
+        if self.more_below() {
+            format!("no matches so far: {LOADING}")
+        } else if self.more_above {
+            "no matches so far: older lines are still loading".to_owned()
+        } else {
+            "no matches".to_owned()
+        }
+    }
+
+    /// Show `other` here in place of what the view has, which turned out not
+    /// to be text.
+    pub fn show_instead(&mut self, other: Self) {
+        self.title = other.title;
+        self.lines = other.lines;
+        self.source_path = other.source_path;
+        self.display_only = DisplayOnly::default();
+        self.scroll_to_top();
+        self.cancel_search();
+        self.cancel_visual();
+        self.cancel_placement();
+        self.no_other_side();
+        self.no_more_below();
+    }
+}

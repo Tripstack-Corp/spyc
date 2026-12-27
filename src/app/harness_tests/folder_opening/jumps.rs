@@ -436,6 +436,37 @@ fn a_column_b_that_never_opens_puts_back_what_was_there() {
     }
 }
 
+/// A preview still being read when `b` opens over it is whole once `b` is given
+/// up.
+#[test]
+fn a_preview_that_loads_under_a_column_b_is_whole_when_it_is_put_back() {
+    with_loop(|on| {
+        const LINES: usize = 20_000;
+        let (other, z) = (on.other(), on.here.join("z.txt"));
+        std::fs::write(&z, "a line of a long file\n".repeat(LINES)).unwrap();
+        on.on(&z);
+        let file = ReadWatch::holding(&z);
+        on.ctrl('s');
+        on.keys("|");
+        file.until_held();
+        let folder = ReadWatch::holding(&other);
+        open_b(on, &other);
+        assert!(on.app.view.project().right_pager.is_none(), "premise");
+        file.let_go();
+        crate::patience::until("the file to be in", Duration::from_millis(1), || {
+            on.pass();
+            on.app.runtime.project().file_loads.is_empty()
+        });
+        on.press(KeyCode::Esc);
+        land_all(on);
+        drop(folder);
+        let view = on.app.view.project().right_pager.as_ref();
+        let view = view.expect("the preview is back");
+        assert_eq!(view.lines.len(), LINES);
+        assert!(view.loading.is_none() && !view.streaming);
+    });
+}
+
 /// A project nobody has looked at yet has no rows: what is typed as the user
 /// comes to it is for the folder it shows.
 #[test]

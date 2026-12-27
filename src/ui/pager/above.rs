@@ -11,8 +11,9 @@
 use ratatui::text::Line;
 
 use super::layout::partition_lines_static;
-use super::scroll_search::matching_lines;
-use super::{DisplayOnly, PagerView, Search};
+use super::scroll_search::hits_in;
+use super::tall::Inside;
+use super::{DisplayOnly, Hit, PagerView, Search};
 use crate::ui::markdown::MermaidBlock;
 
 /// What going to the top says while lines are still to come above it.
@@ -21,11 +22,11 @@ const MORE_ABOVE: &str = "the top so far: older lines are still loading";
 /// What a view with nothing in it yet says while lines are still to come.
 const NOTHING_YET: &str = "nothing yet: still loading older lines";
 
-/// Where the user is in a view: the line on the top row, both ends of a
+/// Where the user is in a view: the top row's line and byte, both ends of a
 /// selection or the cursor placed for one, and the search hit they are at.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Place {
-    scroll: usize,
+    top: (usize, usize),
     selection: Option<((usize, usize), (usize, usize))>,
     cursor: Option<(usize, usize)>,
     hit: Option<usize>,
@@ -54,6 +55,7 @@ impl PagerView {
         debug_assert!(self.picker_cursor.is_none());
         let n = lines.len();
         let top = self.top_line();
+        let inside = self.inside.filter(|inside| inside.line == self.scroll);
         let short = top.is_some() && self.leaves_rows_free();
         let to_the_top = self.is_going_to_the_top();
         let tabs = self.tab_rule();
@@ -64,9 +66,12 @@ impl PagerView {
             ..
         } = &mut self.search
         {
-            let mut all = matching_lines(&lines, query, tabs);
+            let mut all = hits_in(&lines, query, tabs);
             *cursor += all.len();
-            all.extend(matches.iter().map(|line| line + n));
+            all.extend(matches.iter().map(|hit| Hit {
+                line: hit.line + n,
+                ..*hit
+            }));
             *matches = all;
         }
         self.lines.reserve(n);
@@ -88,6 +93,10 @@ impl PagerView {
         if let Some(top) = top {
             self.put_on_top_row(top + n);
         }
+        self.inside = inside.map(|inside| Inside {
+            line: inside.line + n,
+            ..inside
+        });
         if short {
             self.scroll_to_bottom(self.last_viewport_h.get());
             // Away from the top the footer has no more to say of what is
@@ -105,7 +114,7 @@ impl PagerView {
 
     fn place(&self) -> Place {
         Place {
-            scroll: self.scroll,
+            top: self.top_place(),
             selection: self
                 .visual
                 .map(|v| ((v.anchor, v.anchor_col), (v.cursor, v.cursor_col))),
@@ -189,10 +198,10 @@ impl PagerView {
     }
 
     /// Whether what `key` does has to wait for the first lines of a view being
-    /// filled, or for those still to come above, which it then says: it takes
-    /// the whole view, or counts from its first line.
-    pub fn waits_for_the_rest(&mut self, key: &str) -> bool {
-        let why = if self.streaming && self.lines.is_empty() {
+    /// filled, or for those still to come above, which it then says: it counts
+    /// from the view's first line. A file's own last lines don't keep it.
+    pub fn waits_for_the_first_line(&mut self, key: &str) -> bool {
+        let why = if self.streaming && self.lines.is_empty() && !self.more_below() {
             "nothing is here yet"
         } else if self.more_above {
             "older lines are still loading"

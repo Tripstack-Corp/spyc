@@ -2,38 +2,38 @@
 //! clamping + jumps, position indicator, incremental `/` search, and the
 //! whitespace/wrap/markdown toggles. Split from `pager` verbatim.
 
+use std::borrow::Cow;
+
 use ratatui::text::Line;
 
-use super::{Mount, PagerView, Search, VisualKind};
+use super::{Hit, Mount, PagerView, Search, VisualKind};
 
-use super::layout::{partition_lines_static, visual_rows_capped};
+use super::layout::partition_lines_static;
 use super::tabs::TabRule;
-
-/// The document's bottom in a viewport ([`PagerView::content_end`]).
-#[derive(Clone, Copy)]
-struct ContentEnd {
-    /// The greatest scroll that pins the last line to the bottom row.
-    /// [`PagerView::scroll_max`] adds the end marker's row to it.
-    scroll: usize,
-    /// The document takes the whole viewport there, so the `[EOF]` / `~` end
-    /// marker has no spare row.
-    fills: bool,
-}
+use super::tall::{is_boundary, text_len};
 
 /// The footer prompt sigil for a search's direction: `?` backward, `/` forward.
 const fn search_sigil(backward: bool) -> char {
     if backward { '?' } else { '/' }
 }
 
-/// The indices of the `lines` a search for `query` finds, in order. Where tabs
-/// reach to a stop, as in a file, the spaces drawn for one are found too.
-pub(super) fn matching_lines<'a>(
+/// The bytes past which every place a search finds in a line is a hit of its
+/// own, not the line as one: a longer line can be taller than the screen.
+pub(super) const LONG_LINE: usize = 1024;
+
+/// A place found in the part of a line that shows, in bytes, and whether it is
+/// the current one.
+pub(super) type Shown = ((usize, usize), bool);
+
+/// What a search for `query` finds in `lines`, in order. Where tabs reach to a
+/// stop, as in a file, the spaces drawn for one are found too.
+pub(super) fn hits_in<'a>(
     lines: impl IntoIterator<Item = &'a Line<'static>>,
     query: &str,
     rule: TabRule,
-) -> Vec<usize> {
+) -> Vec<Hit> {
     let needle = query.to_lowercase();
-    let spaces_too = rule.stops.is_some() && needle.contains(' ');
+    let spaces_too = rule.stops.is_some() && needle.contains(' ') && !needle.contains('\t');
     // Reuse one plain-text scratch buffer across the whole buffer rather
     // than allocating a fresh `line_plain_text` String per line. (The
     // lowercase still allocates once per line — `to_lowercase` is kept
@@ -41,22 +41,75 @@ pub(super) fn matching_lines<'a>(
     // per line instead of 2, which matters on a large file pager where a
     // single search commit scans every line.)
     let mut plain = String::new();
-    lines
-        .into_iter()
-        .enumerate()
-        .filter(|(_, line)| {
-            #[cfg(test)]
-            super::layout::text_read::copied(line);
-            plain.clear();
-            for span in &line.spans {
-                plain.push_str(&span.content);
+    let mut hits = Vec::new();
+    for (line, text) in lines.into_iter().enumerate() {
+        #[cfg(test)]
+        super::layout::text_read::copied(text);
+        plain.clear();
+        for span in &text.spans {
+            plain.push_str(&span.content);
+        }
+        let tabs = (spaces_too && plain.contains('\t')).then(|| rule.of(text));
+        let searched = tabs.map_or(Cow::Borrowed(&*plain), |tabs| tabs.laid_out(&plain));
+        let lower = searched.to_lowercase();
+        if plain.len() <= LONG_LINE || needle.is_empty() {
+            if lower.contains(&needle) {
+                let bytes = (0, 0);
+                hits.push(Hit { line, bytes });
             }
-            let found = |text: &str| text.to_lowercase().contains(&needle);
-            found(&plain)
-                || (spaces_too && plain.contains('\t') && found(&rule.of(line).laid_out(&plain)))
-        })
-        .map(|(i, _)| i)
+            continue;
+        }
+        let found = lower.match_indices(&needle).map(|(at, _)| at);
+        let mut places = in_the_original(&searched, &lower, found, needle.len());
+        if let Some(tabs) = tabs {
+            places = tabs.in_the_tabbed(&plain, &places);
+        }
+        hits.extend(places.into_iter().map(|bytes| Hit { line, bytes }));
+    }
+    hits
+}
+
+/// The bytes of `plain` that `len` bytes at each place of `found` in `lower`,
+/// its lower case, came from. A few letters take more or fewer bytes in lower
+/// case.
+fn in_the_original(
+    plain: &str,
+    lower: &str,
+    found: impl Iterator<Item = usize>,
+    len: usize,
+) -> Vec<(usize, usize)> {
+    if plain.is_ascii() {
+        return found.map(|at| (at, at + len)).collect();
+    }
+    let mut chars = plain.chars();
+    let (mut at, mut lowered) = (0, 0);
+    // The end of the character of `plain` that byte `to` of `lower` is in or
+    // starts.
+    let mut upto = |to: usize| {
+        while lowered < to {
+            let Some(c) = chars.next() else { break };
+            at += c.len_utf8();
+            lowered += c.to_lowercase().map(char::len_utf8).sum::<usize>();
+        }
+        at
+    };
+    debug_assert!(lower.len() >= len);
+    found
+        .map(|start| (upto(start), upto(start + len)))
         .collect()
+}
+
+impl Hit {
+    /// The line and the byte in it to go to.
+    const fn place(&self) -> (usize, usize) {
+        (self.line, self.bytes.0)
+    }
+
+    /// Whether `line` can have the hit where it says, once its text changed.
+    pub(super) fn is_in(&self, line: &Line<'_>) -> bool {
+        let (from, to) = self.bytes;
+        to <= text_len(line) && is_boundary(line, from) && is_boundary(line, to)
+    }
 }
 
 impl PagerView {
@@ -85,6 +138,7 @@ impl PagerView {
         let Some(alt) = self.alt_lines.take() else {
             return false;
         };
+        self.inside = None;
         let old_scroll = self.scroll;
         let old_total = self.lines.len();
         let new_total = alt.len();
@@ -109,6 +163,8 @@ impl PagerView {
         let max_index = new_total.saturating_sub(1);
         self.scroll = restored.min(max_index);
         self.saved_alt_scroll = Some(old_scroll);
+        // The two sides have other text, and so other hits.
+        self.find_matches_again();
         true
     }
 
@@ -145,55 +201,17 @@ impl PagerView {
                 viewport_height,
             );
         }
-        self.end_scroll(self.content_end(viewport_height))
+        self.end_in(viewport_height, self.wants_marker_row())
+            .place
+            .0
     }
 
-    /// The greatest scroll, given where the content ends: one row past it when
-    /// the content leaves no spare row for the `[EOF]` / `~` end marker, so the
-    /// marker is reachable (the doc scrolls one row past the last line, like
-    /// vim/less). Not while streaming (no marker yet) or when `[EOF]` is
+    /// Whether the document scrolls one row past its end when it leaves no
+    /// spare row for the `[EOF]` / `~` end marker, so the marker is reachable
+    /// (like vim/less). Not while streaming (no marker yet) or when `[EOF]` is
     /// already a content line.
-    ///
-    /// `fills`, not `scroll > 0`: the scroll is 0 both for a doc shorter than
-    /// the viewport (spare row, marker renders unaided) and for one that fills
-    /// it exactly (no spare row, and no reservation to make one).
-    const fn end_scroll(&self, end: ContentEnd) -> usize {
-        if end.fills && !self.streaming && !self.eof_in_content {
-            end.scroll.saturating_add(1)
-        } else {
-            end.scroll
-        }
-    }
-
-    /// Where the content is pinned to the bottom of the viewport. Wrap-aware,
-    /// and it walks from the end, so it measures one viewport of rows and not
-    /// the document.
-    fn content_end(&self, viewport_height: u16) -> ContentEnd {
-        let vh = viewport_height as usize;
-        let body_w = self.last_body_w.get() as usize;
-        if !self.wrap || body_w == 0 || vh == 0 {
-            return ContentEnd {
-                scroll: self.lines.len().saturating_sub(vh),
-                fills: vh > 0 && self.lines.len() >= vh,
-            };
-        }
-        // The first line from the end whose rows, with those below it, reach
-        // the viewport's height is the greatest scroll that still shows the
-        // last line: drawn from there, the viewport ends at the document's end.
-        let mut acc = 0usize;
-        for (i, line) in self.lines.iter().enumerate().rev() {
-            acc += visual_rows_capped(line, body_w, self.tabs(line), vh - acc);
-            if acc >= vh {
-                return ContentEnd {
-                    scroll: i,
-                    fills: true,
-                };
-            }
-        }
-        ContentEnd {
-            scroll: 0,
-            fills: false,
-        }
+    const fn wants_marker_row(&self) -> bool {
+        !self.streaming && !self.eof_in_content
     }
 
     /// Whether the last frame had more rows than the lines take, drawn from the
@@ -202,20 +220,26 @@ impl PagerView {
         let rows = self.last_viewport_h.get();
         // A line takes a row at least, so a long view isn't measured.
         let few = self.lines.len() < usize::from(rows);
-        self.columns <= 1 && few && !self.content_end(rows).fills
+        self.columns <= 1 && few && self.end_in(rows, true).place == (0, 0)
     }
 
     fn clamp_scroll(&mut self, viewport_height: u16) {
-        let max_scroll = self.scroll_max(viewport_height);
-        if self.scroll > max_scroll {
-            self.scroll = max_scroll;
+        if self.columns > 1 {
+            self.scroll = self.scroll.min(self.scroll_max(viewport_height));
+            return;
+        }
+        let end = self.end_in(viewport_height, self.wants_marker_row());
+        if self.top_place() > end.place {
+            self.put_on_top(end.place);
         }
     }
 
     pub fn scroll_by(&mut self, delta: i32, viewport_height: u16) {
-        let current = self.scroll as i64;
-        let new = (current + i64::from(delta)).max(0);
-        self.scroll = usize::try_from(new).unwrap_or(usize::MAX);
+        // The wheel moves the view under a selection, not the selection.
+        if !self.is_visual() {
+            self.stop_wanting();
+        }
+        self.step(delta, viewport_height);
         self.clamp_scroll(viewport_height);
     }
 
@@ -228,18 +252,33 @@ impl PagerView {
     /// select on the marker row, so a drag held past the bottom scrolled into
     /// empty space and showed a `~`.
     pub fn scroll_by_within_content(&mut self, delta: i32, viewport_height: u16) {
-        let max = self.content_end(viewport_height).scroll;
-        let current = self.scroll as i64;
-        let new = (current + i64::from(delta)).clamp(0, max as i64);
-        self.scroll = usize::try_from(new).unwrap_or(0);
+        self.step(delta, viewport_height);
+        let end = self.end_in(viewport_height, false);
+        if self.top_place() > end.place {
+            self.put_on_top(end.place);
+        }
     }
 
     pub const fn scroll_to_top(&mut self) {
         self.scroll = 0;
+        self.inside = None;
     }
 
     pub fn scroll_to_bottom(&mut self, viewport_height: u16) {
-        self.scroll = self.scroll_max(viewport_height);
+        if self.columns > 1 {
+            self.scroll = self.scroll_max(viewport_height);
+            return;
+        }
+        let end = self.end_in(viewport_height, self.wants_marker_row());
+        self.put_on_top(end.place);
+    }
+
+    /// Put the start of line `line`, from 0, on the top row, or the document's
+    /// end on the last one if that comes first.
+    pub fn go_to_line(&mut self, line: usize) {
+        self.scroll = line;
+        self.inside = None;
+        self.clamp_scroll_auto();
     }
 
     /// Scroll-to-bottom using the viewport height the most recent
@@ -251,9 +290,8 @@ impl PagerView {
     /// frame that learns the real height puts the tail there before it is
     /// shown (`App::render`).
     pub fn scroll_to_bottom_auto(&mut self) {
-        let h = self.last_viewport_h.get();
-        self.scroll_to_bottom(if h == 0 { 40 } else { h });
-        if h == 0 {
+        self.scroll_to_bottom(self.height_or_a_guess());
+        if self.last_viewport_h.get() == 0 {
             self.pending_scroll_to_bottom.set(true);
         }
     }
@@ -267,9 +305,15 @@ impl PagerView {
     /// itself clamp — a stale `scroll` left past the new end renders nothing,
     /// blanking the viewport.
     pub fn clamp_scroll_auto(&mut self) {
-        let h = self.last_viewport_h.get();
-        let h = if h == 0 { 40 } else { h };
-        self.clamp_scroll(h);
+        self.clamp_scroll(self.height_or_a_guess());
+    }
+
+    /// The viewport's height in the last frame, or 40 rows before the first.
+    pub(super) const fn height_or_a_guess(&self) -> u16 {
+        match self.last_viewport_h.get() {
+            0 => 40,
+            height => height,
+        }
     }
 
     /// Greatest scroll offset for a multi-column layout: the longest column
@@ -289,7 +333,7 @@ impl PagerView {
     /// a document that exactly fills the viewport is fully visible *and* has a
     /// reserved end-marker row to scroll into, so the two are no longer the
     /// same question.
-    fn indicator_string(scroll: usize, max_scroll: usize, all_visible: bool) -> String {
+    fn indicator_string(scroll: u128, max_scroll: u128, all_visible: bool) -> String {
         if all_visible {
             return "All".to_string();
         }
@@ -299,7 +343,7 @@ impl PagerView {
         if scroll >= max_scroll {
             return "Bot".to_string();
         }
-        let pct = (scroll as u64 * 100) / max_scroll as u64;
+        let pct = scroll * 100 / max_scroll;
         format!("{pct}%")
     }
 
@@ -312,12 +356,16 @@ impl PagerView {
             // Multi-col scrolls each chunk independently; "all visible" is
             // "the longest chunk fits", which is exactly its scroll_max == 0.
             let max = self.scroll_max(viewport_height);
-            return Self::indicator_string(self.scroll, max, max == 0);
+            return Self::indicator_string(self.scroll as u128, max as u128, max == 0);
         }
         // One walk for both, as this runs on every frame.
-        let end = self.content_end(viewport_height);
-        let all_visible = self.scroll == 0 && end.scroll == 0;
-        Self::indicator_string(self.scroll, self.end_scroll(end), all_visible)
+        let end = self.end_in(viewport_height, self.wants_marker_row());
+        let top = self.top_place();
+        Self::indicator_string(
+            self.depth(top),
+            self.depth(end.place),
+            top == (0, 0) && end.all_fits,
+        )
     }
 
     /// Like [`Self::position_indicator`] but for a multi-column layout whose
@@ -330,7 +378,7 @@ impl PagerView {
         viewport_height: u16,
     ) -> String {
         let max = Self::multi_col_max_scroll(chunks, viewport_height);
-        Self::indicator_string(self.scroll, max, max == 0)
+        Self::indicator_string(self.scroll as u128, max as u128, max == 0)
     }
 
     // ---- Search ----------------------------------------------------------
@@ -381,7 +429,8 @@ impl PagerView {
     /// Commit the typed query: find matching lines, then jump to the match
     /// nearest the current scroll in the search's direction (forward → first
     /// at/below, backward → first at/above; each wraps). No matches → revert
-    /// to Off and return false so the caller can flash.
+    /// to Off, or go on in the lines still to come, and return false so the
+    /// caller can flash.
     pub fn commit_search(&mut self, viewport_height: u16) -> bool {
         let (query, backward) = match std::mem::replace(&mut self.search, Search::Off) {
             Search::Typing { query, backward } => (query, backward),
@@ -393,21 +442,69 @@ impl PagerView {
         if query.is_empty() {
             return true;
         }
-        let matches = matching_lines(&self.lines, &query, self.tab_rule());
-        if matches.is_empty() {
+        let matches = hits_in(&self.lines, &query, self.tab_rule());
+        let found = !matches.is_empty();
+        if !found && !self.search_goes_on() {
             return false;
         }
-        // Land relative to the current scroll, honouring the search direction
-        // (rather than always snapping to the top of the file).
-        let cursor = Self::select_match(&matches, self.scroll, backward);
-        self.scroll_to_match(matches[cursor], viewport_height);
         self.search = Search::Active {
             query,
             matches,
-            cursor,
+            cursor: 0,
             backward,
         };
-        true
+        if found {
+            self.stop_wanting();
+            self.go_to_the_first_hit(viewport_height);
+        }
+        found
+    }
+
+    /// Go to the hit a new search lands on, relative to the current scroll and
+    /// honouring the search's direction (rather than always snapping to the top
+    /// of the file). There is one at least.
+    pub(super) fn go_to_the_first_hit(&mut self, viewport_height: u16) {
+        self.has_gone_to_a_hit();
+        let from = self.top_place();
+        let Search::Active {
+            matches,
+            cursor,
+            backward,
+            ..
+        } = &mut self.search
+        else {
+            return;
+        };
+        let places: Vec<_> = matches.iter().map(Hit::place).collect();
+        *cursor = Self::select_match(&places, from, *backward);
+        let hit = matches[*cursor];
+        self.scroll_to_match(hit, viewport_height);
+    }
+
+    /// Put the search where `n` goes to the hit nearest to the picker's cursor
+    /// or the top of the view, in the search's direction.
+    pub(super) fn put_search_before_the_reader(&mut self) {
+        let from = self.picker_cursor.map_or(self.top_place(), |row| (row, 0));
+        let Search::Active {
+            matches,
+            cursor,
+            backward,
+            ..
+        } = &mut self.search
+        else {
+            return;
+        };
+        if matches.is_empty() {
+            return;
+        }
+        let at = matches.binary_search_by_key(&from, Hit::place);
+        *cursor = at.unwrap_or_else(|next| {
+            if *backward {
+                next % matches.len()
+            } else {
+                next.checked_sub(1).unwrap_or(matches.len() - 1)
+            }
+        });
     }
 
     /// Search the lines again after they were replaced, so `n` and `N` go to
@@ -416,33 +513,16 @@ impl PagerView {
     /// the nearest match in the search's direction. With no match left the
     /// search ends.
     pub fn find_matches_again(&mut self) {
-        let Search::Active {
-            query, backward, ..
-        } = &self.search
-        else {
+        let rule = self.tab_rule();
+        let Search::Active { query, matches, .. } = &mut self.search else {
             return;
         };
-        let backward = *backward;
-        let found = matching_lines(&self.lines, query, self.tab_rule());
-        if found.is_empty() {
+        *matches = hits_in(&self.lines, query, rule);
+        if matches.is_empty() {
             self.search = Search::Off;
             return;
         }
-        let from = self.picker_cursor.unwrap_or(self.scroll);
-        let at = found.binary_search(&from).unwrap_or_else(|next| {
-            if backward {
-                next % found.len()
-            } else {
-                next.checked_sub(1).unwrap_or(found.len() - 1)
-            }
-        });
-        if let Search::Active {
-            matches, cursor, ..
-        } = &mut self.search
-        {
-            *matches = found;
-            *cursor = at;
-        }
+        self.put_search_before_the_reader();
     }
 
     /// Pick the match-list cursor for a freshly committed search, relative to
@@ -453,7 +533,7 @@ impl PagerView {
     /// `matches` must be sorted ascending and non-empty (`commit_search`
     /// guarantees both — it collects in line order and returns early when
     /// empty).
-    pub(super) fn select_match(matches: &[usize], anchor: usize, backward: bool) -> usize {
+    pub(super) fn select_match<T: Ord + Copy>(matches: &[T], anchor: T, backward: bool) -> usize {
         if backward {
             matches
                 .iter()
@@ -484,8 +564,9 @@ impl PagerView {
         } else {
             *cursor - 1
         };
-        let line_idx = matches[*cursor];
-        self.scroll_to_match(line_idx, viewport_height);
+        let hit = matches[*cursor];
+        self.has_gone_to_a_hit();
+        self.scroll_to_match(hit, viewport_height);
     }
 
     /// True when the active search was initiated backward (`?`).
@@ -536,7 +617,7 @@ impl PagerView {
             matches, cursor, ..
         } = &self.search
         {
-            matches.get(*cursor).copied()
+            matches.get(*cursor).map(|hit| hit.line)
         } else {
             None
         }
@@ -553,7 +634,15 @@ impl PagerView {
     /// chunk minus viewport_h) and every column pins to the bottom
     /// of its chunk, hiding the match. Symptom: `/show` then `n n n`
     /// in the help pager left the view stuck at the bottom.
-    fn scroll_to_match(&mut self, line_idx: usize, viewport_height: u16) {
+    fn scroll_to_match(&mut self, hit: Hit, viewport_height: u16) {
+        let line_idx = hit.line;
+        let rows = usize::from(viewport_height) / 3;
+        if let Some(place) = self.place_showing(line_idx, hit.bytes.0, rows, viewport_height) {
+            self.put_on_top(place);
+            self.clamp_scroll(viewport_height);
+            return;
+        }
+        self.inside = None;
         let third = i64::from(viewport_height) / 3;
         let ncols = self.columns.max(1) as usize;
         let local_idx = if ncols > 1 {
@@ -577,11 +666,44 @@ impl PagerView {
             Search::Active {
                 matches, cursor, ..
             } => (
-                matches.binary_search(&line_idx).is_ok(),
-                matches.get(*cursor) == Some(&line_idx),
+                matches
+                    .binary_search_by_key(&line_idx, |hit| hit.line)
+                    .is_ok(),
+                matches.get(*cursor).is_some_and(|hit| hit.line == line_idx),
             ),
             _ => (false, false),
         }
+    }
+
+    /// The places a search found in the long line `line` that start in its
+    /// `shown` bytes, counted from the first of those. `None` for a line that
+    /// is one hit, or none.
+    pub(super) fn hits_shown(
+        &self,
+        line: usize,
+        shown: std::ops::Range<usize>,
+    ) -> Option<Vec<Shown>> {
+        let Search::Active {
+            matches, cursor, ..
+        } = &self.search
+        else {
+            return None;
+        };
+        let first = matches.partition_point(|hit| hit.place() < (line, shown.start));
+        let of_line = |hit: Option<&Hit>| hit.is_some_and(|h| h.line == line && h.bytes.1 > 0);
+        let before = first.checked_sub(1).and_then(|i| matches.get(i));
+        if !of_line(before) && !of_line(matches.get(first)) {
+            return None;
+        }
+        let hits = matches[first..].iter().enumerate();
+        let hits = hits.take_while(|(_, hit)| hit.line == line && hit.bytes.0 < shown.end);
+        Some(
+            hits.map(|(i, hit)| {
+                let (from, to) = hit.bytes;
+                ((from - shown.start, to - shown.start), first + i == *cursor)
+            })
+            .collect(),
+        )
     }
 
     /// Whether a search has marked the lines it hit.
@@ -651,6 +773,14 @@ impl PagerView {
             Search::Off => self.top_so_far().map(str::to_owned),
             Search::Typing { query, backward } => {
                 Some(format!("{}{query}_", search_sigil(*backward)))
+            }
+            Search::Active {
+                query,
+                matches,
+                backward,
+                ..
+            } if matches.is_empty() => {
+                Some(format!("{}{query}  0 so far", search_sigil(*backward)))
             }
             Search::Active {
                 query,

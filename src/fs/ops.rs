@@ -1,7 +1,7 @@
 //! File-system operations, pure Rust: both the *mutating* ops
 //! (`copy_tree`/`move_tree`/`remove_tree`/`*_selection_to`/`chmod_add_bits`)
 //! and the read-side *viewer* helpers the file-display path needs
-//! (`read_text`, `format_size`, `file_type_label`, `read_hex_window`).
+//! (`format_size`, `file_type_label`, `read_hex_window`).
 //! The *styling* of the hex window into pager lines lives in the UI layer
 //! ([`crate::ui::hex`]) — `fs` reads bytes, `ui` paints them.
 //!
@@ -22,128 +22,14 @@ use super::atomic;
 use apart::There;
 use std::fs;
 use std::io;
-use std::io::BufRead as _;
-use std::io::Read as _;
-use std::io::Seek as _;
 use std::path::Path;
 use std::path::PathBuf;
 
-/// Soft cap above which the in-app pager loads only the first
-/// `MAX_PAGER_LINES` lines of a file instead of the whole content.
-/// Files past this cap will also skip syntect highlighting (it's
-/// the dominant memory amplifier — every token allocates a styled
-/// span). The user can press `p` in the pager to hand the file
-/// off to `$PAGER` (less, by default) which mmap's huge files
-/// efficiently.
-pub const MAX_PAGER_BYTES: u64 = 5 * 1024 * 1024;
-
-/// Hard cap on the line count we load when a file is past
-/// `MAX_PAGER_BYTES`. 5000 is enough to glance at a header / spot-
-/// check / find a pattern; full traversal of huge files belongs
-/// in `$PAGER`.
-pub const MAX_PAGER_LINES: usize = 5000;
-
-/// A text file as the pager shows it.
-pub struct FileText {
-    /// What was read, with U+FFFD in place of bytes that aren't UTF-8.
-    pub text: String,
-    /// The file goes on past what was read.
-    pub truncated: bool,
-    /// Some bytes weren't UTF-8, so `text` isn't what the file holds.
-    pub not_utf8: bool,
-}
-
-/// Read `path`, a file of `size` bytes that `shell::looks_like_text`, as text:
-/// all of it up to `MAX_PAGER_BYTES`, else what [`read_truncated`] takes.
-/// `None` when it is binary after all: not UTF-8, and with a NUL past the part
-/// `looks_like_text` read, or UTF-16 by its byte-order mark, which has no NUL
-/// when none of its text is ASCII.
-///
-/// U+FFFD goes where `:grep` and the git views put it, and never takes a
-/// newline, so a line has one number in all of them.
-pub fn read_text(path: &Path, size: u64) -> io::Result<Option<FileText>> {
-    let (mut bytes, truncated) = if size > MAX_PAGER_BYTES {
-        let (bytes, _, truncated) = read_truncated(path, MAX_PAGER_LINES)?;
-        (bytes, truncated)
-    } else {
-        (fs::read(path)?, false)
-    };
-    if truncated {
-        drop_cut_character(path, &mut bytes)?;
-    }
-    let (text, not_utf8) = match String::from_utf8(bytes) {
-        Ok(text) => (text, false),
-        Err(e) if e.as_bytes().contains(&0) || is_utf16(e.as_bytes()) => return Ok(None),
-        Err(e) => (String::from_utf8_lossy_owned(e.into_bytes()), true),
-    };
-    Ok(Some(FileText {
-        text,
-        truncated,
-        not_utf8,
-    }))
-}
-
-/// Whether `bytes` start with UTF-16's byte-order mark, in either order.
-fn is_utf16(bytes: &[u8]) -> bool {
-    bytes.starts_with(b"\xff\xfe") || bytes.starts_with(b"\xfe\xff")
-}
-
-/// Drop the UTF-8 character that `bytes`, the start of the file `path`, end
-/// partway through, as a read cut at a byte count can. An odd byte that only
-/// looks like the start of one stays: what follows it in the file tells.
-fn drop_cut_character(path: &Path, bytes: &mut Vec<u8>) -> io::Result<()> {
-    // The longest character is four bytes, so a cut one is at most three.
-    let cut = (1..=bytes.len().min(3)).find(|n| {
-        std::str::from_utf8(&bytes[bytes.len() - n..])
-            .is_err_and(|e| e.valid_up_to() == 0 && e.error_len().is_none())
-    });
-    let Some(n) = cut else { return Ok(()) };
-    let start = bytes.len() - n;
-    let mut character = bytes[start..].to_vec();
-    let mut file = fs::File::open(path)?;
-    file.seek(io::SeekFrom::Start(bytes.len() as u64))?;
-    file.take(3).read_to_end(&mut character)?;
-    if std::str::from_utf8(&character).map_or_else(|e| e.valid_up_to() > 0, |_| true) {
-        bytes.truncate(start);
-    }
-    Ok(())
-}
-
-/// Read at most the first `max_lines` lines **or** `MAX_PAGER_BYTES` bytes of
-/// `path`, whichever comes first. Returns `(content, total_lines_read,
-/// truncated)`; `truncated` is true if either cap was hit before EOF (callers
-/// use it to decide whether to skip syntect and emit a banner row).
-///
-/// The byte cap matters because this is the >`MAX_PAGER_BYTES` huge-file
-/// fallback: `read_until` reads to the next `\n` regardless of size, so a
-/// newline-less or very-long-line file would otherwise be slurped whole into
-/// memory on the UI thread.
-pub fn read_truncated(path: &Path, max_lines: usize) -> io::Result<(Vec<u8>, usize, bool)> {
-    let f = fs::File::open(path)?;
-    let mut reader = io::BufReader::new(f);
-    let mut buf = Vec::new();
-    let mut lines_read = 0usize;
-    while lines_read < max_lines {
-        // Spent the byte budget before the line cap → truncated.
-        if buf.len() as u64 >= MAX_PAGER_BYTES {
-            return Ok((buf, lines_read, true));
-        }
-        // Bound this read by the remaining byte budget so one giant line can't
-        // be read whole; `read_until` on a `Take` stops at the limit.
-        let budget = MAX_PAGER_BYTES - buf.len() as u64;
-        let n = (&mut reader).take(budget).read_until(b'\n', &mut buf)?;
-        if n == 0 {
-            return Ok((buf, lines_read, false));
-        }
-        lines_read += 1;
-    }
-    // We hit the cap. Try to read one more byte to know whether
-    // there's actually more content (truncated == true) or the
-    // file ended exactly at the cap.
-    let mut probe = [0u8; 1];
-    let truncated = matches!(reader.read(&mut probe), Ok(n) if n > 0);
-    Ok((buf, lines_read, truncated))
-}
+/// The most of a file the in-app pager shows, in bytes and in lines: it holds
+/// them all in memory. The rest is for `$PAGER` (`p` in the pager, or `D`
+/// straight away), which reads from disk as it goes.
+pub const MAX_PAGER_BYTES: u64 = 64 * 1024 * 1024;
+pub const MAX_PAGER_LINES: usize = 1_000_000;
 
 /// Remove a path, whether it is a regular file, a symlink, or a directory
 /// tree. Symlinks are never followed — we remove the link, not its target.
@@ -690,75 +576,6 @@ mod tests {
         let (buf, truncated) = read_hex_window(&path, 8).unwrap();
         assert_eq!(buf.len(), 8);
         assert!(truncated);
-    }
-
-    #[test]
-    fn read_truncated_returns_full_content_when_under_cap() {
-        let tmp = tempdir().unwrap();
-        let path = tmp.path().join("small.txt");
-        File::create(&path)
-            .unwrap()
-            .write_all(b"line1\nline2\nline3\n")
-            .unwrap();
-        let (content, lines, truncated) = read_truncated(&path, 100).unwrap();
-        assert_eq!(content, b"line1\nline2\nline3\n");
-        assert_eq!(lines, 3);
-        assert!(!truncated);
-    }
-
-    #[test]
-    fn read_truncated_caps_at_max_lines_and_flags_remainder() {
-        let tmp = tempdir().unwrap();
-        let path = tmp.path().join("big.txt");
-        let mut f = File::create(&path).unwrap();
-        for i in 0..50 {
-            writeln!(f, "line {i}").unwrap();
-        }
-        let (content, lines, truncated) = read_truncated(&path, 10).unwrap();
-        assert_eq!(lines, 10);
-        assert!(
-            truncated,
-            "expected truncated flag for 50-line file capped at 10"
-        );
-        assert_eq!(content.as_slice().lines().count(), 10);
-        assert!(content.starts_with(b"line 0\n"));
-        assert!(content.ends_with(b"line 9\n"));
-    }
-
-    #[test]
-    fn read_truncated_handles_exactly_max_lines() {
-        // File ends exactly at the cap — should NOT be flagged truncated.
-        let tmp = tempdir().unwrap();
-        let path = tmp.path().join("exact.txt");
-        let mut f = File::create(&path).unwrap();
-        for i in 0..5 {
-            writeln!(f, "{i}").unwrap();
-        }
-        let (_, lines, truncated) = read_truncated(&path, 5).unwrap();
-        assert_eq!(lines, 5);
-        assert!(!truncated, "file ending at the cap should not be flagged");
-    }
-
-    #[test]
-    fn read_truncated_caps_total_bytes_on_a_newline_less_file() {
-        // A huge single line (no '\n') must not be slurped whole: read_truncated
-        // is the >MAX_PAGER_BYTES fallback, so the byte ceiling — not the line
-        // cap — has to bound memory. Write just past the cap and assert it stops.
-        let tmp = tempdir().unwrap();
-        let path = tmp.path().join("oneline.txt");
-        let huge = vec![b'a'; MAX_PAGER_BYTES as usize + 4096];
-        File::create(&path).unwrap().write_all(&huge).unwrap();
-        let (content, lines, truncated) = read_truncated(&path, MAX_PAGER_LINES).unwrap();
-        assert!(
-            content.len() as u64 <= MAX_PAGER_BYTES,
-            "byte ceiling must bound memory (read {} bytes)",
-            content.len()
-        );
-        assert!(truncated, "a file past the byte cap is truncated");
-        assert!(
-            lines <= 1,
-            "a newline-less file is at most one (partial) line, got {lines}"
-        );
     }
 
     fn label_for(bytes: &[u8]) -> String {

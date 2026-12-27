@@ -12,6 +12,7 @@ use std::path::Path;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use crate::fs::file_parts::Stamp;
 use crate::pane::Pane;
 use crate::shell;
 use crate::ui::pager;
@@ -47,14 +48,20 @@ macro_rules! active_pager_mut {
     }};
 }
 
+mod closed;
 mod file_view;
 mod image;
+mod loading;
 mod modes;
 mod motion;
 mod pager_action;
 mod pickers;
 
 pub(super) use file_view::build_pager_view;
+use file_view::build_pager_view_on;
+pub(super) use loading::FileLoad;
+#[cfg(test)]
+pub(super) use loading::with_limits;
 pub(super) use pager_action::{PagerAction, pager_menu};
 
 /// Which pager slot currently owns input. Decided once by
@@ -217,9 +224,11 @@ impl App {
     pub fn remember_pager_position(&mut self) {
         // The active pager (focused column's `D`, the modal, or the preview) —
         // so a right-column `D`'s scroll survives close+reopen too.
+        // A row whose file couldn't be read again shows none of its lines.
         if let Some((path, scroll)) = self
             .active_pager_ref()
-            .and_then(|v| v.source_path.clone().map(|p| (p, v.scroll)))
+            .filter(|v| v.let_go.is_none())
+            .and_then(|v| v.source_path.clone().map(|p| (p, v.reading_line())))
         {
             self.view.pager_positions.record(&path, scroll as u64);
         }
@@ -701,14 +710,14 @@ impl App {
     /// `D` on `path`, a file on disk: the in-app pager in the focused column's
     /// top pane, or `$PAGER` in the top overlay for a file past
     /// `MAX_PAGER_BYTES`, since `less` streams from disk while the in-app
-    /// pager loads the (already truncated) buffer into memory. A special file
+    /// pager holds what it shows in memory. A special file
     /// comes back as the off-thread read to run.
     pub(super) fn plan_display_in_pane(&mut self, path: &Path) -> Option<FileOp> {
         let file_size = std::fs::metadata(path).map_or(0, |m| m.len());
         // A char device reports length 0, so it never lands here. `$PAGER`
         // takes a pty, which in a project out of view would wait unseen; the
         // in-app pager shows the file's first lines there instead.
-        if file_size > crate::fs::ops::MAX_PAGER_BYTES && !self.state.in_background {
+        if file_size > loading::Limits::current().bytes && !self.state.in_background {
             self.spawn_pager_overlay_for_path(path);
             return None;
         }
@@ -778,6 +787,8 @@ impl App {
     /// `d` (overlay) and `D` (top pane) share the same loading
     /// path.
     ///
+    /// A large file comes back as a view that a worker fills (`loading`).
+    ///
     /// The heavy load+render is the pure free fn [`build_pager_view`] (no
     /// `&mut self`), so the live-reload worker (`preview_ops`) can run it
     /// off-thread; this method adds the `&mut self` glue — flash on error,
@@ -788,14 +799,16 @@ impl App {
         path: &Path,
         wrap_width: Option<u16>,
     ) -> Option<PagerView> {
-        match build_pager_view(
-            path,
-            &self.view.theme,
-            self.state.active_project().config.markdown.open_as_rendered,
-            wrap_width,
-        ) {
+        let open_as_rendered = self.state.active_project().config.markdown.open_as_rendered;
+        let other_side = loading::opens_on_its_other_side(path, open_as_rendered);
+        match self.view_of_file(path, wrap_width, other_side) {
+            Ok(mut view) if view.loading.is_some() => {
+                if let Some(saved) = self.view.pager_positions.get(path) {
+                    view.open_at(usize::try_from(saved).unwrap_or(usize::MAX));
+                }
+                Some(view)
+            }
             Ok(mut view) => {
-                view.tab_width = self.state.active_project().config.pager.tab_width;
                 // Restore the scroll position from the previous visit (if any).
                 if let Some(saved) = self.view.pager_positions.get(path) {
                     let last = view.lines.len().saturating_sub(1);
@@ -815,6 +828,29 @@ impl App {
                 None
             }
         }
+    }
+
+    /// The view of the file at `path`, at its top: read here if it is small,
+    /// else filled by a worker.
+    pub(super) fn view_of_file(
+        &mut self,
+        path: &Path,
+        wrap_width: Option<u16>,
+        other_side: bool,
+    ) -> Result<PagerView, String> {
+        let file = std::fs::metadata(path)
+            .ok()
+            .filter(std::fs::Metadata::is_file);
+        let mut view = match file {
+            Some(file) if file.len() > loading::READ_BEHIND => {
+                let mut view = self.view_loading(path, wrap_width, other_side);
+                view.file = Stamp::of(&file);
+                view
+            }
+            _ => build_pager_view_on(path, &self.view.theme, other_side, wrap_width)?,
+        };
+        view.tab_width = self.state.active_project().config.pager.tab_width;
+        Ok(view)
     }
 
     /// An `Effect::OpenImage` for `path` when it's an image spyc can decode.
@@ -840,9 +876,10 @@ impl App {
     /// *non-regular* file (char/block device, …) onto the file-op worker so a
     /// blocking read can't freeze the input thread. Returns:
     ///
-    /// * `None` — `path` is a regular file (the common case): it was built and
-    ///   installed **inline**, here, synchronously (no thread spawn, no
-    ///   one-frame "computing" flicker, an immediate read error flashes). A stat
+    /// * `None` — `path` is a regular file (the common case): its view was
+    ///   installed **inline**, here. A small one is read synchronously (no
+    ///   thread spawn, no one-frame "computing" flicker, an immediate read
+    ///   error flashes), a large one behind its view (`loading`). A stat
     ///   failure also counts as "regular" so a missing/typo'd path flashes its
     ///   real error now rather than after a worker round-trip.
     /// * `Some(op)` — `path` is non-regular: the caller runs `op` (a pure-side
@@ -885,7 +922,7 @@ impl App {
                 // gF lands at its referenced line; Enter keeps the builder's
                 // position (a regular file's restored scroll, or the top).
                 if let Some(s) = scroll {
-                    view.scroll = s;
+                    view.open_at(s);
                 }
                 self.set_pager(view);
             }

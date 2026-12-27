@@ -149,6 +149,7 @@ fn a_side_by_side_diff_stays_in_line_with_marks_in_it() {
     let line = |origin, text: &str| DiffLine {
         origin,
         text: text.to_owned(),
+        no_newline: false,
     };
     let model = |name: &str| DiffModel {
         files: vec![FileDiff {

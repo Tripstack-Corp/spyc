@@ -10,6 +10,7 @@ use crate::shell;
 use super::{PagerAction, PagerSlot};
 use crate::app::{App, Effect, PagerReturn, TaskStatus, sh_c};
 use crate::ui::pager::PagerView;
+use crate::ui::pager::below::Copied;
 
 /// The pager's text, for an editor, in a `0600` file in the viewer's private
 /// scratch directory.
@@ -28,7 +29,7 @@ impl App {
         let Some(view) = active_pager_mut!(self) else {
             return Vec::new();
         };
-        if view.waits_for_the_rest(key.encode_utf8(&mut [0; 4])) {
+        if view.copy_waits(Copied::Whole(key)) {
             return Vec::new();
         }
         let (text, what) = if key == 'y' {
@@ -40,6 +41,39 @@ impl App {
             ok_msg: view.copied(&text, &format!("yanked {what} to clipboard")),
             text,
         }]
+    }
+
+    /// `y` with a selection copies it and ends it, once all of it has come.
+    pub(super) fn yank_the_selection(&mut self) -> Vec<Effect> {
+        let include_title = self.state.active_project().config.yank.include_pager_title;
+        let Some(view) = active_pager_mut!(self) else {
+            return Vec::new();
+        };
+        if view.copy_waits(Copied::Selection) {
+            return Vec::new();
+        }
+        let Some((text, n, in_block)) = view.visual_yank_text(include_title) else {
+            return Vec::new();
+        };
+        let unit = if in_block { "row" } else { "line" };
+        let s = if n == 1 { "" } else { "s" };
+        let ok_msg = view.copied(&text, &format!("yanked {n} {unit}{s} to clipboard"));
+        vec![Effect::CopyToPagerClipboard { text, ok_msg }]
+    }
+
+    /// The copy that waited for the rest of a file, now that all of it is in,
+    /// if the user still has that file before them.
+    pub(crate) fn take_due_copy(&mut self) -> Vec<Effect> {
+        let due = active_pager_mut!(self).and_then(|view| view.copy_due.take());
+        match due {
+            Some(Copied::Whole(key)) => self.yank_the_whole_view(key),
+            Some(Copied::Selection) => self.yank_the_selection(),
+            Some(Copied::Drag) => {
+                let slot = self.active_pager_slot();
+                self.copy_dragged(slot)
+            }
+            None => Vec::new(),
+        }
     }
 
     /// Fall-through: scroll / vi-motion / toggles / close / editor handoff.
@@ -76,11 +110,7 @@ impl App {
             KeyCode::Char('n') => view.search_repeat(viewport),
             KeyCode::Char('N') => view.search_repeat_opposite(viewport),
             KeyCode::Char(':') => view.jump_buf = Some(String::new()),
-            KeyCode::Char('[' | ']') => {
-                if let KeyCode::Char(c) = key.code {
-                    self.view.pager_pending_bracket = Some(c);
-                }
-            }
+            KeyCode::Char(c @ ('[' | ']')) => self.view.pager_pending_bracket = Some(c),
             // vim's fold prefix. Armed here, answered in `handle_pager_bracket`
             // alongside the other chords, so the pager has one place where a
             // two-key sequence completes.
@@ -199,7 +229,8 @@ impl App {
                 // editor round-trip so a `v` from the lower-pane
                 // scrollback pager doesn't return as a centred
                 // overlay (reported as a regression).
-                let (scroll, mount, pane_scroll) = (view.scroll, view.mount, view.pane_scroll);
+                let (scroll, mount, pane_scroll) =
+                    (view.reading_line(), view.mount, view.pane_scroll);
 
                 // Top-pane pager (D) with a real source path: route
                 // the editor through the same top-overlay path as `V`
@@ -426,9 +457,10 @@ impl App {
             // on the ACTIVE pager (the focused column's slot), so closing
             // `b`'s pager doesn't evict `a`'s — a hardcoded
             // `view.pager.take()` here closed both columns at once.
-            let eligible = self
-                .active_pager_ref()
-                .is_some_and(|v| v.picker.is_none() && v.picker_cursor.is_none() && !v.streaming);
+            let eligible = self.active_pager_ref().is_some_and(|v| {
+                let done = !v.streaming || v.loading.is_some();
+                v.picker.is_none() && v.picker_cursor.is_none() && done
+            });
             if eligible {
                 // Persist scroll BEFORE the take — otherwise the take
                 // leaves the slot None and `remember_pager_position`'s
@@ -513,9 +545,9 @@ impl App {
 /// where the bottom is would be free to disagree with the first — which is how a
 /// view ends up either refusing to exit or exiting one line early.
 pub(super) fn scrolled_down(view: &mut PagerView, delta: i32, viewport: u16) -> bool {
-    let before = view.scroll;
+    let before = view.top_place();
     view.scroll_by(delta, viewport);
-    view.scroll != before
+    view.top_place() != before
 }
 
 #[cfg(test)]

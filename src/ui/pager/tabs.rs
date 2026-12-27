@@ -12,6 +12,8 @@ use std::ops::Range;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
+use super::tall::text_len;
+
 /// A view's tabs that reach to the next stop of so many characters, and don't
 /// each take `[pager] tab_width` cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +38,8 @@ pub(super) struct Tabs {
     width: usize,
     /// The distance between stops, and the column they are counted from.
     stops: Option<(usize, usize)>,
+    /// The columns of the line before the part whose tabs these are.
+    before: usize,
 }
 
 impl From<usize> for Tabs {
@@ -44,6 +48,7 @@ impl From<usize> for Tabs {
         Self {
             width: width.max(1),
             stops: None,
+            before: 0,
         }
     }
 }
@@ -63,8 +68,100 @@ impl TabRule {
 }
 
 impl Tabs {
+    /// These, in the part of the line after its first `columns`.
+    pub const fn after(self, columns: usize) -> Self {
+        Self {
+            before: columns,
+            ..self
+        }
+    }
+
+    /// These, in the part of `line`, the one they are of, from byte `from` on.
+    /// It reads back to the tab before that and no further, since a tab ends at
+    /// a stop.
+    pub fn from_byte(self, line: &Line<'_>, from: usize) -> Self {
+        let Some((_, counted_from)) = self.stops else {
+            return self;
+        };
+        let (mut start, mut columns) = (text_len(line), 0);
+        for span in line.spans.iter().rev() {
+            start -= span.content.len();
+            let part = &span.content[..from.saturating_sub(start).min(span.content.len())];
+            let tab = part.rfind('\t').filter(|_| counted_from == 0);
+            let part = &part[tab.map_or(0, |at| at + 1)..];
+            #[cfg(test)]
+            super::layout::text_read::add(part.len());
+            if counted_from > 0 {
+                continue;
+            }
+            columns += part.chars().count();
+            if tab.is_some() {
+                break;
+            }
+        }
+        if counted_from > 0 {
+            let mut left = from;
+            columns = self.columns(line.spans.iter().map(|span| {
+                let part = &span.content[..left.min(span.content.len())];
+                left -= part.len();
+                part
+            }));
+        }
+        self.after(columns)
+    }
+
+    /// The most cells a tab takes.
+    pub fn widest(self) -> usize {
+        self.stops
+            .map_or(self.width, |(every, _)| every.max(self.width))
+    }
+
+    /// The columns `parts` take, one after the other from the line's start.
+    pub fn columns<'a>(self, parts: impl Iterator<Item = &'a str>) -> usize {
+        parts.fold(0, |mut at, part| {
+            for (i, text) in part.split('\t').enumerate() {
+                if i > 0 {
+                    at += self.cells(at);
+                }
+                at += text.chars().count();
+            }
+            at
+        })
+    }
+
+    /// Where in `text`, a line's, each of `places` in it [laid out] came from,
+    /// in bytes: the whole of a tab that one starts or ends in. The places are
+    /// in order and apart; those that part one tab become one.
+    ///
+    /// [laid out]: Self::laid_out
+    pub fn in_the_tabbed(self, text: &str, places: &[(usize, usize)]) -> Vec<(usize, usize)> {
+        let mut chars = text.chars().peekable();
+        let (mut at, mut column, mut drawn) = (0, 0, 0);
+        // The start of the character byte `to` is in, or the end of it.
+        let mut upto = |to: usize, its_end: bool| {
+            while let Some(&c) = chars.peek() {
+                let cells = self.takes(c, column);
+                let bytes = if c == '\t' { cells } else { c.len_utf8() };
+                if drawn >= to || (!its_end && drawn + bytes > to) {
+                    break;
+                }
+                chars.next();
+                at += c.len_utf8();
+                column += cells;
+                drawn += bytes;
+            }
+            at
+        };
+        places
+            .iter()
+            .map(|&(from, to)| (upto(from, false), upto(to, true)))
+            .filter(|(from, to)| from < to)
+            .collect()
+    }
+
     /// The cells of a tab at column `at`.
     pub const fn cells(self, at: usize) -> usize {
+        let at = at + self.before;
         match self.stops {
             Some((every, from)) if at >= from => every - (at - from) % every,
             _ => self.width,
@@ -161,6 +258,42 @@ pub fn tabs_as_spaces(text: &str, stops: TabStops) -> String {
     lines.map(|line| tabs.laid_out(line)).collect()
 }
 
+/// `places` in the text of `line`, in bytes, put where they are once its tabs
+/// are drawn at `tabs`, with an arrow in each if `arrows`.
+pub(super) fn once_drawn<T>(
+    places: Vec<((usize, usize), T)>,
+    line: &Line<'_>,
+    tabs: &[Range<usize>],
+    arrows: bool,
+) -> Vec<((usize, usize), T)> {
+    if tabs.is_empty() {
+        return places;
+    }
+    let mut start = 0;
+    let at = line.spans.iter().flat_map(|span| {
+        let from = start;
+        start += span.content.len();
+        span.content
+            .match_indices('\t')
+            .map(move |(at, _)| from + at)
+    });
+    let arrow = if arrows { '→'.len_utf8() - 1 } else { 0 };
+    let mut tabs = at
+        .zip(tabs.iter().map(|tab| tab.len() - 1 + arrow))
+        .peekable();
+    let mut more = 0;
+    let mut drawn = |at: usize| {
+        while let Some((_, extra)) = tabs.next_if(|(tab, _)| *tab < at) {
+            more += extra;
+        }
+        at + more
+    };
+    let moved = places
+        .into_iter()
+        .map(|((from, to), what)| ((drawn(from), drawn(to)), what));
+    moved.collect()
+}
+
 /// Columns `from` to `to`, both included, taken out to the ends of the `tabs`
 /// they start and end in: what [`Tabs::between`] copies.
 pub(super) fn whole(tabs: &[Range<usize>], from: usize, to: usize) -> (usize, usize) {
@@ -190,6 +323,7 @@ mod tests {
         Tabs {
             width: 4,
             stops: Some((every, 0)),
+            before: 0,
         }
     }
 

@@ -108,7 +108,10 @@ pub fn diff_kind_from_cache(rc: &mut gix::diff::blob::Platform) -> DiffKind {
         // Both sides were set but neither exists: there are no lines to diff.
         Operation::NeitherExists => DiffKind::Text(Vec::new()),
         Operation::InternalDiff { algorithm, change } => {
-            let input = change.patch_input();
+            // Each line with its break: `patch_input` leaves that out, and a
+            // change of nothing else would be none.
+            let (old, new) = change.patch_data();
+            let input = gix::diff::blob::InternedInput::new(old, new);
             let diff = gix::diff::blob::diff_with_slider_heuristics(algorithm, &input);
             DiffKind::Text(lines_to_hunks(&diff, &input))
         }
@@ -131,18 +134,16 @@ fn lines_to_hunks(
         return Vec::new();
     }
 
-    let before_text = |tok: u32| -> String {
-        input.interner[input.before[tok as usize]]
-            .as_bstr()
-            .to_str_lossy()
-            .into_owned()
+    let line = |origin: LineOrigin, bytes: &[u8]| {
+        let text = bytes.strip_suffix(b"\n");
+        DiffLine {
+            origin,
+            text: text.unwrap_or(bytes).as_bstr().to_str_lossy().into_owned(),
+            no_newline: text.is_none(),
+        }
     };
-    let after_text = |tok: u32| -> String {
-        input.interner[input.after[tok as usize]]
-            .as_bstr()
-            .to_str_lossy()
-            .into_owned()
-    };
+    let before = |origin, tok: u32| line(origin, input.interner[input.before[tok as usize]]);
+    let after = |origin, tok: u32| line(origin, input.interner[input.after[tok as usize]]);
 
     let total_before = input.before.len() as u32;
     let mut hunks: Vec<Hunk> = Vec::new();
@@ -185,35 +186,23 @@ fn lines_to_hunks(
             // it's resynced to `r.after.end` right after the additions, so we
             // only need to advance `old_cursor` here.
             while old_cursor < r.before.start {
-                lines.push(DiffLine {
-                    origin: LineOrigin::Context,
-                    text: before_text(old_cursor),
-                });
+                lines.push(before(LineOrigin::Context, old_cursor));
                 old_cursor += 1;
             }
             // Removals.
             for tok in r.before.start..r.before.end {
-                lines.push(DiffLine {
-                    origin: LineOrigin::Remove,
-                    text: before_text(tok),
-                });
+                lines.push(before(LineOrigin::Remove, tok));
             }
             old_cursor = r.before.end;
             // Additions.
             for tok in r.after.start..r.after.end {
-                lines.push(DiffLine {
-                    origin: LineOrigin::Add,
-                    text: after_text(tok),
-                });
+                lines.push(after(LineOrigin::Add, tok));
             }
             new_cursor = r.after.end;
         }
         // Trailing context after the last region.
         while old_cursor < old_ctx_end {
-            lines.push(DiffLine {
-                origin: LineOrigin::Context,
-                text: before_text(old_cursor),
-            });
+            lines.push(before(LineOrigin::Context, old_cursor));
             old_cursor += 1;
             new_cursor += 1;
         }

@@ -6,6 +6,7 @@
 use super::*;
 
 use crate::app::harness_tests::process_cwd::wait_until_in;
+use crate::app::pager_handler::with_limits;
 use crate::ui::pager::Mount;
 use ratatui::text::Line;
 
@@ -178,13 +179,13 @@ fn d_on_a_markdown_member_in_a_split_wraps_to_the_column() {
 /// as a file that size does, started beside the archive.
 #[test]
 fn d_on_a_member_too_big_for_the_pager_hands_it_to_dollar_pager() {
-    let line = [b'x'; 79].iter().chain(b"\n").copied().collect::<Vec<u8>>();
-    let rows = usize::try_from(crate::fs::ops::MAX_PAGER_BYTES).unwrap() / line.len() + 1;
-    let big = line.repeat(rows);
+    let big = b"xxxxxxx\n".repeat(200);
     with_files(&[("big.log", &big)], |fx| {
-        crate::shell::with_pager("tail -f", || {
-            press_d_on(&mut fx.beside, &fx.root.join("big.log"));
-            press_d_on(&mut fx.inside, &fx.archive.join("big.log"));
+        with_limits(1000, 1000, || {
+            crate::shell::with_pager("tail -f", || {
+                press_d_on(&mut fx.beside, &fx.root.join("big.log"));
+                press_d_on(&mut fx.inside, &fx.archive.join("big.log"));
+            });
         });
         for (app, which) in [(&fx.beside, "the file"), (&fx.inside, "the member")] {
             assert!(
