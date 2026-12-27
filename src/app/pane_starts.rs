@@ -893,8 +893,9 @@ impl App {
         if let Some(why) = unusable
             && !retake
         {
-            self.tab_has_no_usable_jar(project, tab.clone(), (socket, process), &why);
-            self.hand_to_the_next_start(&tab, again.unwrap_or_default());
+            self.hand_to_the_next_start(&tab, again.unwrap_or_default(), |app| {
+                app.tab_has_no_usable_jar(project, tab.clone(), (socket, process), &why);
+            });
         } else if start.owes_a_restart() {
             self.restart_as_asked(&tab);
         }

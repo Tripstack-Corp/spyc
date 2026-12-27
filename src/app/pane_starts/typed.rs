@@ -34,14 +34,17 @@ pub(super) fn hand_on(entry: &mut TabEntry, pane: &mut Pane, started: bool) -> O
     }
     let held = entry.pane.take_held_input();
     if started && !pane.detached() {
-        let of = Landed {
-            agent: entry.info.launched_agent().kind() != AgentKind::Other,
-            resuming: entry.info.pending_resume_send.is_some(),
-        };
-        pane.take_early(held, of);
+        pane.take_early(held, landed(entry));
         return None;
     }
     (held.bytes() > 0).then(|| never_sent(held.bytes()))
+}
+
+fn landed(entry: &TabEntry) -> Landed {
+    Landed {
+        agent: entry.info.launched_agent().kind() != AgentKind::Other,
+        resuming: entry.info.pending_resume_send.is_some(),
+    }
 }
 
 impl App {
@@ -65,13 +68,27 @@ impl App {
         said
     }
 
-    /// Give `held` to `tab`, started again by spyc itself as its first start
-    /// found no usable jar; said to be lost when it wasn't.
-    pub(super) fn hand_to_the_next_start(&mut self, tab: &str, held: HeldInput) {
+    /// Have `starts` start `tab` again, its first start having found no usable
+    /// jar, and give it `held`; said to be lost when nobody takes it. Without a
+    /// jar its program mostly runs by then, with no stand-in before it.
+    pub(super) fn hand_to_the_next_start(
+        &mut self,
+        tab: &str,
+        held: HeldInput,
+        starts: impl FnOnce(&mut Self),
+    ) {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let at = tabs.and_then(|tabs| tabs.tabs().iter().position(|e| e.info.id == tab));
+        starts(self);
+        // By its place: started again, the tab has another id.
         let tabs = self.runtime.project_mut().pane_tabs.as_mut();
-        let entry = tabs.and_then(|tabs| tabs.tabs_mut().iter_mut().find(|e| e.info.id == tab));
+        let entry = tabs.and_then(|tabs| tabs.tabs_mut().get_mut(at?));
         match entry {
             Some(entry) if entry.pane.starting() => entry.pane.carry_held_input(held),
+            Some(entry) if !entry.pane.is_closed() => {
+                let of = landed(entry);
+                entry.pane.take_early(held, of);
+            }
             _ => self.say_never_sent(held.bytes()),
         }
     }
