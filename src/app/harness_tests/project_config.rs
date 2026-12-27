@@ -13,14 +13,14 @@ use super::*;
 use crate::app::FlashKind;
 
 /// Run `test` with spyc's config directory at `<home>/config`, and return it.
-fn with_config(t: &mut Three, test: impl FnOnce(&mut Three, &Path)) {
+pub(super) fn with_config(t: &mut Three, test: impl FnOnce(&mut Three, &Path)) {
     let config = t.home.join("config");
     std::fs::create_dir_all(config.join("projects")).unwrap();
     crate::state::with_config_root(&config, || test(t, &config));
 }
 
 /// Write `projects/<name>.toml` naming `home`, then `body`.
-fn project_file(config: &Path, name: &str, home: &Path, body: &str) -> PathBuf {
+pub(super) fn project_file(config: &Path, name: &str, home: &Path, body: &str) -> PathBuf {
     let path = config.join("projects").join(format!("{name}.toml"));
     std::fs::write(
         &path,

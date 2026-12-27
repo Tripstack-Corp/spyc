@@ -1,0 +1,195 @@
+//! #2728: the agent strip's mode where a config file of the user's own has a
+//! mistake in it, and in a project closed and opened again. What a broken file
+//! says is no edit: what `:agent hud` said holds over it.
+
+use std::path::Path;
+
+use super::project_config::{project_file, with_config};
+use super::projects_open::{Three, leader, open, with_three};
+use super::*;
+use crate::app::FlashKind;
+use crate::config::AgentHudMode;
+
+const OFF: Option<AgentHudMode> = Some(AgentHudMode::Off);
+const COMPACT: Option<AgentHudMode> = Some(AgentHudMode::Compact);
+const FULL: Option<AgentHudMode> = Some(AgentHudMode::Full);
+
+/// The mode asked for in each open project, in switcher order.
+pub(super) fn modes(app: &App) -> Vec<Option<AgentHudMode>> {
+    let projects = app.state.open_projects();
+    projects
+        .map(|p| p.pane.agent_hud.mode(p.config.pane.agent_hud))
+        .collect()
+}
+
+/// `~/.spycrc.toml` written and read, as a live reload reads it.
+fn home_says(t: &mut Three, text: &str) {
+    std::fs::write(t.home.join(".spycrc.toml"), text).unwrap();
+    t.app.reload_config();
+}
+
+pub(super) fn hud(mode: &str) -> String {
+    format!("[pane]\nagent_hud = \"{mode}\"\n")
+}
+
+/// The problem the reload flashed.
+fn problem(app: &mut App) -> String {
+    let flash = app.state.flash.take().expect("a flash");
+    assert!(matches!(flash.kind, FlashKind::Error), "{}", flash.text);
+    flash.text
+}
+
+/// A project's own file that stops being TOML keeps the config it gave, its
+/// name and its mode among it, and says what is wrong; so does one that is
+/// TOML again with another value wrong. The next whole one counts.
+#[test]
+fn a_projects_own_broken_file_keeps_the_config_it_gave() {
+    with_three(|t| {
+        with_config(t, |t, config| {
+            let home = t.x_home.clone();
+            let own = |body: &str| project_file(config, "work", &home, body);
+            let kept = |app: &App, when: &str| {
+                assert_eq!(modes(app)[0], OFF, "{when}");
+                let project = app.state.active_project();
+                assert_eq!(project.config.pager.tab_width, 3, "{when}");
+                assert_eq!(project.label(), "work", "{when}");
+            };
+            own(&format!("{}[pager]\ntab_width = 3\n", hud("off")));
+            t.app.reload_config();
+            kept(&t.app, "premise");
+            for (body, when) in [
+                ("[pane\nagent_hud = \"off\"\n", "not TOML"),
+                ("[pane]\nagent_hud = \"off\"\njars = 3\n", "a value wrong"),
+            ] {
+                own(body);
+                t.app.reload_config();
+                kept(&t.app, when);
+                let said = problem(&mut t.app);
+                assert!(said.contains("projects/work.toml"), "{when}: {said}");
+            }
+            own(&hud("compact"));
+            t.app.reload_config();
+            assert_eq!(modes(&t.app)[0], COMPACT, "whole again");
+        });
+    });
+}
+
+/// The controls: a project's file that has gone counts at once, and so does
+/// another whole one that names the project while the first is broken.
+#[test]
+fn a_projects_own_file_that_goes_or_gives_way_counts() {
+    with_three(|t| {
+        with_config(t, |t, config| {
+            let path = project_file(config, "work", &t.x_home, &hud("off"));
+            t.app.reload_config();
+            assert_eq!(modes(&t.app)[0], OFF, "premise");
+            std::fs::write(&path, "[pane\n").unwrap();
+            let other = project_file(config, "play", &t.x_home, &hud("compact"));
+            t.app.reload_config();
+            assert_eq!(modes(&t.app)[0], COMPACT);
+            assert_eq!(t.app.state.active_project().label(), "play");
+            std::fs::remove_file(other).unwrap();
+            std::fs::remove_file(path).unwrap();
+            t.app.reload_config();
+            assert_eq!(modes(&t.app)[0], None);
+        });
+    });
+}
+
+/// A project opened while the home file is broken takes what `:agent hud` said,
+/// and keeps it once the file is whole again, as the others do. An edit of the
+/// mode is still the newer word, for all of them.
+#[test]
+fn a_project_opened_beside_a_broken_home_file_keeps_what_was_said() {
+    for broken in ["[pane\n", "[pane]\nagent_hud = \"compcat\"\n"] {
+        with_three(|t| {
+            home_says(t, &hud("compact"));
+            t.app.dispatch_command("agent hud off");
+            home_says(t, broken);
+            let z = t.z_home.clone();
+            open(&mut t.app, &z);
+            assert_eq!(modes(&t.app), [OFF; 3], "premise: {broken}");
+            home_says(t, &hud("compact"));
+            assert_eq!(modes(&t.app), [OFF; 3], "whole again, nothing edited");
+            home_says(t, &hud("full"));
+            assert_eq!(modes(&t.app), [FULL; 3], "edited");
+        });
+    }
+}
+
+/// With nothing said, it goes by the mode the home file had when it was last
+/// whole, as the projects beside it do.
+#[test]
+fn a_project_opened_beside_a_broken_home_file_goes_by_its_last_mode() {
+    with_three(|t| {
+        home_says(t, &hud("off"));
+        home_says(t, "[pane\n");
+        let z = t.z_home.clone();
+        open(&mut t.app, &z);
+        assert_eq!(modes(&t.app), [OFF; 3]);
+    });
+}
+
+/// spyc started on a broken home file: `:agent hud` holds once it is whole,
+/// since what it says then was never seen to change.
+#[test]
+fn what_was_said_holds_once_a_file_broken_at_launch_is_whole() {
+    with_three(|t| {
+        std::fs::write(t.home.join(".spycrc.toml"), "[pane\n").unwrap();
+        let launched = |at: &Path| crate::app::bootstrap::launch_config(at).0;
+        let configs = [launched(&t.x_home), launched(&t.y_home)];
+        for (project, config) in t.app.state.projects.iter_mut().zip(configs) {
+            project.config = config;
+        }
+        t.app.dispatch_command("agent hud off");
+        home_says(t, &hud("compact"));
+        assert_eq!(modes(&t.app), [OFF; 2]);
+        home_says(t, &hud("full"));
+        assert_eq!(modes(&t.app), [FULL; 2], "edited since");
+    });
+}
+
+/// `y` closed, the home file given `mode`, and `y` opened again from `Space j`:
+/// the modes then.
+fn reopened_after(t: &mut Three, mode: &str) -> Vec<Option<AgentHudMode>> {
+    leader(&mut t.app, '2');
+    leader(&mut t.app, 'x');
+    assert_eq!(t.app.state.open_projects().count(), 1, "premise: closed");
+    home_says(t, &hud(mode));
+    leader(&mut t.app, 'j');
+    t.app.handle_key(key('2')).unwrap();
+    t.app.land_open_folders();
+    let modes = modes(&t.app);
+    assert_eq!(modes.len(), 2, "premise: {:?}", t.app.flash_text());
+    modes
+}
+
+/// A project closed after `:agent hud off` and opened again after the home file
+/// was edited goes by the file, as the ones that stayed open do.
+#[test]
+fn a_reopened_project_goes_by_the_file_edited_since() {
+    with_three(|t| {
+        home_says(t, &hud("compact"));
+        t.app.dispatch_command("agent hud off");
+        assert_eq!(reopened_after(t, "full"), [FULL; 2]);
+    });
+}
+
+/// The controls: with no edit of the mode it keeps what was said, and so does
+/// one whose own file names a mode, which the home file's edit isn't about.
+#[test]
+fn a_reopened_project_keeps_what_was_said_with_no_edit_of_its_file() {
+    with_three(|t| {
+        home_says(t, &hud("compact"));
+        t.app.dispatch_command("agent hud off");
+        assert_eq!(reopened_after(t, "compact"), [OFF; 2]);
+    });
+    with_three(|t| {
+        with_config(t, |t, config| {
+            project_file(config, "why", &t.y_home, &hud("compact"));
+            home_says(t, &hud("compact"));
+            t.app.dispatch_command("agent hud off");
+            assert_eq!(reopened_after(t, "full"), [FULL, OFF]);
+        });
+    });
+}

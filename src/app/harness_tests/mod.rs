@@ -537,6 +537,7 @@ mod claims_shown;
 mod claude_home;
 mod clicks;
 mod codex_home;
+mod broken_config;
 mod codex_images;
 mod codex_questions;
 mod column_state;
