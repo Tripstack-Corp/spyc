@@ -45,6 +45,7 @@ Three modes of running commands, each for a different use case:
   Defaults to Normal mode — `j`/`k`/`G`/`gg` navigate, `/` search
   with `n`/`N` to jump between matches, `:N` jumps to entry N.
   Press `i` to vi-edit the highlighted command in-place.
+  Only what you ran at `!` or `;` is in it.
   `Enter` executes the (possibly edited) command, `Ctrl+D` deletes
   an entry, `Esc`/`q` closes.
 - **;** foreground — run an interactive command (top, vim, htop, less)
