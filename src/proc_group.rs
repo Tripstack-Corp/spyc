@@ -1016,6 +1016,30 @@ mod tests {
         }
     }
 
+    /// A start and the time its process noted are by one clock only while the
+    /// boot's kept start is the one read now, to the second.
+    #[test]
+    fn starts_hold_only_while_the_clock_is_as_it_was() {
+        use super::clock_unmoved;
+        assert!(clock_unmoved(1_000, 1_000));
+        for now in [999, 1_001, 0] {
+            assert!(!clock_unmoved(1_000, now), "set to {now}");
+        }
+        assert!(!clock_unmoved(0, 0), "neither is known");
+    }
+
+    /// The same as asked on Linux, of the boot's kept start.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_clock_step_parts_starts_from_what_a_process_notes() {
+        for step in [0, -1, 1, 3_600, 0] {
+            super::CLOCK_STEP.set(step);
+            let hold = super::starts_hold();
+            super::CLOCK_STEP.set(0);
+            assert_eq!(hold, step == 0, "a step of {step} s");
+        }
+    }
+
     /// #1582: the bounds of what a gone program can have left, each within
     /// the slack a clock step allows.
     #[test]

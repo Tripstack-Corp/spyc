@@ -556,6 +556,35 @@ fn a_tab_opened_beside_a_waiting_one_elsewhere_gets_its_own() {
     assert_eq!(given(&[tab(0, 101)], &runs, &files), NONE);
 }
 
+/// Linux counts a program's start from the boot's start as the boot's first
+/// spyc read it. With the clock set back by 3 s since, two codexes started at
+/// 100 and 103 count as started at 103 and 106, while codex notes 100 and 103.
+/// Then no tab taken back is given one by when its codex started, whichever is
+/// used, or both.
+#[test]
+fn a_clock_set_back_gives_no_tab_the_next_ones() {
+    let back = |pane: &str, from: u64| {
+        let mut run = CodexRun::new(pane, 200, CWD.into());
+        run.from = from;
+        run
+    };
+    let begun = |uuid: &str, started: u64, made: u64| RolloutMeta {
+        made_secs: Some(made),
+        ..file(uuid, started, made)
+    };
+    let tabs = [tab(0, 200), tab(1, 200)];
+    let first = begun("the first's", 100, 220);
+    let second = begun("the second's", 103, 210);
+    let set_back = [back("0", 103), back("1", 106)];
+    for files in [vec![second.clone()], vec![second.clone(), first.clone()]] {
+        assert_eq!(given_where(false, &tabs, &set_back, &files), NONE);
+    }
+    let right = [back("0", 100), back("1", 103)];
+    let want = [(0, "the first's".into()), (1, "the second's".into())];
+    let files = [first, second];
+    assert_eq!(given(&tabs, &right, &files), want, "the clock as it was");
+}
+
 fn tab(idx: usize, spawn: u64) -> UnpinnedTab {
     UnpinnedTab {
         idx,
