@@ -384,6 +384,27 @@ fn a_shells_asking_is_known_after_a_take_back_past_what_the_jar_kept() {
     });
 }
 
+/// A shell with a command typed ahead asks for marks at its first prompt and
+/// turns them off at once to run it. Lines that wait for the marks go on
+/// waiting: sent then, they would be read at the next prompt as typed, and run.
+#[test]
+fn lines_that_wait_arent_sent_unmarked_as_a_shell_first_asks() {
+    let slow = Slow::new();
+    crate::state::with_state_root(slow.dir.path(), || {
+        let mut app = slow.open("zsh", "\\033[?2004hprompt\\033[?2004lrunning");
+        type_keys(&mut app, "sleep 2\r");
+        paste(&mut app, "one\ntwo\n");
+        slow.goes_on();
+        shows(&mut app, "running");
+        app.drain_pane_output();
+        let held = app.active_lines_held();
+        let line = tab_line(&mut app, 160);
+        end(&mut app);
+        assert!(held.is_some(), "sent with no marks: {:?}", slow.got());
+        assert!(line.contains("2 lines"), "{line:?}");
+    });
+}
+
 /// Marks turned on and off again in one write were asked for.
 #[test]
 fn marks_on_and_off_in_one_write_were_asked_for() {

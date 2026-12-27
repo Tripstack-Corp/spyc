@@ -975,6 +975,8 @@ impl Pane {
 #[cfg(test)]
 mod frame_tests;
 #[cfg(test)]
+mod held_paste_tests;
+#[cfg(test)]
 mod idle_tests;
 #[cfg(test)]
 mod kitty_take_back_tests;
