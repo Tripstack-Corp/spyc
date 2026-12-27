@@ -53,16 +53,16 @@ brew install Tripstack-Corp/tap/spyc     # macOS (Apple silicon) and Linux
 cargo install spyc                       # or with Rust
 ```
 
-apt, tarballs and setup are in [INSTALL.md](INSTALL.md). You'll want a coding agent (`npm install -g @anthropic-ai/claude-code`) and a [Nerd Font](https://www.nerdfonts.com/) (or press `C` in spyc for plain glyphs).
+[INSTALL.md](INSTALL.md) has apt, tarballs and setup. You'll want a coding agent (`npm install -g @anthropic-ai/claude-code`) and a [Nerd Font](https://www.nerdfonts.com/). Without the font, press `C` in spyc for plain glyphs.
 
 Then, in a git repository:
 
-1. Run `spyc`. Move with `hjkl`, `Enter` opens a file, `?` shows every key.
+1. Run `spyc`. `hjkl` moves, `Enter` opens a file and `?` shows every key.
 2. Press `t` on two or three files to pick them.
-3. Press `^\` to open the agent pane. It starts `claude`; spyc offers to connect it the first time.
-4. Ask "How do these files work together?" The agent reads your picks. When it names a file, press `gf`.
+3. Press `^a c` (Ctrl and `a`, then `c`) and `Enter` to open a tab with `claude`. The first time, spyc offers to connect it: press `y`. When spyc says `claude wired`, press `^a R`, then `y`. That restarts Claude, which finds its new tools only as it starts.
+4. Ask "How do these files work together?" The agent reads your picks. When it names a file, press `^a k` for the file list, then `gf`.
 
-`^a j` and `^a k` move between the file list and the agent. `^d` detaches; `spyc attach` comes back.
+`^a j` goes back to the agent. In the file list, `^d` detaches, and `spyc attach` comes back.
 
 ## Learn more
 
