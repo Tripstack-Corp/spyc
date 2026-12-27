@@ -81,9 +81,9 @@ Drag to select, and let go to copy.
   changes your picks.
 - **On a line of spyc's own,** you copy the part you drag over, such as a branch
   name. This works on the status bar, the divider, the prompt row, the activity
-  monitor and the agent strip. On the status bar, start on text that a click
-  does nothing with. A click copies nothing, and a message stays up after you
-  copy part of it.
+  monitor and the agent strip. Start on text that a click does nothing with, so
+  not on a tab's label or a project's. A click copies nothing, and a message
+  stays up after you copy part of it.
 - **In a pager,** you copy the text alone, never the line numbers, times, marks
   or border. If you let go over the line numbers, the selection goes to the
   start of that row. The title says how many lines you copied. In a Markdown
@@ -93,9 +93,9 @@ A double-click does more:
 
 - **Double-click a file row** to open it, as `Enter` does. A directory opens, a
   file opens in the pager and an image fills the screen.
-- **Double-click the status bar, the divider or the prompt row** to copy the
-  whole line, such as an error with all its causes. spyc adds ` (copied)` to a
-  message, but never copies that.
+- **Double-click the status bar, the divider, the prompt row or the activity
+  monitor** to copy the whole line, such as an error with all its causes. spyc
+  adds ` (copied)` to a message, but never copies that.
 - **Double-click the agent strip** to see where its figures come from, as
   `:agent hud dump` does.
 

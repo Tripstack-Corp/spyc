@@ -54,9 +54,9 @@ in it or start with a `.`. spyc also refuses when:
 - another file already has the name;
 - two files are for this project. Remove one first.
 
-While an editor is open in the project, spyc refuses both `:project config` and
-`:project name`, since the editor may hold the file. Close the editor first. A
-project with no file can still be named then.
+While an editor is open in the project, spyc refuses `:project config`. If the
+project has a file, it refuses `:project name` too, since the editor may hold the
+file. Close the editor first.
 
 ## Which project a file is for
 

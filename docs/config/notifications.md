@@ -38,7 +38,8 @@ blocked_detail = false    # name what a blocked tool acts on (your own config on
 
 `suppress_focused_tab` is off because you are often in another app while an
 agent works, even when its tab is in view in spyc. Set it to `true` to hear
-nothing about the tab in view.
+nothing about the tab that has the keyboard. With the keyboard in the file list,
+spyc still tells you about every tab.
 
 ### How the desktop notification reaches you (`desktop_via`)
 
