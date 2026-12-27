@@ -154,11 +154,11 @@ clipboard writes. How it answers:
     `Blocked`-only so they don't ring/strobe every turn — flip `bell_done` /
     `visual_done` to fire those on `Done` too.
   - **`suppress_focused_tab`** (**off by default**) stays quiet when the
-    transitioning tab is the one you're already watching. Off by default because
+    transitioning tab is the one that has the keyboard. Off by default because
     spyc's keyboard focus doesn't mean your eyes are on the terminal — with the
     agent pane focused you're usually working in another app while it runs, so
-    the "needs me" / "done" ping is exactly when you want it. Set it true to mute
-    the on-screen tab.
+    the "needs me" / "done" ping is exactly when you want it. A tab only on
+    screen, with the keyboard in the list, notifies even when it's true.
   - **`:notify test`** fires every channel on demand (bell + visual + both desktop
     mechanisms), bypassing the config gating — to verify your setup without waiting
     for a real agent transition.

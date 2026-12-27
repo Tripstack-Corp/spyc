@@ -457,7 +457,7 @@ alt-tab away and get pulled back to the *right* pane. Configured under `[notify]
 - **Visual bell** (a spice-heat border pulse) — on by default; **terminal bell**
   — off by default. Rung for another project, it flashes where.
 
-- `suppress_focused_tab` mutes the tab you're already watching (off by default —
+- `suppress_focused_tab` mutes the tab that has the keyboard (off by default —
   spyc-focused ≠ eyes-on-terminal).
 
 **What a blocked agent waits on (#918).** A hook's `blocked` report keeps a

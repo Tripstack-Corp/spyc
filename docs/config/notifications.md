@@ -79,7 +79,7 @@ bell = false              # ring the terminal bell (BEL)
 bell_done = false         # ring on Done too (default: Blocked-only)
 visual = true             # the spice-heat border-pulse flash — on by default
 visual_done = false       # flash on Done too (default: Blocked-only)
-suppress_focused_tab = false  # stay quiet about the tab you're already watching
+suppress_focused_tab = false  # stay quiet about the tab that has the keyboard
 blocked_detail = false    # name what a blocked tool acts on (your own config only)
 ```
 
@@ -95,10 +95,10 @@ blocked_detail = false    # name what a blocked tool acts on (your own config on
 `auto` is the "just works over SSH" default: over SSH the ping reaches your
 laptop terminal, not the remote box.
 
-**`suppress_focused_tab`** is **off** by default on purpose — spyc having focus
-isn't the same as your eyes being on the terminal; you're usually in another app
-while the agent works. Set it `true` if you want the tab you're actively watching
-to stay silent.
+**`suppress_focused_tab`**, when `true`, silences the one tab that has the keyboard.
+A tab that is only on screen, while you are in the file list, still notifies you. It
+is **off** by default on purpose: the keyboard being in a tab doesn't mean that you
+are looking at it, and you're usually in another app while the agent works.
 
 ## Recipes
 
