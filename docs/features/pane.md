@@ -499,7 +499,8 @@ agent's.
 - A list in a project's own `.spycrc.toml` opens only after you approve it. In the
   pop-up `y` runs it, `n` never does and `Esc` means not now. Any other key or a click
   only makes the screen's border pulse. The approval is for those exact commands and
-  directories, so spyc asks again when the list changes.
+  directories, so spyc asks again when the list changes. Once you approve it, it opens
+  in place of your own list. After `n` or `Esc`, your own list opens.
 - `:startup-tabs` shows your answer, and `:startup-tabs forget` clears it.
 - When a tab's `cwd` isn't a directory, the tab opens in the default one and the message
   at launch names it. A long path is cut at its front, so you see its last folders.
@@ -622,8 +623,13 @@ offers it with the [jars that no spyc owns](#jars-that-no-spyc-owns).
 
 - If a tab's program was killed or terminated after spyc stopped, `spyc -r` starts the
   tab again. After `spyc attach`, only `^a R` does.
-- If the program ended by itself, the tab shows its end, such as `[exited 143]`, and
-  `^a R` starts it again.
+- If the program ended by itself while no spyc had its tab, its jar keeps the end for a
+  minute. Within that minute the tab comes back with it, such as `[exited 0]`, and
+  `^a R` starts it again. A program that caught the signal and then exited, often with
+  `[exited 143]`, counts as one that ended by itself.
+- **After that minute, `spyc -r` starts the program again,** even one that had finished
+  its work. It does the same for a tab that had ended before the crash. After
+  `spyc attach` such a tab stays ended.
 - What you type or paste while spyc takes a tab back reaches the program once the tab is
   back. `^d` and `:upgrade` ask first, since it would be lost.
 - If spyc can't tell whether the program read the last thing you sent, it doesn't send
@@ -711,16 +717,21 @@ long as that takes. No message says that a tab has started before its program ha
 - nothing can tell whether the jar runs
 
 If the jar's connection closes before spyc sees the program end, nothing starts, and the
-tab says so. Another spyc may have started the program again by then, so the tab can't
-be restarted. Once the jar has gone the tab reads `[jar lost]`. The tab, `^a R` and
-`:hooks on!` give the `kill` that ends what still runs. `^a x` closes the tab. The same
-goes for a restart that was refused because the jar didn't answer, when that jar then
-dies.
+tab says so. What you can do depends on the jar:
+
+- **It still runs.** `^a R` asks again, ends the program in the jar if it hasn't ended,
+  and starts the tab.
+- **It has gone.** The tab can't be restarted, since another spyc may have started the
+  program again by then. `^a R` and `:hooks on!` give the `kill` that ends what still
+  runs, and `^a x` closes the tab. The same goes for a restart that was refused because
+  the jar didn't answer, when that jar then dies.
 
 ### When a tab can't start
 
-The tab says why, and its label is `[not started]`. What `^a R` does then depends on the
-program the tab had before:
+The tab says why, and its label is mostly `[not started]`. When an earlier program of the
+tab may still run, or nothing names it, the label can be `[detached]`, `[jar lost]` or
+`[jar unreachable]` instead. What `^a R` does then depends on the program the tab had
+before:
 
 - **It had none, or spyc saw it end.** `^a R` starts the tab.
 - **It may still run,** as when the restored tab ran without a jar. `^a R` looks for it
@@ -772,7 +783,7 @@ program running.
 | This spyc has no token for the jar. The token is a small file that lets spyc talk to it | `spyc --jars` lists the jar and its pid. `^a R` starts nothing |
 | Nothing can tell whether the jar still runs | `^a R` starts nothing while that is so |
 | The jar runs but can't be reached. Its socket went with the runtime directory, as when you log out and in again within a minute | Wait up to a minute for the jar to put the socket back. Then `^a R` takes the tab back with its program untouched. If the jar ends first, the tab becomes `[jar lost]` |
-| This spyc runs tabs without jars, and doesn't start the program a second time | To take the program back, set `[pane] jars = true` and run `spyc -r` again. `^a R` ends the program and starts it here |
+| This spyc runs tabs without jars, and doesn't start the program a second time | To take the program back, run `spyc -r` again, without `[pane] jars = false` in your config. `^a R` asks, then ends the program and starts it here |
 | The jar sent a message that this spyc doesn't know, as the jar of a newer spyc can | See [below](#a-jar-from-a-newer-spyc) |
 | The program outlived its jar | See [When a jar is lost](#when-a-jar-is-lost) |
 
@@ -840,11 +851,12 @@ You can't end a program by a word typed by accident: that takes a lowercase `d` 
 a capital `Y`. Keys you typed before the pop-up was drawn don't answer it. Nor does a
 letter with `Ctrl` or `Alt`, so `^d` does nothing here.
 
-**A program that has ended** is shown as ended. `r` brings it back as a tab with what it
-last showed and how it exited, and `^a R` starts it again. A `!` command or a task comes
-back as a background task, with its output and how it exited. `d` asks to end only the
-programs that still run, and names the ended ones apart. When none still runs, it asks
-whether to discard their jars.
+**A program that has ended** is shown as ended. The jar of a tab's program goes a minute
+after that end, and is then offered no more. Until then `r` brings it back as a tab with
+what it last showed and how it exited, and `^a R` starts it again. A `!` command or a
+task comes back as a background task, with its output and how it exited. `d` asks to end
+only the programs that still run, and names the ended ones apart. When none still runs,
+it asks whether to discard their jars.
 
 **Before anything is ended,** spyc asks each jar again, both for `d` and for `Y`. It
 leaves out a jar that another spyc has taken or saved since, or whose session a
@@ -903,8 +915,8 @@ program's process group.
 
 ### After you install a new spyc
 
-The next spyc you start moves each jar to the new build, with the same program still
-running. It takes one tab at a time, between an agent's turns, and the tab's output
+The next spyc you start moves each tab's jar to the new build, with the same program
+still running. It takes one tab at a time, between an agent's turns, and the tab's output
 pauses for a few seconds. A jar that is busy each time spyc asks stays on its build
 until the next spyc asks again, and the others still move. If a jar refuses or its move
 fails, spyc says why and moves no more: the rest stay on the build they run.
