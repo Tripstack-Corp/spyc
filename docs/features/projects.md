@@ -531,6 +531,7 @@ would. That terminal goes back to its shell and says that the session went and t
 still has its session as far as the machine spyc runs on can tell, so there too it takes `-d`. With no
 name, a session no terminal has comes first, and a line names those open in another terminal and gives
 the command that takes one: on spyc's status line as you arrive, and in your terminal once you detach.
+A status line too narrow for the whole command leaves it out, and `:events` has it.
 With `-d` and several, it lists them all and asks. Two of
 one name are listed with their folders and when they were saved.
 
