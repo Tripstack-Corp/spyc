@@ -120,12 +120,12 @@ pub const fn shown_mode(strip: Rect) -> AgentHudMode {
 /// The dim rule that heads the strip, so it reads as spyc's text rather than
 /// more of the agent's footer.
 ///
-/// `hint` ends it, where there is room for half a rule before it.
+/// `hint` ends it, where at least a third of the row is left to the rule.
 pub fn rule(width: u16, hint: Option<&str>, theme: &Theme) -> Line<'static> {
     let width = usize::from(width);
     let hint = hint
         .map(|hint| format!(" {hint} ─"))
-        .filter(|hint| display_width(hint) * 2 <= width)
+        .filter(|hint| display_width(hint) * 3 <= width * 2)
         .unwrap_or_default();
     let line = "─".repeat(width - display_width(&hint)) + &hint;
     let mut span = Palette::of(theme).label(&line);
@@ -1144,6 +1144,24 @@ mod tests {
         assert_eq!(display_width(org.trim_end()), MAX_CELL, "{rows:?}");
     }
 
+    /// A personal login's organization is named after its address, which has no
+    /// place on a screen others may see.
+    #[test]
+    fn an_organization_named_after_an_address_is_left_out() {
+        let (mut snapshot, _) = claude_session("main");
+        for name in ["sam@example.com's Organization", "sam@example.com"] {
+            snapshot.organization = Some(name.into());
+            for width in [50, 80, 120, 200] {
+                let view = claude_view(&snapshot, "main");
+                let rows = text(&lines(&view, AgentHudMode::Full, width, &Theme::default()));
+                assert!(
+                    rows.iter().all(|r| !r.contains('@') && !r.contains("org ")),
+                    "{rows:?}"
+                );
+            }
+        }
+    }
+
     /// Once the status hook says another credential is in use, the cell names
     /// it in place of the saved login's organization, which isn't the one
     /// billed. Before any report, the login is assumed.
@@ -1469,7 +1487,7 @@ mod tests {
         for width in 0..=60 {
             let line = rule(width, Some("a hint"), &Theme::default()).to_string();
             assert_eq!(display_width(&line), usize::from(width));
-            assert_eq!(line.ends_with("─ a hint ─"), width >= 18, "{width}: {line}");
+            assert_eq!(line.ends_with("─ a hint ─"), width >= 14, "{width}: {line}");
         }
     }
 

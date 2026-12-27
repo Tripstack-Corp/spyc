@@ -90,7 +90,7 @@ codex_daemon = false           # false: codex panes run `--no-daemon`, so their 
 preview_pasted_images = true   # keep a copy of images you paste into an agent pane, for `^a g`
 claude_esc_guard = true        # drop a bare Esc that would interrupt a working Claude in vim NORMAL mode
 ctrl_w_prefix = true           # ^w is a pane prefix like ^a; false sends a focused pane's ^w to its program
-agent_hud = "full"            # "off", "compact" or "full"; only your own files decide
+agent_hud = "full"            # "off", "compact" or "full"; your own files only. Set, it leaves the agent 6 rows; unset, 14
 agent_hud_resets = "clock"    # when a plan window resets: "clock" (3:40pm, Thu 9am) or "countdown" (2h05m)
 jars = true                   # run each tab's program in a spyc-jar, which outlives spyc; false: none, programs end with spyc
                               # (your own files only; with no usable spyc-jar, spyc offers to run without)
@@ -135,7 +135,8 @@ without `regex`), or a setting breaks a rule this page gives. A repo's
 `.spycrc.toml` that fails is skipped whole, with a `config:` warning, and your
 own settings apply without it, on a live reload too, until it is fixed. Your
 own file failing starts spyc on the built-in defaults with a `config error`
-flash, and a live reload keeps the config it already had.
+flash (its `agent_hud` still counts, if the file is TOML), and a live reload
+keeps the config it already had.
 
 ### Agent HUD — `[pane] agent_hud`
 

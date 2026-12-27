@@ -296,6 +296,254 @@ fn off_hides_it_and_names_the_line_that_keeps_it_off() {
     });
 }
 
+/// An image over the whole window, as `Enter` on a picture, `^a g` and a
+/// diagram show one.
+fn show_image(app: &mut App) {
+    let protocol = crate::app::image_ops::raster_to_protocol(
+        image::DynamicImage::new_rgba8(1, 1),
+        &ratatui_image::picker::Picker::halfblocks(),
+        1,
+        1,
+    )
+    .unwrap();
+    app.view.image_view = Some(crate::app::ImageView {
+        protocol,
+        encoded: Vec::new(),
+        ext: "png",
+        dims: (1, 1),
+        origin: crate::app::image_ops::ImageOrigin::Pending { seq: 0 },
+        dark: false,
+        flash: None,
+    });
+}
+
+/// An image shown over the window, a second one opened from it, and both gone
+/// are nothing to the agent below. A window resized meanwhile is one size.
+#[test]
+fn an_image_over_the_window_tells_the_agent_no_size() {
+    for mode in [
+        None,
+        Some(AgentHudMode::Off),
+        Some(AgentHudMode::Compact),
+        Some(AgentHudMode::Full),
+    ] {
+        with_defaults(|app, dir| {
+            app.state.active_project_mut().pane.agent_hud.choice = mode;
+            open_claude(app, dir);
+            frame(app);
+            assert_eq!(told(app, 0), [], "premise");
+            let rows = strip(app).map(|s| s.height);
+            for _ in 0..2 {
+                show_image(app);
+                frame(app);
+                assert_eq!(told(app, 0), [], "{mode:?}, shown");
+                assert_eq!(strip(app).map(|s| s.height), rows, "{mode:?}");
+            }
+            app.handle_resize(110, 44);
+            frame(app);
+            let now = shown(app);
+            assert_eq!(told(app, 0), [now], "{mode:?}, resized under it");
+            app.view.image_view = None;
+            frame(app);
+            assert_eq!(told(app, 0), [], "{mode:?}, closed");
+        });
+    }
+}
+
+/// Each open project's label and the mode `:agent hud` chose there.
+fn chosen(app: &App) -> Vec<(String, Option<AgentHudMode>)> {
+    let projects = app.state.open_projects();
+    projects
+        .map(|p| (p.label(), p.pane.agent_hud.choice))
+        .collect()
+}
+
+fn made(dir: &Path, name: &str) -> std::path::PathBuf {
+    let at = dir.join(name);
+    std::fs::create_dir_all(&at).unwrap();
+    at
+}
+
+/// A mode named holds in every project of the run: those open, one opened
+/// after, one reopened and one another spyc hands over, whatever they saved.
+#[test]
+fn a_mode_named_holds_in_every_project_open_and_opened_after() {
+    use crate::app::state::folder::{NewProject, ProjectFound};
+    for (mode, other) in [
+        (AgentHudMode::Off, AgentHudMode::Full),
+        (AgentHudMode::Compact, AgentHudMode::Off),
+        (AgentHudMode::Full, AgentHudMode::Compact),
+    ] {
+        with_defaults(|app, dir| {
+            let first = app.state.active;
+            app.open_project_now(&made(dir, "open"));
+            let mut saved = app.build_manifest().projects[1].clone();
+            saved.agent_hud = Some(other);
+            app.make_active(first);
+            app.dispatch_command(&format!("agent hud {}", mode.as_str()));
+            let said = app.flash_text().unwrap_or_default().to_owned();
+            assert!(said.contains("every project"), "{said}");
+
+            app.open_project_now(&made(dir, "new"));
+            assert!(app.open_pane_tab_as("cat", dir, Some(AgentKind::Claude)));
+            assert_eq!(app.active_strip(), crate::ui::agent_hud::Strip::Asked(mode));
+            let at = made(dir, "reopened");
+            (saved.home, saved.start_dir) = (Some(at.clone()), at.clone());
+            let places = crate::config::ConfigPlaces::here();
+            app.open_found(ProjectFound {
+                open: None,
+                closed: Vec::new(),
+                new: NewProject::read(&at, &at, &places),
+                saved: Some(Box::new(saved.clone())),
+            });
+            let at = made(dir, "handed");
+            (saved.home, saved.start_dir) = (Some(at.clone()), at);
+            let held = crate::state::sessions::Held::by_running(&[]);
+            assert!(app.restore_handed_over(&saved, &held).is_some());
+
+            let all = chosen(app);
+            assert_eq!(all.len(), 5, "{all:?}");
+            assert!(all.iter().all(|(_, m)| *m == Some(mode)), "{all:?}");
+            app.dispatch_command(&format!("agent hud {}", other.as_str()));
+            let all = chosen(app);
+            assert!(all.iter().all(|(_, m)| *m == Some(other)), "{all:?}");
+        });
+    }
+}
+
+/// A restored session has in each project what it saved there. Where they all
+/// saved one mode, it was said of all, and holds for one opened after too:
+/// `:upgrade` in place restores the session it was said in.
+#[test]
+fn a_restored_session_keeps_what_each_project_saved() {
+    let off = Some(AgentHudMode::Off);
+    for (second, later) in [(off, off), (None, None), (Some(AgentHudMode::Full), None)] {
+        with_defaults(|app, dir| {
+            app.open_project_now(&made(dir, "open"));
+            app.dispatch_command("agent hud off");
+            let mut saved = app.build_manifest();
+            let modes: Vec<_> = saved.projects.iter().map(|p| p.agent_hud).collect();
+            assert_eq!(modes, [off, off], "each project saves its own");
+            saved.projects[1].agent_hud = second;
+            let mut fresh = App::test_app(dir.to_owned());
+            fresh.restore_session(&saved);
+            fresh.open_project_now(&made(dir, "later"));
+            let modes: Vec<_> = chosen(&fresh).into_iter().map(|(_, m)| m).collect();
+            assert_eq!(modes, [off, second, later]);
+        });
+    }
+}
+
+/// The user's own file edited is the newer word, for the projects opened after
+/// as for those open. An edit of anything else, or of one project's file,
+/// leaves the others what was said.
+#[test]
+fn only_an_edit_of_agent_hud_replaces_what_was_said() {
+    with_defaults(|app, dir| {
+        let (home, config) = (made(dir, "home"), made(dir, "config"));
+        made(&config, "projects");
+        let x = made(dir, "x");
+        let rc = home.join(".spycrc.toml");
+        let xs = |mode: &str| {
+            let text = format!("home = {x:?}\n[pane]\nagent_hud = \"{mode}\"\n");
+            std::fs::write(config.join("projects/x.toml"), text).unwrap();
+        };
+        let modes = |app: &App| -> Vec<_> {
+            let projects = app.state.open_projects();
+            projects
+                .map(|p| p.pane.agent_hud.mode(p.config.pane.agent_hud))
+                .collect()
+        };
+        let (off, compact, full) = (
+            Some(AgentHudMode::Off),
+            Some(AgentHudMode::Compact),
+            Some(AgentHudMode::Full),
+        );
+        crate::config::with_home_root(&home, || {
+            crate::state::with_config_root(&config, || {
+                xs("compact");
+                app.open_project_now(&x);
+                app.dispatch_command("agent hud off");
+                std::fs::write(&rc, "[pager]\ntab_width = 2\n").unwrap();
+                app.reload_config();
+                assert_eq!(modes(app), [off, off], "another setting edited");
+                xs("full");
+                app.reload_config();
+                assert_eq!(modes(app), [off, full], "x's own file edited");
+                app.open_project_now(&made(dir, "after"));
+                assert_eq!(modes(app), [off, full, off]);
+                std::fs::write(&rc, "[pane]\nagent_hud = \"compact\"\n").unwrap();
+                app.reload_config();
+                app.open_project_now(&made(dir, "last"));
+                assert_eq!(modes(app), [compact, full, compact, compact]);
+            });
+        });
+    });
+}
+
+/// A file of the user's own that can't be loaded still says what `agent_hud`
+/// is to be, where it is TOML and that is a mode, at launch as for a project
+/// opened later. A repo's says nothing.
+#[test]
+fn a_file_that_fails_to_load_still_turns_the_strip_off() {
+    use crate::app::state::folder::NewProject;
+    let (off, compact) = (Some(AgentHudMode::Off), Some(AgentHudMode::Compact));
+    let bad = "[pager]\ntab_width = \"wide\"\n";
+    for (users, own, want) in [
+        (format!("[pane]\nagent_hud = \"off\"\n{bad}"), None, off),
+        ("[pane]\nagent_hud = \"off\"\n".into(), Some(bad), off),
+        (
+            "[pane]\nagent_hud = \"off\"\n".into(),
+            Some("[pane]\nagent_hud = \"compact\"\njars = 3\n"),
+            compact,
+        ),
+        ("[pane]\nagent_hud = false\n".into(), None, None),
+        ("[pane]\nagent_hud = \"off\"\nnot toml".into(), None, None),
+    ] {
+        with_defaults(|_, dir| {
+            let (home, config) = (made(dir, "home"), made(dir, "config"));
+            let own_files = made(&config, "projects");
+            let repo = made(dir, "repo");
+            std::fs::write(home.join(".spycrc.toml"), &users).unwrap();
+            std::fs::write(repo.join(".spycrc.toml"), "[pane]\nagent_hud = \"full\"\n").unwrap();
+            if let Some(own) = own {
+                let text = format!("home = {repo:?}\n{own}");
+                std::fs::write(own_files.join("repo.toml"), text).unwrap();
+            }
+            crate::config::with_home_root(&home, || {
+                crate::state::with_config_root(&config, || {
+                    let (launched, note) = crate::app::bootstrap::launch_config(&repo);
+                    let note = note.unwrap_or_default();
+                    assert!(note.contains("config error"), "premise: {note}");
+                    assert_eq!(launched.pane.agent_hud, want, "{users} {own:?}");
+                    let places = crate::config::ConfigPlaces::here();
+                    let new = NewProject::read(&repo, &repo, &places);
+                    assert!(new.problem.is_some(), "premise");
+                    assert_eq!(new.config.pane.agent_hud, want, "{users} {own:?}");
+                });
+            });
+        });
+    }
+}
+
+/// Wherever the strip shows unasked, its rule has room for the hint.
+#[test]
+fn the_hint_fits_the_narrowest_strip() {
+    with_defaults(|app, dir| {
+        open_claude(app, dir);
+        let mut narrowest = 0;
+        for cols in (40..=60).rev() {
+            app.view.term_size = (cols, 40);
+            let Some(strip) = strip(app) else { break };
+            let hint = app.agent_hud_hint().expect("the hint");
+            let rule = crate::ui::agent_hud::rule(strip.width, Some(hint), &app.view.theme);
+            assert!(rule.to_string().contains(hint), "{cols}: {rule}");
+            narrowest = cols;
+        }
+        assert_eq!(narrowest, 50);
+    });
+}
+
 /// A saved tab, taken back from `socket` when one is given.
 fn saved(dir: &Path, command: &str, id: &str, socket: Option<&Path>) -> SavedTab {
     serde_json::from_value(serde_json::json!({

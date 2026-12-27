@@ -8,6 +8,9 @@ use jiff::Timestamp;
 use crate::agent::tail::Availability;
 use crate::agent::{agy_metrics, claude_metrics, codex_metrics};
 use crate::config::{AgentHudMode, HUD_STALE_AFTER_SECS};
+use crate::state::sessions::SavedProject;
+
+use super::AppState;
 
 /// Whose session files feed the strip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,6 +210,25 @@ pub enum ConsumerChange {
     Stop,
 }
 
+impl AppState {
+    /// `:agent hud` named `mode`: it holds in every open project and in each
+    /// one opened after.
+    pub fn say_agent_hud(&mut self, mode: AgentHudMode) {
+        self.agent_hud_said = Some(mode);
+        for project in self.open_projects_mut() {
+            project.pane.agent_hud.choice = Some(mode);
+        }
+    }
+
+    /// A session of `projects` comes back: a mode they all saved was said of
+    /// every one, so it holds for the next to open, unless this run has said one.
+    pub fn restore_agent_hud_said(&mut self, projects: &[SavedProject]) {
+        let first = projects.first().and_then(|p| p.agent_hud);
+        let all = first.filter(|_| projects.iter().all(|p| p.agent_hud == first));
+        self.agent_hud_said = self.agent_hud_said.or(all);
+    }
+}
+
 #[derive(Default)]
 pub struct AgentHudState {
     /// Claude Code's configuration directory, from spyc's environment at
@@ -214,8 +236,9 @@ pub struct AgentHudState {
     pub claude_home: Option<PathBuf>,
     /// agy's home directory (`$HOME`), containing `.gemini/antigravity-cli/brain/`.
     pub agy_home: Option<PathBuf>,
-    /// What `:agent hud` chose. It outranks the config file's preference, is
-    /// saved with the session for `-r`, and outlasts a config reload that
+    /// What `:agent hud` chose, here as in every project
+    /// ([`AppState::say_agent_hud`]). It outranks the config file's preference,
+    /// is saved with the session for `-r`, and outlasts a config reload that
     /// leaves `agent_hud` alone.
     pub choice: Option<AgentHudMode>,
     pub binding: Option<Binding>,

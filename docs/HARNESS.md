@@ -698,7 +698,7 @@ For a local acceptance round:
    its rect until the release. Resize the terminal instead: the held grid cancels
    and its drag/release tail stays consumed.
 4. Hide/close the pane, change to a different agent or open a fullscreen image.
-   Collection stops; returning creates a fresh generation. `:agent hud info`
+   Collection stops, and the image tells the agent no new size; returning creates a fresh generation. `:agent hud info`
    reports the pinned home/thread, availability and per-source freshness. A
    missing or ambiguous bounded lookup needs a strip toggle to retry.
 5. Leave a completed tab quiet after finite freshness expiry. Use `:activity` to check

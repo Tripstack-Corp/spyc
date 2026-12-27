@@ -298,8 +298,8 @@ Manage it in-app with `:skill`:
 
 A four-row strip sits under a dim rule below the active Codex, Claude Code or
 Antigravity pane: the agent's state, its usage, its tools and its mode.
-`:agent hud compact` keeps the first two rows and `:agent hud off` hides it, for
-the session; `[pane] agent_hud` in `~/.spycrc.toml` decides for every one, and a
+`:agent hud compact` keeps the first two rows and `:agent hud off` hides it, in
+every project for the session; `[pane] agent_hud` in `~/.spycrc.toml` decides for every one, and a
 right-click on the strip offers the same.
 Every agent shares one layout of aligned, coloured columns, led by the tab's
 own activity dot, its session and model, with a `waiting` agent's note at the
@@ -342,8 +342,8 @@ throughput (`t/s`), and on the mode row `background`, `queued`, approval mode,
 `info`), or a double-click on the strip, opens saveable source and freshness
 diagnostics with every tool's tally. A drag across the strip copies its text.
 A small or narrow pane has a compact strip or none, so the agent keeps 14 rows,
-or six under a mode you asked for, and the strip costs nothing while
-the agent is idle. See [configuration and source semantics](../config/agent-hud.md#agent-hud--pane-agent_hud)
+or six under a mode you asked for. While the agent is idle the strip is drawn
+again only to dim its figures, once they are a minute old, or as a plan window resets. See [configuration and source semantics](../config/agent-hud.md#agent-hud--pane-agent_hud)
 for the home-only preference and size fallbacks.
 
 ## Claude's vim mode and `Esc`

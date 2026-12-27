@@ -19,10 +19,9 @@ mod diagnostics;
 const HINT: &str = "agent_hud";
 
 impl App {
+    /// The strip under the tab in view. An image shown over the window covers
+    /// it and leaves its rows, or the agent would be told two sizes for a look.
     pub(super) fn active_strip(&self) -> Strip {
-        if self.view.image_view.is_some() {
-            return Strip::NONE;
-        }
         let tabs = self.runtime.project().pane_tabs.as_ref();
         tabs.map_or(Strip::NONE, |tabs| {
             self.tab_strip(&tabs.tabs()[tabs.active_index()])
@@ -87,9 +86,17 @@ impl App {
         waiting && self.agent_hud_asked().is_none() && info.statusline.is_none()
     }
 
-    pub(super) fn agent_hud_target(&self) -> Option<Target> {
+    /// The strip's rows as the window shows them: none under an image.
+    fn agent_hud_rect(&self) -> Option<Rect> {
+        if self.view.image_view.is_some() {
+            return None;
+        }
         let (cols, rows) = self.view.term_size;
-        self.frame_layout(Rect::new(0, 0, cols, rows)).agent_hud?;
+        self.frame_layout(Rect::new(0, 0, cols, rows)).agent_hud
+    }
+
+    pub(super) fn agent_hud_target(&self) -> Option<Target> {
+        self.agent_hud_rect()?;
         let info = self.runtime.project().pane_tabs.as_ref()?.active_info();
         let feed = feed(info.agent().kind())?;
         let hud = &self.state.active_project().pane.agent_hud;
@@ -117,9 +124,7 @@ impl App {
 
     /// Whether terminal row `y` is one of the visible strip's rows.
     pub(super) fn on_agent_hud(&self, y: u16) -> bool {
-        let (cols, rows) = self.view.term_size;
-        self.frame_layout(Rect::new(0, 0, cols, rows))
-            .agent_hud
+        self.agent_hud_rect()
             .is_some_and(|strip| (strip.y..strip.bottom()).contains(&y))
     }
 
@@ -184,8 +189,7 @@ impl App {
     }
 
     fn land_agent_hud_update(&mut self, update: Update, work: (u64, u64), now: Timestamp) -> bool {
-        let (cols, rows) = self.view.term_size;
-        let Some(rect) = self.frame_layout(Rect::new(0, 0, cols, rows)).agent_hud else {
+        let Some(rect) = self.agent_hud_rect() else {
             return false;
         };
         let before = self.agent_hud_lines(rect);
@@ -214,8 +218,7 @@ impl App {
             ctx.draw.mark(3);
         }
         let wall = Timestamp::now();
-        let (cols, rows) = self.view.term_size;
-        let rect = self.frame_layout(Rect::new(0, 0, cols, rows)).agent_hud;
+        let rect = self.agent_hud_rect();
         // What can change the strip on its own since the last settle: a plan
         // window reset or a countdown ticked over, a sample gone stale, the
         // system's zone. Its lines are laid out, to compare, only then.
@@ -334,13 +337,13 @@ impl App {
         let Some(mode) = command.and_then(AgentHudMode::parse) else {
             return self.agent_hud_usage();
         };
-        self.state.active_project_mut().pane.agent_hud.choice = Some(mode);
+        self.state.say_agent_hud(mode);
         self.clear_pane_selection();
         self.state.flash_info(match mode {
             AgentHudMode::Off => {
-                "agent HUD: off for this session; [pane] agent_hud = \"off\" in ~/.spycrc.toml for every one".to_owned()
+                "agent HUD: off in every project; for good: [pane] agent_hud = \"off\" in ~/.spycrc.toml".to_owned()
             }
-            _ => format!("agent HUD: {}", mode.as_str()),
+            _ => format!("agent HUD: {} in every project", mode.as_str()),
         });
         self.learn_agent_hud().into_iter().collect()
     }

@@ -82,7 +82,7 @@ quick-select and `y` in the pager are the mouse-free yank paths.
     From there it is an ordinary `:` line: edit the name and press `Enter`
     to rename the session, or back out as from any other.
 - **Anywhere else** (blank list space, the rest of the status bar, the prompt
-  row, the agent strip, or the divider while the prompt row has its place),
+  row, or the divider while the prompt row has its place),
   the leader menu opens.
 
 Each row shows the key that does the same, so the menu teaches it: your own

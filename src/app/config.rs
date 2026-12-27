@@ -201,7 +201,11 @@ impl App {
             before.pane.agent_hud,
             before.ignore_masks == new_config.ignore_masks,
         );
+        let users_hud_edited = before.pane.agent_hud_home != new_config.pane.agent_hud_home;
         if !moved {
+            if users_hud_edited {
+                self.state.agent_hud_said = None;
+            }
             self.state
                 .active_project_mut()
                 .pane

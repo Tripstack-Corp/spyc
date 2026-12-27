@@ -237,7 +237,7 @@ fn tools(s: &Snapshot, tail_only: bool, p: Palette) -> Row {
 /// health cells on a full HUD's `agents` row: the saved login's organization,
 /// or, when its status hook says another credential is in use, that one
 /// (`auth api key`), since the login's organization isn't the one billed.
-/// Omitted, not `--`, with neither.
+/// Omitted, not `--`, with neither, and where the name holds an address.
 pub(super) fn organization(view: &HudView<'_>, p: Palette) -> Option<Field> {
     let Metrics::Claude {
         snapshot, reported, ..
@@ -248,6 +248,10 @@ pub(super) fn organization(view: &HudView<'_>, p: Palette) -> Option<Field> {
     match reported.credential {
         None | Some(Credential::Login) => {
             let name = snapshot?.organization.as_deref()?;
+            // A personal login's is named after its email address.
+            if name.contains('@') {
+                return None;
+            }
             Some(p.pair("org", p.value(&safe_label(name))).clip(MAX_CELL))
         }
         Some(other) => Some(p.pair("auth", p.value(other.label()))),

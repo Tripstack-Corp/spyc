@@ -7,8 +7,10 @@ and full by default**. To change it for good, set `agent_hud = "off"` or
 `"compact"` in `~/.spycrc.toml`, or for one project in its own file under
 `~/.config/spyc/projects/`; a repo's `.spycrc.toml` values are ignored.
 `:agent hud off|compact|full` chooses for the
-session: the choice outranks the file, `spyc -r` brings it back, and a config
-reload keeps it unless the reload changes `agent_hud` itself. A right-click on
+session, in every project open and every one you open after. The choice
+outranks the files and holds until the next `:agent hud` or until you edit
+`agent_hud` in a file, which then decides for the projects it configures.
+`spyc -r` brings back what each project had. A right-click on
 the strip offers the same. `:agent hud info`
 (or `dump`, or a double-click on the strip) names which one is in force and
 opens saveable source diagnostics, with every tool's tally.
@@ -26,8 +28,16 @@ The strip you get without asking keeps out of the way:
   or with `:agent hud`, or open the strip's menu. `:hints off` hides that too.
 
 It reads files on your disk, the ones the agent writes, only for the tab in
-view. It sends nothing, changes no agent's settings and draws nothing while the
-agent is idle.
+view. It sends nothing and changes no agent's settings. While the agent is idle
+it draws only as what it shows changes: its figures dim once they are a minute
+old, and a plan window resets.
+
+`"full"` named in a file or with `:agent hud` is not the same as the default:
+it leaves the agent six rows, not 14, and shows in a narrow pane too.
+
+If a file of yours can't be loaded, spyc starts on the built-in defaults, but
+still takes the file's `agent_hud`, so a strip turned off stays off. It can't
+where the file isn't valid TOML.
 
 Compact uses two rows below the child, under a dim rule: the activity row and
 the usage row. Full adds the tools row and the mode row, for four. Every agent
@@ -37,8 +47,10 @@ under "Native agent strip". Under a mode you named, in a file or with
 compact below eleven available pane rows, and the strip and its rule hide below
 nine. It follows the active live
 Codex, Claude Code, or Antigravity tab, including pane zoom, vertical splits and
-scrollback. Hidden panes, closed tabs, other agents and a fullscreen image have
-no strip or metric subscription. The native composer and status line stay inside
+scrollback. Hidden panes, closed tabs and other agents have no strip or metric
+subscription. An image over the whole window covers the strip and stops its
+collection, but the strip keeps its rows, so the agent is told no new size. The
+native composer and status line stay inside
 the resized child.
 
 The activity row is the tab's own dot and state, the session's UUID suffix, the
@@ -107,7 +119,9 @@ to another organization or a logout as Claude Code saves it. It is
 read from it: `.claude.json` in the tab's configuration directory when
 `$CLAUDE_CONFIG_DIR` names one, else `~/.claude.json`, or a legacy
 `.config.json` there, which Claude Code also prefers. A session with no
-account login has no `org` cell.
+account login has no `org` cell, and neither has one whose organization's name
+holds an `@`: a personal login's is named after its email address, which
+`:agent hud info` still shows.
 
 The saved login is only one of the credentials Claude Code can send requests
 with, and the others outrank it. The tab's status hook runs in claude's own
