@@ -449,10 +449,14 @@ fn a_paste_waiting_for_the_replay_is_asked_about() {
             offset: 0,
             bytes: REPLAY.to_vec(),
         });
-        eventually("the paste goes, and nothing is asked", || {
+        // Whether the program has read it isn't this test's: the stand-in's
+        // is the test itself, which has no terminal to say so.
+        eventually("the paste goes", || {
             app.drain_pane_output();
-            app.unread_input().is_none()
+            !tabs(&mut app).active().holds_input()
         });
+        type_into(&mut app, b"k");
+        assert_eq!(sent_up_to_k(&jar), "one\nk");
         jar.vanish();
     });
 }

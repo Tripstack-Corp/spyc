@@ -109,6 +109,11 @@ fn a_tab_whose_stop_never_went_says_it_runs() {
         let _ends = Ends(vec![first]);
         tabs(&mut app).active().host.sever_jar();
         eventually("the jar let spyc go", || owner_none(&socket));
+        // Its writer ends a moment later, and until then takes a signal that
+        // goes nowhere.
+        eventually("its connection to take no signal", || {
+            tabs(&mut app).active().host.suspend(true).is_err()
+        });
         ctrl_z(&mut app);
         let said = app.flash_text().unwrap_or_default().to_owned();
         assert!(said.contains("signal failed"), "premise: ^z said {said:?}");
