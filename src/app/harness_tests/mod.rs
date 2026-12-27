@@ -536,6 +536,7 @@ mod check_view_3;
 mod claimed_files;
 mod claims_pressed;
 mod claims_shown;
+mod claude_fixtures;
 mod claude_home;
 mod clicks;
 mod codex_home;
