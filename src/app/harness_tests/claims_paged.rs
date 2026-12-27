@@ -76,12 +76,12 @@ fn fault(old: Shown, new: Shown, forward: bool, len: usize) -> Option<&'static s
     if forward && old.end == len {
         (new.start != 0).then_some("the last page wraps to the first")
     } else if forward {
-        let met = new.start > old.start && new.start <= old.end;
+        let met = (old.start + 1..=old.end).contains(&new.start);
         (!met).then_some("names passed by, down")
     } else if old.start == 0 {
         (new.end != len).then_some("the first page wraps to the last")
     } else {
-        let met = new.start < old.start && new.end >= old.start;
+        let met = (new.start + 1..=new.end).contains(&old.start);
         (!met).then_some("names passed by, up")
     }
 }

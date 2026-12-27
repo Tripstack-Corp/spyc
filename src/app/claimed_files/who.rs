@@ -337,13 +337,13 @@ impl<'a> Claims<'a> {
         if repo.is_none() || !self.globs_outside {
             return who;
         }
-        self.from_outside(at, who)
+        self.with_outsiders(at, who)
     }
 
     /// `who` and, for each file under `at` that a claim names in another
     /// checkout, everyone on it here: a glob from outside any repository is on
     /// it by its real path.
-    fn from_outside(&mut self, at: &Place, mut who: Option<Who<'a>>) -> Option<Who<'a>> {
+    fn with_outsiders(&mut self, at: &Place, mut who: Option<Who<'a>>) -> Option<Who<'a>> {
         for &(_, cover) in &*Rc::clone(&self.named) {
             if who == Some(Who::Several) {
                 break;
