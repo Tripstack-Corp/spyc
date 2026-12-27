@@ -65,6 +65,15 @@ impl Place {
         path
     }
 
+    /// What codex writes for a sub-agent of a conversation, `/review` one.
+    fn a_review(&self, id: &str) {
+        let path = self.conversation(id, &jiff::Timestamp::now().to_string());
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut meta: serde_json::Value = serde_json::from_str(&text).unwrap();
+        meta["payload"]["source"] = serde_json::json!({"subagent": "review"});
+        std::fs::write(&path, format!("{meta}\n")).unwrap();
+    }
+
     /// [`MINE`], last written long ago.
     fn an_old_conversation(&self) -> PathBuf {
         let mine = self.conversation(MINE, "2026-12-01T00:00:00Z");
@@ -119,6 +128,15 @@ fn goes_on(file: &Path) {
 /// codex notes whole seconds: let the next thing happen in another.
 fn another_second() {
     std::thread::sleep(Duration::from_millis(1_200));
+}
+
+/// Close the active tab, and let spyc see its codex end.
+fn closes(app: &mut App) {
+    let program = tabs(app).active().host.jar_facts().program();
+    let program = program.expect("premise: its program is known");
+    app.close_active_tab_now();
+    eventually("codex to end", || !crate::pane::jar::runs(program));
+    app.apply_codex_session_pins();
 }
 
 fn ids(app: &mut App) -> Vec<Option<String>> {
@@ -219,6 +237,83 @@ fn a_tab_opened_by_hand_and_gone_back_is_saved_with_its_conversation() {
     });
 }
 
+/// `/review` in a tab makes a file of its own beside its conversation's: it is
+/// no waiting tab's, which gets its own once that begins.
+#[test]
+fn a_review_in_a_known_tab_is_not_given_to_a_waiting_one() {
+    in_a_place(|place| {
+        let mut app = App::test_app(place.dir.clone());
+        place.open(&mut app, 1);
+        another_second();
+        place.conversation(MINE, &jiff::Timestamp::now().to_string());
+        scan(&mut app);
+        another_second();
+        place.open(&mut app, 2);
+        another_second();
+        place.a_review(THIRD);
+        scan(&mut app);
+        assert_eq!(ids(&mut app), known(&[Some(MINE), None]));
+        another_second();
+        place.conversation(BESIDE, &jiff::Timestamp::now().to_string());
+        scan(&mut app);
+        assert_eq!(ids(&mut app), known(&[Some(MINE), Some(BESIDE)]));
+    });
+}
+
+/// A lone tab's own `/review` leaves it its conversation, begun there or gone
+/// back to, though spyc first looks after both.
+#[test]
+fn a_review_in_a_lone_tab_leaves_it_its_conversation() {
+    for gone_back in [true, false] {
+        in_a_place(|place| {
+            let mine = place.an_old_conversation();
+            let mut app = App::test_app(place.dir.clone());
+            place.open(&mut app, 1);
+            another_second();
+            place.a_review(THIRD);
+            another_second();
+            let want = if gone_back {
+                goes_on(&mine);
+                MINE
+            } else {
+                place.conversation(BESIDE, &jiff::Timestamp::now().to_string());
+                BESIDE
+            };
+            scan(&mut app);
+            assert_eq!(ids(&mut app), known(&[Some(want)]));
+        });
+    }
+}
+
+/// The conversation a copied session's record names is the original's, which
+/// goes on in it: the copy's tab isn't given it, but does get its own.
+#[test]
+fn a_copys_tab_is_never_given_its_originals_conversation() {
+    in_a_place(|place| {
+        let mine = place.an_old_conversation();
+        let mut original = session_of(&[SavedTab {
+            agent_session_id: Some(MINE.into()),
+            ..place.unknown()
+        }]);
+        let runs = std::os::unix::process::parent_id();
+        original.pid = Some(runs);
+        original.process_started = Some(super::manifest_v2::started_at(runs));
+        let mut app = App::test_app(place.dir.clone());
+        app.restore_session(&original);
+        let started = place.starts(1);
+        assert!(!started[0].contains(MINE), "premise: a copy starts fresh");
+        tabs(&mut app).active_info_mut().codex_home = Some(place.home.clone());
+        another_second();
+        goes_on(&mine);
+        scan(&mut app);
+        assert_eq!(ids(&mut app), known(&[None]));
+        another_second();
+        place.conversation(BESIDE, &jiff::Timestamp::now().to_string());
+        scan(&mut app);
+        assert_eq!(ids(&mut app), known(&[Some(BESIDE)]));
+    });
+}
+
 /// A codex tab is closed and a new one goes on in its conversation: no other
 /// runs that could have.
 #[test]
@@ -231,11 +326,7 @@ fn a_new_tab_that_goes_on_in_a_closed_tabs_conversation_is_given_it() {
         let mine = place.conversation(MINE, &jiff::Timestamp::now().to_string());
         scan(&mut app);
         assert_eq!(ids(&mut app), known(&[Some(MINE)]), "premise");
-        let program = tabs(&mut app).active().host.jar_facts().program();
-        let program = program.expect("premise: its program is known");
-        app.close_active_tab_now();
-        eventually("codex to end", || !crate::pane::jar::runs(program));
-        app.apply_codex_session_pins();
+        closes(&mut app);
         another_second();
         place.open(&mut app, 2);
         land(&mut app);
@@ -400,7 +491,7 @@ fn a_conversation_two_tabs_may_have_gone_back_to_waits_for_one_to_close() {
         desk.open(5);
         desk.goes_on(MINE, 10);
         assert_eq!(desk.scanned(), known(&[None, None]));
-        desk.app.close_active_tab_now();
+        closes(&mut desk.app);
         assert_eq!(desk.scanned(), known(&[None]), "either wrote it last");
         desk.goes_on(MINE, 1_100);
         assert_eq!(desk.scanned(), known(&[Some(MINE)]));
@@ -415,7 +506,7 @@ fn a_conversation_two_tabs_may_have_begun_waits_for_one_to_close() {
         desk.open(5);
         desk.begins(MINE, 10);
         assert_eq!(desk.scanned(), known(&[None, None]));
-        desk.app.close_active_tab_now();
+        closes(&mut desk.app);
         assert_eq!(desk.scanned(), known(&[None]), "either began it");
         desk.goes_on(MINE, 1_100);
         assert_eq!(desk.scanned(), known(&[Some(MINE)]));
