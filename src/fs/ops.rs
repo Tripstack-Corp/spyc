@@ -772,6 +772,8 @@ mod given_tests;
 #[cfg(test)]
 mod moving_tests;
 #[cfg(test)]
+mod one_name_tests;
+#[cfg(test)]
 mod small_faults_tests;
 
 #[cfg(test)]

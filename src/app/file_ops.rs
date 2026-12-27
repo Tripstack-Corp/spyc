@@ -1053,6 +1053,47 @@ mod tests {
         assert!(!a.exists(), "move removes the source");
     }
 
+    /// Two files of one name have one place there: the second stays where it is, and what
+    /// is after it goes.
+    #[test]
+    fn a_move_goes_past_a_name_that_is_taken_and_removes_nothing_it_skipped() {
+        for each in [false, true] {
+            let work = tempdir().unwrap();
+            let [one, two, dest] = ["one", "two", "dest"].map(|name| work.path().join(name));
+            for at in [&one, &two, &dest] {
+                std::fs::create_dir(at).unwrap();
+            }
+            let paths = vec![
+                write_file(&one, "a.txt", "one"),
+                write_file(&two, "a.txt", "two"),
+                write_file(&two, "z.txt", "zeta"),
+            ];
+            let pairs = paths.iter().map(|path| (path.clone(), dest.clone()));
+            let op = if each {
+                FileOp::RenameEach {
+                    pairs: pairs.collect(),
+                    is_move: true,
+                }
+            } else {
+                FileOp::Move {
+                    paths: paths.clone(),
+                    dest: dest.clone(),
+                }
+            };
+            let mut app = App::test_app(work.path().to_path_buf());
+            let origin = app.state.active;
+            app.runtime.file_results.land((origin, run_file_op(op)));
+            app.apply_file_outcomes();
+            let said = app.flash_text().unwrap_or_default();
+            assert!(said.contains("1 not moved: "), "{said}");
+            assert!(said.contains("two/a.txt"), "{said}");
+            let there: Vec<_> = paths.iter().map(|path| path.exists()).collect();
+            assert_eq!(there, [false, true, false], "each {each}: {said}");
+            assert_eq!(std::fs::read(dest.join("a.txt")).unwrap(), b"one");
+            assert_eq!(std::fs::read(dest.join("z.txt")).unwrap(), b"zeta");
+        }
+    }
+
     #[test]
     fn rename_each_renames_every_pair_to_its_own_dest() {
         let work = tempdir().unwrap();
