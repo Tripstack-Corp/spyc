@@ -3,31 +3,40 @@
 //! environment names.
 
 use super::*;
+use std::io::Write as _;
 
-/// The input of the first start's job and of the second's, held open. One
-/// each: on macOS a FIFO's last close can wake one of two readers only.
-type Inputs = [std::fs::File; 2];
+/// The input of the first start's job and of the second's, held open, and what
+/// lets each start exit. One input each: on macOS a FIFO's last close can wake
+/// one of two readers only.
+type Inputs = [std::fs::File; 3];
 
-/// Opens a tab whose program starts a job in a group of its own, then exits
-/// 3: `runs` as the job, until its input ends. The job's pid, once the tab
-/// reads `[exited 3]`.
+/// Opens a tab whose program starts a job in a group of its own, then exits 3
+/// once the tab knows which program it is: a tab never knows one that ended
+/// before that was read. `runs` is the job, until its input ends. The job's
+/// pid, once the tab reads `[exited 3]`.
 fn exited_leaving(app: &mut App, dir: &Path, runs: &str) -> (i32, Inputs) {
-    let inputs = ["in1", "in2"].map(|name| {
+    let mut inputs = ["in1", "in2", "go"].map(|name| {
         fifo(&dir.join(name));
         (std::fs::OpenOptions::new().read(true).write(true))
             .open(dir.join(name))
-            .expect("the job's input")
+            .expect("a FIFO")
     });
     // The number first: macOS often ends a job whose own redirection runs a
     // command as its shell exits.
     let body = format!(
-        "set -m\necho $$ >> {at}/pid\nn=$(($(wc -l < {at}/pid)))\n{runs} < {at}/in$n > /dev/null 2>&1 &\necho $! >> {at}/left\nexit 3\n",
+        "set -m\necho $$ >> {at}/pid\nn=$(($(wc -l < {at}/pid)))\n{runs} < {at}/in$n > /dev/null 2>&1 &\necho $! >> {at}/left\nread go < {at}/go\nexit 3\n",
         at = dir.display()
     );
     let program = crate::app::harness_tests::jar_start::script(dir, "leaves", &body);
     assert!(app.open_pane_tab_in(&program.display().to_string(), dir));
+    land(app);
+    assert!(
+        tabs(app).active().host.jar_facts().program().is_some(),
+        "premise: the tab knows its program, which waits to exit"
+    );
+    // A line for each start, the second's kept for it.
+    inputs[2].write_all(b"\n\n").expect("the starts let go");
     eventually("the tab to read [exited 3]", || {
-        app.apply_pane_starts();
         app.drain_pane_output();
         tabs(app).mark_exited();
         (tabs(app).active_info().label)
