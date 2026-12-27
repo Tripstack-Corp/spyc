@@ -47,7 +47,8 @@ they land in a session-scoped staging dir that is cleaned up on exit.
   all, so `p` outside the archive writes a real file), remembered by its path
   *inside* the archive — `pkg.zip/src/main.rs` — so the row reads as taken, a
   re-yank refreshes that entry, and the inventory never holds a cache path that
-  outlives the session. It puts as its basename, like any other yank, `c` copies members out,
+  outlives the session. If some can't be read, spyc says how many weren't yanked
+  and names the first and why. It puts as its basename, like any other yank, `c` copies members out,
   `^a P` pipes one to the pane, and `:filetype` / `L` report on them. Each
   extracts what it needs first, so nothing is unpacked speculatively.
 - **Copying a folder out** — `c` on a folder, or with several rows picked, copies

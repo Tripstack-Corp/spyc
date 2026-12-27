@@ -23,6 +23,7 @@ use crate::archive::{ArchiveMount, Mounts};
 use crate::fs::EntryKind;
 
 use super::Effect;
+use super::archive_ops::Unread;
 use super::file_ops::FileOp;
 use super::inventory_ops::{InventoryOp, YankSource as InventoryYankSource};
 
@@ -816,6 +817,7 @@ pub fn rewrite_paths(effect: Effect, staged: &HashMap<PathBuf, PathBuf>) -> Effe
                 .map(|s| InventoryYankSource {
                     read: map(&s.read),
                     record_as: s.record_as.clone(),
+                    unread: s.unread.clone(),
                 })
                 .collect(),
         }),
@@ -866,6 +868,20 @@ pub fn rewrite_paths(effect: Effect, staged: &HashMap<PathBuf, PathBuf>) -> Effe
         // anything else reaches here unchanged by construction.
         other => other,
     }
+}
+
+/// `effect`, told which of the members it reads couldn't be extracted, and why. Only
+/// a yank says it.
+pub fn told_of_unread(mut effect: Effect, unread: &[Unread]) -> Effect {
+    if let Effect::Inventory(InventoryOp::Yank { sources }) = &mut effect {
+        for source in sources {
+            // One of another archive may have been told already.
+            if let Some(its) = unread.iter().find(|un| un.member == source.record_as) {
+                source.unread = Some(its.why.clone());
+            }
+        }
+    }
+    effect
 }
 
 #[cfg(test)]

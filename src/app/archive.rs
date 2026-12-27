@@ -488,9 +488,12 @@ impl App {
                 self.record_staged(&real);
                 self.do_after_materialize(then, &real)
             }
-            ArchiveOutcome::MaterializedMany { staged, then, .. } => {
-                self.do_after_extraction(staged, then)
-            }
+            ArchiveOutcome::MaterializedMany {
+                staged,
+                unread,
+                then,
+                ..
+            } => self.do_after_extraction(staged, unread, then),
             ArchiveOutcome::MaterializeFailed { error, staged } => {
                 for real in &staged {
                     self.record_staged(real);

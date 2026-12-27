@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use super::edits::let_changes_go;
 use super::{archive_ancestor_of, display_name};
-use crate::app::archive_ops::{ArchiveOp, MaterializeThen};
-use crate::app::archive_route::PendingChange;
+use crate::app::archive_ops::{ArchiveOp, MaterializeThen, Unread};
+use crate::app::archive_route::{PendingChange, rewrite_paths, told_of_unread};
 use crate::app::state::worked_on::WorkedOn;
 use crate::app::{App, Effect};
 use crate::archive::read::print::Origin;
@@ -189,9 +189,9 @@ impl App {
         let entries: Vec<(PathBuf, crate::archive::IndexEntry)> = members
             .iter()
             .filter_map(|p| mount.entry_at(p).map(|e| (p.clone(), e.clone())))
-            .filter(|(_, e)| e.readable)
             .collect();
-        if entries.is_empty() {
+        let readable = entries.iter().any(|(_, entry)| entry.readable);
+        if entries.is_empty() || !(readable || then.goes_on_without(entries.len())) {
             self.state
                 .flash_error("archive: nothing readable in the selection");
             return None;
@@ -225,6 +225,7 @@ impl App {
     pub(super) fn do_after_extraction(
         &mut self,
         staged: Vec<(PathBuf, PathBuf)>,
+        unread: Vec<Unread>,
         then: MaterializeThen,
     ) -> Vec<Effect> {
         for (_, real) in &staged {
@@ -232,8 +233,9 @@ impl App {
         }
         match then {
             MaterializeThen::Retry(effect) => {
-                let map = staged.into_iter().collect();
-                vec![crate::app::archive_route::rewrite_paths(*effect, &map)]
+                let nowhere = unread.iter().map(|un| (un.member.clone(), un.at.clone()));
+                let at = staged.into_iter().chain(nowhere).collect();
+                vec![told_of_unread(rewrite_paths(*effect, &at), &unread)]
             }
             // Opening and editing act on one member, so a batch acts on the
             // first: the paths that produce these carry exactly one.
