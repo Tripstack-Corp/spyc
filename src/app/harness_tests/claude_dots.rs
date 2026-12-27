@@ -381,6 +381,20 @@ fn an_interruption_takes_every_question() {
     });
 }
 
+/// The turn is stopped and no number was pressed: the question may be a
+/// subagent's, which goes on.
+#[test]
+fn an_interruption_alone_leaves_a_question_red() {
+    on("approval", |desk| {
+        asked(desk);
+        desk.press(digit('1'));
+        desk.file_to(0, RESULT);
+        asked_again(desk);
+        assert_eq!(desk.file_to(0, INTERRUPTED), Blocked);
+        assert_eq!(desk.rest_of_file(0), Blocked);
+    });
+}
+
 /// Claude's reminder that it waits is about the question asked, not one more.
 #[test]
 fn a_reminder_is_no_second_question() {
