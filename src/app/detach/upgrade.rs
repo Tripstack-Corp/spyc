@@ -78,11 +78,13 @@ pub(in crate::app) fn cmd_upgrade(app: &mut App, _args: &str) -> Vec<super::supe
 impl App {
     /// `spyc/upgrade`, from `spyc attach`: answered before anything starts
     /// (#1408), `{"upgrading": true}` with the upgrade under way, or why it
-    /// won't be, which `spyc attach` says and attaches at once.
-    pub(in crate::app) fn accept_upgrade(&mut self) -> crate::mcp_cmd::McpResponse {
+    /// won't be, which `spyc attach` says and attaches at once. It begins once
+    /// that answer to `ask` is written (`super::upgrade_answer`).
+    pub(in crate::app) fn accept_upgrade(&mut self, ask: u64) -> crate::mcp_cmd::McpResponse {
         use crate::mcp_cmd::McpResponse;
         // A question would go unanswered: no terminal need be attached.
-        let refused = (self.upgrade_refusal())
+        let refused = (self.leaves_already())
+            .or_else(|| self.upgrade_refusal())
             .or_else(|| self.unwritten_archives())
             .or_else(|| self.files_cut_short())
             .or_else(|| self.unread_input());
@@ -95,15 +97,17 @@ impl App {
         }
         self.agree_to_installed();
         self.runtime.upgrade_pending = true;
+        self.await_upgrade_answer(ask);
         McpResponse::Ok {
             message: serde_json::json!({ "upgrading": true }).to_string(),
         }
     }
 
     /// Why `:upgrade` can't start now, as [`Self::upgrade`] would find: no
-    /// newer spyc installed, a session with no name, or a tab, capture or task
-    /// outside a jar; outside a session jar of its own, one whose jar is still
-    /// starting too, and in one, [`Self::upgrade_too_soon`].
+    /// newer spyc installed, a session with no name, a tab, capture or task
+    /// outside a jar, or a `/resume` still to be typed; outside a session jar of
+    /// its own, one whose jar is still starting too, and in one,
+    /// [`Self::upgrade_too_soon`].
     fn upgrade_refusal(&mut self) -> Option<String> {
         let (newer, now) = self.newer_install();
         if !newer {
@@ -114,25 +118,50 @@ impl App {
             return Some("the session has no name".into());
         }
         if self.runtime.own_jar.is_some() {
-            return (self.would_end_in_place()).or_else(|| self.upgrade_too_soon());
+            return (self.would_end_in_place())
+                .or_else(|| self.upgrade_too_soon())
+                .or_else(|| self.closed_start_goes());
         }
-        self.unjarred()
-            .map(|what| what.said(" and would end with spyc", "; try again in a moment"))
+        self.cant_go_now()
+            .or_else(|| self.not_in_its_conversation())
+    }
+
+    /// Why a handover asked for from elsewhere can't start now: what would end
+    /// with spyc, or a start under way, which only a `^d` here waits for as
+    /// long as it takes.
+    pub(in crate::app) fn cant_go_now(&mut self) -> Option<String> {
+        self.open_in_front()
+            .or_else(|| {
+                let what = self.unjarred()?;
+                Some(what.said(" and would end with spyc", "; try again in a moment"))
+            })
+            .or_else(|| self.closed_start_goes())
     }
 
     /// Why an upgrade in place is refused, when it would end something.
     pub(super) fn would_end_in_place(&mut self) -> Option<String> {
-        self.ends_in_place()
-            .map(|what| what.said(" and would end", ""))
+        self.open_in_front()
+            .or_else(|| Some(self.ends_in_place()?.said(" and would end", "")))
+    }
+
+    /// Why a session isn't let go while a closed tab's start goes on.
+    pub(in crate::app) fn closed_start_goes(&self) -> Option<String> {
+        let what = self.closed_start()?;
+        Some(format!(
+            "{what}'s start hasn't ended; try again in a moment"
+        ))
     }
 
     /// Why an upgrade in place, in spyc's own jar, must wait: the new image
     /// isn't told which spyc this one took the session from
     /// ([`upgrade_args`]), so it would take a jar that spyc still holds for
-    /// another spyc's and leave its tab detached (#2153).
-    pub(super) fn upgrade_too_soon(&self) -> Option<String> {
+    /// another spyc's and leave its tab detached (#2153). Nor does it type a
+    /// `/resume` this one hasn't, or check that it was entered.
+    pub(in crate::app) fn upgrade_too_soon(&self) -> Option<String> {
         self.runtime.own_jar.as_ref()?;
-        let what = self.still_taken_back()?;
+        let Some(what) = self.still_taken_back() else {
+            return self.not_in_its_conversation();
+        };
         Some(format!(
             "{what} is still being taken back from its jar; try again once it is"
         ))

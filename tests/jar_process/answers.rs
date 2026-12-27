@@ -67,7 +67,7 @@ fn copies(jar: &Jar) -> Vec<String> {
 /// upgrading every jar for the session.
 #[test]
 fn a_proof_that_comes_after_the_deadline_is_busy_and_the_next_upgrade_runs() {
-    let mut jar = Jar::start(&[], &sh("cat"));
+    let mut jar = Jar::start_env(&[parked_validation_limit()], &[], &sh("cat"));
     let mut owner = jar.connect(Role::Owner);
     owner.send(&Msg::Replay { from: 0 }).expect("replay");
     // The second validation, the parked one, proves its blob only after

@@ -7,11 +7,12 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use super::landing::Landing;
+use super::landing::{Landing, spawn_worker};
 use super::message::Wake;
 use super::{App, Mode, Prompt, PromptKind};
 use crate::state::sessions::AgentKind;
 use crate::state::wiring_consent;
+use crate::threads;
 use crate::wiring::{self, Env, Status};
 
 /// What a worker does to one agent's wiring.
@@ -31,7 +32,13 @@ pub(super) struct WiringOutcome {
     kind: AgentKind,
     op: WiringOp,
     before: Option<Status>,
-    after: Option<Status>,
+    /// What there is now, or why nothing was done.
+    after: Result<Status, String>,
+}
+
+/// Why nothing can be wired without a home.
+fn no_home() -> String {
+    "no $HOME, so nothing to wire".to_string()
 }
 
 /// What wiring agents leaves for the loop.
@@ -190,6 +197,7 @@ impl App {
         let wake = self.runtime.pane_wake_tx.clone().filter(|_| !cfg!(test));
         let in_place = wake.is_none();
         let results = self.runtime.wiring.results.sender(wake, Wake::Wiring);
+        let asked = op.clone();
         let work = move || {
             let env = Env::for_spyc();
             let before = env.as_ref().and_then(|env| wiring::status(kind, env));
@@ -197,17 +205,22 @@ impl App {
                 WiringOp::Install { .. } => wiring::install(kind, env),
                 WiringOp::Remove => wiring::remove(kind, env),
             });
-            let _ = results.send(WiringOutcome {
+            WiringOutcome {
                 kind,
                 op,
                 before,
-                after,
-            });
+                after: after.ok_or_else(no_home),
+            }
         };
         if in_place {
-            work();
+            let _ = results.send(work());
         } else {
-            std::thread::spawn(work);
+            spawn_worker(results, work, move |why| WiringOutcome {
+                kind,
+                op: asked,
+                before: None,
+                after: Err(why),
+            });
         }
     }
 
@@ -224,10 +237,12 @@ impl App {
 
     fn apply_wiring_outcome(&mut self, outcome: WiringOutcome) {
         let name = wiring::name(outcome.kind);
-        let Some(after) = outcome.after else {
-            self.state
-                .flash_error(format!("{name}: no $HOME, so nothing to wire"));
-            return;
+        let after = match outcome.after {
+            Ok(after) => after,
+            Err(why) => {
+                self.state.flash_error(format!("{name}: {why}"));
+                return;
+            }
         };
         let installing = outcome.op != WiringOp::Remove;
         let mut text = format!(
@@ -376,16 +391,21 @@ impl App {
 
     /// At startup, on a worker: bring each wired agent's user configuration up
     /// to date with this spyc.
-    pub(super) fn wire_at_startup(&self) {
+    pub(super) fn wire_at_startup(&mut self) {
         let wired: Vec<AgentKind> = wiring::KINDS
             .into_iter()
             .filter(|kind| wiring_consent::opted_in(*kind))
             .collect();
-        std::thread::spawn(move || {
+        let thread = threads::refusable(std::thread::Builder::new());
+        let started = thread.spawn(move || {
             if let Some(env) = Env::for_spyc() {
                 startup_pass(&wired, &env);
             }
         });
+        if let Err(e) = started {
+            self.state
+                .flash_error(format!("agents' hooks: {}", threads::refused(&e)));
+        }
     }
 
     /// A codex tab's `CODEX_HOME`, learned once its shell has run: codex reads
@@ -410,7 +430,7 @@ impl App {
             kind: AgentKind::Codex,
             op: WiringOp::Install { restart: None },
             before,
-            after,
+            after: after.ok_or_else(no_home),
         });
     }
 }
@@ -631,6 +651,17 @@ mod tests {
         crate::pane::TabEntry::new(pane, info)
     }
 
+    /// What `:events` has: a restart's report comes after the install's, which
+    /// stays on the status line when it is an error.
+    fn noted(app: &mut App) -> String {
+        app.settle_events();
+        let events = app.state.events.iter();
+        events
+            .map(|e| e.text.clone())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     /// Two claude tabs, the first one active: where `:hooks on!` is typed.
     fn two_claude_tabs(app: &mut App, dir: &Path) {
         let first = shell_running_claude(app, dir);
@@ -651,12 +682,10 @@ mod tests {
             app.hooks_command("on! claude");
             app.state.flash = None;
             app.apply_wiring_outcomes();
+            let noted = noted(app);
             assert!(
-                app.flash_text()
-                    .unwrap_or_default()
-                    .contains(SHELL_TAB_RESTART),
-                "the restart never reached the tab: {:?}",
-                app.flash_text()
+                noted.contains(SHELL_TAB_RESTART),
+                "the restart never reached the tab: {noted}"
             );
         });
     }
@@ -673,12 +702,10 @@ mod tests {
             tabs.remove_at(0, &crate::pane::Closes::default());
             app.state.flash = None;
             app.apply_wiring_outcomes();
+            let noted = noted(app);
             assert!(
-                !app.flash_text()
-                    .unwrap_or_default()
-                    .contains(SHELL_TAB_RESTART),
-                "a closed tab's restart reached the tab that took its place: {:?}",
-                app.flash_text()
+                noted.contains("claude wired") && !noted.contains(SHELL_TAB_RESTART),
+                "a closed tab's restart reached the tab that took its place: {noted}"
             );
         });
     }
@@ -701,12 +728,10 @@ mod tests {
             move_to_another_project(app, root);
             app.state.flash = None;
             app.apply_wiring_outcomes();
+            let noted = noted(app);
             assert!(
-                app.flash_text()
-                    .unwrap_or_default()
-                    .contains(SHELL_TAB_RESTART),
-                "the restart never reached the tab: {:?}",
-                app.flash_text()
+                noted.contains(SHELL_TAB_RESTART),
+                "the restart never reached the tab: {noted}"
             );
         });
     }

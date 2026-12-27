@@ -14,23 +14,31 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 mod earlier;
+mod ended_elsewhere;
 mod exited;
 mod failed_first;
 mod files_gone;
 mod landed;
+mod leaves_running;
 mod left_to_end;
 mod let_go;
 mod looks_first;
+mod no_thread_left;
 mod nothing_left;
 mod refused_token;
 mod refuted;
+mod reopened;
 mod replaced;
 mod said;
 mod saved;
+mod start_held;
 mod starting;
 mod starts_again;
 mod survivors;
+mod tab_states;
 mod told_right;
+mod unclaimed;
+mod unopened_in_a_copy;
 mod unreached;
 mod unsaved;
 
@@ -149,6 +157,7 @@ fn saved_tab(app: &mut App, dir: &Path, socket: &Path) -> crate::state::sessions
         program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
         copy_of: None,
         built_by_spyc: false,
+        remote: None,
     }
 }
 
@@ -279,6 +288,13 @@ fn own_a_jar_as_another_spyc() {
 /// A restored tab whose jar another spyc owns, landed detached: the program's
 /// pid, the jar's socket, and that spyc.
 fn detached_for_another(app: &mut App, dir: &Path) -> (i32, PathBuf, OtherSpyc) {
+    let tab = landed_detached(app, dir);
+    app.drain_pane_output();
+    tab
+}
+
+/// The same, no pass of the loop since: the end of its stand-in isn't read.
+fn landed_detached(app: &mut App, dir: &Path) -> (i32, PathBuf, OtherSpyc) {
     let (first, socket) = marked_tab(app, dir);
     let saved = saved_tab(app, dir, &socket);
     let token = token_of(app, &socket);
@@ -293,7 +309,6 @@ fn detached_for_another(app: &mut App, dir: &Path) -> (i32, PathBuf, OtherSpyc) 
         None,
     ));
     land(app);
-    app.drain_pane_output();
     assert!(
         tabs(app).active().detached(),
         "premise: the tab is detached, its jar another spyc's"
@@ -1162,13 +1177,18 @@ fn jar_pids(dir: &Path) -> Vec<i32> {
         .collect()
 }
 
-/// A Claude stand-in in `dir`: notes each start's pid in `dir/pid`, then
-/// echoes what's typed. Its command.
+/// [`agent_in`], a Claude.
 fn claude_in(dir: &Path) -> String {
+    agent_in(dir, "claude")
+}
+
+/// A stand-in for `agent` in `dir`: notes each start's pid in `dir/pid`, then
+/// echoes what's typed. Its command.
+fn agent_in(dir: &Path, agent: &str) -> String {
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let body = format!("echo $$ >> '{}'\nexec cat\n", dir.join("pid").display());
-    super::jar_start::script(&bin, "claude", &body)
+    super::jar_start::script(&bin, agent, &body)
         .display()
         .to_string()
 }
@@ -2092,6 +2112,7 @@ fn a_tab_whose_jar_cant_be_told_about_says_so_and_restart_refuses() {
             program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
             copy_of: None,
             built_by_spyc: false,
+            remote: None,
         };
         assert!(app.spawn_pane_tab(
             &command,

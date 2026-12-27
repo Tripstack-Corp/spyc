@@ -287,7 +287,7 @@ mod tests {
             let old = dir.path().join("old");
             std::fs::write(&old, "").unwrap();
             app.runtime.started_from = BinaryStamp::of(&old);
-            let answer = app.accept_upgrade();
+            let answer = app.accept_upgrade(1);
             assert!(
                 matches!(answer, crate::mcp_cmd::McpResponse::Ok { .. }),
                 "premise: {answer:?}"

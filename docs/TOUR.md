@@ -25,9 +25,10 @@ tab back still running. `^d` [detaches](features/projects.md#detaching-and-attac
 the way `tmux` does: spyc and its agents keep working with no terminal, and
 `spyc attach` brings them back, in this terminal or another, over SSH too.
 
-Codex, Claude Code, and Antigravity tabs also have an optional [native session strip](config/agent-hud.md#agent-hud--pane-agent_hud):
-`:agent hud compact` shows attention, identity, context and usage below the
-child; `full` adds operating mode and recent tools. It is off by default.
+Codex, Claude Code and Antigravity tabs also have a [native session strip](config/agent-hud.md#agent-hud--pane-agent_hud)
+below the child, on by default: attention, identity, context and usage, then
+operating mode and recent tools. `:agent hud compact` keeps the first two rows
+and `:agent hud off` hides it.
 
 Everything else — vi motions, marks, picks, inventory, pager, shell integration —
 is what you'd expect from a keyboard-driven file manager. The MCP bridge is what

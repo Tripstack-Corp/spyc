@@ -304,6 +304,15 @@ impl ReadBack {
         true
     }
 
+    /// Its read stopped, or never began: hold what the old tree has too, and take
+    /// the tree away. Nothing else knows which of its files are spyc's own.
+    pub fn give_up(&self) {
+        if self.tree().is_none() {
+            self.empty_tree();
+        }
+        self.hold_saved();
+    }
+
     /// The staging tree the copies were in.
     pub fn old_tree(&self) -> &Path {
         &self.staging
@@ -476,7 +485,7 @@ fn changed_copies(late: &LateEdits, staging: &Path) -> Vec<HeldCopy> {
         let sum = late.sums.get(&inner).cloned();
         HeldCopy {
             inner,
-            rel: PathBuf::from(a),
+            rel: late.journal.place_of(a),
             added: sum.is_none(),
             sum,
             earlier: false,
@@ -501,7 +510,8 @@ fn changed_copies(late: &LateEdits, staging: &Path) -> Vec<HeldCopy> {
 fn saved_at_old_path(late: &LateEdits, staging: &Path, rel: &Path, given: &Given) -> bool {
     let own = |e: &IndexEntry| e.has_bytes_at(rel);
     let place = inner_of_staged(rel).to_str();
-    if place.is_some_and(|at| late.index.get(at).is_some_and(own) || late.journal.is_addition(at)) {
+    let member = place.is_some_and(|at| late.index.get(at).is_some_and(own));
+    if member || late.journal.addition_at(rel).is_some() {
         return false;
     }
     private::look(&staging.join(rel)).is_ok_and(|now| {
@@ -591,7 +601,8 @@ fn old_members(late: &LateEdits, saved: &[PathBuf]) -> HashMap<PathBuf, (String,
         .collect();
     let members = late.index.entries.iter();
     let members = members.map(|e| (e.staging_rel(), e.inner.as_str()));
-    let brought = late.journal.additions().map(|a| (PathBuf::from(a), a));
+    let brought = late.journal.additions();
+    let brought = brought.map(|a| (late.journal.place_of(a), a));
     old.extend(
         members
             .chain(brought)
@@ -608,7 +619,7 @@ fn old_members(late: &LateEdits, saved: &[PathBuf]) -> HashMap<PathBuf, (String,
 fn make_folders(late: &LateEdits, staging: &Path) {
     let extracted = late.recorded.keys().filter_map(|m| late.index.get(m));
     let extracted = extracted.map(IndexEntry::staging_rel);
-    let brought = late.journal.additions().map(PathBuf::from);
+    let brought = late.journal.additions().map(|a| late.journal.place_of(a));
     let before = late.given.keys().cloned();
     let mut folders: BTreeSet<PathBuf> = (extracted.chain(brought).chain(before))
         .filter_map(|rel| rel.parent().map(Path::to_path_buf))

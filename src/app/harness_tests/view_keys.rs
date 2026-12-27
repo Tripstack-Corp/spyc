@@ -309,3 +309,35 @@ fn hints_off_clears_the_row_for_this_run() {
         assert_eq!(prompt_row(app), "", "`[ui] menu_hints = \"off\"`");
     });
 }
+
+/// A program on the alternate screen, no agent, has no history for `^a v` to
+/// show, so neither the row nor `?` names the key while it is there.
+#[test]
+fn the_scroll_key_isnt_shown_where_there_is_nothing_to_scroll() {
+    with_app(|app, dir| {
+        open_a_pane(app, dir);
+        assert!(prompt_row(app).contains("^a v scroll"), "premise");
+
+        let full = "/bin/sh -c 'printf \"\\033[?1049h\"; exec tail -f /dev/null'";
+        assert!(app.open_pane_tab_in(full, dir));
+        app.set_pane_focus(true);
+        crate::patience::until(
+            "the program to take the alternate screen",
+            std::time::Duration::from_millis(10),
+            || {
+                let tabs = app.runtime.project_mut().pane_tabs.as_mut().unwrap();
+                tabs.active_mut().drain_output();
+                tabs.active().is_alternate_screen()
+            },
+        );
+        let row = prompt_row(app);
+        assert!(!row.contains("^a v"), "{row:?}");
+        assert!(row.contains("^a z zoom"), "{row:?}");
+        app.open_help();
+        let section = first_section(app);
+        assert!(
+            !section.iter().any(|l| l.starts_with("^a v")),
+            "{section:?}"
+        );
+    });
+}

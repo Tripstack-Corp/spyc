@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 
 use super::super::App;
+use super::super::detach::never_went;
 use super::{Moving, unused_session_name};
 use crate::handover_fault::{self, Point};
 use crate::state::sessions::Manifest;
@@ -69,8 +70,8 @@ impl App {
     /// The index of tab `n` of the project in view, the active one for none;
     /// flashed when there's none, or it can't move: still starting, ended,
     /// outside a jar, or its input not all read.
-    fn tab_to_move(&mut self, n: &str) -> Option<usize> {
-        let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
+    pub(in crate::app) fn tab_to_move(&mut self, n: &str) -> Option<usize> {
+        let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() else {
             self.state.flash_error("detach tab: no tab is open");
             return None;
         };
@@ -88,14 +89,29 @@ impl App {
                 }
             }
         };
-        let entry = &tabs.tabs()[index];
-        let why = if entry.pane.starting() {
+        let entry = &mut tabs.tabs_mut()[index];
+        // An ended tab stays, so nothing it lost is for this to say.
+        let undelivered = if entry.pane.is_closed() {
+            None
+        } else {
+            entry.undelivered_unsaid()
+        };
+        let away = entry.may_run_unseen_on().map(str::to_string);
+        let why = if let Some(host) = &away {
+            &format!("it has no link to {host}; ^d, then spyc attach, takes it back")
+        } else if let Some(bytes) = undelivered {
+            &never_went("it", bytes)
+        } else if entry.waits_for_its_host() {
+            return Some(index);
+        } else if entry.pane.starting() {
             "it's still starting"
         } else if entry.pane.is_closed() {
             "its program has ended"
         } else if !entry.pane.host.jarred() {
             "it runs outside a jar and would end"
-        } else if entry.pane.host.input_on_its_way() {
+        } else if entry.awaits_its_conversation() {
+            "it isn't back in its conversation yet"
+        } else if entry.input_waits() {
             "its program hasn't read all its input and may lose it"
         } else {
             return Some(index);
@@ -132,7 +148,7 @@ impl App {
     /// end the connection to its jar, close its agent's MCP connection as it
     /// next speaks, and close the tab, its claims gone with it, the user left
     /// on the tab they were on; then save this session without it.
-    pub(super) fn let_tab_go(&mut self, pane_id: &str, owner: String, name: &str) {
+    pub(in crate::app) fn let_tab_go(&mut self, pane_id: &str, owner: String, name: &str) {
         let _step = crate::handover_fault::step();
         let Some(tabs) = self.runtime.project_mut().pane_tabs.as_mut() else {
             return;
@@ -142,6 +158,9 @@ impl App {
         };
         let users = tabs.active_info().id.clone();
         tabs.switch_to(index);
+        if tabs.tabs()[index].lets_far_go() {
+            handover_fault::reached(Point::MoveTabReleased);
+        }
         tabs.active().host.sever_jar();
         handover_fault::reached(Point::MoveTabReleased);
         // Severed first, so what closing the tab sends its jar goes nowhere;

@@ -9,7 +9,7 @@ use super::*;
 /// name all its jars, and each tab's program (its last autosave, which a
 /// crash leaves behind: one made while a tab starts names its jar alone,
 /// #2523), and each of its tabs to have landed on its loop (a `^d` while a
-/// tab's jar is still starting is refused): what runs before the fault. Every
+/// tab's jar is still starting waits for it): what runs before the fault. Every
 /// jar under the test's directory is in it, the ones a handover moves and the
 /// ones that stay.
 pub fn running(world: &World, owning: &[(i32, usize)]) -> Before {
@@ -106,7 +106,7 @@ pub fn left_session(world: &World, landing: &Path) -> (String, i32, Vec<PathBuf>
 /// How many of spyc `pid`'s tabs have landed on its loop, their stand-ins
 /// replaced: each says so in its event log as it lands, started or taken
 /// back from its jar.
-fn tabs_landed(world: &World, pid: i32) -> usize {
+pub fn tabs_landed(world: &World, pid: i32) -> usize {
     noted_by(world, pid)
         .iter()
         .filter(|l| l.contains("tab started: ") || l.contains(": taken back from its jar"))

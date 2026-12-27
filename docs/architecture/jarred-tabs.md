@@ -148,6 +148,16 @@ setting alike: nothing decides what a build does by its version
   landed would leave the jar told nothing, named by a directory. The jar
   keeps them when its owner goes: after a crash, `spyc --jars`
   (`jar::listing`, which only reads) names an orphaned tab by them.
+- **A jar is told that its program is stopped** (`suspended`, R18), since the
+  saved session, written later or not at all, can't say so of a program that
+  outlives it. `jar::Signals::send` tells it `yes` before the `STOP` and
+  nothing after the `CONT`, whoever sends them (`^z`, `:pause`, `:fg`). A take-back
+  asks for the word on the thread that asks who turned the kitty flags on, so
+  a busy jar holds up no tab, and `App::settle_stopped_programs` marks the
+  tab or task. A spyc killed between the word and the signal, somebody else's
+  `CONT` or an older spyc's, which clears no word, leaves a program that runs shown
+  as stopped: one `^z` mends it. The other order would show a stopped one
+  as running, which takes two, and would let typed keys go to it.
 - **A `!` capture runs in a jar too** (S2c, `src/app/capture_starts.rs`),
   started off the loop as a tab's is: the capture opens on a stand-in host
   that prints nothing, and the jar's host takes its place when it lands, in
@@ -295,6 +305,11 @@ setting alike: nothing decides what a build does by its version
   one that refused its first owner with reason 0, which a jar gives an owner
   only where its program's start made no process, as in a directory that has
   gone (`a_jar_refuses_an_owner_unspecified_only_where_its_program_didnt_start`).
+  So does the exit status of one that ended as its own start failed, as with no
+  thread for it, whatever was read of its refusal (#2698,
+  `a_jar_ends_with_a_failure_only_where_its_program_didnt_start`). A jar with
+  no thread for the start's connection closes it and runs on, and is asked
+  again.
   Nothing else calls `Forget::nothing_ran`.
   A start refused beside the tab's program, or what it left, started nothing,
   so its stand-in looks on for that program (`JarFacts::looks_for`, #1910),
@@ -345,11 +360,19 @@ setting alike: nothing decides what a build does by its version
   names only where that jar was the process the save names
   (`held::held_by_its_saves_jar`, #2553): a jar runs one program in its life. A
   jar at the same socket that is another process may have run a later program,
-  so then nothing starts and the tab can't be restarted. A tab left
+  so then nothing starts and the tab can't be restarted. A restore's
+  start that waits for its jar, its program ended, is never replaced (#2680): a
+  second start would know only that a start was in flight, and refuse. `^a R`
+  leaves it to go on (`leaves_a_restart_to_its_start`) and is made after it only
+  where it began nothing, as one that only takes a tab back
+  (`Forget::owes_a_restart`); a save made meanwhile still names the program that
+  ended. A tab left
   `[detached]` because its save's own jar was ending, or out of reach, keeps
   that program too, and `^a R` starts it once the jar has gone; one whose jar
   another spyc owns keeps none, as that spyc may have started it again. Guarded by
   `a_tab_restored_as_its_jar_ends_starts_once_that_has_gone`,
+  `a_restart_as_a_tab_waits_for_its_jar_starts_it_once_that_has_gone`,
+  `a_save_made_as_a_tab_waits_for_its_jar_starts_it_again`,
   `a_restart_after_a_restore_that_failed_first_looks_for_the_program`,
   `a_restore_whose_jar_went_running_a_newer_program_starts_no_copy` and the
   tests beside them.

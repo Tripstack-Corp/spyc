@@ -9,7 +9,9 @@ use super::dead_owner::restore_noted;
 use super::detach_window::{
     Stopped, crash, crashed_plain, hold, judged_row, listed, ownerless, signal, spyc_r_row_in,
 };
-use super::saved_since::{codex_home_saved, quit, running, started, starts_of, tabs_saved_by};
+use super::saved_since::{
+    codex_home_saved, conversations_known, quit, running, started, starts_of, tabs_saved_by,
+};
 use super::two_restores::fifos;
 use super::*;
 
@@ -83,7 +85,10 @@ fn with_beta_away(world: &World, went: Went) -> Away {
         .collect();
     match went {
         Went::Crashed => gone_from_its_jars(&mut owner, &[alphas.clone(), betas.clone()].concat()),
-        Went::Quit | Went::QuitNoJars => quit(world, &mut owner),
+        Went::Quit | Went::QuitNoJars => {
+            quit(world, &mut owner);
+            conversations_known(&file);
+        }
     }
     let moved_to = world.root.join("beta-away");
     std::fs::rename(&beta, &moved_to).unwrap();

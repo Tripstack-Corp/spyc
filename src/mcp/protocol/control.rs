@@ -108,6 +108,17 @@ const AUTHORIZE_WAIT: Duration = Duration::from_secs(5);
 /// archives have unwritten changes: a look, nothing started.
 const UPGRADE_ANSWER_WAIT: Duration = Duration::from_secs(5);
 
+/// How long the loop may hold `command`, a control request, before it answers
+/// it: half of what its socket thread waits, so that what the answer needs, a
+/// release's save above all, has the rest. `None` for one that isn't held.
+pub fn held_at_most(command: &McpCommand) -> Option<Duration> {
+    match command {
+        McpCommand::Upgrade { .. } => Some(UPGRADE_ANSWER_WAIT / 2),
+        McpCommand::Release { .. } => Some(loop_wait() / 2),
+        _ => None,
+    }
+}
+
 /// Whether `method` may be acted on, carrying `params`' token; why not,
 /// when it may not. The loop names its session jar, or refuses; the jar then
 /// says whether the token is its own (`session::admits`), never the token
@@ -166,18 +177,7 @@ pub(super) fn request(
     }
     match method {
         RELEASE_METHOD => release(w, id, tx, conn),
-        UPGRADE_METHOD => match ask_within(tx, McpCommand::Upgrade, UPGRADE_ANSWER_WAIT) {
-            Ok(answer) => send_result(w, id, answer),
-            // The loop may yet take the upgrade up (`accept_upgrade`), so
-            // this is no refusal (#1492).
-            Err(NotAnswered::Late) => send_error(
-                w,
-                id.clone(),
-                LOOP_DIDNT_ANSWER,
-                "spyc's loop didn't answer spyc/upgrade in time, and may still upgrade",
-            ),
-            Err(why) => send_error(w, id.clone(), -32000, &why.to_string()),
-        },
+        UPGRADE_METHOD => upgrade(w, id, tx),
         UNWRITTEN_METHOD => {
             match ask_within(tx, McpCommand::UnwrittenArchives, UPGRADE_ANSWER_WAIT) {
                 Ok(answer) => send_as_is(w, id, &answer),
@@ -186,10 +186,52 @@ pub(super) fn request(
         }
         _ => {
             let drop = archives(&params["drop"]);
-            tell(tx, McpCommand::Shutdown { drop });
-            send_result(w, id, json!({}))
+            crate::pause::at("shutdown.answer");
+            let write = || send_result(w, id, json!({}));
+            written_then(tx, write, |unanswered| McpCommand::Shutdown {
+                drop,
+                unanswered,
+            })
         }
     }
+}
+
+/// `spyc/upgrade`, authorized: the loop's answer written on `w`, then the
+/// loop told how the write went, before which it doesn't upgrade (#2697).
+fn upgrade(w: &mut impl Write, id: &Value, tx: &Sender<McpRequest>) -> io::Result<()> {
+    static ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let ask = ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let asked = ask_within(tx, McpCommand::Upgrade { ask }, UPGRADE_ANSWER_WAIT);
+    crate::pause::at("upgrade.answer");
+    let write = || match asked {
+        Ok(answer) => send_result(w, id, answer),
+        // The loop may yet take the upgrade up (`accept_upgrade`), so this is
+        // no refusal (#1492).
+        Err(NotAnswered::Late) => send_error(
+            w,
+            id.clone(),
+            LOOP_DIDNT_ANSWER,
+            "spyc's loop didn't answer spyc/upgrade in time, and may still upgrade",
+        ),
+        Err(why) => send_error(w, id.clone(), -32000, &why.to_string()),
+    };
+    written_then(tx, write, |unwritten| McpCommand::UpgradeAnswered {
+        ask,
+        unwritten,
+    })
+}
+
+/// `write`, then the loop told `word` of why it failed, if it did: a panic in
+/// it too, or the loop would wait for a word that never comes.
+fn written_then(
+    tx: &Sender<McpRequest>,
+    write: impl FnOnce() -> io::Result<()>,
+    word: impl FnOnce(Option<String>) -> McpCommand,
+) -> io::Result<()> {
+    let written = std::panic::catch_unwind(std::panic::AssertUnwindSafe(write))
+        .unwrap_or_else(|_| Err(io::Error::other("it panicked")));
+    tell(tx, word(written.as_ref().err().map(ToString::to_string)));
+    written
 }
 
 /// The archives of the list `value`; none when it isn't one.

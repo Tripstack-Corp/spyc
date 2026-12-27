@@ -6,7 +6,9 @@
 //! already taken (#1448), and a spyc giving its session up (#1943):
 //! `release.answer`, its socket thread holding the loop's answer to
 //! `spyc/release` before it writes it, `release.written`, once that write
-//! has returned, `release.severed`, every jar let go and the context files
+//! has returned, `upgrade.answer` and `shutdown.answer`, the same thread
+//! holding the answer to `spyc/upgrade` and `spyc/shutdown` (#2697),
+//! `release.severed`, every jar let go and the context files
 //! still there (a `^d` and an `:upgrade` pass it too, #2164), and
 //! `release.let-go`, every jar let go and the context
 //! files removed, before spyc quits (#2155); `move.resaved`, `:detach
@@ -29,13 +31,16 @@
 //! owned and its program running, its host not yet landed on the loop
 //! (#2230); `tab.jar-started`, a tab's start (not a take-back) with its
 //! jar owned and its program running, its pane not yet landed on the loop;
+//! `start.looks`, a start about to look whether the program its tab had has
+//! ended, and marked nowhere yet (#2563);
 //! `jar-marked`, a start marked and its jar not yet started, and
 //! `jar-spawned`, its jar started and not yet answered (#2541);
 //! `jar-told-marked`, a start that failed with its mark saying that its jar was
 //! told to end and the kill not yet queued (#2050);
 //! and `restore.asking`, the `-r` picker with its sessions read, before it
 //! asks their jars, `restore.read`, a restore with its session read, before
-//! it acts on it, and `restore.saved`, one that left some of its session
+//! it acts on it, `restore.started`, one whose tabs have started and not yet
+//! been saved, and `restore.saved`, one that left some of its session
 //! with its copy saved, before it takes what it has out of that session's
 //! record (#2481) and gives its claim up (#1882);
 //! `archive.written`, an archive's write run and its outcome not yet landed,
@@ -77,8 +82,10 @@
 //! once the test has made its FIFO; `restore.halfway`, a restore from the graveyard
 //! with some of its archive read, once the test has made its FIFO;
 //! `copy.folder-made`, a copy that has just made its folder and not yet said so,
-//! `copy.mark-held`, one whose mark there is locked and empty, and
-//! `copy.folder-going`, one about to remove it, once the test has made theirs; `git.look`, a look at a repository's own files (its lock, index,
+//! `copy.mark-held`, one whose mark there is locked and empty, `copy.folder-going`,
+//! one about to remove it, and `move.arrived`, a move to another disk with all of it
+//! there and nothing removed yet, once the test has made theirs; `git.look`, a look
+//! at a repository's own files (its lock, index,
 //! `HEAD` and config), once the test has made its FIFO; `process.cwd`, the
 //! process about to follow the focused column to its folder, once the test has
 //! made its FIFO; `folder.list`, a folder about to be listed, as on a disk

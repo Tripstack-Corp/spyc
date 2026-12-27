@@ -7,6 +7,7 @@
 
 use std::path::PathBuf;
 
+use super::landing::spawn_worker;
 use super::{App, Mode, PromptKind, Wake};
 
 /// What one `J` default request found.
@@ -14,8 +15,8 @@ pub(super) struct JumpDefaultAnswer {
     /// Which request this answers (`Latest::jump_default`).
     seq: u64,
     /// The path to offer, `~`-abbreviated; `None` when the pane named none
-    /// that exists.
-    path: Option<String>,
+    /// that exists. An error when the worker stopped, or none could be started.
+    path: Result<Option<String>, String>,
 }
 
 impl App {
@@ -33,7 +34,7 @@ impl App {
             .runtime
             .jump_default_results
             .sender(self.runtime.pane_wake_tx.clone(), Wake::JumpDefault);
-        std::thread::spawn(move || {
+        let work = move || {
             let bases = super::navigate::path_ref_bases(
                 &pane_cwd,
                 &column_dir,
@@ -42,7 +43,14 @@ impl App {
             );
             let path = super::navigate::find_path_ref(&lines, &bases)
                 .map(|r| crate::paths::display_tilde(&r.path));
-            let _ = results.send(JumpDefaultAnswer { seq, path });
+            JumpDefaultAnswer {
+                seq,
+                path: Ok(path),
+            }
+        };
+        spawn_worker(results, work, move |why| JumpDefaultAnswer {
+            seq,
+            path: Err(why),
         });
     }
 
@@ -52,11 +60,16 @@ impl App {
     pub(crate) fn apply_jump_defaults(&mut self) -> bool {
         let landed = self.runtime.jump_default_results.drain();
         let latest = self.runtime.latest.jump_default;
-        let Some(found) = landed
-            .into_iter()
-            .find_map(|a| (a.seq == latest).then_some(a.path).flatten())
-        else {
+        let Some(answer) = landed.into_iter().find(|a| a.seq == latest) else {
             return false;
+        };
+        let found = match answer.path {
+            Ok(Some(found)) => found,
+            Ok(None) => return false,
+            Err(why) => {
+                self.state.flash_error(format!("J: {why}"));
+                return true;
+            }
         };
         match &mut self.state.mode {
             Mode::Prompting(p) if matches!(p.kind, PromptKind::Jump) => {
@@ -82,7 +95,7 @@ mod tests {
     fn land(app: &App, seq: u64, found: Option<&str>) {
         app.runtime.jump_default_results.land(JumpDefaultAnswer {
             seq,
-            path: found.map(String::from),
+            path: Ok(found.map(String::from)),
         });
     }
 

@@ -1,8 +1,8 @@
 //! Why a new jar's start failed before the jar welcomed spyc (#1473): a jar
 //! that ended after spyc's hello reached it may have started the tab's
-//! program, so its tab reads `[jar lost]`; one that ended before, or that
-//! doesn't speak this wire version, or that says it couldn't start the program,
-//! started nothing. A session's start whose
+//! program, so its tab reads `[jar lost]`; one that ended before, that says, or
+//! shows by its exit, that it couldn't start the program (#2698), or that
+//! doesn't speak this wire version, started nothing. A session's start whose
 //! own jar exited says so here too, in the same words (#1742).
 
 use super::NoUsableJar;
@@ -104,6 +104,24 @@ pub(super) fn unwelcomed_after(e: &anyhow::Error, socket: &std::path::Path) -> a
         .context(format!("start a jar at {}: {e:#}", socket.display()))
 }
 
+/// Why the start of a tab's jar, the program at `binary`, made no jar, from
+/// `e`: a program that isn't there or may not be run is no usable jar.
+pub(super) fn no_jar_started(e: anyhow::Error, binary: &std::path::Path) -> anyhow::Error {
+    if crate::pane::earlier::refused(&e).is_some() {
+        return e;
+    }
+    let why = format!("the tab's jar, {}, didn't start", binary.display());
+    if let Some(io) = e.downcast_ref::<std::io::Error>()
+        && matches!(
+            io.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+        )
+    {
+        return NoUsableJar(format!("{why}: {io}")).into();
+    }
+    e.context(why)
+}
+
 /// Why a tab's jar that ended with `status` before it welcomed spyc failed
 /// the tab: one that doesn't speak this wire version is no usable jar.
 pub(super) fn jar_ended(status: std::process::ExitStatus) -> anyhow::Error {
@@ -112,6 +130,15 @@ pub(super) fn jar_ended(status: std::process::ExitStatus) -> anyhow::Error {
         return NoUsableJar(why).into();
     }
     anyhow::anyhow!("the tab's jar ended before it answered: {status}")
+}
+
+/// Whether the end with `status` of a jar this start began, which has welcomed
+/// no owner, shows that it ran nothing (#2698): a jar ends so where its own
+/// start fails, as with no thread for it, before it takes a connection, and
+/// where its program's start made no process
+/// (`a_jar_ends_with_a_failure_only_where_its_program_didnt_start`).
+pub(super) fn ran_nothing(status: std::process::ExitStatus) -> bool {
+    status.code() == Some(1)
 }
 
 /// What a jar that exits [`spyc_jar::cli::WIRE_NOT_SERVED`] is, in the words

@@ -640,7 +640,7 @@ fn an_unpinned_codex_in_another_project_is_scanned_for() {
         app.make_active(t.y);
         app.kick_codex_session_scan();
         assert!(
-            app.runtime.codex_scan_in_flight,
+            app.runtime.codexes.scanning,
             "no scan started for X's codex"
         );
     });

@@ -131,3 +131,4 @@ spyc shows the first line only, in at most 60 columns. If it cuts the line, it
 says how many characters are hidden. It shows control and invisible characters
 as codes, such as `\u{202e}`. spyc keeps the text in memory only while the agent
 waits, and never puts it in `:activity dump`, `:why-status` or a saved session.
+The event log (`:events`) has the tool's name alone.

@@ -266,6 +266,15 @@ pub fn gives_a_prompt(command: &str) -> bool {
     word.is_some_and(|word| word != "--" || given.next().is_some())
 }
 
+/// Whether `command` is one codex line with no `--last` before a `--`, after
+/// which every word is a prompt's.
+pub fn only_a_prompt_says_last(command: &str) -> bool {
+    words(command).is_ok_and(|words| {
+        let mut options = words.iter().take_while(|word| word.value != "--");
+        options.all(|word| word.value != "--last")
+    })
+}
+
 /// A saved baseline retains every general option, including its raw quoting.
 pub fn baseline(command: &str) -> Result<String> {
     Ok(parse(command, true)?.base)
@@ -273,17 +282,17 @@ pub fn baseline(command: &str) -> Result<String> {
 
 fn rebuild(command: &str, operation: &str, session_id: Option<&str>) -> Result<String> {
     let base = baseline(command)?;
-    let selector = match session_id {
+    match session_id {
         Some(id) if !id.is_empty() && !id.starts_with('-') && !id.contains('\0') => {
-            crate::shell::shell_quote(id)
+            let selector = crate::shell::shell_quote(id);
+            Ok(format!("{base} {operation} {selector}"))
         }
         Some(_) => bail!("invalid conversation selector"),
-        None => "--last".to_string(),
-    };
-    Ok(format!("{base} {operation} {selector}"))
+        None => Ok(base),
+    }
 }
 
-/// Resume the captured conversation, or use the last-session fallback.
+/// Resume the captured conversation, or start fresh with none known.
 pub fn restore(command: &str, session_id: Option<&str>) -> Result<String> {
     rebuild(command, "resume", session_id)
 }

@@ -196,6 +196,7 @@ mod prompt_templates;
 mod quick_select;
 mod recently_closed;
 mod remote_host;
+mod remote_tabs;
 mod render;
 mod route;
 mod run;
@@ -285,6 +286,8 @@ enum ActivateIntent {
 pub struct FlashMessage {
     pub text: String,
     pub kind: FlashKind,
+    /// Whether a frame has shown it (`AppState::raise`).
+    drawn: bool,
 }
 
 #[derive(Debug, Clone, Copy)]

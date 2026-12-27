@@ -113,6 +113,8 @@ fn a_member_edited_while_another_archive_was_there_is_written_as_its_own() {
             }
             let had = std::fs::read_to_string(&copy).unwrap();
             std::fs::write(&copy, had + "and an edit\n").unwrap();
+            // What was said of the archive while it was another has been seen.
+            app.state.note_flash_drawn();
             let fx = app.cmd_archive("write");
             settle(app, fx);
             let said = app.flash_text().unwrap_or_default().to_string();

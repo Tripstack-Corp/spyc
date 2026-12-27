@@ -190,6 +190,7 @@ script](lua.md#the-spyc-api) takes the same names, except `set_mark` and
 | `pane_toggle_suspend` | suspend the pane tab, or resume it |
 | `pane_to_task` | move the pane tab to the background tasks |
 | `pane_info` | show what the active tab runs (`:pane-info`) |
+| `pane_start_held` | start this project's held tabs (`:start-held`) |
 | `pane_pipe_content` | send the file's contents to the pane (your own files only) |
 | `pane_pipe_inventory` | send the contents of the inventory's files to the pane (your own files only) |
 | `vsplit_toggle` | open or close the vertical split |

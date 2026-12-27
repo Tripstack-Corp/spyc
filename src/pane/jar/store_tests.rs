@@ -273,4 +273,19 @@ mod checks {
             "the entry's runs before it was given"
         );
     }
+
+    /// #2688: with no thread to be had the store isn't marked as started, so
+    /// the next jar asks again instead of waiting for a worker that never was.
+    #[test]
+    fn a_store_no_thread_could_be_had_for_is_started_by_the_next_to_ask() {
+        let dir = TestDir::new("jst");
+        let at = |name: &str| dir.path().join(name);
+        let started = std::sync::Mutex::new(false);
+        let refused = crate::threads::with_no_threads(|| {
+            store::start_unless(&started, at("jar-bin"), at("spyc-jar"), at("jars"))
+        });
+        let said = format!("{:#}", refused.expect_err("no thread to be had"));
+        assert!(said.contains("no thread"), "{said}");
+        assert!(!*started.lock().unwrap(), "marked as started");
+    }
 }

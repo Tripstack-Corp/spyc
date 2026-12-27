@@ -183,7 +183,7 @@ fn a_put_into_the_archive_shows_its_size_in_the_other_column() {
         let dest_dir = archive.clone();
         settle(
             app,
-            vec![Effect::Inventory(InventoryOp::Put { dest_dir, ids })],
+            vec![Effect::Inventory(InventoryOp::put(dest_dir, ids))],
         );
 
         let entries = &app.state.col(Side::Left).listing.entries;

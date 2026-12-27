@@ -105,6 +105,9 @@ pub struct RunCtx {
     pub(super) draw: Draw,
     /// The input that ended a burst (`burst.rs`), the next to be taken.
     next_input: Option<Event>,
+    /// Input kept while a handover began (`App::take_kept_input`), taken
+    /// before any other.
+    kept_input: std::collections::VecDeque<Event>,
 }
 
 impl RunCtx {
@@ -132,6 +135,7 @@ impl RunCtx {
             question_up: None,
             draw: Draw::default(),
             next_input: None,
+            kept_input: std::collections::VecDeque::new(),
         }
     }
 
@@ -256,6 +260,7 @@ impl App {
                 Draw::first()
             },
             next_input: None,
+            kept_input: std::collections::VecDeque::new(),
         };
         self.sync_watch(&mut ctx);
         ctx
@@ -278,6 +283,7 @@ impl App {
         read_err: &std::sync::mpsc::Receiver<std::io::Error>,
         ctx: &mut RunCtx,
     ) -> Result<DispatchFlow> {
+        crate::terminal::stop_if_ending();
         if matches!(effective, Ok(Message::Input(_))) {
             self.runtime.inputs_handled += 1;
         }
@@ -291,11 +297,20 @@ impl App {
         if held && self.runtime.inputs_handled <= self.view.typed_before_program {
             return Ok(DispatchFlow::Proceed);
         }
+        if held
+            && let Ok(Message::Input(ev)) = &effective
+            && self.keeps_input(ev)
+        {
+            ctx.draw.mark(2);
+            return Ok(DispatchFlow::Proceed);
+        }
         let key = match &effective {
             Ok(Message::Input(Event::Key(key))) => Some(*key),
             _ => None,
         };
-        if held && self.input_held_for_handover(key.as_ref()) {
+        let counts = self.runtime.handover_state.held()
+            || !matches!(&effective, Ok(Message::Input(ev)) if super::detach::says_nothing(ev));
+        if held && counts && self.input_held_for_handover(key.as_ref()) {
             ctx.draw.mark(2);
             return Ok(DispatchFlow::Proceed);
         }
@@ -458,6 +473,7 @@ impl App {
             .inputs_read
             .load(std::sync::atomic::Ordering::Acquire);
         self.note_frame_drawn(inputs_seen);
+        self.note_flash_drawn();
         if self.view.show_activity && !activity_only {
             self.view.activity.live.draws += 1;
             self.view.activity.live.bytes +=
@@ -502,8 +518,17 @@ impl App {
         // drop, but do it explicitly so the temp files don't linger if the
         // process exits without unwinding). Capture buffers are session-scoped.
         self.runtime.capture_spill_dir.take();
+        self.quit_begins();
         // A session let go to another spyc keeps its programs: theirs now.
         let ends_jars = !self.runtime.released;
+        let far = if ends_jars {
+            self.close_far_tabs()
+        } else {
+            Vec::new()
+        };
+        let far_ended: Vec<_> =
+            (far.iter().map(|(id, _, far)| (id.clone(), far.clone()))).collect();
+        let far_left = self.far_leaver();
         let ending = if self.runtime.released {
             Vec::new()
         } else {
@@ -511,6 +536,9 @@ impl App {
         };
         for (_, tabs) in ending {
             for entry in tabs.tabs_mut() {
+                if entry.info.far.is_some() && far_left() {
+                    continue;
+                }
                 end_at_quit(&entry.info.shown_label(), &mut entry.pane.host);
             }
         }
@@ -521,6 +549,7 @@ impl App {
             // drop, would reach no jar.
             self.end_starts_and_tasks_at_quit();
             self.send_each_jar_its_queue(&mut std::io::stderr());
+            self.end_far_tabs(far);
         }
         // Released jars no quit let go: a loop that ended another way. With
         // no word that the answer was written, they stay this session's.
@@ -530,14 +559,18 @@ impl App {
         }
         // Last: each tab's own end above ran beside these.
         self.see_closes_out("quit");
+        self.save_far_ends(&far_ended);
         self.close_event_log();
     }
 
-    /// How the loop ends on a quit, `None` without one. A quit after
+    /// How the loop ends on a quit, `None` without one. A handover that a wait
+    /// began looks here, last, for anything typed (`detach::at_work`). A quit after
     /// `spyc/release` lets the released jars go here, while the run's
     /// standard error is still its log, or keeps them and runs on when the
     /// answer wasn't written (#1943).
     fn quit_ending(&mut self) -> Option<Result<()>> {
+        self.settle_jar_that_runs();
+        self.settle_upgrade_in_place();
         if !self.state.should_quit || !self.let_released_jars_go() {
             return None;
         }
@@ -558,8 +591,9 @@ impl App {
     /// outside a test, by kind.
     pub(super) fn send_each_jar_its_queue(&self, say: &mut dyn std::io::Write) {
         let until = std::time::Instant::now() + crate::pane::jar::WRITE_STALL;
+        self.wait_for_far_queues(until);
         for (what, host) in self.jar_hosts() {
-            send_its_queue(&what, host, until, say);
+            send_its_queue(&what, host, self.queue_deadline(host, until), say);
         }
     }
 
@@ -769,6 +803,7 @@ impl App {
             // here would leave a keystroke's drained echo unseen until the
             // next message. One held for its pace is a deadline (`pace.rs`).
             let wait = ctx.wait(wait_now);
+            ctx.kept_input.extend(self.take_kept_input());
             let recvd = ctx.receive(&msg_rx, wait);
 
             // Having received, *coalesce* — buffer the burst into the pending

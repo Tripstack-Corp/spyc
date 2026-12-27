@@ -1,6 +1,9 @@
 //! The pager's pure render pass: the `render` entry, single/multi-column body
 //! painting, per-row styling, visual-block overlay, whitespace markers. Verbatim.
 
+use std::borrow::Cow;
+use std::ops::Range;
+
 use ratatui::{
     Frame,
     layout::Rect,
@@ -12,6 +15,7 @@ use ratatui::{
 use crate::ui::theme::Theme;
 use crate::ui::{display_width, hidden};
 
+use super::tabs::{column, whole};
 use super::{PagerView, VisualKind};
 
 use super::layout::{
@@ -209,20 +213,24 @@ pub(super) fn line_rows(
     budget: usize,
     theme: &Theme,
 ) -> Vec<Line<'static>> {
+    // Tabs are laid out first, so that a selection and a cursor are painted on
+    // the cells they count. With `w` on a tab shows a `→`; with it off it's
+    // plain spaces. `visual_rows_capped` (scroll math) counts the same cells,
+    // so wrap and scroll agree.
+    let mut line = Cow::Borrowed(line);
+    let mut tabs = Vec::new();
+    if line.spans.iter().any(|s| s.content.contains('\t')) {
+        let arrow = Style::default().fg(theme.pick).add_modifier(Modifier::DIM);
+        let arrow = view.show_whitespace.then_some(arrow);
+        let (drawn, places) = view.tabs(&line).draw(&line, arrow);
+        (line, tabs) = (Cow::Owned(drawn), places);
+    }
     // Apply per-source-line styling: match highlight, picker
     // cursor highlight, optional whitespace markers. The `$`
     // end-of-line marker naturally ends up on the last wrapped
     // piece because we apply markers *before* wrap.
-    let mut styled = apply_row_styling(line, view, abs_idx, theme);
-    styled = mark_hidden(line, styled, theme);
-    // Tabs always expand to `view.tab_width` columns so indentation lines
-    // up (a raw `\t` would otherwise collapse or misalign). With `w` on the
-    // expansion shows a `→` marker; with `w` off it's plain indentation.
-    // `visual_rows_capped` (scroll math) uses the same width, so wrap/scroll
-    // agree.
-    if styled.spans.iter().any(|s| s.content.contains('\t')) {
-        styled = expand_tabs(&styled, view.tab_width, view.show_whitespace, theme);
-    }
+    let mut styled = apply_row_styling(&line, &tabs, view, abs_idx, theme);
+    styled = mark_hidden(&line, styled, theme);
     if view.show_whitespace {
         styled = apply_whitespace_markers(&styled, theme);
     }
@@ -271,7 +279,7 @@ fn render_single_column(frame: &mut Frame, content_area: Rect, view: &PagerView,
         } else {
             1
         };
-        let line = shown_part(line, body_w, budget, view.tab_width, view.show_whitespace);
+        let line = shown_part(line, body_w, budget, view.tabs(line), view.show_whitespace);
         let pieces = line_rows(&line, view, abs_idx, body_w, budget, theme);
         // Padded per piece (after tab expansion and wrap) so the pad width is
         // measured against what actually reaches the screen; the gutter is
@@ -484,10 +492,14 @@ fn pad_row_to_width(line: Line<'static>, width: usize, style: Style) -> Line<'st
 ///   highlighted, painted character-by-character. The cursor
 ///   *cell* (cursor_line, cursor_col) gets the brighter bg.
 ///
+/// A tab that a selection starts or ends in is painted whole, as it is copied.
+/// `tabs` are the columns of the line's.
+///
 /// Applied before the picker-cursor branch so visual mode wins
 /// when both would coincide.
 fn paint_visual_selection(
     mut styled: Line<'static>,
+    tabs: &[Range<usize>],
     sel: super::VisualSelection,
     abs_idx: usize,
     theme: &Theme,
@@ -503,6 +515,7 @@ fn paint_visual_selection(
             }
             VisualKind::Block => {
                 let (lo_col, hi_col) = sel.col_range();
+                let (lo_col, hi_col) = whole(tabs, lo_col, hi_col);
                 let cursor_col = if abs_idx == sel.cursor {
                     Some(sel.cursor_col)
                 } else {
@@ -523,6 +536,7 @@ fn paint_visual_selection(
                 } else {
                     usize::MAX
                 };
+                let (from, to) = whole(tabs, from, to);
                 let cursor_col = if abs_idx == sel.cursor {
                     Some(sel.cursor_col)
                 } else {
@@ -537,9 +551,11 @@ fn paint_visual_selection(
 
 /// Apply match-highlight + picker-cursor styling to a source line.
 /// Extracted from `render_single_column` so wrap can re-use it
-/// (styling decisions happen before the visual split).
+/// (styling decisions happen before the visual split). `tabs` are the columns
+/// of its tabs, which are laid out already.
 fn apply_row_styling(
     line: &Line<'static>,
+    tabs: &[Range<usize>],
     view: &PagerView,
     abs_idx: usize,
     theme: &Theme,
@@ -548,7 +564,7 @@ fn apply_row_styling(
     super::layout::text_read::copied(line);
     let mut styled = styled_line_for_render(line, view, abs_idx, theme);
     if let Some(sel) = view.visual {
-        styled = paint_visual_selection(styled, sel, abs_idx, theme);
+        styled = paint_visual_selection(styled, tabs, sel, abs_idx, theme);
     }
     // Placement cursor: where the anchor will land when the user
     // commits with `^v` / `V`. Block placement (`^v`) shows a single
@@ -604,7 +620,7 @@ fn apply_row_styling(
             } else {
                 row_style.add_modifier(Modifier::UNDERLINED)
             };
-            styled = restyle_cursor_cell(&solid, col, cursor_style);
+            styled = restyle_cursor_cell(&solid, column(tabs, col), cursor_style);
         } else {
             // Mono parts it from the rows a search marked.
             let modifier = if view.is_searched() {
@@ -808,53 +824,9 @@ fn mark_hidden(line: &Line<'static>, styled: Line<'static>, theme: &Theme) -> Li
     hidden::mark_line(&styled, &marks, theme.pick)
 }
 
-/// Expand tab characters to `tab_width` columns so indentation lines up in the
-/// pager (a raw `\t` renders as a single cell / gets dropped otherwise). With
-/// `show_marker` the first cell of each expanded tab is a `→` in the
-/// whitespace-marker style and the rest is blank fill; otherwise the tab
-/// becomes plain spaces carrying the original span's style. Fixed width per tab
-/// — one indent level = one `tab_width`, matching how editors show a tab
-/// indent.
-fn expand_tabs(
-    line: &Line<'static>,
-    tab_width: usize,
-    show_marker: bool,
-    theme: &Theme,
-) -> Line<'static> {
-    #[cfg(test)]
-    super::layout::text_read::copied(line);
-    let width = tab_width.max(1);
-    let ws_style = Style::default().fg(theme.pick).add_modifier(Modifier::DIM);
-    let mut out: Vec<Span<'static>> = Vec::new();
-    for span in &line.spans {
-        let mut segment = String::new();
-        for ch in span.content.chars() {
-            if ch == '\t' {
-                if !segment.is_empty() {
-                    out.push(Span::styled(std::mem::take(&mut segment), span.style));
-                }
-                if show_marker {
-                    out.push(Span::styled("→", ws_style));
-                    if width > 1 {
-                        out.push(Span::styled(" ".repeat(width - 1), ws_style));
-                    }
-                } else {
-                    out.push(Span::styled(" ".repeat(width), span.style));
-                }
-            } else {
-                segment.push(ch);
-            }
-        }
-        if !segment.is_empty() {
-            out.push(Span::styled(segment, span.style));
-        }
-    }
-    Line::from(out)
-}
-
 /// Vim-style whitespace substitution. Applied per span to keep existing
-/// colours. Tabs are already expanded by [`expand_tabs`] before this runs, so
-/// only the remaining cues are handled here. Visual cues:
+/// colours. Tabs are laid out before this runs, so only the remaining cues are
+/// handled here. Visual cues:
 ///   `·`  trailing space
 ///   `^M` carriage return at the line's end; one inside it is marked already
 ///   `$`  end-of-line (non-empty lines only — blank lines are obviously blank)
@@ -928,45 +900,6 @@ mod tests {
             Span::styled("ab", Style::default().fg(Color::Red)),
             Span::styled("cd", Style::default().fg(Color::Blue)),
         ])
-    }
-
-    #[test]
-    fn expand_tabs_off_marker_uses_plain_spaces_at_tab_width() {
-        let theme = crate::ui::theme::Theme::default();
-        let line = Line::from(Span::styled("\tx", Style::default().fg(Color::Red)));
-        // tab_width 4, no marker: a leading tab becomes 4 plain spaces that
-        // keep the surrounding span's colour, so indentation aligns invisibly.
-        let out = super::expand_tabs(&line, 4, false, &theme);
-        let text: String = out.spans.iter().map(|s| s.content.to_string()).collect();
-        assert_eq!(text, "    x");
-        assert!(!text.contains('→'), "no marker when whitespace is off");
-    }
-
-    #[test]
-    fn expand_tabs_with_marker_shows_arrow_then_fill() {
-        let theme = crate::ui::theme::Theme::default();
-        let line = Line::from(Span::raw("\tx"));
-        // tab_width 4, marker on: `→` then 3 fill columns, total width 4.
-        let out = super::expand_tabs(&line, 4, true, &theme);
-        let text: String = out.spans.iter().map(|s| s.content.to_string()).collect();
-        assert_eq!(text, "→   x");
-    }
-
-    #[test]
-    fn expand_tabs_respects_configured_width() {
-        let theme = crate::ui::theme::Theme::default();
-        let line = Line::from(Span::raw("\tx"));
-        let out = super::expand_tabs(&line, 2, false, &theme);
-        let text: String = out.spans.iter().map(|s| s.content.to_string()).collect();
-        assert_eq!(text, "  x", "two-column tab");
-    }
-
-    #[test]
-    fn expand_tabs_leaves_tab_free_lines_untouched() {
-        let theme = crate::ui::theme::Theme::default();
-        let line = two_color_line();
-        let out = super::expand_tabs(&line, 4, true, &theme);
-        assert_eq!(runs(&out), runs(&line), "no tabs → unchanged");
     }
 
     #[test]

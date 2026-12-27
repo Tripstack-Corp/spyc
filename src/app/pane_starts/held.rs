@@ -139,6 +139,11 @@ impl App {
     /// else asked. Whether it was either; a live tab is left to the usual
     /// confirm, and one that saw its program exit starts again.
     pub(in crate::app) fn asked_to_restart_beside_its_jar(&mut self) -> bool {
+        // SPYC-TRAP(remote-never-local): what this machine shows of a jar says
+        // nothing of one on another host.
+        if let Some(asked) = self.asked_to_restart_far() {
+            return asked;
+        }
         let Some(tabs) = self.runtime.project().pane_tabs.as_ref() else {
             return false;
         };
@@ -286,6 +291,21 @@ impl App {
         ))
     }
 
+    /// Whether the program of the active project's tab at `idx`, of which
+    /// nothing runs here, may still run: its jar may hold it, or was lost with
+    /// the program left. `^a R` asks about such a tab, or refuses it. A jar on
+    /// its way out counts, since this waits for none.
+    pub(in crate::app) fn may_run_without_spyc(&self, idx: usize) -> bool {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let Some(pane) = tabs.and_then(|t| t.tabs().get(idx)).map(|e| &e.pane) else {
+            return false;
+        };
+        self.left_by_a_lost_jar(idx).is_some()
+            || (pane.detached() || pane.is_closed())
+                && !self.saw_its_program_exit(idx)
+                && jar::held(pane.jar_socket(), pane.host.jar_facts().process).is_some()
+    }
+
     /// Whether a restart nobody confirmed leaves the tab at `idx` alone: its
     /// jar may still hold its program, and nothing of it runs here.
     pub(in crate::app) fn refuses_restart_beside_its_jar(&mut self, idx: usize) -> bool {
@@ -319,6 +339,71 @@ impl App {
             "restart: this tab's {held}; ^a R ends it there first"
         ));
         true
+    }
+}
+
+/// A restart of a tab whose restore waits for its last jar to go, its program
+/// ended (#2680). The start in flight knows that end, so it is left to go on:
+/// one in its place would know only that a start was in flight, and refuse for
+/// good.
+impl App {
+    /// Whether the active project's tab at `idx` is one.
+    fn follows_an_end(&self, idx: usize) -> bool {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        (tabs.and_then(|tabs| tabs.tabs().get(idx)))
+            .is_some_and(|e| e.pane.starting() && e.pane.host.forget.follows_an_end())
+    }
+
+    /// `^a R` on the tab at `idx` when it is one: said, and kept for a start
+    /// that ends having begun nothing ([`Self::restart_as_asked`]). Whether it
+    /// was.
+    pub(in crate::app) fn leaves_a_restart_to_its_start(&mut self, idx: usize) -> bool {
+        if !self.follows_an_end(idx) {
+            return false;
+        }
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let Some(entry) = tabs.and_then(|tabs| tabs.tabs().get(idx)) else {
+            return false;
+        };
+        let start = &entry.pane.host.forget;
+        start.ask_restart();
+        let then = if start.follows_what_was_left() {
+            ", but what it left still runs; ^a R starts the tab once that has gone"
+        } else {
+            "; the tab starts again once its last jar has gone"
+        };
+        self.state
+            .flash_info(format!("restart: this tab's program has ended{then}"));
+        true
+    }
+
+    /// `:hooks on!` on the tab at `idx` when it is one: it runs nothing to
+    /// restart. Whether it was.
+    pub(in crate::app) fn leaves_the_hooks_to_its_start(&mut self, idx: usize) -> bool {
+        let follows = self.follows_an_end(idx);
+        if follows {
+            self.state.flash_info(
+                "restart: this tab's program has ended; it reads the hooks when it starts again",
+            );
+        }
+        follows
+    }
+
+    /// Make the restart `^a R` asked of the active project's tab `tab` while a
+    /// start was in flight, which has landed with nothing begun: once the tab
+    /// shows that its program has ended.
+    pub(super) fn restart_as_asked(&mut self, tab: &str) {
+        let tabs = self.runtime.project_mut().pane_tabs.as_mut();
+        let ended = tabs.and_then(|tabs| {
+            let idx = tabs.tabs().iter().position(|e| e.info.id == tab)?;
+            let pane = &mut tabs.tabs_mut()[idx].pane;
+            pane.try_harvest_exit_status();
+            let over = pane.exit_status().is_some() && pane.earlier().shown_ended().is_ok();
+            over.then_some(idx)
+        });
+        if let Some(idx) = ended {
+            self.restart_tab_now(idx);
+        }
     }
 }
 

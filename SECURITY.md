@@ -255,7 +255,7 @@ forgery [the MCP section](#mcp-is-not-a-privilege-boundary-against-the-connected
 already allows, since a pane id is never proof of who is asking.
 
 spyc acts on what a jar says: `spyc attach` ends the client named by
-`owner_pid` before it takes a session over; `spyc attach` and
+`owner_pid` before it takes a session over (`-d`); `spyc attach` and
 `spyc shutdown` reach the session's spyc at `program_pid`'s MCP socket; an
 agent's MCP connection follows `owner_mcp` to the spyc that owns its tab;
 and the store keeps the `build` each running jar names. It believes a jar
@@ -284,7 +284,7 @@ file of their choosing, as you.
 
 `spyc attach` reads the session's token from the state directory and
 attaches your terminal to the session's jar. A session attached in another
-terminal moves to yours: `spyc attach` ends the client attached there.
+terminal moves to yours with `-d`, which ends the client attached there.
 
 That file is `spyc attach`'s only copy of the token. A process running as
 you that rewrites it gains nothing by it, since the jar checks its own copy,
@@ -292,8 +292,8 @@ but it locks you out: `spyc attach` says `refused: wrong token`, and
 `spyc shutdown` is refused too. A terminal attached already stays attached, and the
 session runs on. To get back in, end the session's spyc as a crash would:
 `ps` shows it as the child of a `spyc-jar NAME` process, NAME being the
-name the session started with: for a session renamed with `:name`, a bare
-`spyc attach` shows that name in parentheses after the new one. Stop it with `kill -9`, then the `spyc-jar NAME` process with
+name the session started with: for a session renamed with `:name`, the list
+`spyc attach -d` asks from, when several run, shows that name in parentheses after the new one. Stop it with `kill -9`, then the `spyc-jar NAME` process with
 `kill`, which otherwise waits for an owner that can't come. The tabs'
 programs keep running in their own jars, and `spyc -r` lists the session:
 choosing it takes each tab's program back, still running, in a new spyc.
@@ -315,6 +315,10 @@ it), `spyc/release` lets the session go to another spyc (`:attach project`),
 and `spyc/upgrade` moves it to a newer install (`spyc attach` offers it).
 A fourth, `spyc/unwritten`, only asks: which archives have unwritten
 changes, for `spyc shutdown`'s question to name.
+A spyc that runs straight in its terminal takes another request,
+`spyc/detach`: `spyc attach -d` has it hand its session to a jar, as `^d`
+does. It takes that only with a token it made as it started, kept in a file
+only you can read, and the terminal the session leaves says who took it.
 What this protects against, plainly: a spyc that doesn't run in a session
 jar of its own takes none of the four, whatever they carry, and a caller
 without the session's token is refused. The session's jar checks the token

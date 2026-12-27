@@ -24,12 +24,12 @@ const ROUNDS: usize = 1500;
 /// The session's jar, a small window ahead of its terminal, so a terminal
 /// that stops reading holds it back soon; its pane shows a tab printing
 /// steadily, a hundred lines every few milliseconds, in a jar of its own; and
-/// a terminal attached to it, drawn, the flood in view.
-fn flooding(dirs: &Dirs) -> (Jar, EndTabJar, Attached) {
+/// a terminal attached to it with `env`, drawn, the flood in view.
+pub fn flooding(dirs: &Dirs, env: &[(&str, &Path)]) -> (Jar, EndTabJar, Attached) {
     let jar = Jar::start_with(dirs, session_socket(dirs, NAME), &["--window", "65536"]);
     keep_token(dirs, NAME);
     jar.wait_for_spyc();
-    let term = Attached::start(dirs, &["attach", NAME]);
+    let term = Attached::start_env(dirs, &["attach", NAME], env);
     term.wait_drawn(NAME);
     let flood = test_programs::sh_c(&test_programs::floods_marked_lines());
     let tab = open_tab(dirs, &term, &flood);
@@ -39,7 +39,7 @@ fn flooding(dirs: &Dirs) -> (Jar, EndTabJar, Attached) {
 
 /// Two directories of long-named files, every cell of each listing apart
 /// from the other's, and a third holding [`LAST`].
-fn listings(dirs: &Dirs) -> ([PathBuf; 2], PathBuf) {
+pub fn listings(dirs: &Dirs) -> ([PathBuf; 2], PathBuf) {
     let two = [("one", 'o'), ("two", 'w')].map(|(side, fill)| {
         let dir = dirs.project.join(side);
         std::fs::create_dir(&dir).unwrap();
@@ -56,13 +56,13 @@ fn listings(dirs: &Dirs) -> ([PathBuf; 2], PathBuf) {
 }
 
 /// A connection to the session's spyc's MCP socket, as an agent's makes.
-struct Mcp {
+pub struct Mcp {
     stream: std::io::BufReader<UnixStream>,
     next: u64,
 }
 
 impl Mcp {
-    fn connect(dirs: &Dirs, jar: &Jar) -> Self {
+    pub fn connect(dirs: &Dirs, jar: &Jar) -> Self {
         let sock = dirs.state.join(format!("spyc/mcp-{}.sock", spyc_of(jar)));
         let mut stream = None;
         eventually("spyc's MCP socket accepts", || {
@@ -154,7 +154,7 @@ impl Mcp {
     /// it and a terminal that isn't reading holds, so that the terminal's
     /// client waits in a write: or fewer, once one isn't answered, since a
     /// loop that stopped has met a buffer already full.
-    fn fill(&mut self, two: &[PathBuf; 2]) {
+    pub fn fill(&mut self, two: &[PathBuf; 2]) {
         for round in 0..ROUNDS {
             if self.navigate(&two[round % 2]).is_err() {
                 return;
@@ -200,7 +200,7 @@ fn taken_over(term: &Attached) {
 fn a_terminal_that_stops_reading_leaves_the_sessions_spyc_answering() {
     let dirs = Dirs::new();
     let (two, last) = listings(&dirs);
-    let (jar, _tab, term) = flooding(&dirs);
+    let (jar, _tab, term) = flooding(&dirs, &[]);
     let mut mcp = Mcp::connect(&dirs, &jar);
     let stalled = term.stop_reading();
     mcp.navigate_rounds(&two);
@@ -217,13 +217,13 @@ fn a_terminal_that_stops_reading_leaves_the_sessions_spyc_answering() {
 fn a_session_whose_terminal_stopped_reading_is_taken_over() {
     let dirs = Dirs::new();
     let (two, _) = listings(&dirs);
-    let (jar, _tab, mut first) = flooding(&dirs);
+    let (jar, _tab, mut first) = flooding(&dirs, &[]);
     let mut mcp = Mcp::connect(&dirs, &jar);
     let stalled = first.stop_reading();
     // Every buffer to the first terminal full, so its client waits in a
     // write when the SIGTERM comes.
     mcp.fill(&two);
-    let second = Attached::start(&dirs, &["attach", NAME]);
+    let second = Attached::start(&dirs, &["attach", "-d", NAME]);
     second.wait_for("the takeover said", "taking it over");
     taken_over(&second);
     drop(stalled);
@@ -255,7 +255,7 @@ fn a_client_that_ignores_the_takeovers_sigterm_is_ended_and_the_session_taken() 
     eventually("the session's client is the one ignoring SIGTERM", || {
         jar.described("owner_pid").as_deref() == Some(pid.as_str())
     });
-    let mut second = Attached::start(&dirs, &["attach", NAME]);
+    let mut second = Attached::start(&dirs, &["attach", "-d", NAME]);
     second.wait_for("the takeover said", "taking it over");
     taken_over(&second);
     let ended = deaf.exit();

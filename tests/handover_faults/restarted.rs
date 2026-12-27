@@ -11,8 +11,20 @@ use super::*;
 
 #[path = "began_nothing.rs"]
 mod began_nothing;
+#[path = "chk_not_begun.rs"]
+mod chk_not_begun;
+#[path = "chk_not_begun_2.rs"]
+mod chk_not_begun_2;
+#[path = "handed_states.rs"]
+mod handed_states;
 #[path = "mid_start.rs"]
 mod mid_start;
+#[path = "not_begun.rs"]
+mod not_begun;
+#[path = "waiting_starts.rs"]
+mod waiting_starts;
+#[path = "waits_for_its_jar.rs"]
+mod waits_for_its_jar;
 
 #[cfg(target_os = "linux")]
 #[path = "mark_kept.rs"]
@@ -570,6 +582,19 @@ fn marked_as_running(world: &World, program: i32, s: &Spyc) {
     eventually("a start's mark names the program", named, || s.tail());
 }
 
+/// Wait until the jar of the restart the spyc `a` stands in listens. It has
+/// left that spyc's session by then: a crash before that ends the jar too.
+fn jar_listens(world: &World, a: &Spyc) {
+    eventually(
+        "the new jar listens",
+        || {
+            let socket = &restart_mark(world)["socket"];
+            Path::new(socket.as_str().expect("the mark names a socket")).exists()
+        },
+        || a.tail(),
+    );
+}
+
 /// The jar the mark `start` names.
 fn marked_jar(start: &serde_json::Value) -> i32 {
     let pid = start["jar"]["pid"].as_i64().expect("the mark names a jar");
@@ -627,14 +652,7 @@ fn a_crash_in_a_restart_whose_jar_gives_up_waiting_starts_the_tab_again() {
         let go = fifo(&world, "jar-spawned");
         restart(&a);
         let held = hold(&go, "the spyc stands in its restart");
-        eventually(
-            "the new jar listens",
-            || {
-                let socket = &restart_mark(&world)["socket"];
-                Path::new(socket.as_str().expect("the mark names a socket")).exists()
-            },
-            || a.tail(),
-        );
+        jar_listens(&world, &a);
         crash(&mut a);
         drop(held);
         marked_jar(&restart_mark(&world))
@@ -658,6 +676,7 @@ fn a_crash_of_the_spyc_that_took_a_restarts_jar_back_leaves_its_program_named() 
     let go = fifo(&world, "jar-spawned");
     restart(&a);
     let held = hold(&go, "the spyc stands in its restart");
+    jar_listens(&world, &a);
     crash(&mut a);
     drop(held);
     let left = restart_mark(&world);
@@ -740,6 +759,7 @@ fn a_crash_in_a_restart_whose_jar_an_older_spyc_asked_starts_no_second_program()
     let go = fifo(&world, "jar-spawned");
     restart(&a);
     let held = hold(&go, "the spyc stands in its restart");
+    jar_listens(&world, &a);
     crash(&mut a);
     drop(held);
     let start = restart_mark(&world);

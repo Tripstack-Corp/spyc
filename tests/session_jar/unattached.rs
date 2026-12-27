@@ -90,7 +90,7 @@ fn the_loser_of_an_attach_race_says_who_won_and_how_to_take_it_over() {
     assert!(!ended.success(), "{said}");
     assert!(
         said.contains("another terminal attached")
-            && said.contains(&format!("`spyc attach {NAME}` takes it over")),
+            && said.contains(&format!("`spyc attach -d {NAME}` takes it from there")),
         "{said}"
     );
     winner.quit_spyc();

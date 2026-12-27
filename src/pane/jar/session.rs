@@ -116,17 +116,20 @@ impl OwnJar {
 
     /// Take the terminal attached now for the one spyc draws on
     /// (`terminal::named`), as its `spyc attach` named it (#1864); one whose
-    /// client didn't is taken for the terminal spyc started in.
-    pub fn follow_terminal(&self) {
+    /// client didn't is taken for the terminal spyc started in. The line that
+    /// `spyc attach` left to show on it, if any, and that client's pid.
+    pub fn follow_terminal(&self) -> Option<(i32, String)> {
         let client = super::place::describe(&self.socket)
             .ok()
             .and_then(|fields| {
                 let (_, pid) = fields.iter().find(|(k, _)| k == "owner_pid")?;
-                pid.parse().ok()
+                pid.parse::<i32>().ok()
             });
-        crate::terminal::named::attached(
-            client.and_then(|pid| terminal_file::terminal_named(&self.socket, pid)),
-        );
+        let (named, line) = client
+            .and_then(|pid| terminal_file::terminal_named(&self.socket, pid))
+            .unzip();
+        crate::terminal::named::attached(named);
+        client.zip(line.flatten())
     }
 
     /// Why the terminal attached last left, as the jar recorded it. `None`
@@ -260,6 +263,7 @@ pub fn own_session() -> Option<PathBuf> {
 
 mod named;
 mod own_link;
+mod stop;
 mod terminal_file;
 
 #[cfg(all(test, target_os = "linux"))]
@@ -270,6 +274,7 @@ use named::{ended_by, locks_named};
 #[cfg(test)]
 use own_link::link;
 pub use own_link::link_own;
+use stop::{end_own, stop_own, stop_running};
 pub use terminal_file::name_terminal;
 pub(super) use terminal_file::sweep_terminals;
 
@@ -513,6 +518,11 @@ pub trait StartNotes {
     fn stopped(&mut self) -> bool {
         false
     }
+    /// The start's own jar runs: whether it is still wanted, else it is ended
+    /// as a stopped start's is.
+    fn keeps(&mut self) -> bool {
+        true
+    }
 }
 
 /// A closure is told of a wait for another start, and nothing else.
@@ -629,6 +639,9 @@ pub(super) fn start_in(
         errors,
     };
     await_own(place, &socket, name, &mut jar, &own, &mut notes)?;
+    if !notes.keeps() {
+        return Err(stop_running(&mut jar, name, place, &socket));
+    }
     unproven.its_jar_runs();
     Ok(socket)
 }
@@ -860,19 +873,6 @@ fn welcome(
             ))
         }
     })
-}
-
-/// End this start's own jar, by the pid it was spawned with, and reap it.
-fn end_own(jar: &mut spyc_jar::spawn::Child) {
-    let _ = jar.kill();
-    let _ = jar.wait();
-}
-
-/// The asker stopped waiting: end this start's own jar, and say so.
-fn stop_own(jar: &mut spyc_jar::spawn::Child, name: &str) -> anyhow::Error {
-    let pid = jar.id();
-    end_own(jar);
-    anyhow::anyhow!("stopped waiting for {name}'s jar, and ended it (pid {pid})")
 }
 
 /// `spawn`, tied to the test process, so a test's jar ends once its test

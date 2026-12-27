@@ -91,7 +91,7 @@ impl App {
                     root: m.archive().to_path_buf(),
                     staging: m.staging_root.clone(),
                     source: (m.source() != m.archive()).then(|| m.source().to_path_buf()),
-                    apart: m.index.apart.clone(),
+                    apart: m.apart(),
                 })
                 .collect(),
         }
@@ -199,18 +199,17 @@ impl App {
             c @ (McpCommand::HoldsJars { .. }
             | McpCommand::Authorize { .. }
             | McpCommand::UnwrittenArchives
-            | McpCommand::Upgrade) => self.answer_attach(c),
+            | McpCommand::Detach { .. }
+            | McpCommand::Upgrade { .. }) => self.answer_attach(c),
             McpCommand::Release { answer } => self.release_session(answer),
             McpCommand::CreateWorktree { .. }
             | McpCommand::RemoveWorktree { .. }
             | McpCommand::CleanWorktree { .. }
             | McpCommand::OpenWorktree { .. }
-            | McpCommand::NavigateTo { .. } => {
-                // The first three went above via `plan_worktree_job` (sync) or by
-                // the drain (off-thread). `navigate_for` and `open_b_for` answer
-                // the others once a folder has opened.
-                unreachable!("answered elsewhere, once done")
-            }
+            // The first three went above via `plan_worktree_job` (sync) or by
+            // the drain (off-thread). `navigate_for` and `open_b_for` answer
+            // the others once a folder has opened.
+            | McpCommand::NavigateTo { .. } => unreachable!("answered elsewhere, once done"),
             McpCommand::ReportStatus {
                 pane_id,
                 pane,
@@ -273,16 +272,7 @@ impl App {
                 let info = &tabs.tabs()[idx].info;
                 let owner = info.claim_owner.clone();
                 let owner_label = info.label.as_given(AsGiven::ScopeClaimOwner).to_owned();
-                // Opaque monotonic-ish id (one past the current max). Reuse after a
-                // full release is harmless — waiters key on paths, not id.
-                let claim_id = self
-                    .state
-                    .scope_registry
-                    .iter()
-                    .map(|c| c.id)
-                    .max()
-                    .unwrap_or(0)
-                    + 1;
+                let claim_id = next_claim_id(&self.state.scope_registry);
                 let claim = ScopeClaim {
                     id: claim_id,
                     owner: owner.clone(),
@@ -328,6 +318,7 @@ impl App {
             McpCommand::Statusline { .. }
             | McpCommand::Disconnected { .. }
             | McpCommand::Shutdown { .. }
+            | McpCommand::UpgradeAnswered { .. }
             | McpCommand::ConnectionInitialized { .. }
             | McpCommand::ConnectionBound { .. }
             | McpCommand::ConnectionClosed { .. }
@@ -371,9 +362,20 @@ impl App {
                     message: "acknowledged".into(),
                 }
             }
-            McpCommand::Shutdown { drop } => {
+            McpCommand::UpgradeAnswered { ask, unwritten } => {
+                self.upgrade_answered(ask, unwritten.as_deref());
+                McpResponse::Ok {
+                    message: "noted".into(),
+                }
+            }
+            McpCommand::Shutdown { drop, unanswered } => {
                 self.state
                     .note_event("`spyc shutdown` asked: saving the session and quitting");
+                if let Some(why) = unanswered {
+                    self.state.note_event(&format!(
+                        "`spyc shutdown` has gone, or can't read the answer: {why}"
+                    ));
+                }
                 self.let_go_of(drop);
                 self.end_session();
                 McpResponse::Ok {
@@ -564,6 +566,12 @@ impl App {
             None => ctx.scheduler.disarm(super::Deadline::ScopeWait),
         }
     }
+}
+
+/// An id for a new scope claim: one past the highest. Reuse after a full
+/// release is harmless, since waiters key on paths and not on the id.
+fn next_claim_id(claims: &[crate::state::scope_registry::ScopeClaim]) -> u64 {
+    claims.iter().map(|c| c.id).max().unwrap_or(0) + 1
 }
 
 /// Resolve a `report_status` target tab index from its optional pane id (uuid)

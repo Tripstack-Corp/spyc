@@ -74,7 +74,7 @@ fn home_with(world: &World, name: &str, tabs: &[String]) -> PathBuf {
 /// Put the keys in the files, with `^a k`, on the terminal that has `seen`
 /// what its spyc drew. spyc drops a `k` that comes within 60 ms of `^a k`, so
 /// type one into a prompt until it is drawn: what is typed next arrives whole.
-fn to_files(seen: &Mutex<Vec<u8>>, type_keys: impl Fn(&[u8])) {
+pub fn to_files(seen: &Mutex<Vec<u8>>, type_keys: impl Fn(&[u8])) {
     let from = seen.lock().unwrap().len();
     let drawn = || starting_tab::drawn_since(seen, from);
     type_keys(b"\x01k:");
@@ -97,7 +97,7 @@ fn started_and_ended(world: &World, pid: i32, names: &[&str], ended: usize) {
         || names.iter().all(|n| runs(world, n) == 1) && ends_seen(world, pid) >= ended,
         || format!("{:?}\n{:?}", every_run(world), noted_by(world, pid)),
     );
-    // A `^d` is refused while a tab's jar is still starting.
+    // A `^d` waits while a tab's jar is still starting.
     came_back(world, pid, names.len());
 }
 
@@ -134,13 +134,23 @@ fn tabs_saved_by(world: &World, pid: i32) -> Vec<serde_json::Value> {
 }
 
 /// Wait for spyc `pid` to have saved a session of `tabs` tabs, none of them
-/// starting: whatever it was to start has started.
+/// starting: whatever it was to start has started. A tab still being taken back
+/// is saved as running too, so each that runs is that spyc's own by now.
 fn came_back(world: &World, pid: i32, tabs: usize) {
+    let own = |tab: &serde_json::Value| {
+        let jar = tab["jar_socket"].as_str().map(Path::new);
+        jar.is_some_and(|jar| pid_of(jar, "owner_pid") == Some(pid))
+    };
     eventually(
         &format!("spyc {pid} has its {tabs} tabs back, none starting"),
         || {
-            let states = states_saved_by(world, pid);
-            states.len() == tabs && states.iter().all(|s| s == "running" || s == "ended")
+            let saved = tabs_saved_by(world, pid);
+            let (running, rest): (Vec<_>, Vec<_>) =
+                (saved.iter()).partition(|t| t["program_state"] == "running");
+            saved.len() == tabs
+                && rest.iter().all(|t| t["program_state"] == "ended")
+                && ready::tabs_landed(world, pid) >= running.len()
+                && running.into_iter().all(own)
         },
         || {
             let (states, noted) = (states_saved_by(world, pid), noted_by(world, pid));
@@ -465,13 +475,7 @@ fn a_closed_project_opened_again_starts_its_ended_tabs() {
     let jars = jars_saved_by(&world, a.pid());
     assert_eq!(jars.len(), 6, "every tab's jar is saved: {jars:?}");
     a.type_keys(b"y");
-    // Opened again while the running program's jar is ending, its tab comes
-    // back `[jar lost]`. The jar's socket goes before its process does.
-    eventually(
-        "every jar but alpha's running program's has ended",
-        || jars.iter().filter(|jar| alive(**jar)).count() == 1,
-        || a.tail(),
-    );
+    // Opened again at once, while kbeta's jars may still be ending (#2680).
     a.type_keys(b" j");
     draws("the switcher lists kbeta after alpha, closed", "[2]kbeta");
     a.type_keys(b"2");

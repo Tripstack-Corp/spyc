@@ -157,13 +157,15 @@ impl App {
     /// Routes to the project's `pager_stream` for [`PagerStreamMount::Overlay`]
     /// and its `scroll_stream` for [`PagerStreamMount::LowerPane`] so the two
     /// stream kinds never evict each other (a grep no longer kills a concurrent
-    /// transcript load).
+    /// transcript load). With no thread to be had it says so and mounts nothing.
+    /// Whether it mounted one.
     pub(crate) fn spawn_pager_stream<T, P, B>(
         &mut self,
         mount: PagerStreamMount,
         produce: P,
         build: B,
-    ) where
+    ) -> bool
+    where
         T: Send + 'static,
         P: FnOnce(crate::fs::WakingSender<T>) + Send + 'static,
         B: FnOnce(u32, std::sync::mpsc::Receiver<T>) -> Box<dyn PagerStream>,
@@ -178,11 +180,17 @@ impl App {
         let final_wake = std::sync::Arc::clone(&wake);
         let tx = crate::fs::WakingSender::new(tx, wake);
         let cooking = self.start_cooking();
-        std::thread::spawn(move || {
+        let thread = crate::threads::refusable(std::thread::Builder::new());
+        let started = thread.spawn(move || {
             produce(tx);
             drop(cooking);
             final_wake();
         });
+        if let Err(e) = started {
+            let why = crate::threads::refused(&e);
+            self.state.flash_error(format!("pager: {why}"));
+            return false;
+        }
         let is_lower_pane = matches!(mount, PagerStreamMount::LowerPane { .. });
         self.mount_stream_pager(mount, id);
         let stream = build(id, rx);
@@ -191,6 +199,7 @@ impl App {
         } else {
             self.runtime.project_mut().pager_stream = Some(stream);
         }
+        true
     }
 
     /// Mount the initial empty pager for a freshly-spawned stream, tagged with
