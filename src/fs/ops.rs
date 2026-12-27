@@ -886,7 +886,7 @@ mod tests {
         assert!(!d.exists());
     }
 
-    /// Moved onto the first, the second of two `a`s from two folders was all that was left.
+    /// As `a` and `A` are on a disk that ignores case: the second was all that was left.
     #[test]
     fn of_two_with_one_name_the_first_stays() {
         for moves in [true, false] {

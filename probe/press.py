@@ -314,15 +314,6 @@ def graves():
         pl.start(cwd=local + "/state/spyc"); pl.go("graveyard"); pl.keys("R"); pl.x.settle(0.6, 5); pl.keys("y"); pl.x.settle(1, 6); said = pl.last()
         check(had and os.path.isdir(yard) and set(had) <= set(os.listdir(yard)), "R on the graveyard itself keeps what is in it", said); say("     ", said)
 
-def names():
-    """Two picks with one name, from two folders."""
-    for key in "Mc":
-        with Place() as pl:
-            for f in ("one", "two"): os.mkdir(f"{pl.p}/{f}"); open(f"{pl.p}/{f}/same", "w").write(f)
-            pl.start(cwd=pl.p + "/one"); pl.go("same"); pl.keys("t"); pl.keys("J"); pl.x.settle(0.3, 3); pl.keys(pl.p + "/two\r"); pl.x.settle(0.6, 5); pl.go("same"); pl.keys("t"); pl.keys(key + pl.out + "\r"); pl.x.settle(1, 6); said = pl.last()
-            held = [open(f"{at}/same").read() for at in (pl.p + "/one", pl.p + "/two", pl.out) if os.path.exists(f"{at}/same")]
-            check({"one", "two"} <= set(held) and ("2 item" not in said), f"{key} of two picks with one name keeps both", f"{said} | left: {held}"); say("     ", said, "| left:", held)
-
 def damaged():
     """:archive write on a tar with a damaged header in the middle."""
     with Place() as pl:
@@ -362,6 +353,12 @@ def mounts():
         try:
             d = m + "/d"; os.mkdir(d); r = subprocess.run(["chattr", "+F", d], capture_output=True, text=True); say("chattr", r.returncode, r.stderr)
             open(d + "/Name", "w").write("one"); same = os.path.exists(d + "/name"); say("ignores case:", same)
+            for key in "Mc":
+                two = f"{pl.p}/{key}"; to = f"{m}/{key}"; os.mkdir(two); os.mkdir(to); subprocess.run(["chattr", "+F", to])
+                for f in ("Case", "case"): open(f"{two}/{f}", "w").write(f)
+                pl.start(cwd=two); pl.x.w("\x14"); pl.x.settle(0.4, 3); pl.keys(key + to + "\r"); pl.x.settle(1, 6); said = pl.last(); pl.quit()
+                held = [f"{f} {open(f'{at}/{f}').read()}" for at in (two, to) for f in sorted(os.listdir(at))]
+                check({h.split()[1] for h in held} == {"Case", "case"} and "2 item" not in said, f"{key} of Case and case to a disk where they are one name", f"{said} {held}"); say("     ", said, held)
             for key in "cM":
                 pl.start(cwd=d); pl.go("Name"); pl.keys(key + d + "/name\r"); pl.x.settle(0.6, 5); said = pl.last(); pl.quit(); check(any(open(d + "/" + f).read() == "one" for f in os.listdir(d)), f"{key} of a file to its name in another case", said); say("     ", said, os.listdir(d))
         finally: subprocess.run(["umount", m])

@@ -55,7 +55,7 @@ impl Copies {
     }
 
     /// Bring `src` to `dst` with `bring`, unless something else was just brought
-    /// there: of two picked with one name, the first would be lost.
+    /// there: `a` and `A` are one name on some disks, and the first would be lost.
     pub(super) fn one_each(
         &mut self,
         src: &Path,
