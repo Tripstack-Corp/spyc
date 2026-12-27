@@ -8,7 +8,8 @@
 //! answer in time, or has gone, says neither: none is taken then when the jar
 //! isn't named for that pane, and beside a silent one that is, only a spyc
 //! that says it holds the pane.
-//! With no such spyc, the proxy answers in place, reading only, and looks
+//! With no such spyc, the proxy answers in place, reading only, says which of the
+//! two it is ([`Unfound`]) to a call that would change something, and looks
 //! again at each request (`proxy::Start::Alone`), so it finds its spyc once
 //! `spyc -r` has the tab.
 

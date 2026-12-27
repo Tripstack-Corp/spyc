@@ -1294,7 +1294,11 @@ mod tests {
         let call = |tool: &str| {
             let msg = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                 "params": {"name": tool, "arguments": {"path": wt}}});
-            let answer = super::super::server::answer_in_place(&msg.to_string(), &ctx);
+            let answer = super::super::server::answer_in_place(
+                &msg.to_string(),
+                &ctx,
+                crate::mcp::pane_spyc::Unfound::NoSpyc,
+            );
             serde_json::from_str::<Value>(&answer.unwrap().unwrap()).unwrap()
         };
         let locked = || {

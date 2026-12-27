@@ -596,7 +596,8 @@ impl<W: Write> Proxy<'_, W> {
         let Some(alone) = &self.alone else {
             return Ok(());
         };
-        let Some(answer) = answer_in_place(msg, alone.context)? else {
+        let unfound = alone.last.unwrap_or_default();
+        let Some(answer) = answer_in_place(msg, alone.context, unfound)? else {
             return Ok(());
         };
         if initialize {

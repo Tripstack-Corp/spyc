@@ -14,7 +14,8 @@ use serde_json::{Value, json};
 use crate::mcp_cmd::{McpCommand, McpRequest};
 
 use super::framing::read_lsp_message;
-use super::protocol::{CWD_META, Caller, PANE_ID_META, dispatch, dispatch_for};
+use super::pane_spyc::Unfound;
+use super::protocol::{CWD_META, Caller, PANE_ID_META, dispatch_for};
 #[cfg(test)]
 pub(super) use super::proxy::proxy_following;
 use super::proxy::{Start, proxy_from};
@@ -251,7 +252,7 @@ pub(super) fn run_direct(context_path: PathBuf) -> anyhow::Result<()> {
         if msg.is_empty() {
             continue;
         }
-        if let Some(answer) = answer_in_place(msg, &context_path)? {
+        if let Some(answer) = answer_in_place(msg, &context_path, Unfound::NoSpyc)? {
             writeln!(writer, "{answer}")?;
             writer.flush()?;
         }
@@ -260,12 +261,22 @@ pub(super) fn run_direct(context_path: PathBuf) -> anyhow::Result<()> {
 }
 
 /// The read-only answer to `msg` from the context file at `context_path`, with
-/// no spyc; `None` for a message that gets none.
-pub(super) fn answer_in_place(msg: &str, context_path: &Path) -> io::Result<Option<String>> {
+/// no spyc, as `unfound` says; `None` for a message that gets none.
+pub(super) fn answer_in_place(
+    msg: &str,
+    context_path: &Path,
+    unfound: Unfound,
+) -> io::Result<Option<String>> {
     mcp_log(&format!("direct: recv ({} bytes)", msg.len()));
     // Dispatch writes Content-Length framed output, and an agent reads lines.
     let mut buf = Vec::new();
-    dispatch(&mut buf, msg, context_path, None)?;
+    dispatch_for(
+        &mut buf,
+        msg,
+        context_path,
+        None,
+        &mut Caller::alone(unfound),
+    )?;
     let framed = String::from_utf8_lossy(&buf);
     let body = framed.split_once("\r\n\r\n").map(|(_, body)| body);
     Ok(body.filter(|b| !b.is_empty()).map(|body| {
