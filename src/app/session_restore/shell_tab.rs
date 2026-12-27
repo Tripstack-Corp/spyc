@@ -108,22 +108,36 @@ pub(super) fn waits_in_a_copy(tab: &SavedTab, shell: Option<&str>) -> bool {
 }
 
 /// What a tab [`waits_in_a_copy`] says, of a session whose original may run
-/// on `host`. An agent's says what `^a R` does: it starts the saved
-/// command as it is.
+/// on `host`. An agent's says what `^a R` does with a conversation: it starts
+/// the saved command as it is, which seldom names one, since a save keeps an
+/// agent's conversation beside its command.
 pub(super) fn unstarted_in_a_copy(host: &str, tab: &SavedTab) -> String {
-    if tab.is_an_agents() {
-        format!(
-            "spyc: this is a copy, so this tab's agent wasn't started.\n\
-             The original may still run on {host}.\n\n\
-             ^a R starts it as saved, which continues a conversation\n\
-             the original may still be using. A fresh agent is a new tab.\n"
-        )
-    } else {
-        format!(
+    use crate::agent::as_saved::{AsSaved, as_saved};
+    use crate::agent::resume::fresh_start_gives_a_prompt;
+    if !tab.is_an_agents() {
+        return format!(
             "spyc: this is a copy, so this tab's program wasn't started.\n\
              The original may still run on {host}.\n\n^a R starts it.\n"
-        )
+        );
     }
+    let does = match as_saved(tab) {
+        AsSaved::GoesOn => {
+            "^a R starts it as saved, which continues a conversation\n\
+             the original may still be using. A fresh agent is a new tab."
+        }
+        AsSaved::Unknown => {
+            "^a R starts it as saved, which may go on in a conversation\n\
+             the original is still using. A fresh agent is a new tab."
+        }
+        AsSaved::Afresh if fresh_start_gives_a_prompt(tab) => {
+            "^a R starts it afresh, which sends any prompt again."
+        }
+        AsSaved::Afresh => "^a R starts it afresh, in a new conversation.",
+    };
+    format!(
+        "spyc: this is a copy, so this tab's agent wasn't started.\n\
+         The original may still run on {host}.\n\n{does}\n"
+    )
 }
 
 /// What `tab`, held by a copy [`CopyOf::unclaimed`], says: why it is one,
