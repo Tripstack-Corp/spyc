@@ -75,16 +75,18 @@ pub fn section_body(headings: &[Heading], i: usize, total_lines: usize) -> std::
     start..end.max(start)
 }
 
-/// Which heading owns `line` — the nearest one at or above it.
+/// Which heading owns `line` — the nearest one at or above it. `headings` are
+/// in the order of their lines, as the renderer finds them.
 ///
 /// `None` only for a line above the first heading (a preamble, or front
 /// matter), which belongs to no section and therefore cannot be folded.
 pub fn heading_at_or_above(headings: &[Heading], line: usize) -> Option<usize> {
-    headings.iter().rposition(|h| {
+    let after = headings.partition_point(|h| {
         #[cfg(test)]
         looked_at::add(1);
         h.line <= line
-    })
+    });
+    after.checked_sub(1)
 }
 
 /// Rebuild `full` with every folded section's body removed.
@@ -92,8 +94,8 @@ pub fn heading_at_or_above(headings: &[Heading], line: usize) -> Option<usize> {
 /// A folded heading keeps its own row and gains a `▸` marker plus a line count,
 /// so a collapsed section is visibly collapsed rather than just absent. Nested
 /// folds inside an already-folded parent contribute nothing extra — the
-/// parent's range already covers them — which is why this walks line indices
-/// once instead of unioning per-heading ranges.
+/// parent's range already covers them — which is why this walks the folds in the
+/// order of their lines, once, instead of unioning per-heading ranges.
 pub fn apply(
     full: &[Line<'static>],
     headings: &[Heading],
@@ -105,15 +107,19 @@ pub fn apply(
         kept: Vec::with_capacity(full.len()),
     };
     let mut i = 0usize;
-    while i < full.len() {
-        let fold_here = heading_at_or_above(headings, i)
-            .filter(|h| headings[*h].line == i && folded.contains(h));
-        let Some(h) = fold_here else {
-            out.lines.push(full[i].clone());
-            out.kept.push(i);
-            i += 1;
+    for &h in folded {
+        #[cfg(test)]
+        looked_at::add(1);
+        // One inside a body that is already gone is behind `i`.
+        let Some(at) = headings.get(h).map(|h| h.line).filter(|at| *at >= i) else {
             continue;
         };
+        if at >= full.len() {
+            break;
+        }
+        out.lines.extend_from_slice(&full[i..at]);
+        out.kept.extend(i..at);
+        i = at;
         let body = section_body(headings, h, full.len());
         let hidden = body.len();
         let mut spans = full[i].spans.clone();
@@ -130,10 +136,13 @@ pub fn apply(
         // so a nested fold needs no separate handling.
         i = body.end.max(i + 1);
     }
+    out.lines.extend_from_slice(&full[i..]);
+    out.kept.extend(i..full.len());
     out
 }
 
-/// Remap a range that indexed the unfolded lines into the folded ones.
+/// Remap a range that indexed the unfolded lines into the folded ones. `kept`
+/// is in order, as [`apply`] makes it.
 ///
 /// `None` when the range's start was folded away — the caller (the mermaid
 /// hit-test) then correctly sees no block there, because there is none on
@@ -142,13 +151,10 @@ pub fn remap_range(
     kept: &[usize],
     range: &std::ops::Range<usize>,
 ) -> Option<std::ops::Range<usize>> {
-    let start = kept.iter().position(|&k| k == range.start)?;
+    let start = kept.binary_search(&range.start).ok()?;
     // The end is exclusive and may itself be folded; take the last kept line
     // strictly inside the range, or collapse to a single row.
-    let end = kept
-        .iter()
-        .rposition(|&k| k < range.end && k >= range.start)
-        .map_or(start + 1, |p| p + 1);
+    let end = kept.partition_point(|&k| k < range.end);
     Some(start..end.max(start + 1))
 }
 

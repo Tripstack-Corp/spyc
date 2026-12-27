@@ -103,24 +103,21 @@ impl PagerView {
         if !self.has_outline() {
             return false;
         }
-        let top = self.scroll;
-        // Heading rows in FOLDED coordinates — the only ones reachable.
+        let top = self.unfolded_index(self.scroll);
         let Some(fold) = self.md_fold.as_ref() else {
             return false;
         };
-        let rows: Vec<usize> = fold
-            .headings
-            .iter()
-            .filter_map(|h| {
-                #[cfg(test)]
-                outline::looked_at::add(1);
-                self.folded_row(h.line)
-            })
-            .collect();
+        // From the reader outward, to the first heading that a fold doesn't hide.
+        let after = |line: usize| {
+            let above = outline::heading_at_or_above(&fold.headings, line);
+            above.map_or(0, |h| h + 1)
+        };
+        let shown = |h: &Heading| self.folded_row(h.line);
         let target = if forward {
-            rows.into_iter().find(|&r| r > top)
+            fold.headings[after(top)..].iter().find_map(shown)
         } else {
-            rows.into_iter().rev().find(|&r| r < top)
+            let above = top.checked_sub(1).map_or(0, after);
+            fold.headings[..above].iter().rev().find_map(shown)
         };
         let Some(target) = target else {
             return false;
@@ -145,11 +142,9 @@ impl PagerView {
         if self.md_kept.is_empty() {
             return Some(line);
         }
-        self.md_kept.iter().position(|&k| {
-            #[cfg(test)]
-            outline::looked_at::add(1);
-            k == line
-        })
+        #[cfg(test)]
+        outline::looked_at::add(1);
+        self.md_kept.binary_search(&line).ok()
     }
 
     /// The heading the viewport currently sits in, in outline indices.
@@ -181,7 +176,7 @@ impl PagerView {
             .collect();
         let anchor_row = anchor.and_then(|h| {
             let line = self.md_fold.as_ref()?.headings.get(h)?.line;
-            folded.kept.iter().position(|&k| k == line)
+            folded.kept.binary_search(&line).ok()
         });
         self.lines = folded.lines.into();
         self.md_kept = folded.kept;
