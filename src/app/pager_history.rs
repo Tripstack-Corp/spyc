@@ -176,7 +176,9 @@ impl App {
     pub(super) fn settle_closed_views(&mut self) {
         let gone = self.view.let_closed_views_go();
         if !gone.is_empty() {
-            std::thread::spawn(move || drop(gone));
+            // Refused a thread, it drops them here.
+            let thread = crate::threads::refusable(std::thread::Builder::new());
+            let _ = thread.spawn(move || drop(gone));
         }
     }
 }
