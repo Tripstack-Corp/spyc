@@ -66,6 +66,23 @@ pub fn display_truncate_tail(s: &str, max: usize) -> &str {
     s.unicode_truncate_start(max).0
 }
 
+/// `text` for a row of `columns`, ended before a command of spyc's own
+/// (`` `spyc …` ``) that the row would cut: what is left of one may name
+/// another session.
+pub fn before_a_cut_command(text: &str, columns: usize) -> &str {
+    let shown = display_truncate(text, columns);
+    match shown.rfind('`') {
+        Some(at)
+            if shown.len() < text.len()
+                && shown.matches('`').count() % 2 == 1
+                && text[at + 1..].starts_with("spyc ") =>
+        {
+            shown[..at].trim_end().trim_end_matches([':', ';', ','])
+        }
+        _ => text,
+    }
+}
+
 /// Pad a string with spaces to `width` display columns.
 pub fn display_pad_right(s: &str, width: usize) -> String {
     let w = display_width(s);
@@ -215,6 +232,23 @@ mod tests {
     #[test]
     fn mixed_width() {
         assert_eq!(display_width("a日b"), 4); // 1 + 2 + 1
+    }
+
+    /// Only a command that would be cut goes, with what led to it; other text
+    /// is left for the row to cut.
+    #[test]
+    fn a_command_goes_whole_from_a_row_that_would_cut_it() {
+        let text = "`a` is open: `spyc attach -d SAGE` takes it";
+        let whole = display_width("`a` is open: `spyc attach -d SAGE`");
+        assert_eq!(before_a_cut_command(text, 200), text);
+        assert_eq!(before_a_cut_command(text, whole), text);
+        assert_eq!(before_a_cut_command(text, whole - 1), "`a` is open");
+        assert_eq!(before_a_cut_command(text, 14), "`a` is open");
+        assert_eq!(before_a_cut_command(text, 6), text);
+        assert_eq!(
+            before_a_cut_command("see `notes.txt`", 8),
+            "see `notes.txt`"
+        );
     }
 
     #[test]

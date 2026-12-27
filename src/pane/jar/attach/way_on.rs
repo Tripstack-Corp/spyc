@@ -110,16 +110,29 @@ pub(super) fn all_attached(names: &[String]) -> String {
 }
 
 /// What `spyc attach` says as it takes another session: that those `names` are
-/// open in other terminals, and what takes one from there.
+/// open in other terminals, and what takes one from there. A name no shell
+/// takes as it is shown, one cut or not as `:name` spells it, has no command.
 pub(super) fn open_elsewhere(names: &[String]) -> Option<String> {
-    Some(match names {
+    let pasted = |name: &str| {
+        crate::state::session_names::normalize(name).as_deref() == Some(name)
+            && spyc_jar::clean::shown_name(name) == name
+    };
+    let names: Vec<(String, bool)> = (names.iter())
+        .map(|name| (spyc_jar::clean::shown_name(name), pasted(name)))
+        .collect();
+    Some(match names.as_slice() {
         [] => return None,
-        [one] => {
+        [(one, true)] => {
             format!("{one} is open in another terminal: `spyc attach -d {one}` takes it")
         }
+        [(one, false)] => format!("{one} is open in another terminal"),
         [most @ .., last] => format!(
-            "{} and {last} are open in other terminals: `spyc attach -d NAME` takes one",
-            most.join(", ")
+            "{} and {} are open in other terminals: `spyc attach -d NAME` takes one",
+            most.iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+            last.0
         ),
     })
 }
@@ -252,6 +265,20 @@ mod tests {
             "none by that name"
         );
         assert_eq!(to_restore_by(&[], None, |_| false, |_| false), None);
+    }
+
+    /// The command is one a shell takes as it stands, so a name it would change
+    /// or that is cut to be shown is said without it.
+    #[test]
+    fn a_session_open_elsewhere_has_a_command_only_when_it_can_be_pasted() {
+        let said = |name: &str| open_elsewhere(&[name.to_owned()]).unwrap();
+        assert!(said("SAGE_2").ends_with(": `spyc attach -d SAGE_2` takes it"));
+        let long = "SAGE_".repeat(14) + "SAGE";
+        for name in [&long, "SA GE", "SAGE'S", "SA\u{1b}[2JGE", "$(SAGE)", "-d"] {
+            let said = said(name);
+            assert!(said.ends_with(" is open in another terminal"), "{said}");
+            assert!(!said.contains('\u{1b}'), "{said:?}");
+        }
     }
 
     /// #2542: a session saved on another machine isn't this one's to restore,

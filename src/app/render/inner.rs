@@ -314,8 +314,9 @@ impl App {
                     FlashKind::Info | FlashKind::Progress(_) => self.view.theme.take,
                     FlashKind::Error => self.view.theme.cursor_bg,
                 };
+                let text = crate::ui::before_a_cut_command(&flash.text, rect.width.into());
                 let line = Line::from(Span::styled(
-                    flash.text.clone(),
+                    text.to_owned(),
                     Style::default().fg(color).add_modifier(Modifier::BOLD),
                 ));
                 // A flashed error is the single most copy-worthy string spyc
