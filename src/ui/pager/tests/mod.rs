@@ -1073,17 +1073,17 @@ fn front_matter_that_fills_the_screen_has_no_section_to_fold() {
 /// a heading that is on screen is one `za` takes.
 #[test]
 fn a_heading_under_a_half_scrolled_line_is_on_screen() {
-    let long = "word ".repeat(40);
+    // One rendered line, of six rows at ten columns.
+    let long = "word ".repeat(11);
     let mut v = outline_of(&format!(
         "{long}\n\n# One\n\nalpha\n\n{}",
         "end\n\n".repeat(9)
     ));
     v.wrap = true;
-    v.last_body_w.set(20);
+    v.last_body_w.set(10);
     v.last_viewport_h.set(OUTLINE_VIEWPORT);
     assert!(!v.toggle_fold(OUTLINE_VIEWPORT), "no heading is on screen");
-    // The line has ten rows or more; the last of them is on top, then a blank
-    // one and the heading.
+    // To its last row: that, a blank one and the heading are the screen.
     while v.top_place().0 == 0 {
         v.scroll_by(1, OUTLINE_VIEWPORT);
     }
