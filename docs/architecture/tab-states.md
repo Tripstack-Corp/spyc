@@ -57,7 +57,7 @@ press. "Silent" means that no question comes first.
 | 11 | looks again: refuses while the program runs, else starts it | closes, silent; the program runs on | silent; the program runs on | goes |
 | 12 | never starts it | closes; `^a c` opens a new tab in its place | silent | goes |
 | 13 | asks, ends the program in its jar, then starts it. Refuses where another spyc owns the jar, or this one has no token for it or can't reach it. One that couldn't be reached before and now can is taken back, its program untouched | closes, silent; the program runs on | silent; the program runs on | goes |
-| 14 | as 11 when its program is named, else as 12 | closes, silent; what still runs is left | silent; what still runs is left | goes |
+| 14 | as 11 when its program is named, else as 12 | closes, silent; what still runs is left | silent; what still runs is left | goes; a paste held for its program is asked about, or refused for, each time. `:detach project` and `:attach` say once that it is lost, then go |
 | 15 | no tab to act on | no tab to act on | waits, and names one whose end wasn't seen | the same |
 | 16 | dropped | dropped | refused until the handover is over | already under way |
 
@@ -65,9 +65,12 @@ press. "Silent" means that no question comes first.
   tabs are at: it only frees the terminal. An `:upgrade` there is "in place":
   the same process runs the new binary.
 - **A tab whose Claude hasn't taken its `/resume` yet** holds up `^d`,
-  `:upgrade`, `:detach project` and `:detach tab` for the seconds that takes
+  `:upgrade`, `:detach project` and `:detach tab` until spyc has typed it and
+  checked it, some 8 s at most after Claude's start
   (`TabEntry::awaits_its_conversation`). The next spyc would find it saved in a
-  conversation it was never given.
+  conversation it was never given. A tab still starting is waited for until
+  12 s after its restore, so one whose jar never starts holds nothing up for
+  good.
 - **Input a program hasn't read** makes `^d` and `:upgrade` ask first
   (`App::unread_input`), what spyc holds for a tab in 7 included.
 - **`:detach project`, `:detach tab` and `:attach`** let a tab go as `^d`
