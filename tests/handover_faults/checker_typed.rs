@@ -37,7 +37,8 @@ impl Typist {
         landed(&world, &a, a.pid(), TABS);
         let dir = world.root.join("z");
         std::fs::create_dir(&dir).unwrap();
-        std::fs::write(dir.join(".zshrc"), format!("PS1='READY> '\n{}", shell.rc)).unwrap();
+        crate::fork_lock::write_file(dir.join(".zshrc"), format!("PS1='READY> '\n{}", shell.rc))
+            .unwrap();
         // spyc knows a shell by its name.
         let name = match shell.run {
             AGENT => "claude",

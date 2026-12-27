@@ -382,6 +382,16 @@ impl World {
         Some(String::from_utf8_lossy(&read).replace("\x1b[99;5u", "\x03"))
     }
 
+    /// What the jars and programs have made, by name.
+    fn files(&self) -> Vec<String> {
+        let all = std::fs::read_dir(&self.dir).unwrap();
+        let mut names: Vec<_> = all
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
     fn settle(&mut self) {
         for n in 0..self.programs {
             std::fs::write(self.dir.join(format!("go.{n}")), "").unwrap();
@@ -395,7 +405,12 @@ impl World {
             if left.is_empty() {
                 return;
             }
-            assert!(Instant::now() < until, "{left}\n{}", self.log);
+            assert!(
+                Instant::now() < until,
+                "{left}\n{:?}\n{}",
+                self.files(),
+                self.log
+            );
             std::thread::sleep(Duration::from_millis(20));
         }
     }

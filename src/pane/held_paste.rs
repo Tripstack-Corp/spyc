@@ -89,6 +89,13 @@ pub(super) struct Pastes {
     notes: Vec<String>,
 }
 
+impl Pastes {
+    /// A line typed as the tab started was sent to its shell.
+    pub(super) fn sent_a_line_ahead(&mut self) {
+        self.knew.who.sent_a_line_ahead();
+    }
+}
+
 /// What a pane holds from a program that would run it: the lines pasted, and
 /// the keys typed after them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

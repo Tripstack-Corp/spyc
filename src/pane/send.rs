@@ -466,7 +466,12 @@ impl Pane {
                     return;
                 }
                 Err(e) => self.say_not_sent(&e),
-                Ok(()) => self.stuck = None,
+                Ok(()) => {
+                    self.stuck = None;
+                    if self.early.is_some() && ends_a_line(&next) {
+                        self.pastes.sent_a_line_ahead();
+                    }
+                }
             }
         }
         self.held_input.refused = false;
@@ -506,6 +511,15 @@ impl Pane {
 fn interrupts(key: crossterm::event::KeyEvent) -> bool {
     use crossterm::event::{KeyCode, KeyModifiers};
     key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL
+}
+
+/// Whether `held` has a shell run what stands on its line.
+fn ends_a_line(held: &Held) -> bool {
+    match held {
+        Held::Key(key) => key.code == crossterm::event::KeyCode::Enter,
+        Held::Bytes(bytes) | Held::Pipe(bytes) => bytes.iter().any(|b| matches!(b, b'\r' | b'\n')),
+        Held::Paste(..) | Held::Lines(..) => false,
+    }
 }
 
 /// Whether `e` says that the program's input queue had no room, none of what

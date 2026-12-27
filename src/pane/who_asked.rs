@@ -71,7 +71,7 @@ pub(super) struct WhoAsked {
     marks_of: Option<u32>,
     /// The tab's own program is a shell that runs here.
     a_shell: bool,
-    /// How often that had asked as a line was last typed at its prompt.
+    /// How often that had asked as a line typed ahead of it was last sent.
     typed_at: Option<u32>,
 }
 
@@ -185,23 +185,25 @@ impl WhoAsked {
     /// off.
     pub(super) fn sent(&mut self, group: Option<u32>, lines: u32, on: bool) {
         let (at_prompt, its_marks) = (self.at_its_prompt(), self.marks_are_its_own());
+        let Some(seen) = self.pile.last_mut() else {
+            return;
+        };
         if on && its_marks {
-            if self.a_shell && self.pile.len() == 1 && lines > 0 {
-                self.typed_at = Some(self.pile[0].asks);
-            }
-            let Some(seen) = self.pile.last_mut() else {
-                return;
-            };
             seen.let_in |= at_prompt && seen.asks > 0 && Some(seen.group) == group;
-        } else if let Some(seen) = self.pile.last_mut()
-            && group.is_none_or(|group| group == seen.group)
-        {
+        } else if group.is_none_or(|group| group == seen.group) {
             seen.lines = seen.lines.saturating_add(lines);
         }
     }
 
-    /// Whether a line typed at the prompt of the tab's own shell is still to be
-    /// read, or run: the marks that are on may be for that one, and lines that
+    /// A line typed as the tab started was sent just now, at a prompt of the
+    /// tab's own shell.
+    pub(super) fn sent_a_line_ahead(&mut self) {
+        if self.a_shell && self.pile.len() == 1 && self.pile[0].asks > 0 {
+            self.typed_at = Some(self.pile[0].asks);
+        }
+    }
+
+    /// Whether the tab's own shell is still to read or run that line: lines that
     /// wait are for the prompt after it.
     pub(super) fn runs_a_line(&self) -> bool {
         let own = self.pile.first();
