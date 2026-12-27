@@ -8,6 +8,7 @@ use std::io::Write as _;
 use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use libc::{SIGHUP, SIGTERM};
@@ -66,10 +67,19 @@ fn a_process_on_a_terminal() {
             let asks = move || std::fs::write(asked, keeps_them_off().to_string()).unwrap();
             assert!(crate::term_out::frame_waits(asks));
         }
-        "a frame under way" => {
+        "a frame under way" | "a frame under way, never cut" => {
+            if case.ends_with("never cut") {
+                super::CUT_AFTER.store(u32::MAX, Ordering::SeqCst);
+            }
             out.write_all(&vec![b'x'; FRAME]).unwrap();
             out.flush().unwrap();
-            // The next one waits behind it.
+            // The next one waits behind it: one handed over before the writer took this
+            // one would be more of this one.
+            crate::patience::until(
+                "the writer",
+                Duration::from_millis(1),
+                last_word::is_writing,
+            );
             out.write_all(&vec![b'y'; FRAME]).unwrap();
             out.flush().unwrap();
         }
@@ -120,15 +130,17 @@ fn a_process_on_a_terminal() {
         }
         _ => {}
     }
-    let cut = at.join("cut");
+    let (over, cut) = (at.join("over"), at.join("cut"));
     let (off, watches) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         last_word::keep_the_signals_off();
         off.send(()).unwrap();
+        crate::patience::until("a signal", Duration::from_millis(1), last_word::is_over);
+        std::fs::write(over, "").unwrap();
         crate::patience::until("a cut", Duration::from_millis(1), last_word::is_cut);
         std::fs::write(cut, "").unwrap();
     });
-    // The handler on that thread would keep it from seeing the cut.
+    // The handler on that thread would keep it from seeing either.
     watches.recv().unwrap();
     std::fs::write(at.join("ready"), "").unwrap();
     std::thread::sleep(crate::patience::HANG_GUARD);
@@ -204,14 +216,20 @@ impl OnATerminal {
         it
     }
 
-    /// Drawing a frame that the terminal hasn't room for: some of it has come.
-    fn in_a_frame() -> Self {
-        let mut it = Self::at("a frame under way", true);
+    /// Drawing a frame that the terminal hasn't room for, in `case`: some of it has come.
+    fn in_a_frame(case: &str, untimed: bool) -> Self {
+        let mut it = Self::at(case, untimed);
         crate::patience::until("the frame begins", Duration::from_millis(5), || {
             it.read();
             it.seen.ends_with(b"x")
         });
         it
+    }
+
+    /// Wait, the terminal not read, until the process says `what`.
+    fn says(&self, what: &str) {
+        let said = self.at.path().join(what);
+        crate::patience::until(what, Duration::from_millis(5), || said.exists());
     }
 
     fn is_raw(&self) -> bool {
@@ -291,17 +309,18 @@ fn a_signal_gives_a_quiet_terminal_back() {
 }
 
 /// The writer is in its write, which the terminal hasn't room for, with the next frame
-/// behind it: the terminal is given back once it reads on, and nothing comes after.
+/// behind it: the terminal is given back once it reads on, and nothing comes after. The
+/// frame ends whole, never cut: a cut would keep the next one back by itself.
 #[test]
 fn a_signal_gives_the_terminal_back_after_a_frame_under_way() {
     for signal in [SIGTERM, SIGHUP] {
-        let mut it = OnATerminal::in_a_frame();
+        let mut it = OnATerminal::in_a_frame("a frame under way, never cut", true);
         it.signal(signal);
-        std::thread::sleep(A_WHILE);
+        it.says("over");
         let (status, drawn) = it.read_out(&terminal_restore_seq());
         assert_eq!(status, Some(128 + signal));
         let next = drawn.iter().filter(|b| **b != b'x').count();
-        assert_eq!(next, 0, "of the next frame");
+        assert_eq!((drawn.len(), next), (FRAME, 0), "and of the next frame");
     }
 }
 
@@ -337,10 +356,9 @@ fn a_signal_never_comes_to_the_writer() {
 /// second is the restore's.
 #[test]
 fn a_long_frame_is_cut_for_the_terminal_to_be_given_back() {
-    let mut it = OnATerminal::in_a_frame();
+    let mut it = OnATerminal::in_a_frame("a frame under way", true);
     it.signal(SIGTERM);
-    let cut = it.at.path().join("cut");
-    crate::patience::until("it is cut", Duration::from_millis(5), || cut.exists());
+    it.says("cut");
     let (status, drawn) = it.read_out(&terminal_restore_seq());
     assert_eq!(status, Some(128 + SIGTERM));
     assert!(drawn.iter().all(|b| *b == b'x') && drawn.len() < FRAME);
@@ -458,8 +476,14 @@ fn a_client_ended_says_why_on_the_terminal_given_back() {
 /// terminal's settings are put back all the same.
 #[test]
 fn a_terminal_that_never_reads_lets_spyc_end() {
-    for case in ["a frame under way", "full"] {
-        let mut it = OnATerminal::at(case, false);
+    for (case, begin) in [
+        (
+            "a frame under way",
+            OnATerminal::in_a_frame as fn(&str, bool) -> _,
+        ),
+        ("full", OnATerminal::at),
+    ] {
+        let mut it = begin(case, false);
         it.signal(SIGTERM);
         assert_eq!(it.ended(), Some(128 + SIGTERM), "{case}");
         assert!(!it.is_raw(), "{case}: it is left raw");

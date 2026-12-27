@@ -122,6 +122,18 @@ pub fn is_ours(cut: bool) -> bool {
     !WRITING.load(Ordering::SeqCst) && !SETTING.load(Ordering::SeqCst)
 }
 
+/// Whether the writer has begun, for a test of what comes then.
+#[cfg(feature = "test-support")]
+pub fn is_writing() -> bool {
+    WRITING.load(Ordering::SeqCst)
+}
+
+/// Whether the handler has the last word, for a test of what comes then.
+#[cfg(feature = "test-support")]
+pub fn is_over() -> bool {
+    OVER.load(Ordering::SeqCst)
+}
+
 /// Whether what was begun is to be cut, for a test of it.
 #[cfg(feature = "test-support")]
 pub fn is_cut() -> bool {
