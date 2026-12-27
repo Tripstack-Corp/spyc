@@ -38,7 +38,7 @@ static SHAPES: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
         ("an address", r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]"),
         (
             "a path of a real machine",
-            r"/Users/|/home/|/root/|/private/|/var/folders/|[A-Z]:\\\\",
+            r"/Users/|/home/|/root/|/private/|/var/folders/|\b[A-Z]:\\",
         ),
         ("a host's name", r"\b[A-Za-z0-9-]+\.(?:local|lan|internal)\b"),
         ("an IP address", r"\b[0-9]{1,3}(?:\.[0-9]{1,3}){3}\b"),
@@ -55,13 +55,64 @@ static SHAPES: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
     .collect()
 });
 
-/// The first thing in `text` that must not be there.
-fn found(text: &str) -> Option<String> {
-    let rest = MADE_UP.replace_all(text, "~");
-    SHAPES.iter().find_map(|(what, shape)| {
-        let hit = shape.find(&rest)?;
-        Some(format!("{what}: {:?}", hit.as_str()))
-    })
+/// The first thing in `line` that must not be there: in the line as it is
+/// written, in a key or a string of it as it reads, or over two strings one after
+/// the other.
+fn found(line: &str) -> Option<String> {
+    let (mut keys, mut strings) = (Vec::new(), Vec::new());
+    if let Ok(record) = serde_json::from_str(line) {
+        read_strings(&record, &mut keys, &mut strings);
+    }
+    for text in keys.iter_mut().chain(&mut strings) {
+        *text = MADE_UP.replace_all(text, "~").into_owned();
+    }
+    let first = |text: &str, over: Option<usize>| {
+        SHAPES.iter().find_map(|(what, shape)| {
+            let hit = shape
+                .find_iter(text)
+                .find(|hit| over.is_none_or(|at| hit.start() < at && at < hit.end()))?;
+            Some(format!("{what}: {:?}", hit.as_str()))
+        })
+    };
+    first(&MADE_UP.replace_all(line, "~"), None)
+        .or_else(|| {
+            let read = keys.iter().chain(&strings);
+            read.into_iter().find_map(|text| first(text, None))
+        })
+        .or_else(|| {
+            strings.windows(2).find_map(|two| {
+                let joined = format!("{}{}", two[0], two[1]);
+                first(&joined, Some(two[0].len()))
+            })
+        })
+}
+
+/// Every key and every string of `value` as they read, and those of the JSON a
+/// string holds.
+fn read_strings(value: &serde_json::Value, keys: &mut Vec<String>, strings: &mut Vec<String>) {
+    use serde_json::Value;
+    match value {
+        Value::String(text) => {
+            strings.push(text.clone());
+            if text.starts_with(['{', '['])
+                && let Ok(inner) = serde_json::from_str(text)
+            {
+                read_strings(&inner, keys, strings);
+            }
+        }
+        Value::Array(values) => {
+            for value in values {
+                read_strings(value, keys, strings);
+            }
+        }
+        Value::Object(fields) => {
+            for (key, value) in fields {
+                keys.push(key.clone());
+                read_strings(value, keys, strings);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Every file of every recorded version.
