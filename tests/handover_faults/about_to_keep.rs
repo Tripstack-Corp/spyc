@@ -175,9 +175,10 @@ fn a_session_picked_discarded_and_its_spycs_killed_comes_back_whole() {
         acts.extend(kill_c.map(|at| (at, 'C')));
         acts.sort_unstable();
         d.type_keys(&[number]);
-        let picked = std::time::Instant::now();
+        let mut slept = 0;
         for (at, act) in acts {
-            std::thread::sleep(Duration::from_millis(at).saturating_sub(picked.elapsed()));
+            std::thread::sleep(Duration::from_millis(at - slept));
+            slept = at;
             match act {
                 'Y' => c.type_keys(b"Y"),
                 'D' => signal(d.pid(), rustix::process::Signal::KILL),
