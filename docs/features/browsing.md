@@ -319,6 +319,10 @@ program that does the copy has all of the text. If it fails, spyc says why. If t
 never reads the text, your next copy ends it, and that copy is the one you get. If it hasn't
 read your last copy when spyc ends, spyc says that the copy may not be on the clipboard.
 
+Some programs stay to serve the text, as `xclip -quiet` does. One ends once your next copy is
+on the clipboard, and serves on if that copy fails. A command of your own shares spyc's
+terminal, as `kitten clipboard` needs.
+
 ## File operations
 
 These act on your picks, or on the entry under the cursor.

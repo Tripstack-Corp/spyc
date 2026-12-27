@@ -501,6 +501,9 @@ impl super::App {
                 Err(e) => refused = Some(e),
             }
         }
+        if sent {
+            self.runtime.copies.turns.overtake();
+        }
         if local {
             // With `both`, what the terminal was sent is on the user's
             // clipboard, so the helper has nothing to add to that.
@@ -508,9 +511,6 @@ impl super::App {
             self.spawn_clipboard_write(says, move |copying, taken| {
                 crate::clipboard::copy(&Arc::new(text), copying, taken)
             });
-        }
-        if sent && !local {
-            self.runtime.copies.turns.overtake();
         }
         match refused {
             _ if sent => Ok(Delivery::Sent),
