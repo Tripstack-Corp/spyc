@@ -618,9 +618,13 @@ mod tests {
             let mut session = Manifest::one_project(1, 1, "SAGE", dir.path(), both.to_vec());
             let mut closed = Manifest::one_project(2, 1, "SAGE", dir.path(), Vec::new());
             let mut project = closed.projects.remove(0);
-            project.tabs = [("shut", "running"), ("asks", "running")]
-                .map(|(id, state)| serde_json::from_value(tab(id, state)).expect("fixture"))
-                .to_vec();
+            project.tabs = [
+                ("shut", "running"),
+                ("asks", "running"),
+                ("goes", "running"),
+            ]
+            .map(|(id, state)| serde_json::from_value(tab(id, state)).expect("fixture"))
+            .to_vec();
             session
                 .closed_projects
                 .push(crate::state::sessions::ClosedProject {
@@ -647,6 +651,11 @@ mod tests {
             mark(serde_json::json!({
                 "tab": "asked", "replaces": ["asks"], "socket": jar("asked"),
             }));
+            // Its jar went, and no spyc had asked it.
+            mark(serde_json::json!({
+                "tab": "went", "replaces": ["goes"], "socket": jar("went"), "unasked": true,
+                "jar": {"pid": 4_000_000, "started": 5},
+            }));
 
             let loaded = crate::state::sessions::load_manifests();
             let read = loaded.first().expect("the session");
@@ -660,6 +669,7 @@ mod tests {
                     ("waits".to_string(), SavedProgramState::Ended),
                     ("shut again".to_string(), SavedProgramState::Running),
                     ("asked".to_string(), SavedProgramState::Starting),
+                    ("went".to_string(), SavedProgramState::Ended),
                 ],
                 "premise: as the marks say"
             );
@@ -684,6 +694,7 @@ mod tests {
                 ("waits".to_string(), SavedProgramState::Starting),
                 ("shut again".to_string(), SavedProgramState::Running),
                 ("asked".to_string(), SavedProgramState::Starting),
+                ("goes".to_string(), SavedProgramState::Running),
             ];
             if !first_write_fails {
                 assert_eq!(states(&saved()), named, "before this spyc's own save");

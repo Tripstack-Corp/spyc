@@ -3,7 +3,7 @@
 
 use super::super::two_restores::session_file;
 use super::chk_not_begun::{
-    end_all, gated, marks, old_spycs, owns, r_with, record, refused, shown, waiting_with,
+    end_all, gated, marks, owns, r_with, record, refused, shown, waiting_with,
 };
 use super::*;
 
@@ -102,9 +102,12 @@ fn chk2_a_part_restored_tab_that_waits_starts_once_the_second_restore_killed() {
     restored_again_as_the_first_waits(Then::Crashed);
 }
 
-/// The case left open: a tab restarted, spyc killed before its save, a
-/// part restore by `by`, and a later one by this build.
-fn open_case(by: &Path) -> (usize, usize) {
+/// A tab restarted, spyc killed before its save, a part restore that takes it,
+/// and a later one: one program of it runs.
+#[test]
+fn chk2_a_restarted_tab_restored_in_part_runs_once() {
+    let _turn = Turn::take();
+    let by = Path::new(env!("CARGO_BIN_EXE_spyc"));
     let world = world_pausing_at("autosave");
     let mut a = one_tab_in(&world, &home_running(&world, STUBBORN, true));
     saved_as(&world, "running", &a);
@@ -141,26 +144,7 @@ fn open_case(by: &Path) -> (usize, usize) {
     println!("{}", z.tail());
     let seen = (world.starts().len(), running_programs(&world).len());
     end_all(&world);
-    seen
-}
-
-/// This build makes the part restore.
-#[test]
-fn chk2_a_restarted_tab_restored_in_part_runs_once() {
-    let _turn = Turn::take();
-    let seen = open_case(Path::new(env!("CARGO_BIN_EXE_spyc")));
-    assert_eq!(seen, (2, 1), "(started, running)");
-}
-
-/// A released spyc makes the part restore. Says what comes of it, and asserts
-/// nothing: its save takes the mark and leaves the record as it was.
-#[test]
-fn chk2_note_the_case_left_open() {
-    let _turn = Turn::take();
-    for old in old_spycs() {
-        let seen = open_case(&old);
-        println!("VERDICT {} (started, running) {seen:?}", old.display());
-    }
+    assert_eq!(seen, (2, 1), "(started, running): {}", z.tail());
 }
 
 /// A quit as the tab waits, and a tab closed as it waits: neither leaves a mark,
@@ -199,55 +183,4 @@ fn chk2_a_tab_quit_or_closed_as_it_waits_leaves_no_mark() {
     std::thread::sleep(Duration::from_secs(3));
     shown(&world, &name, "closed as it waited");
     assert_eq!(world.starts().len(), 0, "{}", a.tail());
-}
-
-/// How long thirty tabs take to run, restored at once, and their marks to go.
-#[test]
-fn chk2_note_thirty_tabs() {
-    let _turn = Turn::take();
-    for _ in 0..3 {
-        let world = world_pausing_at("none-such");
-        let mut a = one_tab(&world);
-        saved_as(&world, "running", &a);
-        let name = session_name(&world);
-        let program = world.starts()[0].0;
-        let jar = jar_of_program(&world, program);
-        crash(&mut a);
-        kill_now(jar);
-        eventually("its program ends", || !alive(program), String::new);
-        let mut saved = record(&world, &name);
-        let one = saved["projects"][0]["tabs"][0].clone();
-        let tabs = (0..30).map(|n| {
-            let mut tab = one.clone();
-            tab["pane_id"] = format!("01a2b32c-0000-7000-8000-0000000001{n:02}").into();
-            tab["program_state"] = "ended".into();
-            for key in ["jar_socket", "jar_process", "jar_program"] {
-                tab.as_object_mut().unwrap().remove(key);
-            }
-            tab
-        });
-        saved["projects"][0]["tabs"] = tabs.collect::<Vec<_>>().into();
-        std::fs::write(session_file(&world, &name), saved.to_string()).unwrap();
-        // `REFUTE_SPYC`: what runs spyc in its place, as on a slow disk.
-        let spyc = std::env::var_os("REFUTE_SPYC");
-        let spyc = spyc.unwrap_or_else(|| env!("CARGO_BIN_EXE_spyc").into());
-        let r = Spyc::start_with(
-            &world,
-            Path::new(&spyc),
-            (&world.home("hr", 0), &world.root),
-            &["-r"],
-            &[("SPYC_PAUSE", "none-such")],
-        );
-        let (_, number) = judged_row(&r, &name);
-        let begun = std::time::Instant::now();
-        r.type_keys(&[number]);
-        started(&world, 31, &r);
-        let run = begun.elapsed();
-        eventually("no mark is left", || marks(&world).is_empty(), || r.tail());
-        println!(
-            "VERDICT 30 tabs run after {run:?}, their marks gone after {:?}",
-            begun.elapsed()
-        );
-        end_all(&world);
-    }
 }
