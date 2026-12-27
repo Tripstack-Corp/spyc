@@ -5,8 +5,9 @@
 //! agent's directory or above that says it holds the pane. The jar an agent is
 //! told of may be another pane's, the one its spyc runs in, or the pane may
 //! be that one and the jar its own ([`has_pane`]). One that runs and doesn't
-//! answer in time says neither: only a spyc that says it holds the pane is
-//! taken then, and none when the jar isn't named for that pane.
+//! answer in time, or has gone, says neither: none is taken then when the jar
+//! isn't named for that pane, and beside a silent one that is, only a spyc
+//! that says it holds the pane.
 //! With no such spyc, the proxy answers in place, reading only, and looks
 //! again at each request (`proxy::Start::Alone`), so it finds its spyc once
 //! `spyc -r` has the tab.
@@ -42,15 +43,15 @@ pub(super) fn spyc_of(env: &PaneEnv, cwd: &Path) -> Option<UnixStream> {
     // A jar that isn't the pane's is another pane's, passed on, where the spyc
     // that has the pane named runs in it; or it is the program's own, and the
     // pane the one its spyc runs in, whose spyc would act in its own project.
-    let another = match (&whose, jar, pane) {
-        (Some(Ok(whose)), Some(jar), Some(pane)) => isnt_the_panes(Some(whose), jar, pane),
-        (Some(Err(_)), Some(jar), Some(pane)) => silent && isnt_the_panes(None, jar, pane),
-        _ => false,
-    };
+    let another = jar.zip(pane).is_some_and(|(jar, pane)| {
+        let said = whose.as_ref().and_then(|whose| whose.as_ref().ok());
+        isnt_the_panes(said, jar, pane)
+    });
     let takes = |sock: &Path| holds(sock) && (!another || runs_in(sock, jar));
     // A jar that answers and names no owner may have left the launching spyc,
     // and that spyc's pid may be another's now: it is asked. So it is when the
-    // owner named hasn't the pane, or the jar doesn't answer.
+    // owner named hasn't the pane, or the jar doesn't answer, but for the pane's
+    // own jar once that has gone.
     let unowned = match whose.map(|whose| whose.map(|whose| whose.owner)) {
         Some(Ok(Some(owner))) if has_pane(&owner, env, &holds) => {
             mcp_log(&format!("stdio: the pane's jar names {}", owner.display()));
@@ -61,7 +62,8 @@ pub(super) fn spyc_of(env: &PaneEnv, cwd: &Path) -> Option<UnixStream> {
                 .ok();
         }
         Some(Ok(_)) => true,
-        Some(Err(_)) | None => silent,
+        Some(Err(_)) => silent || another,
+        None => false,
     };
     if let Some(sock) = &env.sock {
         mcp_log(&format!("stdio: trying env socket {}", sock.display()));
@@ -76,8 +78,9 @@ pub(super) fn spyc_of(env: &PaneEnv, cwd: &Path) -> Option<UnixStream> {
 }
 
 /// Whether the jar at `jar` isn't `pane`'s: `whose`, its answer, says so, or its
-/// name isn't that pane's and it doesn't say. It gave no answer, or hasn't been told
-/// its tab, as when its spyc ended just after the start.
+/// name isn't that pane's and it doesn't say. It gave no answer, has gone, as a
+/// script's does before a program the script left running, or hasn't been told its
+/// tab, as when its spyc ended just after the start.
 fn isnt_the_panes(whose: Option<&Whose>, jar: &Path, pane: &str) -> bool {
     whose.is_some_and(|whose| whose.isnt_of(pane))
         || (whose.is_none_or(Whose::tab_untold) && !named_for(jar, pane))

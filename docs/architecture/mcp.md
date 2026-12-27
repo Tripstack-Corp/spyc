@@ -67,7 +67,7 @@ so: the agent's own tool calls just failed.
 
 **A pane's proxy starts on the spyc that has the pane, or on none**
 (`src/mcp/pane_spyc.rs`, #2066). A call that changes something isn't to run in a
-project the agent's pane doesn't belong to, and four programs of a spyc run in
+project the agent's pane doesn't belong to, and three programs of a spyc run in
 another's pane, listed below, are all that still do so. The agent's directory
 doesn't say which project that is: a spyc open in a folder above holds the directory and not
 the pane, and `create_worktree` there would branch the wrong repository. So a
@@ -77,13 +77,13 @@ pane, by `get_spyc_context` on a connection that names it. With no owner named,
 or one that hasn't the pane, the spyc that launched the agent is asked the
 same: its pid may be another spyc's by then. So is it when the jar runs and
 doesn't answer in time, as on a machine under load: whose it is isn't known then.
-With no jar to ask, one gone or a tab under `[pane] jars = false`, the launching
-spyc's socket is taken when it answers. After that come the spycs rooted at the
+With no jar to ask, the pane's own gone or a tab under `[pane] jars = false`, the
+launching spyc's socket is taken when it answers. After that come the spycs rooted at the
 agent's directory or above, each only when it says it holds the pane, as a
 restored tab's does. A jar that says it holds another tab, or a capture, isn't
 the pane's (`pane::jar::whose`), nor is one not told its tab yet, its spyc having
-ended just after the start, or one that doesn't answer, when its socket isn't named
-by that pane's id (`place::short_name`): then a spyc that holds the pane, the
+ended just after the start, or one that doesn't answer or has gone, when its socket
+isn't named by that pane's id (`place::short_name`): then a spyc that holds the pane, the
 launching one or one found by its root, is taken only when it runs in that jar.
 While none has it,
 the proxy answers in place, reading only, refuses what would change something,
@@ -108,7 +108,7 @@ the spyc that started it, by its context file, and its agent goes on in that
 spyc's project. A capture's names nothing of its own spyc but the jar, and
 codex's entry in a script's tab passes nothing else of it. So a new proxy
 refuses the calls that would change something, a call refused being better than
-one run in the wrong repository, to three agents of a spyc run in another's
+one run in the wrong repository, to four agents of a spyc run in another's
 pane, though their own spyc may be there and answer:
 
 - one in a capture, or codex in a script's tab, once the outer spyc has left,
@@ -117,20 +117,19 @@ pane, though their own spyc may be there and answer:
   no spyc or another than the one that started it: that one left by `^d` too,
   or the tab was moved by `:detach tab`;
 - one a 3.0.0 spyc without jars started, when a spyc outside the outer pane has
-  taken its tab back: to a proxy it looks as a capture does.
+  taken its tab back: to a proxy it looks as a capture does;
+- one in a script's tab or a capture whose own jar doesn't say whose it is: while
+  it is slow to answer, and for good once it has gone, as when the script ended
+  and left the agent running (`nohup`).
 
-Four programs of a spyc run in another's pane still act in the outer spyc's
-project. The first three are told only what the outer pane is, and the fourth's
-jar can't say that it isn't that pane's:
+Three programs of a spyc run in another's pane still act in the outer spyc's
+project. They are told only what the outer pane is:
 
 - a script's tab or a capture that a 3.0.0 spyc started with no jar;
 - an agent of a 3.0.0 spyc without jars that was started through tmux, so that
   it doesn't run in the jar it passed on;
 - codex in a script's tab or a capture, started while its entry, a 3.0.0
-  spyc's, passed its proxy the outer pane's id and spyc and not the jar (#2611);
-- a script's tab or a capture whose own jar doesn't answer, a stopped one say:
-  after 5 s its proxy takes the outer spyc named beside it. Once the jar
-  answers again, a new proxy is in the right project.
+  spyc's, passed its proxy the outer pane's id and spyc and not the jar (#2611).
 
 ## MCP server
 

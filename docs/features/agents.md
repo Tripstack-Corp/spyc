@@ -23,8 +23,8 @@ it was launched as. An agent that outlived its spyc (a Claude Code background
 session across `spyc -r`) reaches the restarted one instead. Until a spyc has its
 tab again, spyc's tools only read in an agent's new connection, rather than act
 through another project's spyc. When you run one spyc inside another's pane, a
-few of the inner one's agents still act in the outer one's project, most of them
-started by spyc 3.0.0. Which they are, and how the entry finds the right spyc:
+few of the inner one's agents, all started or set up by spyc 3.0.0, still act in
+the outer one's project. Which they are, and how the entry finds the right spyc:
 [docs/architecture/mcp.md → "An agent's MCP follows its pane's jar"](../architecture/mcp.md#an-agents-mcp-follows-its-panes-jar).
 
 **`spyc --install-agents`** does the same from the command line, without
