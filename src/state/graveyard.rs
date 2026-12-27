@@ -36,6 +36,9 @@
 //! quadratic in filesystem work and — running synchronously in `App::new` —
 //! reached the user as a launch that appeared to hang.
 
+#[cfg(not(target_os = "macos"))]
+mod home_trash;
+
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -254,13 +257,18 @@ impl Graveyard {
     /// user pick a different destination. Preserves mode bits and
     /// mtime.
     pub fn restore(entry: &Entry, dest_dir: &Path) -> std::io::Result<()> {
+        let tarball = Self::tarball(entry)?;
+        std::fs::create_dir_all(dest_dir)?;
+        crate::fs::ops::unpack_new(tarball, &entry.filename, dest_dir)
+    }
+
+    /// `entry`'s tarball, to read.
+    fn tarball(entry: &Entry) -> std::io::Result<impl std::io::Read> {
         let dir = graveyard_dir()
             .ok_or_else(|| std::io::Error::other("no $HOME / $XDG_STATE_HOME for graveyard"))?;
         let tar_path = dir.join(format!("{}.tar.zst", entry.id));
         let (tar_file, _) = crate::state::private::open_stored(&tar_path)?;
-        let zstd_reader = zstd::stream::read::Decoder::new(tar_file)?;
-        std::fs::create_dir_all(dest_dir)?;
-        crate::fs::ops::unpack_new(zstd_reader, &entry.filename, dest_dir)
+        zstd::stream::read::Decoder::new(tar_file)
     }
 
     /// Delete `entry`'s spyc artifacts (.json and .tar.zst). Used
@@ -277,13 +285,31 @@ impl Graveyard {
     }
 
     /// Push `entry` into the system trash by unpacking the tarball
-    /// into a temp dir and handing each top-level path to
+    /// and handing each top-level path to
     /// [`trash_all`]. This is what the cascade calls per entry,
     /// and what the viewer's `dd`/`x` purge also calls.
     ///
     /// On success, the spyc artifacts are removed. On failure, the
     /// entry stays put so the user can retry.
     pub fn cascade_entry_to_trash(entry: &Entry) -> std::io::Result<()> {
+        Self::unpack_to_trash(entry)?;
+        Self::delete_entry(entry);
+        Ok(())
+    }
+
+    /// On the home trash's own disk ([`home_trash`]).
+    #[cfg(not(target_os = "macos"))]
+    fn unpack_to_trash(entry: &Entry) -> std::io::Result<()> {
+        let beside = home_trash::beside()?;
+        let tarball = Self::tarball(entry)?;
+        crate::fs::ops::unpack_for(tarball, &entry.filename, &beside, |paths| {
+            trash_all(paths).map_err(|e| std::io::Error::other(format!("trash: {e}")))
+        })
+    }
+
+    /// In a temporary directory.
+    #[cfg(target_os = "macos")]
+    fn unpack_to_trash(entry: &Entry) -> std::io::Result<()> {
         let temp = crate::state::private::temp_dir("spyc-trash-")?;
         Self::restore(entry, temp.path())?;
         // Hand each top-level path to the system trash. Usually
@@ -295,7 +321,6 @@ impl Graveyard {
         if let Err(e) = trash_all(&to_trash) {
             return Err(std::io::Error::other(format!("trash: {e}")));
         }
-        Self::delete_entry(entry);
         Ok(())
     }
 

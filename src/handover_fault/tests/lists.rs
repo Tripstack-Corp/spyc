@@ -890,7 +890,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/state/graveyard.rs",
-        "cascade_entry_to_trash",
+        "unpack_to_trash",
         "a graveyard entry restored into a temporary directory and handed to the trash",
     ),
     (

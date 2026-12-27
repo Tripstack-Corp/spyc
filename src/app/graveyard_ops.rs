@@ -70,10 +70,7 @@ pub enum GraveyardOp {
 #[derive(Debug)]
 pub enum GraveyardOutcome {
     /// `None` when the count stopped on a panic.
-    Counted {
-        ask: u64,
-        removal: Option<Removal>,
-    },
+    Counted { ask: u64, removal: Option<Removal> },
     Archived {
         archived: usize,
         failures: Vec<String>,
@@ -83,16 +80,15 @@ pub enum GraveyardOutcome {
         dest: PathBuf,
         result: Result<(), String>,
     },
+    /// `why` is what the first that failed says.
     Purged {
         trashed: usize,
         errors: usize,
+        why: Option<String>,
     },
     /// Result of the startup cap cascade. `(0, 0)` — under cap, nothing to do —
     /// is the overwhelmingly common case and is applied silently.
-    Cascaded {
-        trashed: usize,
-        errors: usize,
-    },
+    Cascaded { trashed: usize, errors: usize },
     /// The worker stopped, or none could be started: why.
     Failed(String),
 }
@@ -137,13 +133,21 @@ pub fn run_graveyard_op(op: GraveyardOp) -> GraveyardOutcome {
         GraveyardOp::PurgeAll { entries } => {
             let mut trashed = 0usize;
             let mut errors = 0usize;
+            let mut why = None;
             for entry in &entries {
                 match Graveyard::cascade_entry_to_trash(entry) {
                     Ok(()) => trashed += 1,
-                    Err(_) => errors += 1,
+                    Err(e) => {
+                        errors += 1;
+                        why.get_or_insert_with(|| e.to_string());
+                    }
                 }
             }
-            GraveyardOutcome::Purged { trashed, errors }
+            GraveyardOutcome::Purged {
+                trashed,
+                errors,
+                why,
+            }
         }
         GraveyardOp::CascadeToCap { cap } => {
             let (trashed, errors) = Graveyard::cascade_until_under(cap);
@@ -281,10 +285,16 @@ impl App {
                     "undo: {e:#} — try `:graveyard` then `p` to restore to cwd"
                 )),
             },
-            GraveyardOutcome::Purged { trashed, errors } => {
+            GraveyardOutcome::Purged {
+                trashed,
+                errors,
+                why,
+            } => {
                 if errors > 0 {
-                    self.state
-                        .flash_error(format!("graveyard: trashed {trashed}, {errors} failed"));
+                    let why = why.map_or_else(String::new, |why| format!(": {why}"));
+                    self.state.flash_error(format!(
+                        "graveyard: trashed {trashed}, {errors} failed{why}"
+                    ));
                 } else {
                     self.state
                         .flash_info(format!("graveyard: trashed {trashed} item(s)"));
