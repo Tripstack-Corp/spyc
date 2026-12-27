@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 
 use crate::pane::earlier::Earlier;
 use crate::pane::jar;
-use crate::pane::tabs::{AsGiven, StartEnv};
+use crate::pane::tabs::StartEnv;
 use crate::state::sessions::SavedTab;
 
 use super::landing::spawn_worker;
@@ -47,6 +47,7 @@ mod codex;
 mod far;
 mod held;
 mod in_flight;
+mod landed;
 mod left;
 mod left_running;
 mod still_there;
@@ -56,6 +57,7 @@ mod unseen;
 
 pub(super) use codex::note_codex_launch;
 use held::held_by_its_saves_jar;
+use landed::{settle_landed_tab, size_landed_tab, stand_in_of, taken_back_note};
 use taking::{SeesItsExit, Taking, carry_over};
 use unseen::{
     LastJar, failed_start, left_behind, refused_at, refused_beside, restored_beside_survivors,
@@ -832,13 +834,7 @@ impl App {
                 }
             }
         };
-        let has = pane.host.last_size;
-        entry.info.size_kept = pane.adopted() && has != size && start.keeps(has);
-        if entry.info.size_kept {
-            super::shell_agents::schedule_look(&mut entry.info, std::time::Instant::now());
-        } else {
-            let _ = pane.resize(size.0, size.1);
-        }
+        size_landed_tab(&mut entry.info, &mut pane, &start, size);
         // What the tab's start says once it has started the program.
         let ran = started
             && !pane.detached()
@@ -848,12 +844,7 @@ impl App {
         let last = entry.info.last_program.take().filter(|_| ran);
         let adopted = pane.adopted();
         if adopted {
-            self.state.note_event(&format!(
-                "{}: taken back from its jar",
-                crate::pane::tabs::shown_label(&crate::pane::tabs::strip_exit_suffix(
-                    entry.info.label.as_given(AsGiven::TakenBackNote)
-                ))
-            ));
+            self.state.note_event(&taken_back_note(&entry.info));
         }
         settle_landed_tab(&mut entry.info, &pane, started);
         super::project_move::land_carried_status(&mut entry.info, adopted);
@@ -926,40 +917,6 @@ const END_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 const A_CLOSED_TAB: &str = "a tab closed as it started";
 /// A tab whose jar ended spyc's lease, its old connection put away.
 const A_LAPSED_TAB: &str = "a tab taken back";
-
-/// The tab in `tabs` that the start `start` of tab `tab` lands in: its
-/// stand-in, never just the first of that id, or a start another tab of its id
-/// comes before would be ended as a closed tab's.
-fn stand_in_of<'a>(
-    tabs: &'a mut crate::pane::PaneTabs,
-    tab: &str,
-    start: &jar::Watch,
-) -> Option<&'a mut crate::pane::TabEntry> {
-    (tabs.tabs_mut().iter_mut()).find(|e| e.info.id == tab && e.pane.stands_in_for(start))
-}
-
-/// The tab's state, for the pane that took its stand-in's place: a program
-/// taken back, or left to another spyc, is in its conversation already and
-/// gets no `/resume`; one started now gets it once its banner has settled.
-fn settle_landed_tab(info: &mut crate::pane::tabs::TabInfo, pane: &Pane, started: bool) {
-    use crate::pane::tabs::PendingResumeSend;
-    info.label =
-        crate::pane::tabs::strip_exit_suffix(info.label.as_given(AsGiven::LandedTabUnmarked))
-            .into();
-    if !started || pane.adopted() || pane.detached() {
-        info.pending_resume_send = None;
-    } else if let Some(PendingResumeSend::Text { after, .. }) = &mut info.pending_resume_send {
-        *after = std::time::Instant::now() + super::RESTORE_BANNER_SETTLE;
-    }
-    if info.launched_agent().kind() == crate::state::sessions::AgentKind::Codex
-        && info.codex_home.is_none()
-    {
-        info.codex_home = pane
-            .host
-            .launch_environment()
-            .and_then(|env| crate::agent::codex_home::from_launch(&env, &info.cwd));
-    }
-}
 
 impl App {
     /// Note in the session's log that the active project's tab `tab`

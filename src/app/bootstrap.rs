@@ -50,17 +50,7 @@ impl App {
         cli_color: crate::config::ColorMode,
         colour: &crate::ui::color_depth::Hints,
     ) -> Self {
-        let (cwd, start_error) = if let Ok(d) = std::env::current_dir() {
-            (d, None)
-        } else {
-            // cwd not accessible — fall back to $HOME.
-            let home = std::env::var("HOME").map_or_else(|_| PathBuf::from("/tmp"), PathBuf::from);
-            let _ = std::env::set_current_dir(&home);
-            (
-                home,
-                Some("cwd not accessible, started in $HOME".to_string()),
-            )
-        };
+        let (cwd, start_error) = launch_dir();
         let (config, load_note) = launch_config(&cwd);
         let user_keymap = UserKeymap::from_bindings(config.bindings.clone());
         let theme = Theme::default().with_overrides(&config.colors);
@@ -357,6 +347,18 @@ fn first_column(
         harpoon,
         ..state::Commander::unread_at(cwd, config)
     }
+}
+
+/// The directory spyc starts in: its own, or `$HOME` when that can't be read,
+/// with what to say of it.
+fn launch_dir() -> (PathBuf, Option<String>) {
+    if let Ok(dir) = std::env::current_dir() {
+        return (dir, None);
+    }
+    let home = std::env::var("HOME").map_or_else(|_| PathBuf::from("/tmp"), PathBuf::from);
+    let _ = std::env::set_current_dir(&home);
+    let said = "cwd not accessible, started in $HOME".to_string();
+    (home, Some(said))
 }
 
 /// The launch project's config, read at `cwd` as for any project, with the
