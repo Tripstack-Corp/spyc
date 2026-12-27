@@ -71,7 +71,8 @@ Part of spyc's [feature reference](../../FEATURES.md). The file list and what ac
   (the leading space keeps `?` in the unstaged column), and `!!` conflicted
   — a conflict sets both halves. Each char is coloured independently
   (modified=amber, added/untracked=green, deleted=red, renamed=lavender,
-  conflicted=bold red). Directories containing changes are tinted too.
+  conflicted=bold red); on the cursor's red bar the red ones take the name's
+  colour, so that they are seen. Directories containing changes are tinted too.
 
   > **`!!` here means CONFLICTED, not ignored.** In `git status -s`, `!!` is
   > an ignored file — the least urgent state there is; in spyc's gutter it's a

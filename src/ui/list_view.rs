@@ -17,7 +17,7 @@
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
     widgets::Widget,
 };
 
@@ -363,6 +363,17 @@ impl ListView<'_> {
         (mark, style.fg(colour))
     }
 
+    /// `style`, a mark's, for a row whose bar is `bar`: in the name's colour
+    /// where its own is the bar's, as a deletion's and a conflict's are the
+    /// cursor's. The character says what it is.
+    fn seen_on(&self, bar: Option<Color>, style: Style) -> Style {
+        if bar.is_some() && style.fg == bar {
+            style.fg(self.theme.cursor_fg)
+        } else {
+            style
+        }
+    }
+
     /// The bar a row gets: its background and modifiers, or `None`
     /// for a plain row. The cursor row forces the bright bar bg + fg over both
     /// marker cells and the filename; DIM doesn't apply to it, and
@@ -378,7 +389,7 @@ impl ListView<'_> {
         pending_delete: bool,
         selected: bool,
         highlighted: bool,
-    ) -> (Option<ratatui::style::Color>, Modifier) {
+    ) -> (Option<Color>, Modifier) {
         if pending_delete {
             let bold = Modifier::BOLD.union(self.theme.mono_underline());
             (Some(self.theme.delete_warning), bold)
@@ -556,6 +567,7 @@ impl Widget for ListView<'_> {
             }
             let git_x = x + marker_w - MARKER_W;
             for (i, (mark, style)) in (0..).zip(self.markers(row)) {
+                let style = self.seen_on(cursor_bg, style);
                 buf.set_string(git_x + i, y, mark.to_string(), apply_row_style(style));
             }
 
@@ -1025,6 +1037,75 @@ mod tests {
         let bar = claimed(&rows, &all, 40, &colour);
         assert_ne!(bar[(0, 4)].fg, bar[(0, 4)].bg, "on the cursor's row");
         assert_eq!(shown(&claimed(&rows, &MARKS, 40, &mono)), shown(&drawn));
+    }
+
+    /// Each of Git's marks can be told from every bar a row can have, at both
+    /// colour depths, and is the same character on all of them and with no
+    /// colour.
+    #[test]
+    fn gits_marks_are_seen_on_every_bar() {
+        use crate::ui::color_depth::{ColorDepth, downgrade_buffer, strip_buffer};
+        let (theme, mono) = (Theme::default(), Theme::default().toggled());
+        let mut hidden = Vec::new();
+        for (change, want) in [
+            (GitChange::Modified, "~"),
+            (GitChange::Added, "+"),
+            (GitChange::Deleted, "-"),
+            (GitChange::Renamed, ">"),
+            (GitChange::Conflicted, "!"),
+        ] {
+            for (bar, focused, selection, pending_delete, y) in [
+                ("no", true, None, false, 1),
+                ("the cursor's", true, None, false, 0),
+                ("the unfocused cursor's", false, None, false, 0),
+                ("a selection's", true, Some((0, 1)), false, 1),
+                ("a delete's", true, None, true, 0),
+            ] {
+                let rows = ["a.rs", "b.rs"].map(|name| Row {
+                    git_status: GitFileStatus {
+                        staged: Some(change),
+                        ..GitFileStatus::unstaged(change)
+                    },
+                    pending_delete,
+                    ..row(name)
+                });
+                let drawn = |theme| {
+                    let area = Rect::new(0, 0, 20, 2);
+                    let mut buf = Buffer::empty(area);
+                    ListView {
+                        rows: &rows,
+                        claims: &[],
+                        cursor: 0,
+                        view_top: 0,
+                        empty_marker: true,
+                        focused,
+                        theme,
+                        selection,
+                    }
+                    .render(area, &mut buf);
+                    buf
+                };
+                for depth in [ColorDepth::TrueColor, ColorDepth::Ansi256] {
+                    let mut buf = drawn(&theme);
+                    downgrade_buffer(&mut buf, depth);
+                    for x in 0..2 {
+                        let cell = &buf[(x, y)];
+                        assert_eq!(cell.symbol(), want, "on {bar} bar");
+                        if cell.fg == cell.bg {
+                            hidden.push(format!("{want} on {bar} bar, {depth:?}"));
+                        }
+                    }
+                }
+                let mut bare = drawn(&mono);
+                strip_buffer(&mut bare);
+                for x in 0..2 {
+                    let cell = &bare[(x, y)];
+                    assert_eq!(cell.symbol(), want, "on {bar} bar with no colour");
+                    assert_eq!((cell.fg, cell.bg), (Color::Reset, Color::Reset));
+                }
+            }
+        }
+        assert!(hidden.is_empty(), "{hidden:?}");
     }
 
     /// The pages are measured again when the marks come and go: four columns of
