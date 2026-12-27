@@ -24,6 +24,8 @@ struct Codex {
     wrote: Vec<usize>,
     /// The conversation spyc has for its tab.
     id: Option<String>,
+    /// Whether it left its tab before spyc was moved: the new spyc never had it.
+    forgotten: bool,
 }
 
 /// One directory, its tabs and who really wrote each file.
@@ -75,6 +77,7 @@ impl World {
             cwd: CWD.into(),
             started_secs: started,
             mtime_secs: self.now,
+            made_secs: Some(self.now),
         });
         self.files.len() - 1
     }
@@ -98,6 +101,7 @@ impl World {
             open: true,
             wrote: Vec::new(),
             id: None,
+            forgotten: false,
         });
     }
 
@@ -114,6 +118,22 @@ impl World {
         let codex = &mut self.codexes[at];
         codex.open = false;
         codex.run.leaves(self.now);
+    }
+
+    /// `:upgrade`, or `^d` and an attach: the new spyc knows only the tabs still
+    /// open, when each program started and the conversations that were known.
+    fn moves(&mut self) {
+        for codex in &mut self.codexes {
+            codex.forgotten |= !codex.open;
+            let mut run = CodexRun::new(&codex.run.pane, self.now, CWD.into());
+            (run.from, run.process) = (codex.launched, codex.run.process);
+            if let Some(id) = &codex.id {
+                run.is_in(id);
+            }
+            if codex.open {
+                codex.run = run;
+            }
+        }
     }
 
     /// `^a R`: in its conversation again if spyc knows it.
@@ -181,6 +201,7 @@ impl World {
             })
             .collect();
         let seen: Vec<Seen> = (self.codexes.iter().enumerate())
+            .filter(|(_, codex)| !codex.forgotten)
             .map(|(idx, codex)| codex.run.seen(codex.open.then_some(idx), &files))
             .collect();
         for (tab, id) in assign_codex_sessions(&unpinned, &seen, &files) {
@@ -209,7 +230,7 @@ impl World {
 }
 
 /// However tabs open, close, restart, begin conversations and go back to them,
-/// and whenever spyc looks and whatever files it finds then, no tab is given a
+/// however often spyc is moved, and whenever spyc looks and whatever files it finds then, no tab is given a
 /// conversation its codex never wrote in.
 #[test]
 fn no_tab_is_ever_given_a_conversation_it_never_wrote_in() {
@@ -219,6 +240,9 @@ fn no_tab_is_ever_given_a_conversation_it_never_wrote_in() {
         let mut looks = Numbers(seed.wrapping_mul(0xD134_2543_DE82_EF95) | 1);
         for _ in 0..25 {
             world.steps();
+            if seed.is_multiple_of(3) && looks.below(8) == 0 {
+                world.moves();
+            }
             if looks.below(3) == 0 {
                 world.is_looked_at(|| looks.below(4) > 0, seed);
             }
@@ -232,9 +256,10 @@ fn no_tab_is_ever_given_a_conversation_it_never_wrote_in() {
 
 /// Where nobody goes back to an older conversation, a single look at the end
 /// comes to what a look after every step does, each of those finding only some
-/// of the files. Where conversations are gone on in it may come to less: a
-/// file keeps only its last write, and that hides those before it. It never
-/// comes to another.
+/// of the files. It may come to less where conversations are gone on in, for a
+/// file keeps only its last write, and that hides those before it, or where
+/// codex notes a start before it makes the file: an early look can't find one
+/// begun meanwhile. It never comes to another.
 #[test]
 fn when_spyc_looks_never_changes_whose_a_conversation_is() {
     let mut given = 0;
@@ -252,7 +277,7 @@ fn when_spyc_looks_never_changes_whose_a_conversation_is() {
                 world.is_looked_at(|| true, seed);
                 world.known()
             });
-            if !goes_on {
+            if !goes_on && !World::new(seed, false, goes_on).notes_its_start {
                 assert_eq!(often, once, "seed {seed}");
             }
             for ((_, often), (tab, once)) in often.iter().zip(&once) {
@@ -305,6 +330,96 @@ fn a_tab_that_is_the_only_one_always_gets_its_conversation() {
     }
 }
 
+/// Tabs whose codexes start three seconds apart or more, some used at once and
+/// the rest only after spyc was moved, once or more, each in its first
+/// conversation only: once all have been used each is known in its own,
+/// whichever is used first.
+#[test]
+fn tabs_moved_before_their_first_prompts_each_get_their_own() {
+    for seed in 1..=SEEDS {
+        let mut world = World::new(seed, false, true);
+        world.notes_its_start = true;
+        let tabs = 2 + world.numbers.below(3);
+        let at_once = world.numbers.below(tabs);
+        for at in 0..tabs {
+            world.opens();
+            world.codexes[at].hooked = false;
+            if at < at_once {
+                world.types(at);
+            }
+            world.now += 3 + world.numbers.below(3) as u64;
+            world.is_looked_at(|| true, seed);
+        }
+        for _ in 0..=world.numbers.below(2) {
+            world.moves();
+            world.now += 1;
+        }
+        let mut turns: Vec<usize> = (0..12).map(|_| world.numbers.below(tabs)).collect();
+        turns.extend(0..tabs);
+        for at in turns {
+            world.types(at);
+            world.now += 1 + world.numbers.below(2) as u64;
+            world.is_looked_at(|| true, seed);
+        }
+        let own = |codex: &Codex| Some(world.files[codex.wrote[0]].uuid.clone());
+        let want: Vec<_> = world.codexes.iter().map(own).enumerate().collect();
+        assert_eq!(world.known(), want, "seed {seed}");
+    }
+}
+
+/// A tab taken back from its jar is given the conversation begun as its
+/// program started, once its file is made here, unless another codex started in
+/// those seconds.
+#[test]
+fn a_tab_taken_back_is_given_what_its_codex_began_as_it_started() {
+    let back = |pane: &str, from: u64, id: Option<&str>| {
+        let mut run = CodexRun::new(pane, 200, CWD.into());
+        run.from = from;
+        if let Some(id) = id {
+            run.is_in(id);
+        }
+        run
+    };
+    let waits = || back("0", 100, None);
+    let its = file("its", 90, 250);
+    let new = |started: u64, made: u64| RolloutMeta {
+        made_secs: Some(made),
+        ..file("new", started, 240)
+    };
+    let of = |runs: &[CodexRun], started: u64, made: u64| {
+        given(&[tab(0, 200)], runs, &[its.clone(), new(started, made)])
+    };
+    let want = [(0, "new".to_owned())];
+    let beside = |from: u64| [waits(), back("1", from, Some("its"))];
+    assert_eq!(of(&beside(90), 100, 210), want);
+    assert_eq!(of(&beside(90), 102, 210), want);
+    assert_eq!(of(&beside(90), 103, 210), NONE, "too long after its start");
+    assert_eq!(of(&beside(90), 99, 210), NONE, "before its start");
+    assert_eq!(of(&beside(90), 100, 200), NONE, "not made here");
+    for other in [98, 100] {
+        assert_eq!(of(&beside(other), 100, 210), NONE, "another's start");
+    }
+    let mut elsewhere = beside(90).to_vec();
+    elsewhere.push(back("2", 100, None));
+    elsewhere[2].cwd = "/elsewhere".into();
+    assert_eq!(of(&elsewhere, 100, 210), want);
+    let older = file("older", 50, 260);
+    let files = [its.clone(), older, new(100, 210)];
+    assert_eq!(given(&[tab(0, 200)], &beside(90), &files), NONE, "in doubt");
+    let files = [its.clone(), file("older", 150, 260), file("new", 210, 210)];
+    assert_eq!(
+        given(&[tab(0, 200)], &beside(90), &files),
+        NONE,
+        "in either"
+    );
+    let untold = [its, file("new", 100, 240)];
+    assert_eq!(
+        given(&[tab(0, 200)], &beside(90), &untold),
+        NONE,
+        "made when?"
+    );
+}
+
 fn tab(idx: usize, spawn: u64) -> UnpinnedTab {
     UnpinnedTab {
         idx,
@@ -319,6 +434,7 @@ fn file(uuid: &str, started_secs: u64, mtime_secs: u64) -> RolloutMeta {
         cwd: CWD.into(),
         started_secs,
         mtime_secs,
+        made_secs: None,
     }
 }
 
@@ -338,6 +454,19 @@ fn an_older_conversation_gone_on_with_leaves_the_tab_in_doubt() {
     let run = [CodexRun::new("0", 100, CWD.into())];
     let files = [file("older", 1, 150), file("new", 120, 160)];
     assert_eq!(given(&[tab(0, 100)], &run, &files), NONE);
+}
+
+/// An older conversation gone on in since the tab started isn't given to it
+/// where one was begun there meanwhile that may be the tab's own.
+#[test]
+fn an_older_conversation_beside_one_the_tab_may_have_begun_is_not_given() {
+    let mut closed = CodexRun::new("closed", 100, CWD.into());
+    closed.leaves(200);
+    let runs = [closed, CodexRun::new("0", 110, CWD.into())];
+    let files = [file("older", 1, 300), file("new", 120, 120)];
+    let want = [(0, "older".to_owned())];
+    assert_eq!(given(&[tab(0, 110)], &runs, &files[..1]), want);
+    assert_eq!(given(&[tab(0, 110)], &runs, &files), NONE);
 }
 
 /// A tab goes on in a closed tab's conversation once that one's program was

@@ -374,6 +374,7 @@ mod tests {
     fn meta(uuid: &str, cwd: &str, started: u64) -> RolloutMeta {
         RolloutMeta {
             mtime_secs: started,
+            made_secs: None,
             uuid: uuid.to_string(),
             cwd: cwd.to_string(),
             started_secs: started,
@@ -453,6 +454,7 @@ mod tests {
             cwd: cwd.to_string(),
             started_secs: started,
             mtime_secs: mtime,
+            made_secs: None,
         }
     }
 

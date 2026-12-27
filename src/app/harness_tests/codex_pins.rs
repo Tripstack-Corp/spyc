@@ -501,6 +501,7 @@ impl Desk<'_> {
             cwd: self.place.dir.to_string_lossy().into_owned(),
             started_secs,
             mtime_secs,
+            made_secs: None,
         }
     }
 
