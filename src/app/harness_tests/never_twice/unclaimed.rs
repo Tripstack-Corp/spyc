@@ -201,6 +201,58 @@ fn a_copy_of_an_agent_made_without_a_claim_starts_nothing_when_it_comes_back() {
     a_copy_comes_back(claude_in);
 }
 
+/// The copy's codex, which names no conversation, as another spyc has the
+/// original again, its codex in the same directory: the tab keeps the
+/// original's program, so `^a R` starts nothing beside it, and it isn't
+/// counted among the tabs that start fresh. Once that has ended, `^a R`
+/// starts it.
+#[test]
+fn a_copys_codex_starts_nothing_beside_an_original_that_runs_again() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let bin = dir.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let noting = dir.path().join("pid");
+        let body = format!("echo $$ >> '{}'\nexec cat\n", noting.display());
+        let codex = super::super::jar_start::script(&bin, "codex", &body);
+        let (runs, mut saved) = crashed_with(dir.path(), &codex.display().to_string());
+        let first = runs.program;
+        let tab = &mut saved.projects[0].tabs[0];
+        tab.codex_home = Some(dir.path().to_path_buf());
+        tab.codex_home_unresolved = false;
+        assert_eq!(tab.agent_session_id, None, "premise: it names none");
+        crate::state::sessions::save_session(&saved).unwrap();
+        let blocked = Blocked::claims();
+        let mut app = copied(dir.path(), &saved);
+        says_it_is_a_copys(&mut app);
+        drop(blocked);
+        let mut copy = app.build_manifest();
+        left_by_a_gone_spyc(&mut copy);
+        crate::state::sessions::save_session(&copy).unwrap();
+        let other = std::os::unix::process::parent_id();
+        saved.pid = Some(other);
+        saved.process_started = Some(super::super::manifest_v2::started_at(other));
+        crate::state::sessions::save_session(&saved).unwrap();
+        assert!(saved.running(), "premise: another spyc has the original");
+
+        let mut next = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        next.restore_session(&copy);
+        let restored = next.flash_text().unwrap_or_default().to_owned();
+        settles(&mut next);
+        let said = restarts(&mut next);
+        assert_eq!(starts(dir.path()), [first], "{said}");
+        assert!(said.contains(&format!("pid {first}")), "{said}");
+        says_it_is_a_copys(&mut next);
+        assert!(!restored.contains("start fresh"), "{restored}");
+
+        ends(runs, first);
+        let said = restarts(&mut next);
+        eventually("^a R started it", || starts(dir.path()).len() > 1);
+        assert_eq!(starts(dir.path()).len(), 2, "{said}");
+        end(&mut next);
+    });
+}
+
 /// What a copy starts by itself, an agent or the user's own shell, isn't
 /// started beside the one the original runs either; once that has ended,
 /// `^a R` starts it.
