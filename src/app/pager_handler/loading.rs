@@ -165,8 +165,11 @@ pub(super) fn load_whole(request: &Request) -> Result<PagerView, String> {
 
 /// The lines of a file, made of its text as it comes.
 struct Lines {
-    /// The start of a line whose end isn't in yet.
-    open: String,
+    /// The start of a line whose end isn't in yet, in the parts it came in.
+    /// They are put together once, with room for just that: a buffer that
+    /// grows with the line is a larger allocation at each step, and macOS
+    /// keeps every one of them.
+    open: Vec<String>,
     /// How much of `open` was sent, when it was.
     sent: Option<usize>,
     /// The `\r` of a Windows line break stays, as it does in coloured lines.
@@ -187,13 +190,17 @@ impl Lines {
             whole.push_str(text);
         }
         for piece in text.split_inclusive('\n') {
-            self.open.push_str(piece);
-            if piece.ends_with('\n') {
-                self.open.pop();
-                if !self.keep_cr && self.open.ends_with('\r') {
-                    self.open.pop();
+            let end = piece.strip_suffix('\n');
+            let part = end.unwrap_or(piece);
+            if !part.is_empty() {
+                self.open.push(part.to_owned());
+            }
+            if end.is_some() {
+                let mut line = self.take_open();
+                if !self.keep_cr && line.ends_with('\r') {
+                    line.pop();
                 }
-                lines.push(self.take_open());
+                lines.push(plain_line(line));
                 self.count += 1;
             }
         }
@@ -206,10 +213,10 @@ impl Lines {
         }
         // The start of a long line is sent again only once it is twice as
         // long, or a line of 20 MB would be copied twenty times.
-        let grown = self.open.len() >= 2 * self.sent.unwrap_or(0);
-        if !self.open.is_empty() && (!lines.is_empty() || grown) {
-            lines.push(plain_line(self.open.clone()));
-            self.sent = Some(self.open.len());
+        let open = self.open_len();
+        if open > 0 && (!lines.is_empty() || open >= 2 * self.sent.unwrap_or(0)) {
+            lines.push(plain_line(self.open.concat()));
+            self.sent = Some(open);
         }
         (!lines.is_empty()).then_some((lines, first_again))
     }
@@ -222,16 +229,22 @@ impl Lines {
             return None;
         }
         self.count += 1;
-        if sent == Some(self.open.len()) {
+        if sent == Some(self.open_len()) {
             return None;
         }
-        Some((vec![self.take_open()], sent.is_some()))
+        Some((vec![plain_line(self.take_open())], sent.is_some()))
     }
 
-    fn take_open(&mut self) -> Line<'static> {
+    fn open_len(&self) -> usize {
+        self.open.iter().map(String::len).sum()
+    }
+
+    fn take_open(&mut self) -> String {
         self.sent = None;
-        // A line's own copy holds no room to grow in.
-        let line = plain_line(self.open.as_str().to_owned());
+        let line = match self.open.len() {
+            1 => self.open.pop().unwrap_or_default(),
+            _ => self.open.concat(),
+        };
         self.open.clear();
         line
     }
@@ -259,11 +272,11 @@ pub(super) fn load(
     let mut parts = FileParts::open(&read, request.limits.bytes).map_err(failed)?;
     let mut colours = None;
     let mut lines = Lines {
-        open: String::new(),
+        open: Vec::new(),
         sent: None,
         keep_cr: false,
         count: 0,
-        whole: Some(String::new()),
+        whole: (size <= LAID_OUT as u64).then(|| String::with_capacity(size as usize)),
     };
     let (mut taken, mut expected, mut too_many) = (0, 0, false);
     while let Some(text) = parts
@@ -624,8 +637,9 @@ mod tests {
         }
     }
 
-    /// Wherever the parts end, the view has the file's lines: its tabs, a Windows line break as one, wide and odd characters whole, and
-    /// a last line without a break.
+    /// Wherever the parts end, the view has the file's lines: its tabs, a
+    /// Windows line break as one, wide and odd characters whole, and a last
+    /// line without a break.
     #[test]
     fn a_file_read_in_parts_of_any_size_has_the_same_lines() {
         let text = b"a\tbc\t\xe6\xbc\xa2\tx\r\n\r\n\n1234567\t8\tcaf\xe9 \rmid\nlast\t\xf0\x9f\x98\x80 one";
