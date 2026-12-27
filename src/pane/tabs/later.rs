@@ -62,13 +62,14 @@ impl TabInfo {
     /// Take `report`, from the hook's `event` if a hook sent it, as the live
     /// one. A turn the agent itself called done finishes once: its end says
     /// nothing new.
-    pub fn land_report(&mut self, report: ReportedStatus, event: Option<&StatusHookEvent>) {
+    pub fn land_report(&mut self, mut report: ReportedStatus, event: Option<&StatusHookEvent>) {
         let done = report.status == AgentActivity::Done;
         let same_finish = self.later.done_early && done;
         if !same_finish && says_something_new(self.reported.as_ref(), report.status, event) {
             self.later.heard();
         }
         self.later.done_early = done && self.turn_open;
+        self.note_question(&mut report, event);
         self.reported = Some(report);
     }
 

@@ -534,6 +534,8 @@ mod branch_diff;
 mod claimed_files;
 mod claims_pressed;
 mod claims_shown;
+mod claude_dots;
+mod claude_fixtures;
 mod claude_home;
 mod clicks;
 mod codex_home;

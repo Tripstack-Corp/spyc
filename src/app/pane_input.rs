@@ -3,6 +3,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use super::agent_status::session_file::number_pressed;
 use super::effect::clear_blocked_for_input;
 use super::key_dispatch::{PaneKeyAction, pane_suspend_key_action};
 use super::{App, Effect, Mode, PaneInput, PaneTarget, PromptKind, route};
@@ -33,6 +34,10 @@ impl App {
                     let info = tabs.active_info_mut();
                     let recovery = self.state.codex_recovery.get_mut(&info.id);
                     clear_blocked_for_input(info, &input, recovery);
+                    if input.is_a_number() {
+                        let hud = &self.state.active_project().pane.agent_hud;
+                        number_pressed(info, hud);
+                    }
                 }
                 result
             }),

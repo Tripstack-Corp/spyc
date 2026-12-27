@@ -36,6 +36,7 @@ mod options;
 pub mod resume;
 pub mod status_hook;
 pub mod tail;
+pub mod turn_facts;
 pub mod waiting;
 
 use std::borrow::Cow;

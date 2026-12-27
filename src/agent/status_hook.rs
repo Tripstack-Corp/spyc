@@ -170,6 +170,10 @@ pub struct StatusHookEvent {
     pub tool_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
+    /// The prompt whose turn Claude Code's event is from: a queued one's is
+    /// the turn that runs as it is queued.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_use_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -224,6 +228,7 @@ impl StatusHookEvent {
             hook_event_name: identifier(&value["hook_event_name"], 64)?,
             tool_name: identifier(&value["tool_name"], 128),
             turn_id: identifier(&value["turn_id"], 128),
+            prompt_id: identifier(&value["prompt_id"], 128),
             tool_use_id: identifier(&value["tool_use_id"], 128),
             notification_type: identifier(&value["notification_type"], 64),
             termination_reason: TerminationReason::deserialize(&value["termination_reason"]).ok(),
@@ -253,17 +258,10 @@ impl StatusHookEvent {
     }
 
     /// What a `blocked` report from this event waits on: why the turn failed,
-    /// else the tool it names. `question` and `plan` stand for the tools that
-    /// ask, and `mcp` for another server's tool, as in the HUD's tools row.
+    /// else the tool it names ([`asked_about`]).
     pub fn blocked_on(&self) -> Option<String> {
-        self.failure_note().or_else(|| {
-            let tool = self.tool_name.as_deref()?;
-            Some(match tool {
-                "AskUserQuestion" | "request_user_input" | "ask_question" => "question".into(),
-                "ExitPlanMode" => "plan".into(),
-                _ => crate::agent::claude_metrics::records::tool_name(tool.to_owned()),
-            })
-        })
+        self.failure_note()
+            .or_else(|| self.tool_name.as_deref().map(asked_about))
     }
 
     /// Whether agy's `Stop` ended because the user cancelled the turn.
@@ -312,6 +310,17 @@ impl StatusHookEvent {
         } else {
             None
         }
+    }
+}
+
+/// What a question about `tool` is said to be about. `question` and `plan`
+/// stand for the tools that ask, and `mcp` for another server's tool, as in the
+/// HUD's tools row.
+pub fn asked_about(tool: &str) -> String {
+    match tool {
+        "AskUserQuestion" | "request_user_input" | "ask_question" => "question".into(),
+        "ExitPlanMode" => "plan".into(),
+        _ => crate::agent::claude_metrics::records::tool_name(tool.to_owned()),
     }
 }
 

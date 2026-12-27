@@ -915,6 +915,8 @@ mod lifeline_guard;
 mod shown_guard;
 
 #[cfg(test)]
+mod claude_fixture_guard;
+#[cfg(test)]
 mod comment_label_guard;
 
 #[cfg(test)]

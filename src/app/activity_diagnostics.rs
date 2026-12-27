@@ -102,6 +102,7 @@ fn verdict(e: &TabEntry) -> Vec<String> {
     }
     let source = match dot_source(e) {
         Source::Exited => "process-exit".to_string(),
+        Source::Report(r) if r.file_lag.is_some() => "session file".to_string(),
         Source::Report(_) => "self-reported".to_string(),
         Source::Program(_) => "program-reported".to_string(),
         Source::Scrape(_, Some(hint)) => format!("scrape-fallback: {hint}"),
@@ -306,6 +307,13 @@ fn source_lines(e: &TabEntry, now: Instant) -> Vec<String> {
     let reported = live_report(e);
     let mut out = vec![match dot_source(e) {
         Source::Exited => "    source: process-exit (no live agent)".to_string(),
+        Source::Report(r) if let Some(lag) = r.file_lag => format!(
+            "    source: SESSION-FILE status={} read {:.1}s ago, {:.2}s after its line's time, {}",
+            r.status.name(),
+            r.at.elapsed().as_secs_f32(),
+            lag.as_secs_f32(),
+            report_expiry(r, info, now),
+        ),
         Source::Report(r) => format!(
             "    source: SELF-REPORT status={} set {:.1}s ago, {}",
             r.status.name(),

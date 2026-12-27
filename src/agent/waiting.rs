@@ -152,7 +152,8 @@ fn own_words(live: Option<&ReportedStatus>, now: Instant) -> Option<String> {
     live.note.clone()
 }
 
-/// Give `received` its note ([`note_for`]) and whose words it is.
+/// Give `received` its note ([`note_for`]), whose words it is and the prompt it
+/// is about: the hook's, else the live report's.
 pub fn take_note(
     received: &mut ReportedStatus,
     live: Option<&ReportedStatus>,
@@ -162,6 +163,9 @@ pub fn take_note(
 ) {
     received.note_is_hooks = note.is_none() && own_words(live, now).is_none();
     received.note = note_for(live, received.status, note, event, now);
+    received.prompt = event
+        .and_then(|event| event.prompt_id.clone())
+        .or_else(|| live?.prompt.clone());
 }
 
 /// The note an applied report keeps: its own, else, for a `waiting` that
@@ -257,6 +261,7 @@ mod tests {
             hook_event_name: name.into(),
             tool_name: None,
             turn_id: None,
+            prompt_id: None,
             tool_use_id: None,
             notification_type: None,
             termination_reason: None,

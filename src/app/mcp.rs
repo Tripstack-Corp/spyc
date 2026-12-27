@@ -16,7 +16,10 @@ mod picks;
 /// which is also the default. Non-blocked reports fall back to output timing
 /// once it passes if the agent stops reporting; blocked is latched until
 /// answered or superseded by a newer report.
-fn report_ttl(activity: crate::pane::AgentActivity, requested: Option<u64>) -> std::time::Duration {
+pub(super) fn report_ttl(
+    activity: crate::pane::AgentActivity,
+    requested: Option<u64>,
+) -> std::time::Duration {
     let cap = if activity == crate::pane::AgentActivity::Waiting {
         crate::mcp_cmd::MAX_WAITING_TTL_MS
     } else {
@@ -757,7 +760,7 @@ const HELD_FOR_TURN_END: &str = "held until this turn ends";
 /// end like a report sent there; any newer report from the agent replaces it.
 /// Returns whether a held report took over, and whether the report is a
 /// `StopFailure` from outside any turn.
-fn follow_turn(
+pub(super) fn follow_turn(
     info: &mut crate::pane::tabs::TabInfo,
     activity: crate::pane::AgentActivity,
     origin: crate::agent::waiting::Origin<'_>,

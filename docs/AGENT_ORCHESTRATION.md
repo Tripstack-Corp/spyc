@@ -88,8 +88,55 @@ Semantically reported `blocked` is **latched**: it stays red until you settle th
 **Enter** to answer it, **Esc** or **`^c`** to dismiss it — or the agent files a
 newer report. No timer or stray output bounces it off. The dismissal keys count
 because no hook reports one: Claude Code ends a declined turn as a user
-interrupt, and `Stop` doesn't fire on an interrupt, so the keystroke is the only
-signal spyc gets.
+interrupt, and `Stop` doesn't fire on an interrupt, so by the hooks alone the
+keystroke is the only signal spyc gets.
+
+### Claude Code's session file mends the dot
+
+Three things run no hook in Claude Code: a question answered, a turn
+interrupted, and a queued prompt's own turn starting. Its session file has a
+line for each. While the [agent strip](config/agent-hud.md) shows for a Claude
+Code tab, spyc follows that file, woken by a watch, and mends the dot by it
+(`src/agent/turn_facts.rs`):
+
+| The file says | The dot |
+|---|---|
+| a turn began that no hook has named (`turnPromptId`) | `done`, `idle` or `waiting` turns to `working`: a queued prompt's turn. Its `Stop` hook ends it, or the file's `turn_duration` |
+| the turn was interrupted | `working` turns to `idle`, though spyc saw no key |
+| after a number pressed at a question, a call of the tool asked about starts or ends | `blocked` turns to `working` |
+| after a number, that call was refused (`toolDenialKind`) | `blocked` turns to `working`, then to `idle` once the file has the interruption. A refusal that says what to do instead interrupts nothing |
+
+**A number alone changes nothing.** It may be typed into a text the question
+takes, and then the agent still waits. It only marks from where in the file one
+answer may come: when two calls ask at once, each question needs its number
+and its line. **Enter**, **Esc** and **`^c`** settle the dot at once, as
+above. A question of the agent's own (`AskUserQuestion`, a plan) needs its result: its
+call may start as it is shown.
+
+A turn is matched by its prompt's id, which the hooks carry too, and a call by
+its own; no time is compared. What can't be placed leaves the dot as it was.
+It can still be wrong:
+
+- **Red while the agent works:** until the file's line is read; when the user
+  answers in a way spyc sees no number for (the mouse, another client), that
+  question counting as open until the next hook that isn't one; when more than
+  32 call lines come between the number and a read.
+- **Not red while the agent waits:** a digit typed into the question's text,
+  then a second call of the same tool, one that needs no approval, starting
+  beside it. Enter in such a text, or at the first of two questions, as before.
+- **Done while a queued turn works:** until the file's line is read.
+- **Working after the end:** a queued turn whose `Stop` hook didn't run, until the
+  file's own end of the turn.
+
+**Every other tab keeps to its hooks, its keys and its output:** the strip off,
+which is the default, or without room; a tab out of view, until it is in view
+and its file is read; a new session whose file isn't there yet when a hook
+reports, until the next report; a remote tab; another agent; and a Claude Code whose
+hooks name no `prompt_id`. There a tool allowed or refused by its number stays
+red until the next hook, and a queued prompt's turn reads `done`.
+
+`:why-status` names the source as `session file` and says how long after the
+line's own time it was read.
 
 **`waiting`** is neither the user's turn nor finished: the agent ended its turn
 while work it started (a CI watch, a background build, a monitor, a scheduled
@@ -135,7 +182,8 @@ retire it: interrupting an agent stops nothing running in the background. So
 a wait held for a turn the user cancels shows from the cancel, unless the
 cancel says nothing is pending, and never outlives that turn. Claude Code
 reports no cancel (`Stop` doesn't fire on an interrupt), so its turn, and a
-wait held for it, ends at its next `Stop`, which decides from its own lists.
+wait held for it, ends where its followed session file says so, else at its
+next `Stop`, which decides from its own lists.
 Entering `waiting` fires no notification; the `done` or `blocked` ping fires
 when the work actually ends.
 
@@ -209,7 +257,7 @@ in `/hooks`; spyc neither approves them nor edits trust records. See the
 `:activity dump` also retains up to eight bounded hook-event summaries per
 pane, oldest first, after status expiry or dismissal. A restart clears them.
 The reporter forwards only event/tool names, notification subtype and available
-turn/call ids; it excludes arguments, prompts, response text and tool output.
+turn/prompt/call ids; it excludes arguments, prompts, response text and tool output.
 A `blocked` report's label (`claude needs you: Bash`) is drawn from these names
 alone, never from tool input or the agent's own note.
 Control characters, malformed identifiers and oversized fields are discarded.

@@ -194,6 +194,9 @@ pub struct TabInfo {
     /// The agent's own `waiting`, sent while its turn was open: it becomes the
     /// live report when the turn ends (`agent::waiting::held_for_turn_end`).
     pub held_waiting: Option<ReportedStatus>,
+    /// The user pressed a number at the question the tab is red for: from
+    /// where in the session file its answer may come. A newer report drops it.
+    pub answered: Option<crate::agent::turn_facts::Answered>,
     /// Bounded reported lifecycle metadata, oldest first. No arguments or
     /// conversation content; reset on spawn, not persisted or proof of trust.
     pub recent_hook_events: std::collections::VecDeque<(
@@ -429,6 +432,7 @@ impl TabInfo {
             last_report_ignored: None,
             turn_open: false,
             held_waiting: None,
+            answered: None,
             recent_hook_events: std::collections::VecDeque::new(),
             status_hooks_at_spawn: false,
             conversation_saved: false,

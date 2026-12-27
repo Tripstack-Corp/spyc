@@ -406,6 +406,13 @@ there. Claude Code `2.1.355` in a pty, its API answered by a local stand-in,
 | a scheduled prompt wakes it | `working` | `UserPromptSubmit` |
 | the woken turn's first request fails | `error` | `UserPromptSubmit`, then `StopFailure` |
 
+No hook runs either as a queued prompt's own turn starts (its
+`UserPromptSubmit` runs as it is queued, naming the turn at work), nor when a
+question is answered or refused. The recorded sessions
+(`tests/fixtures/claude.md`) show both. The session file has a line for each,
+which mends the dot while the strip follows it:
+[what it mends](AGENT_ORCHESTRATION.md#claude-codes-session-file-mends-the-dot).
+
 Its spinner redrew at least every 1.5 seconds throughout, with
 `prefersReducedMotion` on as well. A spyc that takes a running tab back (a
 restore, an upgrade) has not seen the turn's `working`, so until the next one the
