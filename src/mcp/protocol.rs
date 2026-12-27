@@ -13,6 +13,7 @@ mod commands;
 mod control;
 mod git_reads;
 mod pane_info;
+pub(super) use arguments::whole_number;
 use commands::{
     create_worktree_command, register_scope_command, report_status_command,
     wait_for_scope_clear_command,
@@ -544,7 +545,6 @@ fn handle_tools_call(
     caller: &Caller,
 ) -> io::Result<()> {
     let name = params["name"].as_str().unwrap_or("");
-    let args = &super::answer::handed_back(&params["arguments"]);
 
     // Telemetry: tell the live spyc which tool was called so the `A` overlay
     // can tally per-tool usage. Fire-and-forget (dummy reply) and only when a
@@ -567,9 +567,10 @@ fn handle_tools_call(
         });
     }
 
-    if let Some(why) = arguments::wrong_type(name, args) {
-        return send_tool_error(w, id, &why);
-    }
+    let args = &match arguments::checked(name, super::answer::handed_back(&params["arguments"])) {
+        Ok(args) => args,
+        Err(why) => return send_tool_error(w, id, &why),
+    };
 
     match name {
         "get_spyc_context" => get_spyc_context(w, id, ctx_path, cmd_tx, caller),

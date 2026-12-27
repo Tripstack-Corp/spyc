@@ -243,7 +243,8 @@ follow the focused column (so an agent editing in a sibling worktree should
 pass `root`).
 
 An argument of the wrong type (`limit: "5"`, `open: "true"`) is refused by
-name, never read as one left out.
+name, never read as one left out, and so is `arguments` that is a string or a
+list. A whole number may be written `5` or `5.0`, and is 0 or more.
 
 Flash messages (`[mcp] navigated to src/`) tell the user when an
 agent changes the workspace. The `gf`/`gF` keys complete the loop:
