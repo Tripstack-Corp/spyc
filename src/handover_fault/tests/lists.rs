@@ -249,6 +249,12 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
 /// isn't, does, and so does each function that calls it.
 pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     (
+        "src/app/pager_history.rs",
+        "settle_closed_views",
+        false,
+        "frees the text of closed views: no file",
+    ),
+    (
         "src/pane/in_hand.rs",
         "start",
         false,
