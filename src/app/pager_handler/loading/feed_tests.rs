@@ -10,6 +10,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
 use super::*;
 use crate::app::Effect;
 
+#[cfg(test)]
 mod gone_back_to;
 
 const BIG: Limits = Limits {

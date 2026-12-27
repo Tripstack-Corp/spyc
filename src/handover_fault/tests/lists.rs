@@ -349,6 +349,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "colours a pager's lines, in memory",
     ),
     (
+        "src/app/pager_history.rs",
+        "settle_closed_views",
+        false,
+        "drops the text the closed views let go of: no file",
+    ),
+    (
         "src/app/pager_stream.rs",
         "spawn_pager_stream",
         false,
