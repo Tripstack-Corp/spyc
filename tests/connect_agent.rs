@@ -17,8 +17,12 @@ use portable_pty::{PtySize, native_pty_system};
 mod fork_lock;
 #[path = "../src/patience.rs"]
 mod patience;
+#[path = "../src/running.rs"]
+mod running;
 #[path = "common/screen.rs"]
 mod screen;
+#[path = "../src/test_jars.rs"]
+mod test_jars;
 use fork_lock::{pty_command, spawn_on, write_program};
 
 const SIZE: (u16, u16) = (40, 120);
@@ -32,14 +36,6 @@ const ANSWERS: &[(&[u8], &[u8])] = &[
     (b"\x1b[?u", b"\x1b[?0u"),
     (b"\x1b[c", b"\x1b[?62;22c"),
 ];
-
-/// It notes each start, then each byte it is sent, which it echoes.
-const AGY: &str = r#"#!/bin/sh
-echo "$$" >> "$HOME/starts"
-stty raw -echo
-printf 'stand-in agy\r\n'
-exec tee -a "$HOME/got"
-"#;
 
 /// `y` sent as a repeat and as let go, by a terminal asked to report them.
 const Y_REPEATS: &str = "\x1b[121;1:2u";
@@ -69,7 +65,13 @@ impl Spyc {
         }
         std::fs::write(home.join("p/notes.txt"), "notes\n").unwrap();
         std::fs::write(home.join(".spycrc.toml"), "[pane]\njars = false\n").unwrap();
-        write_program(root.join("bin/agy"), AGY).unwrap();
+        // It notes each start, then each byte it is sent, which it echoes.
+        write_program(
+            root.join("bin/agy"),
+            "#!/bin/sh\necho $$ >> \"$HOME/starts\"\nstty raw -echo\n\
+             printf 'stand-in agy\\r\\n'\nexec tee -a \"$HOME/got\"\n",
+        )
+        .unwrap();
         let pair = native_pty_system()
             .openpty(PtySize {
                 rows: SIZE.0,
@@ -80,6 +82,7 @@ impl Spyc {
             .unwrap();
         let mut cmd = pty_command(env!("CARGO_BIN_EXE_spyc"));
         cmd.env_clear();
+        cmd.env(test_jars::LIFELINE, test_jars::lifeline());
         for (k, d) in [
             ("HOME", "h"),
             ("XDG_STATE_HOME", "s"),
@@ -107,7 +110,7 @@ impl Spyc {
         let (answers, screen) = (Arc::clone(&keys), Arc::clone(&seen));
         std::thread::spawn(move || {
             let _master = pair.master;
-            let mut buf = [0u8; 65536];
+            let mut buf = [0u8; 8192];
             while let Ok(n) = reader.read(&mut buf) {
                 if n == 0 {
                     break;

@@ -86,8 +86,30 @@ fn a_paste_with_nowhere_to_go_is_said_to_be_ignored() {
 
 fn held(app: &mut App, c: char, kind: KeyEventKind) -> Vec<Effect> {
     frame(app);
+    // However long the frame took here, the key's last press was just now.
+    if let Some((_, last)) = &mut app.view.held_answer {
+        *last += std::time::Duration::from_hours(1);
+    }
     let key = KeyEvent::new_with_kind(KeyCode::Char(c), KeyModifiers::NONE, kind);
     app.handle_key(key).unwrap()
+}
+
+/// Once the key is let go, the same letter is the agent's at once.
+#[test]
+fn the_answer_let_go_and_pressed_again_is_the_agents() {
+    asked(|app| {
+        assert!(app.key_releases_wanted(), "asked for with the question");
+        assert!(typed(app, 'y').is_empty());
+        assert!(app.key_releases_wanted(), "and until the key is let go");
+        let release = KeyEvent::new_with_kind(
+            KeyCode::Char('y'),
+            KeyModifiers::NONE,
+            KeyEventKind::Release,
+        );
+        assert!(app.handle_key_release(release).is_empty());
+        assert!(!app.key_releases_wanted());
+        assert!(reaches_the_agent(&held(app, 'y', KeyEventKind::Press)));
+    });
 }
 
 /// The answer's key held down: what a terminal sends for it, as repeats or as

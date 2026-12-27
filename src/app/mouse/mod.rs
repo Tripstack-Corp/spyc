@@ -385,7 +385,11 @@ impl super::App {
     /// the prompt takes it as it takes the key.
     fn answer_by_click(&mut self, code: crossterm::event::KeyCode) -> Vec<Effect> {
         let key = crossterm::event::KeyEvent::new(code, crossterm::event::KeyModifiers::NONE);
-        self.handle_key(key).unwrap_or_else(|e| {
+        // No key is down: neither an earlier answer's nor the one this stands for.
+        self.view.held_answer = None;
+        let effects = self.handle_key(key);
+        self.view.held_answer = None;
+        effects.unwrap_or_else(|e| {
             self.state.flash_error(format!("{e:#}"));
             Vec::new()
         })

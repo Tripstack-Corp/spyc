@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::app::graveyard_ops::GraveyardOp;
 use crate::app::{App, Effect, Mode, Prompt, PromptKind};
@@ -25,9 +25,13 @@ impl App {
         // focus (#326), so it gets the key as typed and reads its letters
         // through `unchorded` itself.
         let passes_on = matches!(prompt.kind, PromptKind::HookConsent { .. });
-        if !prompt.answered_by.takes(self.runtime.inputs_handled) {
+        // A repeat is of a key pressed before it.
+        let repeats = passes_on && key.kind == KeyEventKind::Repeat;
+        if repeats || !prompt.answered_by.takes(self.runtime.inputs_handled) {
             if passes_on {
-                return Some(self.pass_under_the_question(key));
+                return Some(
+                    self.pass_under_the_question(|app| app.dispatch_key(key).unwrap_or_default()),
+                );
             }
             // `dropped` in tests/handover_faults/closed_pane.rs counts this
             // exact line.
@@ -37,16 +41,39 @@ impl App {
         Some(answer(self, if passes_on { key } else { unchorded(key) }))
     }
 
-    /// `key`, typed before the question up now was drawn, goes to what has
-    /// focus, and the question stays, unless the key put up a prompt of its
-    /// own.
-    fn pass_under_the_question(&mut self, key: KeyEvent) -> Vec<Effect> {
+    /// What was typed or pasted before the question up now was drawn goes to
+    /// what has focus, by `dispatch`, and the question stays, unless that put
+    /// up a prompt of its own.
+    fn pass_under_the_question(
+        &mut self,
+        dispatch: impl FnOnce(&mut Self) -> Vec<Effect>,
+    ) -> Vec<Effect> {
         let question = std::mem::replace(&mut self.state.mode, Mode::Normal);
-        let effects = self.dispatch_key(key).unwrap_or_default();
+        let effects = dispatch(self);
         if matches!(self.state.mode, Mode::Normal) {
             self.state.mode = question;
         }
         effects
+    }
+
+    /// A paste at the question whether to connect an agent is no answer,
+    /// whatever it says: it does as a key that is none does, and goes on whole
+    /// to where it was meant for.
+    pub(super) fn paste_at_the_consent(&mut self, text: String) -> Vec<Effect> {
+        let Mode::Prompting(Prompt {
+            kind: PromptKind::HookConsent { agent },
+            answered_by,
+            ..
+        }) = self.state.mode
+        else {
+            return Vec::new();
+        };
+        if !answered_by.takes(self.runtime.inputs_handled) {
+            return self.pass_under_the_question(|app| app.dispatch_paste(text));
+        }
+        self.state.mode = Mode::Normal;
+        self.put_off_consent(agent);
+        self.dispatch_paste(text)
     }
 
     /// Whether `kind` is a single-key confirm, whose drawn `y` and `n` a
@@ -386,16 +413,22 @@ impl App {
                 // just spawned — so re-dispatch it now that the prompt is
                 // closed rather than consuming it. `mode` is already `Normal`
                 // (taken above), so this cannot re-enter this arm.
-                let name = crate::wiring::name(agent);
-                self.state.flash_info(format!(
-                    "{name} not set up — spyc asks again next time (`:hooks on {name}`)"
-                ));
-                self.view.needs_full_repaint = true;
+                self.put_off_consent(agent);
                 return self.dispatch_key(key).unwrap_or_default();
             }
         }
+        self.hold_answer(key);
         self.view.needs_full_repaint = true;
         Vec::new()
+    }
+
+    /// The question about `agent` closed with no answer.
+    fn put_off_consent(&mut self, agent: crate::state::sessions::AgentKind) {
+        let name = crate::wiring::name(agent);
+        self.state.flash_info(format!(
+            "{name} not set up — spyc asks again next time (`:hooks on {name}`)"
+        ));
+        self.view.needs_full_repaint = true;
     }
 
     /// `[Y/n]` on the startup skill offer. Mirrors [`Self::handle_hook_consent_key`]:
