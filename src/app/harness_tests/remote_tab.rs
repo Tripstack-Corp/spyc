@@ -23,6 +23,7 @@ use ssh_host::SshHost;
 
 mod copies;
 mod dropped;
+mod joined;
 mod lost_start;
 mod moved_on;
 mod no_record;

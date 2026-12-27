@@ -658,7 +658,11 @@ fn chk_a_crash_in_a_restart_whose_jar_goes_with_its_terminal_starts_the_tab_agai
     let jar = marked_jar(&start);
     assert!(alive(jar), "premise: the jar runs");
     crash(&mut a);
-    eventually("the jar ends, let go by nobody", || !alive(jar), String::new);
+    eventually(
+        "the jar ends, let go by nobody",
+        || !alive(jar),
+        String::new,
+    );
     drop((held, stands));
     let socket = start["socket"].as_str().expect("the mark names a socket");
     assert!(!Path::new(socket).exists(), "premise: it never listened");

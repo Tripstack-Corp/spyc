@@ -13,6 +13,9 @@ use super::super::starting_tab::drawn_since;
 use super::super::upgrade::{copied_to, newer_install, upgraded_there};
 use super::*;
 
+#[path = "leaves_beside_its_jar.rs"]
+mod leaves_beside_its_jar;
+
 /// What a waiting tab says, and what `^a R` flashes on one.
 const WAITS: &str = "startingitagainonceitsjarhasgone";
 const LEFT_TO_IT: &str = "startsagainonceitslastjarhasgone";
