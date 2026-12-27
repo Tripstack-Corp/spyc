@@ -31,9 +31,18 @@ fn dot_for(asked_input: &str, made: &str) -> AgentActivity {
 fn h1_the_same_input_written_two_ways_is_one_call() {
     let long = format!(r#"{{"command":"{}"}}"#, "é\\n\\\"".repeat(20_000));
     for (asked, made) in [
-        (r#"{"a":{"b":[1,{"c":null,"d":true}],"e":{}}}"#, r#"{"a":{"e":{},"b":[1,{"d":true,"c":null}]}}"#),
-        (r#"{"c":"pear 🍐 é \u2028 \u0000 \/"}"#, "{\"c\":\"pear \\ud83c\\udf50 \\u00e9 \u{2028} \\u0000 /\"}"),
-        (r#"{"timeout":120000,"x":0.1,"y":-5}"#, r#"{ "y":-5, "x":0.10, "timeout":120000 }"#),
+        (
+            r#"{"a":{"b":[1,{"c":null,"d":true}],"e":{}}}"#,
+            r#"{"a":{"e":{},"b":[1,{"d":true,"c":null}]}}"#,
+        ),
+        (
+            r#"{"c":"pear 🍐 é \u2028 \u0000 \/"}"#,
+            "{\"c\":\"pear \\ud83c\\udf50 \\u00e9 \u{2028} \\u0000 /\"}",
+        ),
+        (
+            r#"{"timeout":120000,"x":0.1,"y":-5}"#,
+            r#"{ "y":-5, "x":0.10, "timeout":120000 }"#,
+        ),
         (r#"{"n":1e3}"#, r#"{"n":1000.0}"#),
         (r"{}", r"{ }"),
         (&long, &long),
@@ -74,7 +83,9 @@ fn h3_an_input_of_300_kb_stays_red() {
 fn v1_a_question_answered_while_looked_away_from() {
     let two = |play: &mut dyn FnMut(&mut Desk)| {
         each("approval", |one| {
-            each("plain", |other| on_these(&[one, other], &mut |desk: &mut Desk| play(desk)));
+            each("plain", |other| {
+                on_these(&[one, other], &mut |desk: &mut Desk| play(desk));
+            });
         });
     };
     two(&mut |desk| {
@@ -155,7 +166,10 @@ fn subagent_asks(desk: &mut Desk, input: &str) -> AgentActivity {
 fn s1_the_main_agents_very_call_hides_a_subagents_question() {
     for (input, today) in [
         (INPUT, Working),
-        (r#"{"command":"touch pear.txt","description":"Create it"}"#, Blocked),
+        (
+            r#"{"command":"touch pear.txt","description":"Create it"}"#,
+            Blocked,
+        ),
     ] {
         on("approval", |desk| {
             desk.hook(0, 0);

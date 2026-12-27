@@ -136,10 +136,10 @@ impl Play<'_> {
                 w.red_with_strip_off = true;
             });
         }
-        // A hook takes less time than the user. One that lands after its answer
+        // A hook takes less time than the user. One that lands after an answer
         // turns the dot red again, so what it hid until then is short.
-        let reported = |n: &&usize| world.landed.contains(n);
-        if let Some(&n) = world.screen.front().filter(reported) {
+        let front = world.screen.front().filter(|_| world.hooks.is_empty());
+        if let Some(&n) = front {
             for key in self.keys {
                 with(format!("{key:?} at {n}"), &|w| self.press(w, n, *key));
             }
@@ -194,7 +194,10 @@ impl Play<'_> {
             !(waits && world.red_with_strip_off) || world.red,
             "HIDDEN: {told:#?}\n{world:#?}"
         );
-        assert!(!world.red || world.red_with_strip_off, "red alone: {told:?}");
+        assert!(
+            !world.red || world.red_with_strip_off,
+            "red alone: {told:?}"
+        );
         if !self.been.insert(format!("{world:?}")) {
             return;
         }
@@ -257,10 +260,31 @@ fn two_calls_that_do_the_same_in_every_order() {
 #[test]
 fn two_calls_and_a_subagents_in_every_order() {
     let three = [main_agent("a"), main_agent("a"), subagent("a")];
-    play("a subagent's the same, numbers", &three, &NUMBERS, 0, true, 0);
-    play("a subagent's the same, Enter", &three, &[Key::Allow, Key::Enter], 0, true, 0);
+    play(
+        "a subagent's the same, numbers",
+        &three,
+        &NUMBERS,
+        0,
+        true,
+        0,
+    );
+    play(
+        "a subagent's the same, Enter",
+        &three,
+        &[Key::Allow, Key::Enter],
+        0,
+        true,
+        0,
+    );
     let three = [main_agent("a"), main_agent("b"), subagent("a")];
-    play("another between, Enter", &three, &[Key::Allow, Key::Enter], 0, true, 0);
+    play(
+        "another between, Enter",
+        &three,
+        &[Key::Allow, Key::Enter],
+        0,
+        true,
+        0,
+    );
     play("another between, away", &three, &[Key::Allow], 2, true, 0);
 }
 
@@ -275,6 +299,20 @@ fn a_call_that_does_another_thing_between_in_every_order() {
 #[test]
 fn three_calls_that_do_the_same_in_every_order() {
     let three = [main_agent("a"); 3];
-    play("three the same, numbers", &three, &[Key::Allow, Key::Say], 0, true, 0);
-    play("three the same, Enter", &three, &[Key::Allow, Key::Enter], 0, true, 0);
+    play(
+        "three the same, numbers",
+        &three,
+        &[Key::Allow, Key::Say],
+        0,
+        true,
+        0,
+    );
+    play(
+        "three the same, Enter",
+        &three,
+        &[Key::Allow, Key::Enter],
+        0,
+        true,
+        0,
+    );
 }
