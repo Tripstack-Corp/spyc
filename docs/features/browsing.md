@@ -365,7 +365,8 @@ Files removed with **R** (and items expelled from inventory) go to
 a **graveyard** at `$XDG_STATE_HOME/spyc/graveyard/`, compressed, with
 their permissions (the executable bit included), modification time and,
 where it can, owner, all of which a restore puts back. Extended
-attributes, ACLs and macOS resource forks are not kept.
+attributes, ACLs and macOS resource forks are not kept. A folder that has the
+graveyard itself in it, such as `~/.local`, is not removed.
 
 A restore brings all of a file or a folder back, or none of it. It is unpacked in a
 hidden `.spyc-copy-` folder, as with [`c`](#file-operations), and moved in once it is

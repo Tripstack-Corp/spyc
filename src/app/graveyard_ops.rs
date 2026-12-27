@@ -107,6 +107,13 @@ pub fn run_graveyard_op(op: GraveyardOp) -> GraveyardOutcome {
             let mut archived = 0usize;
             let mut failures = Vec::new();
             for p in &paths {
+                if Graveyard::is_in(p) {
+                    failures.push(format!(
+                        "{}: spyc's own graveyard is in it — NOT removed",
+                        p.display()
+                    ));
+                    continue;
+                }
                 match Graveyard::write_entry(p) {
                     Ok(_entry) => match crate::fs::ops::remove_tree(p) {
                         Ok(()) => archived += 1,
