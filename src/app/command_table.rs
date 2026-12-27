@@ -175,6 +175,13 @@ pub fn command_layer(name: &str) -> Option<CmdLayer> {
     lookup(name).map(CommandSpec::layer)
 }
 
+/// What a flash says of `input`, typed at `:` and in no table: named without
+/// its settings' values, as it may be a shell command with its `!` forgotten.
+pub fn unknown_command(input: &str) -> String {
+    let shown = crate::shell::assignments::without_values(input);
+    format!("unknown command: {shown}")
+}
+
 /// Split a trimmed `:command` into `(name, args)`: the command name up to the
 /// first ASCII space and the trimmed remainder (`""` when there are no args).
 ///

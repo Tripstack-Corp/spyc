@@ -165,8 +165,8 @@ impl App {
             // Pure names were resolved above; Lua `:`-commands were resolved at
             // the top of this method (before the pure short-circuit); anything
             // unregistered is genuinely unknown.
-            let shown = crate::shell::assignments::without_values(input);
-            self.state.flash_error(format!("unknown command: {shown}"));
+            let said = command_table::unknown_command(input);
+            self.state.flash_error(said);
             Vec::new()
         }
     }

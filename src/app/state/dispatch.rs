@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use crate::app::command_table::{CmdLayer, command_layer};
+use crate::app::command_table::{CmdLayer, command_layer, unknown_command};
 use crate::app::{Effect, Mode, Prompt, PromptKind};
 
 use super::{AppState, CommandResult, PromptResult};
@@ -277,9 +277,7 @@ impl AppState {
             return CommandResult::NotHandled;
         }
 
-        // A shell command with its `!` forgotten may open with a setting.
-        let shown = crate::shell::assignments::without_values(input);
-        self.flash_error(format!("unknown command: {shown}"));
+        self.flash_error(unknown_command(input));
         CommandResult::Handled
     }
 
