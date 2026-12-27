@@ -176,6 +176,41 @@ fn a_restart_as_a_prompts_tab_waits_for_its_jar_starts_it_once_that_has_gone() {
     });
 }
 
+/// `^d` as the tab waits is held for it, and goes once its program has started,
+/// one copy. So it does for a tab that starts only by the `^a R` pressed then.
+#[test]
+fn a_detach_as_a_tab_waits_for_its_jar_goes_once_that_tab_has_started() {
+    use super::super::detach_waits::{asked, flash, notice, settle};
+    let prompted = |dir: &Path| format!("{} 'fix it'", claude_in(dir));
+    for restarted in [false, true] {
+        let program = |dir: &Path| {
+            if restarted {
+                prompted(dir)
+            } else {
+                marking(dir)
+            }
+        };
+        reopened_as_its_jar_goes(program, |app, dir, _, going| {
+            app.state.session_name = Some("ANISE".into());
+            runs_until(app, "the tab to wait for its jar", waits_or_gives_up);
+            if restarted {
+                restarts_as_it_waits(app, dir);
+            }
+            app.detach();
+            settle(app);
+            let said = notice(app);
+            let too_soon = asked(app);
+            starts_once(app, dir, going);
+            settle(app);
+            let went = asked(app);
+            end(app);
+            assert!(said.ends_with("jar to start"), "{said:?}");
+            assert!(!too_soon, "it went without the tab");
+            assert!(went, "it didn't go on: {:?}", flash(app));
+        });
+    }
+}
+
 /// `:hooks on!` while a claude tab waits for its jar leaves it to start by
 /// itself, once.
 #[test]
