@@ -64,8 +64,9 @@ the full list:
 
 - unsafe member paths, such as `../…`, or one that claims spyc's own `.spyc`
   directory
-- symlinks that point out of the archive
-- duplicate names, and names that differ only by case
+- symlinks that point out of the archive, in a compressed tar
+- duplicate names, in a tar
+- names that differ only by case
 - encrypted members
 - an index that spyc cut short because it reached its limit
 
@@ -153,7 +154,8 @@ pending. What it was to replace stays as it was.
 rename. What was written isn't pending any more.
 
 - An archive no larger than `[archive] snapshot_max_mb` is copied into the
-  graveyard first, so `:undo` can bring the old one back.
+  graveyard first. To bring the old one back, move or rename the new one, then use
+  `:undo`. It never replaces a file that is there.
 - The new archive keeps the old one's mode. It keeps the owner and group too,
   where you may set those.
 - If you opened the archive by a symlink, spyc writes it where it is, and the
@@ -243,12 +245,16 @@ itself, spyc reads and writes it as before.
 
 spyc doesn't write an archive when that would lose a member. These are read-only:
 
-- an archive with duplicate member names
+- a tar with duplicate member names
 - an archive with a member that spyc skipped for an unsafe path
 - a tar with a hardlink or a device node
 
-The status bar shows `ro`, and `:archive info` gives the reason in full. Reading,
-yanking and copying members out work as they do anywhere else.
+spyc doesn't notice duplicate names in a zip. It shows the last member of that
+name, and a write drops the others.
+
+For a read-only archive the status bar shows `ro`, and `:archive info` gives the
+reason in full. Reading, yanking and copying members out work as they do anywhere
+else.
 
 spyc refuses each change when you make it, and gives that reason: `R` or `dd`,
 `M`, `p`, copying a file in, `e` or `V` on a member, and `v` in the pager that
