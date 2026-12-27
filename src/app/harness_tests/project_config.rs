@@ -610,9 +610,14 @@ fn project_config_leaves_an_open_editor_alone() {
             let editor = crate::pane::Pane::spawn("cat", 24, 80, &t.x_home, &context, wake)
                 .expect("spawn an editor");
             t.app.runtime.project_mut().top_overlay = Some(editor);
+            // `V` and a file too large for spyc's pager under `D` read alike.
+            t.app.runtime.project_mut().overlay_shows.0 = "big.log".into();
             crate::shell::with_editor("cat", || run_project_config(&mut t.app));
             let flash = t.app.flash_text().unwrap_or_default().to_owned();
-            assert!(flash.contains("an editor is open here"), "{flash}");
+            assert!(
+                flash.contains("close big.log first") && !flash.contains("editor"),
+                "{flash}"
+            );
             assert_eq!(
                 std::fs::read_dir(config.join("projects")).unwrap().count(),
                 0
@@ -885,9 +890,14 @@ fn project_name_leaves_a_file_an_editor_may_hold() {
             let editor = crate::pane::Pane::spawn("cat", 24, 80, &t.x_home, &context, wake)
                 .expect("spawn an editor");
             t.app.runtime.project_mut().top_overlay = Some(editor);
+            // `V` and a file too large for spyc's pager under `D` read alike.
+            t.app.runtime.project_mut().overlay_shows.0 = "big.log".into();
             run_project_name(&mut t.app, "project name play");
             let flash = t.app.flash_text().unwrap_or_default().to_owned();
-            assert!(flash.contains("an editor is open here"), "{flash}");
+            assert!(
+                flash.contains("close big.log first") && !flash.contains("editor"),
+                "{flash}"
+            );
             assert!(file.exists());
             assert_eq!(t.app.state.active_project().label(), "work");
         });
