@@ -16,8 +16,10 @@
 //! on the kept ref. App-layer (bridges `git::status` + `git::worktree` +
 //! `git::branch` + the `graveyard`); takes a path, needs no `App`, unit-tested.
 
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
+use crate::archive::given::fold;
 use crate::fs::ops::copy_tree;
 use crate::git::{status, worktree};
 use crate::state::graveyard::Graveyard;
@@ -108,6 +110,7 @@ pub fn safe_remove_worktree(
         .map(|e| e.rela_path.as_str())
         .filter(|rel| path.join(rel).exists())
         .collect();
+    let dirty = each_once(path, dirty);
     let (archived, label) = archive_dirty(path, &dirty)?;
 
     // Tree is preserved → force past the dirty refusal. (A lease was ruled out
@@ -225,6 +228,17 @@ impl BranchContext {
             leftovers: removal.leftovers,
         }
     }
+}
+
+/// `dirty` without a second name of one file. On a disk that ignores case, a tracked `Foo`
+/// that is now `foo` is still found as `Foo`, so git's deleted name seems to be there too.
+fn each_once<'a>(path: &Path, dirty: Vec<&'a str>) -> Vec<&'a str> {
+    let mut seen = std::collections::HashSet::new();
+    let first = |rel: &&str| {
+        let there = std::fs::symlink_metadata(path.join(rel));
+        there.map_or(true, |at| seen.insert((at.dev(), at.ino(), fold(rel))))
+    };
+    dirty.into_iter().filter(first).collect()
 }
 
 /// Copy the listed dirty entries into a temp staging tree (mirroring their
@@ -355,6 +369,27 @@ mod tests {
             let label = report.label.expect("label");
             let g = Graveyard::load();
             assert!(g.entries.iter().any(|e| e.filename == label));
+        });
+    }
+
+    /// Git lists the old name as deleted and the new one as added, and a disk that ignores
+    /// case finds the file by both.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn safe_remove_takes_a_file_renamed_in_case_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::state::with_state_root(tmp.path(), || {
+            let repo = std::fs::canonicalize(tmp.path()).unwrap().join("repo");
+            make_repo(&repo);
+            let wt = worktree::add(&repo, "wt-case", None).unwrap();
+            run_git(&wt, &["mv", "f.txt", "F.txt"]);
+            std::fs::write(wt.join("F.txt"), "nothing like the old text\n").unwrap();
+            let both = each_once(&wt, vec!["f.txt", "F.txt"]);
+            assert_eq!(both.len(), 1, "one file has two names there: {both:?}");
+
+            let report = safe_remove_worktree(&wt, None).expect("safe-remove succeeds");
+            assert_eq!(report.archived, 1, "it is archived once");
+            assert!(!wt.exists(), "worktree removed");
         });
     }
 
