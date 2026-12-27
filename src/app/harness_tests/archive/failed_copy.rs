@@ -87,6 +87,28 @@ fn of_several_files_those_that_arrived_are_pending() {
     });
 }
 
+/// Two files of one name, from two folders, have one place there: the second went over
+/// the first, and both were counted.
+#[test]
+fn two_files_of_one_name_are_refused_and_none_is_pending() {
+    each(|app, archive, how| {
+        let [one, two] = ["one", "two"].map(|folder| {
+            let folder = archive.with_file_name(folder);
+            std::fs::create_dir(&folder).unwrap();
+            std::fs::write(folder.join("same.txt"), NEW).unwrap();
+            folder.join("same.txt")
+        });
+        let went = app.screen_archive_effect(Effect::FileOp(FileOp::Copy {
+            paths: vec![outside(archive, "k.txt"), one, two],
+            dest: archive.to_path_buf(),
+        }));
+        assert!(went.is_none(), "{how}");
+        let said = app.flash_text().unwrap_or_default();
+        assert!(said.contains("have one name"), "{how}: {said}");
+        assert_eq!(badge(app, archive), "", "{how}");
+    });
+}
+
 /// A copy over a member that is changed, over one that isn't and over a file
 /// brought in before.
 #[test]
