@@ -8,7 +8,7 @@
 use super::super::detach_window::LOOKED;
 use super::super::ended_tab::to_files;
 use super::super::kept_for_later::{looks, looks_landed_while};
-use super::super::starting_tab::drawn_since;
+use super::super::starting_tab::{self, drawn_since};
 use super::super::upgrade::{copied_to, newer_install, upgraded_there};
 use super::*;
 
@@ -53,8 +53,8 @@ fn starts_once(world: &World, going: Gate, s: &Spyc, n: usize, runs: usize) {
 }
 
 /// `spyc -r` after a quit whose jar is still going waits for the jar. A `^d`
-/// there is refused, `^a R` leaves the start to itself, and a `kill -9` loses
-/// nothing: the next `spyc -r` waits too, a second live spyc restores only a
+/// there waits too, until `Esc`, `^a R` leaves the start to itself, and a
+/// `kill -9` loses nothing: the next `spyc -r` waits too, a second live spyc restores only a
 /// copy, which starts nothing, and the tab starts once.
 #[test]
 fn a_tab_restored_as_a_quits_jar_goes_starts_once() {
@@ -74,7 +74,9 @@ fn a_tab_restored_as_a_quits_jar_goes_starts_once() {
     shows(WAITS, || squeezed(&r.text()));
     to_files(&r.seen, |keys| r.type_keys(keys));
     r.type_keys(b"\x04");
-    shows("jarisstillstarting", || squeezed(&r.text()));
+    shows(starting_tab::WAITS, || squeezed(&r.text()));
+    r.type_keys(b"\x1b");
+    shows("detach:stoppedwaiting", || squeezed(&r.text()));
     r.type_keys(b"\x01R");
     shows(LEFT_TO_IT, || squeezed(&r.text()));
     saved_as(&world, "starting", &r);
