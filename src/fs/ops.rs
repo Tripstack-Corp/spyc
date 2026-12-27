@@ -176,7 +176,7 @@ pub fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
 pub fn copy_tree_by(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
     reject_self_or_nested(src, dst, "copy")?;
     copies.sources.look_through(src, dst)?;
-    copy_tree_recursive(src, dst, copies)
+    copies.one_each(src, dst, |copies| copy_tree_recursive(src, dst, copies))
 }
 
 fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
@@ -349,14 +349,14 @@ fn move_tree_by(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()> {
     // (A bare `rename(src, src)` is a silent no-op and an EXDEV move into
     // the source's own subtree would fall through to `copy_tree`.)
     reject_self_or_nested(src, dst, "move")?;
-    match fs::rename(src, dst) {
+    copies.one_each(src, dst, |copies| match fs::rename(src, dst) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
             copy_tree_by(src, dst, copies)?;
             copies.sources.remove_moved(src, dst)
         }
         Err(e) => Err(e),
-    }
+    })
 }
 
 /// Refuse a copy/move whose destination is the same file as the source,
@@ -647,13 +647,15 @@ pub fn read_hex_window(path: &Path, cap: usize) -> io::Result<(Vec<u8>, bool)> {
     Ok((buf, truncated))
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(target_os = "linux")]
+#[cfg(test)]
 mod any_tree_tests;
 #[cfg(test)]
 mod apart_tests;
 #[cfg(test)]
 mod ending_tests;
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(target_os = "linux")]
+#[cfg(test)]
 mod moving_tests;
 
 #[cfg(test)]
@@ -882,6 +884,31 @@ mod tests {
         File::create(d.join("x")).unwrap();
         remove_tree(&d).unwrap();
         assert!(!d.exists());
+    }
+
+    /// Moved onto the first, the second of two `a`s from two folders was all that was left.
+    #[test]
+    fn of_two_with_one_name_the_first_stays() {
+        for moves in [true, false] {
+            let tmp = tempdir().unwrap();
+            let [one, two, dest] = ["one", "two", "dest"].map(|at| tmp.path().join(at));
+            for folder in [&one, &two, &dest] {
+                fs::create_dir(folder).unwrap();
+                fs::write(folder.join("a"), folder.to_str().unwrap()).unwrap();
+            }
+            let picked = [one.join("a"), two.join("a")];
+            let picked = [picked[0].as_path(), &picked[1]];
+            let did = if moves {
+                move_selection_to(&picked, &dest)
+            } else {
+                copy_selection_to(&picked, &dest)
+            };
+            let why = did.expect_err("the second has no place").to_string();
+            assert!(why.contains("was just put there"), "{why}");
+            let held = |at: &Path| fs::read_to_string(at.join("a")).unwrap();
+            assert_eq!(held(&dest), one.to_str().unwrap(), "moves {moves}");
+            assert_eq!(held(&two), two.to_str().unwrap(), "moves {moves}");
+        }
     }
 
     #[test]

@@ -119,8 +119,14 @@ fn walk(root: &Path, at: &Path, all: &mut BTreeMap<PathBuf, (u64, String)>) {
 /// The copy with nothing known of what it copies.
 fn plainly(sources: &[&Path], dest: &Path) -> std::io::Result<()> {
     let mut copies = Copies::of(&[], Apart::default(), "copy");
-    if sources.len() > 1 && !dest.is_dir() {
+    if !dest.is_dir() && (sources.len() > 1 || dest.exists()) {
         return Err(std::io::ErrorKind::NotADirectory.into());
+    }
+    for (n, src) in sources.iter().enumerate() {
+        let one_name = |other: &&&Path| other.file_name() == src.file_name() && *other != src;
+        if sources[..n].iter().any(|other| one_name(&other)) {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
+        }
     }
     for src in sources {
         let dst = if dest.is_dir() {
@@ -182,15 +188,24 @@ fn no_tree_is_lost_and_no_good_copy_refused() {
             }
             if did.is_ok() {
                 good += 1;
-                if !moves && now != was.1 {
+                // What isn't picked may be where a link there leads.
+                let of_picked = |all: &BTreeMap<PathBuf, (u64, String)>| {
+                    let mut all = all.clone();
+                    all.retain(|at, _| picked.iter().any(|picked| at.starts_with(picked)));
+                    all
+                };
+                if !moves && of_picked(&now) != of_picked(&was.1) {
                     wrong.push(format!("CHANGED {how}\n  to was {:?}", was.2));
                 }
-                if plain_is_good && one.ends() != two.ends() {
+                if plain_is_good && (apart || !moves) && one.ends() != two.ends() {
                     wrong.push(format!("OTHER {how}: {:?}\n  {:?}", one.ends(), two.ends()));
                 }
             }
-            // Whatever it said, each file is where it was or where it went.
+            // Whatever it said, each file picked is where it was or where it went.
             for (at, (_, held)) in &was.1 {
+                if !picked.iter().any(|picked| at.starts_with(picked)) {
+                    continue;
+                }
                 let stays = now.get(at).is_some_and(|(_, now)| now == held);
                 let went = moves
                     && picked.iter().any(|src| {

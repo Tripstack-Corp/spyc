@@ -23,10 +23,18 @@ fn id(of: &Metadata) -> Id {
     (of.dev(), of.ino())
 }
 
+/// What is at `at`, and what a link there leads to.
+fn there(at: &Path) -> impl Iterator<Item = Id> {
+    let both = [fs::symlink_metadata(at), fs::metadata(at)];
+    both.into_iter().flatten().map(|there| id(&there))
+}
+
 /// One operation's copies or moves.
 pub struct Copies {
     pub(super) apart: Apart,
     pub(super) sources: Sources,
+    /// What it brought, by what is there now.
+    brought: HashMap<Id, PathBuf>,
 }
 
 impl Copies {
@@ -39,7 +47,31 @@ impl Copies {
             known: OnceCell::new(),
             moved: HashMap::new(),
         };
-        Self { apart, sources }
+        Self {
+            apart,
+            sources,
+            brought: HashMap::new(),
+        }
+    }
+
+    /// Bring `src` to `dst` with `bring`, unless something else was just brought
+    /// there: of two picked with one name, the first would be lost.
+    pub(super) fn one_each(
+        &mut self,
+        src: &Path,
+        dst: &Path,
+        bring: impl FnOnce(&mut Self) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let first = there(dst).find_map(|at| self.brought.get(&at));
+        if let Some(first) = first.filter(|first| *first != src) {
+            let (verb, src) = (self.sources.verb, src.display());
+            let (dst, first) = (dst.display(), first.display());
+            let why = format!("cannot {verb} '{src}' to '{dst}': '{first}' was just put there");
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists, why));
+        }
+        bring(self)?;
+        (self.brought).extend(there(dst).map(|at| (at, src.to_path_buf())));
+        Ok(())
     }
 
     /// Those that bring each of `pairs` to its place, or into the folder there, if
@@ -216,7 +248,7 @@ impl Sources {
     pub(super) fn remove_moved(&self, src: &Path, dst: &Path) -> io::Result<()> {
         self.all_there(src, dst, &mut HashSet::new())?;
         apart::reached("move.arrived");
-        self.remove(src, dst)
+        self.remove_as_copied(src, dst)
     }
 
     fn all_there(&self, src: &Path, dst: &Path, files: &mut HashSet<Id>) -> io::Result<()> {
@@ -255,7 +287,7 @@ impl Sources {
     }
 
     /// Remove what of `src` is as it was copied. What has gone already is no error.
-    fn remove(&self, src: &Path, dst: &Path) -> io::Result<()> {
+    fn remove_as_copied(&self, src: &Path, dst: &Path) -> io::Result<()> {
         let Some(there) = unless_gone(fs::symlink_metadata(src))? else {
             return Ok(());
         };
@@ -271,7 +303,7 @@ impl Sources {
         };
         // Listed first: a removal may upset the rest of the listing.
         for entry in listed.collect::<io::Result<Vec<_>>>()? {
-            self.remove(&entry.path(), &dst.join(entry.file_name()))?;
+            self.remove_as_copied(&entry.path(), &dst.join(entry.file_name()))?;
         }
         unless_gone(fs::remove_dir(src))
             .map(drop)
