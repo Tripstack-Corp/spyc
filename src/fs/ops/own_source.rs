@@ -23,10 +23,13 @@ fn id(of: &Metadata) -> Id {
     (of.dev(), of.ino())
 }
 
-/// What is at `at`, and what a link there leads to.
+/// What is at `at`, and what a link there leads to. No empty file: those lose
+/// nothing, and macOS gives all on a FAT disk one number.
 fn there(at: &Path) -> impl Iterator<Item = Id> {
     let both = [fs::symlink_metadata(at), fs::metadata(at)];
-    both.into_iter().flatten().map(|there| id(&there))
+    let both = both.into_iter().flatten();
+    both.filter(|there| !there.is_file() || there.len() > 0)
+        .map(|there| id(&there))
 }
 
 /// One operation's copies or moves.
@@ -69,8 +72,11 @@ impl Copies {
             let why = format!("cannot {verb} '{src}' to '{dst}': '{first}' was just put there");
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, why));
         }
+        let is_link = fs::symlink_metadata(src).is_ok_and(|there| there.is_symlink());
         bring(self)?;
-        (self.brought).extend(there(dst).map(|at| (at, src.to_path_buf())));
+        // What a new link leads to wasn't brought.
+        let there = there(dst).take(if is_link { 1 } else { 2 });
+        (self.brought).extend(there.map(|at| (at, src.to_path_buf())));
         Ok(())
     }
 

@@ -328,7 +328,8 @@ Picks feed into file operations and shell commands, where they become
   once every file of it has one of its own there: if not, it all stays, and spyc
   says which file and why. A file that another program changes or adds while the
   source is moved isn't removed. On a disk that ignores case, `Case` and `case`
-  are one name: the first goes and the second stays where it is, with `c` too.
+  are one name: spyc brings the first and stops at the second, with `c` too, and
+  in a folder.
 - **R** remove selection (with confirmation). The prompt counts
   files inside any selected directory and surfaces the total
   (`remove 2 file(s) + 1 dir(s) (recursive, 40 file(s))? (y/N):`) so the blast

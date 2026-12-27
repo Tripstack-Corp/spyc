@@ -188,7 +188,7 @@ fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Resul
         #[cfg(unix)]
         {
             let target = fs::read_link(src)?;
-            std::os::unix::fs::symlink(target, dst)?;
+            copies.one_each(src, dst, |_| std::os::unix::fs::symlink(target, dst))?;
         }
         #[cfg(not(unix))]
         {
@@ -210,7 +210,7 @@ fn copy_tree_recursive(src: &Path, dst: &Path, copies: &mut Copies) -> io::Resul
         return Ok(());
     }
     copies.sources.not_at(src, dst)?;
-    copy_file(src, dst, &mut copies.apart)
+    copies.one_each(src, dst, |copies| copy_file(src, dst, &mut copies.apart))
 }
 
 /// Copy the file `src` to `dst`, following a link there. The copy takes the place
@@ -908,6 +908,44 @@ mod tests {
             let held = |at: &Path| fs::read_to_string(at.join("a")).unwrap();
             assert_eq!(held(&dest), one.to_str().unwrap(), "moves {moves}");
             assert_eq!(held(&two), two.to_str().unwrap(), "moves {moves}");
+        }
+    }
+
+    /// As a folder with `Case` and `case` is on a disk that ignores case.
+    #[test]
+    fn of_two_in_a_folder_that_are_one_there_neither_replaces_the_other() {
+        let tmp = tempdir().unwrap();
+        let [from, to] = ["from", "to"].map(|at| tmp.path().join(at));
+        for folder in [&from, &to] {
+            fs::create_dir(folder).unwrap();
+        }
+        fs::write(from.join("a"), "a").unwrap();
+        fs::write(from.join("b"), "b").unwrap();
+        std::os::unix::fs::symlink("a", to.join("b")).unwrap();
+        let why = copy_tree(&from, &to).expect_err("one has no place");
+        assert!(why.to_string().contains("was just put there"), "{why}");
+    }
+
+    #[test]
+    fn a_link_that_was_brought_doesnt_hold_the_place_of_what_it_leads_to() {
+        for (moves, whole) in [(false, false), (true, false), (false, true)] {
+            let tmp = tempdir().unwrap();
+            let [from, to] = ["from", "to"].map(|at| tmp.path().join(at));
+            for folder in [&from, &to] {
+                fs::create_dir(folder).unwrap();
+                fs::write(folder.join("x"), folder.to_str().unwrap()).unwrap();
+            }
+            std::os::unix::fs::symlink("x", from.join("l")).unwrap();
+            let picked = [from.join("l"), from.join("x")];
+            let picked = [picked[0].as_path(), &picked[1]];
+            match (moves, whole) {
+                (_, true) => copy_tree(&from, &to),
+                (true, _) => move_selection_to(&picked, &to),
+                _ => copy_selection_to(&picked, &to),
+            }
+            .unwrap();
+            let held = fs::read_to_string(to.join("l")).unwrap();
+            assert_eq!(held, from.to_str().unwrap());
         }
     }
 
