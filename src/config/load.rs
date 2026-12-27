@@ -10,8 +10,8 @@
 use std::path::{Path, PathBuf};
 
 use super::{
-    Config, FileClipboard, FileConfig, FileMouse, FileNotify, FilePager, FilePane, FilePaneTab,
-    PaneTabConfig, ProjectTabs, ScanPatternFile, dsl, home_dir,
+    AgentHudKnown, AgentHudMode, Config, FileClipboard, FileConfig, FileMouse, FileNotify,
+    FilePager, FilePane, FilePaneTab, PaneTabConfig, ProjectTabs, ScanPatternFile, dsl, home_dir,
 };
 
 /// Trust level of a config file. A `Project` (`<cwd>/.spycrc.toml`) file is
@@ -139,8 +139,18 @@ impl Config {
         let named = super::agent_hud::named_in;
         let own = super::project_file::find(files, anchor).0;
         let mut cfg = Self::default();
-        cfg.pane.agent_hud_home = home.and_then(|h| named(&h.join(".spycrc.toml")));
-        cfg.pane.agent_hud = own.and_then(|f| named(&f.path)).or(cfg.pane.agent_hud_home);
+        let of_home = home.map_or(Ok(None), |h| named(&h.join(".spycrc.toml")));
+        let doubt = &mut cfg.pane.agent_hud_doubt;
+        (doubt.files, doubt.home) = match (&of_home, home) {
+            (Err(_), _) => (AgentHudKnown::Untold, AgentHudKnown::Untold),
+            (Ok(_), Some(h)) if Self::load_home(h).is_err() => {
+                (AgentHudKnown::Unread, AgentHudKnown::Unread)
+            }
+            (Ok(_), _) => (AgentHudKnown::Unread, AgentHudKnown::Read),
+        };
+        cfg.pane.agent_hud_home = of_home.ok().flatten();
+        let of_own = own.and_then(|f| named(&f.path).ok().flatten());
+        cfg.pane.agent_hud = of_own.or(cfg.pane.agent_hud_home);
         cfg
     }
 
@@ -150,6 +160,13 @@ impl Config {
         let mut cfg = Self::default();
         cfg.load_one(&home.join(".spycrc.toml"), Trust::Trusted)?;
         Ok(cfg)
+    }
+
+    /// The `agent_hud` the user's `~/.spycrc.toml` names, if any, unless it
+    /// can't be loaded.
+    pub fn agent_hud_of_home() -> anyhow::Result<Option<AgentHudMode>> {
+        let of = |home: PathBuf| Self::load_home(&home).map(|c| c.pane.agent_hud);
+        home_dir().map_or(Ok(None), of)
     }
 
     /// `load_default`'s trust assignment, over explicit paths, so tests

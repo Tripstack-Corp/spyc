@@ -117,3 +117,8 @@ spyc ignores a `home` setting in any other file, and warns you.
 - When you edit any file in `~/.config/spyc/projects/`, or press `^R`.
 - When the project moves to another directory, by `Space P`, `:project <path>`,
   `:project clear`, `gS` or `-r`. spyc then reads the file for the new place.
+
+An edit of any config file, `~/.spycrc.toml` too, counts once the file has stayed the
+same for a quarter of a second. So you don't lose your settings when an editor empties
+the file or moves it away as it saves. A file that you delete or leave empty counts the
+same way. `^R` reads at once.

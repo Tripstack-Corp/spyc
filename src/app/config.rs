@@ -10,33 +10,54 @@ use std::path::{Path, PathBuf};
 
 use super::state::{ProjectId, Side};
 use super::{App, Config, FlashKind, IgnoreMasks, Theme, UserKeymap};
+use crate::config::AgentHudKnown;
+
+mod settle;
+pub(super) use settle::ConfigReads;
+
+/// What a reload read for each open project, the one in view last.
+type Reads = Vec<(ProjectId, anyhow::Result<Config>)>;
 
 impl App {
     /// Reload every open project's config from its own rc and rebuild its
     /// keymap, the project in view last, so its theme is the one in force;
     /// then re-run `init.lua` once. A project whose `~/.spycrc.toml` or
-    /// `projects/` file fails keeps its old config; a repo rc that fails is
-    /// skipped, as a launch skips it. A problem in another project's rc is the
-    /// flash, named for it, over the "reloaded" note of the one in view; one in
-    /// the project in view wins over both.
+    /// `projects/` file fails keeps its old config, even where that file no
+    /// longer tells whose it is; a repo rc that fails is skipped, as a launch
+    /// skips it. A problem in another project's rc is the flash, named for it,
+    /// over the "reloaded" note of the one in view; one in the project in view
+    /// wins over both.
     pub fn reload_config(&mut self) {
+        let look = self.look_at_config();
+        let reads = self.read_configs();
+        self.adopt_reads(reads, look);
+    }
+
+    /// Every open project's config as the files have it now, nothing of it in
+    /// force yet.
+    fn read_configs(&self) -> Reads {
         let files = crate::config::project_file::scan();
-        let active = self.state.active;
-        let others: Vec<ProjectId> = self
-            .state
-            .open_projects()
-            .map(|p| p.id)
-            .filter(|id| *id != active)
-            .collect();
+        let in_view = |p: &&super::state::Project| p.id == self.state.active;
+        let others = self.state.open_projects().filter(|p| !in_view(p));
+        others
+            .chain(self.state.open_projects().filter(in_view))
+            .map(|p| (p.id, read_config(p, &files)))
+            .collect()
+    }
+
+    /// Put `reads` in force, made of the files as `look` found them.
+    fn adopt_reads(&mut self, reads: Reads, look: settle::Look) {
+        self.view.config_reads.read = Some(look);
         let mut problem = None;
-        for id in others {
-            if let Some(flash) = self.reload_elsewhere(id, &files, true)
+        for (id, read) in reads {
+            if id == self.state.active {
+                self.adopt_read(read, true);
+            } else if let Some(flash) = self.adopt_read_elsewhere(id, read, true)
                 && problem.is_none()
             {
                 problem = Some(flash);
             }
         }
-        self.reload_project_config(&files, true);
         let users_problem = self
             .state
             .flash
@@ -51,17 +72,17 @@ impl App {
         self.reload_init_lua(false);
     }
 
-    /// Reload project `id`, out of view, as [`Self::reload_project_config`]
-    /// does, and return its problem as an error flash named for it. The flash
-    /// the user was reading stays theirs.
-    fn reload_elsewhere(
+    /// Take what was read for project `id`, out of view, as
+    /// [`Self::adopt_read`] does, and return its problem as an error flash
+    /// named for it. The flash the user was reading stays theirs.
+    fn adopt_read_elsewhere(
         &mut self,
         id: ProjectId,
-        files: &[crate::config::project_file::Entry],
+        read: anyhow::Result<Config>,
         announce: bool,
     ) -> Option<super::FlashMessage> {
         let flash = self.in_project(id, |app| {
-            app.reload_project_config(files, announce);
+            app.adopt_read(read, announce);
             app.state.flash.take()
         });
         let mut flash = flash.filter(|f| matches!(f.kind, FlashKind::Error))?;
@@ -70,23 +91,13 @@ impl App {
         Some(flash)
     }
 
-    /// Reload the active project's config, from `files` the user's own file
-    /// for it. The project rc is read from its **start dir**, not the
-    /// directory the user has browsed into (`listing.dir`): otherwise `^R`
-    /// while sitting in a hostile directory would load that directory's
-    /// `.spycrc.toml`, re-opening the very keypress-RCE vector that
-    /// `load_default`'s project-trust gating closes. (Executing project
-    /// bindings are dropped regardless; pinning the dir keeps even the
-    /// cosmetic settings anchored to the project.) `announce` says "reloaded
-    /// N"; a problem is said either way.
-    fn reload_project_config(
-        &mut self,
-        files: &[crate::config::project_file::Entry],
-        announce: bool,
-    ) {
-        let (start_dir, anchor) = self.state.active_project().config_inputs();
-        self.state.active_project_mut().config_key = Some((start_dir.clone(), anchor.clone()));
-        match Config::load_for_project(&start_dir, &anchor, files) {
+    /// Take what [`read_config`] read for the active project: a config is put
+    /// in force, a failure keeps the one it has. `announce` says "reloaded N";
+    /// a problem is said either way.
+    fn adopt_read(&mut self, read: anyhow::Result<Config>, announce: bool) {
+        let project = self.state.active_project_mut();
+        project.config_key = Some(project.config_inputs());
+        match read {
             Ok(new_config) if announce => self.adopt_config(new_config),
             Ok(new_config) => {
                 let warnings = self.install_config(new_config, true);
@@ -98,7 +109,13 @@ impl App {
                         .flash_error(format!("config: {}", warnings.join("; ")));
                 }
             }
-            Err(e) => self.state.flash_error(format!("config error: {e:#}")),
+            Err(e) => {
+                let home = Config::agent_hud_of_home();
+                if project.config.pane.agent_hud_unread(home) {
+                    self.home_agent_hud_edited();
+                }
+                self.state.flash_error(format!("config error: {e:#}"));
+            }
         }
     }
 
@@ -142,10 +159,11 @@ impl App {
                 }
                 continue;
             }
+            let found = read_config(project, &files);
             read = true;
             if id == self.state.active {
-                self.reload_project_config(&files, false);
-            } else if let Some(flash) = self.reload_elsewhere(id, &files, false) {
+                self.adopt_read(found, false);
+            } else if let Some(flash) = self.adopt_read_elsewhere(id, found, false) {
                 self.state.raise(flash);
             }
         }
@@ -201,16 +219,25 @@ impl App {
             before.pane.agent_hud,
             before.ignore_masks == new_config.ignore_masks,
         );
-        let users_hud_edited = before.pane.agent_hud_home != new_config.pane.agent_hud_home;
+        let doubt = before.pane.agent_hud_doubt;
+        let users_hud_edited = doubt.home != AgentHudKnown::Untold
+            && before.pane.agent_hud_home != new_config.pane.agent_hud_home;
         if !moved {
             if users_hud_edited {
-                self.state.agent_hud_said = None;
+                self.home_agent_hud_edited();
             }
-            self.state
-                .active_project_mut()
-                .pane
-                .agent_hud
-                .config_reloaded(before_hud, new_config.pane.agent_hud);
+            let hud = &mut self.state.active_project_mut().pane.agent_hud;
+            if doubt.files != AgentHudKnown::Untold {
+                hud.config_reloaded(before_hud, new_config.pane.agent_hud);
+            }
+            // The edit is the newer word too where a file of the project's own
+            // was broken as the mode was said, or as the home file was edited.
+            if hud.choice.is_some()
+                && (users_hud_edited || doubt.home_edited)
+                && !self.own_file_may_name_agent_hud()
+            {
+                self.state.active_project_mut().pane.agent_hud.choice = None;
+            }
         }
         self.state.active_project_mut().config = new_config;
         if !(moved && same_masks) {
@@ -221,6 +248,35 @@ impl App {
             }
         }
         warnings
+    }
+
+    fn own_file_may_name_agent_hud(&self) -> bool {
+        let project = self.state.active_project();
+        let files = crate::config::project_file::scan();
+        let anchor = project.config_inputs().1;
+        crate::config::project_file::may_name_agent_hud(&files, &anchor, &project.label())
+    }
+
+    /// `~/.spycrc.toml`'s own `agent_hud` was edited, a newer word than what
+    /// `:agent hud` said, for the projects opened after and the closed ones
+    /// opened again. One whose own file names a mode, or is broken and can't
+    /// say, keeps what was said, as an open one does.
+    fn home_agent_hud_edited(&mut self) {
+        self.state.agent_hud_said = None;
+        let mut said: Vec<_> = (self.state.closed_projects.iter_mut())
+            .map(|closed| &mut closed.project)
+            .filter(|project| project.agent_hud.is_some())
+            .collect();
+        if said.is_empty() {
+            return;
+        }
+        let files = crate::config::project_file::scan();
+        for project in &mut said {
+            let (home, label) = (project.anchor(), &project.label);
+            if !crate::config::project_file::may_name_agent_hud(&files, home, label) {
+                project.agent_hud = None;
+            }
+        }
     }
 
     /// Candidate config paths — used by the file watcher. We watch the
@@ -355,6 +411,33 @@ impl App {
             )
         })
     }
+}
+
+/// `project`'s config as the files have it now, `files` the user's own for
+/// projects. The one its config came from, broken since, can't say whose it is:
+/// it is still this project's, and fails the read, unless another names it.
+///
+/// The project rc is read from its **start dir**, not the directory the user
+/// has browsed into (`listing.dir`): otherwise `^R` while sitting in a hostile
+/// directory would load that directory's `.spycrc.toml`, re-opening the very
+/// keypress-RCE vector that `load_default`'s project-trust gating closes.
+/// (Executing project bindings are dropped regardless; pinning the dir keeps
+/// even the cosmetic settings anchored to the project.)
+fn read_config(
+    project: &super::state::Project,
+    files: &[crate::config::project_file::Entry],
+) -> anyhow::Result<Config> {
+    use crate::config::project_file::{broken, find};
+    let inputs = project.config_inputs();
+    let moved = project.config_key.as_ref().is_some_and(|k| *k != inputs);
+    let (start_dir, anchor) = inputs;
+    if let Some(own) = project.config.project.as_ref().filter(|_| !moved)
+        && let Some(why) = broken(files, &own.path)
+        && find(files, &anchor).0.is_none()
+    {
+        anyhow::bail!("{why}");
+    }
+    Config::load_for_project(&start_dir, &anchor, files)
 }
 
 /// Per-column `is_listing_path` test: is `path` a listing-relevant event for a

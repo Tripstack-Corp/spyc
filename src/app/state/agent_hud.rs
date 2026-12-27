@@ -217,6 +217,7 @@ impl AppState {
         self.agent_hud_said = Some(mode);
         for project in self.open_projects_mut() {
             project.pane.agent_hud.choice = Some(mode);
+            project.config.pane.agent_hud_doubt.said();
         }
     }
 

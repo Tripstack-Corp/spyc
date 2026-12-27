@@ -7,20 +7,21 @@
 //! `zproj/` is a directory no project has yet.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use super::projects_open::{Three, leader, open, with_three};
 use super::*;
 use crate::app::FlashKind;
 
 /// Run `test` with spyc's config directory at `<home>/config`, and return it.
-fn with_config(t: &mut Three, test: impl FnOnce(&mut Three, &Path)) {
+pub(super) fn with_config(t: &mut Three, test: impl FnOnce(&mut Three, &Path)) {
     let config = t.home.join("config");
     std::fs::create_dir_all(config.join("projects")).unwrap();
     crate::state::with_config_root(&config, || test(t, &config));
 }
 
 /// Write `projects/<name>.toml` naming `home`, then `body`.
-fn project_file(config: &Path, name: &str, home: &Path, body: &str) -> PathBuf {
+pub(super) fn project_file(config: &Path, name: &str, home: &Path, body: &str) -> PathBuf {
     let path = config.join("projects").join(format!("{name}.toml"));
     std::fs::write(
         &path,
@@ -314,11 +315,14 @@ fn the_projects_directory_appearing_is_watched_and_read() {
                 notify::Event::new(notify::EventKind::Create(notify::event::CreateKind::Folder))
                     .add_path(projects),
             );
-            app.ingest_fs_and_maybe_refresh(std::time::Instant::now(), &mut ctx);
+            let now = std::time::Instant::now();
+            app.ingest_fs_and_maybe_refresh(now, &mut ctx);
             assert!(
                 ctx.watched_config.is_empty(),
                 "the config dirs weren't resent"
             );
+            // Read once it has stayed as it is for a moment.
+            app.ingest_fs_and_maybe_refresh(now + Duration::from_secs(1), &mut ctx);
             assert_eq!(app.state.active_project().label(), "work");
         });
     });

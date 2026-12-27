@@ -362,6 +362,7 @@ impl App {
             closed.project.anchor().hash(&mut h);
             closed.closed_secs.hash(&mut h);
             closed.project.tabs.len().hash(&mut h);
+            closed.project.agent_hud.hash(&mut h);
         }
         h.finish()
     }

@@ -51,14 +51,104 @@ pub(super) fn in_file<'de, D: Deserializer<'de>>(d: D) -> Result<Option<AgentHud
     d.deserialize_any(Word).map(Some)
 }
 
-/// The mode the config file at `path` names, though the rest of it may be
-/// wrong. `None` for a file that isn't TOML.
-pub(super) fn named_in(path: &Path) -> Option<AgentHudMode> {
+/// The config file is there, and what its `agent_hud` is can't be told: it
+/// can't be read, isn't TOML, or names no mode there is.
+#[derive(Debug)]
+pub(super) struct Untold;
+
+/// The mode the config file at `path` names, if any, though the rest of it may
+/// be wrong.
+pub(super) fn named_in(path: &Path) -> Result<Option<AgentHudMode>, Untold> {
     if !path.is_file() {
-        return None;
+        return Ok(None);
     }
-    let file: toml::Table = std::fs::read_to_string(path).ok()?.parse().ok()?;
-    AgentHudMode::parse(file.get("pane")?.get("agent_hud")?.as_str()?)
+    let text = std::fs::read_to_string(path).map_err(|_| Untold)?;
+    let file: toml::Table = text.parse().map_err(|_| Untold)?;
+    let Some(named) = file.get("pane").and_then(|pane| pane.get("agent_hud")) else {
+        return Ok(None);
+    };
+    let mode = named.as_str().and_then(AgentHudMode::parse);
+    mode.map(Some).ok_or(Untold)
+}
+
+/// How far a mode a config holds is what its files say.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AgentHudKnown {
+    /// It is what the last read found.
+    #[default]
+    Read,
+    /// A read since failed, so it may be out of date: `:agent hud` said now is
+    /// newer than what the next whole read brings.
+    Unread,
+    /// So it was said, or no read ever told: what the next whole read brings is
+    /// no edit.
+    Untold,
+}
+
+impl AgentHudKnown {
+    fn failed(&mut self) {
+        if *self == Self::Read {
+            *self = Self::Unread;
+        }
+    }
+
+    fn said(&mut self) {
+        if *self == Self::Unread {
+            *self = Self::Untold;
+        }
+    }
+}
+
+/// What may be newer than the modes a config holds.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Doubt {
+    /// Of `agent_hud`, which a read of all the project's files tells.
+    pub files: AgentHudKnown,
+    /// Of `agent_hud_home`, which `~/.spycrc.toml` tells alone.
+    pub home: AgentHudKnown,
+    /// `~/.spycrc.toml`'s mode was edited while another file kept the project
+    /// from a whole read, and `:agent hud` not said since.
+    pub home_edited: bool,
+}
+
+impl Doubt {
+    /// `:agent hud` was said.
+    pub fn said(&mut self) {
+        self.files.said();
+        self.home.said();
+        self.home_edited = false;
+    }
+}
+
+impl super::PaneConfig {
+    /// Where the home file didn't tell its mode, go by the one it gave
+    /// `beside`, the config of a project open already.
+    pub fn agent_hud_as_beside(&mut self, beside: &Self) {
+        if self.agent_hud_doubt.home == AgentHudKnown::Untold
+            && beside.agent_hud_doubt.home != AgentHudKnown::Untold
+        {
+            self.agent_hud_doubt.files = AgentHudKnown::Unread;
+            self.agent_hud_doubt.home = AgentHudKnown::Unread;
+            self.agent_hud_home = beside.agent_hud_home;
+            self.agent_hud = self.agent_hud.or(beside.agent_hud_home);
+        }
+    }
+
+    /// A read of the project's files failed. `home` is the mode the home file
+    /// names, an error when it can't be loaded. Whether that is an edit of it.
+    pub fn agent_hud_unread(&mut self, home: anyhow::Result<Option<AgentHudMode>>) -> bool {
+        let doubt = &mut self.agent_hud_doubt;
+        doubt.files.failed();
+        let Ok(named) = home else {
+            doubt.home.failed();
+            return false;
+        };
+        let edited = doubt.home != AgentHudKnown::Untold && named != self.agent_hud_home;
+        doubt.home = AgentHudKnown::Read;
+        doubt.home_edited |= edited;
+        self.agent_hud_home = named;
+        edited
+    }
 }
 
 /// How the strip says when a plan window resets.

@@ -361,8 +361,9 @@ Key repeats and releases (flag 2) take three steps. spyc pushes
 disambiguation on the host terminal, and the loop-bottom reconcile
 `settle_key_event_types` adds repeats and releases to that entry
 (`CSI = 3 ; 1 u`) only while the active tab or an open top overlay holds a
-program that pushed flag 2, whatever has focus, so the host sends spyc no
-releases otherwise. A release reaching the
+program that pushed flag 2, whatever has focus, or while spyc asks whether to
+connect an agent and while the answer's key is held, so the host sends spyc
+no releases otherwise. A release reaching the
 loop skips `handle_key` and the redraw: `handle_key_release` sends it where its
 press would have gone (the pane in front, never spyc's own prefix, `^z`, a
 stopped tab or the last key of a chord that focused the pane) as its own

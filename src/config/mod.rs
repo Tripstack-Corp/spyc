@@ -23,7 +23,7 @@ pub mod remote;
 pub const DEFAULT_TEMPLATE: &str = include_str!("default.spycrc.toml");
 
 mod agent_hud;
-pub use agent_hud::{AgentHudMode, AgentHudResets, HUD_STALE_AFTER_SECS};
+pub use agent_hud::{AgentHudKnown, AgentHudMode, AgentHudResets, HUD_STALE_AFTER_SECS};
 mod ui;
 pub use ui::{MenuHints, UiConfig};
 
@@ -296,6 +296,7 @@ pub struct PaneConfig {
     pub agent_hud: Option<AgentHudMode>,
     /// `~/.spycrc.toml`'s own `agent_hud`, whatever a project's file names.
     pub agent_hud_home: Option<AgentHudMode>,
+    pub agent_hud_doubt: agent_hud::Doubt,
     /// How the strip says when a plan window resets: clock time, or a countdown.
     pub agent_hud_resets: AgentHudResets,
     /// Startup pane tabs. When non-empty, the bottom pane opens at launch
@@ -357,6 +358,7 @@ impl Default for PaneConfig {
             jars: crate::pane::jar::BY_DEFAULT,
             agent_hud: None,
             agent_hud_home: None,
+            agent_hud_doubt: agent_hud::Doubt::default(),
             agent_hud_resets: AgentHudResets::Clock,
             tabs: Vec::new(),
             project_tabs: None,

@@ -28,6 +28,9 @@ pub enum Deadline {
     /// Watcher-driven listing-refresh trailing-debounce (`should_fire_refresh`).
     /// PRE-recv timer.
     RefreshQuiet,
+    /// A config file heard of is looked at again, to be read once it stays as
+    /// it is (`config/settle.rs`). Armed only while one waits. PRE-recv.
+    ConfigWhole,
     /// ~150 ms MCP context-write debounce. Armed while `context_dirty`.
     /// POST-recv timer.
     ContextWrite,

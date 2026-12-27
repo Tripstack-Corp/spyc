@@ -435,6 +435,8 @@ pub struct ViewState {
     /// Bumped when the config dirs must be sent to the watch worker again
     /// though their list is the same: one has just been made (`sync_watch`).
     pub(super) config_watch_gen: u64,
+    /// The config files as last read, and as last heard of (`settle_config`).
+    pub(super) config_reads: super::config::ConfigReads,
     // --- The remaining UI-layer ephemerals + activity counters ---
     /// Active harpoon menu overlay (interactive: reorder, delete, jump).
     // Module-private (type `HarpoonMenu` is module-private).
@@ -477,6 +479,9 @@ pub struct ViewState {
     /// When a focus-switch chord just completed: (when, completing key) —
     /// the next dispatch drops a Press/Repeat of that key within ~60 ms.
     pub(super) focus_chord_completed: Option<(std::time::Instant, KeyCode)>,
+    /// The answer to the question whether to connect an agent, while its key
+    /// may still be down, and when it was last pressed.
+    pub(super) held_answer: Option<(super::key_dispatch::HeldAnswer, std::time::Instant)>,
     /// Keys whose press spyc took (a chord's keys, a binding's), not yet let
     /// go: their releases are spyc's too, never a program's.
     pub(super) keys_spyc_took: Vec<KeyCode>,
@@ -758,6 +763,7 @@ impl ViewState {
             clear_owed: false,
             last_term_title: None,
             config_watch_gen: 0,
+            config_reads: super::config::ConfigReads::default(),
             harpoon_menu: None,
             attention_last: None,
             chord_hint: None,
@@ -776,6 +782,7 @@ impl ViewState {
             // Set from the `App::new` arg in bootstrap; the test harness never
             // writes client configs, so the default is fine there.
             focus_chord_completed: None,
+            held_answer: None,
             keys_spyc_took: Vec::new(),
             show_activity: false,
             activity_style: activity::HudStyle::default(),

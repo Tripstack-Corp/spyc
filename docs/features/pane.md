@@ -253,13 +253,19 @@ answer holds for every project.
   settings and their order stay as they are. spyc writes nothing into your projects, and
   takes nothing back out when it ends.
 - **`n`** adds nothing.
-- **Any other key** puts the question off until the next launch. The pane already has
-  the keyboard when the question shows, so what you type to the agent must not answer
-  it.
+- **Any other key, or a paste,** puts the question off until the next launch, and goes on
+  to the agent. The pane already has the keyboard when the question shows, so what you
+  type to the agent must not answer it.
 
-Codex reads its hooks when it starts, so one that is already running has them from its
-next launch. Codex also asks you to trust the project and to approve the hooks in
-`/hooks`. spyc never approves them for you.
+An agent finds new tools only when it starts, and Codex and Antigravity their hooks too.
+So if one was already running when you connected it, spyc says to restart it, once for
+each of its tabs, while that tab is in front. `^a R` there restarts it and goes back to
+its conversation, if it has one. That ends the turn it is in, so spyc leaves the moment to
+you. The next key takes the line away, and `:events` keeps it. Restart an agent that you
+typed into a shell there yourself.
+
+Codex also asks you to trust the project and to approve the hooks in `/hooks`. spyc
+never approves them for you.
 
 To see or change your answer:
 

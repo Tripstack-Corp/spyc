@@ -84,6 +84,9 @@ impl App {
     /// a program that asked for releases (kitty flag 2); anywhere else it is
     /// dropped. `Pane::send_key` drops it for a program that didn't ask.
     pub(super) fn handle_key_release(&mut self, key: KeyEvent) -> Vec<Effect> {
+        if self.held_answer_let_go(key) {
+            return Vec::new();
+        }
         // The last key of a chord that just focused the pane is spyc's.
         if self
             .view
@@ -144,8 +147,13 @@ impl App {
     }
 
     /// Whether the active tab or an open top overlay holds a program that
-    /// asked for key repeats and releases, whatever has focus.
+    /// asked for key repeats and releases, whatever has focus; or spyc wants
+    /// them itself, to tell the answer to its question from that key held
+    /// (`key_dispatch/held_answer.rs`).
     pub(super) fn key_releases_wanted(&self) -> bool {
+        if self.asks_to_connect() || self.view.held_answer.is_some() {
+            return true;
+        }
         let project = self.runtime.project();
         let tab = project
             .pane_tabs
