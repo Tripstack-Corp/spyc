@@ -498,6 +498,37 @@ fn a_paste_no_jar_is_left_to_take_is_said_once() {
     });
 }
 
+/// The same for `spyc attach -d`, whose user can't see this terminal: what no
+/// jar is left to take refuses it once, and never for good.
+#[test]
+fn a_paste_no_jar_is_left_to_take_keeps_no_session_from_another_terminal() {
+    use crate::mcp_cmd::{McpCommand, McpResponse};
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let jar = taken_back(&mut app, 5);
+        paste(&mut app, "one\n");
+        let socket = tabs(&mut app).active().jar_socket().unwrap().to_path_buf();
+        std::fs::write(spyc_jar::lock::path(&socket), "").unwrap();
+        let _files = jar.vanish_leaving_files();
+        closes(&mut app);
+        app.state.session_id = Some(7);
+        app.state.session_name = Some("ANISE".into());
+        let asked = |app: &mut App| {
+            let (ask, _outcome) = crate::mcp::DetachAsk::of(7, 1);
+            app.execute_mcp_command(McpCommand::Detach { ask })
+        };
+        let first = asked(&mut app);
+        assert!(
+            matches!(&first, McpResponse::Error { message }
+                if message.starts_with("4 bytes typed into the tab sh")),
+            "{first:?}"
+        );
+        let again = asked(&mut app);
+        assert!(matches!(again, McpResponse::Ok { .. }), "{again:?}");
+    });
+}
+
 /// The same with the jar running on: the tab is to be taken back, and the
 /// paste goes to the pane that takes it, so nothing is lost and it is waited
 /// for each time.

@@ -75,6 +75,14 @@ impl App {
         may_lose(&names)
     }
 
+    /// [`Self::unread_input`] as a refusal: what never went is said once, or a
+    /// tab whose jar has gone for good would refuse until it is closed.
+    pub(super) fn unread_or_unsaid(&self) -> Option<String> {
+        let mut tabs = self.runtime.every_tab_set();
+        tabs.find_map(|(_, t)| unread_tab(t.tabs()))
+            .or_else(|| self.unread_in_jars())
+    }
+
     /// [`Self::unread_input`] for a session let go where nobody need be there to
     /// answer: what never went is `unread_tab`'s to say, once.
     pub(in crate::app) fn unread_in_jars(&self) -> Option<String> {
