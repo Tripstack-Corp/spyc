@@ -30,21 +30,32 @@ use std::os::unix::fs::{DirEntryExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 use unicode_normalization::UnicodeNormalization as _;
 
-/// One that was skipped, and the one that has its place: brought before it, or there
-/// under another name.
+/// One that was skipped, or that a move left where it was.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Skipped {
     pub at: PathBuf,
-    pub taken_by: PathBuf,
+    pub why: Why,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Why {
+    /// This one has its place: brought before it, or there under another name.
+    TakenBy(PathBuf),
+    /// A move copied it, and its disk said there was no such file to remove.
+    NotRemoved,
 }
 
 impl Skipped {
     /// Why, in words: by the other's name, and its folder's where the two names are the
     /// same.
     pub fn why(&self) -> String {
-        let name = Path::new(self.taken_by.file_name().unwrap_or_default());
-        let folder = self.taken_by.parent().and_then(Path::file_name);
-        let first = match folder.filter(|_| self.at.file_name() == self.taken_by.file_name()) {
+        let taken_by = match &self.why {
+            Why::TakenBy(taken_by) => taken_by,
+            Why::NotRemoved => return "it is copied, but its disk didn't remove it".to_owned(),
+        };
+        let name = Path::new(taken_by.file_name().unwrap_or_default());
+        let folder = taken_by.parent().and_then(Path::file_name);
+        let first = match folder.filter(|_| self.at.file_name() == taken_by.file_name()) {
             Some(folder) => super::in_brief(Path::new(folder).join(name)),
             None => super::in_brief(name),
         };
@@ -182,7 +193,8 @@ impl Copies {
             return Ok(false);
         };
         let at = src.to_path_buf();
-        let skipped = Skipped { at, taken_by };
+        let why = Why::TakenBy(taken_by);
+        let skipped = Skipped { at, why };
         if self.apart.unlocked {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, skipped.why()));
         }

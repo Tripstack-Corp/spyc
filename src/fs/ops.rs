@@ -23,7 +23,7 @@ mod special;
 
 pub use apart::{Apart, Left, end_running, end_with_the_last, take_away_now, untimed};
 pub use arrive::{new_file, unpack_new};
-pub use one_name::Skipped;
+pub use one_name::{Skipped, Why};
 pub use own_source::Copies;
 
 use super::atomic;
@@ -483,8 +483,11 @@ fn move_by_copying(src: &Path, dst: &Path, copies: &mut Copies) -> io::Result<()
         copies.kept.push(src.to_path_buf());
         return Ok(());
     }
-    copies.sources.remove_moved(src, dst)?;
-    copies.close();
+    (copies.sources).remove_moved(src, dst, &mut copies.skipped)?;
+    // One that stays is copied again by the next move, into the same folders.
+    if copies.skipped.len() == skipped {
+        copies.close();
+    }
     Ok(())
 }
 

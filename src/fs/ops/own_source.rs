@@ -11,7 +11,7 @@
 use super::apart::{self, Apart};
 use super::moved::Closes;
 use super::named::Named as _;
-use super::one_name::{Empty, Listed, Skipped};
+use super::one_name::{Empty, Listed, Skipped, Why};
 use super::special::{self, LeftOut};
 use super::{led_to, reject_self_or_nested};
 use std::cell::OnceCell;
@@ -255,11 +255,17 @@ impl Known {
 impl Sources {
     /// Remove `src`, copied to `dst` on another disk. All of it stays unless all it
     /// holds is there, each file in one of its own. What another program changes or
-    /// puts there from then on stays too, with the folders it is in.
-    pub(super) fn remove_moved(&self, src: &Path, dst: &Path) -> io::Result<()> {
+    /// puts there from then on stays too, with the folders it is in. So does what its disk
+    /// won't remove, which is noted in `skipped`.
+    pub(super) fn remove_moved(
+        &self,
+        src: &Path,
+        dst: &Path,
+        skipped: &mut Vec<Skipped>,
+    ) -> io::Result<()> {
         self.all_there(src, dst, &mut HashSet::new())?;
         apart::reached("move.arrived");
-        self.remove_as_copied(src, dst)
+        self.remove_as_copied(src, dst, skipped)
     }
 
     fn all_there(&self, src: &Path, dst: &Path, files: &mut HashSet<Id>) -> io::Result<()> {
@@ -301,13 +307,18 @@ impl Sources {
     }
 
     /// Remove what of `src` is as it was copied. What has gone already is no error.
-    fn remove_as_copied(&self, src: &Path, dst: &Path) -> io::Result<()> {
+    fn remove_as_copied(
+        &self,
+        src: &Path,
+        dst: &Path,
+        skipped: &mut Vec<Skipped>,
+    ) -> io::Result<()> {
         let Some(there) = unless_gone(fs::symlink_metadata(src)).at(src)? else {
             return Ok(());
         };
         if !there.is_dir() {
             self.unchanged(src, dst, &there)?;
-            return unless_gone(fs::remove_file(src)).at(src).map(drop);
+            return removed(fs::remove_file(src), src, skipped).at(src);
         }
         if !dst.is_dir() {
             return Err(kept(src, dst, "it came since the copy"));
@@ -315,13 +326,15 @@ impl Sources {
         let Some(listed) = unless_gone(fs::read_dir(src)).at(src)? else {
             return Ok(());
         };
+        let before = skipped.len();
         // Listed first: a removal may upset the rest of the listing.
         for entry in listed.collect::<io::Result<Vec<_>>>().at(src)? {
-            self.remove_as_copied(&entry.path(), &dst.join(entry.file_name()))?;
+            self.remove_as_copied(&entry.path(), &dst.join(entry.file_name()), skipped)?;
         }
-        unless_gone(fs::remove_dir(src))
-            .map(drop)
-            .map_err(|e| kept(src, dst, &e.to_string()))
+        if skipped.len() > before {
+            return Ok(());
+        }
+        removed(fs::remove_dir(src), src, skipped).map_err(|e| kept(src, dst, &e.to_string()))
     }
 }
 
@@ -330,6 +343,17 @@ fn unless_gone<T>(done: io::Result<T>) -> io::Result<Option<T>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         done => done.map(Some),
     }
+}
+
+/// What came of removing `src`, that it has gone already being no error. exFAT says so too
+/// of one that is there, asked by the name it lists it by rather than the one it was made
+/// with: that one is noted in `skipped`.
+fn removed(done: io::Result<()>, src: &Path, skipped: &mut Vec<Skipped>) -> io::Result<()> {
+    if unless_gone(done)?.is_none() && fs::symlink_metadata(src).is_ok() {
+        let (at, why) = (src.to_path_buf(), Why::NotRemoved);
+        skipped.push(Skipped { at, why });
+    }
+    Ok(())
 }
 
 fn kept(src: &Path, dst: &Path, why: &str) -> io::Error {

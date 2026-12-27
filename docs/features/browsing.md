@@ -369,7 +369,10 @@ Picks feed into file operations and shell commands, where they become
   keeps what it has, also when an `M` that failed is made again. A folder with a socket
   or a device in it isn't removed, as those can't be copied. A file or folder skipped as
   its name is taken, as with `c`, stays where it is. So does all of a folder it is in when
-  that goes to another disk, beside the copy of the rest: `all of src is kept`.
+  that goes to another disk, beside the copy of the rest: `all of src is kept`. An exFAT
+  disk, as many USB sticks are, may refuse to remove a file with an accent in its name that was
+  made since you plugged it in: the file is copied, stays there too and is named, `it is
+  copied, but its disk didn't remove it`. Plug the disk in again to remove it.
 - **R** remove selection (with confirmation). The prompt counts
   files inside any selected directory and surfaces the total
   (`remove 2 file(s) + 1 dir(s) (recursive, 40 file(s))? (y/N):`) so the blast

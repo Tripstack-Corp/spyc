@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::FileOutcome;
 use crate::archive::taking::Left;
-use crate::fs::ops::{Copies, Skipped};
+use crate::fs::ops::{Copies, Skipped, Why};
 
 /// The most files a message names.
 const NAMED: usize = 3;
@@ -15,7 +15,7 @@ const NOTED: usize = 100;
 
 #[derive(Debug, Default)]
 pub struct Skips {
-    /// Those whose place was taken by one brought before.
+    /// Those that weren't brought, and those a move left where they were.
     taken: Vec<Skipped>,
     /// The sources that a move left where they are, all of each.
     kept: Vec<PathBuf>,
@@ -42,7 +42,9 @@ impl Skips {
     pub(in crate::app) fn named(mut self, named: impl Fn(&Path) -> PathBuf) -> Self {
         for skipped in &mut self.taken {
             skipped.at = named(&skipped.at);
-            skipped.taken_by = named(&skipped.taken_by);
+            if let Why::TakenBy(taken_by) = &mut skipped.why {
+                *taken_by = named(taken_by);
+            }
         }
         self
     }
@@ -166,7 +168,7 @@ mod tests {
     fn taken(n: usize) -> Skips {
         let one = |n| Skipped {
             at: PathBuf::from(format!("/from/F{n}")),
-            taken_by: PathBuf::from(format!("/from/f{n}")),
+            why: Why::TakenBy(PathBuf::from(format!("/from/f{n}"))),
         };
         Skips {
             taken: (0..n).map(one).collect(),
