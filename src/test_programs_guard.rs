@@ -19,7 +19,8 @@
 //! - portable-pty's `spawn_command` is refused: `spawn_on`; and its
 //!   `CommandBuilder::new`: `pty_command` (#1325);
 //! - each name of [`TERMINALS`], in a call, an import or a macro, is refused:
-//!   a program started as a terminal is opened keeps it (`openpty_unforked`);
+//!   a program started as a terminal is opened keeps it (`openpty_unforked`,
+//!   or the library's `pty_host::pty_for_a_test`);
 //! - `fork_lock::writing` and `fork_lock::forking`, called or imported, are
 //!   refused: a test hands its path, bytes or command to the lock's helpers,
 //!   never a closure, so what it computes runs before the lock is taken;
@@ -99,7 +100,13 @@ const SHARED: &[&str] = &["src/test_jars.rs", "src/test_programs.rs"];
 const WRITERS: &[&str] = &["write_file", "append_file", "write_program", "copy_program"];
 
 /// What opens a terminal and marks it close-on-exec only later, or never.
-const TERMINALS: &[&str] = &["native_pty_system", "openpty", "forkpty"];
+const TERMINALS: &[&str] = &[
+    "native_pty_system",
+    "openpty",
+    "forkpty",
+    "openpt",
+    "posix_openpt",
+];
 
 /// How a file is read.
 #[derive(Clone, Copy)]
@@ -156,7 +163,8 @@ impl Checker<'_> {
         if TERMINALS.iter().any(|t| name == t) {
             self.refuse_in_test(
                 name.span(),
-                "a program started meanwhile keeps this terminal: `openpty_unforked`",
+                "a program started meanwhile keeps this terminal: `openpty_unforked`, or \
+                 `pty_host::pty_for_a_test` for its descriptors",
             );
         }
     }
@@ -598,6 +606,7 @@ fn the_reading_refuses_each_shape_and_passes_the_lock() {
         r"use portable_pty::{PtySize, native_pty_system};",
         r"use portable_pty::native_pty_system as terminals;",
         r"fn f() { let r = unsafe { libc::openpty(m, s, n, t, w) }; }",
+        r"fn f() { let m = rustix::pty::openpt(OpenptFlags::RDWR).unwrap(); }",
         r"fn f() { assert!(matches!(pty.openpty(size), Ok(p) if p.slave.is_some())); }",
     ];
     for src in bad {

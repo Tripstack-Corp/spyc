@@ -1636,20 +1636,13 @@ mod capture_per_test_tests {
 
 #[cfg(test)]
 mod set_raw_tests {
-    use rustix::fs::{Mode, OFlags};
-    use rustix::pty::OpenptFlags;
     use rustix::termios::{LocalModes, tcgetattr};
 
     /// #2620: what was typed before spyc sets its terminal's modes is still
     /// there to read after.
     #[test]
     fn what_was_typed_before_the_terminal_is_raw_is_kept() {
-        let master = rustix::pty::openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
-        rustix::pty::grantpt(&master).unwrap();
-        rustix::pty::unlockpt(&master).unwrap();
-        let name = rustix::pty::ptsname(&master, Vec::new()).unwrap();
-        let flags = OFlags::RDWR | OFlags::NOCTTY;
-        let tty = rustix::fs::open(name.as_c_str(), flags, Mode::empty()).unwrap();
+        let (master, tty) = crate::pane::pty_host::pty_for_a_test((0, 0)).unwrap();
         rustix::io::write(&master, b"typed\n").unwrap();
         crate::patience::until(
             "the terminal has it",

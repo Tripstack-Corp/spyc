@@ -335,8 +335,6 @@ mod tests {
         assert_eq!(feeder(me, "unread-no-such"), None);
     }
 
-    use rustix::fs::{Mode, OFlags};
-    use rustix::pty::OpenptFlags;
     use rustix::termios::{OptionalActions, tcgetattr, tcsetattr};
 
     /// What [`SURE`] says of this platform's terminals: one whose program
@@ -350,12 +348,7 @@ mod tests {
             (true, b"echo 100 >> ahead\r"),
             (false, b"echo 100 >> ahead\n"),
         ] {
-            let master = rustix::pty::openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
-            rustix::pty::grantpt(&master).unwrap();
-            rustix::pty::unlockpt(&master).unwrap();
-            let name = rustix::pty::ptsname(&master, Vec::new()).unwrap();
-            let flags = OFlags::RDWR | OFlags::NOCTTY;
-            let tty = rustix::fs::open(name.as_c_str(), flags, Mode::empty()).unwrap();
+            let (master, tty) = crate::pane::pty_host::pty_for_a_test((0, 0)).unwrap();
             let mut modes = tcgetattr(&tty).unwrap();
             if raw {
                 modes.make_raw();

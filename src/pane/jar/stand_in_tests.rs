@@ -276,7 +276,7 @@ impl StandIn {
             };
             return Err(super::welcome::said_of_start(refusal.into(), cwd));
         }
-        let (master, slave) = crate::pane::pty_host::native::for_a_test(size)?;
+        let (master, slave) = crate::pane::pty_host::pty_for_a_test(size)?;
         let flags = rustix::fs::fcntl_getfl(&master)?;
         rustix::fs::fcntl_setfl(&master, flags | rustix::fs::OFlags::NONBLOCK)?;
         let listener = UnixListener::bind(socket).context("bind the stand-in's socket")?;

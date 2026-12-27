@@ -55,6 +55,8 @@ use exit::digest_exit;
 use input_writer::InputWriter;
 pub use input_writer::MAX_BYTES as MAX_INPUT_BYTES;
 pub use input_writer::{ReplyWriter, never_went};
+#[cfg(test)]
+pub use native::for_a_test as pty_for_a_test;
 pub use program_end::{ProgramEnd, Verdict};
 pub use reader::Bell;
 use reader::reader_loop;
