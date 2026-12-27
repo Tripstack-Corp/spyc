@@ -326,16 +326,22 @@ fn closing_a_dropped_tab_asks_as_its_program_may_run() {
             "{:?}",
             asked.prefix
         );
-        let read = &app.runtime.inputs_read;
-        app.note_frame_drawn(read.load(std::sync::atomic::Ordering::SeqCst));
-        app.runtime.inputs_handled += 1;
-        app.handle_key(key('n')).expect("answer n");
+        let answer = |app: &mut App, with| {
+            let read = &app.runtime.inputs_read;
+            app.note_frame_drawn(read.load(std::sync::atomic::Ordering::SeqCst));
+            app.runtime.inputs_handled += 1;
+            app.handle_key(key(with)).expect("answer");
+        };
+        answer(&mut app, 'n');
         app.see_closes_out("test");
         assert!(matches!(app.state.mode, Mode::Normal), "`n` didn't answer");
         assert!(alive(pid));
         assert!(app.unseen_in_view().is_some(), "Space x doesn't ask");
         asks_as_out_of_reach(&mut app, "rt-drop-close");
-        app.close_active_tab_now();
+        app.close_active_tab();
+        answer(&mut app, 'y');
+        let closed = app.runtime.project().pane_tabs.is_none();
+        assert!(closed, "`y` closed nothing: {:?}", app.flash_text());
         app.see_closes_out("test");
         assert_eq!(app.unseen_everywhere(), None);
         scene.all_ended();
