@@ -171,7 +171,8 @@ reference, since no target name holds one.
 - **`:mouse on|off|auto`** — turn mouse reporting on or off for this session,
   no restart; `auto` follows `[mouse] capture` again. What the mouse does:
   [Mouse](mouse.md).
-- **`:limit <glob>`** — temporary filter (e.g. `:limit *.rs`)
+- **`:limit <glob>`** — temporary filter (e.g. `:limit *.rs`,
+  which finds an executable `foo.rs` too)
 - **`:limit !`** — show only picked files
 - **`:limit git`** / **`:limit g`** — show only files in `git status`
 - **`:limit h`** / **`:limit harpoon`** — show only harpoon entries

@@ -13,12 +13,12 @@ use glob::Pattern;
 /// `^env` (or the equivalent glob `env*`) when you want starts-with.
 pub enum Matcher {
     Substring(String),
+    /// A glob. The `*` that `Entry::display_name` puts after an executable's
+    /// name needn't match, so `*.rs` finds `foo.rs*`; the `/` after a
+    /// directory's must, so `*/` finds directories only.
     Glob(Pattern),
-    /// A `^`/`$`-anchored query, desugared to a glob. Matched like [`Self::Glob`]
-    /// except that a row's kind decoration — `/` on a directory, `*` on an
-    /// executable, added by `Entry::display_name` — doesn't count as part of the
-    /// name. Without that, an end anchor could never match either: `/src$` would
-    /// miss the directory `src/`, and `/sh$` would miss `deploy.sh*`.
+    /// A `^`/`$`-anchored query, desugared to a glob. Neither decoration need
+    /// match: `/src$` finds the directory `src/` and `/sh$` `deploy.sh*`.
     AnchoredGlob(Pattern),
     /// An invalid glob produced by a malformed pattern. Matches nothing.
     Never,
@@ -52,7 +52,9 @@ impl Matcher {
     pub fn matches(&self, name: &str) -> bool {
         match self {
             Self::Substring(q) => ascii_or_lower_contains(name, q),
-            Self::Glob(p) => glob_matches(p, name),
+            Self::Glob(p) => {
+                glob_matches(p, name) || name.strip_suffix('*').is_some_and(|n| glob_matches(p, n))
+            }
             Self::AnchoredGlob(p) => {
                 glob_matches(p, name) || undecorated(name).is_some_and(|n| glob_matches(p, n))
             }
@@ -188,16 +190,14 @@ mod matcher_tests {
         assert!(!m.matches("environment.toml"));
     }
 
-    /// A glob is matched against the name too, not only the row: `*.rs` finds
-    /// an executable `foo.rs`, drawn `foo.rs*`, and `*.d` the directory
-    /// `conf.d/`. A glob that asks for the decoration still gets it.
+    /// `*.rs` finds an executable `foo.rs`, drawn `foo.rs*`. A glob that asks
+    /// for a decoration still gets it.
     #[test]
-    fn a_glob_looks_past_the_row_kind_decoration() {
+    fn a_glob_finds_an_executable_by_its_name() {
         let m = Matcher::build("*.rs");
         for (name, found) in [("foo.rs*", true), ("foo.rs", true), ("foo.rst*", false)] {
             assert_eq!(m.matches(name), found, "{name}");
         }
-        assert!(Matcher::build("*.d").matches("conf.d/"));
         let dirs = Matcher::build("*/");
         assert!(dirs.matches("src/") && !dirs.matches("src"));
     }
@@ -274,9 +274,9 @@ mod matcher_tests {
         assert!(m.matches("deploy.sh"));
     }
 
-    /// The decoration allowance is scoped to anchored queries — a plain glob
-    /// keeps matching the decorated name exactly as it did before #199, so
-    /// `=*/` still means "directories only".
+    /// A directory's `/` needn't match only for an anchored query: a plain
+    /// glob keeps matching it as it did before #199, so `=*/` still means
+    /// "directories only".
     #[test]
     fn plain_glob_still_matches_the_decorated_name() {
         let m = Matcher::build("*/");
@@ -284,7 +284,7 @@ mod matcher_tests {
         assert!(!m.matches("main.rs"));
 
         // `sr?` is whole-string, so the decorated `src/` (4 chars) is no match
-        // while the bare `src` is — an unanchored glob gets no allowance.
+        // while the bare `src` is.
         let m = Matcher::build("sr?");
         assert!(m.matches("src"));
         assert!(!m.matches("src/"));
