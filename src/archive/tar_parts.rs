@@ -128,6 +128,11 @@ pub fn write_renamed<R: Read, W: Write>(
 ) -> Result<()> {
     let link = entry.link_name_bytes().map(Cow::into_owned);
     let mut header = entry.header().clone();
+    // The crate sets a name that fits its field and leaves the old one's
+    // folders in front of it.
+    if let Some(ustar) = header.as_ustar_mut() {
+        ustar.prefix.fill(0);
+    }
     let mut records = Vec::new();
     for record in entry.pax_extensions()?.into_iter().flatten() {
         let record = record.context("reading a pax header")?;

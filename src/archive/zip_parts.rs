@@ -358,7 +358,8 @@ fn has_data(file: &File, range: Range<u64>) -> bool {
 }
 
 /// Whether a directory that stops at `at` is followed by the end of a zip, with
-/// its comment, and by nothing else.
+/// its comment, and by nothing else but filling: `bsdtar` ends a zip it writes to
+/// a pipe with zeros.
 fn ends_at(file: &File, mut at: u64) -> std::io::Result<bool> {
     let wide = bytes_at(file, at, 56);
     if wide.starts_with(END64) {
@@ -375,8 +376,9 @@ fn ends_at(file: &File, mut at: u64) -> std::io::Result<bool> {
     if end.len() < END_LEN || !end.starts_with(END) {
         return Ok(false);
     }
-    let len = END_LEN as u64 + u64::from(u16_at(&end, 20));
-    Ok(at + len == file.metadata()?.len())
+    let to = at + END_LEN as u64 + u64::from(u16_at(&end, 20));
+    let size = file.metadata()?.len();
+    Ok(to <= size && !has_data(file, to..size))
 }
 
 /// A zip being written: the members carried across first, then the new ones.

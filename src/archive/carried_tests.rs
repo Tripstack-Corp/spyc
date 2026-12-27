@@ -943,6 +943,18 @@ fn two_archives_joined_are_not_written() {
     }
 }
 
+/// `bsdtar` fills a zip it writes to a pipe up to a whole block, as it does a tar.
+#[test]
+fn a_zip_filled_with_zeros_is_written() {
+    let zip = Zip {
+        after: [0; 9000].to_vec(),
+        ..Zip::of([member("a.txt", b"alpha"), member("b.txt", b"beta")])
+    };
+    let now = written_with("pkg.zip", &zip.bytes(), add_a_file).unwrap();
+    zip.assert_carried("a zip filled with zeros", &now);
+    assert!(find(&now, b"added.txt", 0).is_some());
+}
+
 /// The `zip` crate opens no zip with fewer members than its end says.
 #[test]
 fn a_zip_with_fewer_members_than_its_end_says_is_not_written() {
@@ -1013,5 +1025,25 @@ fn a_renamed_member_of_a_tar_keeps_its_owner_and_attributes() {
         for header in raw.entries().unwrap().raw(true).map(Result::unwrap) {
             assert!(!header.path_bytes().is_empty(), "{name}");
         }
+    }
+}
+
+/// A name too long for its field has its folders in the prefix, and a short new
+/// one takes none of them along.
+#[test]
+fn a_member_with_folders_in_the_prefix_is_renamed_to_a_short_name() {
+    let mut long = header(b"a.txt", b'0', 5);
+    long.as_ustar_mut().unwrap().prefix[..5].copy_from_slice(b"d/sub");
+    long.set_cksum();
+    let members = [stored(&long, b"alpha"), file("b.txt", b"beta")];
+    for format in TARS {
+        let (name, bytes) = packed(&tar_of(&members), format);
+        let now = written_with(name, &bytes, |journal, _| journal.rename("d/sub", "e")).unwrap();
+        let now = unpacked(&now, format);
+        let mut tar = tar::Archive::new(&*now);
+        let names: Vec<Vec<u8>> = (tar.entries().unwrap())
+            .map(|entry| entry.unwrap().path_bytes().into_owned())
+            .collect();
+        assert_eq!(names, [&b"e/a.txt"[..], b"b.txt"], "{name}");
     }
 }
