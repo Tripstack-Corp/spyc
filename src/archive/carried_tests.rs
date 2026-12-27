@@ -556,7 +556,7 @@ fn a_renamed_member_of_a_zip_keeps_all_but_its_name() {
             extra: TIMES.1.to_vec(),
             ..member("d/", b"")
         },
-        before.clone(),
+        before,
     ]);
     let now = written_with("pkg.zip", &zip.bytes(), |journal, _| {
         journal.rename("d", "new/place");
@@ -626,7 +626,8 @@ fn pax(records: &[(&str, &str)]) -> Vec<u8> {
         while len != rest.len() + len.to_string().len() {
             len += 1;
         }
-        data += &format!("{len}{rest}");
+        data.push_str(&len.to_string());
+        data.push_str(&rest);
     }
     entry("PaxHeaders/x", b'x', data.as_bytes())
 }

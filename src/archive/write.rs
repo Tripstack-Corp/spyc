@@ -354,7 +354,14 @@ fn write_zip(
         }
     }
 
-    let mut new = NewZip::create(dest)?;
+    let out_file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(dest)
+        .with_context(|| format!("writing {}", dest.display()))?;
+    let mut new = NewZip::new(out_file);
     // In the zip's own order, which some formats go by: an `.epub` starts with
     // its `mimetype`, a `.jar` with its manifest.
     carried.sort_unstable_by_key(|(pos, ..)| *pos);
@@ -377,7 +384,7 @@ fn write_zip(
 
     let mut sums = Sums::new();
     if !staged.is_empty() {
-        new = new.add(|zip| {
+        new = new.with_new(|zip| {
             for (from, out, mode) in staged {
                 let sum = write_from_staging_zip(zip, &from, out, mode)?;
                 sums.insert(out.clone(), sum);

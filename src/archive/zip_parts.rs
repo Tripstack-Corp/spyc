@@ -13,7 +13,6 @@ use std::fs::File;
 use std::io::{BufRead as _, BufReader, BufWriter, Read, Seek as _, SeekFrom, Write as _};
 use std::ops::Range;
 use std::os::unix::fs::FileExt as _;
-use std::path::Path;
 
 use anyhow::{Context as _, Result, bail, ensure};
 
@@ -43,11 +42,11 @@ const PADDING: u64 = 64 * 1024;
 /// What a write says when the file isn't what it was as the write began.
 const CHANGED: &str = "the zip has changed";
 
-fn u16_at(bytes: &[u8], at: usize) -> u16 {
+const fn u16_at(bytes: &[u8], at: usize) -> u16 {
     u16::from_le_bytes([bytes[at], bytes[at + 1]])
 }
 
-fn u32_at(bytes: &[u8], at: usize) -> u32 {
+const fn u32_at(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
 }
 
@@ -141,8 +140,10 @@ impl Record {
         let extra = &self.0[self.extra()];
         let mut wide = field(extra, WIDE_FIELD)
             .map_or(&[][..], |data| &extra[data])
-            .chunks_exact(8)
-            .map(|n| n.iter().rev().fold(0, |sum, &b| (sum << 8) | u64::from(b)));
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|n| u64::from_le_bytes(*n));
         let mut number = |at| match u32_at(&self.0, at) {
             u32::MAX => wide.next(),
             n => Some(u64::from(n)),
@@ -387,20 +388,14 @@ pub struct NewZip {
 }
 
 impl NewZip {
-    pub fn create(dest: &Path) -> Result<Self> {
-        let out = File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(dest)
-            .with_context(|| format!("writing {}", dest.display()))?;
-        Ok(Self {
+    /// A zip in `out`, an empty file open for reading too.
+    pub fn new(out: File) -> Self {
+        Self {
             out: BufWriter::new(out),
             at: 0,
             directory: Vec::new(),
             members: 0,
-        })
+        }
     }
 
     /// Carry the member `parts` has at `pos` across from `file`: every byte of
@@ -421,11 +416,10 @@ impl NewZip {
         let mut stored = part.stored.clone();
         let at = self.at;
         if let Some(new) = renamed {
-            let comment = Some(new.comment.as_str()).filter(|_| {
-                !new.name.is_ascii()
-                    && record.flags() & IS_UTF8 == 0
-                    && !record.comment().is_ascii()
-            });
+            let recoded = !new.name.is_ascii()
+                && record.flags() & IS_UTF8 == 0
+                && !record.comment().is_ascii();
+            let comment = recoded.then_some(new.comment.as_str());
             record.rename(&new.name, comment)?;
             let (was, header) = renamed_header(file, stored.start, &new.name)?;
             self.out.write_all(&header)?;
@@ -448,7 +442,7 @@ impl NewZip {
     }
 
     /// Put the members `add` writes after those carried across.
-    pub fn add(
+    pub fn with_new(
         mut self,
         add: impl FnOnce(&mut zip::ZipWriter<File>) -> Result<()>,
     ) -> Result<Self> {

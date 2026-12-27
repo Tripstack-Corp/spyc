@@ -72,8 +72,9 @@ pub fn each_member<R: Read>(
     ))
 }
 
-/// Whether what is left of `from`, after the end of a tar, is the filling a tar
-/// has there. A reader takes the end for the end, so anything else, members of
+/// Whether what is left of `from`, after the end of a tar, is only its filling.
+///
+/// A reader takes the end for the end, so anything else, members of
 /// a second tar too, is never listed. So is what can't be read.
 pub fn only_zeros_follow(from: impl Read, cancel: &AtomicBool) -> bool {
     let mut from = BufReader::new(from);
