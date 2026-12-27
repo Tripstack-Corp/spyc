@@ -59,6 +59,7 @@ use super::message::Wake;
 use super::state::ProjectId;
 use super::{App, Effect};
 use crate::handover_fault::{self, Point};
+use crate::pane::jar::attach::who_has;
 use crate::pane::{AgentActivity, ReportedStatus, TabInfo};
 use crate::state::handover_lock;
 use crate::state::scope_registry::ScopeClaim;
@@ -378,12 +379,13 @@ impl App {
                         || "(not saved yet)".to_string(),
                         |m| crate::state::sessions::project_list_label(&m.projects),
                     );
-                let terminal = if r.client.is_some() {
-                    "attached"
-                } else {
-                    "detached"
+                // As the question before it is taken has it (`take_ask`).
+                let terminal = match who_has::terminal(&r.socket) {
+                    who_has::Terminal::Gone => "detached",
+                    who_has::Terminal::Client(_) | who_has::Terminal::Unnamed => "attached",
+                    who_has::Terminal::Untold => "can't tell",
                 };
-                format!("{:<24} {terminal:<9} {projects}", r.name)
+                format!("{:<24} {terminal:<10} {projects}", r.name)
             })
             .collect();
         lines.push(String::new());
@@ -588,8 +590,12 @@ impl App {
                 Err(why) => (Err(why), None),
             };
             match (manifest, taking) {
-                (Ok(manifest), Taking::Projects) => self.take_session(&name, &manifest),
-                (Ok(manifest), Taking::Tabs) => self.take_tabs(&name, &manifest),
+                // Let go with a second project its last save didn't name yet, its
+                // tabs aren't one project's to join the one in view.
+                (Ok(manifest), Taking::Tabs) if manifest.projects.len() < 2 => {
+                    self.take_tabs(&name, &manifest);
+                }
+                (Ok(manifest), _) => self.take_session(&name, &manifest),
                 (Err(why), _) => self
                     .state
                     .flash_error(format!("attach {} {name}: {why}", taking.word())),
@@ -795,6 +801,9 @@ fn release(
     saved: Option<&std::path::Path>,
     agreed: Option<&take_ask::Seen>,
 ) -> Result<Outcome, String> {
+    if agreed.is_some() && who_has::unanswered(&socket) {
+        return Err(take_ask::GONE.into());
+    }
     let pid = crate::pane::jar::shutdown::program_pid(&socket)
         .and_then(|p| u32::try_from(p).ok())
         .ok_or_else(|| match agreed {

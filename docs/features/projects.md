@@ -685,7 +685,7 @@ The session holds a copy of the project with that tab alone, so `spyc attach NAM
 where it was. `:attach tab NAME` brings that session's tabs into the project you're in, after
 your own, and the session ends; it asks first as `:attach project` does. A tab outside a jar, still starting or already ended, or whose program hasn't read all its
 input, can't be detached, and `:attach tab` takes only a session with one project: `:attach project` brings
-the rest.
+the rest. One opened there a moment before opens here as a project of its own, beside yours.
 
 `Q`, `ZZ` and `:q` quit as before, ending the session's tabs, its background tasks and a running
 `!` command. Each program is asked to end, then killed if it hasn't after a moment, and one still

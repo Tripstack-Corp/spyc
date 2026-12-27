@@ -211,7 +211,7 @@ for silence has it still, and a jar that doesn't say frees nothing. The look is
 the last thing before `spyc/release`, under the session's handover lock, and is
 made again after a `y`: that yes holds for the spyc, the terminal and the
 numbers of projects and tabs the question showed, or for that same spyc once no
-terminal has it. A terminal that attaches between the look and the request isn't
+terminal has it and it holds as many projects. A terminal that attaches between the look and the request isn't
 seen, as the request doesn't say what was; it is told where its session went.
 
 <!-- SPYC-TRAP: handover-ready-before-release -->

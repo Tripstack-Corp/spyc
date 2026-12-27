@@ -51,16 +51,19 @@ impl Seen {
     }
 
     /// How `now` differs from this, for which the user said yes; `None` when
-    /// that yes still holds, as it does once no terminal has the session.
+    /// that yes still holds, as it does once no terminal has the session and it
+    /// has as many projects.
     pub(super) fn changed(&self, now: &Self) -> Option<&'static str> {
+        const HOLDS: &str = "the projects or tabs it holds changed";
+        let projects = |seen: &Self| seen.holds.map(|(projects, _)| projects);
         if now.spyc != self.spyc {
             Some("it ended or started again")
         } else if now.is_free() {
-            None
+            (projects(now) != projects(self)).then_some(HOLDS)
         } else if now.terminal != self.terminal {
             Some("the terminal that has it changed")
         } else if now.holds != self.holds {
-            Some("the projects or tabs it holds changed")
+            Some(HOLDS)
         } else {
             None
         }
@@ -92,6 +95,11 @@ impl Seen {
 pub(super) fn stays(what: &str) -> String {
     format!("{what} since you were asked, so it stays where it is; the same command asks again")
 }
+
+/// Why nothing is taken of a session no jar answers for since the user was
+/// asked.
+pub(super) const GONE: &str = "it can't be reached since you were asked, as when it ended or \
+                               another spyc took it; `:attach` lists what runs";
 
 fn counted(n: usize, one: &str) -> String {
     format!("{n} {one}{}", if n == 1 { "" } else { "s" })
@@ -195,6 +203,7 @@ mod tests {
         let asked = seen(Terminal::Unnamed, holds);
         assert_eq!(asked.changed(&asked.clone()), None);
         assert_eq!(asked.changed(&seen(Terminal::Gone, Some((1, 3)))), None);
+        assert!(asked.changed(&seen(Terminal::Gone, Some((2, 2)))).is_some());
         let here = Terminal::Client(Process::of(std::process::id()));
         for now in [
             seen(here, holds),

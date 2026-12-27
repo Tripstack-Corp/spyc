@@ -414,6 +414,97 @@ fn a_yes_takes_no_session_that_has_changed_since() {
     }
 }
 
+/// One that has ended by the `y`, or that a third spyc took, isn't said to stay
+/// where it is.
+#[test]
+fn a_yes_to_a_session_that_has_gone_says_so() {
+    beside_sage(&[1], |app, sage, saved| {
+        for its_jar_goes in [false, true] {
+            sage.attached_by(std::process::id());
+            assert!(attach(app, "tab SAGE").is_some(), "premise: {}", flash(app));
+            let (socket, aside) = (&sage.sockets[0], sage.sockets[0].with_extension("gone"));
+            if its_jar_goes {
+                std::fs::rename(socket, &aside).unwrap();
+            } else {
+                let ended = [("exit", "0".to_string())];
+                sage.says(saved.pid.unwrap(), &ended);
+            }
+            press(app, KeyCode::Char('y'));
+            app.state.flash = None;
+            assert_eq!(landed(app), None);
+            if its_jar_goes {
+                std::fs::rename(&aside, socket).unwrap();
+            }
+            let said = flash(app);
+            assert!(said.contains("can't be reached"), "{its_jar_goes}: {said}");
+            assert!(
+                !said.contains("stays where it is"),
+                "{its_jar_goes}: {said}"
+            );
+            assert_eq!((sage.asked(), tabs_here(app)), (0, 0), "{said}");
+        }
+    });
+}
+
+/// `:attach tab` brings the tabs of one project. A session that has two by the
+/// `y`, though its terminal let it go, stays, and is `:attach project`'s.
+#[test]
+fn a_yes_for_tabs_takes_no_session_that_has_two_projects_since() {
+    beside_sage(&[1, 1], |app, sage, saved| {
+        let both = saved.clone();
+        saved.projects.truncate(1);
+        save_session_durably(saved).unwrap();
+        assert!(attach(app, "tab SAGE").is_some(), "premise: {}", flash(app));
+        sage.unattached("detached");
+        save_session_durably(&both).unwrap();
+        press(app, KeyCode::Char('y'));
+        app.state.flash = None;
+        assert_eq!(landed(app), None);
+        let said = flash(app);
+        assert_eq!((sage.asked(), tabs_here(app)), (0, 0), "{said}");
+        assert!(said.contains("projects or tabs it holds changed"), "{said}");
+        cmd_attach(app, "tab SAGE");
+        assert!(flash(app).contains("holds 2 projects"), "{}", flash(app));
+    });
+}
+
+/// The look reads the session's last save, which can be a moment behind it: a
+/// second project it was let go with opens beside the others, and isn't lost
+/// into the project in view.
+#[test]
+fn a_second_project_a_save_didnt_name_yet_comes_as_a_project() {
+    beside_sage(&[1, 1], |app, sage, saved| {
+        saved.projects.truncate(1);
+        save_session_durably(saved).unwrap();
+        assert!(attach(app, "tab SAGE").is_some(), "premise: {}", flash(app));
+        press(app, KeyCode::Char('y'));
+        assert_eq!(landed(app), None);
+        assert_eq!(sage.asked(), 1, "premise: {}", flash(app));
+        assert_eq!(app.state.open_projects().count(), 3, "{}", flash(app));
+    });
+}
+
+/// `:attach` lists each session as the question has it.
+#[test]
+fn the_list_says_who_has_a_session_as_the_question_does() {
+    beside_sage(&[1], |app, sage, _| {
+        let listed = |app: &mut App| {
+            cmd_attach(app, "");
+            let pager = app.view.project_mut().pager.take().expect("the list");
+            let text = pager.source_yank_text(false);
+            let row = text.lines().find(|l| l.starts_with("SAGE"));
+            row.unwrap_or_else(|| panic!("{text}")).to_string()
+        };
+        assert!(listed(app).contains("attached"), "premise");
+        sage.unattached("silent");
+        assert!(listed(app).contains(" attached "), "{}", listed(app));
+        sage.attached_by(ended_pid());
+        assert!(listed(app).contains(" detached "), "{}", listed(app));
+        sage.unattached("detached");
+        assert!(listed(app).contains(" detached "), "{}", listed(app));
+    });
+}
+
 /// A terminal that let the session go while the question was up closes nothing.
 #[test]
 fn a_yes_holds_once_the_terminal_has_gone() {

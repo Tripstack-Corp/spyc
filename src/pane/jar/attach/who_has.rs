@@ -58,6 +58,17 @@ pub fn terminal(socket: &Path) -> Terminal {
     }
 }
 
+/// Whether no session answers at `socket`: no jar listens there, or it holds only
+/// its spyc's exit. A socket file a cleaner took reads so too, its session
+/// running on (SPYC-TRAP `jar-gone-on-evidence`).
+pub fn unanswered(socket: &Path) -> bool {
+    use super::super::place::{SocketState, socket_state};
+    matches!(
+        socket_state(socket),
+        SocketState::Stale | SocketState::Missing
+    ) || super::ended(socket)
+}
+
 /// [`terminal`], looked at once more unless none has it.
 pub fn settled(socket: &Path) -> Terminal {
     let first = terminal(socket);
