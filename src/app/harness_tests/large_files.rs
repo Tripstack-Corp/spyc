@@ -405,6 +405,16 @@ fn a_closed_file_that_changed_or_went_says_so() {
                 land(app);
                 assert_eq!(pager(app).lines.len(), 20_000);
                 assert_eq!(pager(app).scroll, 14_999, "its place is kept");
+                // The row that says a file is gone is no place in that file.
+                press(app, "q");
+                std::fs::remove_file(of(0)).unwrap();
+                app.dispatch_command("bprev");
+                assert_eq!(flash(app), "buffer ←0 · it can't be read again");
+                press(app, "q");
+                std::fs::write(of(0), numbered(20_000)).unwrap();
+                open(app, &of(0));
+                land(app);
+                assert_eq!(pager(app).scroll, 14_999, "nor is it kept as one");
             },
         );
     });
