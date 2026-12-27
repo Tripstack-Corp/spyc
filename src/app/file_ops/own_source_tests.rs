@@ -6,7 +6,9 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use super::{FileOp, FileOutcome, run_file_op};
-use crate::fs::ops::{copy_selection_to, halfway, move_selection_to};
+#[cfg(target_os = "linux")]
+use crate::fs::ops::halfway;
+use crate::fs::ops::{copy_selection_to, move_selection_to};
 use tempfile::TempDir;
 
 /// What each way of pointing a copy or a move back at its own source leaves. No

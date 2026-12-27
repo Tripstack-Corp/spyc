@@ -492,7 +492,7 @@ fn a_locked_file_is_brought_in_unlocked() {
         for _ in 0..2 {
             chflags("uchg", &locked);
             let (copy, files) = started_of(app, archive, locked.clone());
-            let copied = copy.copy(&files);
+            let copied = copy.copy(&files, &mut Vec::new());
             drop(copy);
             // For the test's folder to be removed, whatever came of it.
             chflags("nouchg", &locked);
