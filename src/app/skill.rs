@@ -308,7 +308,7 @@ mod tests {
                 app.state.mode = Mode::Prompting(Prompt::simple(
                     PromptKind::SkillUpdate {
                         fingerprint: "f".into(),
-                        overwrites_edits: false,
+                        overwrites_edits: true,
                     },
                     "Update it?".to_string(),
                 ));
@@ -327,28 +327,150 @@ mod tests {
         });
     }
 
-    /// A copy in `~/.claude` that Claude Code no longer reads, as
-    /// `CLAUDE_CONFIG_DIR` names another folder, is named and left as it is.
-    #[test]
-    fn a_copy_in_the_old_place_is_named_and_left() {
+    /// The columns of a small terminal's message row.
+    const ROW: usize = 100;
+
+    /// `:skill ARG` and, once its files are done, the message it left, which
+    /// a row of [`ROW`] holds.
+    fn said_to(app: &mut App, arg: &str) -> String {
+        app.view.project_mut().pager = None;
+        app.cmd_skill(arg);
+        app.finish_skill_work("quit");
+        let said = app.flash_text().unwrap_or_default().to_string();
+        assert!(said.chars().count() <= ROW, ":skill {arg} is cut: {said}");
+        said
+    }
+
+    /// What bare `:skill` opens, a paragraph a line.
+    fn opened(app: &mut App) -> Vec<String> {
+        said_to(app, "");
+        let pager = app.view.project().pager.as_ref().expect("a pager");
+        (pager.lines.iter())
+            .map(|line| line.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect()
+    }
+
+    /// An app whose agents' skill folders are under the folder `body` gets.
+    fn with_skills(body: impl FnOnce(&mut App, &std::path::Path)) {
         let tmp = tempfile::tempdir().unwrap();
         crate::state::with_state_root(&tmp.path().join("state"), || {
             let skills = tmp.path().join("skills");
             skill::with_hosts_under(&skills, || {
-                let old = skills.join("old-claude");
-                skill::install_in(&old).unwrap();
-                let mut app = App::test_app(tmp.path().to_path_buf());
-                for arg in ["update", "status", "remove"] {
-                    app.cmd_skill(arg);
-                    app.finish_skill_work("quit");
-                    let said = app.flash_text().unwrap_or_default().to_string();
+                body(&mut App::test_app(tmp.path().to_path_buf()), &skills);
+            });
+        });
+    }
+
+    /// A copy in `~/.claude` that Claude Code no longer reads, as
+    /// `CLAUDE_CONFIG_DIR` names another folder, is told of and left as it is.
+    /// The message says where to read more, and `:skill` has the folder and
+    /// the reason.
+    #[test]
+    fn a_copy_in_the_old_place_is_named_and_left() {
+        with_skills(|app, skills| {
+            let old = skills.join("old-claude");
+            skill::install_in(&old).unwrap();
+            for arg in ["update", "remove"] {
+                let said = said_to(app, arg);
+                assert!(
+                    said.contains("an old copy") && said.ends_with("`:skill`"),
+                    ":skill {arg}: {said}"
+                );
+                assert!(old.join("SKILL.md").is_file(), ":skill {arg} took it");
+            }
+            let lines = opened(app);
+            let line = lines
+                .iter()
+                .find(|line| line.contains(&old.display().to_string()))
+                .unwrap_or_else(|| panic!("{lines:?}"));
+            assert!(line.contains("CLAUDE_CONFIG_DIR"), "{line}");
+        });
+    }
+
+    /// A `spyc` skill of the user's own, and one of spyc's they edited, are
+    /// neither replaced nor removed until they say `replace`. The other
+    /// agents' are, and `:skill` says whose is what and what to do.
+    #[test]
+    fn a_skill_of_the_users_own_is_kept_until_they_say_replace() {
+        for edited in [false, true] {
+            with_skills(|app, skills| {
+                let (own, agy) = (skills.join("claude"), skills.join("agy"));
+                if edited {
+                    skill::install_in(&own).unwrap();
+                } else {
+                    std::fs::create_dir_all(&own).unwrap();
+                }
+                let words = || std::fs::read_to_string(own.join("SKILL.md")).unwrap();
+                std::fs::write(own.join("SKILL.md"), "my own words").unwrap();
+
+                for (arg, theirs) in [("update", true), ("remove", false)] {
+                    let said = said_to(app, arg);
+                    assert_eq!(words(), "my own words", ":skill {arg}: {said}");
+                    assert_eq!(agy.join("SKILL.md").exists(), theirs, "{said}");
                     assert!(
-                        said.contains(&old.display().to_string()),
+                        said.contains("kept claude's") && said.ends_with("`:skill`"),
                         ":skill {arg}: {said}"
                     );
-                    assert!(old.join("SKILL.md").is_file(), ":skill {arg} took it");
                 }
+
+                let lines = opened(app);
+                let of_it = |words: &str| {
+                    let named = |l: &&String| l.contains(&own.display().to_string());
+                    lines.iter().filter(named).any(|l| l.contains(words))
+                };
+                let whose = if edited { "EDITED" } else { "not spyc's" };
+                assert!(of_it(whose), "{lines:?}");
+                assert!(of_it("`:skill update replace`"), "{lines:?}");
+
+                said_to(app, "update replace");
+                assert!(up_to_date(), "replace");
             });
+        }
+    }
+
+    /// `:skill remove` takes the files spyc wrote. Notes the user keeps beside
+    /// them stay, and don't stand in the way of the next install.
+    #[test]
+    fn notes_beside_spycs_files_outlive_them() {
+        with_skills(|app, skills| {
+            said_to(app, "update");
+            let note = skills.join("claude/references/mine.md");
+            std::fs::write(&note, "a note").unwrap();
+            let said = said_to(app, "remove");
+            assert_eq!(std::fs::read_to_string(&note).unwrap_or_default(), "a note");
+            assert!(said.contains("your notes stay"), "{said}");
+            assert!(!skills.join("claude/SKILL.md").exists(), "{said}");
+            assert!(!skills.join("claude/references/git.md").exists(), "{said}");
+            assert!(!skills.join("agy").exists(), "an empty folder goes: {said}");
+            assert_eq!(said_to(app, "remove"), "spyc skill was not installed");
+
+            said_to(app, "update");
+            assert!(up_to_date(), "installed again beside the note");
+            assert_eq!(std::fs::read_to_string(&note).unwrap(), "a note");
+        });
+    }
+
+    /// The startup offer that didn't say there are edits doesn't replace any.
+    #[test]
+    fn an_offer_that_named_no_edits_replaces_none() {
+        with_skills(|app, skills| {
+            said_to(app, "update");
+            let file = skills.join("claude/SKILL.md");
+            std::fs::write(&file, "my edit").unwrap();
+            for (overwrites_edits, after) in [(false, true), (true, false)] {
+                app.state.mode = Mode::Prompting(Prompt::simple(
+                    PromptKind::SkillUpdate {
+                        fingerprint: "f".into(),
+                        overwrites_edits,
+                    },
+                    "Update it?".to_string(),
+                ));
+                let y = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE);
+                let _ = app.handle_key(y).unwrap();
+                app.finish_skill_work("quit");
+                let kept = std::fs::read_to_string(&file).unwrap() == "my edit";
+                assert_eq!(kept, after, "{overwrites_edits}: {:?}", app.flash_text());
+            }
         });
     }
 

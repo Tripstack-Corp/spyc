@@ -74,3 +74,61 @@ fn claudes_copy_goes_to_its_configuration_folder() {
         "its own copy is named as left: {said}"
     );
 }
+
+/// A `spyc` skill the user wrote, and one of spyc's that they edited, stay as
+/// they are, whichever agent's; the others are installed.
+#[test]
+fn a_skill_of_the_users_own_is_kept_and_named() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    let config = root.join("cfg");
+    let own = config.join("skills/spyc");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("SKILL.md"), "my own words").unwrap();
+
+    let said = install(&root, Some(&config));
+    let codex = root.join("home/.codex/skills/spyc");
+    assert!(codex.join("references/git.md").is_file(), "{said}");
+    std::fs::write(codex.join("references/git.md"), "my edit").unwrap();
+
+    let again = install(&root, Some(&config));
+    for (dir, file, words, said) in [
+        (&own, "SKILL.md", "my own words", &said),
+        (&codex, "references/git.md", "my edit", &again),
+    ] {
+        let kept = std::fs::read_to_string(dir.join(file)).unwrap();
+        assert_eq!(kept, words, "{said}");
+        let line = said
+            .lines()
+            .find(|line| line.contains(&dir.display().to_string()))
+            .unwrap_or_else(|| panic!("{dir:?} isn't named: {said}"));
+        assert!(
+            line.contains("leaves it as it is") && line.contains(":skill update replace"),
+            "{line}"
+        );
+    }
+    assert!(!own.join("references").exists(), "nothing is put beside it");
+}
+
+/// A `CLAUDE_CONFIG_DIR` that isn't absolute names no one folder: that is said
+/// as why there is no copy for Claude Code, and why an older one is left.
+#[test]
+fn a_relative_configuration_folder_is_named_as_the_reason() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    install(&root, None);
+    let said = install(&root, Some(Path::new("cfg")));
+    assert!(!root.join("cfg").exists(), "{said}");
+    let why = "CLAUDE_CONFIG_DIR isn't an absolute path";
+    assert!(
+        said.lines()
+            .any(|line| line.starts_with("claude: ") && line.contains(why)),
+        "{said}"
+    );
+    let left = root.join("home/.claude/skills/spyc").display().to_string();
+    assert!(
+        said.lines()
+            .any(|line| line.contains(&left) && line.contains(why)),
+        "{said}"
+    );
+}
