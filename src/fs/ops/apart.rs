@@ -395,7 +395,7 @@ fn new_mark(at: &Path) -> io::Result<File> {
     options.open(at.join(MARK))
 }
 
-fn what_a_mark_says() -> Vec<u8> {
+pub(super) fn what_a_mark_says() -> Vec<u8> {
     let machine = rustix::system::uname();
     [b"spyc on ", machine.nodename().to_bytes(), b"\n"].concat()
 }

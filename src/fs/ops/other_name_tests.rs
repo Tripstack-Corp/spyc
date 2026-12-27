@@ -7,7 +7,7 @@ use super::*;
 use tempfile::tempdir;
 
 /// Each way to bring one: by `c`, by `M` and by an `M` to another disk.
-fn ways() -> [(&'static str, Brings); 3] {
+pub(super) fn ways() -> [(&'static str, Brings); 3] {
     fn far(sources: &[&Path], to: &Path) -> io::Result<()> {
         let mut copies = Copies::of(sources, Apart::default(), "move");
         for src in sources {

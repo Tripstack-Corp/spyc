@@ -812,6 +812,8 @@ mod any_tree_tests;
 #[cfg(test)]
 mod apart_tests;
 #[cfg(test)]
+mod disk_tests;
+#[cfg(test)]
 mod ending_tests;
 #[cfg(test)]
 mod given_tests;
