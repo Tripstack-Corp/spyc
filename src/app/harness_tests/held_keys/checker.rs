@@ -372,10 +372,20 @@ impl World {
     }
 
     /// What `id`'s program read, once it ran. A `^c` reads the same however the
-    /// program had it.
+    /// program had it, and so does a `/resume` whose Enter was sent again: that
+    /// shows as unsent while the terminal, not raw yet, echoes it.
     fn read(&self, id: &str) -> Option<String> {
         let read = std::fs::read(self.dir.join(format!("out.{}", self.tabs[id].pid?))).ok()?;
-        Some(String::from_utf8_lossy(&read).replace("\x1b[99;5u", "\x03"))
+        let read = String::from_utf8_lossy(&read).replace("\x1b[99;5u", "\x03");
+        let Some(after) = read.strip_prefix("/resume sid") else {
+            return Some(read);
+        };
+        let rest = after.trim_start_matches(['\r', '\n']);
+        let enters = after.len() - rest.len();
+        let most = 1 + usize::from(crate::app::RESTORE_RESUME_VERIFY_RETRIES);
+        assert!(enters <= most, "{id} read {read:?}\n{}", self.log);
+        let enter = if enters == 0 { "" } else { "\r" };
+        Some(format!("/resume sid{enter}{rest}"))
     }
 
     /// What the jars and programs have made, by name.
