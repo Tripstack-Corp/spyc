@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use super::state::{ProjectId, Side};
 use super::{App, Config, FlashKind, IgnoreMasks, Theme, UserKeymap};
+use crate::config::AgentHudKnown;
 
 mod settle;
 pub(super) use settle::ConfigReads;
@@ -109,7 +110,10 @@ impl App {
                 }
             }
             Err(e) => {
-                project.config.pane.agent_hud_doubt.unread = true;
+                let home = Config::agent_hud_of_home();
+                if project.config.pane.agent_hud_unread(home) {
+                    self.home_agent_hud_edited();
+                }
                 self.state.flash_error(format!("config error: {e:#}"));
             }
         }
@@ -215,16 +219,25 @@ impl App {
             before.pane.agent_hud,
             before.ignore_masks == new_config.ignore_masks,
         );
-        let users_hud_edited = before.pane.agent_hud_home != new_config.pane.agent_hud_home;
-        if !moved && !before.pane.agent_hud_doubt.untold {
+        let doubt = before.pane.agent_hud_doubt;
+        let users_hud_edited = doubt.home != AgentHudKnown::Untold
+            && before.pane.agent_hud_home != new_config.pane.agent_hud_home;
+        if !moved {
             if users_hud_edited {
                 self.home_agent_hud_edited();
             }
-            self.state
-                .active_project_mut()
-                .pane
-                .agent_hud
-                .config_reloaded(before_hud, new_config.pane.agent_hud);
+            let hud = &mut self.state.active_project_mut().pane.agent_hud;
+            if doubt.files != AgentHudKnown::Untold {
+                hud.config_reloaded(before_hud, new_config.pane.agent_hud);
+            }
+            // The edit is the newer word too where a file of the project's own
+            // was broken as the mode was said, or as the home file was edited.
+            if hud.choice.is_some()
+                && (users_hud_edited || doubt.home_edited)
+                && !self.own_file_may_name_agent_hud()
+            {
+                self.state.active_project_mut().pane.agent_hud.choice = None;
+            }
         }
         self.state.active_project_mut().config = new_config;
         if !(moved && same_masks) {
@@ -235,6 +248,13 @@ impl App {
             }
         }
         warnings
+    }
+
+    fn own_file_may_name_agent_hud(&self) -> bool {
+        let project = self.state.active_project();
+        let files = crate::config::project_file::scan();
+        let anchor = project.config_inputs().1;
+        crate::config::project_file::may_name_agent_hud(&files, &anchor, &project.label())
     }
 
     /// `~/.spycrc.toml`'s own `agent_hud` was edited, a newer word than what

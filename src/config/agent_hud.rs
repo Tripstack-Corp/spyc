@@ -71,26 +71,83 @@ pub(super) fn named_in(path: &Path) -> Result<Option<AgentHudMode>, Untold> {
     mode.map(Some).ok_or(Untold)
 }
 
-/// Whether `agent_hud_home` is what `~/.spycrc.toml` says.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Doubt {
-    /// The file couldn't be loaded, and which mode it means can't be told, so
-    /// what it says once it is whole is no edit.
-    pub untold: bool,
+/// How far a mode a config holds is what its files say.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AgentHudKnown {
+    /// It is what the last read found.
+    #[default]
+    Read,
     /// A read since failed, so it may be out of date: `:agent hud` said now is
     /// newer than what the next whole read brings.
-    pub unread: bool,
+    Unread,
+    /// So it was said, or no read ever told: what the next whole read brings is
+    /// no edit.
+    Untold,
+}
+
+impl AgentHudKnown {
+    fn failed(&mut self) {
+        if *self == Self::Read {
+            *self = Self::Unread;
+        }
+    }
+
+    fn said(&mut self) {
+        if *self == Self::Unread {
+            *self = Self::Untold;
+        }
+    }
+}
+
+/// What may be newer than the modes a config holds.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Doubt {
+    /// Of `agent_hud`, which a read of all the project's files tells.
+    pub files: AgentHudKnown,
+    /// Of `agent_hud_home`, which `~/.spycrc.toml` tells alone.
+    pub home: AgentHudKnown,
+    /// `~/.spycrc.toml`'s mode was edited while another file kept the project
+    /// from a whole read, and `:agent hud` not said since.
+    pub home_edited: bool,
+}
+
+impl Doubt {
+    /// `:agent hud` was said.
+    pub fn said(&mut self) {
+        self.files.said();
+        self.home.said();
+        self.home_edited = false;
+    }
 }
 
 impl super::PaneConfig {
     /// Where the home file didn't tell its mode, go by the one it gave
     /// `beside`, the config of a project open already.
     pub fn agent_hud_as_beside(&mut self, beside: &Self) {
-        if self.agent_hud_doubt.untold && !beside.agent_hud_doubt.untold {
-            self.agent_hud_doubt.untold = false;
+        if self.agent_hud_doubt.home == AgentHudKnown::Untold
+            && beside.agent_hud_doubt.home != AgentHudKnown::Untold
+        {
+            self.agent_hud_doubt.files = AgentHudKnown::Unread;
+            self.agent_hud_doubt.home = AgentHudKnown::Unread;
             self.agent_hud_home = beside.agent_hud_home;
             self.agent_hud = self.agent_hud.or(beside.agent_hud_home);
         }
+    }
+
+    /// A read of the project's files failed. `home` is the mode the home file
+    /// names, an error when it can't be loaded. Whether that is an edit of it.
+    pub fn agent_hud_unread(&mut self, home: anyhow::Result<Option<AgentHudMode>>) -> bool {
+        let doubt = &mut self.agent_hud_doubt;
+        doubt.files.failed();
+        let Ok(named) = home else {
+            doubt.home.failed();
+            return false;
+        };
+        let edited = doubt.home != AgentHudKnown::Untold && named != self.agent_hud_home;
+        doubt.home = AgentHudKnown::Read;
+        doubt.home_edited |= edited;
+        self.agent_hud_home = named;
+        edited
     }
 }
 

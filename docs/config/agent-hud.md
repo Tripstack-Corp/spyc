@@ -41,8 +41,8 @@ still takes the file's `agent_hud`, so a strip turned off stays off. It can't
 where the file isn't valid TOML. While spyc runs, a file with a mistake in it
 changes nothing: each project keeps the mode it had, one you open meanwhile
 takes the same, and what you said with `:agent hud` holds once the mistake is
-mended. A project you closed and open again follows an edit of `agent_hud` in
-`~/.spycrc.toml` made since, as the open ones do.
+mended, unless you edited `agent_hud` in `~/.spycrc.toml` after saying it. A
+project you closed and open again follows such an edit, as the open ones do.
 
 Compact uses two rows below the child, under a dim rule: the activity row and
 the usage row. Full adds the tools row and the mode row, for four. Every agent

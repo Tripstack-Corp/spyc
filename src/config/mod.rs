@@ -23,7 +23,7 @@ pub mod remote;
 pub const DEFAULT_TEMPLATE: &str = include_str!("default.spycrc.toml");
 
 mod agent_hud;
-pub use agent_hud::{AgentHudMode, AgentHudResets, HUD_STALE_AFTER_SECS};
+pub use agent_hud::{AgentHudKnown, AgentHudMode, AgentHudResets, HUD_STALE_AFTER_SECS};
 mod ui;
 pub use ui::{MenuHints, UiConfig};
 
