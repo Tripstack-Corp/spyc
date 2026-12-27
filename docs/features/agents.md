@@ -215,7 +215,8 @@ too, or from the start directory.
   need them.
 - What is uncommitted or untracked goes to the graveyard first, as
   `<worktree>-<timestamp>`, so you can get it back.
-- The branch goes only if it is merged.
+- The branch goes only if it is merged. It also stays if you are browsing in that
+  worktree at the time.
 - A claimed worktree is refused.
 - A column that shows it goes to `PROJECT_HOME`.
 - If a program still writes there, such as a build into `target/`, some files can be left,
@@ -256,7 +257,8 @@ they look in `PROJECT_HOME`, or else in the column's directory. They leave out w
 - **`git_diff([cached], [unstaged], [base], [paths])`** gives a diff, for the whole worktree
   or only for `paths`. An agent uses it to review its own changes before it commits:
   - by default, everything that differs from the last commit, new files too (`gd`)
-  - with `cached:true`, what is staged (`gD`)
+  - with `cached:true`, what is staged (`gD`), but only in the directory you are in and below
+    it, even with `root` or `paths`. Press `gw` first, to go to the top of the worktree.
   - with `unstaged:true`, what changed since it was staged (`gu`)
   - with `base:"main"`, everything the branch changed since it left `main`, committed or not
     (`gm` and `:diff`)
