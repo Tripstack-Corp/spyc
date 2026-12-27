@@ -725,15 +725,34 @@ pub fn archive_ancestor(
     None
 }
 
+/// The files and folders `effect` takes from where they are, by a move, a rename or a
+/// removal, on disk or in an archive.
+pub fn taken_away(effect: &Effect) -> Vec<&Path> {
+    match effect {
+        Effect::FileOp(FileOp::Move { paths, .. })
+        | Effect::Graveyard(super::graveyard_ops::GraveyardOp::Archive { paths }) => {
+            paths.iter().map(PathBuf::as_path).collect()
+        }
+        Effect::FileOp(FileOp::RenameEach {
+            pairs,
+            is_move: true,
+        }) => pairs.iter().map(|(src, _)| src.as_path()).collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// The mounted archive *files* among `paths`, when the op would move or remove
-/// them — a container going away has to take its mount with it.
+/// them, and each one mounted inside those: a container going away has to take
+/// its mount with it, and one inside is read from it and written into it.
 ///
 /// `None` when nothing in `paths` is a mount root, which is the common case.
 fn takes_container(paths: &[PathBuf], mounts: &Mounts) -> Option<Verdict> {
-    let archives: Vec<PathBuf> = paths
+    let taken: Vec<&PathBuf> = paths.iter().filter(|p| mounts.get(p).is_some()).collect();
+    let archives: Vec<PathBuf> = mounts
         .iter()
-        .filter(|p| mounts.get(p).is_some())
-        .cloned()
+        .map(ArchiveMount::archive)
+        .filter(|at| taken.iter().any(|p| at.starts_with(p)))
+        .map(Path::to_path_buf)
         .collect();
     if archives.is_empty() {
         return None;

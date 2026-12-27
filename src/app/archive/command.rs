@@ -82,10 +82,26 @@ impl App {
         out
     }
 
-    /// Whether an archive is mounted inside `archive`, saying which when one is:
-    /// it reads from a staged copy in `archive`'s tree, which unmounting
-    /// `archive`, or the re-read a write of it ends with, deletes.
+    /// Whether an archive inside `archive` is being read, saying so when one is.
+    pub(super) fn refuse_while_read_inside(&mut self, archive: &Path) -> bool {
+        let mount = self.state.mounts.get(archive);
+        if !mount.is_some_and(|m| self.is_reading_in(&m.staging_root)) {
+            return false;
+        }
+        self.state.flash_error(format!(
+            "archive: one inside {} is being read — try again once it has opened",
+            display_name(archive)
+        ));
+        true
+    }
+
+    /// Whether an archive is mounted or being read inside `archive`, saying which
+    /// when one is: it reads from a staged copy in `archive`'s tree, which
+    /// unmounting `archive`, or the re-read a write of it ends with, deletes.
     fn refuse_mounted_inside(&mut self, archive: &Path) -> bool {
+        if self.refuse_while_read_inside(archive) {
+            return true;
+        }
         let Some(staging) = self
             .state
             .mounts

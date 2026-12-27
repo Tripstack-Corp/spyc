@@ -6,9 +6,9 @@
 use std::path::{Path, PathBuf};
 
 use super::edits::let_changes_go;
-use super::{archive_ancestor_of, display_name};
+use super::{archive_ancestor_of, display_name, set_aside};
 use crate::app::archive_ops::{ArchiveOp, MaterializeThen, Unread};
-use crate::app::archive_route::{PendingChange, rewrite_paths, told_of_unread};
+use crate::app::archive_route::{PendingChange, rewrite_paths, taken_away, told_of_unread};
 use crate::app::state::worked_on::WorkedOn;
 use crate::app::{App, Effect};
 use crate::archive::read::print::Origin;
@@ -92,6 +92,9 @@ impl App {
     /// The member/container screen proper: [`route_archive_effect`]'s verdict.
     fn screen_mount_paths(&mut self, effect: Effect) -> Option<Effect> {
         use crate::app::archive_route::{ArchiveSink, route_archive_effect};
+        if self.refuse_taking_changes(&effect) {
+            return None;
+        }
         let staged_check = |p: &Path| {
             self.state
                 .mounts
@@ -129,26 +132,13 @@ impl App {
             ArchiveSink::Materialize { members, then } => {
                 self.extraction_effect(&members, MaterializeThen::Retry(then))
             }
-            // The archive file itself is going away. Its mount has to go with it,
-            // but not its unwritten changes: those would vanish with nothing to
-            // put them back into, so say so instead.
+            // The archive file itself is going away, and its mount has to go with it.
             ArchiveSink::UnmountFirst { archives, effect } => {
-                self.scan_archive_edits();
-                if let Some(dirty) = archives.iter().find(|a| self.mount_is_dirty(a)) {
-                    self.state.flash_error(format!(
-                        "{}: unwritten changes — :archive write or :archive discard first",
-                        display_name(dirty)
-                    ));
+                if !self.unmount_taken(&archives) {
                     return None;
                 }
-                for archive in &archives {
-                    if let Some(staging) = self.state.mounts.remove(archive) {
-                        // Cleaning it is an effect, and the one effect this
-                        // returns is the user's — teardown collects it.
-                        self.state.mounts.defer_cleanup(staging);
-                    }
-                }
-                Some(*effect)
+                // One open in another archive is now a plain member of it.
+                self.screen_mount_paths(*effect)
             }
             ArchiveSink::Record(changes) => {
                 if !self.refuse_changes_while_written(&changes) {
@@ -178,6 +168,46 @@ impl App {
                 Some(*effect)
             }
         }
+    }
+
+    /// Whether `effect` takes away an archive with unwritten changes, or a folder or
+    /// an archive one is in, saying so when it does: the changes would have nothing
+    /// to be written into. The innermost is named, which has to be written first.
+    fn refuse_taking_changes(&mut self, effect: &Effect) -> bool {
+        let taken = taken_away(effect);
+        let goes = |at: &Path| taken.iter().any(|p| at.starts_with(p));
+        if !self.state.mounts.iter().any(|m| goes(m.archive())) {
+            return false;
+        }
+        self.scan_archive_edits();
+        let changed = (self.state.mounts.iter())
+            .filter(|m| goes(m.archive()) && self.mount_is_dirty(m.archive()))
+            .max_by_key(|m| m.depth)
+            .map(|m| display_name(m.archive()));
+        let Some(changed) = changed else {
+            return false;
+        };
+        self.state.flash_error(format!(
+            "{changed}: unwritten changes — :archive write or :archive discard first"
+        ));
+        true
+    }
+
+    /// Drop the mounts of `archives`, none of which has changes. Returns false, saying
+    /// so, while one inside them is being read: it would open without its outer one.
+    fn unmount_taken(&mut self, archives: &[PathBuf]) -> bool {
+        if archives.iter().any(|at| self.refuse_while_read_inside(at)) {
+            return false;
+        }
+        for archive in archives {
+            // Cleaning its tree is an effect, and the one effect the screen returns is
+            // the user's: teardown collects it. It is moved aside until then, since
+            // another archive opened at this path stages at the same place.
+            if let Some(aside) = self.state.mounts.remove(archive).and_then(set_aside) {
+                self.state.mounts.defer_cleanup(aside);
+            }
+        }
+        true
     }
 
     /// The extraction op for a batch of members, to run in place of the effect

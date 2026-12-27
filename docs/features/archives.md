@@ -318,7 +318,8 @@ real file first. So each level needs disk space for a full copy of that archive.
 
 - Writing the inner archive makes a pending change in the outer one. spyc says so,
   and `:archive write` there puts it back.
-- You can write the outer archive only once the inner one is unmounted.
+- You can write the outer archive only once the inner one is unmounted. While spyc
+  reads an inner one, it doesn't write, unmount, move or delete the outer one.
 - If the inner archive is a symlink, the one you write takes the link's place in
   the outer archive. The file the link led to isn't changed.
 
@@ -368,8 +369,10 @@ change. It doesn't open a member over 256 MiB in an editor.
 In the directory where it lives, you can yank, copy, rename or delete `pkg.zip`
 like any other file, mounted or not.
 
-Deleting or moving a mounted archive unmounts it too. spyc refuses that while the
-archive has pending changes, which would have nowhere to go.
+Deleting or moving a mounted archive unmounts it too, with each archive inside it.
+spyc refuses that while one of them has pending changes, which would have nowhere to
+go, and names it. It also refuses to delete or move a folder that holds an archive with
+pending changes.
 
 ## The `:archive` commands
 
