@@ -255,6 +255,8 @@ struct Named {
     before: std::sync::Mutex<Vec<String>>,
     /// What the tab had before the start, which the start goes by.
     goes_by: std::sync::OnceLock<Earlier>,
+    /// Set when the start takes the tab's program back or starts nothing.
+    only_back: std::sync::OnceLock<()>,
     /// What the start left, for the tab's saves to name, and its jar's socket.
     left: std::sync::OnceLock<(LeftToEnd, PathBuf)>,
 }
@@ -363,6 +365,11 @@ impl Forget {
     /// The start goes by `earlier`, what the tab had before it.
     pub fn goes_by(&self, earlier: Earlier) {
         let _ = self.0.2.goes_by.set(earlier);
+    }
+
+    /// The start takes the tab's program back from its jar, or starts nothing.
+    pub fn takes_back_only(&self) {
+        let _ = self.0.2.only_back.set(());
     }
 
     /// What the tab had, while its start has begun nothing in its place: what
@@ -484,11 +491,16 @@ impl super::Pane {
     /// What a save of this tab says of its program (#1869): one step with
     /// the jar fields saved beside it. A start in flight is saved as one,
     /// the program it replaces told to end or not, the start's own jar not
-    /// yet confirmed.
+    /// yet confirmed. One that only takes the program back is no start: the
+    /// program still has that tab, and a handover starts nothing in its place
+    /// (SPYC-TRAP `handover-starts-no-ended-tab`).
     pub fn program_state(&self) -> SavedProgramState {
         let earlier = self.earlier();
         let told = earlier.told();
+        let only_back = self.host.forget.0.2.only_back.get().is_some();
         match earlier {
+            Earlier::Starting { .. } if only_back && told => SavedProgramState::ToldToEnd,
+            Earlier::Starting { .. } if only_back => SavedProgramState::Running,
             Earlier::Starting { .. } if told => SavedProgramState::StartingTold,
             Earlier::Starting { .. } => SavedProgramState::Starting,
             Earlier::None | Earlier::Ended => SavedProgramState::Ended,

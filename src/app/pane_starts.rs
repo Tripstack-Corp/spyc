@@ -649,6 +649,9 @@ impl App {
                 .asks(socket.clone().unwrap_or_else(|| self.own_socket(tab)));
             launch.forget.goes_by(launch.earlier);
         }
+        if taking.only_takes_back() {
+            launch.forget.takes_back_only();
+        }
         // The jar as the record names it, or as the replaced tab's own
         // connection reaches it, read as the restart takes that connection
         // over: the stand-in names it, so a restart in its place finds the jar

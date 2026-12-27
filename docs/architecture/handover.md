@@ -57,7 +57,11 @@ restore after a quit starts again what a signal ended (`quit_ended.rs`), and no
 quit sent this one. A jar that still holds an ended program tells its exit and
 shows its last screen; the save has neither, so a tab saved ended shows none. A
 tab caught as it started, a `^a R` still ending the program before it included,
-comes back as after a quit: the person asked for that start. One saved
+comes back as after a quit: the person asked for that start. One only being
+taken back from its jar, its lease lapsed or an earlier handover not yet done
+with it, is no start (`Taking::only_takes_back`): it is saved `running`, or
+`told_to_end`. A restore after a quit or a crash still under way is one, since
+it starts what has ended. One saved
 `told_to_end` has no start under way: its start failed, or its `^a R` was
 refused, and said so.
 
