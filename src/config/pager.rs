@@ -16,7 +16,7 @@ pub struct PagerConfig {
     /// Whether a markdown file opens with its outline beside it. Default on;
     /// `O` shows and hides it.
     pub outline: bool,
-    /// How wide the outline is, in percent of the pager. Default 15; from 5 to
+    /// How wide the outline is, in percent of the pager. Default 30; from 5 to
     /// 60, and never under 24 columns.
     pub outline_width: u16,
 }

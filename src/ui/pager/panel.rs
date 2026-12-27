@@ -31,7 +31,7 @@ pub const TEXT_KEEPS: u16 = 60;
 
 /// How wide the outline is where nothing says otherwise, in percent of the
 /// pager.
-pub const PERCENT: u16 = 15;
+pub const PERCENT: u16 = 30;
 
 /// Whether the outline shows and how wide: by the config, until the user says
 /// otherwise.
