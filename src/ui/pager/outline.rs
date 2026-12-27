@@ -111,7 +111,11 @@ impl PagerView {
         let rows: Vec<usize> = fold
             .headings
             .iter()
-            .filter_map(|h| self.folded_row(h.line))
+            .filter_map(|h| {
+                #[cfg(test)]
+                outline::looked_at::add(1);
+                self.folded_row(h.line)
+            })
             .collect();
         let target = if forward {
             rows.into_iter().find(|&r| r > top)
@@ -141,7 +145,11 @@ impl PagerView {
         if self.md_kept.is_empty() {
             return Some(line);
         }
-        self.md_kept.iter().position(|&k| k == line)
+        self.md_kept.iter().position(|&k| {
+            #[cfg(test)]
+            outline::looked_at::add(1);
+            k == line
+        })
     }
 
     /// The heading the viewport currently sits in, in outline indices.

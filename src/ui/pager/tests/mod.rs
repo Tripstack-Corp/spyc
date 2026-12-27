@@ -13,6 +13,7 @@ mod above;
 mod below;
 mod hidden;
 mod hits;
+mod outline_cost;
 mod scroll_cost;
 mod selection;
 mod selection_render;

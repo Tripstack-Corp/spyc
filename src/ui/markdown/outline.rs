@@ -27,6 +27,28 @@ pub struct Heading {
     pub text: String,
 }
 
+/// How many headings and kept lines the outline has looked at, for the tests
+/// that hold a key to a few of them however long the file is.
+#[cfg(test)]
+pub mod looked_at {
+    use std::cell::Cell;
+
+    thread_local! {
+        static LOOKED_AT: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub fn add(n: usize) {
+        LOOKED_AT.with(|l| l.set(l.get() + n));
+    }
+
+    /// How many `f` looks at.
+    pub fn during(f: impl FnOnce()) -> usize {
+        LOOKED_AT.with(|l| l.set(0));
+        f();
+        LOOKED_AT.with(Cell::get)
+    }
+}
+
 /// The result of applying a fold set to a rendered document.
 pub struct Folded {
     pub lines: Vec<Line<'static>>,
@@ -58,7 +80,11 @@ pub fn section_body(headings: &[Heading], i: usize, total_lines: usize) -> std::
 /// `None` only for a line above the first heading (a preamble, or front
 /// matter), which belongs to no section and therefore cannot be folded.
 pub fn heading_at_or_above(headings: &[Heading], line: usize) -> Option<usize> {
-    headings.iter().rposition(|h| h.line <= line)
+    headings.iter().rposition(|h| {
+        #[cfg(test)]
+        looked_at::add(1);
+        h.line <= line
+    })
 }
 
 /// Rebuild `full` with every folded section's body removed.
