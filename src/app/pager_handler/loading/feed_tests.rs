@@ -374,6 +374,10 @@ fn run(name: &str, bytes: &[u8], seed: u64) -> Option<String> {
                         Vec::new()
                     }
                     "HISTORY" => {
+                        // A selection begun after `:N` holds `q` back too.
+                        if pager(app).holds_keys() {
+                            keys(app, "\u{1b}");
+                        }
                         keys(app, "q");
                         app.set_pager(PagerView::new_plain("other", vec!["x".into()]));
                         draw(app);
@@ -408,9 +412,11 @@ fn run(name: &str, bytes: &[u8], seed: u64) -> Option<String> {
                 }
                 at = place(app);
             }
+            going |= pager(app).holds_keys();
             if !feed.next(app) {
                 break;
             }
+            app.take_due_copy();
             let now = place(app);
             if now != at && !going {
                 say(

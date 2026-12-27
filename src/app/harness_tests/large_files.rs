@@ -386,17 +386,17 @@ fn a_closed_file_that_changed_or_went_says_so() {
                 std::fs::write(of(1), numbered(17_000)).unwrap();
                 std::fs::remove_file(of(0)).unwrap();
                 app.dispatch_command("bprev");
+                land(app);
                 assert_eq!(
                     flash(app),
                     "buffer ←1 · the file has changed since it was closed"
                 );
-                land(app);
                 assert_eq!(
                     (pager(app).lines.len(), pager(app).scroll),
                     (17_000, 14_999)
                 );
                 app.dispatch_command("bprev");
-                draw(app);
+                land(app);
                 assert_eq!(flash(app), "buffer ←0 →1 · it can't be read again");
                 assert!(text_of(pager(app), 1).starts_with("[its text is gone"));
                 std::fs::write(of(0), numbered(20_000)).unwrap();
@@ -409,6 +409,7 @@ fn a_closed_file_that_changed_or_went_says_so() {
                 press(app, "q");
                 std::fs::remove_file(of(0)).unwrap();
                 app.dispatch_command("bprev");
+                land(app);
                 assert_eq!(flash(app), "buffer ←0 · it can't be read again");
                 press(app, "q");
                 std::fs::write(of(0), numbered(20_000)).unwrap();
