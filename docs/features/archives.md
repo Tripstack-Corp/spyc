@@ -65,10 +65,14 @@ the full list:
 - unsafe member paths, such as `../…`, or one that claims spyc's own `.spyc`
   directory
 - symlinks that point out of the archive, in a compressed tar
-- duplicate names, in a tar
+- duplicate names: spyc shows the last member of that name, the one an extraction
+  would leave
 - names that differ only by case or by how an accent is composed (each is still its
   own file)
 - encrypted members
+- damaged members. A `.tar` that is damaged part of the way, or cut short, is
+  listed up to that place. spyc doesn't open a damaged `.tar.gz` or `.tar.zst`.
+- data that belongs to no member, such as a second archive joined to the first
 - an index that spyc cut short because it reached its limit
 
 ## Read a member
@@ -88,6 +92,26 @@ the full list:
 - `:filetype` and `L` report on members.
 
 Each of these extracts what it needs first, and nothing else.
+
+If some members can't be read, the others are still yanked. spyc says how many
+weren't, names the first and says why.
+
+### Copy a folder
+
+`c` on a folder, or with several rows picked, copies everything the archive lists
+there, as it is now:
+
+- a member you edited comes with your edit
+- a member you renamed comes under its new name
+- a file you brought in comes too
+- a member you removed doesn't
+
+`y` takes files only.
+
+If a member can't come, such as an encrypted one or one with an unsafe name, spyc
+copies the rest. It names what it didn't copy: `1 of 12 files not copied:
+in/key.txt (encrypted or unsupported compression)`. When the archive is damaged,
+or spyc cut its index short, spyc says that some of the folder may be missing.
 
 The inventory remembers a yanked member by its path inside the archive, such as
 `pkg.zip/src/main.rs`. So the member's row shows as taken, and yanking it again
@@ -146,8 +170,9 @@ pending. What it was to replace stays as it was.
 
 `:archive write` replaces the archive:
 
-1. spyc makes the new archive. It carries members you haven't touched across
-   without compressing them again.
+1. spyc makes the new archive. It carries members you haven't touched across as
+   they are stored, with their comments, owners and other details, in the order
+   they had. In a zip, none is compressed again.
 2. It reads the new archive back to check it.
 3. It renames the new archive over the original.
 
@@ -165,7 +190,7 @@ rename. What was written isn't pending any more.
 You can write or discard changes from outside the archive too. spyc takes the
 archive under the cursor if it has changes, which is when its row shows `~`.
 Otherwise it takes the only archive with changes. When several have changes, it
-doesn't guess.
+doesn't guess: it names them, and you put the cursor on the one you mean.
 
 ### While a write runs
 
@@ -246,12 +271,15 @@ itself, spyc reads and writes it as before.
 
 spyc doesn't write an archive when that would lose a member. These are read-only:
 
-- a tar with duplicate member names
+- an archive with duplicate member names. Two names count as one when they lead to
+  the same place, such as `a/b` and `a//b`, or a file `a` and a directory `a/`.
 - an archive with a member that spyc skipped for an unsafe path
-- a tar with a hardlink or a device node
-
-spyc doesn't notice duplicate names in a zip. It shows the last member of that
-name, and a write drops the others.
+- an archive with a damaged member, or a tar that is cut short
+- an archive with data that belongs to no member, such as a second archive joined
+  to it or the signature of an `.apk`
+- an archive with more members than `[archive] max_entries`
+- a tar with a hardlink, a device node or a sparse file
+- a compressed tar with a member that is reached only through a symlink
 
 For a read-only archive the status bar shows `ro`, and `:archive info` gives the
 reason in full. Reading, yanking and copying members out work as they do anywhere

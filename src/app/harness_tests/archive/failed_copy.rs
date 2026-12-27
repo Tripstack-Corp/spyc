@@ -200,7 +200,7 @@ fn a_file_taken_back_while_it_is_copied_doesnt_arrive() {
             app.state.change_dir(archive, None, None, "cd");
             let (copy, files) = started(app, archive);
             how(app, archive);
-            assert_eq!(copy.copy(&files), Ok(()), "{name}");
+            assert_eq!(copy.copy(&files, &mut Vec::new()), Ok(()), "{name}");
             drop(copy);
             app.settle_copies_in();
             assert_eq!(badge(app, archive), "", "{name}");
@@ -215,7 +215,7 @@ fn an_archive_closed_while_a_file_is_copied_gets_no_folder_back() {
         let (copy, files) = started(app, archive);
         let staging = app.state.mounts.remove(archive).expect("mounted");
         std::fs::remove_dir_all(&staging).unwrap();
-        assert!(copy.copy(&files).is_err(), "{how}");
+        assert!(copy.copy(&files, &mut Vec::new()).is_err(), "{how}");
         drop(copy);
         app.settle_copies_in();
         assert!(!staging.exists(), "{how}");
@@ -271,7 +271,7 @@ fn a_copy_that_fails_while_another_of_that_name_runs_leaves_it_pending() {
         drop(first);
         app.settle_copies_in();
         assert_eq!(badge(app, archive), "+1", "{how}, one still runs");
-        assert_eq!(second.copy(&files), Ok(()), "{how}");
+        assert_eq!(second.copy(&files, &mut Vec::new()), Ok(()), "{how}");
         drop(second);
         app.settle_copies_in();
         assert_eq!(badge(app, archive), "+1", "{how}");
@@ -286,9 +286,9 @@ fn a_copy_taken_back_doesnt_go_over_the_file_copied_in_again() {
         let (old, files) = started(app, archive);
         remove(app, archive, "k.txt");
         let (new, _) = started(app, archive);
-        assert_eq!(new.copy(&files), Ok(()), "{how}");
+        assert_eq!(new.copy(&files, &mut Vec::new()), Ok(()), "{how}");
         std::fs::write(&files[0].0, "of the older copy\n").unwrap();
-        assert_eq!(old.copy(&files), Ok(()), "{how}");
+        assert_eq!(old.copy(&files, &mut Vec::new()), Ok(()), "{how}");
         drop((old, new));
         app.settle_copies_in();
         assert_eq!(badge(app, archive), "+1", "{how}");
@@ -364,7 +364,7 @@ fn a_file_named_as_another_but_for_case_that_one_of_two_copies_brought_is_pendin
             copy_in(app, outside(archive, "k.txt"), archive.to_path_buf());
             let (brings, files) = started_of(app, archive, upper(archive));
             let (fails, _) = started_of(app, archive, upper(archive));
-            assert_eq!(brings.copy(&files), Ok(()), "{how}");
+            assert_eq!(brings.copy(&files, &mut Vec::new()), Ok(()), "{how}");
             drop(brings);
             if !together {
                 app.settle_copies_in();
@@ -461,7 +461,7 @@ fn a_locked_file_is_brought_in_unlocked() {
         for _ in 0..2 {
             chflags("uchg", &locked);
             let (copy, files) = started_of(app, archive, locked.clone());
-            let copied = copy.copy(&files);
+            let copied = copy.copy(&files, &mut Vec::new());
             drop(copy);
             // For the test's folder to be removed, whatever came of it.
             chflags("nouchg", &locked);

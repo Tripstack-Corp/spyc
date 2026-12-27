@@ -1,0 +1,330 @@
+//! What an operation copies or moves is never what it writes to, though a link where
+//! it goes may lead back there. Each file and folder is known by its device and
+//! inode, so no way to the same place hides it. A copy is looked through before
+//! anything is written, then each step as it comes: the links of one source may be
+//! what the next one meets.
+//!
+//! A move to another disk removes its source only once every file of it is found in
+//! one of its own at the end, and only what is still as it was when it was copied
+//! ([`Sources::remove_moved`]).
+
+use super::apart::{self, Apart};
+use super::{led_to, reject_self_or_nested};
+use std::cell::OnceCell;
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, Metadata};
+use std::io;
+use std::os::unix::fs::MetadataExt as _;
+use std::path::{Path, PathBuf};
+
+type Id = (u64, u64);
+
+fn id(of: &Metadata) -> Id {
+    (of.dev(), of.ino())
+}
+
+/// What is at `at`, and what a link there leads to. No empty file: those lose
+/// nothing, and macOS gives all on a FAT disk one number.
+fn there(at: &Path) -> impl Iterator<Item = Id> {
+    let both = [fs::symlink_metadata(at), fs::metadata(at)];
+    let both = both.into_iter().flatten();
+    both.filter(|there| !there.is_file() || there.len() > 0)
+        .map(|there| id(&there))
+}
+
+/// One operation's copies or moves.
+pub struct Copies {
+    pub(super) apart: Apart,
+    pub(super) sources: Sources,
+    /// What it brought, by what is there now.
+    brought: HashMap<Id, PathBuf>,
+}
+
+impl Copies {
+    pub fn of(sources: &[&Path], mut apart: Apart, verb: &'static str) -> Self {
+        apart.spare(sources);
+        let roots = sources.iter().map(|at| at.to_path_buf()).collect();
+        let sources = Sources {
+            roots,
+            verb,
+            known: OnceCell::new(),
+            moved: HashMap::new(),
+        };
+        Self {
+            apart,
+            sources,
+            brought: HashMap::new(),
+        }
+    }
+
+    /// Bring `src` to `dst` with `bring`, unless something else was just brought
+    /// there: `a` and `A` are one name on some disks, and the first would be lost.
+    pub(super) fn one_each(
+        &mut self,
+        src: &Path,
+        dst: &Path,
+        bring: impl FnOnce(&mut Self) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let first = there(dst).find_map(|at| self.brought.get(&at));
+        if let Some(first) = first.filter(|first| *first != src) {
+            let (verb, src) = (self.sources.verb, src.display());
+            let (dst, first) = (dst.display(), first.display());
+            let why = format!("cannot {verb} '{src}' to '{dst}': '{first}' was just put there");
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists, why));
+        }
+        let is_link = fs::symlink_metadata(src).is_ok_and(|there| there.is_symlink());
+        bring(self)?;
+        // What a new link leads to wasn't brought.
+        let there = there(dst).take(if is_link { 1 } else { 2 });
+        (self.brought).extend(there.map(|at| (at, src.to_path_buf())));
+        Ok(())
+    }
+
+    /// Those that bring each of `pairs` to its place, or into the folder there, if
+    /// none of them would write to a source or to one of `also`. A move on one disk
+    /// is left to the rename.
+    pub fn begin(pairs: &[(&Path, &Path)], also: &[&Path], verb: &'static str) -> io::Result<Self> {
+        let all: Vec<&Path> = (pairs.iter().map(|(src, _)| *src))
+            .chain(also.iter().copied())
+            .collect();
+        let copies = Self::of(&all, Apart::default(), verb);
+        for (src, dest) in pairs {
+            let name = src.file_name().filter(|_| dest.is_dir());
+            let dst = name.map_or_else(|| dest.to_path_buf(), |name| dest.join(name));
+            if verb == "move" && !on_two_disks(src, &dst) {
+                continue;
+            }
+            reject_self_or_nested(src, &dst, verb)?;
+            copies.sources.look_through(src, &dst)?;
+        }
+        Ok(copies)
+    }
+}
+
+fn on_two_disks(src: &Path, dst: &Path) -> bool {
+    let to = dst.parent().and_then(|folder| fs::metadata(folder).ok());
+    let from = fs::symlink_metadata(src).ok();
+    from.zip(to)
+        .is_some_and(|(from, to)| from.dev() != to.dev())
+}
+
+/// What is copied or moved, or copied from.
+pub(super) struct Sources {
+    roots: Vec<PathBuf>,
+    /// `copy` or `move`.
+    verb: &'static str,
+    known: OnceCell<Known>,
+    /// Each file and link that is moved, as it was just before its copy.
+    moved: HashMap<PathBuf, Was>,
+}
+
+/// A file's time and length.
+type Was = ((i64, i64), u64);
+
+fn as_it_is(there: &Metadata) -> Was {
+    ((there.mtime(), there.mtime_nsec()), there.len())
+}
+
+#[derive(Default)]
+struct Known {
+    /// Every folder in them.
+    folders: HashMap<Id, PathBuf>,
+    /// Each that is a file, with the folder it is in: a hard link elsewhere is
+    /// replaced, not written to.
+    files: HashMap<(Id, Id), PathBuf>,
+}
+
+impl Sources {
+    fn known(&self) -> &Known {
+        self.known.get_or_init(|| {
+            let mut known = Known::default();
+            for root in &self.roots {
+                known.add(root);
+            }
+            known
+        })
+    }
+
+    /// `src`, which is as `there` says, is copied next.
+    pub(super) fn copies_next(&mut self, src: &Path, there: &Metadata) {
+        if self.verb == "move" {
+            self.moved.insert(src.to_path_buf(), as_it_is(there));
+        }
+    }
+
+    /// An error when to bring `src` to `dst` would write to one of these.
+    pub(super) fn look_through(&self, src: &Path, dst: &Path) -> io::Result<()> {
+        if let Some(folder) = dst.parent() {
+            self.not_a_folder(folder)?;
+        }
+        self.look_in(src, dst)
+    }
+
+    fn onto(&self, dst: &Path, source: &Path) -> io::Error {
+        let (verb, dst, source) = (self.verb, dst.display(), source.display());
+        let why = format!("cannot {verb} onto its own source: '{dst}' is '{source}'");
+        io::Error::new(io::ErrorKind::InvalidInput, why)
+    }
+
+    fn look_in(&self, src: &Path, dst: &Path) -> io::Result<()> {
+        // What can't be read, the copy says.
+        let Ok(there) = fs::symlink_metadata(src) else {
+            return Ok(());
+        };
+        if !there.is_dir() {
+            return self.not_at(src, dst);
+        }
+        self.not_a_folder(dst)?;
+        if !dst.is_dir() {
+            return Ok(());
+        }
+        for entry in fs::read_dir(src).into_iter().flatten().flatten() {
+            self.look_in(&entry.path(), &dst.join(entry.file_name()))?;
+        }
+        Ok(())
+    }
+
+    /// An error when `dst` is one of the folders.
+    pub(super) fn not_a_folder(&self, dst: &Path) -> io::Result<()> {
+        let there = fs::metadata(dst).ok();
+        let source = there.and_then(|there| self.known().folders.get(&id(&there)));
+        source.map_or(Ok(()), |source| Err(self.onto(dst, source)))
+    }
+
+    /// An error when the file `src`, written to `dst`, would be one of these or a new
+    /// file in one. The folder `dst` is in was looked at.
+    pub(super) fn not_at(&self, src: &Path, dst: &Path) -> io::Result<()> {
+        // A link is made at `dst` itself, which has to be free.
+        if fs::symlink_metadata(src).is_ok_and(|there| there.is_symlink()) {
+            return Ok(());
+        }
+        let Ok(at) = led_to(dst) else {
+            return Ok(());
+        };
+        let known = self.known();
+        if at == dst && known.files.is_empty() {
+            return Ok(());
+        }
+        let folder = at.parent().filter(|at| !at.as_os_str().is_empty());
+        let Ok(folder) = fs::metadata(folder.unwrap_or(Path::new("."))) else {
+            return Ok(());
+        };
+        if let Some(source) = known.folders.get(&id(&folder)) {
+            let name = at.file_name().unwrap_or_default();
+            return Err(self.onto(dst, &source.join(name)));
+        }
+        let file = fs::metadata(&at).ok();
+        let source = file.and_then(|file| known.files.get(&(id(&folder), id(&file))));
+        source.map_or(Ok(()), |source| Err(self.onto(dst, source)))
+    }
+}
+
+impl Known {
+    fn add(&mut self, root: &Path) {
+        let Ok(there) = fs::symlink_metadata(root) else {
+            return;
+        };
+        if !there.is_dir() {
+            let folder = root.parent().filter(|at| !at.as_os_str().is_empty());
+            if let Ok(folder) = fs::metadata(folder.unwrap_or(Path::new("."))) {
+                self.files
+                    .insert((id(&folder), id(&there)), root.to_path_buf());
+            }
+            return;
+        }
+        let mut folders = vec![(root.to_path_buf(), there)];
+        while let Some((at, there)) = folders.pop() {
+            for entry in fs::read_dir(&at).into_iter().flatten().flatten() {
+                // Of the entry itself: a link isn't followed.
+                if entry.file_type().is_ok_and(|kind| kind.is_dir())
+                    && let Ok(there) = entry.metadata()
+                {
+                    folders.push((entry.path(), there));
+                }
+            }
+            self.folders.insert(id(&there), at);
+        }
+    }
+}
+
+impl Sources {
+    /// Remove `src`, copied to `dst` on another disk. All of it stays unless all it
+    /// holds is there, each file in one of its own. What another program changes or
+    /// puts there from then on stays too, with the folders it is in.
+    pub(super) fn remove_moved(&self, src: &Path, dst: &Path) -> io::Result<()> {
+        self.all_there(src, dst, &mut HashSet::new())?;
+        apart::reached("move.arrived");
+        self.remove_as_copied(src, dst)
+    }
+
+    fn all_there(&self, src: &Path, dst: &Path, files: &mut HashSet<Id>) -> io::Result<()> {
+        let from = fs::symlink_metadata(src)?;
+        if !from.is_dir() {
+            self.unchanged(src, dst, &from)?;
+        }
+        let there = if from.is_symlink() {
+            fs::read_link(dst)? == fs::read_link(src)?
+        } else {
+            let to = fs::metadata(dst).map_err(|e| kept(src, dst, &e.to_string()))?;
+            if from.is_dir() {
+                for entry in fs::read_dir(src)? {
+                    let entry = entry?;
+                    self.all_there(&entry.path(), &dst.join(entry.file_name()), files)?;
+                }
+                to.is_dir() && id(&to) != id(&from)
+            } else {
+                // Empty ones lose nothing, and macOS gives all on a FAT disk one number.
+                let its_own = from.len() == 0 || id(&to) != id(&from) && files.insert(id(&to));
+                to.is_file() && to.len() == from.len() && its_own
+            }
+        };
+        if there {
+            return Ok(());
+        }
+        Err(kept(src, dst, "that isn't a whole copy of its own"))
+    }
+
+    /// An error unless `src`, now as `there` says, is as it was copied.
+    fn unchanged(&self, src: &Path, dst: &Path, there: &Metadata) -> io::Result<()> {
+        if self.moved.get(src) == Some(&as_it_is(there)) {
+            return Ok(());
+        }
+        Err(kept(src, dst, "it changed or came since the copy"))
+    }
+
+    /// Remove what of `src` is as it was copied. What has gone already is no error.
+    fn remove_as_copied(&self, src: &Path, dst: &Path) -> io::Result<()> {
+        let Some(there) = unless_gone(fs::symlink_metadata(src))? else {
+            return Ok(());
+        };
+        if !there.is_dir() {
+            self.unchanged(src, dst, &there)?;
+            return unless_gone(fs::remove_file(src)).map(drop);
+        }
+        if !dst.is_dir() {
+            return Err(kept(src, dst, "it came since the copy"));
+        }
+        let Some(listed) = unless_gone(fs::read_dir(src))? else {
+            return Ok(());
+        };
+        // Listed first: a removal may upset the rest of the listing.
+        for entry in listed.collect::<io::Result<Vec<_>>>()? {
+            self.remove_as_copied(&entry.path(), &dst.join(entry.file_name()))?;
+        }
+        unless_gone(fs::remove_dir(src))
+            .map(drop)
+            .map_err(|e| kept(src, dst, &e.to_string()))
+    }
+}
+
+fn unless_gone<T>(done: io::Result<T>) -> io::Result<Option<T>> {
+    match done {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        done => done.map(Some),
+    }
+}
+
+fn kept(src: &Path, dst: &Path, why: &str) -> io::Error {
+    let (src, dst) = (src.display(), dst.display());
+    io::Error::other(format!("'{src}' is kept, for what is at '{dst}': {why}"))
+}

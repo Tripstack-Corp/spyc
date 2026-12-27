@@ -293,3 +293,74 @@ fn a_search_given_up_goes_back_to_its_file() {
         assert_eq!(col.rows[col.cursor.index].path, z);
     });
 }
+
+/// Start a copy as the user's of `paths`, each picked.
+fn copy_picks(on: &mut Loop, paths: &[PathBuf], op: crate::app::file_ops::FileOp) {
+    for path in paths {
+        on.on(path);
+        on.keys("t");
+    }
+    assert_eq!(picks(on), paths.len(), "premise");
+    let of: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
+    on.app.state.will_work_on(&of);
+    on.run(vec![Effect::FileOp(op)]);
+}
+
+/// `done`, which is a folder or a file, then one nobody can read, then another.
+fn one_unreadable(on: &mut Loop, a_folder: bool) -> [PathBuf; 3] {
+    let paths = ["done", "shut.txt", "after.txt"].map(|name| on.here.join(name));
+    let [done, shut, after] = &paths;
+    if a_folder {
+        std::fs::create_dir(done).unwrap();
+        std::fs::write(done.join("in.txt"), "text\n").unwrap();
+    } else {
+        std::fs::write(done, "text\n").unwrap();
+    }
+    std::fs::write(shut, "text\n").unwrap();
+    std::fs::write(after, "text\n").unwrap();
+    std::fs::set_permissions(shut, std::fs::Permissions::from_mode(0o000)).unwrap();
+    on.app.state.refresh_listing();
+    paths
+}
+
+fn picked_now(on: &Loop) -> Vec<PathBuf> {
+    let mut picked: Vec<_> = on.app.state.cur().picks.iter().cloned().collect();
+    picked.sort();
+    picked
+}
+
+/// A copy stops at the first file it can't make. What it made is done with, so the
+/// picks that come back are the rest's, whichever way it copies.
+#[test]
+fn a_copy_that_fails_part_way_keeps_the_picks_of_the_rest() {
+    use crate::app::file_ops::FileOp;
+    for way in ["to a folder", "each to a name", "into an archive"] {
+        with_loop(|on| {
+            let root = on.here.parent().unwrap().to_path_buf();
+            let (to, archive) = (root.join("to"), root.join("pkg.zip"));
+            std::fs::create_dir(&to).unwrap();
+            build_zip(&archive);
+            mount_inline(&mut on.app, &archive, &root.join("state/staging"));
+            let here = on.here.clone();
+            on.app.state.chdir(&here).unwrap();
+            let paths = one_unreadable(on, way != "into an archive");
+            let op = match way {
+                "each to a name" => FileOp::RenameEach {
+                    pairs: (paths.iter())
+                        .map(|path| (path.clone(), to.join(path.file_name().unwrap())))
+                        .collect(),
+                    is_move: false,
+                },
+                _ => FileOp::Copy {
+                    paths: paths.to_vec(),
+                    dest: if way == "to a folder" { to } else { archive },
+                },
+            };
+            copy_picks(on, &paths, op);
+            assert_eq!(picks(on), 0, "{way}: they go as it starts");
+            says(on, "ermission denied");
+            let [_, shut, after] = paths;
+            assert_eq!(picked_now(on), [after, shut], "{way}: {:?}", on.said());
+        });
+    }
+}

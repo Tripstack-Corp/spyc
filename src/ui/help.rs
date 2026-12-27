@@ -541,6 +541,10 @@ const SECTIONS: &[Section] = &[
                 "demote a pane tab (active or numbered) to a background task",
             ),
             (
+                ":start-held",
+                "start the tabs a copy of a session left unstarted (asks first)",
+            ),
+            (
                 ":pane-info",
                 "what the active tab runs: its command, jar and foreground process",
             ),
@@ -609,7 +613,7 @@ const SECTIONS: &[Section] = &[
             ),
             (
                 "^d  Space d  :detach",
-                "detach: spyc runs on, spyc attach returns",
+                "detach: spyc runs on, spyc attach returns (Esc stops its wait)",
             ),
             (":upgrade", "move the session to the spyc installed since"),
             (

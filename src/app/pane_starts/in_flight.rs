@@ -73,7 +73,7 @@ impl App {
         let mut said = false;
         loop {
             for start in self.runtime.pane_starts.drain() {
-                left.extend(self.began(&start).map(|b| (start.tab.clone(), b)));
+                left.extend(self.what_began(&start).map(|b| (start.tab.clone(), b)));
                 ended.extend(self.end_landed_start(start));
             }
             let waiting = self.runtime.pane_starts.awaited();
@@ -104,7 +104,7 @@ impl App {
     /// pane runs, as any save of a landed tab names it, one a failed start told
     /// to end, or that the start ran nothing in the place of a tab that had
     /// nothing before it either. `None` where nothing says.
-    fn began(&self, start: &PaneStart) -> Option<Began> {
+    fn what_began(&self, start: &PaneStart) -> Option<Began> {
         if let Ok(pane) = &start.pane {
             let facts = pane.host.jar_facts();
             return Some(Began {
@@ -179,7 +179,7 @@ impl App {
     /// End what `start`, which no tab waits for, has, and note what it began
     /// for the project its tab was closed with.
     pub(super) fn end_closed_start(&mut self, start: PaneStart) {
-        let began = self.began(&start);
+        let began = self.what_began(&start);
         if let Some(closed) = self.runtime.closed.starts.get_mut(&start.tab) {
             closed.began.clone_from(&began);
             if let Some(began) = began {
@@ -213,6 +213,15 @@ impl App {
             self.listed_in_a_save(&manifest);
         }
         self.runtime.autosave.at_quit = Some(manifest);
+    }
+
+    /// Whether a start is under way whose tab has closed, or was restarted.
+    pub(in crate::app) fn a_closed_tab_starts(&self) -> bool {
+        let starting = (self.runtime.every_tab_set())
+            .flat_map(|(_, tabs)| tabs.tabs())
+            .filter(|e| e.pane.starting())
+            .count();
+        self.runtime.pane_starts.awaited() > starting
     }
 
     /// End, off the loop, what every tab closed while it started has started:

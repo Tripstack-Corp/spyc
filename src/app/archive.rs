@@ -20,6 +20,7 @@ use super::state::folder::{Seek, Want};
 use super::{App, Effect, Mode, Prompt, PromptKind};
 
 mod command;
+mod copy_out;
 mod edits;
 mod extracted;
 mod given;
@@ -29,6 +30,7 @@ mod reads;
 mod screen;
 mod writes;
 
+pub(super) use copy_out::CopyOut;
 pub(super) use extracted::Extracted;
 pub(super) use given::{Placed, Shared};
 pub(super) use held::ReadBack;
@@ -409,13 +411,19 @@ impl App {
             .runtime
             .archive_results
             .sender(self.runtime.pane_wake_tx.clone(), super::Wake::Archive);
-        let cooking = self.start_cooking();
         let undone = undone(&op);
+        let mut cooking = Some(match self.named_wait(&op) {
+            Some(what) => self.start_file_work(what),
+            None => self.start_cooking(),
+        });
         super::landing::spawn_worker(
             results,
             move || {
-                let _cooking = cooking;
-                (origin, super::archive_ops::run_archive_op(op))
+                let mut outcome = super::archive_ops::run_archive_op(op);
+                if let ArchiveOutcome::MaterializedMany { work, .. } = &mut outcome {
+                    *work = cooking.take();
+                }
+                (origin, outcome)
             },
             move |why| (origin, undone(why)),
         );
@@ -486,17 +494,11 @@ impl App {
             }
             ArchiveOutcome::MaterializedMany {
                 staged,
+                unread,
                 then,
-                picks,
-            } => self.do_after_extraction(staged, then, picks),
-            ArchiveOutcome::MaterializeFailed {
-                error,
-                staged,
-                picks,
-            } => {
-                if let Some(picks) = &picks {
-                    self.pick_again(picks);
-                }
+                ..
+            } => self.do_after_extraction(staged, unread, then),
+            ArchiveOutcome::MaterializeFailed { error, staged } => {
                 for real in &staged {
                     self.record_staged(real);
                 }
@@ -749,7 +751,7 @@ impl App {
                         argv.join(" "),
                         crate::shell::shell_quote(&real.display().to_string())
                     );
-                    self.spawn_top_overlay(&cmd);
+                    self.spawn_top_overlay(&cmd, &real);
                     return Vec::new();
                 }
                 let mut argv = argv;

@@ -25,6 +25,8 @@ use crate::state::inventory::{Inventory, Refused};
 pub struct YankSource {
     pub read: PathBuf,
     pub record_as: PathBuf,
+    /// Why the member's bytes couldn't be had from its archive.
+    pub unread: Option<String>,
 }
 
 impl YankSource {
@@ -33,6 +35,7 @@ impl YankSource {
         Self {
             record_as: path.clone(),
             read: path,
+            unread: None,
         }
     }
 }
@@ -141,7 +144,11 @@ pub fn run_inventory_op(op: InventoryOp) -> InventoryOutcome {
             let mut count = 0;
             let mut first_err = None;
             for source in &sources {
-                match inv.yank_as(&source.read, &source.record_as) {
+                let yanked = match &source.unread {
+                    Some(why) => Err(format!("{}: {why}", source.record_as.display())),
+                    None => inv.yank_as(&source.read, &source.record_as),
+                };
+                match yanked {
                     Ok(()) => count += 1,
                     Err(e) => {
                         if first_err.is_none() {
@@ -222,14 +229,7 @@ impl App {
             .runtime
             .inventory_results
             .sender(self.runtime.pane_wake_tx.clone(), Wake::Inventory);
-        let cooking = self.start_file_work(match &op {
-            InventoryOp::Yank { .. } => "the yank".to_string(),
-            InventoryOp::Remove { .. } => "the removal from the inventory".to_string(),
-            InventoryOp::Clear => "the clearing of the inventory".to_string(),
-            InventoryOp::Put { dest_dir, .. } => {
-                format!("the put to {}", self.named_dest(dest_dir))
-            }
-        });
+        let cooking = self.start_file_work(self.named_inventory_op(&op));
         let what = match &op {
             InventoryOp::Yank { .. } => "yank",
             InventoryOp::Put { .. } => "put",
@@ -244,6 +244,18 @@ impl App {
             },
             move |why| (origin, InventoryOutcome::Failed(format!("{what}: {why}"))),
         );
+    }
+
+    /// `op` in words, for a way out it would be cut short by.
+    pub(super) fn named_inventory_op(&self, op: &InventoryOp) -> String {
+        match op {
+            InventoryOp::Yank { .. } => "the yank".to_string(),
+            InventoryOp::Remove { .. } => "the removal from the inventory".to_string(),
+            InventoryOp::Clear => "the clearing of the inventory".to_string(),
+            InventoryOp::Put { dest_dir, .. } => {
+                format!("the put to {}", self.named_dest(dest_dir))
+            }
+        }
     }
 
     /// What the worker does for `op`. A put into an archive counts as a copy into it
@@ -309,16 +321,16 @@ impl App {
                 first_err,
             } => {
                 if count > 0 {
-                    if skipped > 0 {
-                        self.state.flash_info(format!(
-                            "yanked {count} file(s), skipped {skipped} (dirs/special)"
-                        ));
-                    } else {
-                        self.state
-                            .flash_info(format!("yanked {count} file(s) to inventory"));
+                    self.state
+                        .flash_info(format!("yanked {count} file(s) to inventory"));
+                }
+                match (first_err, count + skipped) {
+                    (Some(e), 1) => self.state.flash_error(e),
+                    (Some(e), of) => {
+                        let said = format!("{skipped} of {of} not yanked: {e}");
+                        self.state.flash_error(said);
                     }
-                } else if let Some(e) = first_err {
-                    self.state.flash_error(e);
+                    (None, _) => {}
                 }
             }
             InventoryOutcome::Removed { found, show_flash } => {
