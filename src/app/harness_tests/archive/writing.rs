@@ -869,39 +869,120 @@ fn writing_from_outside_falls_back_to_the_only_dirty_archive() {
     });
 }
 
-/// Two dirty archives and no cursor to disambiguate: say so rather than pick.
-#[test]
-fn writing_from_outside_refuses_to_guess_between_two() {
+/// With changes in each of `names` (paths under `dir`) and the cursor on none
+/// of them, what `:archive <verb>` leaves on the message row, `cols` wide.
+fn asked_outside(dir: &Path, names: &[&str], verb: &str, cols: u16) -> String {
+    let _cwd = CwdGuard;
+    let mut app = App::test_app(dir.to_path_buf());
+    std::fs::write(dir.join("aaa.txt"), b"x\n").unwrap();
+    for (i, name) in names.iter().enumerate() {
+        let archive = dir.join(name);
+        let parent = archive.parent().unwrap();
+        std::fs::create_dir_all(parent).unwrap();
+        build_zip(&archive);
+        mount_inline(&mut app, &archive, &dir.join(format!("staging-{i}")));
+        dirty_then_climb_out(&mut app, parent);
+    }
+    app.state
+        .change_dir(dir, Some(&dir.join("aaa.txt")), None, "chdir");
+    assert_eq!(app.dirty_mounts().len(), names.len(), "all have changes");
+
+    app.handle_resize(cols, 24);
+    let fx = app.cmd_archive(verb);
+    settle(&mut app, fx);
+    assert_eq!(app.dirty_mounts().len(), names.len(), "none was touched");
+
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(cols, 24)).unwrap();
+    terminal.draw(|f| app.render(f)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let row = (0..24)
+        .map(|y| {
+            (0..cols)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .find(|row| row.contains("put the cursor on"))
+        .unwrap_or_else(|| panic!("no way on: {:?}", app.flash_text()))
+        .trim_end()
+        .to_owned();
+    assert_eq!(
+        app.flash_text(),
+        Some(row.as_str()),
+        "all of it is on the row"
+    );
+    row
+}
+
+/// [`asked_outside`], in a directory of its own.
+fn says_outside(names: &[&str], verb: &str, cols: u16) -> String {
     let tmp = tempfile::tempdir().unwrap();
     crate::state::with_state_root(tmp.path(), || {
-        let _cwd = CwdGuard;
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = App::test_app(dir.clone());
-        for (name, staging) in [("one.zip", "s1"), ("two.zip", "s2")] {
-            let archive = dir.join(name);
-            build_zip(&archive);
-            mount_inline(&mut app, &archive, &tmp.path().join(staging));
-            dirty_then_climb_out(&mut app, &dir);
-        }
-        assert_eq!(app.dirty_mounts().len(), 2, "both are dirty");
+        asked_outside(&dir, names, verb, cols)
+    })
+}
 
-        // Cursor on neither.
-        std::fs::write(dir.join("aaa.txt"), b"x\n").unwrap();
-        app.state.refresh_listing();
-        app.state.cur_mut().cursor.index = 0;
+/// Several dirty and the cursor on none of them: it names them, and the way on,
+/// rather than pick one.
+#[test]
+fn writing_from_outside_refuses_to_guess_between_two() {
+    let two = ["one.zip", "two.zip"];
+    assert_eq!(
+        says_outside(&two, "write", 80),
+        "put the cursor on one to write: one.zip, two.zip"
+    );
+    assert_eq!(
+        says_outside(&two, "discard", 80),
+        "put the cursor on one to discard: one.zip, two.zip"
+    );
+}
 
-        let fx = app.cmd_archive("write");
-        settle(&mut app, fx);
+/// Two of one name are told apart by as much of their paths as it takes, and
+/// another keeps its bare name.
+#[test]
+fn archives_of_one_name_are_told_apart_by_their_folders() {
+    assert_eq!(
+        says_outside(&["a/pkg.zip", "b/pkg.zip", "one.zip"], "write", 80),
+        "put the cursor on one to write: a/pkg.zip, b/pkg.zip, one.zip"
+    );
+    assert_eq!(
+        says_outside(&["a/out/pkg.zip", "b/out/pkg.zip"], "write", 80),
+        "put the cursor on one to write: a/out/pkg.zip, b/out/pkg.zip"
+    );
+}
 
-        let flash = app.state.flash.as_ref().map(|f| f.text.clone());
-        assert!(
-            flash
-                .as_deref()
-                .is_some_and(|t| t.contains('2') && t.contains("write")),
-            "names the count and the verb: {flash:?}"
-        );
-        assert_eq!(app.dirty_mounts().len(), 2, "and wrote neither");
-    });
+/// More than the row holds are counted, with where the rest are listed; a wider
+/// row holds more.
+#[test]
+fn more_archives_than_fit_are_counted() {
+    let names: Vec<String> = (1..=8).map(|n| format!("part-{n:02}.zip")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    assert_eq!(
+        says_outside(&names, "write", 80),
+        "put the cursor on one: part-01.zip, part-02.zip and 6 more (:archive list)"
+    );
+    assert_eq!(
+        says_outside(&names[..5], "discard", 120),
+        "put the cursor on one to discard: \
+         part-01.zip, part-02.zip, part-03.zip, part-04.zip, part-05.zip"
+    );
+}
+
+/// A name too long for the row by itself is cut in its middle, so the count and
+/// `:archive list` still show.
+#[test]
+fn a_long_archive_name_leaves_room_for_the_way_on() {
+    let long = format!("{}-final.zip", "quarterly-report".repeat(6));
+    let said = says_outside(&[&long, "two.zip"], "write", 80);
+    assert!(
+        said.starts_with("put the cursor on one: quarterly"),
+        "{said}"
+    );
+    assert!(
+        said.ends_with("-final.zip and 1 more (:archive list)"),
+        "{said}"
+    );
 }
 
 #[test]

@@ -9,6 +9,8 @@
 use super::*;
 use crate::archive::journal::Change;
 
+mod folder_out;
+
 /// What `pkg.zip` holds: two top-level files beside `src/main.rs`.
 const MEMBERS: [(&str, &str); 3] = [
     ("notes.txt", "notes\n"),

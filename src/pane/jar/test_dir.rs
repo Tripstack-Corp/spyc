@@ -18,6 +18,24 @@ pub fn gone_jar() -> crate::state::sessions::JarProcess {
     }
 }
 
+/// The pid a held jar in `dir` wrote to `dir/jar-pid`, once it has: its
+/// `sh` may not have run that far when the start says it hasn't answered
+/// (#2322), and the file is there before its line is.
+pub fn written_pid(dir: &Path) -> u32 {
+    let file = dir.join("jar-pid");
+    let read = || std::fs::read_to_string(&file).ok()?.trim().parse().ok();
+    let mut pid = None;
+    crate::patience::until(
+        "the held jar to write its pid",
+        std::time::Duration::from_millis(20),
+        || {
+            pid = read();
+            pid.is_some()
+        },
+    );
+    pid.unwrap()
+}
+
 /// The `spyc-jar` this build made, in the profile's directory, which holds
 /// the test binary at some depth.
 pub fn built_jar() -> PathBuf {

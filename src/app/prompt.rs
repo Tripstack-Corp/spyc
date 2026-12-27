@@ -229,6 +229,12 @@ pub enum PromptKind {
     /// `:upgrade` found an older spyc installed (`detach::upgrade_ask`): move
     /// the session to it? Only `y` does; any other key stays.
     OlderUpgrade,
+    /// `:start-held`: start the held tabs of `project`, each named? Only `y`
+    /// does; any other key starts none.
+    StartHeld {
+        project: state::ProjectId,
+        tabs: Vec<super::session_restore::start_held::HeldTab>,
+    },
     /// Jars no spyc owns were found at the start (`app::orphan_jars`): `r`
     /// restores them, a lowercase `d` asks [`Self::OrphanJarsDiscard`], `Esc` leaves
     /// them running; any other key re-raises it. A letter with `Ctrl` or
@@ -273,6 +279,7 @@ impl PromptKind {
                 | Self::ProjectTabsConsent { .. }
                 | Self::JarlessFallback
                 | Self::OlderUpgrade
+                | Self::StartHeld { .. }
                 | Self::OrphanJars
                 | Self::OrphanJarsDiscard { .. }
         )

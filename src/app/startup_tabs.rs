@@ -99,10 +99,7 @@ fn word_wrap(text: &str, width: usize) -> Vec<String> {
 /// The consent prompt's body at `width` columns: the question, then each tab
 /// on rows of its own.
 pub(super) fn consent_lines(question: &str, tabs: &[PaneTabConfig], width: usize) -> Vec<String> {
-    let width = width.max(8);
-    let mut rows = word_wrap(question, width);
-    rows.push(String::new());
-    for tab in tabs {
+    let texts = tabs.iter().map(|tab| {
         let mut text = shown(&tab.command);
         if let Some(host) = &tab.host {
             text.push_str("   (on ");
@@ -119,6 +116,22 @@ pub(super) fn consent_lines(question: &str, tabs: &[PaneTabConfig], width: usize
             text.push_str(crate::agent::profile_for(agent).name());
             text.push(')');
         }
+        text
+    });
+    listed(question, texts, width)
+}
+
+/// `question` at `width` columns, then each of `texts`, already cleaned, on
+/// rows of its own.
+pub(super) fn listed(
+    question: &str,
+    texts: impl Iterator<Item = String>,
+    width: usize,
+) -> Vec<String> {
+    let width = width.max(8);
+    let mut rows = word_wrap(question, width);
+    rows.push(String::new());
+    for text in texts {
         rows.extend(char_wrap(&text, width, "• ", "  "));
     }
     rows

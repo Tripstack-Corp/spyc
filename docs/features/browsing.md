@@ -315,6 +315,8 @@ Picks feed into file operations and shell commands, where they become
   into it: on macOS the attributes, flags and ACL entries of the file you copied and
   the entries the old one had from its folder, on Linux the old one's attributes and
   ACL.
+  If a link there leads back to what you copy, nothing is copied: `cannot copy
+  onto its own source`, with both paths.
   Until it is whole, the new file is in a hidden `.spyc-copy-` folder beside
   its place, which the list leaves out as it does every dotfile (`a`
   shows them). A copy runs in spyc itself, so it ends when you quit, when `^d`
@@ -335,7 +337,13 @@ Picks feed into file operations and shell commands, where they become
   delete it. Where an ACL lets nothing in the folder be deleted, spyc gives the old
   file an ACL entry that lets you delete it, a moment before it is replaced: a spyc
   that ends just then leaves the old file with it
-- **M** move selection to a destination
+- **M** move selection to a destination. One on another disk is a copy, refused
+  as above if a link there leads back, then a removal. Each source is removed only
+  once every file of it has one of its own there: if not, it all stays, and spyc
+  says which file and why. A file that another program changes or adds while the
+  source is moved isn't removed. On a disk that ignores case, `Case` and `case`
+  are one name: spyc brings the first and stops at the second, with `c` too, and
+  in a folder.
 - **R** remove selection (with confirmation). The prompt counts
   files inside any selected directory and surfaces the total
   (`remove 2 file(s) + 1 dir(s) (recursive, 40 file(s))? (y/N):`) so the blast
@@ -373,7 +381,8 @@ Files removed with **R** (and items expelled from inventory) go to
 a **graveyard** at `$XDG_STATE_HOME/spyc/graveyard/`, compressed, with
 their permissions (the executable bit included), modification time and,
 where it can, owner, all of which a restore puts back. Extended
-attributes, ACLs and macOS resource forks are not kept.
+attributes, ACLs and macOS resource forks are not kept. A folder that has the
+graveyard itself in it, such as `~/.local`, is not removed.
 
 A restore brings all of a file or a folder back, or none of it. It is unpacked in a
 hidden `.spyc-copy-` folder, as with [`c`](#file-operations), and moved in once it is

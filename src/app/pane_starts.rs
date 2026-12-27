@@ -54,7 +54,7 @@ mod landed;
 mod left;
 mod left_running;
 mod still_there;
-mod store_wait;
+pub(super) mod store_wait;
 mod taking;
 mod unseen;
 

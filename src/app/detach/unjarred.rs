@@ -1,8 +1,9 @@
 //! What a handover would end, or must wait for: a tab, `!` capture or
 //! background task running outside a jar, or a tab whose jar is still
 //! starting (its stand-in, `Pane::starting`), which runs in that jar a moment
-//! later. `^d`, `:upgrade` and `spyc/release` each refuse for it, in words
-//! that say which, and `:detach project` for a project's tab outside a jar.
+//! later. `^d`, `:upgrade` and `spyc/release` refuse for the first kind, in
+//! words that say which, and wait for the second (`start_wait`); `:detach
+//! project` refuses for either in its project.
 //!
 //! In spyc's own jar a `^d` only frees the terminal, so it asks nothing here.
 //! An upgrade in place replaces spyc, which closes the terminal of whatever
@@ -50,8 +51,16 @@ impl TabJar {
         if pane.is_closed() {
             return pane.outlived_its_terminal().then_some(Self::Unseen);
         }
-        Some(Self::of(pane.host.jarred(), pane.starting()))
+        let starting = pane.starting() || lands_unended(pane);
+        Some(Self::of(pane.host.jarred(), starting))
     }
+}
+
+/// Whether `pane` stands in for a program that didn't start here, its start
+/// landed and the stand-in's own end not read yet: nothing runs in it, and its
+/// tab reads as ended a moment later.
+fn lands_unended(pane: &Pane) -> bool {
+    !pane.is_closed() && !pane.starting() && !pane.host.jarred() && pane.process_id().is_none()
 }
 
 /// The tab a handover refuses for, of `tabs`, and how it runs: the first
@@ -82,6 +91,20 @@ fn whose(state: &AppState, project: ProjectId) -> String {
         .map(|label| spyc_jar::clean::shown_name(&label))
         .filter(|label| label.chars().count() <= PROJECT_AT_MOST)
         .map_or_else(|| "another project's".into(), |label| format!("{label}'s"))
+}
+
+/// The most of an open file's name, or a command, a refusal says.
+const SHOWS_AT_MOST: usize = 40;
+
+/// `whose` tab, as a refusal names it.
+fn tab_named(whose: &str, entry: &TabEntry) -> String {
+    let label = entry.info.shown_label();
+    format!("{whose} tab {}", strip_exit_suffix(&label))
+}
+
+/// The capture `title`, as a refusal names it.
+fn capture_named(title: &str) -> String {
+    format!("the capture {}", spyc_jar::clean::shown_name(title))
 }
 
 /// What a handover would end, or must wait for.
@@ -131,10 +154,7 @@ impl Unjarred {
         });
         let ((project, entry), jar) = refused_for(tabs)?;
         let whose = whose(project);
-        let what = format!(
-            "{whose} tab {}",
-            strip_exit_suffix(&entry.info.shown_label())
-        );
+        let what = tab_named(&whose, entry);
         Some(match jar {
             TabJar::Starting => Self::Starting(what),
             TabJar::Unseen => Self::Unseen(what),
@@ -203,13 +223,82 @@ impl App {
         let capture = (self.runtime.pending_capture.as_ref())
             .filter(|c| !c.finished && !c.host.jarred())
             .map(|c| {
-                let what = format!("the capture {}", spyc_jar::clean::shown_name(&c.title));
-                Unjarred::of_task(what, c.jar_start.is_some())
+                let what = capture_named(&c.title);
+                let starting = c.jar_start.is_some() || c.host.process_id().is_none();
+                Unjarred::of_task(what, starting)
             });
         let tasks = (self.runtime.background_tasks.tasks.iter())
             .filter(|t| matches!(t.status, TaskStatus::Running) && !t.host.jarred())
-            .map(|t| Unjarred::of_task(format!("task {}", t.id), t.jar_start.is_some()));
+            .map(|t| {
+                let starting = t.jar_start.is_some() || t.host.process_id().is_none();
+                Unjarred::of_task(format!("task {}", t.id), starting)
+            });
         capture.into_iter().chain(tasks)
+    }
+
+    /// Whether `what`, as a refusal named it, runs in a jar: a tab by its
+    /// label, whose project may have come into view or left it since.
+    pub(super) fn runs_in_a_jar(&mut self, what: &str) -> bool {
+        let tab = (self.runtime.every_tab_set_mut()).any(|(_, tabs)| {
+            tabs.tabs_mut().iter_mut().any(|e| {
+                matches!(TabJar::of_pane(&mut e.pane), Some(TabJar::Jarred))
+                    && what.ends_with(&tab_named("", e))
+            })
+        });
+        let capture = (self.runtime.pending_capture.iter())
+            .any(|c| c.host.jarred() && what == capture_named(&c.title));
+        let mut tasks = self.runtime.background_tasks.tasks.iter();
+        tab || capture || tasks.any(|t| t.host.jarred() && what == format!("task {}", t.id))
+    }
+
+    /// A closed tab, or a closed capture or task, whose start hasn't ended:
+    /// spyc gone, nothing would name what it begins, nor end it.
+    pub(in crate::app) fn closed_start(&self) -> Option<&'static str> {
+        if self.a_closed_tab_starts() {
+            return Some("a closed tab");
+        }
+        self.a_closed_capture_starts().then_some("a closed capture")
+    }
+
+    /// Why a handover, which would end it, is refused for an editor, or any
+    /// program, open in the top pane or column `b` of a project: to close it.
+    pub(in crate::app) fn open_in_front(&self) -> Option<String> {
+        (self.state.open_projects()).find_map(|p| self.open_in_front_of(p.id))
+    }
+
+    /// [`Self::open_in_front`], in project `id`.
+    pub(in crate::app) fn open_in_front_of(&self, id: ProjectId) -> Option<String> {
+        let what = self.shown_in_front(id)?;
+        let place = if id == self.state.active {
+            String::new()
+        } else {
+            format!(" in {}", whose(&self.state, id).trim_end_matches("'s"))
+        };
+        Some(format!("close {what} first: it is still open{place}"))
+    }
+
+    /// The file, or the command, open there in any project, by name.
+    pub(in crate::app) fn what_is_open_in_front(&self) -> Option<String> {
+        (self.state.open_projects()).find_map(|p| self.shown_in_front(p.id))
+    }
+
+    fn shown_in_front(&self, id: ProjectId) -> Option<String> {
+        let shows = self.runtime.shown_in_front(id)?;
+        Some(if shows.is_empty() {
+            "the editor".to_string()
+        } else {
+            spyc_jar::clean::shown(shows, SHOWS_AT_MOST)
+        })
+    }
+
+    /// The tab whose start has failed and whose end isn't read yet: an upgrade
+    /// in place saves it once it reads as ended.
+    pub(super) fn landed_unended(&self) -> Option<String> {
+        self.runtime
+            .every_tab_set()
+            .flat_map(|(_, tabs)| tabs.tabs().iter())
+            .find(|e| lands_unended(&e.pane))
+            .map(|e| format!("the tab {}", e.info.shown_label()))
     }
 
     /// The tab or task whose jar is still being taken back, while a spyc

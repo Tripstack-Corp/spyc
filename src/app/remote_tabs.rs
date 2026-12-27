@@ -327,7 +327,9 @@ impl App {
             return false;
         };
         let mut info = TabInfo::new(&tab.command, Path::new(""));
-        if !tab.pane_id.is_empty() {
+        // A copy's has an id of its own, as a local one has: what the first
+        // started is kept by its id, and a restart here would go for that.
+        if copy.is_none() && !tab.pane_id.is_empty() {
             info.id.clone_from(&tab.pane_id);
         }
         // Held by an earlier copy: a tab of no copy names its own host there

@@ -9,6 +9,7 @@ use crate::app::archive_ops::ArchiveOp;
 use crate::app::{App, Effect, Mode, Prompt, PromptKind};
 use crate::archive::given::Given;
 use crate::mcp_cmd::UnwrittenArchive;
+use crate::ui::{display_width, status::truncate_middle};
 
 impl App {
     /// Drop a mount and its staged bytes. Refuses while a column is inside it,
@@ -141,8 +142,8 @@ impl App {
     /// which left the container's `~` marker as a dead end: you could see an
     /// archive held unwritten changes and had to climb back in to act on it. So:
     /// the archive under the cursor if it's a dirty mount — that's the row telling
-    /// you — else the only dirty mount when there's exactly one. More than one is
-    /// named rather than guessed at.
+    /// you — else the only dirty mount when there's exactly one. Several are named
+    /// rather than guessed at.
     fn archive_to_act_on(&self, verb: &str) -> Result<PathBuf, String> {
         if let Some((mount, _)) = self.state.mounts.resolve(self.state.asked_dir()) {
             return Ok(mount.archive().to_path_buf());
@@ -158,11 +159,7 @@ impl App {
         match dirty.len() {
             0 => Err(format!("archive: nothing to {verb}")),
             1 => Ok(dirty[0].clone()),
-            _ => Err(format!(
-                "archive: {} archives have changes — put the cursor on the one to {verb}, \
-                 or go into it",
-                dirty.len()
-            )),
+            _ => Err(which_one(&dirty, verb, self.view.term_size.0.into())),
         }
     }
 
@@ -455,4 +452,42 @@ impl App {
             }
         }
     }
+}
+
+/// Names `archives` to pick the one to `verb` from, in `cols` columns. The
+/// message row is clipped, not wrapped, so the way on comes first, and names
+/// that don't fit are counted.
+fn which_one(archives: &[PathBuf], verb: &str, cols: usize) -> String {
+    let names = told_apart(archives);
+    let all = names.join(", ");
+    let counted = |named: &str, more: usize| {
+        format!("put the cursor on one: {named} and {more} more (:archive list)")
+    };
+    let whole = [
+        format!("put the cursor on one to {verb}: {all}"),
+        format!("put the cursor on one: {all}"),
+    ];
+    let some = (1..names.len())
+        .rev()
+        .map(|n| counted(&names[..n].join(", "), names.len() - n));
+    let fits = |said: &String| display_width(said) <= cols;
+    whole.into_iter().chain(some).find(fits).unwrap_or_else(|| {
+        let more = names.len() - 1;
+        let room = cols.saturating_sub(display_width(&counted("", more)));
+        counted(&truncate_middle(&names[0], room), more)
+    })
+}
+
+/// Each archive's file name, with as many of the folders above it as tell it
+/// from the others.
+fn told_apart(archives: &[PathBuf]) -> Vec<String> {
+    let name = |archive: &PathBuf| {
+        let parts: Vec<_> = archive.components().collect();
+        let end = (1..parts.len())
+            .map(|n| parts[parts.len() - n..].iter().collect::<PathBuf>())
+            .find(|end| archives.iter().filter(|a| a.ends_with(end)).count() == 1)
+            .unwrap_or_else(|| archive.clone());
+        spyc_jar::clean::seen(&end.to_string_lossy())
+    };
+    archives.iter().map(name).collect()
 }

@@ -39,7 +39,7 @@ pub struct Cooking {
 
 /// What each worker on the user's files does, by a number of its own, the first
 /// started first.
-#[derive(Default, Clone)]
+#[derive(Debug, Default, Clone)]
 struct FileWork(Arc<Mutex<Vec<(usize, String)>>>);
 
 impl FileWork {
@@ -50,6 +50,7 @@ impl FileWork {
 
 /// One worker's share of [`Cooking`]: counted from [`Cooking::start`] until
 /// it drops, a panic's unwind included.
+#[derive(Debug)]
 #[must_use = "the work counts only while the guard is held"]
 pub struct CookingGuard {
     held: Arc<AtomicUsize>,

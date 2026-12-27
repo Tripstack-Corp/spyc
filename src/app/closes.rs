@@ -99,6 +99,7 @@ impl App {
     /// and capture's program. One that waits for a slow `spyc-jar` lands at
     /// once (#1926), and what it was to take back ends in its own jar.
     pub(super) fn end_starts_and_tasks_at_quit(&mut self) {
+        self.refuse_held_requests();
         self.closes().leaving();
         crate::pane::jar::store::give_up();
         self.end_starts_in_flight();
