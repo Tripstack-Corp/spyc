@@ -181,7 +181,16 @@ fn an_upgrade_as_a_tab_waits_leaves_it_to_restart_once() {
     std::fs::write(&w.go, "").unwrap();
     wait_owned(&world, &w.tabs, w.own);
     assert_eq!(world.starts().len(), before, "{}", w.terminal.text());
-    w.terminal.type_keys(b"\x013\x01R");
+    // The upgraded spyc may still be opening it.
+    eventually(
+        "the tab says what ^a R does",
+        || {
+            w.terminal.type_keys(b"\x013");
+            squeezed(&w.terminal.text()).contains(&squeezed("^a R starts it"))
+        },
+        || format!("{}\n{}", w.terminal.text(), w.noted()),
+    );
+    w.terminal.type_keys(b"\x01R");
     eventually(
         "the tab starts",
         || world.starts().len() > before,

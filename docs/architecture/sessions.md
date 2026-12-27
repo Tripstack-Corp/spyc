@@ -322,7 +322,8 @@ What `spyc -r` does with a tab saved as it started, naming no program:
 
 A save written before the tab was opened can land after that mark, and leaves
 it: only a start that went to its jar is over once its token has gone. A mark
-already there is an earlier start's, and stays until `mark_start` replaces it. A
+already there is an earlier start's, and stays until `mark_start` replaces it,
+unless it says nothing of a start, as that of a jar asked or taken back. A
 restart with jars off in the place of a marked tab goes no further than a mark
 of its own that can't be written: the one there would speak for it.
 

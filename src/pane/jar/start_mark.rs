@@ -442,7 +442,9 @@ impl Drop for Waiting {
 /// since, and the tab is then refused; a word in the save would outlive it, and
 /// have the next restore start the tab a second time.
 ///
-/// A mark already there is an earlier start's last word, and stays. Where this
+/// A mark already there is an earlier start's last word, and stays, unless it
+/// says nothing of a start, as that of a jar asked or taken back: left there it
+/// would have this one's tab refused. Where this
 /// one can't be written the start goes on, having begun nothing: after a crash
 /// its tab is refused.
 pub fn mark_waiting(place: Option<&Place>, forget: &Forget) -> Option<Waiting> {
@@ -455,7 +457,10 @@ pub fn mark_waiting(place: Option<&Place>, forget: &Forget) -> Option<Waiting> {
         ),
     };
     let path = path_in(&dir, &socket)?;
-    if path.symlink_metadata().is_ok() {
+    let says_no_start = |said: Starter| {
+        said.start == Start::default() && (said.is_this() || said.starter_gone(&path))
+    };
+    if path.symlink_metadata().is_ok() && !read(&path).is_some_and(says_no_start) {
         return None;
     }
     let start = Start::unasked_at(&socket, tab, forget.replaced());
@@ -1151,6 +1156,21 @@ mod tests {
             "an earlier start's mark was written over"
         );
         assert_eq!(said(), Some(marked));
+
+        // A jar's that was asked, or taken back, and has gone: no start's.
+        let asked_by = |starter: &super::Starter| {
+            super::mark(&path, &serde_json::to_vec(starter).unwrap()).unwrap();
+        };
+        let mut starter = super::Starter::this(super::Start::default());
+        asked_by(&starter);
+        let waiting = waits().expect("the mark of a jar asked says nothing of a start");
+        assert!(said().is_some_and(|said| said.got_no_further()));
+        drop(waiting);
+        let runs = crate::pane::jar::process_of(std::os::unix::process::parent_id());
+        let runs = runs.expect("premise: this test's parent's start is read");
+        (starter.pid, starter.started, starter.exact) = (runs.pid, Some(runs.started), runs.exact);
+        asked_by(&starter);
+        assert!(waits().is_none(), "another running spyc's was written over");
         std::fs::remove_dir_all(&place.tokens).unwrap();
         std::fs::write(&place.tokens, "in the way").unwrap();
         assert!(waits().is_none(), "nothing could be written");
