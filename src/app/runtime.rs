@@ -380,6 +380,8 @@ pub(super) struct Runtime {
     pub(super) handover_lock: Option<(u64, std::fs::File)>,
     /// What agent-wiring workers did, and the offers to wire that wait.
     pub(super) wiring: super::wiring::WiringWork,
+    /// The config files as last read, and as last heard of (`settle_config`).
+    pub(super) config_reads: super::config::ConfigReads,
     /// Where the agent skill's worker (`App::start_skill_work`) lands what it
     /// did, before waking the loop with `Wake::Skill`; `apply_skill_outcomes`
     /// drains it every pre-recv scan.
@@ -650,6 +652,7 @@ impl Runtime {
             codex_scan_in_flight: false,
             graveyard: graveyard_ops::GraveyardWork::default(),
             wiring: super::wiring::WiringWork::default(),
+            config_reads: super::config::ConfigReads::default(),
             skill_work: Landing::default(),
             sessions_judged: super::session_picker::Judging::default(),
             handover_lock: None,

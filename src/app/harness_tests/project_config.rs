@@ -7,6 +7,7 @@
 //! `zproj/` is a directory no project has yet.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use super::projects_open::{Three, leader, open, with_three};
 use super::*;
@@ -314,11 +315,14 @@ fn the_projects_directory_appearing_is_watched_and_read() {
                 notify::Event::new(notify::EventKind::Create(notify::event::CreateKind::Folder))
                     .add_path(projects),
             );
-            app.ingest_fs_and_maybe_refresh(std::time::Instant::now(), &mut ctx);
+            let now = std::time::Instant::now();
+            app.ingest_fs_and_maybe_refresh(now, &mut ctx);
             assert!(
                 ctx.watched_config.is_empty(),
                 "the config dirs weren't resent"
             );
+            // Read once it has stayed as it is for a moment.
+            app.ingest_fs_and_maybe_refresh(now + Duration::from_secs(1), &mut ctx);
             assert_eq!(app.state.active_project().label(), "work");
         });
     });
