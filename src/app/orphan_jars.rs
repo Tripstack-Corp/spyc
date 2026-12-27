@@ -1212,6 +1212,14 @@ mod tests {
         );
         assert_eq!(described(&orphan("build", "make", "", "")), "build");
         assert_eq!(
+            described(&orphan("! KEY=hunter2 make", "", "", "")),
+            "! KEY=… make"
+        );
+        assert_eq!(
+            described(&orphan("", "KEY=hunter2 make", "", "")),
+            "KEY=… make"
+        );
+        assert_eq!(
             described(&orphan("build", "make", "alpha", "")),
             "build (in alpha)"
         );

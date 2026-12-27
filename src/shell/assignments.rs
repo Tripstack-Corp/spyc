@@ -174,8 +174,27 @@ mod tests {
             "A=… B=… C=… D=… claude --x"
         );
         assert_eq!(without_values("FOO=1"), "FOO=…");
-        for cmd in ["claude --x", "FOO='open claude", "env FOO=1 claude"] {
+        for cmd in ["claude --x", "claude --model=opus", "test a == b"] {
             assert_eq!(without_values(cmd), cmd);
+        }
+    }
+
+    /// A value is elided wherever the line gives it: after another command, to
+    /// `env`, in a script handed to a shell, or in a line that can't be split.
+    /// Past a value whose end can't be told, nothing is kept.
+    #[test]
+    fn without_values_keeps_no_value_later_in_the_line() {
+        for (cmd, kept) in [
+            ("cd x && FOO=tok claude", "cd x && FOO=… claude"),
+            ("env FOO='t k' claude --x", "env FOO=… claude --x"),
+            ("sh -c 'FOO=tok claude'", "sh -c 'FOO=…"),
+            ("export FOO=tok; claude", "export FOO=…"),
+            ("FOO=tok; claude", "FOO=…"),
+            ("FOO='open claude", "FOO=…"),
+            ("A=1 make B=tok all", "A=… make B=… all"),
+            ("curl https://x/?key=tok -s", "curl https://x/?key=… -s"),
+        ] {
+            assert_eq!(without_values(cmd), kept, "{cmd}");
         }
     }
 

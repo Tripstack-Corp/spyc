@@ -213,6 +213,7 @@ mod tests {
         };
         for (told, name) in [
             (vec![("command", "make test"), ("cwd", "/")], "make test"),
+            (vec![("command", "KEY=hunter2 make")], "KEY=… make"),
             (vec![("cwd", "/")], "/"),
             (vec![("cwd", "/no/such/dir")], "/no/such/dir (gone)"),
             (vec![], "SAGE"),

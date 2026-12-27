@@ -508,6 +508,15 @@ mod tests {
         lines(facts, answer).join("\n")
     }
 
+    /// An agent reads this view of every tab of its project.
+    #[test]
+    fn the_command_is_shown_without_its_settings() {
+        let mut facts = facts(None);
+        facts.command = "KEY=hunter2 zsh".into();
+        let shown = text(&facts, &Answer::Unknown);
+        assert!(shown.contains("started:    KEY=… zsh"), "{shown}");
+    }
+
     #[test]
     fn a_describe_gives_the_jar_its_program_and_the_foreground() {
         let fields: Vec<(String, String)> = [

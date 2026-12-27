@@ -405,8 +405,8 @@ mod tests {
         };
         let mut manifest = Manifest::one_project(1, 0, "SAGE", "/work/alpha", Vec::new());
         manifest.tasks = vec![
-            task("! make", "make", &titled),
-            task("", "cargo test", &bare),
+            task("! KEY=hunter2 make", "KEY=hunter2 make", &titled),
+            task("", "KEY=hunter2 cargo test", &bare),
             task("! top", "top", &live),
         ];
         let judged = Judged {
@@ -414,7 +414,7 @@ mod tests {
             ..Judged::default()
         };
         let (_, ended) = ended_since_asked(&manifest, &judged, &HashSet::new());
-        assert_eq!(ended, ["! make (task)", "cargo test (task)"]);
+        assert_eq!(ended, ["! make (task)", "KEY=… cargo test (task)"]);
     }
 
     /// #2380: a verdict that asked no jar leaves every one unanswered, those
