@@ -121,7 +121,9 @@ right-click them.
 - **The pane,** while its program runs: the active tab's menu, as `^a .` opens
   it. You can restart, suspend, fork, rename or close the tab, zoom, scroll back
   and more.
-- **A pane tab's label:** goes to that tab and opens its menu.
+- **A pane tab's label:** goes to that tab and opens its menu. On a tab that a
+  copy of a session left unstarted, the menu has `:start-held`. It starts all
+  such tabs in the project, once you press `y`.
 - **The pane divider,** past the last tab or on the directory: the `pane tabs`
   menu. You can open a new tab, go to the next or previous one, zoom, grow and
   shrink.
@@ -132,9 +134,9 @@ right-click them.
 - **The divider of a split:** the `split` menu. You can change its height, go to
   the left or right column, dim the one you aren't in and close the preview or
   column `b`.
-- **The agent strip** under an agent's pane: the `agent strip` menu. You can
-  hide the strip (`:agent hud off`), show two rows or four and see where each
-  figure comes from. The keyboard stays where it was.
+- **The agent strip,** on under an agent's pane unless you turned it off: the
+  `agent strip` menu. You can hide the strip (`:agent hud off`), show two rows
+  or four and see where each figure comes from. The keyboard stays where it was.
 - **An open pager:** a menu with the pager's title. See [below](#in-a-pager).
 - **A part of the status bar:** see [below](#on-the-status-bar).
 - **Anywhere else** opens the leader menu.

@@ -98,7 +98,7 @@ and the pane's size also wait until you let go.
 
 These cancel the drag, and nothing is copied:
 
-- a key, a paste or the wheel;
+- a key, a paste, the wheel or another mouse button;
 - another tab, or a new terminal size;
 - 30 seconds with no mouse event, in case you let go in another window and spyc
   never heard of it;
