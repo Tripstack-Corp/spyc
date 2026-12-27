@@ -153,6 +153,12 @@ impl PagerView {
         true
     }
 
+    /// Whether the search has yet to go to one of its hits.
+    #[cfg(test)]
+    pub const fn has_yet_to_go_to_a_hit(&self) -> bool {
+        self.no_hit_yet
+    }
+
     /// Whether a search has yet to go to a hit, and the user is still where it
     /// left them.
     fn is_going_to_a_hit(&self) -> bool {

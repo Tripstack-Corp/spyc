@@ -186,24 +186,21 @@ fn a_tall_lines_tabs_are_drawn_and_passed_as_their_spaces() {
     for i in 0..60 {
         go(&format!("{i} up from the end"), &|v| v.scroll_by(-1, h));
     }
-    for query in ["w8", "w4\tw5", "end"] {
-        views.iter_mut().for_each(|v| {
+    for query in ["w8", "w4  w5", "end"] {
+        for v in &mut views {
             v.begin_search();
-            let query = if v.tab_stops.is_some() {
-                query.to_owned()
-            } else {
-                query.replace('\t', &" ".repeat(2))
-            };
             query.chars().for_each(|c| v.search_push_char(c));
-            v.commit_search(h);
-        });
+            assert!(v.commit_search(h), "premise: a hit of {query}");
+        }
         for i in 0..6 {
             // The row of a hit in a line with tabs can start at the hit.
             let (_, columns) = views[0].inside_top();
             let line = views[0].scroll;
             views[1].put_on_top((line, columns));
             same(&views, &format!("{i}: n for {query}"));
-            views.iter_mut().for_each(|v| v.search_repeat(h));
+            for v in &mut views {
+                v.search_repeat(h);
+            }
         }
     }
 }
