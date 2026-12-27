@@ -3,6 +3,7 @@
 //! starts nothing drops it and says so. A jar's slowness comes from a gate the
 //! test opens, a program's from a file it waits for, never from timing.
 
+mod at_a_shell;
 mod checker;
 mod checker_probes;
 

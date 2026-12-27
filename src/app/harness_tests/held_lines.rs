@@ -18,7 +18,7 @@ fn end(app: &mut App) {
 }
 
 /// The pane's divider, which names its tabs, as a frame `width` wide draws it.
-fn tab_line(app: &mut App, width: u16) -> String {
+pub(super) fn tab_line(app: &mut App, width: u16) -> String {
     let area = ratatui::layout::Rect::new(0, 0, width, 30);
     let mut terminal =
         ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 30)).unwrap();
@@ -54,7 +54,7 @@ fn ctrl_a(app: &mut App, code: KeyCode) {
     press(app, code);
 }
 
-fn flash(app: &App) -> String {
+pub(super) fn flash(app: &App) -> String {
     app.flash_text().unwrap_or_default().to_string()
 }
 

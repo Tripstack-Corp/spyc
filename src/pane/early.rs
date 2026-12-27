@@ -213,6 +213,27 @@ mod tests {
         assert!(early(true, true, false).waits(MARKS, plain, SURE));
     }
 
+    /// A key whose plain form does nearly the same holds up what follows it no
+    /// longer than any key does. One whose plain form is another key does.
+    #[test]
+    fn a_key_with_a_near_plain_meaning_has_the_short_wait() {
+        let (shift, ctrl) = (KeyModifiers::SHIFT, KeyModifiers::CONTROL);
+        for (code, mods, most) in [
+            (KeyCode::Enter, shift, PLAIN),
+            (KeyCode::Backspace, shift, PLAIN),
+            (KeyCode::Esc, shift, PLAIN),
+            (KeyCode::Enter, ctrl, SURE),
+            (KeyCode::Tab, ctrl, SURE),
+            (KeyCode::Char('C'), ctrl | shift, SURE),
+        ] {
+            let needs = Needs::of(&key(code, mods));
+            assert!(!asked(MARKS, needs), "{code:?}: waits for the kitty flags");
+            let of = |agent, resuming| Early::new(Landed { agent, resuming }, false);
+            assert_eq!(of(false, false).at_most(needs), Some(most), "{code:?}");
+            assert_eq!(of(true, false).at_most(needs), Some(SURE), "{code:?}");
+        }
+    }
+
     /// A queue that stays full is looked at ever less often.
     #[test]
     fn a_queue_that_stays_full_is_tried_ever_less_often() {
