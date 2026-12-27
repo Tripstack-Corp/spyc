@@ -993,6 +993,7 @@ mod tests {
         assert!(!key(KeyCode::Down).settles_prompt());
         assert!(!PaneInput::Bytes(b"line1\nline2".to_vec()).settles_prompt());
         assert!(!PaneInput::Bytes(b"1".to_vec()).settles_prompt());
+        assert!(!key(KeyCode::Char('3')).settles_prompt());
         // A bare `c` is a letter, not an interrupt — only the modifier makes it one.
         assert!(!key(KeyCode::Char('c')).settles_prompt());
         assert!(!PaneInput::Bytes(b"c".to_vec()).settles_prompt());

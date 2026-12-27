@@ -749,11 +749,13 @@ pub fn report_status_to_socket(state: &str, trace: bool) {
     // `blocked` square (the false-red-on-idle bug); permission stays `blocked`.
     let state = effective_report_state(state, &payload);
     // What the tool acts on goes to spyc with a `blocked` report alone, which
-    // keeps it only under `[notify] blocked_detail`; the trace never has it.
-    let detail = hook_event
+    // keeps it only under `[notify] blocked_detail`, and so does the hash of the
+    // call; the trace never has either.
+    let (detail, call) = hook_event
         .as_mut()
-        .and_then(|event| event.detail.take())
-        .filter(|_| state == "blocked");
+        .map(|event| (event.detail.take(), event.call.take()))
+        .filter(|_| state == "blocked")
+        .unwrap_or_default();
     if trace {
         trace_log(&format!(
             "report-status: hook metadata: {}",
@@ -762,6 +764,7 @@ pub fn report_status_to_socket(state: &str, trace: bool) {
     }
     if let Some(event) = hook_event.as_mut() {
         event.detail = detail;
+        event.call = call;
     }
     // Piggyback the agent's live session id (from the same hook stdin) so spyc
     // can pin this pane's exact conversation for `-r` restore.

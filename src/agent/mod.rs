@@ -16,6 +16,7 @@ pub mod agy_approval;
 pub mod agy_metrics;
 pub mod agy_orchestrator;
 pub mod agy_statusline;
+pub mod call_hash;
 pub mod chrome;
 pub mod claude_credential;
 pub mod claude_home;
@@ -36,6 +37,7 @@ mod options;
 pub mod resume;
 pub mod status_hook;
 pub mod tail;
+pub mod turn_facts;
 pub mod unlearned;
 pub mod waiting;
 

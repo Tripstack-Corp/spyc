@@ -3,6 +3,7 @@
 
 use super::{AgentActivity, ReportedStatus, TabInfo};
 use crate::agent::status_hook::StatusHookEvent;
+use crate::agent::turn_facts::TurnFacts;
 use crate::agent::waiting::says_something_new;
 use crate::pane::engine::ProgramEvent;
 
@@ -60,15 +61,22 @@ impl TabInfo {
     }
 
     /// Take `report`, from the hook's `event` if a hook sent it, as the live
-    /// one. A turn the agent itself called done finishes once: its end says
+    /// one. `facts` is what has been read of the tab's session file, while it is
+    /// followed. A turn the agent itself called done finishes once: its end says
     /// nothing new.
-    pub fn land_report(&mut self, report: ReportedStatus, event: Option<&StatusHookEvent>) {
+    pub fn land_report(
+        &mut self,
+        report: ReportedStatus,
+        event: Option<&StatusHookEvent>,
+        facts: Option<&TurnFacts>,
+    ) {
         let done = report.status == AgentActivity::Done;
         let same_finish = self.later.done_early && done;
         if !same_finish && says_something_new(self.reported.as_ref(), report.status, event) {
             self.later.heard();
         }
         self.later.done_early = done && self.turn_open;
+        self.note_question(&report, event, facts);
         self.reported = Some(report);
     }
 

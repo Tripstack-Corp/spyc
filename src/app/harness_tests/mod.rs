@@ -539,6 +539,7 @@ mod claims_paged;
 mod claims_pressed;
 mod claims_shown;
 mod claims_still;
+mod claude_dots;
 mod claude_fixtures;
 mod claude_home;
 mod clicks;
