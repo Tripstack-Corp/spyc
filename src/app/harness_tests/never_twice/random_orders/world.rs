@@ -611,7 +611,7 @@ impl World {
         for n in waiting_tasks(&gone) {
             let typed = format!("type /resume {}", Slot::conversation(n));
             if gone.state.events.iter().any(|e| e.text.contains(&typed)) {
-                self.slots[n].adrift = Some(self.slots[n].may);
+                self.slots[n].told = false;
             }
         }
         self.leave(gone);
@@ -649,8 +649,9 @@ impl World {
                 }
             }
         }
+        // No save has a task's conversation: `^a R` says that it starts fresh.
         for n in waiting_tasks(&gone) {
-            self.slots[n].adrift = Some(self.slots[n].may);
+            self.slots[n].told = false;
         }
         self.leave(gone);
         self.leftovers_go();

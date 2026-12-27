@@ -543,7 +543,10 @@ impl World {
         let host = &jar_start::tabs(self.app()).active().host;
         host.lapse_jar();
         self.cut = Some(Arc::clone(&host.closed_atomic));
-        wait("the jar to have let spyc go", || owner_none(&socket));
+        // One that has ended by itself, as its program did, has too.
+        wait("the jar to have let spyc go", || {
+            owner_none(&socket) || jar_says(&socket, "pid").is_none()
+        });
         self.unseen = true;
     }
 
