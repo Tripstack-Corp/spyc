@@ -53,7 +53,8 @@ there instead, and says so when it is the one you're in. **`Space x`** closes
 the project in view and takes you to the one you were in last, else a
 neighbour. While a tab or an editor in it still runs, or an `[exited ?]` tab's
 program may, it asks first, since closing ends them; its agents' scope
-claims go, and an agent waiting on one is answered. The project is kept as it was, tabs and all, for `Space j` to
+claims go, and an agent waiting on one is answered. A copy or a move it
+started goes on, and one that fails still says so, naming the project. The project is kept as it was, tabs and all, for `Space j` to
 reopen. The only project open isn't closed this way (`:q` quits), and
 from inside an editor it says to quit the editor first, since closing would
 end it.
@@ -373,6 +374,16 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   as of a running session (above): your shell starts, and your agents
   fresh, but no other program of its tabs, and it says which spyc took the
   session.
+- **A session spyc can't claim** — a restore first notes, in spyc's state
+  folder, that the session is its own. When it can't, the folder read-only or
+  its disk full say, it can't tell whether another spyc took the session too,
+  so it restores a copy and says why. Nothing starts there beside a program of
+  the original that still runs, or may: your shell and your agents wait for
+  theirs to end too, and `^a R` on such a tab says that it still runs, and its
+  pid. That program is the original's, so nothing there offers to end it or to
+  take it back, not even the pop-up about jars no spyc owns. Once
+  it has ended, `^a R` starts the tab. To have the session itself back, quit,
+  and run `spyc -r` once spyc can write there.
 - **Checking a session's jars** — the picker asks each session's jars as it
   opens, and a row says `checking` until they answer; picking it then waits
   for them, saying so, while the picker stays drawn. A jar slow to answer,
@@ -395,9 +406,7 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   in starts its agent fresh instead, leaving that spyc its scope claims,
   and the restore's message counts those tabs. So restoring a session
   twice, once as a copy and then again, doesn't put two spycs in one
-  conversation. A codex tab that never learned its conversation, and a
-  zot tab, resume the newest one in their directory, so each starts fresh
-  where another spyc runs that agent there. A tab whose agent still runs in
+  conversation. A tab whose agent still runs in
   its jar, as after a crash, comes back with that agent instead, whatever is
   known of its conversation. The other spyc's save is a couple of seconds
   behind it, and names an agent's conversation only once spyc has matched it,
@@ -501,14 +510,17 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   `/resume <id>` into a fresh `claude`); one saved before its first
   message restores as a fresh `claude`, since there is nothing to resume
   yet. A codex tab resumes its own session (`codex resume <id>`) even if
-  it was still working at quit, or, when spyc never learned which session
-  it was, falls back to `codex resume --last`, codex's own picker for the
-  directory. An agy tab resumes its conversation (`agy --conversation
-  <id>`); one with none restores as a fresh `agy`, since agy's
+  it was still working at quit. An agy tab resumes its conversation
+  (`agy --conversation <id>`); one with none restores as a fresh `agy`, since agy's
   `--continue` would take whichever conversation was newest, possibly
-  another tab's. A `zot` tab restores with `zot --continue`, zot's most
-  recent session for the directory. How each agent is resumed:
-  [`docs/HARNESS.md`](../HARNESS.md).
+  another tab's. A `zot` tab goes back to the session its command names
+  (`zot -s NAME`, `zot --session PATH`). spyc can't always tell which codex
+  session is a tab's when several codex tabs are open in one directory, unless
+  you trust spyc's hooks in codex. A codex tab whose session spyc
+  never learned, and any other zot tab, start fresh, since the last session
+  in their directory may be another tab's: the restore's message counts them,
+  and `/resume` in codex or `/sessions` in zot goes back to one. How each agent
+  is resumed: [`docs/HARNESS.md`](../HARNESS.md).
 
 ## Detaching and attaching
 

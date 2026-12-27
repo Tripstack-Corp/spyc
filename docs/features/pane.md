@@ -353,11 +353,12 @@ Multiple tabs, each running an independent pty:
   agent's tab comes back in its conversation, the one a session save records
   for it and `spyc -r` would resume, so `^a R` is also how a running agent
   picks up an update: claude is handed it with `/resume`, and codex, agy and
-  zot by their own resume. A conversation an earlier tab runs is never taken,
-  except by zot, which picks up its newest in the directory as `spyc -r`
-  does. The tab keeps its scope claims while it resumes. A tab with no
-  conversation yet starts fresh and says so, and a shell running an agent
-  restarts as its shell. Scrollback starts fresh
+  zot by their own resume. A conversation an earlier tab runs is never taken.
+  The tab keeps its scope claims while it resumes. A tab with no
+  conversation yet starts fresh and says so, as does a codex or zot tab whose
+  conversation spyc never learned, since the last one in the directory may be
+  another tab's: `/resume` in codex or `/sessions` in zot goes back to one. A
+  shell running an agent restarts as its shell. Scrollback starts fresh
 - **^a F** fork the active tab — its conversation carries on in a new tab as a
   branch, and the original stays where it was. claude branches with
   `--resume <id> --fork-session` and codex with `codex fork <id>`: a new
@@ -517,13 +518,15 @@ that no `spyc -r` took back, names them in a pop-up (jars another spyc is
 taking over, as `:detach` or `^d` hands them on, are never among them, nor
 are those of a session `spyc -r` asks whether to take over, nor those of a session
 a spyc took over with `t`, while it checks them, after you drop that take-over
-with `Esc`, or in the spyc that was refused it, nor one `spyc -r`
+with `Esc`, or in the spyc that was refused it, nor those of a session this
+spyc has only a copy of, nor one `spyc -r`
 left alone because it didn't answer and said it kept for a later restore,
 which stays that restore's once it answers, in this spyc and in any spyc
 started while it runs, nor any of a session from the moment a `spyc -r` picks
 it): `r` takes them back as
 tabs and tasks, still running, `d` asks whether to end them, which only
-`Y` (shift-y) does, and `Esc` leaves them running. A jar whose program has
+`Y` (shift-y) does, and `Esc` leaves them running. A jar that a saved session
+lists is named with that session. A jar whose program has
 ended since is named as ended: `r` brings it back as a tab showing what the
 program last showed and how it exited (`[exited N]`), where `^a R` starts it
 again (an ended `!` capture or task comes back as a background task, with its
@@ -560,8 +563,9 @@ the same way, still running, and what it prints after shows where it left off. W
 paste while a tab is taken back reaches its program once the tab is back; `^d` or `:upgrade` before
 then asks first, as it would be lost. If spyc was let go just as
 it sent some, and can't tell whether the program read it, it doesn't send it twice, and says how much may be missing. A session restored
-in the moment after its quit, its jars still ending, starts again each tab whose program the
-quit's signal ended, once its jar has gone, an agent in its conversation. So it does each tab whose
+in the moment after its quit, or a project reopened just after it was closed, its jars still
+ending, starts again each tab whose program the quit's or the close's signal ended, once its jar has gone, an agent in its conversation. `^a R` while the tab
+waits changes nothing: the tab starts as soon as that jar has gone, once, even after a crash of spyc meanwhile. spyc also starts again each tab whose
 program was killed or terminated after spyc itself stopped, as in a crash. A tab restored just as
 another spyc ends its jar (`d`, then `Y`, at the pop-up) says that its program has ended, waits for
 that jar to go, then starts again. A program that handles

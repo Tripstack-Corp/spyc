@@ -82,8 +82,8 @@ pub fn resume_uuid_from_command(command: &str) -> Option<String> {
 }
 
 /// True when `command` resumes a codex session without naming it — `resume
-/// --last`, or a spyc restore whose session id was never captured. These are
-/// the only codex tabs Signal 1 cannot pin: `codex resume <UUID>` carries its
+/// --last`, typed by a person: spyc itself never writes it. These are the only
+/// codex tabs Signal 1 cannot pin: `codex resume <UUID>` carries its
 /// identity, and a fresh `codex` writes a rollout that postdates the pane.
 pub fn is_resume_without_id(command: &str) -> bool {
     crate::agent::codex_command::resume_selector(command).is_some_and(|selection| {

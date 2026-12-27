@@ -3,7 +3,7 @@
 
 use super::unsent::BackFrom;
 use crate::agent::ResumeAction;
-use crate::state::sessions::{Held, SavedProject, SavedTab};
+use crate::state::sessions::{Held, SavedProgramState, SavedProject, SavedTab};
 
 /// A project's tabs as the restore opens them, each with how it comes back.
 #[derive(Default)]
@@ -27,7 +27,7 @@ pub(super) struct TabPlans {
 ///
 /// SPYC-TRAP(restore-skips-held-conversations): a resumed tab whose
 /// conversation another spyc runs splits it silently, so the check reads the
-/// plan, not the id alone: an id-less codex or zot resumes the newest.
+/// plan, not the id alone: a zot's command may name its session.
 /// `claude_home` is spyc's own, where a claude tab's conversation is looked for.
 pub(super) fn restore_plans(
     project: &SavedProject,
@@ -36,6 +36,7 @@ pub(super) fn restore_plans(
     claude_home: Option<&std::path::Path>,
 ) -> TabPlans {
     let running = from.copy().is_some();
+    let unclaimed = from.copy().is_some_and(|copy| copy.unclaimed);
     let mut out = TabPlans::default();
     for tab in &project.tabs {
         let cwd = if tab.cwd.is_dir() {
@@ -56,10 +57,12 @@ pub(super) fn restore_plans(
             out.held.push(tab.claim_owner.clone());
         }
         let fresh = (running || is_held) && !refused;
-        out.tabs.push(if fresh && !in_its_jar {
-            fresh_tab(tab)
-        } else {
+        out.tabs.push(if !fresh || in_its_jar {
             tab.clone()
+        } else if unclaimed {
+            fresh_but_for_its_program(tab)
+        } else {
+            fresh_tab(tab)
         });
         out.plans.push(if fresh {
             crate::agent::RestorePlan {
@@ -79,7 +82,7 @@ fn resumes(plan: &crate::agent::RestorePlan, tab: &SavedTab) -> bool {
     match &plan.resume {
         ResumeAction::ClaudeStdin { .. } => true,
         ResumeAction::None => plan.command != crate::agent::resume::fresh_command(tab),
-        ResumeAction::Refuse { .. } => false,
+        ResumeAction::Refuse { .. } | ResumeAction::Unlearned => false,
     }
 }
 
@@ -95,8 +98,26 @@ fn fresh_tab(tab: &SavedTab) -> SavedTab {
         jar_socket: None,
         jar_process: None,
         jar_program: None,
-        program_state: crate::state::sessions::SavedProgramState::Fresh,
+        program_state: SavedProgramState::Fresh,
         ..tab.clone()
+    }
+}
+
+/// [`fresh_tab`], naming the program the original ran, whose end nobody may
+/// have seen: a start of the copy's looks for it, and is refused beside it
+/// (#2476). One that ran in a jar its save doesn't name can't be told of.
+fn fresh_but_for_its_program(tab: &SavedTab) -> SavedTab {
+    let unnamed = tab.program_state == SavedProgramState::WrittenBefore
+        && tab.jar_program.is_none()
+        && tab.jar_socket.is_some();
+    SavedTab {
+        program_state: if unnamed {
+            SavedProgramState::Running
+        } else {
+            tab.program_state
+        },
+        jar_program: tab.jar_program,
+        ..fresh_tab(tab)
     }
 }
 
@@ -126,7 +147,7 @@ mod tests {
         let tabs = vec![
             in_jar(&live, None),
             in_jar(&live, Some(UUID)),
-            in_jar(&gone, None),
+            in_jar(&gone, Some(UUID)),
         ];
         let mut held = Held::default();
         let home = std::path::Path::new("/tmp/codex-home");
@@ -150,6 +171,7 @@ mod tests {
         let copy_of = super::super::shell_tab::CopyOf {
             host: "here".into(),
             elsewhere: false,
+            unclaimed: false,
         };
         let copy = BackFrom::Copy(&copy_of);
         let copy = restore_plans(&manifest.projects[0], copy, &held, None);
@@ -167,6 +189,7 @@ mod tests {
     fn an_ended_tab_handed_over_is_not_started_fresh() {
         let ended = SavedTab {
             program_state: crate::state::sessions::SavedProgramState::Ended,
+            agent_session_id: Some(UUID.into()),
             ..tab("codex --model o3", None)
         };
         let mut held = Held::default();
@@ -185,15 +208,20 @@ mod tests {
         }
     }
 
-    /// A plan resumes when it adds a resume to the fresh start, even one an
-    /// older save kept in its command, and a wrapper's never does.
+    /// A plan resumes when it adds a resume to the fresh start, never one an
+    /// older save kept in its command, nor a wrapper's.
     #[test]
     fn a_plan_resumes_when_it_adds_a_resume_to_the_fresh_start() {
         let at = std::path::Path::new("/tmp");
-        for command in ["codex", &format!("codex resume {UUID}")] {
-            let saved = tab(command, None);
-            let plan = crate::agent::resume::reconstruct_saved_tab(&saved, at, None);
-            assert!(resumes(&plan, &saved), "{command}: {}", plan.command);
+        for command in ["codex", "codex resume --last"] {
+            for id in [Some(UUID.to_owned()), None] {
+                let saved = SavedTab {
+                    agent_session_id: id.clone(),
+                    ..tab(command, None)
+                };
+                let plan = crate::agent::resume::reconstruct_saved_tab(&saved, at, None);
+                assert_eq!(resumes(&plan, &saved), id.is_some(), "{}", plan.command);
+            }
         }
         let wrapper = tab("my-codex", Some("codex"));
         let plan = crate::agent::resume::reconstruct_saved_tab(&wrapper, at, None);

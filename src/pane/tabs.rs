@@ -226,6 +226,10 @@ pub struct TabInfo {
     /// (`SavedTab::live`), until the tab lands: taken if its program was taken
     /// back from its jar, dropped if it was started again.
     pub carried_live: Option<crate::state::sessions::SavedLive>,
+    /// The conversation its save names (`SavedTab::agent_session_id`), until
+    /// the tab lands: kept if its program was taken back from its jar, still
+    /// in it, dropped if it was started again (#2680).
+    pub carried_session: Option<String>,
     /// A tab a copy left unstarted (#1848): where its program may still run.
     pub copy_of: Option<String>,
     /// The host the tab's program runs on, when it is another one (#2182):
@@ -339,6 +343,12 @@ pub struct TabInfo {
     /// The program a restart of this tab found ended: what it left running is
     /// looked for once the tab has started again.
     pub last_program: Option<crate::pane::earlier::LastProgram>,
+    /// A restore counts its agent among those started fresh if this start
+    /// starts its program (`app::session_restore::unlearned`). Never saved.
+    pub counts_if_started: bool,
+    /// spyc started its agent fresh by a restore or `^a R`, its conversation
+    /// not known: its person may go back to one (`app::codex_pin`). Never saved.
+    pub started_fresh: bool,
 }
 
 impl TabInfo {
@@ -436,6 +446,7 @@ impl TabInfo {
             status_hooks_restart_needed: false,
             pending_resume_send: None,
             carried_live: None,
+            carried_session: None,
             copy_of: None,
             far: None,
             held_for_its_prompt: false,
@@ -466,6 +477,8 @@ impl TabInfo {
             fg_job: false,
             when_started: Vec::new(),
             last_program: None,
+            counts_if_started: false,
+            started_fresh: false,
         }
     }
 

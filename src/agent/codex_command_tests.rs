@@ -119,8 +119,8 @@ fn selectors_never_introduce_shell_syntax_or_switches() {
         assert!(fork("codex", invalid).is_err());
     }
     assert_eq!(
-        restore("codex --model test", None).unwrap(),
-        "codex --model test resume --last"
+        restore("codex --model test resume --last", None).unwrap(),
+        "codex --model test"
     );
 }
 

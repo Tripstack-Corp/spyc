@@ -399,7 +399,8 @@ starting a jar saves it and stops.
   handover (`^d`, `:upgrade`, `:detach`, `:attach`) lets go before the spyc
   that takes the session takes it back, and one a running spyc's session
   names, which the look names as that spyc's (#1793) unless that spyc says it
-  doesn't hold it (#2037). The look asks each such spyc on its MCP socket
+  doesn't hold it (#2037). One it offers that a saved session lists is named
+  with that session. The look asks each such spyc on its MCP socket
   (`spyc/holds`), and the spyc answers from its tabs, capture and tasks, a
   tab detached from the jar, which runs on for another spyc, holding nothing.
   Only that answer gives the jar up, as when the spyc that took it from the
@@ -609,7 +610,19 @@ asked, and claimed in its turn. What the picker read, and what its jars said,
 are then of an older session, whose tabs may be fewer; which jars its picker
 found there is kept, to name the programs ended since (#2380). The loser restores a copy
 (`Taken::Claimed`), which starts no tab's own program, and names the spyc that
-took the session. A claim stays while its spyc lives, so a restore
+took the session. A claim that can't be written makes a copy too
+(`Taken::Unclaimed`, #2476), with nobody known to have the session: its
+programs may run in jars no spyc owns, so each tab of that copy keeps what the
+record says of its program, and neither the copy's own start of it nor `^a R`
+starts one beside a program that still runs, or may (`CopyOf::holds_beside_the_original`,
+`beside_its_original`, SPYC-TRAP `jar-never-twice`). Those refuse for the copy
+before a start of its own would, since that one's refusal names a `kill`, and
+the program is the original's. For the same reason the copy's look for jars no
+spyc owns leaves out every jar the original's record names
+(`orphan_jars/originals.rs`). So does the look of a copy whose claim another
+spyc won: until that spyc's save, no record names a running spyc to ask. A spyc that has the copy from its own record
+(`^d`, `:upgrade`, a crash) finds the original among the saved sessions by the
+program a held tab of the copy names. A claim stays while its spyc lives, so a restore
 that read the record before that spyc's first save of it is refused too; a
 restore that stops before it acts gives its claim up, and a claim whose spyc
 has gone is passed. A spyc's own claim never refuses it. A restore that leaves
@@ -727,9 +740,31 @@ resume into something one of them holds, in whichever file the tab was saved:
 
 - its saved conversation: by uuid anywhere, or by claude's name for it within
   the directory the name is claude's in, since a name is unique only there;
-- with no conversation saved, its agent's newest in the directory it spawns
-  in, where a running spyc has that agent with the same codex home: codex's
-  `resume --last` and zot's `--continue` pick that one.
+- with no conversation saved, a session only its command names (`zot -s NAME`),
+  where a running spyc has zot in the directory the tab spawns in, since that
+  zot's session isn't known.
+
+A codex or zot tab whose conversation spyc never learned resumes nothing, held
+or not (`ResumeAction::Unlearned`, #2680). `codex resume --last` and `zot
+--continue` go on in the last conversation written in the directory, which any
+other tab, another spyc or a terminal beside it may have written, and nothing
+spyc can look at rules that out. So neither is ever built by spyc, by any way
+in: each profile's `reconstruct_restore` is the one place that says so. The tab
+keeps its record, like any that isn't held, and a program of it that still runs
+is taken back first. One line counts all the tabs of a restore, with any that
+start later because their jars were still on their way out.
+
+A codex's conversation is learned from its command, its hooks or, failing both,
+the times of its file (`app::codex_pin`). Times show that a conversation was
+begun or gone on in, not by whom, so spyc remembers every codex it has had in a
+tab, closed ones too, and gives a conversation to a tab only when no other of
+them could have written it. When it can't tell it gives none, and the tab stays
+one that may have begun the next. The files' times are gone through in order, so
+a scan that comes late, or finds the files in another order, names no other tab.
+What was worked out is taken back when a hook or a command names the
+conversation as another tab's; without either, nothing later shows it wrong and
+it stands. Until 3.1 a fresh tab took the first unclaimed conversation begun
+after it, so one gone back to an old conversation was saved with the next tab's.
 
 A tab whose jar runs isn't started at all, so none of this holds it back
 (#2482): after a crash its agent is still in its own conversation, saved or
@@ -752,8 +787,8 @@ tabs do. A record its spyc couldn't open is saved `unopened` and holds nothing.
 A holder's tab names its conversation once spyc has pinned it: codex's and
 agy's to the id in their resume command, claude's to the id it typed, a new
 codex's once its rollout is matched. Until then, and for zot, which saves no
-id, the holder is known only by its directory, which holds only a tab saved
-with no conversation. An agent started inside a shell tab is saved as the
+id, the holder is known only by its directory, which holds only a zot tab whose
+command names its session. An agent started inside a shell tab is saved as the
 shell and holds nothing. A file is only as fresh as its last autosave, a
 couple of seconds behind, so two restores at the same moment can still miss
 each other.

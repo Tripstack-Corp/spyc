@@ -340,8 +340,7 @@ pub(super) static AGY: Agent = Agent {
 pub(super) static ZOT: Agent = Agent {
     program: "zot",
     selector: |word| match option_parts(word) {
-        ("--session", false) => Some(Id::Required),
-        ("--session" | "--continue" | "--resume", _) | ("-c" | "-r", false) => Some(Id::Joined),
+        ("--continue" | "--resume", _) | ("-c" | "-r", false) => Some(Id::Joined),
         ("-c" | "-r", true) if word[2..].starts_with('=') => Some(Id::Joined),
         _ => None,
     },
@@ -359,6 +358,7 @@ pub(super) static ZOT: Agent = Agent {
                 "--append-compaction-prompt",
                 "-s",
                 "--session-name",
+                "--session",
                 "--cwd",
                 "--tools",
                 "-e",
@@ -418,12 +418,12 @@ pub(super) static ZOT: Agent = Agent {
 };
 
 /// Zot as a fresh start reads it: `-s NAME` "creates or resumes" the session
-/// of that name, so it would go on in one that is there. A save and a restore
-/// of its own tab keep it, by [`ZOT`].
+/// of that name, and `--session PATH` goes on in that file's. A save and a
+/// restore of its own tab keep both, by [`ZOT`].
 pub(super) static FRESH_ZOT: Agent = Agent {
     selector: |word| match option_parts(word) {
-        ("-s" | "--session-name", false) => Some(Id::Required),
-        ("-s" | "--session-name", true) => Some(Id::Joined),
+        ("-s" | "--session-name" | "--session", false) => Some(Id::Required),
+        ("-s" | "--session-name" | "--session", true) => Some(Id::Joined),
         _ => (ZOT.selector)(word),
     },
     ..ZOT

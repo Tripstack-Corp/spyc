@@ -26,6 +26,8 @@ use crate::pane::{Pane, PaneTabs};
 pub(super) struct ProjectRuntime {
     /// Bottom pane tabs (each owns a `PtyHost`).
     pub(super) pane_tabs: Option<PaneTabs>,
+    /// Its agents started fresh, their conversations never learned.
+    pub(super) fresh_starts: super::session_restore::unlearned::FreshStarts,
     /// `:pane-info`'s reads in this project.
     pub(super) pane_info: super::activity_diagnostics::pane_info::Flight,
     /// Where this project's `:remote connect` lands (`Effect::RemoteConnect`).
@@ -362,12 +364,12 @@ pub(super) struct Runtime {
     /// `apply_landed_agent_status`).
     pub(super) agent_status_pending: Landing<AgentStatusCache>,
     pub(super) agent_status_refreshing: bool,
-    /// Option B (`codex_pin`): the off-thread home-scoped scan's landing, and
-    /// whether one is in flight. A worker lands a rollout snapshot here and wakes
-    /// the loop with `Message::Wake(Wake::CodexSession)`; `apply_codex_session_pins`
-    /// assigns session uuids to unpinned codex tabs.
+    /// Option B (`codex_pin`): the off-thread home-scoped scan's landing. A
+    /// worker lands a rollout snapshot here and wakes the loop with
+    /// `Message::Wake(Wake::CodexSession)`; `apply_codex_session_pins` assigns
+    /// session uuids to unpinned codex tabs.
     pub(super) codex_pin_pending: Landing<Vec<super::codex_pin::HomeSnapshot>>,
-    pub(super) codex_scan_in_flight: bool,
+    pub(super) codexes: super::codex_pin::Codexes,
     /// The graveyard's work off the loop: where it lands, and the counts out.
     pub(super) graveyard: graveyard_ops::GraveyardWork,
     /// Where each `-r` picker session's worker lands what its jars said
@@ -647,7 +649,7 @@ impl Runtime {
             agent_status_pending: Landing::default(),
             agent_status_refreshing: false,
             codex_pin_pending: Landing::default(),
-            codex_scan_in_flight: false,
+            codexes: super::codex_pin::Codexes::default(),
             graveyard: graveyard_ops::GraveyardWork::default(),
             wiring: super::wiring::WiringWork::default(),
             skill_work: Landing::default(),

@@ -60,7 +60,7 @@ use crate::handover_fault::{self, Point};
 use crate::pane::{AgentActivity, ReportedStatus, TabInfo};
 use crate::state::handover_lock;
 use crate::state::scope_registry::ScopeClaim;
-use crate::state::sessions::{Held, MANIFEST_VERSION, Manifest, SavedLive};
+use crate::state::sessions::{AgentKind, Held, MANIFEST_VERSION, Manifest, SavedLive};
 pub(super) use moved_start::{MovedStart, MovedWait, Moving};
 
 /// `:detach`, `:detach project [name]` and `:detach tab [N]`.
@@ -590,14 +590,16 @@ impl App {
         handover_fault::reached(Point::TakeRemoved);
         let labels: Vec<&str> = opened.iter().map(|(_, l)| l.as_str()).collect();
         if stayed.is_empty() {
-            self.state
-                .flash_info(format!("attached {name}'s projects: {}", labels.join(", ")));
+            let line = format!("attached {name}'s projects: {}", labels.join(", "));
+            let line = self.with_fresh_starts(line);
+            self.state.flash_info(line);
         } else {
-            self.state.flash_error(format!(
+            let line = self.with_fresh_starts(format!(
                 "attached {name}'s projects but {}, which stayed in its saved session: \
                  `spyc -r` takes them back",
                 stayed.join(", ")
             ));
+            self.state.flash_error(line);
         }
     }
 
@@ -639,13 +641,15 @@ impl App {
         }
         handover_fault::reached(Point::TakeTabsRemoved);
         if unopened.is_empty() {
-            self.state
-                .flash_info(format!("attached {name}'s tabs: {}", opened.join(", ")));
+            let line = format!("attached {name}'s tabs: {}", opened.join(", "));
+            let line = self.with_fresh_starts(line);
+            self.state.flash_info(line);
         } else {
-            self.state.flash_error(format!(
+            let line = self.with_fresh_starts(format!(
                 "attached {name}'s tabs but {}, kept unopened in this project",
                 unopened.join(", ")
             ));
+            self.state.flash_error(line);
         }
     }
 
@@ -852,6 +856,22 @@ pub(super) fn land_carried_status(info: &mut TabInfo, adopted: bool) {
     info.last_reported = Some(report.clone());
     info.reported = Some(report);
     info.activity = status;
+}
+
+/// A restored tab, landed: one taken back from its jar is still in the
+/// conversation its save names, so a save taken before its agent reports
+/// again names it too (#2680). What its command pinned stays; its agent's
+/// next report corrects either. One started again drops it.
+pub(super) fn land_carried_session(info: &mut TabInfo, adopted: bool) {
+    let Some(session) = info.carried_session.take().filter(|_| adopted) else {
+        return;
+    };
+    let pin = match info.agent().kind() {
+        AgentKind::Codex => &mut info.codex_session_id,
+        AgentKind::Claude | AgentKind::Agy => &mut info.live_session_id,
+        _ => return,
+    };
+    pin.get_or_insert(session);
 }
 
 #[cfg(test)]

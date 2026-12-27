@@ -651,6 +651,9 @@ impl App {
                 .forget
                 .asks(socket.clone().unwrap_or_else(|| self.own_socket(tab)));
             launch.forget.goes_by(launch.earlier);
+            if let Some(saved) = taking.restored() {
+                launch.forget.restores(saved.jar_program);
+            }
         }
         if taking.only_takes_back() {
             launch.forget.takes_back_only();
@@ -769,6 +772,7 @@ impl App {
         }
         self.far_question_outdated(&tabs);
         self.remake_links(&tabs);
+        self.say_landed_fresh();
         for note in crate::pane::jar::take_token_notes() {
             self.state.flash_info(note);
         }
@@ -848,12 +852,15 @@ impl App {
             && (entry.info.far.is_none() || pane.jarred());
         let notes = std::mem::take(&mut entry.info.when_started);
         let last = entry.info.last_program.take().filter(|_| ran);
+        let counts = ran && std::mem::take(&mut entry.info.counts_if_started);
+        let kind = entry.info.launched_agent().kind();
         let adopted = pane.adopted();
         if adopted {
             self.state.note_event(&taken_back_note(&entry.info));
         }
         settle_landed_tab(&mut entry.info, &pane, started);
         super::project_move::land_carried_status(&mut entry.info, adopted);
+        super::project_move::land_carried_session(&mut entry.info, adopted);
         let mut pane = pane;
         // SPYC-TRAP(jar-unreached-exit): nothing else says that this jar ended.
         pane.host.watch_unreached_jar(exit_wake);
@@ -863,9 +870,13 @@ impl App {
             self.state.flash_error(said);
         }
         let stand_in = std::mem::replace(&mut entry.pane, pane);
+        let start = stand_in.host.forget.clone();
         stand_in.shutdown_detached(END_WAIT, A_CLOSED_TAB.into(), self.closes());
         self.runtime.autosave.jar_takes += u64::from(adopted);
         self.view.needs_full_repaint = true;
+        if counts {
+            self.landed_fresh(kind);
+        }
         for (note, flash) in notes.into_iter().filter(|_| ran) {
             if flash {
                 if let Some(last) = last.clone() {
@@ -880,6 +891,8 @@ impl App {
             && !retake
         {
             self.tab_has_no_usable_jar(project, tab, (socket, process), &why);
+        } else if start.owes_a_restart() {
+            self.restart_as_asked(&tab);
         }
     }
 }

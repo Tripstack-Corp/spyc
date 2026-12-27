@@ -27,6 +27,7 @@ mod no_thread_left;
 mod nothing_left;
 mod refused_token;
 mod refuted;
+mod reopened;
 mod replaced;
 mod said;
 mod saved;
@@ -36,6 +37,7 @@ mod starts_again;
 mod survivors;
 mod tab_states;
 mod told_right;
+mod unclaimed;
 mod unreached;
 mod unsaved;
 
@@ -1168,13 +1170,18 @@ fn jar_pids(dir: &Path) -> Vec<i32> {
         .collect()
 }
 
-/// A Claude stand-in in `dir`: notes each start's pid in `dir/pid`, then
-/// echoes what's typed. Its command.
+/// [`agent_in`], a Claude.
 fn claude_in(dir: &Path) -> String {
+    agent_in(dir, "claude")
+}
+
+/// A stand-in for `agent` in `dir`: notes each start's pid in `dir/pid`, then
+/// echoes what's typed. Its command.
+fn agent_in(dir: &Path, agent: &str) -> String {
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let body = format!("echo $$ >> '{}'\nexec cat\n", dir.join("pid").display());
-    super::jar_start::script(&bin, "claude", &body)
+    super::jar_start::script(&bin, agent, &body)
         .display()
         .to_string()
 }
