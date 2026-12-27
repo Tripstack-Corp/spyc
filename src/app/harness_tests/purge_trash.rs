@@ -253,8 +253,8 @@ fn a_purge_to_a_trash_in_memory_keeps_the_file() {
     }
 }
 
-/// On a live system the graveyard is in memory as well: a restart loses the file in
-/// either place, so it is purged as anywhere else.
+/// On a live system the graveyard is in memory as well, on the same disk: the file is
+/// lost with it in either place, so it is purged as anywhere else.
 #[test]
 fn a_purge_from_a_graveyard_in_memory_goes_to_a_trash_in_memory() {
     for keys in WAYS {
