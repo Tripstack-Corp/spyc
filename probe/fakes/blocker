@@ -1,0 +1,8 @@
+#!/bin/bash
+# A program that says it is blocked each time a line reaches it (OSC 7501).
+echo blocker ready
+while read -r l; do
+  if [ -e "$BGATE" ]; then sleep 1; fi
+  case $l in w) printf '\033]7501;state=working:id=b/1:app=b\033\\';; b) printf '\033]7501;state=blocked:kind=permission:id=b/1:app=b\033\\';; auto) (for i in 1 2; do sleep 3; printf '\033]7501;state=blocked:kind=permission:id=b/1:app=b\033\\'; sleep 3; printf '\033]7501;state=working:id=b/1:app=b\033\\'; done) ;; esac
+  echo "did $l"
+done

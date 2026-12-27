@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+# A program that takes the mouse: writes every byte it reads to $MLOG, and draws some words.
+import os,sys,tty,termios
+old=termios.tcgetattr(0); tty.setraw(0)
+os.write(1,b"\x1b[2J\x1b[H\x1b[?1000h\x1b[?1002h\x1b[?1006hmouser alpha bravo charlie\r\nsecond line here\r\n")
+f=open(os.environ.get("MLOG","/tmp/mlog"),"ab",buffering=0)
+while True:
+    b=os.read(0,4096)
+    if not b or b==b"\x04": break
+    f.write(repr(b).encode()+b"\n")

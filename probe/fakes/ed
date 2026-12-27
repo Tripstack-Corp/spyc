@@ -1,0 +1,3 @@
+#!/bin/bash
+# An editor that stays open until told.
+echo "ED OPEN $1"; while [ ! -e "$EDGATE" ]; do sleep 0.1; done
