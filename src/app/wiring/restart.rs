@@ -9,6 +9,7 @@
 use std::path::Path;
 
 use super::{App, Mode, Prompt, PromptKind, Status, wiring};
+use crate::app::pane_tabs::lacks_its_codex_home;
 use crate::pane::TabEntry;
 use crate::pane::tabs::AgentActivity;
 use crate::state::sessions::AgentKind;
@@ -110,7 +111,9 @@ impl App {
             .collect();
         let tabs = self.runtime.project().pane_tabs.as_ref();
         let front = tabs.map(|tabs| &tabs.tabs()[tabs.active_index()]);
-        let front = front.filter(|tab| runs(tab)).map(|tab| tab.info.id.clone());
+        // A codex whose home isn't known yet would be refused its restart.
+        let ready = |tab: &&TabEntry| runs(tab) && !lacks_its_codex_home(&tab.info);
+        let front = front.filter(ready).map(|tab| tab.info.id.clone());
         let waiting = &mut self.runtime.wiring.to_restart;
         waiting.retain(|w| !gone.contains(&w.tab));
         let Some(at) = waiting
@@ -134,9 +137,8 @@ impl App {
         let name = wiring::name(agent);
         let working = self.front_in_a_turn();
         let tabs = self.runtime.project().pane_tabs.as_ref();
-        let resumes = tabs
-            .map(crate::pane::PaneTabs::active_index)
-            .is_some_and(|idx| self.restart_of(idx).is_ok_and(|restart| restart.resumes));
+        let idx = tabs.map(crate::pane::PaneTabs::active_index);
+        let restart = idx.and_then(|idx| self.restart_of(idx).ok());
         let what = if finds.tools {
             "spyc's tools"
         } else {
@@ -147,17 +149,21 @@ impl App {
         } else {
             ""
         };
+        // An agent not connected until now has reported nothing, so that it is
+        // idle is a guess from its screen.
         let turn = if working {
-            format!(" {name} is working, and a restart ends its turn.")
+            format!("{name} is working, and a restart ends its turn.")
         } else {
-            String::new()
+            "A restart ends any turn it is in.".to_string()
         };
-        let ask = if resumes {
-            "Restart it now and resume its conversation?"
-        } else {
-            "Restart it now? It has no conversation to resume, so it starts fresh."
+        let ask = match restart.map(|restart| (restart.resumes, restart.fresh_because)) {
+            Some((true, _)) => "Restart it now and resume its conversation?".to_string(),
+            Some((false, Some(why))) => format!("Restart it now? It starts fresh: {why}."),
+            _ => {
+                "Restart it now? It has no conversation to resume, so it starts fresh.".to_string()
+            }
         };
-        let question = format!("{name} finds {what} only as it starts.{approve}{turn} {ask}");
+        let question = format!("{name} finds {what} only as it starts.{approve} {turn} {ask}");
         let kind = PromptKind::RestartWired {
             agent,
             tools: finds.tools,
