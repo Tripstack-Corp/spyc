@@ -8,6 +8,7 @@
 use super::super::detach_window::LOOKED;
 use super::super::ended_tab::to_files;
 use super::super::kept_for_later::{looks, looks_landed_while};
+use super::super::saved_since::marking;
 use super::super::starting_tab::drawn_since;
 use super::super::upgrade::{copied_to, newer_install, upgraded_there};
 use super::*;
@@ -235,7 +236,8 @@ impl Drop for Blocked {
 /// A copy restored with no claim, then moved by `^d` and by `:upgrade`: at
 /// each its look for jars no spyc owns offers none, its tab is held, and
 /// neither that nor `^a R` names the original's program with a `kill`. That
-/// runs on, and `spyc -r` takes it back.
+/// runs on, and `spyc -r` takes it back. So it does the codex beside it, whose
+/// prompt leaves its tab unopened in the copy.
 #[test]
 fn a_copy_made_without_a_claim_says_the_same_after_a_ctrl_d_and_an_upgrade() {
     let _turn = Turn::take();
@@ -243,10 +245,8 @@ fn a_copy_made_without_a_claim_says_the_same_after_a_ctrl_d_and_an_upgrade() {
     world.knobs.push(("SPYC_DEBUG", "1".into()));
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let installed = copied_to(&world, "bin");
-    let mut a = one_tab(&world);
-    saved_as(&world, "running", &a);
+    let (mut a, first, codex) = beside_a_prompted_codex(&world);
     let name = session_name(&world);
-    let first = world.starts()[0].0;
     crash(&mut a);
     let blocked = Blocked::claims(&world);
     let home = world.home("hc", 0);
@@ -280,13 +280,43 @@ fn a_copy_made_without_a_claim_says_the_same_after_a_ctrl_d_and_an_upgrade() {
     upgraded_there(&world, &socket, own, &terminal);
     offers_none(&world, looked, &terminal.seen);
     held_beside(first, &terminal.seen, |keys| terminal.type_keys(keys));
-    assert_eq!(world.starts().len(), 1, "a copy started it");
+    assert_eq!(world.starts().len(), 2, "a copy started one");
     assert!(alive(first), "a copy ended the original's program");
 
     let r = restored_as(&world, &name);
     taken_back(&world, first, &r);
-    assert_eq!(running_programs(&world), vec![first], "{}", r.tail());
+    taken_back(&world, codex, &r);
+    assert_eq!(running_programs(&world).len(), 2, "{}", r.tail());
     no_check_fired(&world, "after the -r");
+}
+
+/// A spyc with a program's tab and a codex given a prompt, its session saved
+/// with both running: it, and the pid of each.
+fn beside_a_prompted_codex(world: &World) -> (Spyc, i32, i32) {
+    let home = world.root.join("ha");
+    std::fs::create_dir(&home).unwrap();
+    let program = marking(world, "program");
+    let codex = format!("{} 'fix it'", marking(world, "codex"));
+    std::fs::write(
+        home.join(".spycrc.toml"),
+        format!("[pane]\njars = true\ntabs = [{program:?}, {codex:?}]\n"),
+    )
+    .unwrap();
+    let a = one_tab_in(world, &home);
+    eventually(
+        "the save says both run",
+        || {
+            let tabs = saved_tabs(world);
+            tabs.len() == 2 && tabs.iter().all(|t| t["program_state"] == "running")
+        },
+        || format!("saved {:?}\n{}", saved_tabs(world), a.tail()),
+    );
+    let pid_of_a = |name: &str| {
+        let starts = world.starts();
+        let is = |what: &Path| what.display().to_string().starts_with(name);
+        starts.iter().find(|(_, what)| is(what)).expect("started").0
+    };
+    (a, pid_of_a("program:"), pid_of_a("codex:"))
 }
 
 /// Wait for the look of a spyc started since `before` of them were logged:

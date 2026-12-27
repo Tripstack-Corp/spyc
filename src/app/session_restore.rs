@@ -401,7 +401,8 @@ impl App {
             self.runtime.project_mut().pane_tabs = None;
             let mut restored = Vec::new();
             for (index, (tab, plan)) in saved_tabs.iter().zip(plans).enumerate() {
-                let saved = project.tabs.get(index);
+                // A copy keeps no jar of the original's, a silent one neither.
+                let saved = project.tabs.get(index).filter(|_| copy_of.is_none());
                 if let Some(kept) = saved.filter(|t| self.keeps_for_a_later_restore(t)) {
                     self.keep_unopened_for_a_later_restore(index, kept);
                     continue;

@@ -755,7 +755,10 @@ id alone, so a tab its plan wouldn't resume (a non-claude wrapper, a claude
 with nothing written yet) isn't counted. A tab its plan refuses stays refused,
 its record whole, even when it would start fresh: a copy of a running session
 once relaunched a codex's saved command verbatim, initial prompt included, so
-a copy now keeps unopened whatever a restore of the file would. A fresh start
+a copy now keeps unopened whatever a restore of the file would. The copy's
+record of any of the original's tabs, that one too, is made in one place
+(`plans::copys_tab`) and names no jar and no tab id: kept whole, it had the copy
+take the original's running codex once it read its own record. A fresh start
 drops any resume an older save kept in the command (`fresh_command`). A held
 tab leaves its tab id and scope claims with the holder, as a running copy's
 tabs do. A record its spyc couldn't open is saved `unopened` and holds nothing.

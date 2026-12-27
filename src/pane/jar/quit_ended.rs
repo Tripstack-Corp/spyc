@@ -318,6 +318,12 @@ mod tests {
             [
                 gone(&gone_from, watch),
                 unreached_gone(&spec, &gone_from, Earlier::Ended),
+                crate::pane::jar::ending::clear_for_start(
+                    &spec.place,
+                    &gone_from,
+                    watch,
+                    || Ok(()),
+                ),
             ]
         };
         assert!(waits().iter().all(Result::is_ok), "premise: the jar went");

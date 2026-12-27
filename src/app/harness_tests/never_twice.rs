@@ -33,6 +33,7 @@ mod starts_again;
 mod survivors;
 mod told_right;
 mod unclaimed;
+mod unopened_in_a_copy;
 mod unreached;
 mod unsaved;
 

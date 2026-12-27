@@ -47,13 +47,22 @@ pub(super) fn says_it_runs(socket: &Path, wait: Duration) -> bool {
 /// socket and token removed when its lock is free. Refused, saying what was
 /// seen, while the jar is there, and once it isn't, as `earlier` refuses for
 /// the program the tab had: nothing is removed before either.
+///
+/// SPYC-TRAP(jar-never-twice): the last of a start's waits for the jar before
+/// it, so the tab is asked here, after them all. Closed as its jar went, it
+/// would start the program beside the same tab opened again.
 pub(super) fn clear_for_start(
     place: &Place,
     socket: &Path,
     watch: Option<&Watch>,
     earlier: impl FnOnce() -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
-    match ended_on_evidence(socket, watch) {
+    let found = ended_on_evidence(socket, watch);
+    anyhow::ensure!(
+        watch.is_none_or(Watch::wanted),
+        "the tab closed while its last jar went"
+    );
+    match found {
         (SocketState::Live, Said::Runs) => return Err(still_runs(socket)),
         (SocketState::Live, Said::Met(met)) => anyhow::bail!(
             "this tab's last jar at {} sent a message this spyc doesn't know (kind {}); its program wasn't started twice",

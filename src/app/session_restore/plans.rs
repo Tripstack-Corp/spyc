@@ -1,6 +1,7 @@
 //! How a restore brings each tab of a saved project back: the plan its agent
 //! rebuilds, or a fresh start for one whose conversation another spyc runs.
 
+use super::shell_tab::CopyOf;
 use super::unsent::BackFrom;
 use crate::agent::ResumeAction;
 use crate::state::sessions::{Held, SavedProgramState, SavedProject, SavedTab};
@@ -17,7 +18,8 @@ pub(super) struct TabPlans {
 
 /// `project`'s tabs as the restore opens them, each by the plan its agent
 /// rebuilds for it in the directory it spawns in. A tab the plan refuses stays
-/// refused, its record whole. Any other tab starts fresh, with nothing resumed
+/// refused, its record whole but in a copy ([`copys_tab`]). Any other tab
+/// starts fresh, with nothing resumed
 /// ([`crate::agent::resume::fresh_command`]), when the session is still
 /// running, or when its plan would resume into something `held`: a second
 /// process in a conversation. One of the latter whose jar runs is that jar's:
@@ -36,7 +38,6 @@ pub(super) fn restore_plans(
     claude_home: Option<&std::path::Path>,
 ) -> TabPlans {
     let running = from.copy().is_some();
-    let unclaimed = from.copy().is_some_and(|copy| copy.unclaimed);
     let mut out = TabPlans::default();
     for tab in &project.tabs {
         let cwd = if tab.cwd.is_dir() {
@@ -57,10 +58,10 @@ pub(super) fn restore_plans(
             out.held.push(tab.claim_owner.clone());
         }
         let fresh = (running || is_held) && !refused;
-        out.tabs.push(if !fresh || in_its_jar {
+        out.tabs.push(if let Some(copy) = from.copy() {
+            copys_tab(tab, copy, refused)
+        } else if !fresh || in_its_jar {
             tab.clone()
-        } else if unclaimed {
-            fresh_but_for_its_program(tab)
         } else {
             fresh_tab(tab)
         });
@@ -84,6 +85,28 @@ fn resumes(plan: &crate::agent::RestorePlan, tab: &SavedTab) -> bool {
         ResumeAction::None => plan.command != crate::agent::resume::fresh_command(tab),
         ResumeAction::Refuse { .. } => false,
     }
+}
+
+/// `tab` as `copy` keeps it, whatever becomes of it there: every record a copy
+/// has of the original's tabs is one of these.
+///
+/// SPYC-TRAP(jar-never-twice): it names no jar, nor the tab id a jar goes by.
+/// The copy reads its own record later as any session's, and would take the
+/// original's program from a jar named there, running or silent. One the plan
+/// `refused` is marked a copy's here, as a held tab is as it opens, and names
+/// its conversation still, for when it can be opened.
+fn copys_tab(tab: &SavedTab, copy: &CopyOf, refused: bool) -> SavedTab {
+    let mut own = if copy.unclaimed {
+        fresh_but_for_its_program(tab)
+    } else {
+        fresh_tab(tab)
+    };
+    if refused {
+        own.copy_of.get_or_insert_with(|| copy.host.clone());
+        (own.agent_session_id).clone_from(&tab.agent_session_id);
+        (own.agent_session_name).clone_from(&tab.agent_session_name);
+    }
+    own
 }
 
 /// `tab` as a restore that starts it fresh keeps it, a copy of a running

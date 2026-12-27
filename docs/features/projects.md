@@ -415,9 +415,10 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   inside a shell tab isn't seen at all.
 - **Tabs that can't be rebuilt safely** — a tab the restore would refuse,
   such as a codex started with a prompt, stays unopened even when it would
-  start fresh, so its prompt is never sent twice. A copy of a running
-  session keeps those tabs unopened too, as restoring the session itself
-  would.
+  start fresh, so its prompt is never sent twice. A copy of a session
+  keeps those tabs unopened too, and leaves their programs to the original:
+  closed and opened again, or handed on by `^d` or `:upgrade`, it takes none
+  of them back.
 - **Sessions saved on another machine** — where your home is shared with
   another machine, or with a container beside this one, the list marks a
   session a spyc saved there with that machine's name and says spyc can't
