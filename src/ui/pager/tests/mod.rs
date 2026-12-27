@@ -1069,6 +1069,31 @@ fn front_matter_that_fills_the_screen_has_no_section_to_fold() {
     assert_eq!(body_lines(&v), original);
 }
 
+/// With the top line half scrolled off, its rows above the screen don't count:
+/// a heading that is on screen is one `za` takes.
+#[test]
+fn a_heading_under_a_half_scrolled_line_is_on_screen() {
+    let long = "word ".repeat(40);
+    let mut v = outline_of(&format!(
+        "{long}\n\n# One\n\nalpha\n\n{}",
+        "end\n\n".repeat(9)
+    ));
+    v.wrap = true;
+    v.last_body_w.set(20);
+    v.last_viewport_h.set(OUTLINE_VIEWPORT);
+    assert!(!v.toggle_fold(OUTLINE_VIEWPORT), "no heading is on screen");
+    // The line has ten rows or more; the last of them is on top, then a blank
+    // one and the heading.
+    while v.top_place().0 == 0 {
+        v.scroll_by(1, OUTLINE_VIEWPORT);
+    }
+    v.scroll_by(-1, OUTLINE_VIEWPORT);
+    let (line, byte) = v.top_place();
+    assert!(line == 0 && byte > 0, "half scrolled: {line}, {byte}");
+    assert!(v.toggle_fold(OUTLINE_VIEWPORT), "the heading is on screen");
+    assert!(!body_lines(&v).iter().any(|l| l == "alpha"), "One folds");
+}
+
 /// `[[` / `]]` move between headings and report the ends rather than wrapping —
 /// same contract as the wheel over the file list.
 #[test]
