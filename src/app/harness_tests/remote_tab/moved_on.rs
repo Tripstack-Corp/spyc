@@ -300,8 +300,9 @@ fn a_handed_over_program_that_ended_isnt_started_again() {
         let mut next = scene.app();
         next.restore_session(&manifest);
         land(&mut next);
-        let said = shown(&mut next);
-        assert!(said.contains("ended before this spyc took"), "{said}");
+        eventually("the tab to say its program ended", || {
+            shown(&mut next).contains("ended before this spyc took")
+        });
         assert!(!tabs(&mut next).active().jarred());
         assert_eq!(scene.starts().len(), 1);
     });
