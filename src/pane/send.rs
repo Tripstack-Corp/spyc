@@ -279,7 +279,7 @@ impl Pane {
                 return early.at_most(needs).map(|most| landed + most);
             }
         }
-        let stuck = self.stuck.map(|since| since.elapsed()).unwrap_or_default();
+        let stuck = self.stuck.map_or_default(|since| since.elapsed());
         Some(Instant::now() + try_again_in(stuck))
     }
 

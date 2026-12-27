@@ -10,6 +10,7 @@
 
 use super::jarred_tasks::{ended_words, say_let_go};
 use super::{App, TASK_BUFFER_CAP, TaskStatus, buffer_to_lines, eof_marker_line};
+use crate::pane::TabEntry;
 use crate::pane::pty_host::ExitOutcome;
 
 /// A child-exit event, finalized by [`App::apply_exit_event`].
@@ -459,12 +460,8 @@ impl App {
                 // Clear the wake edge BEFORE the gen load (clear-before-read).
                 // SOLE clear site — see the fn doc.
                 entry.pane.clear_wake();
-                let held = entry.pane.holds_input();
-                let drained = entry.pane.drain_output();
-                if let Some(bytes) = entry.pane.take_never_read() {
-                    never_read.push((entry.info.id.clone(), bytes));
-                }
-                if held && !entry.pane.holds_input() && project == in_view {
+                let (drained, sent) = drain_held(entry, &mut never_read);
+                if sent && project == in_view {
                     needs_draw = true;
                     draw_reason = 1;
                 }
@@ -539,12 +536,12 @@ impl App {
             }
         }
         self.runtime.attach.shown |= shown;
-        if self.say_never_read(never_read) {
-            needs_draw = true;
-            draw_reason = 1;
-        }
-        if let Some(note) = refused.pop() {
+        let refused = refused.pop();
+        let said = self.say_never_read(never_read) || refused.is_some();
+        if let Some(note) = refused {
             self.state.flash_error(note);
+        }
+        if said {
             needs_draw = true;
             draw_reason = 1;
         }
@@ -568,6 +565,18 @@ impl App {
         }
         (needs_draw, draw_reason)
     }
+}
+
+/// Take in what `entry`'s program printed, which may let what the tab holds go.
+/// Whether it printed any, and whether the tab holds nothing any more; what a
+/// program that has ended never had goes in `never_read`, by tab.
+fn drain_held(entry: &mut TabEntry, never_read: &mut Vec<(String, usize)>) -> (bool, bool) {
+    let held = entry.pane.holds_input();
+    let drained = entry.pane.drain_output();
+    if let Some(bytes) = entry.pane.take_never_read() {
+        never_read.push((entry.info.id.clone(), bytes));
+    }
+    (drained, held && !entry.pane.holds_input())
 }
 
 #[cfg(test)]

@@ -238,16 +238,11 @@ pub fn waits_then_prints_and_copies_to(go: &Path, n: u64, out: &Path) -> String 
     ))
 }
 
-/// Makes `raw`, its terminal raw and silent by then, reads nothing until `go`
-/// exists, prints `asks`, a `printf` format, and copies what it reads to `out`:
-/// a program that says how it wants its input well after it has started.
-pub fn asks_once_let_and_copies_to(raw: &Path, go: &Path, asks: &str, out: &Path) -> String {
-    capped(&format!(
-        "stty raw -echo; : > '{}'; {}; printf '{asks}' || exit 1; exec cat > '{}'",
-        raw.display(),
-        held_until(go),
-        out.display()
-    ))
+/// Makes `out.raw` once raw, prints `asks` once `go` exists, copies its input to `out`.
+pub fn asks_once_let_and_copies_to(go: &Path, asks: &str, out: &Path) -> String {
+    let (held, out) = (held_until(go), out.display());
+    let asks = format!("stty raw -echo; : > '{out}.raw'; {held}; printf '{asks}' || exit 1");
+    capped(&format!("{asks}; exec cat > '{out}'"))
 }
 
 /// A pane's command that waits for `go` to exist, runs what it says and reads
@@ -890,7 +885,7 @@ fn waiting_for_go(dir: &Path) -> Vec<Program> {
     use Ends::WithItsTerminal as Term;
     let go = dir.join("go");
     let copies = waits_then_prints_and_copies_to(&go, 1000, &dir.join("file"));
-    let asks = asks_once_let_and_copies_to(&dir.join("raw"), &go, "asks", &dir.join("file"));
+    let asks = asks_once_let_and_copies_to(&go, "asks", &dir.join("file"));
     vec![
         p("marks_then_waits_for", marks_then_waits_for(&go), Term),
         p("runs_once_written", runs_once_written(&go), Term),

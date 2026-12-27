@@ -31,8 +31,8 @@ fn types(app: &mut App, text: &str) {
 /// `dir/name.go` is there and it has printed `asks`, a `printf` format. Its
 /// terminal is raw once `dir/name.raw` is there.
 fn reader(dir: &Path, name: &str, asks: &str) -> String {
-    let at = |ext: &str| dir.join(format!("{name}{ext}"));
-    let body = asks_once_let_and_copies_to(&at(".raw"), &at(".go"), asks, &at(""));
+    let go = dir.join(format!("{name}.go"));
+    let body = asks_once_let_and_copies_to(&go, asks, &dir.join(name));
     script(dir, &format!("{name}.sh"), &body)
         .display()
         .to_string()
@@ -89,12 +89,16 @@ fn open_gate(dir: &Path) {
     std::fs::write(dir.join("go"), "").unwrap();
 }
 
-/// What the event log and the flash say.
-fn said(app: &App) -> String {
-    let events: Vec<String> = (app.state.events.iter())
-        .map(|event| event.text.clone())
-        .collect();
-    format!("{}\n{}", events.join("\n"), app.flash_text().unwrap_or(""))
+/// What the flash says.
+fn said(app: &App) -> &str {
+    app.flash_text().unwrap_or_default()
+}
+
+/// The ids of the event that says that what a tab held wasn't sent.
+fn never_sent_by(app: &mut App) -> String {
+    let events = app.state.events.take_pending();
+    let event = events.iter().find(|e| e.text.contains("wasn't sent"));
+    event.expect("an event says so").ids.clone()
 }
 
 /// The screen as drawn, a line a row.
@@ -347,7 +351,7 @@ fn a_failed_start_drops_what_was_typed_and_says_so() {
         assert!(app.open_pane_tab_in(&program, dir.path()));
         types(&mut app, "early");
         all_land(&mut app);
-        let told = said(&app);
+        let told = said(&app).to_string();
         types(&mut app, "between");
         std::fs::write(dir.path().join("answers"), "").unwrap();
         app.restart_active_tab_now();
@@ -400,7 +404,7 @@ fn a_closed_or_replaced_start_drops_what_was_typed_and_says_so() {
             } else {
                 app.drop_active_tab();
             }
-            let told = said(&app);
+            let told = said(&app).to_string();
             open_gate(dir.path());
             eventually("the starts to end", || {
                 pass(&mut app);
@@ -525,7 +529,7 @@ fn past_the_limit_nothing_more_is_held() {
         assert!(app.open_pane_tab_in(&program, dir.path()));
         types(&mut app, "kept.");
         paste(&mut app, &"x".repeat(2 << 20));
-        let told = said(&app);
+        let told = said(&app).to_string();
         types(&mut app, "\u{e9}");
         open_gate(dir.path());
         let read = read_to(&mut app, dir.path(), "a", b".");
@@ -610,8 +614,7 @@ fn what_a_tab_out_of_view_never_had_is_said_of_that_tab() {
             draws = app.drain_pane_output().0;
             said(&app).contains("wasn't sent")
         });
-        let event = (app.state.events.iter()).find(|e| e.text.contains("wasn't sent"));
-        let ids = event.map(|e| e.ids.clone()).unwrap_or_default();
+        let ids = never_sent_by(&mut app);
         assert!(ids.contains(&id), "said of another tab: {ids:?}");
         assert!(draws, "no frame shows it");
     });
@@ -624,12 +627,13 @@ fn a_tab_started_again_without_a_jar_gets_what_was_typed() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), dir.path().join("no-such-jar"), HOLD);
-        app.runtime.jarless.chosen = true;
         go(dir.path(), "a");
         let program = reader(dir.path(), "a", "\\033[?2004h");
         assert!(app.open_pane_tab_in(&program, dir.path()));
         assert!(tabs(&mut app).active().starting(), "premise: it starts");
         types(&mut app, "typed.");
+        // The answer to another tab's offer, this start under way.
+        app.runtime.jarless.chosen = true;
         let read = read_to(&mut app, dir.path(), "a", b".");
         end(&mut app);
         assert_eq!(read, "typed.");
@@ -654,8 +658,7 @@ fn a_project_closed_with_a_starting_tab_says_what_that_held() {
         types(&mut app, "early");
         app.make_active(other);
         app.forget_project(home, "closed");
-        let event = (app.state.events.iter()).find(|e| e.text.contains("(5 bytes) wasn't sent"));
-        let ids = event.map(|e| e.ids.clone()).unwrap_or_default();
+        let ids = never_sent_by(&mut app);
         open_gate(dir.path());
         eventually("the start to end", || {
             app.apply_pane_starts();
