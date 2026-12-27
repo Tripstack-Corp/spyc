@@ -59,7 +59,7 @@ impl Pane {
     /// Whether a taken-back tab's keys wait on its jar's answer: one awaited,
     /// or come but not yet applied to flags that are off until the replay
     /// brings them.
-    pub(super) const fn kitty_answer_pending(&self) -> bool {
+    pub(crate) const fn kitty_answer_pending(&self) -> bool {
         self.kitty_owner_asked.is_some() || self.kitty_owner_named.is_some()
     }
 

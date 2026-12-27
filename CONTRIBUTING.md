@@ -254,6 +254,14 @@ To show what a performance change gains, run `cargo run --release --example perf
 
 **A source-scan guard splits production from tests via `guard_support::production_half`** — never `split("#[cfg(test)]")`. That shortcut fails open twice: a comment *mentioning* the attribute truncates the scan (it read `render/mod.rs` as 22 production lines of 827), and a mid-file `#[cfg(test)] mod x;` hides everything after it (90% of `git/worktree.rs`). A guard that silently checks nothing is worse than no guard.
 
+### Random orders
+
+`src/app/harness_tests/never_twice/random_orders.rs` plays a tab's moves in random orders over the real `App`, real jars and stand-in programs: opened, typed at, pasted into, stopped, restarted, moved to a task and back, its project closed and reopened, detached, upgraded, moved to another spyc and back, and spyc, the jar or the program killed in between. After each move it checks what must always hold, a function each in `random_orders/promises.rs` naming its page: one program a tab at most, no program nothing names, nothing the user ended started again, what was typed read once or its loss said, a tab's words true and the same tabs after a restore.
+
+`make test` plays forty fixed orders. `make random-orders` plays many: `ORDERS=20000`, `FROM=N` the first seed, `AT_ONCE=10` side by side, `LONG=14` moves each. A change to how a tab starts, ends, is saved or is handed over runs a few thousand. An order that breaks a promise is cut to the moves it needs and printed as a line to paste into a test, `holds(&[Open, Hold, Lapse])`: it lands as the fault's own test, red first.
+
+A new move goes in `moves.rs` (its name and weight), `world.rs` (`can`: when a user could make it) and `making.rs` (the key's or the command's own entry into the `App`). A promise is checked once spyc has seen what happened, never after a time.
+
 ## Keep docs in sync
 
 When your change affects user-visible behaviour, keybindings, or

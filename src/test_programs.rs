@@ -300,6 +300,27 @@ pub fn ignores_hangup() -> String {
     capped("trap '' HUP; while read l; do :; done")
 }
 
+/// A script that notes, in the directory it was run from, its pid at each start
+/// (`pid`), what it was started with (`args.PID`) and each line it reads
+/// (`heard.PID`), and ends on `exit`. With `stubborn` there it ignores the
+/// hangup and runs on until the directory goes.
+pub fn notes_its_starts_and_lines() -> String {
+    // At a hangup the cap goes at once, or a second of it would be left of the
+    // program, its group its own for that.
+    const NOTES: &str =
+        "trap \"kill -KILL -$!; exit 129\" HUP; d=.; case $0 in (*/*) d=${0%/*};; esac
+[ -e \"$d/stubborn\" ] && trap '' HUP
+printf '%s\\n' \"$*\" > \"$d/args.$$\" || exit 1
+: > \"$d/heard.$$\"
+echo $$ >> \"$d/pid\" || exit 1
+while IFS= read -r l; do
+printf '%s\\n' \"$l\" >> \"$d/heard.$$\" || exit 1
+[ \"$l\" = exit ] && { kill -KILL -$!; exit 0; }
+done
+while [ -e \"$d/stubborn\" ]; do sleep 0.2; done";
+    format!("set -m; {CAP_JOB} set +m; {NOTES}")
+}
+
 /// Ignores `SIGTERM` and waits for `go` to exist, then prints `bye` and
 /// ends.
 pub fn ignores_terminate_until(go: &Path) -> String {
@@ -625,6 +646,18 @@ pub fn gated_jar(began: Option<&Path>, go: &Path, jar: &Path) -> String {
     )
 }
 
+/// A `spyc-jar` that runs `jar` once `gate` has gone, stopping before a signal
+/// once the FIFO for it is beside `gate` (`SPYC_JAR_PAUSE`).
+pub fn jar_held_by(gate: &Path, jar: &Path) -> String {
+    format!(
+        "#!/bin/sh\n{CAP_JOB}\nwhile [ -e '{gate}' ]; do [ -d '{dir}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.01; done\nkill $! 2>/dev/null\nSPYC_JAR_PAUSE=signal-looked SPYC_JAR_PAUSE_DIR='{dir}' exec '{jar}' \"$@\"\n",
+        gate = gate.display(),
+        dir = gate.parent().expect("a directory").display(),
+        test = std::process::id(),
+        jar = jar.display(),
+    )
+}
+
 /// A `spyc-jar` whose process outlives the jar it runs, as a killed jar's
 /// process can outlive its connections and its lock: it runs `jar` as its
 /// child, then stays until `told` exists and two seconds more, or until
@@ -877,6 +910,11 @@ fn asked_to_end(dir: &Path) -> Vec<Program> {
         p("prints_much_then_bye_on_hangup", bye, Term),
         p("ignores_terminate_until", ignores, Term),
         p("prints_much_when_asked_to_end", much, Term),
+        p(
+            "notes_its_starts_and_lines",
+            notes_its_starts_and_lines(),
+            Term,
+        ),
         p("leaves_a_job_printing", leaves_a_job_printing(dir), Term),
     ]
 }
@@ -929,6 +967,7 @@ fn jars(dir: &Path) -> Vec<Program> {
     let jar = Path::new("/bin/true");
     vec![
         p("gated_jar", gated_jar(Some(&file), &go, jar), Dir),
+        p("jar_held_by", jar_held_by(&file, jar), Dir),
         p(
             "far_side_held",
             far_side_held(&file, &go, "head -c 16 >/dev/null || exit 1"),

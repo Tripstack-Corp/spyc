@@ -706,6 +706,13 @@ impl Outbox {
         let _ = self.queue.send(Queued::Close);
     }
 
+    /// End the connection as its jar does when it lets spyc go: nothing here
+    /// knows until it reads or writes.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn cut(&self) {
+        let _ = self.sock.shutdown(std::net::Shutdown::Both);
+    }
+
     /// [`Self::close`], then wait up to `bound` for the writer to have
     /// written what was queued and ended; past it, [`Self::abort`]. What
     /// it didn't write, by kind: nothing when every frame went.

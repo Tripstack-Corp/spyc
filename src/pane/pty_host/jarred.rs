@@ -207,6 +207,12 @@ impl PtyHost {
         said == Some(Ok(true))
     }
 
+    /// Whether [`Self::found_suspended`] still waits for its jar's word.
+    #[cfg(test)]
+    pub const fn awaits_its_jars_word(&self) -> bool {
+        self.suspended.is_some()
+    }
+
     /// The user has stopped or continued the program here.
     pub fn suspended_here(&mut self) {
         self.suspended = None;
@@ -276,6 +282,12 @@ impl PtyHost {
         if let Some(jar) = &self.jar {
             jar.sever();
         }
+    }
+
+    /// End the jar's connection as the jar does once spyc's lease is over.
+    #[cfg(test)]
+    pub(crate) fn lapse_jar(&self) {
+        self.jar.as_ref().expect("a jar").lapse();
     }
 
     /// How much spyc has queued for the jar and not written to it.

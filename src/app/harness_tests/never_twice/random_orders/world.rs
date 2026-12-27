@@ -1,0 +1,718 @@
+//! What an order plays in: a spyc, sometimes a second one, and the programs of
+//! its tabs, each noting its starts and what it reads in a directory of its
+//! own. `super::making` makes the moves; here is what they share.
+
+use super::super::super::{claude_home, jar_signals, jar_start, left_by_a_gone_spyc};
+use super::super::*;
+use super::moves::Move::{self, *};
+use super::promises::{self, Broken};
+use crate::app::tasks::TaskStatus;
+use crate::pane::jar::session::OwnJar;
+use crate::pane::pty_host::PtyHost;
+use crate::pane::tabs::{PendingResumeSend, TabEntry};
+use crate::patience::Patience;
+use crate::test_programs::{jar_held_by, notes_its_starts_and_lines};
+use rustix::process::{Pid, Signal, kill_process};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// How often a wait looks: an order is many short ones.
+const LOOK: Duration = Duration::from_millis(3);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    Plain,
+    /// Ignores the hangup, so it outlives its jar.
+    Stubborn,
+    Claude,
+}
+
+/// What a typed line is owed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Owed {
+    /// To be read, once, by the program that ran as it was typed.
+    Read,
+    /// At most once: the user was told, or it is one of the documented losses.
+    AtMostOnce,
+}
+
+pub(super) struct Typed {
+    pub word: String,
+    pub owed: Owed,
+    /// How many starts there had been.
+    pub start: usize,
+}
+
+/// One tab the user opened, wherever it is now.
+pub(super) struct Slot {
+    pub dir: PathBuf,
+    pub kind: Kind,
+    /// Where its program runs.
+    pub cwd: PathBuf,
+    /// How many starts there may have been.
+    pub may: usize,
+    /// How many there were as the user ended it, or as a handover took it ended.
+    pub over: Option<usize>,
+    pub typed: Vec<Typed>,
+    /// Whether the spyc that has its tab has had it other than starting.
+    pub landed: bool,
+    /// Whether spyc has heard which conversation its claude is in.
+    pub told: bool,
+    /// The program that outlived its jar: nothing ends it but the user.
+    pub outlived: Option<i32>,
+    /// The start whose `/resume` went with a killed spyc.
+    pub adrift: Option<usize>,
+}
+
+impl Slot {
+    pub fn starts(&self) -> Vec<i32> {
+        starts(&self.dir)
+    }
+
+    pub fn running(&self) -> Vec<i32> {
+        self.starts().into_iter().filter(|&p| runs(p)).collect()
+    }
+
+    /// The last start's pid, while it runs.
+    pub fn runs(&self) -> Option<i32> {
+        self.starts().last().copied().filter(|&p| runs(p))
+    }
+
+    /// What start `pid` has read, a line each.
+    pub fn read_by(&self, pid: i32) -> Vec<String> {
+        std::fs::read_to_string(self.dir.join(format!("heard.{pid}")))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    pub fn args_of(&self, pid: i32) -> String {
+        std::fs::read_to_string(self.dir.join(format!("args.{pid}"))).unwrap_or_default()
+    }
+
+    /// The conversation slot `n`'s claude is in.
+    pub fn conversation(n: usize) -> String {
+        format!("c1a0de00-0000-4000-8000-{n:012}")
+    }
+}
+
+/// The tabs of each project that has some, and the tasks, by slot.
+#[derive(Debug, PartialEq, Eq, Clone, Default)]
+pub(super) struct Roll {
+    pub projects: Vec<Vec<usize>>,
+    pub tasks: Vec<usize>,
+}
+
+/// The active tab as things stand.
+pub(super) struct Front {
+    pub slot: usize,
+    pub starting: bool,
+    pub closed: bool,
+    pub suspended: bool,
+    pub resume_waits: bool,
+    /// Something typed waits here for its jar.
+    pub holds_input: bool,
+}
+
+pub(super) struct World {
+    pub app: Option<App>,
+    pub other: Option<App>,
+    pub slots: Vec<Slot>,
+    /// Nothing started lands until `Release`.
+    pub held: bool,
+    /// The last move befell spyc, which has yet to see it.
+    pub unseen: bool,
+    /// That move was `Lapse`.
+    pub lapsed: bool,
+    /// Set once the reader of a connection a move cut finds its end.
+    pub cut: Option<Arc<AtomicBool>>,
+    /// The session that closed a project, and that project's tabs.
+    pub closed: Option<(Option<u64>, Vec<usize>)>,
+    /// The tabs there were as a session was handed over or saved.
+    pub same: Option<Roll>,
+    /// Whether spyc has said that input may not have reached its program.
+    pub told_of_loss: bool,
+    /// Whether a move met a fault known.
+    pub knew: bool,
+    pub words: usize,
+    pub sessions: usize,
+    pub said: Vec<String>,
+    pub dir: PathBuf,
+}
+
+/// The slot whose program `command` runs.
+pub(super) fn slot_of(command: &str) -> Option<usize> {
+    let (_, after) = command.split_once("/slot")?;
+    after.split('/').next()?.parse().ok()
+}
+
+pub(super) fn entry_slot(e: &TabEntry) -> Option<usize> {
+    slot_of(&e.info.command)
+}
+
+/// What the loop does between two keys, for what these orders reach.
+fn pass(app: &mut App, held: bool) {
+    app.drain_pending_capture();
+    app.drain_background_tasks();
+    if !held {
+        app.apply_pane_starts();
+        app.apply_capture_starts();
+    }
+    app.drain_pane_output();
+    app.retake_lapsed_tabs();
+    app.snapshot_pane_routing();
+    app.settle_jar_info();
+    app.settle_stopped_programs();
+}
+
+/// What `app` has yet to see, or to hear of a program or a jar.
+fn unsettled(app: &mut App, slots: &[Slot], held: bool) -> Option<String> {
+    let live = |host: &PtyHost, slot: usize| {
+        let slot = &slots[slot];
+        if host.awaits_its_jars_word() {
+            return Some("its jar's word is awaited");
+        }
+        let pid = host.process_id().and_then(|p| i32::try_from(p).ok());
+        match pid {
+            Some(p) if slot.starts().contains(&p) => {
+                (!runs(p)).then_some("its end is yet to be seen")
+            }
+            _ => Some("its program has yet to note its start"),
+        }
+    };
+    for (_, tabs) in app.runtime.every_tab_set_mut() {
+        for e in tabs.tabs_mut() {
+            let Some(slot) = entry_slot(e) else { continue };
+            let shown = e.info.shown_label();
+            let waits = if e.pane.starting() {
+                (!held).then_some("it is starting")
+            } else if e.pane.lease_lapsed() {
+                Some("its lease lapsed")
+            } else if e.pane.is_closed() {
+                (!shown.ends_with(']')).then_some("it has closed, unsaid")
+            } else if e.pane.kitty_answer_pending() || e.pane.holds_input() {
+                Some("what is typed is held for its jar's answer")
+            } else {
+                live(&e.pane.host, slot)
+            };
+            if let Some(waits) = waits {
+                return Some(format!("tab {slot} {shown}: {waits}"));
+            }
+        }
+    }
+    if !held && app.runtime.pane_starts.awaited() > 0 {
+        return Some("a closed tab's start is awaited".into());
+    }
+    let tasks = (app.runtime.background_tasks.tasks.iter())
+        .filter(|t| matches!(t.status, TaskStatus::Running))
+        .map(|t| (&t.cmd_display, &t.host, t.jar_start.is_some()));
+    let capture = (app.runtime.pending_capture.iter())
+        .filter(|c| !c.finished)
+        .map(|c| (&c.cmd_display, &c.host, c.jar_start.is_some()));
+    for (command, host, starting) in tasks.chain(capture) {
+        let Some(slot) = slot_of(command) else {
+            continue;
+        };
+        let waits = if starting {
+            (!held).then_some("it is starting")
+        } else {
+            live(host, slot)
+        };
+        if let Some(waits) = waits {
+            return Some(format!("task {slot}: {waits}"));
+        }
+    }
+    None
+}
+
+/// The tabs and tasks `app` has.
+pub(super) fn roll(app: &App) -> Roll {
+    let tasks = &app.runtime.background_tasks.tasks;
+    Roll {
+        projects: (app.state.open_projects())
+            .filter_map(|p| app.runtime.projects.get(&p.id)?.pane_tabs.as_ref())
+            .map(|t| t.tabs().iter().filter_map(entry_slot).collect())
+            .collect(),
+        tasks: (app.runtime.pending_capture.iter())
+            .filter(|c| !c.finished)
+            .map(|c| &c.cmd_display)
+            .chain(
+                (tasks.iter())
+                    .filter(|t| matches!(t.status, TaskStatus::Running) || t.status.let_go())
+                    .map(|t| &t.cmd_display),
+            )
+            .filter_map(|c| slot_of(c))
+            .collect(),
+    }
+}
+
+/// Poll until `done`, at the pace of an order.
+pub(super) fn wait(what: &str, done: impl FnMut() -> bool) {
+    crate::patience::until(what, LOOK, done);
+}
+
+impl World {
+    /// In `dir`, with two projects open.
+    pub fn new(dir: &Path) -> Self {
+        for d in ["one", "two", "home"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        // The projects a restore opens read it.
+        std::fs::write(dir.join("home/.spycrc.toml"), "[pane]\njars = true\n").unwrap();
+        let tool = format!("#!/bin/sh\n{}\n", notes_its_starts_and_lines());
+        crate::fork_lock::write_program(dir.join("tool"), tool).unwrap();
+        // An earlier spyc's file, for `:upgrade` to find this one newer.
+        std::fs::write(dir.join("old"), "").unwrap();
+        let jar = jar_held_by(&dir.join("gate"), &built_jar());
+        crate::fork_lock::write_program(dir.join("jar"), jar).unwrap();
+        let mut world = Self {
+            app: None,
+            other: None,
+            slots: Vec::new(),
+            held: false,
+            unseen: false,
+            lapsed: false,
+            cut: None,
+            closed: None,
+            same: None,
+            told_of_loss: false,
+            knew: false,
+            words: 0,
+            sessions: 0,
+            said: Vec::new(),
+            dir: dir.to_path_buf(),
+        };
+        let mut app = world.fresh();
+        app.state.session_name = Some("OTTER".into());
+        let two = app.add_test_project(&world.place("two"));
+        app.as_project(two, |app| {
+            app.state.active_project_mut().config.pane.jars = true;
+        });
+        world.app = Some(app);
+        world.save();
+        world
+    }
+
+    fn place(&self, name: &str) -> PathBuf {
+        std::fs::canonicalize(self.dir.join(name)).unwrap()
+    }
+
+    /// A spyc just started.
+    pub fn fresh(&self) -> App {
+        let one = self.place("one");
+        let mut app = App::test_app(one.clone());
+        app.ready_test_project(app.state.active, &one);
+        app.state.session_id = Some(crate::state::sessions::new_id());
+        let jar = self.dir.join("jar");
+        jar_start::jars_in(&mut app, &self.dir, jar, crate::pane::jar::place::HOLD);
+        app
+    }
+
+    pub const fn app(&mut self) -> &mut App {
+        self.app.as_mut().expect("a spyc runs between moves")
+    }
+
+    pub fn front(&self) -> Option<Front> {
+        let tabs = self.app.as_ref()?.runtime.project().pane_tabs.as_ref()?;
+        let e = tabs.tabs().get(tabs.active_index())?;
+        Some(Front {
+            slot: entry_slot(e)?,
+            starting: e.pane.starting(),
+            closed: e.pane.is_closed(),
+            suspended: e.info.suspended,
+            holds_input: e.pane.holds_input(),
+            resume_waits: matches!(
+                e.info.pending_resume_send,
+                Some(PendingResumeSend::Text { .. } | PendingResumeSend::Enter { .. })
+            ),
+        })
+    }
+
+    /// Whether `mv` can be made as things stand: whether there is a tab, a task
+    /// or a project to make it of. What spyc refuses can be asked of it.
+    pub fn can(&self, mv: Move) -> bool {
+        let Some(app) = self.app.as_ref() else {
+            return false;
+        };
+        let front = self.front();
+        let live = front.as_ref().is_some_and(|f| !f.starting && !f.closed);
+        let seen = !self.unseen && !self.held;
+        let reads = live && !front.as_ref().is_some_and(|f| f.suspended);
+        let tasks = !app.runtime.background_tasks.tasks.is_empty();
+        let two = app.state.open_projects().nth(1).is_some();
+        let count = (app.runtime.project().pane_tabs.as_ref()).map_or(0, |t| t.len());
+        let runs = front.as_ref().and_then(|f| self.slots[f.slot].runs());
+        // The pager `:fg` opened has the keys.
+        if app.runtime.pending_capture.is_some() {
+            return matches!(mv, Bg | SpycKilled | Detach | Upgrade);
+        }
+        match mv {
+            Open | OpenStubborn | OpenClaude => self.slots.len() < 5,
+            OpenFails => seen && self.slots.len() < 5,
+            Type | Paste | CtrlZ | Restart | RestartNo | Close | CloseNo | ToTask => {
+                front.is_some()
+            }
+            DetachTab => front.is_some() && self.other.is_none(),
+            Exits => reads && runs.is_some(),
+            RestartFails | RestartStops => front.is_some() && seen,
+            RestartJarDies => live && seen,
+            Lapse | JarKilled => live && !self.unseen,
+            Killed => runs.is_some(),
+            ResumeTyped => front.is_some_and(|f| f.resume_waits && !f.starting),
+            NextTab => count > 1,
+            ToPane | Pause | Resume | Fg => tasks,
+            Bg => false,
+            NextProject => two,
+            CloseProject => two && self.closed.is_none(),
+            Reopen => (self.closed.as_ref()).is_some_and(|(id, _)| *id == app.state.session_id),
+            Detach | Upgrade | SpycKilled => !self.slots.is_empty(),
+            Attach | SwitchSpyc => self.other.is_some(),
+            Hold => !self.held,
+            Release => self.held,
+        }
+    }
+
+    /// Whether `mv` meets a fault that has its own red test in `super`: no order
+    /// is drawn with it.
+    pub fn known(&self, mv: Move) -> bool {
+        match mv {
+            Close | CloseProject | CtrlZ => self.lapsed,
+            ToTask => self.unseen || self.front().is_some_and(|f| f.resume_waits),
+            Lapse => self.front().is_some_and(|f| f.resume_waits),
+            Upgrade => self.ended_as_it_is_taken_back(),
+            _ => false,
+        }
+    }
+
+    /// Whether a tab this spyc had is being taken back, its program ended.
+    fn ended_as_it_is_taken_back(&self) -> bool {
+        let tabs = (self.app.iter())
+            .flat_map(|a| a.runtime.every_tab_set())
+            .flat_map(|(_, t)| t.tabs());
+        (tabs.filter(|e| e.pane.starting()).filter_map(entry_slot))
+            .any(|n| self.slots[n].landed && self.slots[n].runs().is_none())
+    }
+
+    /// Make `mv`, when it can be, and look at every promise.
+    pub fn step(&mut self, mv: Move) -> Result<(), Broken> {
+        if !self.can(mv) {
+            return Ok(());
+        }
+        self.knew |= self.known(mv);
+        if matches!(
+            mv,
+            Restart
+                | RestartStops
+                | RestartJarDies
+                | Reopen
+                | Detach
+                | Upgrade
+                | SpycKilled
+                | Attach
+        ) {
+            self.leftovers_go();
+        }
+        self.app().state.flash = None;
+        self.unseen = false;
+        self.make(mv);
+        self.lapsed = mv == Lapse;
+        if self.unseen {
+            promises::at_any_time(self)?;
+        } else {
+            self.settle();
+            promises::once_settled(self)?;
+            self.may_start_no_more();
+        }
+        self.save();
+        Ok(())
+    }
+
+    /// Note what spyc says since the last look, for a report.
+    pub fn listen(&mut self, mv: Move) {
+        let app = self.app();
+        let mut said = format!("{mv:?}: {}", app.flash_text().unwrap_or_default());
+        for event in app.state.events.take_pending() {
+            said.push_str("\n      ");
+            said.push_str(&event.text);
+        }
+        self.said.push(said);
+    }
+
+    /// Until each spyc has seen all that happened, and each program noted its
+    /// start.
+    pub fn settle(&mut self) {
+        // The loop looks at a tab whose connection's end its reader hasn't
+        // found and sees nothing wrong.
+        if let Some(cut) = self.cut.take() {
+            wait("the end of a connection to be found", || {
+                cut.load(Ordering::Acquire) || Arc::strong_count(&cut) == 1
+            });
+        }
+        let mut patience = Patience::new("every tab and task to settle");
+        while let Some(waits) = self.turn() {
+            patience.tick(|| waits);
+            std::thread::sleep(LOOK);
+        }
+        self.claudes_say_where_they_are();
+    }
+
+    /// One pass of each spyc's loop: what is yet to be seen.
+    pub fn turn(&mut self) -> Option<String> {
+        let mut waits = None;
+        for app in self.app.iter_mut().chain(&mut self.other) {
+            pass(app, self.held);
+            self.told_of_loss |= (app.flash_text())
+                .is_some_and(|said| said.contains("may not have reached the program"));
+            waits = waits.or_else(|| unsettled(app, &self.slots, self.held));
+        }
+        waits
+    }
+
+    /// Until nothing is left of a program that has ended: a start is refused
+    /// beside what its session still has, as the job that caps it is for a
+    /// moment.
+    fn leftovers_go(&self) {
+        for slot in &self.slots {
+            for pid in slot.starts().into_iter().filter(|&p| !runs(p)) {
+                let noted = std::fs::metadata(slot.dir.join(format!("args.{pid}")));
+                let noted = noted.and_then(|m| m.modified()).unwrap();
+                let since = (noted.duration_since(std::time::UNIX_EPOCH).unwrap()).as_secs();
+                let pid = u32::try_from(pid).unwrap();
+                wait("what a program left to go", || {
+                    crate::proc_group::left_of(pid, since).is_empty()
+                });
+            }
+        }
+    }
+
+    /// The tab of slot `n` as its spyc has it, for a report.
+    pub fn shown(&self, n: usize) -> String {
+        let apps = self.app.iter().chain(&self.other);
+        let tabs = apps.flat_map(|a| a.runtime.every_tab_set().flat_map(|(_, t)| t.tabs()));
+        let Some(e) = tabs.into_iter().find(|e| entry_slot(e) == Some(n)) else {
+            return "no tab".into();
+        };
+        format!(
+            "{} (starting {}, closed {}, lapsed {}, holds input {}, its jar's answer awaited {}): {}",
+            e.info.shown_label(),
+            e.pane.starting(),
+            e.pane.is_closed(),
+            e.pane.lease_lapsed(),
+            e.pane.holds_input(),
+            e.pane.kitty_answer_pending(),
+            e.pane.recent_lines(12).join(" / ")
+        )
+    }
+
+    /// As its hook does: each claude names the conversation it is in.
+    fn claudes_say_where_they_are(&mut self) {
+        let home = self.dir.join("claude-home");
+        for app in self.app.iter_mut().chain(&mut self.other) {
+            for (_, tabs) in app.runtime.every_tab_set_mut() {
+                for e in tabs.tabs_mut() {
+                    let Some(n) = entry_slot(e) else { continue };
+                    let slot = &mut self.slots[n];
+                    slot.landed |= !e.pane.starting();
+                    if slot.kind == Kind::Claude
+                        && !e.pane.starting()
+                        && !e.pane.is_closed()
+                        && promises::in_its_conversation(slot, n)
+                    {
+                        // A task brought up in another project has its cwd
+                        // (`promote_task_to_pane`), where no conversation is.
+                        slot.told = e.info.cwd == slot.cwd;
+                        e.info.claude_home = Some(home.clone());
+                        e.info.live_session_id = Some(Slot::conversation(n));
+                    }
+                }
+            }
+        }
+    }
+
+    /// What has settled has started all it will.
+    fn may_start_no_more(&mut self) {
+        let mut starting = Vec::new();
+        for app in self.app.iter().chain(&self.other) {
+            for (_, tabs) in app.runtime.every_tab_set() {
+                let still = tabs.tabs().iter().filter(|e| e.pane.starting());
+                starting.extend(still.filter_map(entry_slot));
+            }
+        }
+        for (n, slot) in self.slots.iter_mut().enumerate() {
+            if !starting.contains(&n) {
+                slot.may = slot.starts().len();
+            }
+        }
+    }
+
+    /// Each spyc's session on disk, as the autosave has it once its debounce is
+    /// over.
+    pub fn save(&mut self) {
+        for app in self.app.iter_mut().chain(&mut self.other) {
+            app.autosave_now();
+        }
+    }
+
+    /// `app` goes: what it held in memory with it, its jars left running with no
+    /// owner. A start or a close of its in flight comes to its end first, which
+    /// the threads of a process that has gone would not.
+    pub fn leave(&mut self, mut app: App) {
+        for slot in &mut self.slots {
+            slot.landed = false;
+        }
+        for (_, tabs) in app.runtime.every_tab_set_mut() {
+            for e in tabs.tabs_mut() {
+                drop(e.pane.take_held_input());
+            }
+        }
+        self.release();
+        wait("the starts of a spyc that goes to land", || {
+            app.apply_pane_starts();
+            app.apply_capture_starts();
+            let starting = |t: &crate::pane::PaneTabs| t.tabs().iter().any(|e| e.pane.starting());
+            !(app.runtime.every_tab_set().any(|(_, t)| starting(t))
+                || app.runtime.pane_starts.awaited() > 0
+                || (app.runtime.background_tasks.tasks.iter()).any(|t| t.jar_start.is_some()))
+        });
+        wait("the closes of a spyc that goes to be over", || {
+            app.closes().going().is_empty()
+        });
+        let mut sockets = Vec::new();
+        for (_, host) in app.jar_hosts() {
+            host.sever_jar();
+            sockets.extend(host.jar_socket().map(Path::to_path_buf));
+        }
+        drop(app);
+        for socket in sockets {
+            wait("a jar to have no owner", || {
+                spyc_jar::client::describe(&socket).map_or(true, |said| {
+                    (said.iter()).any(|(k, v)| k == "owner" && v.starts_with("none"))
+                })
+            });
+        }
+    }
+
+    pub fn release(&mut self) {
+        let _ = std::fs::remove_file(self.dir.join("gate"));
+        self.held = false;
+    }
+
+    /// The next spyc, in the session's own jar, takes the session handed over.
+    pub fn handed_over(&mut self) {
+        let name = (self.app().state.session_name.clone()).expect("a session's name");
+        let same = roll(self.app());
+        // It starts no tab whose program has ended.
+        for n in same.projects.concat() {
+            let slot = &mut self.slots[n];
+            // A start under way lands in its jar.
+            if slot.runs().is_none() && slot.may == slot.starts().len() {
+                slot.over = Some(slot.may);
+            }
+        }
+        self.same = Some(same);
+        let gone = self.app.take().expect("a spyc runs");
+        let id = gone.state.session_id;
+        self.leave(gone);
+        self.app = Some(self.takes_own_session(&name, id));
+    }
+
+    /// A spyc in the jar of the session `name`, which restores the save `id` it
+    /// was handed.
+    pub fn takes_own_session(&self, name: &str, id: Option<u64>) -> App {
+        let mut next = self.fresh();
+        next.set_handed_save(id);
+        let socket = self.dir.join(format!("{name}.sock"));
+        next.runtime.own_jar = Some(OwnJar::named(name, socket));
+        let fx = next.restore_own_session_here();
+        jar_signals::run(&mut next, fx);
+        next
+    }
+
+    /// spyc is killed, and `spyc -r` takes what its last save has: a tab whose
+    /// program has ended starts again.
+    pub fn killed_and_restored(&mut self) {
+        let id = self.app().state.session_id;
+        self.same = Some(roll(self.app()));
+        for t in self.slots.iter_mut().flat_map(|s| &mut s.typed) {
+            t.owed = Owed::AtMostOnce;
+        }
+        let gone = self.app.take().expect("a spyc runs");
+        for (_, tabs) in gone.runtime.every_tab_set() {
+            for e in tabs.tabs() {
+                if let Some(n) = entry_slot(e)
+                    && e.info.pending_resume_send.is_some()
+                {
+                    self.slots[n].adrift = Some(self.slots[n].may);
+                }
+            }
+        }
+        self.leave(gone);
+        let mut next = self.fresh();
+        let saved = crate::state::sessions::load_manifests();
+        if let Some(mut saved) = saved.into_iter().find(|m| Some(m.id) == id) {
+            left_by_a_gone_spyc(&mut saved);
+            crate::state::sessions::save_session(&saved).unwrap();
+            for tab in saved.projects.iter().flat_map(|p| &p.tabs) {
+                let slot = &mut self.slots[slot_of(&tab.command).expect("a tab of the order's")];
+                if slot.runs().is_none() {
+                    slot.may = slot.starts().len() + 1;
+                    slot.over = None;
+                }
+            }
+            let fx = next.restore_session(&saved);
+            jar_signals::run(&mut next, fx);
+        }
+        self.app = Some(next);
+    }
+
+    /// A program for a new tab: its command.
+    pub fn new_program(&mut self, kind: Kind) -> String {
+        let n = self.slots.len();
+        let cwd = self.app().state.cur_real_dir().to_path_buf();
+        let dir = self.dir.join(format!("slot{n}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = match kind {
+            Kind::Claude => "claude".to_string(),
+            _ => format!("tool{n}"),
+        };
+        std::os::unix::fs::symlink(self.dir.join("tool"), dir.join(&name)).unwrap();
+        if kind == Kind::Stubborn {
+            std::fs::write(dir.join("stubborn"), "").unwrap();
+        }
+        if kind == Kind::Claude {
+            let home = self.dir.join("claude-home");
+            claude_home::conversation(&home, &cwd, &Slot::conversation(n), "hello", false);
+        }
+        self.slots.push(Slot {
+            dir: dir.clone(),
+            kind,
+            cwd,
+            may: 1,
+            over: None,
+            typed: Vec::new(),
+            landed: false,
+            told: false,
+            outlived: None,
+            adrift: None,
+        });
+        dir.join(name).display().to_string()
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        self.release();
+        for app in self.app.iter().chain(&self.other) {
+            for (_, host) in app.jar_hosts() {
+                host.sever_jar();
+            }
+        }
+        drop((self.app.take(), self.other.take()));
+        for pid in self.slots.iter().flat_map(Slot::running) {
+            if let Some(pid) = Pid::from_raw(pid) {
+                let _ = kill_process(pid, Signal::KILL);
+            }
+        }
+    }
+}

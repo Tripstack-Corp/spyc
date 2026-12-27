@@ -22,6 +22,7 @@ mod left_to_end;
 mod let_go;
 mod looks_first;
 mod nothing_left;
+mod random_orders;
 mod refused_token;
 mod refuted;
 mod replaced;
