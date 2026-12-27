@@ -23,6 +23,7 @@ mod coexistence;
 mod control;
 mod discovery;
 mod git_diff_base;
+mod git_roots;
 mod handed_back;
 mod held_calls;
 mod later_server;
