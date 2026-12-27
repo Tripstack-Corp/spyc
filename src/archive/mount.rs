@@ -483,7 +483,8 @@ impl Mounts {
     ///
     /// `protected` names archives a column is currently inside, or that carry
     /// unwritten changes — evicting either would pull the ground out from under
-    /// the user, so they're never candidates however old they are.
+    /// the user, so they're never candidates however old they are. Nor is `mount`
+    /// itself, or an archive it is inside and is read from.
     pub fn insert(&mut self, mount: ArchiveMount, protected: &[PathBuf]) -> Vec<PathBuf> {
         self.tick += 1;
         let mut mount = mount;
@@ -515,6 +516,7 @@ impl Mounts {
                 vec![old.staging_root]
             };
         }
+        let opened = mount.archive().to_path_buf();
         self.live.push(mount);
 
         let mut evicted = Vec::new();
@@ -523,6 +525,7 @@ impl Mounts {
                 .live
                 .iter()
                 .enumerate()
+                .filter(|(_, m)| !opened.starts_with(m.archive()))
                 .filter(|(_, m)| !protected.iter().any(|p| p == m.archive()) && !m.is_dirty())
                 .min_by_key(|(_, m)| m.last_used)
                 .map(|(i, _)| i);
