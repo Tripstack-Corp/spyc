@@ -2,166 +2,222 @@
 
 Part of spyc's [feature reference](../../FEATURES.md). The built-in pager, its buffer history, and the git views that open in it.
 
-## In-app pager
+The pager is spyc's built-in viewer. Files, the output of commands and Git's changes all
+open in it. Press `Enter` on a file to open it, and `q` or `Esc` to close it. **`H`** or
+**`F1`** shows its keys. A picture opens [full-screen](browsing.md#directory-browsing) instead, and
+an archive as a [directory](archives.md).
 
-A built-in pager for viewing files and command output without leaving
-spyc.
+Settings such as `[pager] tab_width` go in `~/.spycrc.toml`. The
+[glossary](../GLOSSARY.md) has the words spyc uses in its own sense.
+
+## In-app pager
 
 - **Syntax highlighting** — source files are highlighted with
   language-aware colouring (hundreds of languages supported)
 - ANSI colour preservation — captured command output looks exactly right
-- **Streaming output** — `!` commands show output live with an
-  hourglass timer, stderr merged so build progress appears in real-time
-- **/ search** forward / **? search** backward within pager content,
-  each landing on the nearest match from the current scroll; **n / N**
-  repeat in / against the search direction (vim/less semantics)
-- **:N** jump to line N
-- **l** toggle line numbers (on by default)
-- **w** toggle whitespace markers (·, ↲, $) — including a `→` marker
-  on each tab, which moves nothing.
-- **Tabs** are drawn as spaces and copied as tabs, so a recipe out of a
-  Makefile pastes as one: with `y`, a selection or a drag. A selection that
-  starts or ends inside a tab's columns takes the whole tab. A file's tab goes
-  to the next stop of 8 columns and one in a `:grep` hit to the next of 4;
-  elsewhere, as in a diff, each takes `[pager] tab_width` columns (default 4).
-  Two views have no tabs to copy: a rendered Markdown page (`m` shows the
-  source) and a pane's captured scrollback, where the terminal has already
-  made them spaces.
-- **Hidden characters are marked**, in files, command output and diffs:
-  one that turns the text round it about (`<U+202E>`), a zero-width one
-  (`<U+200B>`), a stray control character (`^[`) and a carriage return
-  inside a line (`^M`) are drawn as their names, in reverse, so code can't
-  read as something it isn't. A yank, a save and a search see the
-  characters themselves. A family emoji, a flag and a Persian or Hindi word
-  keep the joiners they are drawn with. The carriage return of a Windows line
-  break shows only with `w`, in a file whose syntax is coloured, or in a
-  side-by-side diff where one side has it and the other doesn't. The file's
-  name in the title is marked the same way, and so is a message or a search
-  under the text
-- **W** toggle line wrap (default on for content; off for picker UIs)
-- **m** toggle rendered ↔ source for Markdown, and laid out ↔ as written
-  for a `.json` file
-- **f** toggle full-width mode vs. centred overlay
-- **v** open pager content in `$EDITOR`
-- **p** open the file in `$PAGER`
-- **s** save pager content to a file
-- **y** yank pager content to the system clipboard (always operates
-  on the *source* — yanking a rendered Markdown view gives you back
-  the markdown text, not the styled rendering); **Y** yanks the view
-  as shown
-- **V** vi-style **visual line mode** to yank a line range, with a
-  double-tap to arm. The first `V` drops a line cursor at the top
-  visible line (the whole candidate row highlights); move it with
-  `j` / `k` (or `h` `l`, `w` / `b`, `0` / `$`, `g` / `G`) to the *exact* line the
-  selection should start on, then a second `V` anchors the selection
-  there. From the armed selection `j` / `k` / `^d` / `^u` / `^f` /
-  `^b` / `g` / `G` / `Home` / `End` extend it (auto-scrolling), the
-  status footer shows `L{lo}-L{hi}` and the line count, `y` yanks the
-  inclusive range to the clipboard and exits, `Esc` / `V` cancel.
-- **^v** **visual block (columnar) mode** — vi's rectangle. The first
-  `^v` places a cursor; move it to a corner and press `^v` again to
-  start the block (or `V` to select lines), or `Esc` to cancel.
-  `j` / `k` extend rows, `h` / `l` extend columns; `y` yanks the
-  rectangle (each row gives the characters in the column range, a
-  shorter row fewer of them). `^v`
-  toggles back off; `V` while in block drops down to line mode
-  (vim parity). Footer reads
-  `-- VISUAL BLOCK --  L{lo}-L{hi} C{lo}-C{hi}  ({rows}×{cols})`
-- A binary file opens as a hex dump, and so does UTF-16 text
-- A text file that **isn't all UTF-8** (an old Latin-1 or Windows-1252 file, a
-  log with a bad byte) opens with `�` where those bytes are and `not UTF-8` in
-  its title. `v` and `p` open the file itself, so its bytes stay as they are; a
-  yank copies the `�` and says so. In a narrow window a long file name is
-  shortened to leave room for both notes.
-- **H** / **F1** the pager's own help
-- **Markdown viewer** — `.md`/`.markdown` files open in rendered
-  mode by default: headings styled, lists with bullets, fenced
-  code blocks highlighted by language, blockquotes with a
-  left rule, links shown with the destination URL, inline
-  bold/italic/strikethrough preserved. Press `m` to toggle to the
-  raw source view (itself highlighted as markdown); press `m`
-  again to flip back. Yank
-  and save always emit the source.
-  Also rendered: **GFM alerts** (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`,
-  `[!WARNING]`, `[!CAUTION]`) as coloured labels; **YAML front matter** as its
-  own dim block, line for line, so a `SKILL.md` or agent memory file reads
-  correctly; **table alignment** from the delimiter row (`|--:|:--|`); and
-  ` ```mermaid ` blocks as diagrams (`o` / `i`). Code fences resolve the
-  language by name or extension, so ` ```rust ` and ` ```rs ` highlight alike,
-  and an attribute suffix (` ```rust,ignore `) doesn't defeat it.
-- **Markdown outline folding** — in a rendered view, `za` folds or unfolds the
-  section you're reading, `zM` collapses everything and `zR` expands it again;
-  `[[` / `]]` jump between headings. vim's own fold keys, so the muscle memory
-  carries over. A collapsed heading is marked `▸ N lines`, and a fold takes its
-  nested subsections with it — `##` swallows the `###`s beneath it and stops at
-  the next `##`. Turns a long README or ARCHITECTURE.md into a table of contents
-  you can open one branch at a time.
-- **Directory tree** — the tree of sizes `L` shows for a directory takes the
-  same keys, with `zr` / `zm` to open or close one level at a time
-  ([browsing](browsing.md)).
-- Page-up/down, half-page, and vi-style scrolling
+  in its colours. Stray control characters are left out, and of a line that a program draws
+  over again, you see the last state.
+- **Live output:** a `!` command's output shows as it comes, errors too, with a timer. Until
+  the command ends, your keys go to it, but for `^C`, `^\` and `^Z` ([Run a
+  command](shell.md#shell-integration)).
+- **Other binary files** open as a hex dump, and so does UTF-16 text.
+
+### Move and search
+
+`j`, `k`, the arrows, the page keys, `^d` and `^u` scroll as in vi.
+
+| Key | What it does |
+|---|---|
+| `/` | Searches forward from where you are |
+| `?` | Searches backward |
+| `n` and `N` | Go to the next match, and to the one the other way |
+| `:12` | Goes to line 12 |
+
+### Change how it looks
+
+| Key | What it does |
+|---|---|
+| `l` | Shows or hides line numbers. They are on at first for a file |
+| `W` | Wraps long lines, or not. It is on at first, but for side-by-side diffs and blame |
+| `w` | Marks whitespace: `·` for a space at the end of a line, `→` for a tab, `^M` for a [Windows line break](#characters-you-cant-see) and `$` for the end of a line. Nothing moves |
+| `f` | Uses the full width, or a window in the centre |
+| `m` | Switches between rendered and source for Markdown, and between laid out and as written for a `.json` file |
+
+### Open it elsewhere, or save it
+
+| Key | What it does |
+|---|---|
+| `v` | Opens the text in your editor |
+| `p` | Opens a text file in `$PAGER` |
+| `s` | Saves output, such as a command's or a diff's, to a new file in the current directory. It does nothing on a file, which is on your disk already |
+
+### Copy text
+
+- **`y`** copies all of it to the clipboard. For rendered Markdown, that is the Markdown
+  source.
+- **`Y`** copies all of it as the screen shows it.
+- **`V`** selects whole lines to copy, and **`^v`** a block of columns. A drag with the mouse
+  selects too. All three copy what is on the screen.
+
+A copy made with a key starts with the pager's title. `include_pager_title = false` under
+`[yank]` turns that off.
+
+**To copy lines:**
+
+1. Press `V`. A cursor line shows at the top of the screen. Move it to your first line, with
+   `j` and `k`, or `g` and `G`. `h`, `l`, `w`, `b`, `0` and `$` move along the line.
+2. Press `V` again. The selection starts there.
+3. Make it longer with `j`, `k`, `^d`, `^u`, `^f`, `^b`, `g`, `G`, `Home` or `End`. The foot
+   shows `L{lo}-L{hi}` and the number of lines.
+4. Press `y` to copy. `Esc` or `V` cancels.
+
+**To copy a block:**
+
+1. Press `^v`, move to a corner and press `^v` again. If you press `V` the second time, you
+   select whole lines instead. `Esc` cancels.
+2. `j` and `k` add rows, and `h` and `l` columns. The foot shows
+   `-- VISUAL BLOCK --  L{lo}-L{hi} C{lo}-C{hi}  ({rows}×{cols})`.
+3. Press `y` to copy. A row shorter than the block gives what it has. `^v` ends the
+   selection, and `V` changes it to whole lines.
+
+**Tabs** show as spaces but copy as tabs, so a recipe from a Makefile still works where you
+paste it. A selection that starts or ends inside a tab takes all of it. A tab in a file goes
+to the next stop of 8 columns, and one in a `:grep` hit to the next of 4. Elsewhere, as in a
+diff, a tab takes `[pager] tab_width` columns, 4 by default. Two views copy spaces instead:
+rendered Markdown, unless you copy it all with `y`, and the pane's earlier output (`^a v`),
+where the terminal has already made them spaces.
+
+### Characters you can't see
+
+Some characters don't show, or make code read as something it isn't. The pager draws their
+names, in reverse:
+
+- one that makes the text around it run the other way (`<U+202E>`), or has no width
+  (`<U+200B>`)
+- in a file or a diff, a stray control character (`^[`) or a carriage return inside a line
+  (`^M`)
+
+A file's name, the pager's messages and your search are marked too. A copy, a save
+and a search get the characters themselves. The joiners that a family emoji, a flag or a
+Persian or Hindi word needs are left alone.
+
+A Windows line break shows when you press `w`, but only in a file that has syntax colours. It also shows in a side-by-side diff where only one side has it.
+
+### A file that isn't UTF-8
+
+An old Latin-1 or Windows-1252 file, or a log with a bad byte, opens with `�` where those
+bytes are and `not UTF-8` in its title. In a narrow window, a long file name is shortened to
+leave room for that. `v` and `p` open the file itself, so its bytes stay as they are. A copy
+has the `�`, and spyc says so.
+
+### Markdown
+
+`.md` and `.markdown` files open rendered, with styled headings, lists with bullets, code
+blocks in their own colours, quotes with a line at their left, links with their address, and
+bold, italic and strikethrough. `m` shows the source, and `m` again goes back. The pager
+also knows:
+
+- **alerts** (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` and `[!CAUTION]`), as
+  coloured labels
+- **YAML front matter**, as a dim block of its own, line for line, as in a `SKILL.md`
+- **tables**, with each column aligned as the source says (`|--:|:--|`)
+- **code blocks** named ` ```rust `, ` ```rs ` or ` ```rust,ignore ` alike
+- **Mermaid diagrams**, as their source. `i` draws the one on the screen, in a terminal that
+  can show images, and `o` opens it in your system's viewer.
+
+### Fold a long page
+
+In rendered Markdown, you can fold sections away as in vim:
+
+- **`za`** folds or unfolds the section you are reading.
+- **`zM`** folds everything, and **`zR`** unfolds it. In a page with one title at the top,
+  `zM` leaves only that. `za` on it then lists the sections.
+- **`[[`** and **`]]`** go to the previous and the next heading.
+
+A folded heading ends in `▸ N lines`. A fold takes the smaller sections in it along, and
+stops at the next heading of its own level or a higher one.
+
+The tree of sizes that `L` shows for a directory folds with `za`, `zM` and `zR` too, and
+`zr` and `zm` open or close one level ([See sizes and
+details](browsing.md#file-operations)).
 
 ## Pager buffer history
 
-Closed pager views are saved to a history stack (up to 10). Navigate
-with `:bprev`/`:bnext` from the main prompt, `[b`/`]b` (chord)
-while in the pager, or **`gp`** to reopen the most-recent closed
-buffer in one keystroke. The help overlay is excluded from the
-stack. Walking off the end keeps the current pager open with a
+For each project, spyc keeps the last 10 pagers you closed. It doesn't keep a page opened
+above the pane with `D`, the preview in a split, the pane's earlier output, a view still
+loading, the help or a list you pick from.
+
+- **`gp`** in the file list opens the last one you closed.
+- **`[b`** and **`]b`** in the pager go to the one before and the one after.
+- **`:bprev`** in the file list does what `gp` does. **`:bnext`** needs a pager open.
+
+Going past the end keeps the current pager open, with a message as a brief
 flash instead of silently closing. Scroll positions are preserved.
 
 ## Git views — diff / show / blame
 
-Git views built into spyc rather than run through `git`:
-syntax-highlighted, with intra-line change
-highlighting on modified lines — every changed region is marked, so an
-unchanged token between two changed ones is never swept in. `[diff]
-intraline` picks the granularity: `"char"` (default) marks just the
-characters that differ, `"word"` marks the whole changed token the way
-`git --word-diff` does. A submodule shows as the commit it was at and the
+These show Git's changes in the pager, with syntax colours. spyc reads them itself, so you
+don't need `git` installed. All but `gM` and `:diff` cover **only your picks, or the file or
+directory under the cursor**. To see every change you haven't committed, anywhere in the
+repository, type `:diff HEAD`.
+
+| Key | What it shows |
+|---|---|
+| `gd` | What differs from the last commit: staged, unstaged and new files |
+| `gD` | Only what is staged, so what you would commit |
+| `gu` | Only what isn't staged, and new files |
+| `gm` | What your branch has changed since it left its base, such as `main`, committed or not |
+| `gM` | The same for the whole repository, wherever the cursor is |
+| `gb` | Blame: who last changed each line of the file under the cursor, as of the last commit. It ignores picks |
+
+When you stage a good state and go on editing, or an agent does, `gD` shows what you staged
+and `gu` what came after.
+
+### What has this branch changed?
+
+`gm` and `gM` start from the commit where your branch left its base. So they leave out what
+others have added to the base since. The base is the branch that `origin/HEAD` names, or
+else `main` or `master`. The title names it and that commit. If a commit of the branch
+renamed a file, it shows as a deletion and an addition. A file you have put back as it was
+isn't listed.
+
+**`:diff <base>`** is `gM` against a branch, tag or commit you name, such as
+`:diff origin/main` or `:diff HEAD~3`. **`:diff`** alone uses the repository's base.
+
+If the base has a copy on `origin/`, your branch may have left the two at different commits.
+spyc starts from the later one. So a branch rebased onto `origin/main` doesn't show other
+people's work that your local `main` hasn't pulled yet. To open `gM` with the mouse,
+right-click the branch on the status bar.
+
+### Read a diff
+
+On a changed line, only the parts that changed are marked, not what lies between them.
+`[diff] intraline = "char"`, the default, marks the characters that differ. `"word"` marks
+the whole word, much as `git --word-diff` does.
+A submodule shows as the commit it was at and the
 one it's at now, never the uncommitted changes inside it; one a merge left in
 conflict names each side's commit.
 
-- **gd** — diff vs HEAD for the selection (cursor file or picks):
-  staged + unstaged + new files, everything different from HEAD
-- **gD** — staged-only diff (`git diff --cached`): what would commit
-- **gu** — unstaged diff (plain `git diff`): the index vs the working
-  tree — only what changed *since* you staged. The view you want after
-  staging a checkpoint and continuing to edit (e.g. while an agent keeps
-  working): `gD` shows the checkpoint, `gu` shows everything since
-- **gm** — the selection's changes since the branch left its base:
-  everything it committed, plus what it hasn't committed yet (staged,
-  unstaged and new files), and none of the work that landed on the base
-  after it forked. The base is the repo's integration branch (`main`, or
-  whatever `origin/HEAD` names). The title names it and the commit the
-  branch left it at. A file renamed in one of the branch's commits shows
-  as a deletion and an addition, and one you've put back as it was when
-  the branch forked isn't listed
-- **gM** — the same for the whole repository, wherever the cursor is:
-  "what has this branch changed since it left its base?"
-- **`:diff [<base>]`** — `gM` against a base you name, from anywhere
-  in it: "what has this branch changed?" `<base>` is any branch, tag or
-  commit (`:diff origin/main`, `:diff HEAD~3`); with none, the repo's base
-  branch. A local branch that has an `origin/` copy is compared with both,
-  and the later fork wins, so a branch rebased onto `origin/main` doesn't
-  show other people's work that local `main` hasn't pulled yet. The git
-  segment's menu (right-click the branch on the status bar) offers `gM`
-- **gb** — blame the cursor file (selection ignored)
-- **|** inside a diff / show view toggles **side-by-side ⇄ unified**
+- **`|`** switches a diff between the **side-by-side** and the **unified**
   layout. Side-by-side is the default, falling back to unified when
   the viewport is too narrow; a no-op for blame
 - All pager keys work: `/` search, `:N` jump, visual yank,
   buffer history
+  and more. `p` doesn't, as there is no file to open, nor do the Markdown keys. `:12` goes to
+  row 12 of the view, not to line 12 of the file
 - A view opens plain, its added and removed lines tinted, and its syntax
   colours and changed-word marks follow a part at a time, the part on the
   screen first. You can move, search, select and copy meanwhile: a part
   that lands moves nothing. A view closed before it has all its colours
   comes back from the buffer history (`[b`, `gp`) as it was
 - A view that takes more than a quarter second to build opens on a
-  loader: a large pepper with heat running along it, what the build is
-  doing ("reading the changes", then "laying out 312 / 1204 files" with
-  a bar), and how long it has run. The view replaces it when it is ready,
-  and `Esc` or `q` closes it and stops the build
+  pepper that glows while spyc works. Under it are what spyc is doing, such as `reading the changes` or
+  `laying out 312 / 1204 files` with a bar, and how long it has taken. The view replaces it
+  when it is ready. `Esc` or `q` closes it and stops the work
 
-Quick Select's uppercase **Git SHA** label opens the same `show` view
-for that commit (see [Quick Select](pane.md#quick-select--labelled-overlay-picker)).
+### Show one commit
+
+This works from a commit's id that shows in the pane, for example after `git log --oneline`
+in a shell tab. Press `^a u` for [Quick
+Select](pane.md#quick-select--labelled-overlay-picker), which puts a letter or two on each
+id. Type the letters with Shift, and the commit opens as a diff does.
