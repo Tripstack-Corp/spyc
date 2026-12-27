@@ -34,6 +34,8 @@ pub struct Copies {
 
 #[derive(Default)]
 struct State {
+    /// Counts what [`Copies::note`] changed.
+    changes: u64,
     /// The number of the newest copy. An older one gives up.
     newest: u64,
     /// A helper runs.
@@ -50,6 +52,8 @@ pub struct Copying {
     number: u64,
     unread: bool,
     at_work: bool,
+    /// The changes there were as its last wait ended.
+    seen: u64,
 }
 
 /// What became of a copy.
@@ -68,24 +72,29 @@ impl Copies {
 
     /// Change what is known, and tell who waits for it.
     fn note(&self, change: impl FnOnce(&mut State)) {
-        change(&mut self.lock());
+        let mut state = self.lock();
+        change(&mut state);
+        state.changes += 1;
+        drop(state);
         self.changed.notify_all();
     }
 
     /// Begin a copy, which takes the place of any other whose helper doesn't
     /// have its text.
     pub fn begin(self: &Arc<Self>) -> Copying {
-        let mut number = 0;
+        let (mut number, mut seen) = (0, 0);
         self.note(|state| {
             state.newest += 1;
             state.unread += 1;
             number = state.newest;
+            seen = state.changes + 1;
         });
         Copying {
             copies: Arc::clone(self),
             number,
             unread: true,
             at_work: false,
+            seen,
         }
     }
 
@@ -154,11 +163,14 @@ impl Copying {
         }
     }
 
-    /// Wait for a change, at most `look`, which is longer the next time, up to
-    /// `longest`.
-    fn wait(&self, look: &mut Duration, longest: Duration) {
+    /// Wait for a change since the last wait, at most `look`, which is longer the
+    /// next time, up to `longest`.
+    fn wait(&mut self, look: &mut Duration, longest: Duration) {
+        let seen = self.seen;
+        let none = |state: &mut State| state.changes == seen;
         let changed = &self.copies.changed;
-        drop(changed.wait_timeout(self.copies.lock(), *look));
+        let waited = changed.wait_timeout_while(self.copies.lock(), *look, none);
+        self.seen = waited.unwrap_or_else(PoisonError::into_inner).0.changes;
         *look = (*look * 2).min(longest);
     }
 }
