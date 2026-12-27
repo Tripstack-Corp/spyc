@@ -2,73 +2,25 @@
 
 Part of [Configuring spyc](../../CONFIGURATION.md).
 
-The "which agent needs me" signal. When an agent pane changes status, spyc fires
-on the **transition itself** (0 delay, not a timer). Three channels:
+spyc can tell you when an agent needs you or has finished, so you can work on
+something else meanwhile. It does so as soon as an agent's status changes. It has
+three ways to tell you, called channels here:
 
-- **Desktop** — an OS notification / OSC-9 escape naming the tab.
-- **Bell** — the terminal bell (BEL).
-- **Visual** — spyc's spice-heat gradient **border pulse** (the branded flash).
+- **Desktop:** a notification from your system, which names the tab.
+- **Bell:** your terminal's bell.
+- **Visual:** the screen's border pulses in the pepper's colours.
 
-## The model: Blocked vs Done, per channel
+To try them, type `:notify test`. It fires every channel, even the ones you turned
+off.
 
-- `Blocked` ("needs me") fires **every enabled channel**, and so does an error
-  the agent reports.
-- The routine `Done` (a finished turn, once per turn) fires a channel **only if
-  that channel opts in** via its `*_done` flag.
+## Choose when spyc tells you
 
-By default the **intrusive** channels (bell + flash) stay silent on `Done`,
-while the **quiet** desktop ping fires on it too. That keeps a per-turn ring/strobe
-from being annoying while you still get a "finished" ping.
+- **An agent needs you, or reports an error:** spyc uses every channel that is on.
+- **An agent finished its turn:** spyc uses only the channels whose `_done` setting
+  is `true`. Out of the box that is just the desktop notification, so nothing
+  rings or flashes on every turn.
 
-## What a blocked agent waits on
-
-A `Blocked` ping says what the agent waits on when its status hook names it:
-
-- the tool a permission request is for, as the agent names it:
-  `claude needs you: Bash`;
-- `question` for a question (Claude's `AskUserQuestion`, Codex's
-  `request_user_input`, agy's `ask_question`), and `plan` for Claude's plan
-  approval (`ExitPlanMode`);
-- `mcp` for another MCP server's tool, since a server's name can be private;
-  spyc's own tools keep theirs;
-- why a turn that failed stopped: `claude needs you: stopped: rate limit`.
-
-A wait spyc reads off the screen, where the agent asks with no hook of its
-own, names the form it shows:
-
-- Codex: `command`, `file edit`, `mcp` and `network` for its approval forms,
-  and `question` for its questions view: `codex needs you: command`;
-- agy: `command` (a command, a sandbox bypass, an elevation, and the
-  permission editor opened over one), `file edit`, `file access`, `URL`,
-  `mcp` and `permission`, from the question its dialog asks.
-
-Claude's "needs your permission" notice names no tool, so the wait keeps the
-label of the request before it. The same label ends the agent HUD's activity
-row, and `Space !` flashes it with its kind where it lands: `tab 2: permission:
-Bash`. It goes when you answer.
-
-The label comes from the hook's metadata or the form's kind alone: never what
-the tool would act on, and never the agent's own note, since a desktop
-notification can leave the machine. A wait the agent reports itself, or a form
-whose question names nothing, pings without one: `claude needs you`.
-
-### What the tool acts on (`blocked_detail`)
-
-With `blocked_detail = true`, a Claude permission request also names what the
-tool acts on, after its label, wherever the label shows:
-
-- `Bash`: the description Claude gave its command, never the command itself:
-  `claude needs you: Bash · Run the test suite`;
-- `Edit`, `MultiEdit`, `Write`, `NotebookEdit`: the file's name alone, without
-  its directory: `claude needs you: Edit · main.rs`.
-
-It is off by default, since it is tool input and a desktop notification can
-leave the machine, and only your own `~/.spycrc.toml` can turn it on; a
-project's `.spycrc.toml` can only turn it off. It is one line: the first,
-its control and invisible characters shown escaped (`\u{202e}`), cut short at
-60 columns with a count of what's hidden. spyc holds it in memory
-only while the agent waits, never in `:activity dump`, `:why-status` or a saved
-session.
+Here are the settings with their defaults:
 
 ```toml
 [notify]
@@ -83,22 +35,21 @@ suppress_focused_tab = false  # stay quiet about the tab you're already watching
 blocked_detail = false    # name what a blocked tool acts on (your own config only)
 ```
 
-**`desktop_via`** — how the desktop ping is delivered:
+`suppress_focused_tab` is off because you are often in another app while an agent
+works, even when its tab is in view in spyc. Set it to `true` to hear nothing
+about the tab in view.
 
-| value | behavior |
+### How the desktop notification reaches you (`desktop_via`)
+
+| value | what spyc uses |
 |-------|----------|
-| `auto` (default) | **OSC-9 escape over SSH** (pops on your *client* terminal) + the OS notifier locally |
-| `system` | OS notifier only (`notify-rust` — the machine spyc *runs* on) |
-| `osc9` | terminal escape only (needs iTerm2 / kitty / WezTerm) |
-| `both` | fire both |
+| `auto` (default) | over SSH, `osc9`; otherwise `system` |
+| `system` | the notifications of the machine spyc runs on |
+| `osc9` | a message to your terminal, which shows the notification. Works in iTerm2, kitty or WezTerm |
+| `both` | both |
 
-`auto` is the "just works over SSH" default: over SSH the ping reaches your
-laptop terminal, not the remote box.
-
-**`suppress_focused_tab`** is **off** by default on purpose — spyc having focus
-isn't the same as your eyes being on the terminal; you're usually in another app
-while the agent works. Set it `true` if you want the tab you're actively watching
-to stay silent.
+So with `auto`, a notification reaches the computer you are sitting at, not the
+remote machine.
 
 ## Recipes
 
@@ -126,5 +77,56 @@ desktop = false
 visual = false
 ```
 
-Run **`:notify test`** to fire every channel on demand — verify your setup
-without waiting for a real agent transition.
+## What the agent waits for
+
+When an agent needs you, the notification ends with a label that says what for, as
+in `claude needs you: Bash`. The label can be:
+
+- the tool the agent asks permission to use, such as `Bash`;
+- `question`: it asked you a question;
+- `plan`: Claude wants its plan approved;
+- `mcp`: a tool of another MCP server. spyc doesn't name it, since a server's name
+  can be private. spyc's own tools keep their names;
+- why a turn failed, as in `claude needs you: stopped: rate limit`.
+
+Sometimes an agent asks on its screen and doesn't report it. spyc then
+reads the question off the screen:
+
+- **Codex:** `command`, `file edit`, `mcp`, `network` or `question`, as in
+  `codex needs you: command`.
+- **agy:** `command`, `file edit`, `file access`, `URL`, `mcp` or `permission`.
+  `command` also covers a sandbox bypass, administrator elevation and the
+  permission editor.
+
+A program that reports its own status can say `permission`, `a question` or
+`sign-in`.
+
+The same label is at the end of the agent strip's activity row. `Space !` shows it
+too when it takes you to the tab, as in `tab 2: permission: Bash`. It goes away
+when you answer.
+
+The label never says what the tool would act on, and never repeats the agent's
+own note, since a desktop notification can leave your machine. When spyc can't tell
+what the agent waits for, you get only `claude needs you`. Claude's
+"needs your permission" notice names no tool, so it keeps the label of the request
+before it.
+
+### What the tool acts on (`blocked_detail`)
+
+Set `blocked_detail = true` to have a Claude permission request also say what the
+tool acts on. You then see it wherever the label shows:
+
+- **`Bash`:** the description Claude gave the command, never the command itself:
+  `claude needs you: Bash · Run the test suite`.
+- **`Edit`, `MultiEdit`, `Write` and `NotebookEdit`:** the file's name without its
+  directory: `claude needs you: Edit · main.rs`.
+
+It is off by default, since it sends part of what Claude is doing to your desktop.
+You can turn it on in `~/.spycrc.toml` or in
+[your own per-project files](projects.md). A repo's `.spycrc.toml` can only turn it
+off.
+
+spyc shows the first line only, in at most 60 columns. If it cuts the line, it
+says how many characters are hidden. It shows control and invisible characters as codes, such as
+`\u{202e}`. spyc keeps the text in memory only while the agent waits, and never
+puts it in `:activity dump`, `:why-status` or a saved session.
