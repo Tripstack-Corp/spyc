@@ -34,7 +34,8 @@ const STEPS: [Step; 16] = [
 struct Model<'a> {
     app: &'a mut App,
     dir: PathBuf,
-    y: crate::app::state::ProjectId,
+    /// The other project: the tab's gets a new id each time it opens.
+    x: crate::app::state::ProjectId,
     thief: Option<OtherSpyc>,
     /// The jar was another spyc's since this one last started or had it.
     stolen: bool,
@@ -58,7 +59,19 @@ fn press(app: &mut App, code: KeyCode) {
 
 impl Model<'_> {
     fn open(&self) -> bool {
-        self.app.state.active == self.y
+        self.app.state.active != self.x
+    }
+
+    /// Until the tab's program, while it runs, has noted its start: one stopped
+    /// before that would look gone.
+    fn noted(&mut self) {
+        let pid = tabs(self.app).active().host.process_id();
+        let Some(pid) = pid.and_then(|p| i32::try_from(p).ok()) else {
+            return;
+        };
+        eventually("the program to note its start", || {
+            starts(&self.dir).contains(&pid) || !runs(pid)
+        });
     }
 
     fn running(&self) -> Vec<i32> {
@@ -132,6 +145,9 @@ impl Model<'_> {
                 self.line();
             }
             CtrlZ if open => {
+                if live {
+                    self.noted();
+                }
                 self.focus_pane();
                 ctrl(self.app, 'z');
             }
@@ -272,6 +288,7 @@ impl Model<'_> {
         if !label.ends_with(']') {
             // This spyc has it again.
             self.stolen = false;
+            self.noted();
             let mut patience = crate::patience::Patience::new("the program to be as its tab says");
             loop {
                 let run = self.running();
@@ -312,7 +329,7 @@ fn play(seed: u64, long: usize) -> Result<usize, String> {
         let tool = dir.path().join("tool");
         let body = crate::test_programs::notes_its_starts_and_lines();
         crate::fork_lock::write_program(&tool, format!("#!/bin/sh\n{body}\n")).unwrap();
-        let (y, y_home) = (t.y, t.y_home.clone());
+        let (x, y_home) = (t.x, t.y_home.clone());
         let app = &mut t.app;
         app.runtime.jar_place.as_mut().unwrap().binary = built_jar();
         leader(app, '2');
@@ -320,7 +337,7 @@ fn play(seed: u64, long: usize) -> Result<usize, String> {
         let mut model = Model {
             app,
             dir: dir.path().to_path_buf(),
-            y,
+            x,
             thief: None,
             stolen: false,
             may: 1,
@@ -389,6 +406,11 @@ fn a_checkers_random_orders_hold() {
             Err(why) => {
                 println!("{why}");
                 broke.push(why);
+                // Each may take the hang guard's two minutes.
+                if broke.len() == 3 {
+                    println!("stopped at seed {seed}");
+                    break;
+                }
             }
         }
     }

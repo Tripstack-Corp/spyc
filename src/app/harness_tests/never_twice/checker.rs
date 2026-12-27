@@ -310,6 +310,101 @@ fn an_upgrade_waits_for_each_claude_started_again() {
     }
 }
 
+/// The same upgrade carried out: the next spyc hands claude its conversation,
+/// or the user was told which `/resume` to type. `late`: the old jar goes, and
+/// claude starts, once spyc has said what it leaves and before its `exec`, as it
+/// may while the upgrade waits for a closing tab (`App::hand_over`).
+fn upgraded_as_a_reopened_claude_waits(late: bool) {
+    with_three(|t| {
+        let dir = short_dir();
+        claude_in_y(t, dir.path());
+        let app = &mut t.app;
+        close_project(app);
+        let going = reached(&dir.path().join("files-gone"));
+        reopen(app);
+        eventually("the tab to wait for its jar", || {
+            pass(app);
+            held_text(app).contains("once its jar has gone")
+        });
+        let own = || crate::pane::jar::session::OwnJar::named("OTTER", dir.path().join("own.sock"));
+        app.runtime.own_jar = Some(own());
+        let older = dir.path().join("older");
+        std::fs::write(&older, "").unwrap();
+        app.runtime.started_from = crate::app::detach::BinaryStamp::of(&older);
+        app.agree_to_installed();
+        app.upgrade();
+        crate::mcp::leaving_for_upgrade(false);
+        let handover = app.take_handover();
+        let refused = app.flash_text().unwrap_or_default().to_string();
+        let Some(handover) = handover else {
+            drop(going);
+            land(app);
+            end(app);
+            println!("late {late}: the upgrade waits: {refused}");
+            return;
+        };
+        let id = app.state.session_id;
+        app.release_jars(
+            handover.saved,
+            crate::handover_fault::Point::UpgradeReleased,
+        );
+        let told = (app.state.events.iter()).any(|e| e.text.contains("type /resume"));
+        let mut going = Some(going);
+        if late {
+            drop(going.take());
+            eventually("claude to start under the spyc that goes", || {
+                starts(dir.path()).len() == 2
+            });
+        }
+        let place = app.runtime.jar_place.take();
+        assert!(tabs(app).active().host.leave_start(), "premise: it starts");
+        std::mem::forget(app.runtime.project_mut().pane_tabs.take());
+        let mut next = App::test_app(t.x_home.clone());
+        next.runtime.jar_place = place;
+        next.set_handed_save(id);
+        next.runtime.own_jar = Some(own());
+        let fx = next.restore_own_session_here();
+        super::super::jar_signals::run(&mut next, fx);
+        drop(going);
+        let mut patience = crate::patience::Patience::new("the next spyc's tab");
+        while tabs(&mut next).active().starting() {
+            next.apply_pane_starts();
+            patience.tick(|| all_shown(&mut next));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let owes = owes_a_resume(&mut next);
+        let (all, run) = (starts(dir.path()), running(dir.path()));
+        let shown = all_shown(&mut next);
+        println!("late {late}: told {told}, owes {owes}, {all:?} started, {run:?} run: {shown}");
+        end(&mut next);
+        assert!(run.len() <= 1, "two at once: {all:?}");
+        assert!(
+            run.is_empty() || owes || told,
+            "claude has no conversation, unsaid"
+        );
+    });
+}
+
+#[test]
+fn an_upgrade_before_a_reopened_claudes_jar_goes_keeps_its_conversation() {
+    upgraded_as_a_reopened_claude_waits(false);
+}
+
+#[test]
+fn an_upgrade_as_a_reopened_claudes_jar_goes_keeps_its_conversation_or_says_so() {
+    upgraded_as_a_reopened_claude_waits(true);
+}
+
+/// `^a R`, `y`, and what it starts landed, when it starts something.
+fn restart_if_it_goes(app: &mut App) {
+    app.restart_active_tab();
+    if restart_asked(app) {
+        app.handle_key(key('y')).unwrap();
+    }
+    lands(app);
+    app.drain_pane_output();
+}
+
 /// A stopped tab whose jar is killed: on macOS the terminal's hangup doesn't
 /// wake a stopped program, so it stays. Nothing starts beside it, spyc names
 /// it, and what spyc says ends it does.
@@ -344,11 +439,7 @@ fn a_stopped_tab_whose_jar_is_killed_is_named_and_can_be_ended() {
             all_shown(&mut app)
         );
         for _ in 0..2 {
-            app.restart_active_tab();
-            if restart_asked(&app) {
-                app.handle_key(key('y')).unwrap();
-            }
-            land(&mut app);
+            restart_if_it_goes(&mut app);
         }
         let said = all_shown(&mut app);
         let all = starts(dir.path());
@@ -359,8 +450,7 @@ fn a_stopped_tab_whose_jar_is_killed_is_named_and_can_be_ended() {
             std::thread::sleep(Duration::from_secs(1));
             println!("runs on after a plain kill: {}", runs(first));
             super::survivors::end_it(first);
-            app.restart_active_tab();
-            land(&mut app);
+            restart_if_it_goes(&mut app);
             println!("then ^a R: {}", all_shown(&mut app));
         }
         end(&mut app);
