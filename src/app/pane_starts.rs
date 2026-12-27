@@ -816,8 +816,8 @@ impl App {
                     "tab {} didn't start: {e:#}",
                     entry.info.shown_label()
                 ));
-                let stand_in = if entry.info.far.is_some() {
-                    far::failed(&e, size, wake)
+                let stand_in = if let Some(far) = &entry.info.far {
+                    far::failed(&e, far, size, wake)
                 } else {
                     let had = (socket.as_deref(), process, retake);
                     failed_start(e, &entry.pane, kept, had, size, wake)

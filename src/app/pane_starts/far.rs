@@ -37,16 +37,32 @@ fn note(why: Why, host: &str) -> String {
     }
 }
 
-/// The stand-in for a far tab whose start failed with `e`, nothing of it
-/// running on its host.
+/// The stand-in for `tab`, whose start failed with `e`: `[detached]` when a
+/// program of it may run on its host, as with a start that got no thread.
 pub(super) fn failed(
     e: &anyhow::Error,
+    tab: &FarTab,
     size: (u16, u16),
     wake: crate::pane::PaneWake,
 ) -> anyhow::Result<Pane> {
-    let why = format!("spyc: {e:#}\n\n^a R tries again; ^a x closes this tab.\n");
-    let ended = jar::ended(&why, jar::Lost::Unstarted, size);
+    let ended = if tab.jar().may_run() {
+        may_still_run(e, tab, size)
+    } else {
+        let why = format!("spyc: {e:#}\n\n^a R tries again; ^a x closes this tab.\n");
+        jar::ended(&why, jar::Lost::Unstarted, size)
+    };
     Pane::standing_in(ended, false, size, wake)
+}
+
+/// `tab`, whose start failed with `e` while a program of it may run on its
+/// host.
+fn may_still_run(e: &anyhow::Error, tab: &FarTab, size: (u16, u16)) -> jar::Jarred {
+    let said = format!(
+        "{e:#}\nThis tab's program may still run on {}, and nothing was started.\n^a R tries \
+         again; ^a x ends it, if it can, and closes this tab.",
+        tab.host
+    );
+    jar::ended(&said, jar::Lost::Held, size)
 }
 
 /// The far tab's pane, on its worker. A start that fails while a program of
@@ -74,13 +90,8 @@ fn run_far_tab(
         if !watch.wanted() || !tab.jar().may_run() {
             return Err(e);
         }
-        let said = format!(
-            "{e:#}\nThis tab's program may still run on {}, and nothing was started.\n^a R tries \
-             again; ^a x ends it, if it can, and closes this tab.",
-            tab.host
-        );
         let thread = ParserThread::start()?;
-        Ok((thread, jar::ended(&said, jar::Lost::Held, size)))
+        Ok((thread, may_still_run(&e, tab, size)))
     })
 }
 
