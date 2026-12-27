@@ -640,6 +640,9 @@ fn a_script_whose_jar_is_silent_waits_for_it(nested: &InAPane, env: &[(String, S
         "the outer repo's, then its own: {reply}"
     );
     assert!(!made, "{reply}");
+    // Its spyc runs, and has the tab.
+    let said = reply["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(said.contains("ry again") && !said.contains("spyc -r"), "{said}");
     drop(silent);
     // A jar held for long lets its owner go, which comes back to it.
     let mut id = 2;
