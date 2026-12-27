@@ -188,6 +188,20 @@ mod matcher_tests {
         assert!(!m.matches("environment.toml"));
     }
 
+    /// A glob is matched against the name too, not only the row: `*.rs` finds
+    /// an executable `foo.rs`, drawn `foo.rs*`, and `*.d` the directory
+    /// `conf.d/`. A glob that asks for the decoration still gets it.
+    #[test]
+    fn a_glob_looks_past_the_row_kind_decoration() {
+        let m = Matcher::build("*.rs");
+        for (name, found) in [("foo.rs*", true), ("foo.rs", true), ("foo.rst*", false)] {
+            assert_eq!(m.matches(name), found, "{name}");
+        }
+        assert!(Matcher::build("*.d").matches("conf.d/"));
+        let dirs = Matcher::build("*/");
+        assert!(dirs.matches("src/") && !dirs.matches("src"));
+    }
+
     #[test]
     fn both_anchors_are_an_exact_match() {
         let m = Matcher::build("^env$");
