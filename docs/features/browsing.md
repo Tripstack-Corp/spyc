@@ -325,6 +325,9 @@ Picks feed into file operations and shell commands, where they become
   you copy twice, but has both ways to write an accent for the same name. Two files of
   exactly one name out of two folders are no such case: a second `M` of the one skipped
   replaces the first.
+  In a folder you may write to but not list, as a drop box is, spyc can't tell under which
+  name a file is there. It brings what is new, and skips one whose place is taken: `one is
+  there, in a folder you can't list`.
   A read-only file, another user's file and a file in a folder you can't write to are not
   replaced, and spyc says why. A read-only file of yours that is already the same is left
   as it is, so a `c` or an `M` that failed part-way can be made again. A `c` or an `M`

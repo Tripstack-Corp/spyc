@@ -15,6 +15,9 @@
 //! it lists, where the two are the same. On HFS+ that is so of both ways to write an
 //! accent: what is there doesn't say which of them it was given.
 //!
+//! In a folder that may be written to but not listed, no name can be compared: what comes
+//! is skipped where something is.
+//!
 //! [`Apart::given_back`]: super::Apart::given_back
 
 use super::apart::is_beside_a_file;
@@ -41,6 +44,8 @@ pub struct Skipped {
 pub enum Why {
     /// This one has its place: brought before it, or there under another name.
     TakenBy(PathBuf),
+    /// One is there by a name that can't be known, as its folder can't be listed.
+    NotListed,
     /// A move copied it, and its disk said there was no such file to remove.
     NotRemoved,
 }
@@ -51,6 +56,7 @@ impl Skipped {
     pub fn why(&self) -> String {
         let taken_by = match &self.why {
             Why::TakenBy(taken_by) => taken_by,
+            Why::NotListed => return "one is there, in a folder you can't list".to_owned(),
             Why::NotRemoved => return "it is copied, but its disk didn't remove it".to_owned(),
         };
         let name = Path::new(taken_by.file_name().unwrap_or_default());
@@ -183,17 +189,16 @@ impl Copies {
         at: Metadata,
         followed: bool,
     ) -> io::Result<bool> {
-        let taken_by = match self.brought_to(dst, &at, followed) {
+        let why = match self.brought_to(dst, &at, followed) {
             Some(first) if first == src => None,
-            Some(first) => Some(first.clone()),
+            Some(first) => Some(Why::TakenBy(first.clone())),
             None if self.came_with_its_file(src, dst) => None,
             None => self.another_at(dst, &at)?,
         };
-        let Some(taken_by) = taken_by else {
+        let Some(why) = why else {
             return Ok(false);
         };
         let at = src.to_path_buf();
-        let why = Why::TakenBy(taken_by);
         let skipped = Skipped { at, why };
         if self.apart.unlocked {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, skipped.why()));
@@ -223,9 +228,10 @@ impl Copies {
         at.is_some_and(|at| self.brought_to(&dst, &at, true) == Some(&src))
     }
 
-    /// What is `there` at `dst`, by the name it has, if that is another. An error when
-    /// that can't be known: its folder can't be read, or the disk not asked.
-    fn another_at(&mut self, dst: &Path, there: &Metadata) -> io::Result<Option<PathBuf>> {
+    /// Why nothing is brought to `dst`, where something is `there`: it has another name, or
+    /// its folder is one this user can't list. An error when its name can't be known for
+    /// another reason: the folder can't be read, or the disk not asked.
+    fn another_at(&mut self, dst: &Path, there: &Metadata) -> io::Result<Option<Why>> {
         let Some(name) = dst.file_name() else {
             return Ok(None);
         };
@@ -242,7 +248,12 @@ impl Copies {
         let its = if known.is_some() {
             known
         } else {
-            let mut now = Listed::of(folder).at(folder)?;
+            let mut now = match Listed::of(folder) {
+                Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                    return Ok(Some(Why::NotListed));
+                }
+                now => now.at(folder)?,
+            };
             let any = || now.any_name_of(folder, there);
             let its = now.name_of(folder, name, there).or_else(any).cloned();
             now.numbered = its.as_deref() != Some(name) || now.still_has(name, there);
@@ -252,7 +263,7 @@ impl Copies {
         let Some(its) = its else {
             // Gone again, or in no list, as some network disks have it.
             let there = fs::symlink_metadata(dst).is_ok();
-            return Ok(there.then(|| dst.to_path_buf()));
+            return Ok(there.then(|| Why::TakenBy(dst.to_path_buf())));
         };
         if its == name {
             return Ok(None);
@@ -262,7 +273,7 @@ impl Copies {
             Err(e) if same_but_for_accents(&its, name) => return Err(e).at(dst),
             Err(_) => false,
         };
-        Ok((!same).then(|| folder.join(its)))
+        Ok((!same).then(|| Why::TakenBy(folder.join(its))))
     }
 
     /// Bring `src` to `dst` with `bring`, and know what is there from then on.
