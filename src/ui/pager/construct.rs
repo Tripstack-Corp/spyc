@@ -98,7 +98,10 @@ impl PagerView {
     /// unstyled line. Delegates to [`Self::new_styled`] after converting
     /// the strings to unstyled `Line`s — the field defaults are identical.
     pub fn new_plain(title: impl Into<String>, lines: Vec<String>) -> Self {
-        Self::new_styled(title, lines.into_iter().map(Line::from).collect())
+        Self::new_styled(
+            title,
+            lines.into_iter().map(crate::ui::plain_line).collect(),
+        )
     }
 
     /// The first ` ```mermaid ` block whose rendered-line range overlaps the

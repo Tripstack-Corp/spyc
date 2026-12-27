@@ -21,6 +21,7 @@ use crate::fs::WakingSender;
 use crate::fs::file_parts::{FileParts, Stamp};
 use crate::ui::pager::PagerView;
 use crate::ui::pager::below::OtherSide;
+use crate::ui::plain_line;
 use crate::ui::syntax::Highlighter;
 use crate::ui::theme::Theme;
 
@@ -209,7 +210,7 @@ impl Lines {
         // long, or a line of 20 MB would be copied twenty times.
         let grown = self.open.len() >= 2 * self.sent.unwrap_or(0);
         if !self.open.is_empty() && (!lines.is_empty() || grown) {
-            lines.push(Line::from(self.open.clone()));
+            lines.push(plain_line(self.open.clone()));
             self.sent = Some(self.open.len());
         }
         (!lines.is_empty()).then_some((lines, first_again))
@@ -233,7 +234,7 @@ impl Lines {
         self.column = 0;
         self.sent = None;
         // A line's own copy holds no room to grow in.
-        let line = Line::from(self.open.as_str().to_owned());
+        let line = plain_line(self.open.as_str().to_owned());
         self.open.clear();
         line
     }
@@ -644,6 +645,19 @@ mod tests {
             let view = view_in_parts("notes.unknown", text, part, Limits::current());
             assert_eq!(rows(&view), lines, "in parts of {part}");
             assert!(view.not_utf8 && !view.streaming && !view.more_below());
+        }
+    }
+
+    /// A line without colours has room for its one span and no more, which is
+    /// most of what a large log takes beside its text.
+    #[test]
+    fn a_plain_line_holds_one_span() {
+        let text = "a line of a log\n".repeat(1000) + "\nand the start of one";
+        for part in [100, 3000, 1 << 20] {
+            let view = view_in_parts("a.log", text.as_bytes(), part, Limits::current());
+            assert_eq!(view.lines.len(), 1002);
+            let room = |line: &Line<'_>| line.spans.capacity();
+            assert_eq!(view.lines.iter().map(room).max(), Some(1));
         }
     }
 

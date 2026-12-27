@@ -11,6 +11,7 @@ use super::loading::{Limits, Request, load_whole, opens_on_its_other_side};
 use crate::shell;
 use crate::ui::pager::PagerView;
 use crate::ui::pager::below::OtherSide;
+use crate::ui::plain_line;
 use crate::ui::theme::Theme;
 
 /// Read `path` off disk, whole, and build a `PagerView` of it (markdown
@@ -97,7 +98,7 @@ fn refuse_what_blocks(path: &Path) -> Result<(), String> {
 
 /// `text`'s lines, without colours.
 pub(super) fn plain_lines(text: &str) -> Vec<Line<'static>> {
-    text.lines().map(|l| Line::from(l.to_string())).collect()
+    text.lines().map(|l| plain_line(l.to_string())).collect()
 }
 
 /// The JSON file `path` holding `text`, laid out; `None` for another file or

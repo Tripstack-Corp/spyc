@@ -132,7 +132,7 @@ impl Highlighter {
     /// it, and nothing after it can be highlighted.
     pub fn line(&mut self, text: &str) -> Option<Line<'static>> {
         if text.len() >= LONGEST_COLOURED {
-            return Some(Line::from(text.to_owned()));
+            return Some(crate::ui::plain_line(text.to_owned()));
         }
         self.line.clear();
         self.line.push_str(text);
@@ -156,7 +156,9 @@ pub const FAILS: &str = "syntect fails here";
 /// when it is longer than [`LONGEST_COLOURED`].
 fn styled(lines: &mut HighlightLines<'static>, line: &str) -> Option<Line<'static>> {
     if line.len() > LONGEST_COLOURED {
-        return Some(Line::from(line.trim_end_matches('\n').to_string()));
+        return Some(crate::ui::plain_line(
+            line.trim_end_matches('\n').to_string(),
+        ));
     }
     #[cfg(test)]
     if line.contains(FAILS) {
