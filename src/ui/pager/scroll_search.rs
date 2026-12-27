@@ -33,6 +33,16 @@ pub(super) fn hits_in<'a>(
     query: &str,
     rule: TabRule,
 ) -> Hits {
+    places_in(lines, query, rule, LONG_LINE)
+}
+
+/// [`hits_in`], where a line of up to `whole` bytes is one hit.
+fn places_in<'a>(
+    lines: impl IntoIterator<Item = &'a Line<'static>>,
+    query: &str,
+    rule: TabRule,
+    whole: usize,
+) -> Hits {
     let needle = query.to_lowercase();
     let spaces_too = rule.stops.is_some() && needle.contains(' ') && !needle.contains('\t');
     // Reuse one plain-text scratch buffer across the whole buffer rather
@@ -53,7 +63,7 @@ pub(super) fn hits_in<'a>(
         let tabs = (spaces_too && plain.contains('\t')).then(|| rule.of(text));
         let searched = tabs.map_or(Cow::Borrowed(&*plain), |tabs| tabs.laid_out(&plain));
         let lower = searched.to_lowercase();
-        if plain.len() <= LONG_LINE || needle.is_empty() {
+        if plain.len() <= whole || needle.is_empty() {
             if lower.contains(&needle) {
                 let bytes = (0, 0);
                 hits.push(Hit { line, bytes });
@@ -610,6 +620,17 @@ impl PagerView {
         }
     }
 
+    /// Where in its line `hit` starts: for a line that is one hit, at the first
+    /// place that matches.
+    fn first_byte_of(&self, hit: Hit) -> usize {
+        let (Search::Active { query, .. }, (0, 0)) = (&self.search, hit.bytes) else {
+            return hit.bytes.0;
+        };
+        let line = self.lines.get(hit.line);
+        let places = places_in(line, query, self.tab_rule(), 0);
+        places.get(0).map_or(0, |place| place.bytes.0)
+    }
+
     /// Scroll the viewport so `line_idx` is roughly a third of the way
     /// down — gives context above and more content below.
     ///
@@ -624,7 +645,8 @@ impl PagerView {
     fn scroll_to_match(&mut self, hit: Hit, viewport_height: u16) {
         let line_idx = hit.line;
         let rows = usize::from(viewport_height) / 3;
-        if let Some(place) = self.place_showing(line_idx, hit.bytes.0, rows, viewport_height) {
+        let byte = self.first_byte_of(hit);
+        if let Some(place) = self.place_showing(line_idx, byte, rows, viewport_height) {
             self.put_on_top(place);
             self.clamp_scroll(viewport_height);
             return;
