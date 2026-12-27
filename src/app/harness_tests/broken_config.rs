@@ -149,13 +149,44 @@ fn what_was_said_holds_once_a_file_broken_at_launch_is_whole() {
     });
 }
 
-/// `y` closed, the home file given `mode`, and `y` opened again from `Space j`:
-/// the modes then.
-fn reopened_after(t: &mut Three, mode: &str) -> Vec<Option<AgentHudMode>> {
+/// `:agent hud` said while a file is broken is newer than any edit of the mode
+/// from before it: mending the file brings none back, whichever file it is. An
+/// edit after that counts.
+#[test]
+fn what_was_said_over_a_broken_file_holds_once_it_is_mended() {
+    with_three(|t| {
+        home_says(t, &hud("compact"));
+        home_says(t, "[pane]\nagent_hud = \"off\"\njars = 3\n");
+        assert_eq!(modes(&t.app), [COMPACT; 2], "premise");
+        t.app.dispatch_command("agent hud full");
+        home_says(t, &hud("off"));
+        assert_eq!(modes(&t.app), [FULL; 2], "the home file mended");
+        home_says(t, &hud("compact"));
+        assert_eq!(modes(&t.app), [COMPACT; 2], "edited since");
+    });
+    with_three(|t| {
+        with_config(t, |t, config| {
+            let path = project_file(config, "why", &t.y_home, "");
+            home_says(t, &hud("compact"));
+            std::fs::write(&path, "[pane\n").unwrap();
+            home_says(t, &hud("off"));
+            assert_eq!(modes(&t.app), [OFF, COMPACT], "premise");
+            t.app.dispatch_command("agent hud full");
+            project_file(config, "why", &t.y_home, "");
+            t.app.reload_config();
+            assert_eq!(modes(&t.app), [FULL; 2], "the project's own mended");
+            assert_eq!(t.app.state.agent_hud_said, FULL, "for the next to open");
+        });
+    });
+}
+
+/// `y` closed, `meanwhile` done, and `y` opened again from `Space j`: the
+/// modes then.
+fn reopened_after(t: &mut Three, meanwhile: impl FnOnce(&mut Three)) -> Vec<Option<AgentHudMode>> {
     leader(&mut t.app, '2');
     leader(&mut t.app, 'x');
     assert_eq!(t.app.state.open_projects().count(), 1, "premise: closed");
-    home_says(t, &hud(mode));
+    meanwhile(t);
     leader(&mut t.app, 'j');
     t.app.land_closed_rows(|app| {
         let pager = app.view.project().pager.as_ref();
@@ -179,7 +210,8 @@ fn a_reopened_project_goes_by_the_file_edited_since() {
     with_three(|t| {
         home_says(t, &hud("compact"));
         t.app.dispatch_command("agent hud off");
-        assert_eq!(reopened_after(t, "full"), [FULL; 2]);
+        let edited = |t: &mut Three| home_says(t, &hud("full"));
+        assert_eq!(reopened_after(t, edited), [FULL; 2]);
     });
 }
 
@@ -190,14 +222,35 @@ fn a_reopened_project_keeps_what_was_said_with_no_edit_of_its_file() {
     with_three(|t| {
         home_says(t, &hud("compact"));
         t.app.dispatch_command("agent hud off");
-        assert_eq!(reopened_after(t, "compact"), [OFF; 2]);
+        let same = |t: &mut Three| home_says(t, &hud("compact"));
+        assert_eq!(reopened_after(t, same), [OFF; 2]);
     });
     with_three(|t| {
         with_config(t, |t, config| {
             project_file(config, "why", &t.y_home, &hud("compact"));
             home_says(t, &hud("compact"));
             t.app.dispatch_command("agent hud off");
-            assert_eq!(reopened_after(t, "full"), [FULL, OFF]);
+            let edited = |t: &mut Three| home_says(t, &hud("full"));
+            assert_eq!(reopened_after(t, edited), [FULL, OFF]);
+        });
+    });
+}
+
+/// Its own file, broken as the home file is edited, can't say whether it names
+/// a mode: what was said is kept, as an open project keeps it.
+#[test]
+fn a_closed_project_keeps_what_was_said_while_its_file_is_broken() {
+    with_three(|t| {
+        with_config(t, |t, config| {
+            let path = project_file(config, "why", &t.y_home, &hud("compact"));
+            home_says(t, &hud("compact"));
+            t.app.dispatch_command("agent hud off");
+            let edited = |t: &mut Three| {
+                std::fs::write(&path, "[pane\n").unwrap();
+                home_says(t, &hud("full"));
+                project_file(config, "why", &t.y_home, &hud("compact"));
+            };
+            assert_eq!(reopened_after(t, edited), [FULL, OFF]);
         });
     });
 }

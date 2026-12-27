@@ -13,7 +13,7 @@ use crate::pane::{Pane, PaneTabs, TabEntry, TabInfo};
 use crate::wiring::Part;
 
 /// A tab of `kind`'s own, a `cat` standing in for the agent.
-fn agent_tab(app: &mut App,dir: &Path, kind: AgentKind) -> TabEntry {
+fn agent_tab(app: &mut App, dir: &Path, kind: AgentKind) -> TabEntry {
     let wake = app.make_pane_wake();
     let context = &app.view.project().context_path;
     let pane = Pane::spawn("cat", 24, 80, dir, context, wake).expect("spawn cat");
@@ -90,12 +90,43 @@ fn an_agent_running_as_it_is_connected_is_offered_a_restart() {
             assert!(asked.contains("spyc's tools"), "{asked}");
             assert!(asked.contains("Restart"), "{asked}");
             assert!(!asked.contains("is working"), "{asked}");
+            // It has reported nothing yet, so spyc only guesses it is idle.
+            assert!(asked.contains("ends any turn"), "{asked}");
             typed(app, 'n');
             assert_eq!(question(app), None);
             assert!(!app.offer_waiting_wiring(), "offered twice");
             assert_eq!(front_id(app), id, "restarted on `n`");
         });
     }
+}
+
+/// An agent started by a wrapper has a conversation a restart leaves: the
+/// offer says why it would start fresh, not that there is none.
+#[test]
+fn the_offer_says_why_a_conversation_would_not_come_back() {
+    with_app(|app, root| {
+        let tab = agent_tab(app, root, AgentKind::Codex);
+        with_tabs(app, vec![tab]);
+        connected(app, AgentKind::Codex, Part::Absent);
+        let asked = question(app).expect("the offer");
+        assert!(asked.contains("runs through its own command"), "{asked}");
+        assert!(!asked.contains("no conversation"), "{asked}");
+    });
+}
+
+/// A codex whose home isn't known yet can't be restarted, so its offer waits.
+#[test]
+fn a_codex_is_offered_its_restart_once_its_home_is_known() {
+    with_app(|app, root| {
+        let mut tab = agent_tab(app, root, AgentKind::Codex);
+        tab.info.command = "codex".into();
+        with_tabs(app, vec![tab]);
+        connected(app, AgentKind::Codex, Part::Absent);
+        assert_eq!(question(app), None, "it can't be restarted yet");
+        tabs(app).active_info_mut().codex_home = Some(root.join("home/.codex"));
+        assert!(app.offer_waiting_wiring());
+        assert!(question(app).is_some());
+    });
 }
 
 /// `y` restarts that tab, in its place.
