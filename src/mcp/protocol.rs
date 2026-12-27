@@ -101,14 +101,6 @@ where
         .unwrap_or_else(|why| Err(format!("{tool} timed out: {why}")))
 }
 
-/// Send what a read tool found, or why it found nothing.
-fn send_found(w: &mut impl Write, id: &Value, found: Result<String, String>) -> io::Result<()> {
-    match found {
-        Ok(text) => send_tool_result(w, id, &text),
-        Err(why) => send_tool_error(w, id, &why),
-    }
-}
-
 /// Why a call that would change something isn't run where only the context
 /// file answers, and what gives the agent its spyc back.
 const NO_SPYC_HERE: &str = "not run: no spyc that answers has this agent's tab, so spyc's tools only \
@@ -654,7 +646,10 @@ fn handle_tools_call(
                     .collect();
                 Ok(Value::Array(arr).to_string())
             });
-            send_found(w, id, found)
+            match found {
+                Ok(text) => send_tool_result(w, id, &text),
+                Err(e) => send_tool_error(w, id, &e),
+            }
         }
         "search_content" => {
             let pattern = args["pattern"].as_str().unwrap_or("");
@@ -667,7 +662,10 @@ fn handle_tools_call(
                 crate::fs::grep::search_to_vec(&root, &pattern, Lines::AsFiled, limit)
                     .map(|hits| grep_matches_to_json(&hits).to_string())
             });
-            send_found(w, id, found)
+            match found {
+                Ok(text) => send_tool_result(w, id, &text),
+                Err(e) => send_tool_error(w, id, &e),
+            }
         }
         "search_picks" => {
             let pattern = args["pattern"].as_str().unwrap_or("");

@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::super::deadline::READ_TOOL_TIMEOUT;
+use super::super::framing::{send_tool_error, send_tool_result};
 use super::super::readers::{git_log_json, git_status_reply};
-use super::{read_at_root, send_found};
+use super::read_at_root;
 
 /// The top of the worktree `root` is in, for `tool` to read. A root in no
 /// repository is refused: an empty answer would read as a clean tree, or one
@@ -37,5 +38,8 @@ pub(super) fn answer(
                 .map_err(|e| format!("git_status: {e}"))
         })
     };
-    send_found(w, id, found)
+    match found {
+        Ok(text) => send_tool_result(w, id, &text),
+        Err(e) => send_tool_error(w, id, &e),
+    }
 }
