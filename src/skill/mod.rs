@@ -646,6 +646,29 @@ mod tests {
         );
     }
 
+    /// A yes writes every host's copy, so an edited one that isn't behind is
+    /// warned of when another host's is.
+    #[test]
+    fn an_edited_copy_that_is_not_behind_is_warned_of() {
+        let v = || "2.1.0".to_string();
+        assert_eq!(
+            super::startup_offer(
+                &[
+                    (Host::Claude, Status::Stale { version: v() }),
+                    (
+                        Host::Codex,
+                        Status::Modified {
+                            version: v(),
+                            stale: false
+                        }
+                    ),
+                ],
+                false
+            ),
+            Some(true)
+        );
+    }
+
     #[test]
     fn every_asset_path_is_relative_and_contained() {
         // An absolute or `..` asset path would write outside the skill dir.
