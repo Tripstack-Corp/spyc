@@ -318,8 +318,11 @@ real file first. So each level needs disk space for a full copy of that archive.
 
 - Writing the inner archive makes a pending change in the outer one. spyc says so,
   and `:archive write` there puts it back.
-- You can write the outer archive only once the inner one is unmounted. While spyc
-  reads an inner one, it doesn't write, unmount, move or delete the outer one.
+- You can write the outer archive only once the inner one is unmounted. spyc says how:
+  `unmount bundle.zip first — :cd sub/bundle.zip, then :archive unmount`. That is the
+  path you opened it at, also when you renamed or removed its folder since.
+- While spyc reads an inner one, it doesn't write, unmount, move or delete the outer
+  one.
 - If the inner archive is a symlink, the one you write takes the link's place in
   the outer archive. The file the link led to isn't changed.
 

@@ -119,11 +119,27 @@ impl App {
         else {
             return false;
         };
+        // By its path: a rename in this one leaves it where no list shows it.
+        let at = child.strip_prefix(self.state.asked_dir());
         self.state.flash_error(format!(
-            "archive: unmount {} first — it lives inside this one",
-            display_name(&child)
+            "archive: unmount {} first — :cd {}, then :archive unmount",
+            display_name(&child),
+            at.unwrap_or(&child).display()
         ));
         true
+    }
+
+    /// Where a column goes as `archive` is unmounted: the folder it is in, or the
+    /// nearest above that is still there in an outer archive changed since.
+    fn folder_above(&self, archive: &Path) -> Option<PathBuf> {
+        let is_there = |at: &&Path| {
+            let inside = self.state.mounts.resolve(at);
+            inside.is_none_or(|(mount, inner)| {
+                inner.is_empty() || !mount.listing_for(&inner).entries.is_empty()
+            })
+        };
+        let mut above = archive.ancestors().skip(1);
+        above.find(is_there).map(Path::to_path_buf)
     }
 
     /// Throw away an archive's pending changes: the journal *and* the staged copies
@@ -268,7 +284,7 @@ impl App {
                     // The column may be out of it already, by another's doing.
                     let here = self.state.mounts.resolve(&self.state.cur().listing.dir);
                     let inside = here.is_some_and(|(m, _)| m.archive() == archive);
-                    if inside && let Some(parent) = archive.parent().map(Path::to_path_buf) {
+                    if inside && let Some(parent) = self.folder_above(&archive) {
                         self.state
                             .change_dir(&parent, Some(&archive), None, "chdir");
                     }
@@ -415,7 +431,7 @@ impl App {
             self.ask_to_write_first(archive, now, "changed again: ");
             return Vec::new();
         }
-        if let Some(parent) = archive.parent().map(Path::to_path_buf) {
+        if let Some(parent) = self.folder_above(archive) {
             self.state.change_dir(&parent, Some(archive), None, "chdir");
         }
         self.state
