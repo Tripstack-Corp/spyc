@@ -2,6 +2,7 @@
 //! says what it left: by each key, out of each kind of archive.
 
 use super::*;
+use crate::app::file_ops::FileOp;
 
 /// A member of an archive a test builds.
 #[derive(Clone, Copy)]
@@ -633,6 +634,124 @@ fn a_copy_out_that_leads_onto_the_archive_is_refused() {
     }
 }
 
+/// `c` of the selection to `dest` in `out`, as the loop runs it.
+fn copy_by_its_worker(fx: &mut Fixture, dest: &str) {
+    let mut effects = press(&mut fx.app, "c");
+    let dest_there = fx.out().join(dest).display().to_string();
+    effects.extend(press(&mut fx.app, &dest_there));
+    effects.extend(press_enter(&mut fx.app));
+    for effect in effects {
+        match fx.app.screen_archive_effect(effect) {
+            Some(Effect::FileOp(op)) => fx.app.spawn_file_op(op),
+            other => panic!("{other:?}"),
+        }
+    }
+    let wait = std::time::Duration::from_millis(1);
+    crate::patience::until("the copy", wait, || fx.app.apply_file_outcomes().0);
+}
+
+/// With five files picked, one of which can't be read, and why: `3.txt`.
+fn five_picked(test: impl Fn(&mut Fixture, &str)) {
+    type Spoil = fn(&Path);
+    let ways: [(&str, Spoil); 2] = [
+        ("encrypted or unsupported compression", |zip| {
+            unread(zip, "3.txt");
+        }),
+        ("checksum", |zip| damage(zip, "number three")),
+    ];
+    let members = [
+        M::File("1.txt", "one"),
+        M::File("2.txt", "two"),
+        M::File("3.txt", "number three"),
+        M::File("4.txt", "four"),
+        M::File("5.txt", "five"),
+    ];
+    let names = ["1.txt", "2.txt", "3.txt", "4.txt", "5.txt"];
+    for (why, spoil) in ways {
+        opened_with("pkg.zip", &members, spoil, |fx| {
+            pick(&mut fx.app, &fx.archive.clone(), &names);
+            test(fx, why);
+        });
+    }
+}
+
+#[test]
+fn one_unreadable_file_of_five_is_named_and_stays_picked() {
+    five_picked(|fx, why| {
+        fx.copy_selected("");
+        fx.assert_left(&["1 of 5", "3.txt", why], "c");
+        assert_eq!(tree(&fx.out()).len(), 4, "{}", fx.told());
+    });
+    five_picked(|fx, why| {
+        copy_by_its_worker(fx, "");
+        fx.assert_left(&["1 of 5", "3.txt", why], "c");
+        let picks: Vec<_> = fx.app.state.cur().picks.iter().cloned().collect();
+        assert_eq!(picks, [fx.archive.join("3.txt")], "{}", fx.told());
+    });
+}
+
+/// What reads the others goes on without it: a pipe to the pane, a listing and the
+/// files' types.
+#[test]
+fn one_unreadable_file_of_five_leaves_the_others_read() {
+    five_picked(|fx, why| {
+        let picked = fx.app.state.selection_paths();
+        let paths: Vec<PathBuf> = picked.into_iter().map(Path::to_path_buf).collect();
+        assert_eq!(paths.len(), 5, "premise");
+        let ops = [
+            FileOp::LongList {
+                paths: paths.clone(),
+                title: "a listing".to_string(),
+            },
+            FileOp::FileType { paths },
+        ];
+        for op in ops {
+            settle(&mut fx.app, vec![Effect::FileOp(op)]);
+            let pager = fx.app.view.project_mut().pager.take();
+            let lines = pager
+                .unwrap_or_else(|| panic!("{why}: {}", fx.told()))
+                .lines;
+            let text: Vec<String> = lines.iter().map(ToString::to_string).collect();
+            for name in ["1.txt", "2.txt", "3.txt", "4.txt", "5.txt"] {
+                let of_it = text.iter().filter(|line| line.contains(name));
+                assert_eq!(of_it.count(), 1, "{why}: {name}: {text:#?}");
+            }
+        }
+        let picked = fx.app.state.selection_paths();
+        let paths: Vec<PathBuf> = picked.into_iter().map(Path::to_path_buf).collect();
+        let piped = FileOp::PipeContent {
+            use_inventory: false,
+            inventory_ids: Vec::new(),
+            paths,
+        };
+        settle(&mut fx.app, vec![Effect::FileOp(piped)]);
+        assert!(!fx.told().contains("archive"), "{why}: {}", fx.told());
+    });
+}
+
+#[test]
+fn an_unreadable_file_of_five_yanked_is_named_and_stays_picked() {
+    five_picked(|fx, why| {
+        let bad = fx.archive.join("3.txt");
+        let effects = fx.app.apply(&Action::Take).unwrap();
+        settle(&mut fx.app, effects);
+        for said in ["1 of 5 not yanked", "3.txt", why] {
+            assert!(fx.told().contains(said), "{said}: {}", fx.told());
+        }
+        assert_eq!(fx.app.state.inventory.items().count(), 4);
+        assert!(fx.app.state.cur().picks.contains(&bad));
+
+        // By itself.
+        fx.app.state.cur_mut().picks.clear();
+        fx.app.state.focus_on_path(&bad);
+        let effects = fx.app.apply(&Action::Take).unwrap();
+        settle(&mut fx.app, effects);
+        for said in ["3.txt", why] {
+            assert!(fx.told().contains(said), "alone, {said}: {}", fx.told());
+        }
+    });
+}
+
 /// Of several copied out, the ones that arrived whole are done with.
 #[test]
 fn the_picks_of_what_was_left_come_back() {
@@ -642,18 +761,7 @@ fn the_picks_of_what_was_left_come_back() {
         opened_with("pkg.zip", &members, spoil, |fx| {
             let archive = fx.archive.clone();
             pick(&mut fx.app, &archive, &["in", "other", "top.txt"]);
-            let mut effects = press(&mut fx.app, "c");
-            let dest_there = fx.out().join(dest).display().to_string();
-            effects.extend(press(&mut fx.app, &dest_there));
-            effects.extend(press_enter(&mut fx.app));
-            for effect in effects {
-                match fx.app.screen_archive_effect(effect) {
-                    Some(Effect::FileOp(op)) => fx.app.spawn_file_op(op),
-                    other => panic!("{other:?}"),
-                }
-            }
-            let wait = std::time::Duration::from_millis(1);
-            crate::patience::until("the copy", wait, || fx.app.apply_file_outcomes().0);
+            copy_by_its_worker(fx, dest);
             fx.assert_left(&["1 of 4", "in/deep/bad.txt"], dest);
             let picked: Vec<_> = fx.app.state.cur().picks.iter().cloned().collect();
             assert_eq!(picked, [archive.join("in")], "{dest}: {}", fx.told());
