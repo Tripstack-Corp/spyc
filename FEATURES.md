@@ -16,7 +16,7 @@ in full. Press `?` in spyc for every key, or see [the keys](docs/KEYBINDINGS.md)
   or column of names, you go round to its start.
 - **`gg`** goes to the top of the column of names the cursor is in and **`G`** to the bottom.
 - **`^F`** goes a page down and **`^B`** a page up.
-- **A number first** repeats a move: `5j` goes down five. The number shows as you type it.
+- **A number first** repeats `h`, `j`, `k` or `l`: `5j` goes down five. The number shows as you type it.
 - **`/`** searches the names, and **`n`** and **`N`** go to the next match and the previous one.
 - **`^a j`** gives the keyboard to the pane below, and **`^a k`** back to the file list.
 - **`Q` twice** quits.
@@ -34,15 +34,17 @@ and `environment.toml`. To be more exact:
 | `/*.rs` | names that fit the whole pattern, as in a shell. `*`, `?` and `[` do this |
 | `/^a?c$` | the whole name again: `abc`, and the directory `abc/` too |
 
-A `$` that isn't last is plain text, so `/$RECYCLE` finds `$RECYCLE.BIN`. The filter `=` takes
-the same patterns, and [a few words](docs/KEYBINDINGS.md#marks--filters) of its own.
+The `*` that spyc shows after a program's name counts as part of it, so use `/*.sh$` to find
+scripts you can run too. A `$` that isn't last is plain text, so `/$RECYCLE` finds `$RECYCLE.BIN`.
+The filter `=` takes the same patterns, and [a few words](docs/KEYBINDINGS.md#marks--filters) of
+its own.
 
 ## See what a key can do
 
 You don't have to learn the keys first:
 
 - **Press the first key of several and wait.** Many keys take a second one, such as `g`, `^a`,
-  `H`, `W`, `y` and `m`. A popup lists what can follow. Press the next key or click its row.
+  `H`, `W`, `y` and `m`. A popup lists most of what can follow. Press the next key or click its row.
   `Esc` or a click outside closes it. After `^a`, `Esc` also goes to the pane's program, and may
   interrupt an agent, so click instead.
 - **Press `.`** for what you can do to the entry under the cursor, or **`^a .`** for the active
@@ -63,7 +65,8 @@ with `t`, then copy, move or remove them with `c`, `M` and `R`. What you remove 
 graveyard, and `:graveyard` or `:undo` brings it back. `yy` copies files into the inventory, which
 keeps them until you put them down in another directory with `p`.
 
-- **A second column:** `^s |` shows a file beside the list, and `^s n` opens a second file list.
+- **A second column:** `^s |` shows a file beside the list, and `^s n` opens a second file list
+  there. Close that list with `^s x` before you show a file again.
 - **Worktrees**, Git's extra checkouts of a repo: `W l` lists them, to take the column to one.
 - **Places:** `ma` marks this place as `a`, and `'a` goes back to it. Harpoon (`H`) pins up to nine
   files or directories to jump to.
@@ -117,7 +120,7 @@ See [Mouse](docs/features/mouse.md).
 The pager is spyc's viewer for files and command output. It has search, line numbers, colours for
 code, formatted Markdown and a hex view. Changes, commits and blame open in it too: `gd` shows
 what changed in a file, and `|` puts old and new side by side or together. `gp` opens the last
-view you closed, and `:bprev` and `:bnext` go through the last ten.
+view you closed. In the pager, `[b` and `]b` go through the last ten.
 
 See [The pager and git views](docs/features/pager.md).
 
@@ -201,8 +204,9 @@ See [Configuring spyc](CONFIGURATION.md).
   ([environment variables](docs/features/shell.md#environment-variables)).
 - **`:activity`**: a small see-through window over your files. It shows how often spyc draws the
   screen and how long that takes, its memory, and which of its tools the agents call. The screen
-  has to be 82 columns wide. `:activity solid` gives it a background, and `:activity transparent`
-  takes it away. `:activity dump` lists each agent's connection, its tab and its calls.
+  has to be 82 columns wide. `:activity solid` shows it with a background, and
+  `:activity transparent` without one. `:activity dump` lists each agent's connection, its tab and
+  its calls.
 - **`:dump-scrollback`**: writes the active tab's scrollback to `spyc-scrollback.txt` in spyc's
   state directory, for when text seems to be missing from `^a v`.
 

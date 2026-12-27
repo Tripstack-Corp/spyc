@@ -40,13 +40,13 @@ menu, the status bar shows `. menu` at its end until you first open one.
 | Key | Action |
 |-----|--------|
 | `h` `j` `k` `l` / `←` `↓` `↑` `→` | Move left, down, up, right |
-| `0`-`9` `<motion>` | Move that many times: `5j`, `10k` |
+| `0`-`9` `<motion>` | Move that many times: `5j`, `10k`. Works with `h` `j` `k` `l` and the arrows |
 | `gg` / `G` | Top / bottom of the column of names the cursor is in |
 | `^B` / `PageUp` | Previous page |
 | `^F` / `PageDown` | Next page |
 | `:cd [<path>]` | Go to a directory. Alone, go to your home directory |
 | `Enter` | Open the directory or archive, or the file in the pager. An image fills the screen |
-| `e` / `v` | Open the directory or archive, or the file in your editor (`$VISUAL`, then `$EDITOR`) |
+| `e` / `v` | Open the directory or archive, or the file in your editor (`$VISUAL`, then `$EDITOR`, then `vi`) |
 | `V` | Open the file in your editor, above the pane |
 | `D` | Open the file in the pager, above the pane |
 | `u` / `-` | Go up to the parent directory |
@@ -57,7 +57,7 @@ menu, the status bar shows `. menu` at its end until you first open one.
 | `/` | Search the names here as you type. Takes a glob, and `^` and `$` for the start and end |
 | `n` / `N` | Next / previous match |
 | `F` | Find a file by part of its name, anywhere in the repo, but for hidden files and what `.gitignore` names. `↑` / `↓` choose, and `Enter` goes to it |
-| `:grep <pat>` | Search the text of the repo's files |
+| `:grep <pat>` | Search the text of the same files. Outside a repo, this and `F` search the project home |
 | `.` | Menu for the entry under the cursor, each row with its key. The arrows move, `Enter` chooses and `Esc` closes. Any other key closes the menu and does its own work |
 
 Half a page (`^d`, `^u`) is for the pager only. In the file list, `^d` [detaches](#detach).
@@ -93,8 +93,8 @@ You **pick** files in a directory to act on them all at once. The picks end when
 | `T` | Pick by a glob you type |
 | `^T` | Pick all, or none |
 | `]p` / `[p` | Next / previous pick; goes round at the end |
-| `yy` | Copy the selected files into the inventory |
-| `p` | Put the inventory's files here, and take them out of it. Never replaces a file |
+| `yy` | Copy the selected files into the inventory. It takes no directories |
+| `p` | Put the inventory's files here, or only the tagged ones, and take them out of it. Never replaces a file |
 | `i` | Show or hide the inventory |
 | `Y` | Take the file under the cursor out of the inventory |
 | `z` | Empty the inventory into the graveyard, without asking |
@@ -127,8 +127,8 @@ In the inventory (`i`):
 ## Graveyard (R-undo + soft-delete recovery)
 
 What you remove with `R` or `dd`, or from the inventory, goes to the graveyard, with its
-permissions and time. So does a worktree you delete. When spyc starts and the graveyard holds more
-than 500 MB, it moves the oldest to your system's trash.
+permissions and time. So does a worktree you delete. All your projects share the graveyard. When
+spyc starts and it holds more than 500 MB, spyc moves the oldest to your system's trash.
 
 | Key | Action |
 |-----|--------|
@@ -181,8 +181,8 @@ keyboard. You can keep Ctrl down for the second key, except in `^a ^a` and `^w ^
 | `^a ^a` | Go to the tab you were in last |
 | `^a r` | Rename the tab |
 | `^a K` / `^a x` | Close the tab and end its program. Asks first while the program runs, or may run (`[exited ?]`) |
-| `^a R` | Restart the tab's program in place. An agent goes on with its conversation, if spyc knows it. Asks first while the program runs |
-| `^a F` | Fork the tab: claude and codex go on with a copy of the conversation in a new tab. A shell opens again in the same directory. agy and zot can't |
+| `^a R` | Restart the tab's program in place. An agent goes on with its conversation, if spyc knows it and the tab's command is the agent's own, not a script's. Asks first while the program runs |
+| `^a F` | Fork the tab: claude and codex go on with a copy of the conversation in a new tab. A shell opens again in the same directory. agy and zot can't, nor an agent that a script starts |
 | `^z` | Suspend the tab's program (💤), or go on. In a shell, `^z` is the shell's |
 | `^a .` | Menu for the tab, with why its agent needs you. Works as `.` does |
 | `^a !` | Go to the agent that needs you, in any project (as `Space !`) |
@@ -195,17 +195,19 @@ keyboard. You can keep Ctrl down for the second key, except in `^a ^a` and `^w ^
 |-----|--------|
 | `^\` / `F10` / `^a \` | Hide the pane, or show it again. To open the first tab, use `^a c` |
 | `^a j` / `^a k` | Give the keyboard to the pane / the file list |
-| `^a a` / `^a h` | From the right column, go to the left one (`a`) |
-| `^a b` / `^a l` | Go to the right column (`b`) |
+| `^a a` / `^a h` | From the right column, go to the left one (`a`), or back to the pane if you came from there |
+| `^a b` / `^a l` | Go to the right column (`b`). From the pane, only when that column is as tall as the screen |
 | `^a z` | Zoom: give what has the keyboard the whole screen, and back |
 | `^a +` / `^a -` | Make the pane taller / shorter. With two columns and the keyboard in one of them, make the right one wider / narrower |
-| `^a d` | Dim what doesn't have the keyboard, or stop dimming it |
-| `^s \|` / `^a \|` | Show the file under the cursor in a second column, kept up to date as it changes. Press it on another file to show that one, or on the same file to close the column |
+| `^a d` | Dim what doesn't have the keyboard, or stop dimming it. At the start, it is on |
+| `^s \|` / `^a \|` | Show the file under the cursor in a second column, kept up to date as it changes. Press it on another file to show that one, or on the same file to close the column. Refused while a second file list is open: `^s x` closes that |
 | `^s f` / `^a f` | Make the second column as tall as the screen, or only as the file list |
 | `^s n` | Open a second file list, column `b`, at `PROJECT_HOME` |
 | `^s x` | Close the second file list. If you quit instead, `spyc -r` brings it back |
 
-The `^s` keys work from the file list. In the pane, use the `^a` ones.
+The `^s` keys work from the file list. In the pane, use `^a |` and `^a f`. `^s n` and `^s x` have
+no such key, and `^a x` closes the tab: press `^a k` first. While something is zoomed, the keys
+that move the keyboard or change the pane's height are refused.
 
 ### Send to the program
 
@@ -231,7 +233,7 @@ The `^s` keys work from the file list. In the pane, use the `^a` ones.
 | `gf` | (from the file list) Go to the file whose path the pane printed last |
 | `gF` | (from the file list) Open that file, at the line it names |
 | `^a t` | An `agy` tab's thinking, in the pager (`r` reads it again) |
-| `^a g` / `:images` | (`:images` from the file list) The images the agent received, and those you pasted and haven't sent (`j`/`k` move, `Enter` opens, `q` closes) |
+| `^a g` / `:images` | (`:images` from the file list) The images the agent received, and those you pasted and haven't sent (`j`/`k` and `g`/`G` move, `Enter` opens, `q` closes) |
 
 ## Pager
 
@@ -249,11 +251,14 @@ The pager shows files, and the output of commands and git. `H` or `F1` lists its
 | `y` / `Y` | Copy all of it: the source / as shown |
 | `V` | Select lines: move to the first line, press `V` again, move to the last, `y` copies |
 | `^v` | Select a block: move to a corner, press `^v` again (or `V` for lines), move, `y` copies |
-| `m` | Markdown: formatted, or its source |
+| `m` | Markdown or JSON: formatted, or its source |
 | `l` / `w` / `W` / `f` | Line numbers / spaces and tabs shown / long lines wrapped / full width: on or off |
 | `v` / `p` | Open the file in your editor / in `$PAGER` |
 | `s` | Save output to a file |
-| `q` / `Esc` | Close |
+| `q` / `Q` / `Esc` | Close |
+
+The arrows, `PageUp`, `PageDown`, `^b`, `^f`, `Home` and `End` move too. While you select, `h`, `l`,
+`w`, `b`, `0` and `$` move along the line, and `Esc` gives up.
 
 `Enter` on a **PNG, JPEG, GIF or WebP** file shows the picture on the whole screen, if your
 terminal can show pictures. If not, a message says so. In a Markdown file, `i` shows the Mermaid
@@ -326,7 +331,8 @@ A folded heading is marked `▸ N lines`. The smaller headings under it fold wit
 
 `%` in a `!` or `;` command is the selection, relative to the directory the command runs in, so
 `./%` runs the script you selected. A file elsewhere gets its full path. `%%` is a plain `%`:
-`!printf '%%s\n' %` prints each selected name.
+`!printf '%%s\n' %` prints each selected name. For more, see
+[Shell and the command line](features/shell.md).
 
 `Tab` completes a path at the end of a `!`, `;`, `:!` or `:;` line. It escapes spaces and special
 characters as a shell does (`q3\ notes.txt`, `50%%.txt`).
@@ -347,7 +353,7 @@ views you closed.
 | Key | Action |
 |-----|--------|
 | `^Z` | (in the `!` pager) Send the command to the background |
-| `:fg` / `:fg N` | Bring back the newest task / task N. One that ended shows its output and leaves the list |
+| `:fg` / `:fg N` | Bring back the newest task / task N. One that ended shows its output and leaves the list. One marked `detached` opens in the task viewer and stays |
 | `gB` / `:task N` | Look at the newest task / task N without bringing it back: the task viewer |
 | `[t` / `]t` | (in the pager) Previous / next task in the viewer |
 | `S` / `C` | (in the task viewer) Pause / continue the task |
@@ -356,7 +362,7 @@ views you closed.
 | `:task-to-pane [N]` | Move a running task to a new pane tab |
 | `:pane-to-task [N]` | Move the active tab, or tab N, to the background tasks |
 | `gp` | Open the view you closed last |
-| `:bprev` / `:bnext` | Previous / next view you closed. `:bnext` needs an open pager |
+| `:bprev` / `:bnext` | Previous / next view you closed. `:bnext` needs an open pager, where `:` goes to a line, so use `]b` there |
 | `[b` / `]b` | (in the pager) The same |
 
 A task shows on the pane's divider with its number:
@@ -392,21 +398,21 @@ hide.
 
 ## Harpoon (per-worktree pinned files)
 
-A list of up to nine files and directories you go back to often. Each worktree has its own, so a
-second column in another worktree has another list. Outside a repo, the list is the project
-home's.
+A list of up to nine files and directories you go back to often
+([more](features/browsing.md#harpoon--pinned-working-set)). Each worktree has its own, so a second
+column in another worktree has another list. Outside a repo, the list is the project home's.
 
 | Key | Action |
 |-----|--------|
 | `Ha` | Add the entry under the cursor |
 | `Hx` | Take it out |
-| `H1`..`H9` | Go to entry N |
+| `H1`..`H9` | Go to entry N: open a directory, or put the cursor on a file |
 | `Hh` | Show the list (`j`/`k` move, `K`/`J` change the order, `dd` takes one out) |
 | `=h` | Show only these entries, and the directories that lead to them |
 
 ## Project home & session
 
-A project has a home directory, `PROJECT_HOME`: at first the one you started spyc in. The session
+A project has a home directory, `PROJECT_HOME`: at first the one you opened it in. The session
 is all your open projects, and has a name such as `SAFFRON_CUMIN`. Both show on the status bar,
 and `spyc -r` brings them back.
 
@@ -437,8 +443,8 @@ lists its keys.
 | `:project [.\|<path>\|clear\|config\|name [NEW]]` | Set or clear `PROJECT_HOME`. `config` opens the project's own settings, and `name` shows or changes its name |
 | `:startdir [.\|<path>]` | Set the start directory |
 
-Both begin as the directory you started spyc in. `PROJECT_HOME` is where new tabs start. The start
-directory is only where `` ` `` goes, and where tabs start if you cleared `PROJECT_HOME`.
+Both begin as the directory you opened the project in. `PROJECT_HOME` is where new tabs start. The
+start directory is only where `` ` `` goes, and where tabs start if you cleared `PROJECT_HOME`.
 [`[pane] new_tab_cwd`](../CONFIGURATION.md#spycrctoml-at-a-glance) can change that to the root of
 the worktree you are in, or the directory you are in.
 
@@ -450,7 +456,7 @@ A worktree is another checkout of the same repo.
 |-----|--------|
 | `Space w l` / `W l` | List them, to go to one |
 | `Space w n` / `W n` | Make one |
-| `Space w d` / `W d` | Delete the one you are in; asks first. The files of the repo's main checkout then show. Refused if it has changes, or if an agent claimed it |
+| `Space w d` / `W d` | Delete the one you are in; asks first. The files of the repo's main checkout then show. Refused if it has changes, if an agent claimed it or while the other column is in it |
 
 The `W` keys work in the file list only.
 
@@ -482,6 +488,7 @@ again within two seconds quit. `:q` quits at once, but asks `[y/N]` if it would 
 short:
 
 - a tab or task that runs, or may run (`[exited ?]`);
+- lines that spyc holds for a shell (`^a >`);
 - an open editor;
 - a copy or other work on files;
 - changes to an archive that aren't written.
@@ -508,20 +515,20 @@ In the pane, `^d` goes to the program, so press `^a Space d`. From another termi
 | `C` | Colours on or off |
 | `^L` | Draw the screen again, and look for new files and git changes |
 | `^R` | Read your settings again. spyc also does so when you save them |
-| `Esc` (×2) | Leave a prompt. In `!`, `:` and others where you edit a line, the first `Esc` changes to vi's keys for editing it, and the second leaves. In `/`, `=` or a question, one is enough |
+| `Esc` (×2) | Leave a prompt. In `!`, `:` and others where you edit a line, the first `Esc` changes to vi's keys for editing it, and the second leaves. In `/`, `=` or a question, one is enough. `^C` leaves any prompt at once |
 | `:activity` | Show or hide the activity monitor: how often spyc draws, its memory and the agents' calls. `transparent` / `solid`: how it looks. `dump`: why each tab has its dot, and each agent's connection |
 | `:archive` | Open archives: `info` / `list` / `write` / `discard` / `unmount` / `cancel`. `Enter` on an archive opens it |
 | `:agent` | `list` / `registry`: the agent tabs, and the files agents claimed. `hud off\|compact\|full\|info\|dump`: the agent strip |
 | `:why-status` / `:why-git` | Why the active tab has its dot / where each column's git marks come from |
 | `:dump-scrollback` | Write the active tab's scrollback to `spyc-scrollback.txt` in the state directory |
-| `:set KEY=VALUE` | Change a setting for this run: `sort` (as `:sort`), or `flags`, how the status bar shows [what is out of the ordinary](../CONFIGURATION.md#status-bar-state--layout-status_flags): `auto`, `short` or `full` |
+| `:set KEY=VALUE` | Change a setting for this run: `sort` (as `:sort`, but not `reverse`), or `flags`, how the status bar shows [what is out of the ordinary](../CONFIGURATION.md#status-bar-state--layout-status_flags): `auto`, `short` or `full` |
 | `:hooks` | How each agent is connected to spyc: `on` / `on!` / `off` / `ask` `[agent]`. Alone, list your answers |
-| `:hints` | spyc stops showing a menu row's key once you have used that key three times. This lists those. `reset` brings them back. `off` hides all key hints for this run, and `on` undoes that |
+| `:hints` | When you choose a menu row, a message names its key, until you have used that key three times. This lists the keys it no longer names. `reset` brings them back. `off` hides all key hints for this run, and `on` undoes that |
 | `:startup-tabs` | Where the tabs at launch come from. `forget` asks again about a repo's list |
 | `:skill` | The guide for agents: `status` / `update` / `remove` / `ask` |
 | `:lua` | Scripts: `status` / `on` / `off` / `reload` |
 | `:stderr` | spyc's own error log for this run. The status bar's `⚠N` counts the lines you haven't seen, and a click on it opens this |
-| `:events` / `:log` | The messages spyc showed in this session, newest last, with their time, project and tab. Kept across crashes, `^d` and `:upgrade` |
+| `:events` / `:log` | The last 5,000 messages of this session, newest last, with their time, project and tab. It leaves out progress and hints. Kept across crashes, `^d` and `:upgrade` |
 | `:prompt` | `:prompt <name>` types one of your `[prompts]` into the active tab. Alone, list them |
 | `:notify test` | Try every way spyc can notify you |
 | `:date` | The date and time, in UTC |
@@ -537,7 +544,7 @@ For more, see [Mouse](features/mouse.md).
 |-----|--------|
 | Left click | Give that part the keyboard. A program that uses the mouse gets the click too |
 | Left click on a file row | Move the cursor there, and copy the name. With `Ctrl`, copy the full path |
-| `Ctrl` + left click (pane) | Does nothing, and the program doesn't get it: see [Ctrl+drag](config/mouse.md#ctrldrag) |
+| `Ctrl` + left click (pane) | Only gives the pane the keyboard; the program doesn't get the click: see [Ctrl+drag](config/mouse.md#ctrldrag) |
 | Left click on a pane tab | Go to that tab |
 | Left click on a project's name (status bar) | Go to that project, as `Space N` does. On the count (`2/4`), list the projects, as `Space j` does |
 | Left click on a folder in the status bar's path | Go up to it, as `u` does |
@@ -549,7 +556,7 @@ For more, see [Mouse](features/mouse.md).
 | Left click on a menu row | Do what its key does. A row for several keys (`1-9`) names them |
 | Any click outside an open menu | Close the menu, and nothing else |
 | Double click on a file row | Open it, as `Enter` does |
-| Double click on the status bar, the divider or the prompt row | Copy the whole line, such as an error |
+| Double click on the status bar, the divider or the prompt row | Copy the whole line, such as an error. On a tab, a name or a tag, each click does its own action instead |
 | Double click on the agent strip | Show where its figures come from |
 | Middle click | Paste the clipboard |
 
@@ -602,6 +609,7 @@ While the mouse is on, your terminal can't select text on its own.
 |-----|--------|
 | `:mouse on` / `off` | Turn the mouse on or off for this run, even if spyc reads your settings again |
 | `:mouse auto` | Do as your settings say again |
+| `:mouse` | Say whether the mouse is on |
 
 For good, set `capture = false` under `[mouse]`. To copy with no mouse, use `^a u` in the pane or
 `y` in the pager. The other settings are `scroll_lines`, `pane_scroll_lines`, `pane_scroll_view`

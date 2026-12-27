@@ -16,13 +16,17 @@ spyc --print-config > ~/.spycrc.toml
 (`> ~/spycrc-template.toml`) and copy what you want from it.
 
 The file lists nearly every option with a note, each turned off with a `#`. To change one, take
-the `#` away and edit the value. Leave the `[section]` line above it as it is. A setting with no
-line there has its part on this page.
+the `#` away and edit the value. Two things to watch:
+
+- If the `[section]` line above it has a `#` too, such as `# [prompts]`, take that away as well.
+- Move `keymap` to the top of the file, above the first `[section]`. Anywhere lower, spyc skips it.
+
+A few settings have no line there. This page has those too.
 
 You don't have to restart: spyc reads a file again when you save it. `^R` (Ctrl and `r`) reads
 them all at once, and `init.lua` too. A few settings wait until they are next needed:
 
-- startup tabs, for the next project you open;
+- startup tabs, for the next start or the next project you open;
 - `color_depth`, for the next start;
 - `jars`, `codex_daemon` and `new_tab_cwd`, for the next tab.
 
@@ -68,6 +72,8 @@ alone, which are `~/.spycrc.toml` and those in `~/.config/spyc/projects/`:
   under `[notify]`, which puts more of what an agent does in a notification;
 - a [scan pattern](#quick-select-patterns--scanpatterns)'s `url`, unless it is a web page.
 
+spyc warns you when it leaves one out, but not for a key, `agent_hud` or `jars`.
+
 A repo's [startup tabs](#startup-tabs--pane-tabs) would run with no key pressed. So they open
 only once you approve that list. The rest of a repo's file counts, such as its colours, its
 `default_command` and `[delete] confirm`.
@@ -103,7 +109,8 @@ default_command = "claude"     # what `^a c` offers to run in a new tab; $SPYC_P
 tabs = ["claude", "zsh"]       # tabs to open at launch (default: none)
 new_tab_cwd = "project_home"   # where a new tab starts: the project's home directory (PROJECT_HOME) or,
                                # if it has none, its start directory;
-                               # "worktree_root": the root of the worktree or repo you are in;
+                               # "worktree_root": the root of the worktree or repo you are in, or the
+                               # directory you are in outside one;
                                # "browse_dir": the directory you are in
 claude_transcript_scrollback = false # true: `^a v` in a Claude tab opens its transcript, not the terminal's text
 agy_transcript_scrollback = true     # the same for Antigravity. In `^a v`, `T` swaps the two
@@ -112,7 +119,7 @@ codex_daemon = false           # true: codex tabs share codex's background serve
                                # spyc's tools can go wrong; false: they run with `--no-daemon`
 preview_pasted_images = true   # keep a copy of an image you paste to an agent, for `^a g`
 claude_esc_guard = true        # stop an `Esc` that would interrupt a working Claude in vim NORMAL mode
-                               # (`^a Esc` still sends one)
+                               # (`^a Esc` still sends one); see docs/features/agents.md
 ctrl_w_prefix = true           # `^w` works as `^a` does, and `^w ^w` sends one to the program;
                                # false: the program gets each `^w` you type in the pane
 agent_hud = "full"             # the strip below an agent: "full", "compact" or "off". With no such line,
@@ -135,7 +142,8 @@ open_as_rendered = true        # show Markdown formatted (`m` shows the source)
 intraline = "char"             # what is marked in a changed line: "char" or "word"
 
 [delete]
-confirm = true                 # ask before `R` and `dd`; false: don't ask. `:undo` works either way
+confirm = true                 # ask before `R` and `dd`; false: don't ask. `:undo` brings files back
+                               # either way, but not one you removed from an archive
 
 [remote.hosts]
 buildbox = "buildbox"          # a name for `:tab @buildbox`, then its ssh alias
@@ -229,7 +237,7 @@ If a tab needs a directory or a name of its own, use a table for each tab instea
 ```toml
 [[pane.tab]]
 command = "claude"
-cwd = "~/Work/my-project"   # absolute, from ~ or from the directory spyc starts in
+cwd = "~/Work/my-project"   # absolute, from ~ or from where the project was opened
 label = "coordinator"       # default: made from the command
 
 [[pane.tab]]
@@ -242,7 +250,8 @@ Use one form in a file, with at most 9 tabs. If a `cwd` doesn't exist, the tab s
 then a directory there.
 
 The first tab is the active one, and the keyboard stays in the file list. A message sums up what
-opened and what didn't. With `spyc -r`, the tabs of the session you choose open instead. With no
+opened and what didn't. With `spyc -r`, the tabs of the session you choose open instead, and
+none if you choose no session. With no
 list, no tab opens until you open one, with `^a c` for instance. If the names don't fit the
 divider, spyc shortens them, so a short `label` for each helps.
 
@@ -262,8 +271,9 @@ asks again. A changed `label` doesn't count. `:startup-tabs` shows your answer, 
 Control characters show as codes. If a command is over 120 characters, or the list is too long
 for the screen, the pop-up says how much it hides. Then read the file before you press `y`.
 
-A mistake in a repo's list, such as both forms, 10 tabs or an empty `command`, is a warning, and
-none of its tabs open. In your own files it [costs you the whole file](#if-a-file-has-a-mistake).
+If a repo's list has both forms, 10 tabs or an empty `command`, you get a warning, and none of its
+tabs open. A tab with no `command` line [costs the whole file](#if-a-file-has-a-mistake). In your
+own files, each of these does.
 
 ### An agent started by another command
 
@@ -274,7 +284,8 @@ command names the agent already, `agent` changes nothing.
 
 spyc runs such a command exactly as you wrote it. So a few things differ:
 
-- codex needs `--no-daemon` in the command, or its dot doesn't work.
+- codex needs `--no-daemon` in the command. Without it, its dot can be wrong, and spyc can't tell
+  which tab uses its tools.
 - `^a F` can't copy the conversation into a new tab.
 - When you bring back a session, Claude goes back to its conversation, since spyc types `/resume`
   for it. The others start afresh.
@@ -296,9 +307,9 @@ via = "auto"   # auto | system | osc52 | both
 | `both` | both |
 
 A terminal doesn't say whether it took the text, and some have OSC 52 turned off. If you use
-tmux, put `set -g set-clipboard on` in its settings. OSC 52 takes about 56 KB of text. Over that,
-spyc doesn't send the text to your terminal, and says so. With `both`, it goes only to the
-clipboard of the machine spyc runs on, and spyc doesn't mention it.
+tmux, put `set -g set-clipboard on` and `set -g allow-passthrough on` in its settings. OSC 52 takes
+about 56 KB of text. Over that, spyc doesn't send the text to your terminal, and says so. With
+`both`, it goes only to the clipboard of the machine spyc runs on, and spyc doesn't mention it.
 
 A picture you copy always goes to the clipboard of the machine spyc runs on.
 
@@ -351,14 +362,16 @@ snapshot_max_mb = 64       # keep the old archive in the graveyard, up to this s
   listed, and an archive inside another must be copied out. `extract_budget_mb`, `warn_over_mb`
   and `max_depth` limit that. The copies go in `~/.local/state/spyc/archives/`, or in
   `$XDG_STATE_HOME/spyc/archives/`. spyc deletes them when you close the archive or quit, or at
-  its next start if it was killed. It keeps changes you didn't write, and says where.
+  its next start if it was killed. If you have changes you didn't write, spyc keeps them and says
+  where, unless you chose to drop them.
 - **A suspicious zip or tar:** spyc also asks first if it would unpack to over 200 times its size,
   when that is also over `warn_over_mb`.
 - **Long lists:** when `max_entries` cuts a list, spyc says so, and you can't change the archive.
   The limit doesn't save memory on a zip with a huge table of contents.
 - **Writing:** spyc writes the new archive beside the old one, checks that it opens and lists the
   right files, and only then replaces the old one. To go back to the old one, if `snapshot_max_mb`
-  kept it, rename the new one with `M`, then type `:undo`.
+  kept it, rename the new one with `M`, then type `:undo`. If you have removed something since, use
+  `P` in `:graveyard` instead.
 
 ## Mouse — `[mouse]`
 
@@ -369,7 +382,8 @@ wheel scrolls and which way.
 ## Colours — `[colors]`
 
 A colour is a hex value (`"#aabbcc"`) or a name (`"red"`). These are some of the settings, with
-their defaults. `spyc --print-config` lists more:
+their defaults. `spyc --print-config` lists more, but most colours it shows are examples, not the
+defaults:
 
 ```toml
 [colors]
@@ -383,6 +397,7 @@ take          = "#73daca"   # files in the inventory
 status_user   = "#bb9af7"
 status_path   = "#c0caf5"
 popup_border  = "#bb9af7"   # the outline of pop-ups
+delete_warning = "#801e1e"  # a file while spyc asks whether to remove it
 # Diffs, commits and blame:
 diff_add_fg   = "#9ece6a"
 diff_del_fg   = "#f7768e"
@@ -410,8 +425,8 @@ patterns = ["*.o", "*.pyc", "target", "node_modules", ".git", "CVS", "RCS", "Mak
 ```
 
 What you write for a group replaces spyc's patterns for that group, so repeat those you want to
-keep. The other group stays as it is. If several of your files have the same group, their patterns
-add up.
+keep. The other group stays as it is. If several entries have the same group, in one file or in
+several, their patterns add up.
 
 - Write a directory's name without a `/` at the end: `target`, not `target/`.
 - `enabled = true` hides the files from the start. Without that line, the group starts off.
@@ -419,7 +434,8 @@ add up.
 ## Quick Select patterns — `[[scan.patterns]]`
 
 `^a u` puts a letter on each URL, path, SHA and IPv4 address in the pane. The small letter copies
-it, and the capital opens it. You can add patterns of your own:
+it. The capital opens a URL, takes the file list to a path, shows a SHA's commit and only copies an
+address. With many matches, a label has two letters. `Esc` leaves. You can add patterns of your own:
 
 ```toml
 [[scan.patterns]]
@@ -454,11 +470,13 @@ Write tests for %.
 Cover the error paths first."""
 ```
 
-Put `keymap` above `[prompts]`: in TOML, what follows a `[header]` belongs to it.
+Put `keymap` above `[prompts]`: in TOML, what follows a `[header]` belongs to it. A file can have
+only one `keymap`, so add these lines to yours if you have one.
 
 The key types the message into the active tab, and gives the pane the keyboard. **It doesn't
 send it.** Read it or finish it, then press `Enter`. Claude and codex take several lines as one
-message. Another program may act on each line.
+message. Another program may act on each line, though spyc
+[holds the lines](docs/features/pane.md#paste-lines-into-a-shell) for some shells.
 
 `:prompt <name>` types one without a key, and `:prompt` lists them.
 
