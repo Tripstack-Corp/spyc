@@ -146,6 +146,8 @@ fn had_only(scene: &Scene, mut app: App, (pid, typed): (i32, PathBuf), had: &[im
     lands_jarred(&mut next);
     type_into(&mut next, b"after\r");
     eventually("the program to have what was typed after", || {
+        // Held until the replay's end is noted, and sent by the loop's next drain.
+        next.drain_pane_output();
         lines_in(&typed)
             .last()
             .is_some_and(|l| l.ends_with("after"))

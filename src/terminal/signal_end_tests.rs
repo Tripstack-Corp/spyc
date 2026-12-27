@@ -121,11 +121,15 @@ fn a_process_on_a_terminal() {
         _ => {}
     }
     let cut = at.join("cut");
+    let (off, watches) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         last_word::keep_the_signals_off();
+        off.send(()).unwrap();
         crate::patience::until("a cut", Duration::from_millis(1), last_word::is_cut);
         std::fs::write(cut, "").unwrap();
     });
+    // The handler on that thread would keep it from seeing the cut.
+    watches.recv().unwrap();
     std::fs::write(at.join("ready"), "").unwrap();
     std::thread::sleep(crate::patience::HANG_GUARD);
     panic!("nothing ended it");
@@ -140,6 +144,14 @@ fn keeps_them_off() -> bool {
         libc::pthread_sigmask(libc::SIG_BLOCK, std::ptr::null(), &raw mut off);
         [SIGTERM, SIGHUP].map(|signal| libc::sigismember(&raw const off, signal)) == [1, 1]
     }
+}
+
+fn is_raw(terminal: &File) -> bool {
+    let modes = tcgetattr(terminal).unwrap();
+    let line = modes
+        .local_modes
+        .contains(LocalModes::ICANON | LocalModes::ECHO);
+    !(line && modes.output_modes.contains(OutputModes::OPOST))
 }
 
 /// A process on a terminal that reads only when the test does.
@@ -157,6 +169,7 @@ impl OnATerminal {
     fn at(case: &str, untimed: bool) -> Self {
         let (master, slave) = crate::pane::pty_host::pty_for_a_test((0, 0)).unwrap();
         let slave = File::from(slave);
+        assert!(!is_raw(&slave), "premise");
         rustix::io::ioctl_fionbio(&master, true).unwrap();
         let at = tempfile::tempdir().unwrap();
         let child = Command::new(std::env::current_exe().unwrap())
@@ -180,7 +193,6 @@ impl OnATerminal {
             at,
             seen: Vec::new(),
         };
-        assert!(!it.is_raw(), "premise");
         crate::patience::until("the case begins", Duration::from_millis(5), || {
             it.read();
             it.seen.windows(BEGIN.len()).any(|w| w == BEGIN)
@@ -192,12 +204,18 @@ impl OnATerminal {
         it
     }
 
+    /// Drawing a frame that the terminal hasn't room for: some of it has come.
+    fn in_a_frame() -> Self {
+        let mut it = Self::at("a frame under way", true);
+        crate::patience::until("the frame begins", Duration::from_millis(5), || {
+            it.read();
+            it.seen.ends_with(b"x")
+        });
+        it
+    }
+
     fn is_raw(&self) -> bool {
-        let modes = tcgetattr(&self.slave).unwrap();
-        let line = modes
-            .local_modes
-            .contains(LocalModes::ICANON | LocalModes::ECHO);
-        !(line && modes.output_modes.contains(OutputModes::OPOST))
+        is_raw(&self.slave)
     }
 
     fn signal(&self, signal: libc::c_int) {
@@ -277,7 +295,7 @@ fn a_signal_gives_a_quiet_terminal_back() {
 #[test]
 fn a_signal_gives_the_terminal_back_after_a_frame_under_way() {
     for signal in [SIGTERM, SIGHUP] {
-        let mut it = OnATerminal::at("a frame under way", true);
+        let mut it = OnATerminal::in_a_frame();
         it.signal(signal);
         std::thread::sleep(A_WHILE);
         let (status, drawn) = it.read_out(&terminal_restore_seq());
@@ -319,7 +337,7 @@ fn a_signal_never_comes_to_the_writer() {
 /// second is the restore's.
 #[test]
 fn a_long_frame_is_cut_for_the_terminal_to_be_given_back() {
-    let mut it = OnATerminal::at("a frame under way", true);
+    let mut it = OnATerminal::in_a_frame();
     it.signal(SIGTERM);
     let cut = it.at.path().join("cut");
     crate::patience::until("it is cut", Duration::from_millis(5), || cut.exists());
