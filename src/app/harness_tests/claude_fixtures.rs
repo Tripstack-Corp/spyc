@@ -588,12 +588,7 @@ fn a_renamed_field_changes_what_is_read() {
          input run_in_background tool_use_id effort permissionMode",
         &strip,
     );
-    check(
-        "the metrics",
-        "approval",
-        "is_error promptId text",
-        &strip,
-    );
+    check("the metrics", "approval", "is_error promptId text", &strip);
     // Up to where the first call starts: its result says the same later on.
     let started = |r: &Recorded| {
         let mut r = r.clone();
