@@ -182,6 +182,16 @@ mod tests {
     }
 
     #[test]
+    fn a_path_a_message_cuts_is_whole_in_the_log() {
+        let mut skips = taken(1);
+        let long = format!("/{}/F", "a-folder/".repeat(12));
+        skips.taken[0].at = PathBuf::from(&long);
+        assert!(!skips.in_words("copied").unwrap().contains(&long));
+        let lines = skips.in_full("copied");
+        assert!(lines.len() == 1 && lines[0].contains(&long), "{lines:?}");
+    }
+
+    #[test]
     fn the_log_has_every_one_once() {
         let lines = taken(250).in_full("copied");
         assert_eq!(lines.len(), 3);

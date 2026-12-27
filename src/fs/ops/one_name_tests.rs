@@ -121,26 +121,18 @@ fn two_of_different_kinds_are_not_mixed() {
     }
 }
 
-/// `d/deep` with the folders `k` and `l` and the files `m` and `n`, each two of which go
-/// to one place, and a file beside them. Which of two is first is the disk's to say.
+/// `d/deep` with the files `m` and `n`, which go to one place, and a file beside them.
+/// Which of the two is first is the disk's to say.
 fn two_twos_deep(three: &Three) {
-    for (at, held) in [("k/x", "k"), ("l/x", "l"), ("m", "m"), ("n", "n")] {
-        three.write(&format!("one/d/deep/{at}"), held);
+    for name in ["m", "n", "z"] {
+        three.write(&format!("one/d/deep/{name}"), name);
     }
-    three.write("one/d/deep/k/k-only", "k");
-    three.write("one/d/deep/l/l-only", "l");
-    three.write("one/d/deep/z", "z");
     three.write("one/d/z", "z");
-    fs::create_dir_all(three.at("to/d/deep/k")).unwrap();
-    symlink("k", three.at("to/d/deep/l")).unwrap();
+    fs::create_dir_all(three.at("to/d/deep")).unwrap();
     symlink("m", three.at("to/d/deep/n")).unwrap();
 }
 
 fn assert_one_of_each(three: &Three) {
-    let of = three.held("to/d/deep/k/x");
-    assert!(["k", "l"].contains(&of.as_str()), "{of}");
-    let held = names(&three.at("to/d/deep/k"));
-    assert_eq!(held, [format!("{of}-only"), "x".to_owned()], "not mixed");
     let file = three.held("to/d/deep/m");
     assert!(["m", "n"].contains(&file.as_str()), "{file}");
     assert_eq!(three.held("to/d/deep/z"), "z");
@@ -148,12 +140,45 @@ fn assert_one_of_each(three: &Three) {
 }
 
 #[test]
-fn two_deep_in_a_folder_are_not_mixed_and_the_rest_is_copied() {
+fn of_two_deep_in_a_folder_one_is_copied_with_the_rest() {
     let three = Three::new();
     two_twos_deep(&three);
     let why = copy_selection_to(&[&three.at("one/d")], &three.at("to")).unwrap_err();
     assert_one_of_each(&three);
     assert!(why.to_string().contains("d/deep/"), "{why}");
+}
+
+/// Two folders in what is copied, brought as a folder brings what it holds.
+#[test]
+fn two_folders_deep_in_a_folder_are_not_mixed() {
+    let three = Three::new();
+    three.write("one/k/x", "1");
+    three.write("two/k/x", "2");
+    three.write("two/k/only", "2");
+    let from = [three.at("one/k"), three.at("two/k")];
+    let mut copies = Copies::of(&refs(&from), Apart::default(), "copy");
+    // Another name for it, where the disk has one.
+    let ignores_case = cfg!(target_os = "macos");
+    let second = if ignores_case { "to/K" } else { "to/k" };
+    let second = three.at(second);
+    copy_tree_recursive(&from[0], &three.at("to/k"), &mut copies).unwrap();
+    copy_tree_recursive(&from[1], &second, &mut copies).unwrap();
+    assert_eq!(names(&three.at("to/k")), ["x"]);
+    assert_eq!(three.held("to/k/x"), "1");
+    let why = copies.whole().unwrap_err().to_string();
+    assert!(why.contains("two/k"), "{why}");
+}
+
+/// As `lib64` may lead to `lib`: that is how the user has it, and they aren't one name.
+#[test]
+fn two_folders_that_a_link_joins_there_both_come() {
+    let three = Three::new();
+    three.write("one/usr/lib/a", "a");
+    three.write("one/usr/lib64/b", "b");
+    fs::create_dir_all(three.at("to/usr/lib")).unwrap();
+    symlink("lib", three.at("to/usr/lib64")).unwrap();
+    copy_selection_to(&[&three.at("one/usr")], &three.at("to")).unwrap();
+    assert_eq!(names(&three.at("to/usr/lib")), ["a", "b"]);
 }
 
 /// The folder it is in stays whole, as with a socket in it.
@@ -165,9 +190,7 @@ fn a_move_to_another_disk_keeps_the_folder_of_what_it_skipped() {
     let mut copies = Copies::of(&[&from], Apart::default(), "move");
     let _ = move_by_copying(&from, &three.at("to/d"), &mut copies);
     assert_one_of_each(&three);
-    assert_eq!(names(&three.at("one/d/deep")), ["k", "l", "m", "n", "z"]);
-    assert_eq!(names(&three.at("one/d/deep/k")), ["k-only", "x"]);
-    assert_eq!(names(&three.at("one/d/deep/l")), ["l-only", "x"]);
+    assert_eq!(names(&three.at("one/d/deep")), ["m", "n", "z"]);
     assert_eq!(three.held("one/d/z"), "z");
 }
 

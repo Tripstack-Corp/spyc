@@ -841,6 +841,20 @@ fn two_folders_that_are_one_on_the_disk_are_not_mixed() {
     }
 }
 
+/// An empty one is counted as what it is named as.
+#[test]
+#[cfg(target_os = "macos")]
+fn an_empty_folder_that_is_skipped_is_said() {
+    let members = [M::Dir("in/A/"), M::Dir("in/a/"), M::File("in/z", "z")];
+    for kind in KINDS {
+        opened(kind, &members, |fx| {
+            fx.copy("in", "");
+            fx.assert_left(&["1 of 2 files", "in/a "], kind);
+            assert_eq!(tree(&fx.out()), ["in/", "in/A/", "in/z=z"], "{kind}");
+        });
+    }
+}
+
 /// More than a message names, where the disk ignores case: the event log has them all.
 #[test]
 #[cfg(target_os = "macos")]

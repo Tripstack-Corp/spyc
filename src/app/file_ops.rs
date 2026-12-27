@@ -1103,6 +1103,49 @@ mod tests {
         }
     }
 
+    /// As `c %.bak` of `A`, `a` and `z`, where `a.bak` is `A.bak`: a link stands for that.
+    /// A second folder isn't put in the first either.
+    #[test]
+    fn each_to_a_name_goes_past_one_that_is_taken() {
+        for (is_move, folders) in [(false, false), (true, false), (false, true), (true, true)] {
+            let how = format!("move {is_move}, folders {folders}");
+            let work = tempdir().unwrap();
+            let dest = work.path().join("dest");
+            std::fs::create_dir(&dest).unwrap();
+            let names = ["one", "two", "z"];
+            let from = names.map(|name| work.path().join(name));
+            for (at, name) in from.iter().zip(names) {
+                if folders {
+                    std::fs::create_dir(at).unwrap();
+                    write_file(at, "in", name);
+                } else {
+                    std::fs::write(at, name).unwrap();
+                }
+            }
+            std::os::unix::fs::symlink("one.bak", dest.join("two.bak")).unwrap();
+            let to = names.map(|name| dest.join(format!("{name}.bak")));
+            let out = run_file_op(FileOp::RenameEach {
+                pairs: from.iter().cloned().zip(to.iter().cloned()).collect(),
+                is_move,
+            });
+            let FileOutcome::RenamedEach {
+                arrived, result, ..
+            } = out
+            else {
+                panic!("expected RenamedEach");
+            };
+            let said = result.expect_err(&how);
+            assert!(said.starts_with("1 not ") && said.contains("two"), "{said}");
+            assert_eq!(arrived, [from[0].clone(), from[2].clone()], "{how}");
+            assert!(from[1].exists(), "{how}");
+            for (at, name) in [(&to[0], "one"), (&to[2], "z")] {
+                let held = if folders { at.join("in") } else { at.clone() };
+                assert_eq!(std::fs::read_to_string(held).unwrap(), name, "{how}");
+            }
+            assert!(!to[0].join("two").exists(), "{how}");
+        }
+    }
+
     #[test]
     fn rename_each_renames_every_pair_to_its_own_dest() {
         let work = tempdir().unwrap();
