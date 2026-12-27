@@ -959,7 +959,13 @@ fn a_client_attached_during_the_last_wait_is_left_be_with_no_flag() {
     let _turn = Turn::take();
     let mut u = Unreached::new(Gap::Offered);
     let (seen, at, x) = attached_during_the_last_wait(&mut u, &[]);
-    assert_eq!(seen, Seen::Ended, "{}", said(&at));
+    assert_left_to(&u, seen, &at, &x);
+}
+
+/// `at`, with no flag, left the session to the terminal `x`, and by its own
+/// look.
+fn assert_left_to(u: &Unreached, seen: Seen, at: &Spyc, x: &Spyc) {
+    assert_eq!(seen, Seen::Ended, "{}", said(at));
     assert_eq!(pid_of(&u.socket, "owner_pid"), Some(x.pid()));
     // Its own look's words, not those of the jar's refusal of a second owner,
     // which comes once the tabs' SSH agent has moved.
@@ -967,7 +973,47 @@ fn a_client_attached_during_the_last_wait_is_left_be_with_no_flag() {
         "{0} is attached in another terminal, or one whose link hangs: `spyc attach -d {0}`",
         u.name
     );
-    assert!(said(&at).contains(&squeezed(&wanted)), "{}", said(&at));
+    assert!(said(at).contains(&squeezed(&wanted)), "{}", said(at));
+}
+
+/// `spyc attach` asks whether to upgrade the session's spyc; meanwhile another
+/// terminal attaches, and stays the session's client as the question is answered
+/// `n`: with `flags`, what it did, itself and that terminal.
+fn attached_during_the_question(u: &Unreached, flags: &[&str]) -> (Seen, Spyc, Spyc) {
+    let other = install(&u.world, "bin2");
+    let mut at = u.attach_with(&u.installed, flags);
+    let offered = watch(&u.socket, &mut at, &[ASKED]);
+    assert_eq!(offered, Seen::Said(ASKED), "{}", said(&at));
+    let x = u.attach_from(&other);
+    x.wait_drawn("alpha-files.txt");
+    let xp = x.pid();
+    eventually(
+        "the other terminal is the client",
+        || pid_of(&u.socket, "owner_pid") == Some(xp),
+        String::new,
+    );
+    at.type_keys(b"n\r");
+    let seen = watch(&u.socket, &mut at, &[]);
+    (seen, at, x)
+}
+
+/// A session is looked at again once the question is answered, though its spyc
+/// never went: with `-d` a terminal that attached meanwhile is taken over.
+#[test]
+fn a_client_attached_during_the_question_is_taken_over_with_the_flag() {
+    let _turn = Turn::take();
+    let u = Unreached::new(Gap::Offered);
+    let (seen, at, _x) = attached_during_the_question(&u, &["-d"]);
+    assert_eq!(seen, Seen::Attached, "{}", said(&at));
+}
+
+/// With no flag that terminal keeps it.
+#[test]
+fn a_client_attached_during_the_question_is_left_be_with_no_flag() {
+    let _turn = Turn::take();
+    let u = Unreached::new(Gap::Offered);
+    let (seen, at, x) = attached_during_the_question(&u, &[]);
+    assert_left_to(&u, seen, &at, &x);
 }
 
 /// #1991: `spyc attach` reached the session's spyc and asks whether to
