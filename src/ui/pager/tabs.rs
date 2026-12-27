@@ -79,7 +79,7 @@ impl Tabs {
     /// These, in the part of `line`, the one they are of, from byte `from` on.
     /// It reads back to the tab before that and no further, since a tab ends at
     /// a stop.
-    pub fn from_byte(self, line: &Line<'_>, from: usize) -> Self {
+    pub fn starting_at(self, line: &Line<'_>, from: usize) -> Self {
         let Some((_, counted_from)) = self.stops else {
             return self;
         };

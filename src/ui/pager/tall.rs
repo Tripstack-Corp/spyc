@@ -118,7 +118,7 @@ fn rows_above(line: &Line<'_>, to: usize, rows: usize, width: usize, tabs: Tabs)
     }
     let (mut start, mut filled, mut full) = (to, 0, 0);
     for (at, cluster) in clusters_back(line, to) {
-        let widths = cell_widths(cluster, || tabs.from_byte(line, at).cells(0));
+        let widths = cell_widths(cluster, || tabs.starting_at(line, at).cells(0));
         for w in widths.iter().rev() {
             if filled > 0 && filled + w > width {
                 full += 1;
@@ -211,7 +211,7 @@ impl PagerView {
             let columns = if byte >= was {
                 before + columns_between(text, was, byte, || tabs.after(before))
             } else {
-                let passed = columns_between(text, byte, was, || tabs.from_byte(text, byte));
+                let passed = columns_between(text, byte, was, || tabs.starting_at(text, byte));
                 before.saturating_sub(passed)
             };
             Inside {
