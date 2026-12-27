@@ -264,6 +264,29 @@ mod tests {
         });
     }
 
+    /// A status report names the pane its environment does. Beside a jar that isn't
+    /// known to be that pane's, silent or gone, it goes nowhere: the pane and the
+    /// spyc named may be the ones the agent's own spyc runs in.
+    #[test]
+    fn a_report_beside_a_jar_not_known_as_the_panes_goes_nowhere() {
+        let (state, jars, project) = (private_dir(), private_dir(), private_dir());
+        crate::state::with_state_root(state.path(), || {
+            let spyc = StandIn::at(jars.path().join("spyc.sock"), drop);
+            let report = |jar: &Path| {
+                let sock = spyc.socket.to_str().unwrap();
+                super::super::report_stream(sock, Some("named"), project.path(), Some(jar))
+            };
+            let silent = StandIn::silent_jar(jars.path(), "0123456789abcdef");
+            let own = StandIn::silent_jar(jars.path(), &place::short_name("named"));
+            assert!(report(&own.socket).is_some(), "the pane's own jar, silent");
+            assert!(report(&silent.socket).is_none(), "a silent jar");
+            assert!(
+                report(&jars.path().join("fedcba9876543210.sock")).is_none(),
+                "one gone"
+            );
+        });
+    }
+
     /// Its spyc tells a jar one thing at a time, and may end between two.
     #[test]
     fn a_jar_not_told_its_tab_is_the_panes_by_its_name() {
