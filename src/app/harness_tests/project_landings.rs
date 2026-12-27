@@ -1018,6 +1018,35 @@ fn an_archive_ys_column_stands_in_is_never_evicted_by_xs_mounts() {
     });
 }
 
+/// Twelve projects, as a session may restore, each with a column on its way into an
+/// archive of its own, and the reads landing together: each is in one that is open.
+#[test]
+fn twelve_columns_restored_into_archives_are_each_in_an_open_one() {
+    with_two(|t| {
+        let app = &mut t.app;
+        let mut at = Vec::new();
+        for n in 0..12 {
+            let home = t.x_home.parent().unwrap().join(format!("p{n}"));
+            std::fs::create_dir_all(&home).unwrap();
+            let zip = home.join("pkg.zip");
+            build_zip(&zip);
+            at.push((app.add_test_project(&home), zip));
+        }
+        for (project, zip) in &at {
+            app.make_active(*project);
+            kick_mount(app, zip);
+        }
+        std::thread::sleep(Duration::from_millis(1500));
+        settle_archive(app);
+        for (project, zip) in &at {
+            let here = app.as_project(*project, |app| app.state.cur().listing.dir.clone());
+            assert_eq!(&here, zip);
+            assert!(app.state.mounts.get(zip).is_some(), "{}", zip.display());
+        }
+        assert_eq!(app.state.mounts.len(), 12);
+    });
+}
+
 /// A member extracted for editing in the pane, landing after the user moved
 /// to Y: no editor overlay opens, neither over Y nor unseen in X.
 #[test]

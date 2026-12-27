@@ -498,7 +498,9 @@ impl Mounts {
     ///
     /// `protected` names archives a column is currently inside, or that carry
     /// unwritten changes — evicting either would pull the ground out from under
-    /// the user, so they're never candidates however old they are.
+    /// the user, so they're never candidates however old they are. Nor is `mount`
+    /// itself, or one that another is inside: that one is read from it, and
+    /// written into it.
     pub fn insert(&mut self, mount: ArchiveMount, protected: &[PathBuf]) -> Vec<PathBuf> {
         self.tick += 1;
         let mut mount = mount;
@@ -530,6 +532,7 @@ impl Mounts {
                 vec![old.staging_root]
             };
         }
+        let opened = mount.archive().to_path_buf();
         self.live.push(mount);
 
         let mut evicted = Vec::new();
@@ -538,6 +541,7 @@ impl Mounts {
                 .live
                 .iter()
                 .enumerate()
+                .filter(|(_, m)| m.archive() != opened && !self.has_one_inside(m))
                 .filter(|(_, m)| !protected.iter().any(|p| p == m.archive()) && !m.is_dirty())
                 .min_by_key(|(_, m)| m.last_used)
                 .map(|(i, _)| i);
@@ -549,6 +553,12 @@ impl Mounts {
             }
         }
         evicted
+    }
+
+    /// Whether an archive inside `outer` is mounted, at any depth.
+    fn has_one_inside(&self, outer: &ArchiveMount) -> bool {
+        let mut mounts = self.live.iter().map(ArchiveMount::archive);
+        mounts.any(|m| m != outer.archive() && m.starts_with(outer.archive()))
     }
 
     /// Drop a mount, returning its staging root to clean up.
@@ -816,6 +826,58 @@ mod tests {
             evicted[0].to_string_lossy().contains("a1.zip"),
             "the evicted staging root comes back for cleanup: {evicted:?}"
         );
+    }
+
+    /// An inner archive is read from the outer one's extracted copy, so an outer one
+    /// goes only once nothing in it is open, whichever was used last.
+    #[test]
+    fn an_archive_with_an_open_one_inside_it_is_never_evicted() {
+        let deep = ["/t.zip", "/t.zip/m.zip", "/t.zip/m.zip/b.zip"];
+        for last in deep {
+            let mut mounts = Mounts::default();
+            for at in deep {
+                mounts.insert(mount_at(at, &["f.txt"]), &[]);
+            }
+            mounts.touch(Path::new(last));
+            for i in 0..MAX_MOUNTS {
+                mounts.insert(mount_at(&format!("/a{i}.zip"), &["f.txt"]), &[]);
+                let open = deep.map(|at| mounts.get(Path::new(at)).is_some());
+                assert!(open.is_sorted_by(|outer, inner| outer >= inner), "{open:?}");
+                assert!(mounts.len() <= MAX_MOUNTS);
+            }
+            assert!(
+                mounts.get(Path::new(deep[0])).is_none(),
+                "they go in the end"
+            );
+        }
+    }
+
+    /// Once nothing keeps them, archives inside others go with the ones they are in
+    /// in one opening.
+    #[test]
+    fn nested_archives_nothing_keeps_go_down_to_the_cap_at_once() {
+        let mut mounts = Mounts::default();
+        let deep: Vec<PathBuf> = (0..5)
+            .flat_map(|i| {
+                let top = PathBuf::from(format!("/t{i}.zip"));
+                let middle = top.join("m.zip");
+                let inner = middle.join("b.zip");
+                [top, middle, inner]
+            })
+            .collect();
+        for at in &deep {
+            mounts.insert(mount_at(at.to_str().unwrap(), &["f.txt"]), &deep);
+        }
+        assert_eq!(mounts.len(), deep.len(), "premise");
+        mounts.insert(mount_at("/new.zip", &["f.txt"]), &[]);
+        assert_eq!(mounts.len(), MAX_MOUNTS);
+        for at in mounts.iter().map(ArchiveMount::archive) {
+            let above = at.parent().unwrap();
+            assert!(
+                above == Path::new("/") || mounts.get(above).is_some(),
+                "{at:?}"
+            );
+        }
     }
 
     /// Evicting the archive a column is standing in would strand it, and
