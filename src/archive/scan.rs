@@ -59,6 +59,9 @@ pub struct IndexFacts {
     pub capped: bool,
 }
 
+/// Of a tar with a header that can't be read, or that ends in a member.
+const CUT: &str = "the archive is damaged, and what is past that isn't listed";
+
 impl IndexFacts {
     pub const fn record_reject(&mut self, reject: Reject) {
         match reject {
@@ -151,6 +154,9 @@ pub fn assess(facts: &IndexFacts, format: ArchiveFormat) -> Capability {
             "spyc lists only part of it ([archive] max_entries) — rewriting would drop the rest"
                 .to_string(),
         );
+    }
+    if facts.damaged > 0 && format.is_tar() {
+        return Capability::ReadOnly(format!("{CUT} — rewriting would drop it"));
     }
     if facts.damaged > 0 {
         return Capability::ReadOnly(format!(
@@ -247,7 +253,9 @@ pub fn warnings(facts: &IndexFacts, index: &ArchiveIndex) -> Vec<String> {
             facts.link_traversals
         ));
     }
-    if facts.damaged > 0 {
+    if facts.damaged > 0 && index.format.is_tar() {
+        out.push(CUT.to_string());
+    } else if facts.damaged > 0 {
         out.push(format!("{} damaged member(s) left out", facts.damaged));
     }
     if facts.unlisted {

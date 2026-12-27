@@ -894,6 +894,65 @@ fn a_tar_with_something_a_write_would_drop_is_not_written() {
     )]);
 }
 
+/// A tar damaged in the middle, or that ends in a member, opens: what is before
+/// that is listed, and it says that the rest isn't.
+#[test]
+fn a_tar_damaged_part_way_opens_says_so_and_is_not_written() {
+    let members = ["a.txt", "b.txt", "c.txt"].map(|name| file(name, &WHOLE));
+    let whole = tar_of(&members);
+    let one = members[0].len();
+    let mut damaged = whole.clone();
+    damaged[one + 150] ^= 0xff;
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("pkg.tar");
+    for (what, bytes, listed_to) in [
+        ("a damaged header", damaged, 1),
+        ("cut in a header", whole[..one + 100].to_vec(), 1),
+        ("cut after a header", whole[..one + 512].to_vec(), 2),
+        ("cut in the data", whole[..one + 512 + 700].to_vec(), 2),
+        ("cut in the last one", whole[..3 * one - 1].to_vec(), 3),
+    ] {
+        std::fs::write(&archive, &bytes).unwrap();
+        let indexed = listed(&archive, tmp.path()).unwrap();
+        let names: Vec<_> = indexed.index.entries.iter().map(|e| &*e.inner).collect();
+        assert_eq!(names, ["a.txt", "b.txt", "c.txt"][..listed_to], "{what}");
+        let notes = scan::warnings(&indexed.facts, &indexed.index);
+        let said = "the archive is damaged, and what is past that isn't listed";
+        assert_eq!(notes, [said], "{what}");
+        let why = written_with("pkg.tar", &bytes, add_a_file).unwrap_err();
+        assert!(why.starts_with(said), "{what}: {why}");
+    }
+    // A compressed one has to be read whole to be listed, and isn't opened.
+    let cut = gzip(&whole);
+    for bytes in [cut[..cut.len() / 2].to_vec(), gzip(&whole[..one + 700])] {
+        let why = written_with("pkg.tar.gz", &bytes, add_a_file).unwrap_err();
+        assert!(why.starts_with("not opened: "), "{why}");
+    }
+}
+
+/// Two archives joined with `cat`: only the first one is listed.
+#[test]
+fn two_archives_joined_are_not_written() {
+    let [a, b] = ["a.txt", "b.txt"].map(|name| tar_of(&[file(name, b"alpha")]));
+    for format in TARS {
+        let (name, first) = packed(&a, format);
+        let joined = [first, packed(&b, format).1].concat();
+        let why = written_with(name, &joined, add_a_file).unwrap_err();
+        assert!(why.contains("no member"), "{name}: {why}");
+    }
+}
+
+/// The `zip` crate opens no zip with fewer members than its end says.
+#[test]
+fn a_zip_with_fewer_members_than_its_end_says_is_not_written() {
+    let mut bytes = Zip::of([member("a.txt", b"alpha"), member("b.txt", b"beta")]).bytes();
+    let end = bytes.len() - 22;
+    bytes[end + 8] = 3;
+    bytes[end + 10] = 3;
+    let why = written_with("pkg.zip", &bytes, add_a_file).unwrap_err();
+    assert!(why.starts_with("not opened: reading zip"), "{why}");
+}
+
 /// `cat` of two halves, or a parallel `gzip`, makes one stream of several.
 #[test]
 fn a_gzip_in_several_parts_is_read_to_its_end() {

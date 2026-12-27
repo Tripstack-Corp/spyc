@@ -69,8 +69,9 @@ the full list:
   would leave
 - names that differ only by case
 - encrypted members
-- damaged members, and data that belongs to no member, such as a second archive
-  joined to the first
+- damaged members. A `.tar` that is damaged part of the way, or cut short, is
+  listed up to that place. spyc doesn't open a damaged `.tar.gz` or `.tar.zst`.
+- data that belongs to no member, such as a second archive joined to the first
 - an index that spyc cut short because it reached its limit
 
 ## Read a member
@@ -252,7 +253,7 @@ spyc doesn't write an archive when that would lose a member. These are read-only
 - an archive with duplicate member names. Two names count as one when they lead to
   the same place, such as `a/b` and `a//b`, or a file `a` and a directory `a/`.
 - an archive with a member that spyc skipped for an unsafe path
-- an archive with a damaged member
+- an archive with a damaged member, or a tar that is cut short
 - an archive with data that belongs to no member, such as a second archive joined
   to it or the signature of an `.apk`
 - an archive with more members than `[archive] max_entries`
