@@ -5,12 +5,19 @@
 //!
 //! Nothing is saved, asked or let go before the wait is over, so giving it up
 //! (`Esc`, `^c`) changes nothing. The loop runs on meanwhile: a tab opened or
-//! restarted then is waited for too, one closed no more, and one whose start
-//! fails holds up nothing once its tab reads as ended. Each pass of the loop
-//! looks again ([`App::settle_start_wait`]), after the landings that may have
-//! ended the wait, and then asks for the `^d` or `:upgrade` as if it had just
-//! been typed, so every other check is made as things then stand. A question
-//! on the screen is answered first: a `:q`'s, whose `y` ends spyc as ever.
+//! restarted then is waited for too, and one whose start fails holds up nothing
+//! once its tab reads as ended. Each pass of the loop looks again
+//! ([`App::settle_start_wait`]), after the landings that may have ended the
+//! wait, and then asks for the `^d` or `:upgrade` as if it had just been typed,
+//! so every other check is made as things then stand. A question on the screen
+//! is answered first: a `:q`'s, whose `y` ends spyc as ever. It goes on so only
+//! for a user who did nothing meanwhile (`at_work`).
+//!
+//! The start of a tab, `!` command or task closed meanwhile is waited for too,
+//! here, where the wait can be given up: spyc never leaves with a start going
+//! that nothing names. Such a start gives up at its next look, and what it
+//! began is ended. An open editor is refused for at once: no wait saves its
+//! words.
 //!
 //! The wait has an end, so that a start that never lands can't hold a `^d` for
 //! good, and the clock decides nothing but that: spyc stays, says what it
@@ -19,19 +26,20 @@
 //! answered as it would have been at first.
 //!
 //! An `:upgrade` in spyc's own jar waits only for what is still being taken
-//! back ([`App::still_taken_back`]): the image it becomes takes the jars of
-//! those only starting.
+//! back ([`App::still_taken_back`]), and for a closed tab's start: the image it
+//! becomes takes the jars of those only starting.
 
 use std::sync::mpsc::Sender;
 use std::time::Instant;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::KeyEvent;
 
 use super::super::pane_starts::store_wait::STORE_NOTICE_AFTER;
 use super::super::route::InputSink;
 use super::super::run::RunCtx;
 use super::super::scheduler::Deadline;
 use super::super::{App, Mode};
+use super::at_work::stops;
 use super::{Leaving, Unjarred};
 use crate::mcp_cmd::{McpCommand, McpResponse};
 
@@ -44,13 +52,44 @@ pub(in crate::app) struct StartWait {
     held: Vec<Held>,
 }
 
+/// A start that holds up what waits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum HeldUp {
+    /// `the tab X`, `the capture X` or `task N`, its jar starting.
+    Starting(String),
+    /// The same, its jar being taken back.
+    TakenBack(String),
+    /// `a closed tab` or `a closed capture`, its start not ended yet.
+    Closed(&'static str),
+}
+
+impl HeldUp {
+    /// What is waited for, in words.
+    fn said(&self) -> String {
+        match self {
+            Self::Starting(what) => format!("{what}'s jar to start"),
+            Self::TakenBack(what) => format!("{what} to be taken back from its jar"),
+            Self::Closed(what) => format!("{what}'s start to end"),
+        }
+    }
+
+    /// What helps `leaving` once it has taken this long. A closed tab's start
+    /// ends at its own next look, for a `:q` as for a `^d`.
+    fn helps(&self, leaving: Leaving) -> String {
+        let key = leaving.key();
+        match self {
+            Self::Starting(_) | Self::TakenBack(_) => format!("close it, then {key}"),
+            Self::Closed(_) => format!("{key} waits for it again"),
+        }
+    }
+}
+
 /// The user's `^d` or `:upgrade`, waiting.
 struct Asked {
     leaving: Leaving,
     /// When spyc stops waiting.
     until: Instant,
-    /// What it waits for, in words.
-    what: String,
+    what: HeldUp,
 }
 
 /// Another spyc's request, its answer waiting.
@@ -59,8 +98,9 @@ struct Held {
     reply: Sender<McpResponse>,
     /// When it is answered whatever is still starting.
     until: Instant,
-    /// What it waits for, in words.
-    what: String,
+    what: HeldUp,
+    /// How much the user had done here when it came.
+    typed: u64,
 }
 
 /// Who sent `request`, for the prompt row and the log.
@@ -73,13 +113,14 @@ const fn asker(request: &McpCommand) -> &'static str {
 
 impl App {
     /// Whether `leaving` waits for a start under way, which it then does until
-    /// it goes on by itself. Asked again meanwhile, it changes nothing, but an
-    /// `:upgrade` takes a `^d`'s place.
+    /// it goes on by itself. Asked again meanwhile, it goes on for a user who
+    /// had done something since, and an `:upgrade` takes a `^d`'s place.
     pub(super) fn waits_for_starts(&mut self, leaving: Leaving) -> bool {
         let Some(what) = self.held_up_by(leaving) else {
             self.start_wait().asked = None;
             return false;
         };
+        self.asks_now();
         if let Some(asked) = &mut self.start_wait().asked {
             if leaving == Leaving::Upgrade {
                 asked.leaving = leaving;
@@ -88,8 +129,9 @@ impl App {
         }
         // What was said before it isn't the wait's.
         self.state.flash = None;
+        let (verb, waits) = (leaving.verb(), what.said());
         self.state
-            .note_event(&format!("{}: waiting for {what}", leaving.verb()));
+            .note_event(&format!("{verb}: waiting for {waits}"));
         self.start_wait().asked = Some(Asked {
             leaving,
             until: Instant::now() + STORE_NOTICE_AFTER,
@@ -113,12 +155,14 @@ impl App {
         };
         let asker = asker(&request);
         self.state
-            .note_event(&format!("{asker}: waiting for {what}"));
+            .note_event(&format!("{asker}: waiting for {}", what.said()));
+        let typed = self.typed_so_far();
         self.start_wait().held.push(Held {
             request,
             reply,
             until: Instant::now() + at_most,
             what,
+            typed,
         });
         None
     }
@@ -127,37 +171,62 @@ impl App {
         &mut self.runtime.handover_state.start_wait
     }
 
-    /// What is still starting that `leaving` waits for; `None` when nothing
-    /// is, or when a program outside a jar refuses it, which no wait changes.
-    fn held_up_by(&mut self, leaving: Leaving) -> Option<String> {
+    /// What `leaving` waits for; `None` when nothing is starting, or when what
+    /// would end with spyc refuses it, which no wait changes.
+    fn held_up_by(&mut self, leaving: Leaving) -> Option<HeldUp> {
         self.state.session_name.as_ref()?;
-        if self.ends_in_place().is_some() {
+        if self.ends_in_place().is_some() || self.open_in_front().is_some() {
             return None;
         }
-        if leaving == Leaving::Upgrade && self.runtime.own_jar.is_some() {
-            return (self.still_taken_back())
+        self.start_under_way(leaving)
+    }
+
+    /// The start under way that holds `leaving` up, whatever else refuses it.
+    fn start_under_way(&mut self, leaving: Leaving) -> Option<HeldUp> {
+        let what = if leaving == Leaving::Upgrade && self.runtime.own_jar.is_some() {
+            (self.still_taken_back())
                 .or_else(|| self.landed_unended())
-                .map(|what| format!("{what} to be taken back from its jar"));
-        }
+                .map(HeldUp::TakenBack)
+        } else {
+            self.starting_now()
+        };
+        what.or_else(|| self.closed_start().map(HeldUp::Closed))
+    }
+
+    /// The tab, capture or task whose jar is starting.
+    fn starting_now(&mut self) -> Option<HeldUp> {
         match self.unjarred()? {
-            Unjarred::Starting(what) => Some(format!("{what}'s jar to start")),
+            Unjarred::Starting(what) => Some(HeldUp::Starting(what)),
             Unjarred::Outside(_) | Unjarred::Unseen(_) => None,
         }
     }
 
     /// [`Self::held_up_by`], for another spyc's request.
-    fn request_held_up_by(&mut self, request: &McpCommand) -> Option<String> {
+    fn request_held_up_by(&mut self, request: &McpCommand) -> Option<HeldUp> {
         match request {
             McpCommand::Upgrade if !self.newer_install().0 => None,
             McpCommand::Upgrade => self.held_up_by(Leaving::Upgrade),
             // It is asked of a session by its jar, named or not.
-            McpCommand::Release { .. } if self.ends_in_place().is_none() => {
-                match self.unjarred()? {
-                    Unjarred::Starting(what) => Some(format!("{what}'s jar to start")),
-                    Unjarred::Outside(_) | Unjarred::Unseen(_) => None,
-                }
+            McpCommand::Release { .. }
+                if self.ends_in_place().is_none() && self.open_in_front().is_none() =>
+            {
+                self.start_under_way(Leaving::Detach)
             }
             _ => None,
+        }
+    }
+
+    /// `what`, no longer waited for, as it now stands.
+    fn over(&mut self, what: &HeldUp) -> String {
+        match what {
+            HeldUp::Starting(what) if self.runs_in_a_jar(what) => format!("{what} has started"),
+            HeldUp::TakenBack(what) if self.runs_in_a_jar(what) => {
+                format!("{what} is taken back")
+            }
+            HeldUp::Starting(what) | HeldUp::TakenBack(what) => {
+                format!("{what} isn't starting any more")
+            }
+            HeldUp::Closed(what) => format!("{what}'s start has ended"),
         }
     }
 
@@ -165,7 +234,7 @@ impl App {
     /// at its end; arms the wake for that end while anything waits. Whether
     /// there is anything to draw.
     pub(in crate::app) fn settle_start_wait(&mut self, now: Instant, ctx: &mut RunCtx) -> bool {
-        let drawn = self.settle_asked(now) | self.settle_held(now);
+        let drawn = self.settle_asked(now) | self.settle_held(now) | self.say_why_it_stayed();
         match self.start_wait_end() {
             Some(end) => ctx.scheduler.arm(Deadline::StartWait, end),
             None => ctx.scheduler.disarm(Deadline::StartWait),
@@ -185,32 +254,30 @@ impl App {
         let Some(leaving) = self.start_wait().asked.as_ref().map(|a| a.leaving) else {
             return false;
         };
-        let what = self.held_up_by(leaving);
+        let what = self.start_under_way(leaving);
         let answers_first =
             !matches!(self.state.mode, Mode::Normal) || self.runtime.handover_state.held();
-        if what.is_none() && !answers_first {
-            self.start_wait().asked = None;
-            match leaving {
-                Leaving::Detach => self.detach(),
-                Leaving::Upgrade => self.runtime.upgrade_pending = true,
-            }
-            return true;
+        // An input read and not yet taken may say the user is at work.
+        if what.is_none() && !answers_first && !self.input_waits() {
+            return self.starts_are_over(leaving);
         }
-        let wait = self.start_wait();
-        let Some(asked) = wait.asked.as_mut() else {
-            return false;
-        };
-        if now >= asked.until {
-            wait.asked = None;
+        let ended = (self.start_wait().asked.as_ref()).is_some_and(|a| now >= a.until);
+        if ended {
+            self.start_wait().asked = None;
             let (verb, secs) = (leaving.verb(), STORE_NOTICE_AFTER.as_secs());
             self.state.flash_error(match what {
                 Some(what) => format!(
-                    "{verb}: waited {secs} s for {what}; spyc stays: ask again, or close it first"
+                    "{verb}: waited {secs} s for {}; spyc stays: {}",
+                    what.said(),
+                    what.helps(leaving)
                 ),
                 None => format!("{verb}: waited {secs} s, a question open; spyc stays: ask again"),
             });
             return true;
         }
+        let Some(asked) = self.start_wait().asked.as_mut() else {
+            return false;
+        };
         match what {
             Some(what) if what != asked.what => {
                 asked.what = what;
@@ -220,15 +287,57 @@ impl App {
         }
     }
 
-    /// [`Self::settle_start_wait`], for other spycs' requests.
+    /// Nothing holds the user's `leaving` up any more: it goes on, or for a
+    /// user at work spyc stays and says so.
+    fn starts_are_over(&mut self, leaving: Leaving) -> bool {
+        let Some(asked) = self.start_wait().asked.take() else {
+            return false;
+        };
+        let over = self.over(&asked.what);
+        if self.at_work() {
+            self.stays_at_work(leaving, &over);
+            return true;
+        }
+        match leaving {
+            Leaving::Detach => {
+                self.detach_unless_held_up();
+                if self.runtime.handover_state.asked {
+                    self.begun_by_the_wait(leaving, over);
+                } else if let Mode::Prompting(question) = &mut self.state.mode {
+                    // It came by itself: a key typed ahead isn't its answer.
+                    question.hold_until_drawn();
+                }
+            }
+            Leaving::Upgrade => {
+                self.runtime.upgrade_pending = true;
+                self.begun_by_the_wait(leaving, over);
+            }
+        }
+        true
+    }
+
+    /// [`Self::settle_start_wait`], for other spycs' requests. One is granted
+    /// only with nothing typed here since it came, taken yet or not.
     fn settle_held(&mut self, now: Instant) -> bool {
         let mut drawn = false;
         for mut held in std::mem::take(&mut self.start_wait().held) {
+            let waits = now < held.until && !self.state.should_quit;
             match self.request_held_up_by(&held.request) {
-                Some(what) if now < held.until && !self.state.should_quit => {
+                Some(what) if waits => {
                     drawn |= what != held.what;
                     held.what = what;
                     self.start_wait().held.push(held);
+                }
+                None if waits && self.input_waits() => self.start_wait().held.push(held),
+                None if waits && self.typed_since(held.typed) => {
+                    drawn = true;
+                    let (asker, over) = (asker(&held.request), self.over(&held.what));
+                    let _ = held.reply.send(McpResponse::Error {
+                        message: "its user is at work there, so it stays: ask again".into(),
+                    });
+                    self.stays_saying(format!(
+                        "{asker}: you're at work, so spyc keeps its session: {over}"
+                    ));
                 }
                 _ => {
                     drawn = true;
@@ -256,16 +365,11 @@ impl App {
     /// the user's own `^d` or `:upgrade` from the pane too, where it then
     /// doesn't reach the program. A prompt, a pager, a menu and a chord begun
     /// keep theirs.
-    pub(super) fn gives_up_start_wait(&mut self, key: &KeyEvent) -> bool {
-        let gives_up = match key.code {
-            KeyCode::Esc => key.modifiers.is_empty(),
-            KeyCode::Char('c') => key.modifiers == KeyModifiers::CONTROL,
-            _ => false,
-        };
+    pub(in crate::app) fn gives_up_start_wait(&mut self, key: &KeyEvent) -> bool {
+        let begun = self.a_wait_began_it() && !self.runtime.handover_state.held();
         let wait = self.start_wait();
-        let asked = wait.asked.is_some();
-        if !gives_up
-            || key.kind == KeyEventKind::Release
+        let asked = wait.asked.is_some() || begun;
+        if !stops(key)
             || (!asked && wait.held.is_empty())
             || self.state.resolver.pending_display().is_some()
         {
@@ -276,8 +380,10 @@ impl App {
             InputSink::BottomPane | InputSink::PaneExitedFlash if asked => {}
             _ => return false,
         }
-        let said = if let Some(asked) = self.start_wait().asked.take() {
-            format!("{}: stopped waiting; spyc stays", asked.leaving.verb())
+        let waited = (self.start_wait().asked.take().map(|asked| asked.leaving))
+            .or_else(|| self.call_off().map(|(leaving, _)| leaving));
+        let said = if let Some(leaving) = waited {
+            format!("{}: stopped waiting; spyc stays", leaving.verb())
         } else {
             for held in std::mem::take(&mut self.start_wait().held) {
                 let _ = held.reply.send(McpResponse::Error {
@@ -295,13 +401,19 @@ impl App {
     pub(in crate::app) fn start_wait_notice(&self) -> Option<String> {
         let wait = &self.runtime.handover_state.start_wait;
         if let Some(asked) = &wait.asked {
-            let verb = asked.leaving.verb();
-            return Some(format!("{verb} (Esc stops): waiting for {}", asked.what));
+            let (verb, what) = (asked.leaving.verb(), asked.what.said());
+            return Some(if self.at_work() {
+                let key = asked.leaving.key();
+                format!("{verb} (Esc stops, {key} asks again): waiting for {what}")
+            } else {
+                format!("{verb} (Esc stops): waiting for {what}")
+            });
         }
         let Held { request, what, .. } = wait.held.first()?;
         let asker = asker(request);
         Some(format!(
-            "{asker} (Esc in the list refuses): waiting for {what}"
+            "{asker} (Esc in the list refuses): waiting for {}",
+            what.said()
         ))
     }
 }

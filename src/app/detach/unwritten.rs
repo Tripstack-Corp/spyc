@@ -26,6 +26,14 @@ impl Leaving {
             Self::Upgrade => "upgrade",
         }
     }
+
+    /// What the user types for it.
+    pub(super) const fn key(self) -> &'static str {
+        match self {
+            Self::Detach => "^d",
+            Self::Upgrade => ":upgrade",
+        }
+    }
 }
 
 impl App {

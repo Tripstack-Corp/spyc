@@ -711,8 +711,8 @@ impl App {
         })
     }
 
-    /// What quitting would lose: unwritten archive changes, else the
-    /// processes it ends.
+    /// What quitting would lose: unwritten archive changes, else what is open
+    /// in an editor, then the processes it ends.
     fn what_quitting_loses(&mut self) -> Option<String> {
         let running_panes: usize = self
             .runtime
@@ -720,14 +720,18 @@ impl App {
             .map(|(_, tabs)| tabs.tabs().iter().filter(|e| !e.pane.is_closed()).count())
             .sum();
         let running = running_panes + self.runtime.background_tasks.running_count();
-        self.ask_about_unwritten().or_else(|| {
-            (running > 0).then(|| {
-                format!(
-                    "{running} running process{}",
-                    if running == 1 { "" } else { "es" }
-                )
+        let running = (running > 0).then(|| {
+            format!(
+                "{running} running process{}",
+                if running == 1 { "" } else { "es" }
+            )
+        });
+        self.ask_about_unwritten()
+            .or_else(|| match (self.what_is_open_in_front(), running) {
+                (Some(open), Some(running)) => Some(format!("{open} is still open; {running}")),
+                (Some(open), None) => Some(format!("{open} is still open")),
+                (None, running) => running,
             })
-        })
     }
 
     /// `Q` and `ZZ`: the first press arms a 2-second window and flashes what

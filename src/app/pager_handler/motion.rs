@@ -218,7 +218,7 @@ impl App {
                     self.view.needs_full_repaint = true;
                     // Routes to the focused column's overlay slot (`b` gets its
                     // own), auto-dismiss on exit, focus the editor.
-                    self.spawn_top_overlay(&cmd);
+                    self.spawn_top_overlay(&cmd, &src);
                     return Vec::new();
                 }
 

@@ -30,3 +30,25 @@ fn start_held_leaves_a_tab_whose_program_may_still_run_and_counts_it() {
         );
     });
 }
+
+/// A detached tab, nothing of it running here, holds no `^d` up.
+#[test]
+fn a_detached_tab_holds_no_detach_up() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        let (_first, _socket, other) = detached_for_another(&mut app, dir.path());
+        app.state.session_name = Some("ANISE".into());
+        app.detach();
+        let (asked, row, said) = (
+            app.runtime.handover_state.asked,
+            app.start_wait_notice(),
+            app.flash_text().map(str::to_owned),
+        );
+        drop(other);
+        assert!(
+            asked && row.is_none(),
+            "asked {asked}, row {row:?}, said {said:?}"
+        );
+    });
+}

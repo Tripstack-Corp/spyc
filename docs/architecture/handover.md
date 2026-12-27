@@ -235,7 +235,13 @@ another name. A jar that never answers is waited for with no time limit:
 after a few seconds `^d` says so, and `^d` again ends the start's own jar by
 its pid. Read from a clock instead, a slow welcome, or a jar that bound and
 died before its welcome, was called another session's, and `^d` renamed away
-for nothing. Every start in a sessions
+for nothing. For a `^d` that waited for a tab (`app/detach/at_work.rs`), input
+read while that jar starts is kept and ends the start the same way. Its jar
+running, the worker asks the loop before it lets go of it
+(`StartNotes::keeps`), and the loop looks for input and leaves in one step: no
+later look could end a jar whose spyc had begun to take tabs. Ended then, the
+start returns once the spyc in that jar has gone, so the save this one makes
+next is the last. Every start in a sessions
 directory holds `starting.lock`, a `flock`, from its look at the
 name until then. Two `^d` under one name at once each found the name free,
 each saved its token over the other's, and each took the jar that bound first

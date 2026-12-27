@@ -121,6 +121,15 @@ impl App {
         }
     }
 
+    /// Whether a start is under way whose tab has closed, or was restarted.
+    pub(in crate::app) fn a_closed_tab_starts(&self) -> bool {
+        let starting = (self.runtime.every_tab_set())
+            .flat_map(|(_, tabs)| tabs.tabs())
+            .filter(|e| e.pane.starting())
+            .count();
+        self.runtime.pane_starts.awaited() > starting
+    }
+
     /// End, off the loop, what every tab closed while it started has started:
     /// a handover's, which leaves an open tab's start as it is. The wait is
     /// the start's own, as [`Self::end_starts_in_flight`]'s is.

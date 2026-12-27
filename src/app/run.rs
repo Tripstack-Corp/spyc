@@ -105,6 +105,9 @@ pub struct RunCtx {
     pub(super) draw: Draw,
     /// The input that ended a burst (`burst.rs`), the next to be taken.
     next_input: Option<Event>,
+    /// Input kept while a handover began (`App::take_kept_input`), taken
+    /// before any other.
+    kept_input: std::collections::VecDeque<Event>,
 }
 
 impl RunCtx {
@@ -132,6 +135,7 @@ impl RunCtx {
             question_up: None,
             draw: Draw::default(),
             next_input: None,
+            kept_input: std::collections::VecDeque::new(),
         }
     }
 
@@ -256,6 +260,7 @@ impl App {
                 Draw::first()
             },
             next_input: None,
+            kept_input: std::collections::VecDeque::new(),
         };
         self.sync_watch(&mut ctx);
         ctx
@@ -289,6 +294,13 @@ impl App {
         );
         // A window's change is no typing, and is followed as ever.
         if held && self.runtime.inputs_handled <= self.view.typed_before_program {
+            return Ok(DispatchFlow::Proceed);
+        }
+        if held
+            && let Ok(Message::Input(ev)) = &effective
+            && self.keeps_input(ev)
+        {
+            ctx.draw.mark(2);
             return Ok(DispatchFlow::Proceed);
         }
         let key = match &effective {
@@ -533,11 +545,14 @@ impl App {
         self.close_event_log();
     }
 
-    /// How the loop ends on a quit, `None` without one. A quit after
+    /// How the loop ends on a quit, `None` without one. A handover that a wait
+    /// began looks here, last, for anything typed (`detach::at_work`). A quit after
     /// `spyc/release` lets the released jars go here, while the run's
     /// standard error is still its log, or keeps them and runs on when the
     /// answer wasn't written (#1943).
     fn quit_ending(&mut self) -> Option<Result<()>> {
+        self.settle_jar_that_runs();
+        self.settle_upgrade_in_place();
         if !self.state.should_quit || !self.let_released_jars_go() {
             return None;
         }
@@ -769,6 +784,7 @@ impl App {
             // here would leave a keystroke's drained echo unseen until the
             // next message. One held for its pace is a deadline (`pace.rs`).
             let wait = ctx.wait(wait_now);
+            ctx.kept_input.extend(self.take_kept_input());
             let recvd = ctx.receive(&msg_rx, wait);
 
             // Having received, *coalesce* — buffer the burst into the pending

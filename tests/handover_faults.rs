@@ -151,6 +151,9 @@ mod release;
 #[path = "handover_faults/ended_tab.rs"]
 mod ended_tab;
 
+#[path = "handover_faults/refute_wait.rs"]
+mod refute_wait;
+
 /// How long one look for an event waits before the wait's patience is told.
 const READ_POLL: Duration = Duration::from_millis(200);
 

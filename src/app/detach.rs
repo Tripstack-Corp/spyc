@@ -4,7 +4,8 @@
 //! session as no running spyc's, synced (`prepare_handover`), and starts the
 //! session's own jar, with a spyc running there at once told this spyc's pid,
 //! on a worker so the loop runs on (`apply_handover_starts` takes its answer).
-//! Meanwhile keys are dropped and nothing saves the session again
+//! Meanwhile keys are dropped, or for a `^d` that waited for a tab kept and
+//! spyc stays (`at_work`), and nothing saves the session again
 //! (`session_out_of_hand`), so the session the new spyc restores is the one
 //! saved. When either fails it stays, and says why. Only then does it leave the
 //! loop, end each jar's connection as a crash would, and end, naming the
@@ -32,12 +33,14 @@
 
 mod adopted_name;
 mod argv;
+mod at_work;
 mod start_wait;
 mod unjarred;
 mod unread;
 mod unwritten;
 pub(super) use argv::handover_argv;
 use argv::{HANDED_OVER_BY, HANDED_OVER_SESSION};
+pub(super) use at_work::AtWork;
 pub(super) use start_wait::StartWait;
 pub(super) use unjarred::Unjarred;
 #[cfg(test)]
@@ -56,6 +59,7 @@ use crate::Tui;
 use crate::handover_fault::{self, Point};
 use crate::pane::jar::session::Program;
 use crate::ui::color_depth::handed_on_env;
+use at_work::JarRuns;
 use start_notes::HandoverNotes;
 
 /// A handover, left for `lib.rs` once the loop ends: the session is saved
@@ -95,7 +99,17 @@ pub(super) struct HandoverStart {
     name: String,
     exe: std::path::PathBuf,
     saved: SavedReleased,
-    started: Result<(), Refused>,
+    started: Result<Started, Refused>,
+}
+
+/// How far `^d`'s session jar is.
+#[derive(Debug)]
+pub(super) enum Started {
+    /// It runs, and its worker, which can still end it, waits for this word
+    /// to let go of it: a `^d` a wait began (`at_work`).
+    Asks(std::sync::Arc<std::sync::atomic::AtomicBool>),
+    /// It runs, its spyc waiting for this one's jars.
+    Runs,
 }
 
 /// Why `^d`'s session jar didn't start.
@@ -143,6 +157,13 @@ impl App {
             self.runtime.detach_pending = true;
             return;
         }
+        // The user's own, whatever a wait had begun.
+        let _ = self.call_off();
+        self.detach_unless_held_up();
+    }
+
+    /// [`Self::detach`] in a plain spyc, asked now or as a wait for it ends.
+    fn detach_unless_held_up(&mut self) {
         if self.waits_for_starts(Leaving::Detach) {
             return;
         }
@@ -177,7 +198,11 @@ impl App {
 
     /// Start the handover a `^d` asked the loop for, whether one did. Looked at
     /// again first: a key the loop read since may have opened a tab.
+    /// For one a wait began, an input not yet taken is taken first.
     pub(super) fn settle_asked_handover(&mut self) -> bool {
+        if self.a_wait_began_it() && self.input_waits() {
+            return false;
+        }
         let asked = std::mem::take(&mut self.runtime.handover_state.asked);
         if asked && self.may_hand_over() {
             self.prepare_handover();
@@ -190,6 +215,9 @@ impl App {
     /// Why `^d` in a plain spyc would be refused, when it would. What is still
     /// starting is waited for instead ([`Self::waits_for_starts`]).
     fn handover_refusal(&mut self) -> Option<String> {
+        if let Some(open) = self.open_in_front() {
+            return Some(format!("can't detach: {open}"));
+        }
         if let Some(what) = self.ends_in_place() {
             return Some(format!(
                 "can't detach: {}",
@@ -282,6 +310,7 @@ impl App {
         let notes = HandoverNotes {
             waits,
             stop: std::sync::Arc::clone(&self.runtime.handover_state.stop),
+            asks: (self.a_wait_began_it()).then(|| (name.clone(), exe.clone(), saved.clone())),
         };
         super::landing::spawn_worker(
             results,
@@ -296,7 +325,7 @@ impl App {
                     size,
                     notes,
                 )
-                .map(drop)
+                .map(|_| Started::Runs)
                 .map_err(|e| {
                     if e.is::<crate::pane::jar::session::NameTaken>() {
                         Refused::NameTaken
@@ -355,6 +384,11 @@ impl App {
                 saved,
                 started,
             } = match landed {
+                // Its worker's last word, the loop leaving already.
+                Progress::Done(HandoverStart {
+                    started: Ok(Started::Runs),
+                    ..
+                }) if self.runtime.handover_state.handover.is_some() => continue,
                 Progress::Done(start) => start,
                 Progress::Waiting => {
                     self.note_handover_waiting();
@@ -365,16 +399,27 @@ impl App {
                     continue;
                 }
             };
+            let handover = Handover {
+                name: name.clone(),
+                in_place: false,
+                exe,
+                saved,
+            };
+            if let Ok(Started::Asks(go)) = started {
+                self.jar_runs(JarRuns { handover, go });
+                continue;
+            }
             self.runtime.handover_state.starting = false;
             self.runtime.handover_state.spent_ctrl_d |=
                 std::mem::take(&mut self.runtime.handover_state.slow);
             self.state.clear_progress_flash();
             match started {
-                Ok(()) => {}
+                Ok(_) => self.leave_for(handover),
                 // A session goes by a name once its jar is bound there
                 // (#1742): another's was, so this one takes another.
                 Err(Refused::NameTaken)
-                    if self.runtime.handover_state.names_taken + 1 < NAME_TRIES =>
+                    if self.runtime.handover_state.names_taken + 1 < NAME_TRIES
+                        && !self.typed_as_it_started() =>
                 {
                     self.runtime.handover_state.names_taken += 1;
                     self.runtime
@@ -384,7 +429,6 @@ impl App {
                     self.back_event_log();
                     self.take_unbound_name(&name);
                     self.prepare_handover();
-                    continue;
                 }
                 Err(why) => {
                     let why = match why {
@@ -392,21 +436,21 @@ impl App {
                         Refused::Failed(why) => why,
                     };
                     self.handover_stays(&anyhow::anyhow!("{why}"));
-                    continue;
                 }
             }
-            self.runtime.handover_state.names_taken = 0;
-            self.runtime.handover_state.first_name = None;
-            self.runtime.released = true;
-            self.runtime.handover_state.handover = Some(Handover {
-                name,
-                in_place: false,
-                exe,
-                saved,
-            });
-            self.state.should_quit = true;
         }
         drawn
+    }
+
+    /// Leave the loop for `handover`, its session's own jar running.
+    fn leave_for(&mut self, handover: Handover) {
+        let state = &mut self.runtime.handover_state;
+        state.starting = false;
+        state.names_taken = 0;
+        state.first_name = None;
+        state.handover = Some(handover);
+        self.runtime.released = true;
+        self.state.should_quit = true;
     }
 
     /// An MCP call refused while a `^d`'s or a `:detach`'s session jar
@@ -464,6 +508,14 @@ impl App {
     /// every jar still its own and sent nothing, and the loop runs on, so a
     /// later quit or save is this spyc's own.
     fn keep_released(&mut self, why: &str) {
+        self.stay_after_all();
+        let unsaved = self.say_unsaved().map_or_default(|why| format!("; {why}"));
+        self.say_release_unconfirmed(why, &unsaved);
+    }
+
+    /// A session saved as let go, nothing of it let go yet, is this spyc's
+    /// again, and the loop runs on.
+    fn stay_after_all(&mut self) {
         let _step = crate::handover_fault::step();
         self.runtime.released = false;
         self.state.should_quit = false;
@@ -472,8 +524,6 @@ impl App {
         crate::mcp::leaving_for_upgrade(false);
         self.autosave_now();
         handover_fault::reached(Point::ReleaseKept);
-        let unsaved = self.say_unsaved().map_or_default(|why| format!("; {why}"));
-        self.say_release_unconfirmed(why, &unsaved);
     }
 
     /// Say that `spyc/release`'s handover wasn't confirmed, and why, with
@@ -500,6 +550,9 @@ impl App {
         }
         self.keep_session();
         let unsaved = self.say_unsaved().map_or_default(|why| format!("; {why}"));
+        if self.stays_after_the_wait(&unsaved) {
+            return;
+        }
         self.state
             .flash_error(format!("{}{unsaved}", refused_detach(e)));
     }
@@ -704,6 +757,7 @@ impl App {
             self.upgrade();
         }
         let handover = self.settle_asked_handover();
+        self.forget_what_ended();
         let settled = upgrade || handover;
         if !std::mem::take(&mut self.runtime.detach_pending) {
             return settled;
@@ -719,116 +773,6 @@ impl App {
                 .flash_error(format!("detach: the terminal's reset: {e:#}"));
         }
         true
-    }
-
-    /// Whether another session's jar is bound at `name`, or may be, in the
-    /// sessions directory: a session goes by a name once its jar is bound
-    /// there (#1742).
-    pub(super) fn name_bound_elsewhere(&self, name: &str) -> bool {
-        let own = self
-            .runtime
-            .own_jar
-            .as_ref()
-            .map(|j| j.address().to_string());
-        self.runtime
-            .sessions_dir
-            .as_deref()
-            .is_some_and(|s| crate::pane::jar::attach::named_elsewhere(s, name, own.as_deref()))
-    }
-
-    /// Have the session go by a name no other session's jar is bound at, in
-    /// place of `taken`, which one is, and say so: two sessions never go by
-    /// one name (#1742, #1743). The name it takes.
-    pub(super) fn take_unbound_name(&mut self, taken: &str) -> String {
-        let saved = crate::state::sessions::names_saved(self.state.session_id);
-        // A `^d`'s try writes the session's history to the name's log, which
-        // must be no other session's. One another session binds in a race
-        // still gets it: only a starter that skips the start lock can.
-        let logs = crate::state::state_root().map(|root| root.join("events"));
-        let logged = |n: &str| {
-            logs.as_deref()
-                .and_then(|dir| crate::state::event_log::file_for(dir, n))
-                .is_some_and(|log| log.symlink_metadata().is_ok())
-        };
-        let hold = super::bootstrap::draw_name(|n| {
-            n != taken && !saved.contains(n) && !logged(n) && !self.name_bound_elsewhere(n)
-        });
-        let name = hold.name().to_string();
-        self.runtime.handover_state.name_hold = Some(hold);
-        // A `^d` trying names tells the log itself.
-        if self.runtime.handover_state.first_name.is_none() {
-            self.leave_event_log(taken);
-        }
-        let said = format!("{taken} is another session's; this one goes by {name}");
-        self.state.flash_info(said);
-        self.state.session_name = Some(name.clone());
-        name
-    }
-
-    /// Whether a saved session no spyc runs goes by `name`, this one's own
-    /// save aside: `spyc -r` restores it under that name (#1743).
-    fn name_saved_elsewhere(&self, name: &str) -> bool {
-        let sessions = self
-            .runtime
-            .sessions_dir
-            .clone()
-            .unwrap_or_else(crate::pane::jar::place::this_users_sessions);
-        let own = self
-            .runtime
-            .own_jar
-            .as_ref()
-            .map(|j| j.socket().to_path_buf());
-        crate::state::sessions::load_manifests().iter().any(|m| {
-            m.name == name
-                && Some(m.id) != self.state.session_id
-                && !m.running_in(&sessions, own.as_deref())
-        })
-    }
-
-    /// Have the session go by `name`, already normalized. A name its jar's
-    /// socket couldn't be bound at is refused here, as it's given: a session
-    /// renamed in its own jar keeps its address, but its name is the address
-    /// of the next jar it starts, after `spyc -r`.
-    pub(super) fn name_session(&mut self, name: String) {
-        if self.state.session_name.as_ref() == Some(&name) {
-            self.state.flash_info(format!("session name: {name}"));
-            return;
-        }
-        let own = self
-            .runtime
-            .own_jar
-            .as_ref()
-            .map(|j| j.address().to_string());
-        if let Some(sessions) = &self.runtime.sessions_dir
-            && let Err(e) = crate::pane::jar::session::socket_in(sessions, &name)
-        {
-            self.state.flash_error(format!("name: {e:#}"));
-            return;
-        }
-        if let Some(sessions) = &self.runtime.sessions_dir
-            && crate::pane::jar::attach::named_elsewhere(sessions, &name, own.as_deref())
-        {
-            self.state.flash_error(format!(
-                "name: another session goes by {name}; `spyc attach {name}` reaches it"
-            ));
-            return;
-        }
-        if self.name_saved_elsewhere(&name) {
-            self.state.flash_error(format!(
-                "name: a saved session goes by {name}; `spyc -r` restores it under that name"
-            ));
-            return;
-        }
-        if let Some(jar) = self.runtime.own_jar.as_mut()
-            && let Err(e) = jar.rename(&name)
-        {
-            self.state.flash_error(format!("name: {e:#}"));
-            return;
-        }
-        self.state.flash_info(format!("session name: {name}"));
-        self.join_event_log();
-        self.state.session_name = Some(name);
-        self.state.keeps_session = true;
     }
 
     /// spyc in its own jar, at the loop's start: hear the jar, and restore the

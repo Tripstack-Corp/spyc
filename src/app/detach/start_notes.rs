@@ -7,13 +7,19 @@
 
 use super::super::App;
 use super::super::landing::Progress;
-use super::HandoverStart;
+use super::{HandoverStart, SavedReleased, Started};
+
+/// How often a worker whose jar runs looks for the loop's word.
+const ASKS_AGAIN: std::time::Duration = std::time::Duration::from_millis(5);
 
 /// What `^d`'s session jar's start tells the loop while it waits, and the
 /// stop the loop sets when the user stops waiting (`^d` again).
 pub(super) struct HandoverNotes {
     pub(super) waits: crate::fs::WakingSender<Progress<HandoverStart>>,
     pub(super) stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The handover's name, binary and save, for one the loop is asked about
+    /// once its jar runs ([`Started::Asks`]).
+    pub(super) asks: Option<(String, std::path::PathBuf, SavedReleased)>,
 }
 
 impl crate::pane::jar::session::StartNotes for HandoverNotes {
@@ -25,6 +31,26 @@ impl crate::pane::jar::session::StartNotes for HandoverNotes {
     }
     fn stopped(&mut self) -> bool {
         self.stop.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn keeps(&mut self) -> bool {
+        let Some((name, exe, saved)) = self.asks.take() else {
+            return true;
+        };
+        let go = std::sync::Arc::<std::sync::atomic::AtomicBool>::default();
+        let _ = self.waits.send(Progress::Done(HandoverStart {
+            name,
+            exe,
+            saved,
+            started: Ok(Started::Asks(std::sync::Arc::clone(&go))),
+        }));
+        // The loop answers at the top of its next pass, whatever it finds.
+        while !go.load(std::sync::atomic::Ordering::SeqCst) {
+            if self.stopped() {
+                return false;
+            }
+            std::thread::sleep(ASKS_AGAIN);
+        }
+        true
     }
 }
 
@@ -57,7 +83,7 @@ impl App {
                     "detach: that wait has ended, so ^d did nothing; ^d again detaches spyc",
                 );
             }
-            return spent || key.is_some_and(|key| self.gives_up_start_wait(key));
+            return spent || self.takes_for_the_wait(key);
         }
         if self.runtime.handover_state.moving {
             self.drop_key_while_moving(ctrl_d);

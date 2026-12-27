@@ -9,7 +9,7 @@ use super::*;
 
 /// What spyc draws while a `^d` waits for a tab whose jar is still starting,
 /// words run together: each startup tab runs `sh`.
-const WAITS: &str = "detach(Escstops):waitingforthetabsh'sjartostart";
+pub const WAITS: &str = "detach(Escstops):waitingforthetabsh'sjartostart";
 
 /// What spyc drew after its first `at` bytes (`seen`, all it drew), words
 /// run together.
@@ -29,7 +29,7 @@ fn tabs_started(world: &World, pid: i32) -> usize {
 /// A plain spyc running [`TABS`] startup tabs, one of whose starts stands at
 /// `tab.jar-started` (`landing`, its FIFO): the spyc, the gate that holds
 /// the start there, and every jar with its program.
-fn one_tab_starting(world: &World, landing: &Path) -> (Spyc, Gate, Before) {
+pub fn one_tab_starting(world: &World, landing: &Path) -> (Spyc, Gate, Before) {
     one_tab_starting_in(world, landing, &world.home("ha", TABS))
 }
 

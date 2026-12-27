@@ -746,7 +746,7 @@ impl App {
                         argv.join(" "),
                         crate::shell::shell_quote(&real.display().to_string())
                     );
-                    self.spawn_top_overlay(&cmd);
+                    self.spawn_top_overlay(&cmd, &real);
                     return Vec::new();
                 }
                 let mut argv = argv;

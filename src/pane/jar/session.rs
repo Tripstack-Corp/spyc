@@ -260,6 +260,7 @@ pub fn own_session() -> Option<PathBuf> {
 
 mod named;
 mod own_link;
+mod stop;
 mod terminal_file;
 
 #[cfg(all(test, target_os = "linux"))]
@@ -270,6 +271,7 @@ use named::{ended_by, locks_named};
 #[cfg(test)]
 use own_link::link;
 pub use own_link::link_own;
+use stop::{end_own, stop_own, stop_running};
 pub use terminal_file::name_terminal;
 pub(super) use terminal_file::sweep_terminals;
 
@@ -513,6 +515,11 @@ pub trait StartNotes {
     fn stopped(&mut self) -> bool {
         false
     }
+    /// The start's own jar runs: whether it is still wanted, else it is ended
+    /// as a stopped start's is.
+    fn keeps(&mut self) -> bool {
+        true
+    }
 }
 
 /// A closure is told of a wait for another start, and nothing else.
@@ -629,6 +636,9 @@ pub(super) fn start_in(
         errors,
     };
     await_own(place, &socket, name, &mut jar, &own, &mut notes)?;
+    if !notes.keeps() {
+        return Err(stop_running(&mut jar, name, place, &socket));
+    }
     unproven.its_jar_runs();
     Ok(socket)
 }
@@ -860,19 +870,6 @@ fn welcome(
             ))
         }
     })
-}
-
-/// End this start's own jar, by the pid it was spawned with, and reap it.
-fn end_own(jar: &mut spyc_jar::spawn::Child) {
-    let _ = jar.kill();
-    let _ = jar.wait();
-}
-
-/// The asker stopped waiting: end this start's own jar, and say so.
-fn stop_own(jar: &mut spyc_jar::spawn::Child, name: &str) -> anyhow::Error {
-    let pid = jar.id();
-    end_own(jar);
-    anyhow::anyhow!("stopped waiting for {name}'s jar, and ended it (pid {pid})")
 }
 
 /// `spawn`, tied to the test process, so a test's jar ends once its test

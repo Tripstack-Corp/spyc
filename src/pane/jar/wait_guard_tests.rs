@@ -45,7 +45,7 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 51] = [
+    const SHORTER: [(&str, &str, &str); 52] = [
         (
             "src/pane/jar/attach.rs",
             "TERM_GRACE",
@@ -176,6 +176,11 @@ mod checks {
             "src/pane/jar/session.rs",
             "START_POLL",
             "how often a handover looks for its session jar, not a wait",
+        ),
+        (
+            "src/pane/jar/session/stop.rs",
+            "STOP_GRACE",
+            "the program of a jar being ended, not a wait on a jar: past it the jar kills that program",
         ),
         (
             "src/pane/jar/shutdown.rs",

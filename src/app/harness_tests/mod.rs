@@ -542,6 +542,7 @@ mod codex_questions;
 mod column_state;
 mod ctrl_w;
 mod cwd_file;
+mod detach_at_work;
 mod detach_waits;
 mod disk_tree;
 mod esc_guard;

@@ -1,7 +1,8 @@
-//! The name a restored session goes by (#1743): its saved one, unless a
-//! running session's jar is bound there, when it takes another and the
-//! restore's flash says so. `session_restore.rs` calls both. And this spyc's
-//! hold on the name it goes by (`state::name_hold`), kept as the name changes.
+//! The name a session goes by, as no other does (#1742). A restored one's is
+//! its saved name, unless a running session's jar is bound there, when it takes
+//! another and the restore's flash says so (#1743). `:name`'s is refused when
+//! another session goes by it. And this spyc's hold on the name it goes by
+//! (`state::name_hold`), kept as the name changes.
 
 use crate::app::App;
 use crate::state::name_hold::NameHold;
@@ -84,5 +85,115 @@ impl App {
             ));
         }
         parts
+    }
+
+    /// Whether another session's jar is bound at `name`, or may be, in the
+    /// sessions directory: a session goes by a name once its jar is bound
+    /// there (#1742).
+    pub(in crate::app) fn name_bound_elsewhere(&self, name: &str) -> bool {
+        let own = self
+            .runtime
+            .own_jar
+            .as_ref()
+            .map(|j| j.address().to_string());
+        self.runtime
+            .sessions_dir
+            .as_deref()
+            .is_some_and(|s| crate::pane::jar::attach::named_elsewhere(s, name, own.as_deref()))
+    }
+
+    /// Have the session go by a name no other session's jar is bound at, in
+    /// place of `taken`, which one is, and say so: two sessions never go by
+    /// one name (#1742, #1743). The name it takes.
+    pub(in crate::app) fn take_unbound_name(&mut self, taken: &str) -> String {
+        let saved = crate::state::sessions::names_saved(self.state.session_id);
+        // A `^d`'s try writes the session's history to the name's log, which
+        // must be no other session's. One another session binds in a race
+        // still gets it: only a starter that skips the start lock can.
+        let logs = crate::state::state_root().map(|root| root.join("events"));
+        let logged = |n: &str| {
+            logs.as_deref()
+                .and_then(|dir| crate::state::event_log::file_for(dir, n))
+                .is_some_and(|log| log.symlink_metadata().is_ok())
+        };
+        let hold = crate::app::bootstrap::draw_name(|n| {
+            n != taken && !saved.contains(n) && !logged(n) && !self.name_bound_elsewhere(n)
+        });
+        let name = hold.name().to_string();
+        self.runtime.handover_state.name_hold = Some(hold);
+        // A `^d` trying names tells the log itself.
+        if self.runtime.handover_state.first_name.is_none() {
+            self.leave_event_log(taken);
+        }
+        let said = format!("{taken} is another session's; this one goes by {name}");
+        self.state.flash_info(said);
+        self.state.session_name = Some(name.clone());
+        name
+    }
+
+    /// Whether a saved session no spyc runs goes by `name`, this one's own
+    /// save aside: `spyc -r` restores it under that name (#1743).
+    fn name_saved_elsewhere(&self, name: &str) -> bool {
+        let sessions = self
+            .runtime
+            .sessions_dir
+            .clone()
+            .unwrap_or_else(crate::pane::jar::place::this_users_sessions);
+        let own = self
+            .runtime
+            .own_jar
+            .as_ref()
+            .map(|j| j.socket().to_path_buf());
+        crate::state::sessions::load_manifests().iter().any(|m| {
+            m.name == name
+                && Some(m.id) != self.state.session_id
+                && !m.running_in(&sessions, own.as_deref())
+        })
+    }
+
+    /// Have the session go by `name`, already normalized. A name its jar's
+    /// socket couldn't be bound at is refused here, as it's given: a session
+    /// renamed in its own jar keeps its address, but its name is the address
+    /// of the next jar it starts, after `spyc -r`.
+    pub(in crate::app) fn name_session(&mut self, name: String) {
+        if self.state.session_name.as_ref() == Some(&name) {
+            self.state.flash_info(format!("session name: {name}"));
+            return;
+        }
+        let own = self
+            .runtime
+            .own_jar
+            .as_ref()
+            .map(|j| j.address().to_string());
+        if let Some(sessions) = &self.runtime.sessions_dir
+            && let Err(e) = crate::pane::jar::session::socket_in(sessions, &name)
+        {
+            self.state.flash_error(format!("name: {e:#}"));
+            return;
+        }
+        if let Some(sessions) = &self.runtime.sessions_dir
+            && crate::pane::jar::attach::named_elsewhere(sessions, &name, own.as_deref())
+        {
+            self.state.flash_error(format!(
+                "name: another session goes by {name}; `spyc attach {name}` reaches it"
+            ));
+            return;
+        }
+        if self.name_saved_elsewhere(&name) {
+            self.state.flash_error(format!(
+                "name: a saved session goes by {name}; `spyc -r` restores it under that name"
+            ));
+            return;
+        }
+        if let Some(jar) = self.runtime.own_jar.as_mut()
+            && let Err(e) = jar.rename(&name)
+        {
+            self.state.flash_error(format!("name: {e:#}"));
+            return;
+        }
+        self.state.flash_info(format!("session name: {name}"));
+        self.join_event_log();
+        self.state.session_name = Some(name);
+        self.state.keeps_session = true;
     }
 }

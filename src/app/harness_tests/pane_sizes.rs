@@ -298,7 +298,7 @@ fn a_restored_tab_starts_at_the_size_its_split_leaves_it() {
 fn an_overlay_is_told_one_size() {
     with_tabs(|app, _| {
         app.state.active_project_mut().focus = state::Focus::FileList;
-        app.spawn_top_overlay("cat");
+        app.spawn_top_overlay("cat", std::path::Path::new("a.txt"));
         frame(app);
         let sizes = |app: &mut App| {
             let overlay = app.runtime.project_mut().top_overlay.as_mut();
@@ -320,7 +320,7 @@ fn an_overlay_in_column_b_is_told_that_columns_size() {
         let split = app.state.active_project_mut().vsplit.as_mut().unwrap();
         // Wider than `a`, and taller.
         (split.width_pct, split.mode) = (70, state::VsplitMode::FullHeight);
-        app.spawn_top_overlay("cat");
+        app.spawn_top_overlay("cat", std::path::Path::new("a.txt"));
         let sizes = |app: &mut App| {
             let overlay = app.runtime.project_mut().top_overlay_right.as_mut();
             std::mem::take(&mut overlay.expect("an overlay in b").host.told)
