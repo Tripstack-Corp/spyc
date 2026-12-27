@@ -547,6 +547,22 @@ pub fn dots_until_interrupted(agent: &Path) -> String {
     )
 }
 
+/// A script run as `sh FILE`: an agent slow to start. Its pid goes to
+/// `dir/pid`; it shows what is typed, and drops each Enter, noted in
+/// `dir/dropped`, until `dir/ready` is there. A line entered after goes to
+/// `dir/sent`, and the screen is cleared.
+pub fn drops_enter_until_ready(dir: &Path) -> String {
+    let d = dir.display();
+    format!(
+        "{CAP_JOB}\nstty raw -echo\necho $$ >> {d}/pid || exit 1\nline=\n\
+         while c=$(dd bs=1 count=1 2>/dev/null | od -An -to1 | tr -d ' \\n'); [ -n \"$c\" ]; do\n\
+         if [ \"$c\" != 015 ]; then t=$(printf \"\\\\$c\") || exit 1; line=\"$line$t\"; printf '%s' \"$t\" || exit 1\n\
+         elif [ -e {d}/ready ]; then echo \"$line\" >> {d}/sent || exit 1; line=; printf '\\033[2J\\033[H> ' || exit 1\n\
+         else echo >> {d}/dropped || exit 1; fi\n\
+         done\n"
+    )
+}
+
 /// A script run as `sh FILE`: prints its size on each `SIGWINCH`, prints
 /// `ready`, waits for `go`, prints 6 MB of `x` and `flooded`, then waits on.
 /// As an ncurses program does, it takes its size from `LINES` and `COLUMNS`
@@ -866,6 +882,11 @@ fn waiting_for_go(dir: &Path) -> Vec<Program> {
         p("marks_then_waits_for", marks_then_waits_for(&go), Term),
         p("runs_once_written", runs_once_written(&go), Term),
         p("waits_then_prints_and_copies_to", copies, Term),
+        p(
+            "drops_enter_until_ready",
+            drops_enter_until_ready(dir),
+            Term,
+        ),
     ]
 }
 
