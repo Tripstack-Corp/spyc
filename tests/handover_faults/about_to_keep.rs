@@ -4,29 +4,11 @@
 //! jars asked (`restore.read`). A spyc killed there hides no jar.
 
 use super::detach_window::{
-    LOOKED, Stopped, crashed_plain, hold, judged_row, listed, ownerless, signal,
+    LOOKED, Stopped, crashed_plain, hold, judged_row, listed, ownerless, signal, spyc_r_row_in,
 };
 use super::kept_for_later::{another_spyc, answer, looks_landed};
-use super::two_restores::read_fifo;
+use super::two_restores::spyc_r_held;
 use super::*;
-
-/// A `-r` spyc, its home `hd`, whose restore stands at `restore.read` while
-/// the FIFO this returns holds it.
-fn spyc_r_held(world: &World) -> (Spyc, PathBuf) {
-    let (pauses, fifo) = read_fifo(world);
-    let home = world.home("hd", 0);
-    let d = Spyc::start_with(
-        world,
-        Path::new(env!("CARGO_BIN_EXE_spyc")),
-        (&home, &world.root),
-        &["-r"],
-        &[
-            ("SPYC_PAUSE", "restore.read"),
-            ("SPYC_PAUSE_DIR", pauses.to_str().unwrap()),
-        ],
-    );
-    (d, fifo)
-}
 
 fn answers_with_no_owner(jar: &Path) {
     eventually(
@@ -34,6 +16,19 @@ fn answers_with_no_owner(jar: &Path) {
         || described(jar, "pid").is_some() && ownerless(jar),
         String::new,
     );
+}
+
+/// `c` offers the jars as no spyc's, and asks whether to end their programs.
+fn asks_to_end(world: &World, c: &Spyc) {
+    eventually(
+        "C offers the jars as no spyc's",
+        || squeezed(&c.text()).contains("nospycowns"),
+        || c.tail(),
+    );
+    let offered = c.text().len();
+    answer(world, c, b"d", "C asks whether to end the programs", || {
+        squeezed(c.text().get(offered..).unwrap_or_default()).contains("endtheirprograms?")
+    });
 }
 
 /// A pick (D) finds the first tab's jar stopped, so its restore is about to
@@ -124,19 +119,7 @@ fn a_discard_ends_no_jar_a_pick_is_about_to_take() {
     drop(stopped);
     answers_with_no_owner(&jars[0]);
     let c = another_spyc(&world, "hc", "gamma");
-    eventually(
-        "C offers the jars as no spyc's",
-        || squeezed(&c.text()).contains("nospycowns"),
-        || c.tail(),
-    );
-    let offered = c.text().len();
-    answer(
-        &world,
-        &c,
-        b"d",
-        "C asks whether to end the programs",
-        || squeezed(c.text().get(offered..).unwrap_or_default()).contains("endtheirprograms?"),
-    );
+    asks_to_end(&world, &c);
     d.type_keys(&[number]);
     let gate = hold(&fifo, "D's restore stands, the jars asked");
     let shown = c.text().len();
@@ -168,4 +151,66 @@ fn a_discard_ends_no_jar_a_pick_is_about_to_take() {
         .map(|j| answered_pid(j, "program_pid"))
         .collect();
     assert_eq!(now, programs, "a program was started again");
+}
+
+/// D picks the session, C's `Y` discards its jars, and one or both are killed,
+/// each so many ms after the pick, the first tab's jar silent meanwhile in some.
+/// Whatever that ended, a last `-r` spyc has the session whole: each tab's
+/// program runs once, in a jar it owns.
+#[test]
+fn a_session_picked_discarded_and_its_spycs_killed_comes_back_whole() {
+    let _turn = Turn::take();
+    for (silent, yes, kill_d, kill_c) in [
+        (true, 52, 243, Some(607)),
+        (false, 389, 352, None),
+        (true, 176, 63, Some(1039)),
+        (false, 65, 1248, None),
+    ] {
+        let (world, name, jars) = crashed_plain();
+        let mut c = another_spyc(&world, "hc", "gamma");
+        asks_to_end(&world, &c);
+        let (mut d, _, number) = spyc_r_row_in(&world, &name, "hd");
+        let stopped = silent.then(|| Stopped::jars(&jars[..1]));
+        let mut acts = vec![(yes, 'Y'), (kill_d, 'D')];
+        acts.extend(kill_c.map(|at| (at, 'C')));
+        acts.sort_unstable();
+        d.type_keys(&[number]);
+        let picked = std::time::Instant::now();
+        for (at, act) in acts {
+            std::thread::sleep(Duration::from_millis(at).saturating_sub(picked.elapsed()));
+            match act {
+                'Y' => c.type_keys(b"Y"),
+                'D' => signal(d.pid(), rustix::process::Signal::KILL),
+                _ => signal(c.pid(), rustix::process::Signal::KILL),
+            }
+        }
+        let _ = d.exit();
+        if kill_c.is_some() {
+            let _ = c.exit();
+        }
+        drop(stopped);
+        let (e, _, number) = spyc_r_row_in(&world, &name, "he");
+        e.type_keys(&[number]);
+        let live = || -> Vec<i32> {
+            let starts = world.starts().into_iter().map(|(pid, _)| pid);
+            starts.filter(|pid| alive(*pid)).collect()
+        };
+        let its = |jar: &PathBuf| {
+            answered_owner(jar) == Some(e.pid())
+                && pid_of(jar, "program_pid").is_some_and(|p| live().contains(&p))
+        };
+        eventually(
+            "the last spyc has each tab's program once, in a jar of its own",
+            || live().len() == TABS && world.jars().iter().filter(|j| its(j)).count() == TABS,
+            || {
+                format!(
+                    "silent {silent}, Y at {yes}, D killed at {kill_d}, C at {kill_c:?}: {:?} run, \
+                     of {:?}; {}",
+                    live(),
+                    world.starts(),
+                    e.tail()
+                )
+            },
+        );
+    }
 }
