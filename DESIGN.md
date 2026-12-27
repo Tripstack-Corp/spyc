@@ -90,7 +90,9 @@ These are the names. Use them in code and when writing.
     project has an agent's tab, as agents are who claims. A claim that lands
     in between is marked at once where the cell is there, and at the next such
     change where it isn't; the status bar names it meanwhile. With a claim
-    gone the cell stays, blank, until such a change too.
+    gone the cell stays, blank, until such a change too. The cell changes how
+    many names a page holds, so a page turned leaves it to a later change where
+    the new page wouldn't meet the last one: paging passes no name by.
   - The cell is on every row and page of the list, so the names line up. The
     other column doesn't widen with it. A list under 11 columns never has it:
     eight columns of the name come first.

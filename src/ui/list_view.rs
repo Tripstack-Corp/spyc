@@ -169,6 +169,36 @@ pub struct PageSpan {
     pub next: (usize, usize),
 }
 
+impl PageSpan {
+    /// The row after the page's last, in a list of `len` rows.
+    const fn end(&self, len: usize) -> usize {
+        match self.next.0 {
+            0 => len,
+            next => next,
+        }
+    }
+
+    /// Whether this page, of a list of `len` rows cut anew, can be shown for
+    /// `turned`, the one the user turned to from `was`: it is on the same side
+    /// of that and, where `turned` meets it, passes no name between them by. The
+    /// first page after the last is the list's start either way.
+    pub fn can_stand_for(&self, turned: &Self, was: &Self, len: usize) -> bool {
+        if turned.start == 0 && was.next.0 == 0 {
+            return self.start == 0;
+        }
+        let down = turned.start > was.start;
+        let meets = |page: &Self| {
+            if down {
+                page.start <= was.end(len)
+            } else {
+                page.end(len) >= was.start
+            }
+        };
+        let same_side = self.start.cmp(&was.start) == turned.start.cmp(&was.start);
+        same_side && (meets(self) || !meets(turned))
+    }
+}
+
 /// Where the listing's fixed pages start. The first starts at row 0 and each
 /// starts where the one before it ends. A page holds as many columns as fit,
 /// and a column is as wide as its longest name, so pages differ in length and

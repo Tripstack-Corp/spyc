@@ -625,13 +625,14 @@ fn settle_page(
     let (last_gen, last_top, ..) = *cached_grid_key;
     if cell.is_changing() && last_gen == commander.list_generation && page.start != last_top {
         // The pages are cut anew with the claims' cell or without, and the one
-        // that then holds the cursor may be the last one again. It has to be on
-        // the side the user turned to, else the cell stays as it is.
+        // that then holds the cursor may be the last one again, or one further
+        // on. The cell stays as it is then, until the next change.
         let changed_w = gutter(!cell.is_on(), rect.width);
-        let changed = pages.around(rows, changed_w, rect, rows_gen, index);
-        if changed.start.cmp(&last_top) == page.start.cmp(&last_top) {
+        let mut recut = crate::ui::list_view::Pages::default();
+        let changed = recut.around(rows, changed_w, rect, rows_gen, index);
+        if changed.can_stand_for(&page, &commander.page, rows.len()) {
             cell.change();
-            (marker_w, page) = (changed_w, changed);
+            (marker_w, page, *pages) = (changed_w, changed, recut);
         }
     }
     commander.cursor.view_top = page.start;

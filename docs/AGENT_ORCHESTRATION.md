@@ -571,8 +571,9 @@ rebasing. Non-overlapping merges proceed in parallel untouched.
   hands: a list has it from when you open a folder or change its page, filter,
   sort or size while the project has an agent's tab or a row is claimed. A claim
   by another project's agent that lands in a list without the column is marked
-  at your next such change, and the status bar names it meanwhile. A list under
-  11 columns has none.
+  at your next such change, or at a later one where a page turned would pass names
+  by with the column, and the status bar names it meanwhile. A list under 11
+  columns has none.
 - **`:agent registry`** — pager dump of every claim + how many agents are parked
   in a wait. While several projects are open, each claim names the project of
   the tab that owns it.

@@ -8,6 +8,11 @@
 //! if the project has an agent's tab, as agents are who claims. A claim that
 //! lands in between is marked where the cell is there, and at the next such
 //! change where it isn't.
+//!
+//! The pages of a list are cut by the width of its names, so the cell cuts them
+//! anew. A page turned brings or takes it only where the new page then still
+//! meets the one the user was on, else names between the two would be on
+//! neither: the list stays as it is until the next change.
 
 use std::path::PathBuf;
 
