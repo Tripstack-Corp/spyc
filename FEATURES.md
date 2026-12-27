@@ -170,7 +170,7 @@ From left to right, it shows:
 5. The git branch, with a `*` if there are changes, such as `main*`.
 6. The active tab's agent.
 7. What is out of the ordinary in this file list, such as `[picks:3 hidden:14]`. If there is no
-   room, that is `[p:3 h:14]`. See
+   room, that is `[p:3 h:14]`, or nothing. See
    [the fields and `status_flags`](CONFIGURATION.md#status-bar-state--layout-status_flags).
 
 `:whoami` shows `user@host`, and `I` shows it with the session's details. With colours off (`C`),
@@ -184,7 +184,8 @@ the bar is plain text, with no pepper, branch or agent.
 - The pane's cursor is a block. A full-screen program, such as vim, draws its own.
 
 If there is room, the divider also shows the active tab's directory. A `↪` before it says that
-the program has moved from where it started.
+the program has moved from where it started. A directory you opened through a link keeps the link's
+name there.
 
 ## Configuration
 
@@ -203,8 +204,9 @@ See [Configuring spyc](CONFIGURATION.md).
 - **`:setenv NAME=VALUE`**: a variable for this project's programs, and `-p` keeps it
   ([environment variables](docs/features/shell.md#environment-variables)).
 - **`:activity`**: a small see-through window over your files. It shows how often spyc draws the
-  screen and how long that takes, its memory, and which of its tools the agents call. The screen
-  has to be 82 columns wide. `:activity solid` shows it with a background, and
+  screen and how long that takes, its memory, its work on git and files, and which of its tools the
+  agents call. `conn:2 bound:1` means that two agents are connected and one of them has a tab. The
+  screen has to be 82 columns wide. `:activity solid` shows it with a background, and
   `:activity transparent` without one. `:activity dump` lists each agent's connection, its tab and
   its calls.
 - **`:dump-scrollback`**: writes the active tab's scrollback to `spyc-scrollback.txt` in spyc's

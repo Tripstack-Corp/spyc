@@ -180,7 +180,7 @@ keyboard. You can keep Ctrl down for the second key, except in `^a ^a` and `^w ^
 | `^a 1`..`9` | Go to tab N |
 | `^a ^a` | Go to the tab you were in last |
 | `^a r` | Rename the tab |
-| `^a K` / `^a x` | Close the tab and end its program. Asks first while the program runs, or may run (`[exited ?]`) |
+| `^a K` / `^a x` | Close the tab and end its program. Asks first while the program runs, or may run (`[exited ?]`). If the tab has gone by the time you answer, no other one closes |
 | `^a R` | Restart the tab's program in place. An agent goes on with its conversation, if spyc knows it and the tab's command is the agent's own, not a script's. Asks first while the program runs |
 | `^a F` | Fork the tab: claude and codex go on with a copy of the conversation in a new tab. A shell opens again in the same directory. agy and zot can't, nor an agent that a script starts |
 | `^z` | Suspend the tab's program (💤), or go on. In a shell, `^z` is the shell's |
@@ -206,7 +206,8 @@ keyboard. You can keep Ctrl down for the second key, except in `^a ^a` and `^w ^
 | `^s x` | Close the second file list. If you quit instead, `spyc -r` brings it back |
 
 The `^s` keys work from the file list. In the pane, use `^a |` and `^a f`. `^s n` and `^s x` have
-no such key, and `^a x` closes the tab: press `^a k` first. While something is zoomed, the keys
+no such key, and `^a x` closes the tab: press `^a k` first. `^a X`, `^a =` and `^a _` do the same
+as `^a x`, `^a +` and `^a -`. While something is zoomed, the keys
 that move the keyboard or change the pane's height are refused.
 
 ### Send to the program
@@ -261,7 +262,8 @@ The arrows, `PageUp`, `PageDown`, `^b`, `^f`, `Home` and `End` move too. While y
 `w`, `b`, `0` and `$` move along the line, and `Esc` gives up.
 
 `Enter` on a **PNG, JPEG, GIF or WebP** file shows the picture on the whole screen, if your
-terminal can show pictures. If not, a message says so. In a Markdown file, `i` shows the Mermaid
+terminal can show pictures. If not, a message says so. spyc goes by what is in the file, not by
+the end of its name. In a Markdown file, `i` shows the Mermaid
 diagram in view as a picture, and `o` opens it in your system's viewer.
 
 While a picture fills the screen:
@@ -335,7 +337,8 @@ A folded heading is marked `▸ N lines`. The smaller headings under it fold wit
 [Shell and the command line](features/shell.md).
 
 `Tab` completes a path at the end of a `!`, `;`, `:!` or `:;` line. It escapes spaces and special
-characters as a shell does (`q3\ notes.txt`, `50%%.txt`).
+characters as a shell does (`q3\ notes.txt`, `50%%.txt`). It also completes the names of `:`
+commands, and `Tab` again goes to the next match.
 
 While a `!` command runs in the pager, it gets every key but these:
 
