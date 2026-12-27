@@ -8,7 +8,7 @@ has three ways to tell you, called channels here:
 
 - **Desktop:** a notification from your system, which names the tab.
 - **Bell:** your terminal's bell.
-- **Visual:** the screen's border pulses in the pepper's colours.
+- **Visual:** the screen's border pulses in colour.
 
 To try them, type `:notify test`. It fires every channel, even the ones you
 turned off.
@@ -25,14 +25,14 @@ Here are the settings with their defaults:
 
 ```toml
 [notify]
-desktop = true            # notify on Blocked (and Done, if desktop_done) — on by default
+desktop = true            # a desktop notification when an agent needs you
 desktop_via = "auto"      # "auto" | "system" | "osc9" | "both"  (see below)
-desktop_done = true       # also ping desktop on Done; false = Blocked-only
-bell = false              # ring the terminal bell (BEL)
-bell_done = false         # ring on Done too (default: Blocked-only)
-visual = true             # the spice-heat border-pulse flash — on by default
-visual_done = false       # flash on Done too (default: Blocked-only)
-suppress_focused_tab = false  # stay quiet about the tab you're already watching
+desktop_done = true       # and when it has finished
+bell = false              # ring the terminal's bell when an agent needs you
+bell_done = false         # and when it has finished
+visual = true             # pulse the border when an agent needs you
+visual_done = false       # and when it has finished
+suppress_focused_tab = false  # true: nothing about the tab that has the keyboard
 blocked_detail = false    # name what a blocked tool acts on (your own config only)
 ```
 
@@ -55,23 +55,24 @@ remote machine. After `spyc attach`, that is the computer you attached from.
 
 ## Recipes
 
+Copy one of these. A file can have only one `[notify]`.
+
 ```toml
-# Quietest useful setup: one desktop ping only when an agent is *blocked*.
+# Quietest useful setup: one desktop notification, only when an agent needs you.
 [notify]
 desktop_done = false
 visual = false
 
-# Maximal: ring + flash on every transition, both delivery mechanisms.
+# Everything: all three channels, when an agent needs you and when it finishes.
 [notify]
 desktop_via = "both"
 bell = true
 bell_done = true
 visual_done = true
 
-# Terminal-only (no OS notifications), flash on Blocked:
+# No desktop notifications: the border pulses when an agent needs you.
 [notify]
 desktop = false
-# visual stays true → Blocked-only flash
 
 # Silence everything:
 [notify]
@@ -81,8 +82,8 @@ visual = false
 
 ## What the agent waits for
 
-When an agent needs you, the notification ends with a label that says what for,
-as in `claude needs you: Bash`. The label can be:
+When an agent needs you, the notification's title ends with a label that says
+what for, as in `claude needs you: Bash`. The label can be:
 
 - the tool the agent asks permission to use, such as `Bash`;
 - `question`: it asked you a question;
