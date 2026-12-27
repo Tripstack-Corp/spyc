@@ -178,7 +178,7 @@ fn a_paste_and_a_click_restart_nothing() {
                 row,
                 modifiers: KeyModifiers::NONE,
             };
-            app.handle_mouse_at(click, std::time::Instant::now());
+            app.handle_mouse(click);
         }
         assert_eq!(front_id(app), id);
         assert!(matches!(app.state.mode, Mode::Normal));
@@ -268,6 +268,22 @@ fn an_agent_in_a_tab_behind_is_told_of_in_front() {
         app.state.flash = None;
         tabs(app).switch_to(1);
         assert!(!app.offer_waiting_wiring(), "said twice");
+    });
+}
+
+/// The line takes the place of the install's own note, so it says too that one
+/// more of the agent runs in a shell.
+#[test]
+fn an_agent_in_a_shell_beside_it_is_told_of_too() {
+    with_app(|app, root| {
+        app.view.term_size = (120, 24);
+        let claude = agent_tab(app, root, AgentKind::Claude);
+        let shell = shell_running_claude(app, root);
+        with_tabs(app, vec![claude, shell]);
+        connected(app, AgentKind::Claude, Part::Absent);
+        let said = told(app).expect("the line");
+        assert!(said.contains("in a shell"), "{said}");
+        assert!(frame(app).contains(&said), "cut short: {said}");
     });
 }
 

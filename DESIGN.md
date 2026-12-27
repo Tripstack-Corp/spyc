@@ -116,6 +116,9 @@ rather than create a new modal type.
   (red). The default surface for "something happened" feedback.
   **Use this** for non-blocking notifications; reach for an overlay
   only when the user needs to read more than one line or interact.
+  A restart spyc suggests unasked, while the user may be typing to the
+  agent, is a flash that names the chord (`^a R`), never a question: a
+  letter meant for the agent would answer it.
 - **Confirm** — typed-letter inline confirmation embedded in the
   prompt (`y`/`n`). Used by destructive operations (`R` remove,
   worktree delete) and interrupt-on-quit. Do not introduce a

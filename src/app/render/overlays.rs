@@ -26,14 +26,6 @@ const fn consent_frame(kind: &PromptKind) -> Option<(&'static str, u16, &'static
                 ("[n] ", "no", KeyCode::Char('n')),
             ],
         ),
-        PromptKind::RestartWired { .. } => (
-            " spyc — restart to finish connecting ",
-            68,
-            &[
-                ("[y] ", "restart     ", KeyCode::Char('y')),
-                ("[n] ", "not now", KeyCode::Char('n')),
-            ],
-        ),
         PromptKind::ProjectTabsConsent { .. } => (
             " spyc — project startup tabs ",
             100,

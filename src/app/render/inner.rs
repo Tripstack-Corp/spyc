@@ -276,6 +276,7 @@ impl App {
     /// A frame was written: its flash has been drawn, unless something hid it.
     pub(in crate::app) fn note_flash_drawn(&mut self) {
         if self.flash_in_sight() {
+            self.note_restart_told();
             self.state.note_flash_drawn();
         }
     }

@@ -100,16 +100,17 @@ clipboard writes. How it answers:
   and the answer covers every project. `y` adds the hooks and the agent's
   `spyc` MCP entry to its own configuration, keeping your settings and key
   order; nothing is written into your projects, and nothing is removed at
-  exit. Only `y` or `n` answers it; **any other key defers** and the next
-  launch asks again, because the popup appears with the pane already focused
-  and would otherwise swallow the start of what you typed to the agent. An
-  agent finds new tools only as it starts, and codex and agy their hooks too,
-  so spyc then **offers to restart** one that was already running, once, while
-  its tab is in front: `y` restarts it and resumes its conversation if it has
-  one, `n` or any other key leaves it, and `^a R` does it later. The offer says so when
-  the agent is working, since a restart ends its turn. An agent you typed into
-  a shell isn't offered one: restart it there yourself. Codex's own project
-  trust and `/hooks` review still apply:
+  exit. Only `y` or `n` answers it; **any other key, or a paste, defers** and
+  the next launch asks again, because the popup appears with the pane already
+  focused and would otherwise swallow the start of what you typed to the agent.
+  What you typed or pasted goes on to the agent. An agent finds new tools only
+  as it starts, and codex and agy their hooks too. So once one that was already
+  running is connected, spyc **says to restart it**, once for each of its tabs,
+  while that tab is in front: `^a R` there restarts it and resumes its
+  conversation if it has one. A restart ends any turn the agent is in, so spyc
+  leaves the moment to you. The next key takes the line away, and `:events`
+  keeps it. An agent you typed into a shell has to be restarted there. Codex's
+  own project trust and `/hooks` review still apply:
   spyc never approves hooks for you. **`:hooks`** lists each agent's answer,
   and **`:hooks on|off|ask <agent>`** changes it (the active tab's agent when
   none is named): `on` installs, `off` takes spyc's part back out, `ask`

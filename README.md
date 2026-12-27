@@ -59,7 +59,7 @@ Then, in a git repository:
 
 1. Run `spyc`. `hjkl` moves, `Enter` opens a file and `?` shows every key.
 2. Press `t` on two or three files to pick them.
-3. Press `^a c` (Ctrl and `a`, then `c`) and `Enter` to open a tab with `claude`. The first time, spyc offers to connect it, then to restart it so it finds its new tools: press `y` to each.
+3. Press `^a c` (Ctrl and `a`, then `c`) and `Enter` to open a tab with `claude`. The first time, spyc offers to connect it: press `y`. Claude finds its new tools only as it starts, so spyc then says to restart it: press `^a R`, then `y`.
 4. Ask "How do these files work together?" The agent reads your picks. When it names a file, press `^a k` for the file list, then `gf`.
 
 `^a j` goes back to the agent. In the file list, `^d` detaches, and `spyc attach` comes back.

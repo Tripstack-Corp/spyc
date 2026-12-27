@@ -150,16 +150,6 @@ pub enum PromptKind {
     HookConsent {
         agent: crate::state::sessions::AgentKind,
     },
-    /// `agent` was running in the active tab when it was wired, and finds the
-    /// new `tools` or `hooks` only as it starts: restart it (`wiring/restart.rs`)?
-    /// `y` does, `n` leaves it; any other key leaves it too and goes on to what
-    /// has focus. `working` is whether the question said it is in a turn.
-    RestartWired {
-        agent: crate::state::sessions::AgentKind,
-        tools: bool,
-        hooks: bool,
-        working: bool,
-    },
     /// A project-local `.spycrc.toml` declares startup tabs this user hasn't
     /// answered for in this exact form (`state::tab_consent`). A centred
     /// pop-up listing every command. `y` approves this list and opens it, `n`
@@ -286,7 +276,6 @@ impl PromptKind {
         matches!(
             self,
             Self::HookConsent { .. }
-                | Self::RestartWired { .. }
                 | Self::ProjectTabsConsent { .. }
                 | Self::JarlessFallback
                 | Self::OlderUpgrade

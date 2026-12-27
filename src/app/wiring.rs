@@ -2,7 +2,7 @@
 //! MCP entry live in that agent's own user configuration (`src/wiring/`), set
 //! up once. This asks the one `[Y/n]` per agent, runs installs and removals on
 //! a worker, serves `:hooks`, makes the startup pass, and says what
-//! `:why-status` knows. The offer to restart an agent that ran as it was wired
+//! `:why-status` knows. What is said of an agent that ran as it was wired
 //! is `wiring/restart.rs`'s.
 
 use std::fmt::Write as _;
@@ -58,9 +58,9 @@ pub(super) struct WiringWork {
     /// The agents that started while something was being asked, oldest first,
     /// each to be offered once nothing is.
     to_offer: Vec<AgentKind>,
-    /// The tabs that ran an agent as it was wired, each to be offered a
-    /// restart once it is in front.
-    to_restart: Vec<restart::ToRestart>,
+    /// The tabs that ran an agent as it was wired, each to be told of once it
+    /// is in front.
+    to_tell: Vec<restart::ToTell>,
 }
 
 /// Whether `kind`'s status hooks are in place for an agent starting now: in
@@ -183,12 +183,13 @@ impl App {
         ));
     }
 
-    /// Make the next offer that waited, to wire an agent or then to restart
-    /// one, when nothing else is being asked. Whether it asked.
+    /// Make the next offer to wire an agent that waited, or else say what waits
+    /// to be said of the tab in front, when nothing else is being asked. Whether
+    /// it did either.
     pub(super) fn offer_waiting_wiring(&mut self) -> bool {
         while matches!(self.state.mode, Mode::Normal) {
             if self.runtime.wiring.to_offer.is_empty() {
-                return self.offer_wired_restart();
+                return self.tell_of_restart();
             }
             let kind = self.runtime.wiring.to_offer.remove(0);
             self.offer_wiring(kind);
@@ -297,7 +298,7 @@ impl App {
                 WiringOp::Install { restart } => restart.as_deref(),
                 WiringOp::Remove => None,
             };
-            self.restarts_to_offer(outcome.kind, finds, &after, but)
+            self.restarts_to_tell(outcome.kind, finds, &after, but)
         } else {
             false
         };
@@ -308,7 +309,7 @@ impl App {
             let _ = write!(text, " — restart {name} to find spyc's tools");
         }
         if !installing {
-            let waiting = &mut self.runtime.wiring.to_restart;
+            let waiting = &mut self.runtime.wiring.to_tell;
             waiting.retain(|w| w.agent != outcome.kind);
         }
         for note in &after.notes {

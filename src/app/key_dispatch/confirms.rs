@@ -21,13 +21,10 @@ impl App {
             return None;
         };
         let answer = Self::confirm_answer(&prompt.kind)?;
-        // The hook consent, and the restart it leads to, hand any key but
-        // their letters on to what has focus (#326), so they get the key as
-        // typed and read their letters through `unchorded` themselves.
-        let passes_on = matches!(
-            prompt.kind,
-            PromptKind::HookConsent { .. } | PromptKind::RestartWired { .. }
-        );
+        // The hook consent hands any key but its letters on to what has
+        // focus (#326), so it gets the key as typed and reads its letters
+        // through `unchorded` itself.
+        let passes_on = matches!(prompt.kind, PromptKind::HookConsent { .. });
         if !prompt.answered_by.takes(self.runtime.inputs_handled) {
             if passes_on {
                 return Some(self.pass_under_the_question(key));
@@ -65,7 +62,6 @@ impl App {
             PromptKind::RemoveConfirm => Self::handle_remove_confirm_key,
             PromptKind::GraveyardPurgeAllConfirm(_) => Self::handle_graveyard_purge_all_confirm,
             PromptKind::HookConsent { .. } => Self::handle_hook_consent_key,
-            PromptKind::RestartWired { .. } => Self::handle_restart_wired_key,
             PromptKind::SkillUpdate { .. } => Self::handle_skill_update_key,
             PromptKind::ProjectTabsConsent { .. } => Self::handle_project_tabs_consent_key,
             PromptKind::ClosePane => Self::handle_close_pane_confirm_key,
@@ -400,17 +396,6 @@ impl App {
         }
         self.view.needs_full_repaint = true;
         Vec::new()
-    }
-
-    /// The offer to restart an agent just wired. As at the consent before it,
-    /// a key that is no answer is the agent's: it goes on to what has focus.
-    fn handle_restart_wired_key(&mut self, key: KeyEvent) -> Vec<Effect> {
-        let answer = unchorded(key).code;
-        self.answer_restart_wired(matches!(answer, KeyCode::Char('y' | 'Y')));
-        if matches!(answer, KeyCode::Char('y' | 'Y' | 'n' | 'N')) {
-            return Vec::new();
-        }
-        self.dispatch_key(key).unwrap_or_default()
     }
 
     /// `[Y/n]` on the startup skill offer. Mirrors [`Self::handle_hook_consent_key`]:

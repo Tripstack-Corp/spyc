@@ -153,7 +153,7 @@ its own.
 to each open project as its `choice`, which is what a session saves, and to each
 project opened after. An edit of `~/.spycrc.toml`'s own `agent_hud` clears it, with
 the choice each closed project kept. The first read of that file after one that
-couldn't tell its mode (`PaneConfig::agent_hud_home_untold`) is no edit. A
+couldn't tell its mode (`config::agent_hud::Doubt`) is no edit. A
 restore finds it again where every project saved one mode, so `:upgrade` keeps it.
 `AppState.pane.agent_hud` holds one bounded snapshot keyed by its feed, stable
 pane id, session (Codex's pinned thread, or the session Claude Code's hooks
@@ -321,9 +321,12 @@ prompt is up, and records the answer in `state::wiring_consent`; `:hooks on|off|
 on a worker, because claude's MCP entry goes through its CLI, and wakes the
 loop with `Wake::Wiring`. Agents that read their hooks only at startup (codex,
 agy) are flagged for a restart when an install changes their hooks. Every agent
-finds a new MCP entry only as it starts, so each tab that ran the agent as its
-install landed is offered a restart, once, while it is in front
-(`app::wiring::restart`); spyc restarts nothing unasked. At startup
+finds a new MCP entry only as it starts, so for each tab that ran the agent as
+its install landed a flash says that `^a R` restarts it, once a frame has shown
+it with the tab in front (`app::wiring::restart`). It asks nothing, as the user
+may be typing to the agent. The `[Y/n]` itself hands a paste and any key but its
+letters on to the agent, and its answer's key, still held down, goes nowhere
+(`app::key_dispatch::held_answer`). At startup
 spyc refreshes every wired agent's files, so a moved or renamed spyc command is
 caught up. Nothing is removed at exit: the wiring serves every spyc and every
 later session. The files:
