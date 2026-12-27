@@ -40,7 +40,7 @@ fn request(path: &Path, limits: Limits) -> Request {
     Request {
         path: path.to_path_buf(),
         theme: Theme::default(),
-        open_as_rendered: true,
+        other_side: opens_on_its_other_side(path, true),
         width: 80,
         limits,
     }
@@ -70,7 +70,7 @@ fn with_feed(
         let mut app = App::test_app(tmp.path().to_path_buf());
         app.handle_resize(100, 30);
         let (tx, rx) = std::sync::mpsc::channel();
-        app.set_pager(empty_view(&path, 7, true));
+        app.set_pager(empty_view(&path, 7, request.other_side));
         app.runtime
             .project_mut()
             .file_loads
@@ -193,7 +193,7 @@ fn a_file_changed_halfway_through_its_read_is_one_version_or_says_so() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("a.log");
         std::fs::write(&path, &old).unwrap();
-        let mut view = empty_view(&path, 0, true);
+        let mut view = empty_view(&path, 0, false);
         let mut first = true;
         let read = load(&request(&path, BIG), 64 * 1024, &mut |piece| {
             take_in(&mut view, piece);

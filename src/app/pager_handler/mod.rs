@@ -12,6 +12,7 @@ use std::path::Path;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use crate::fs::file_parts::Stamp;
 use crate::pane::Pane;
 use crate::shell;
 use crate::ui::pager;
@@ -47,6 +48,7 @@ macro_rules! active_pager_mut {
     }};
 }
 
+mod closed;
 mod file_view;
 mod image;
 mod loading;
@@ -56,6 +58,7 @@ mod pager_action;
 mod pickers;
 
 pub(super) use file_view::build_pager_view;
+use file_view::build_pager_view_on;
 pub(super) use loading::FileLoad;
 #[cfg(test)]
 pub(super) use loading::with_limits;
@@ -221,8 +224,10 @@ impl App {
     pub fn remember_pager_position(&mut self) {
         // The active pager (focused column's `D`, the modal, or the preview) —
         // so a right-column `D`'s scroll survives close+reopen too.
+        // A row whose file couldn't be read again shows none of its lines.
         if let Some((path, scroll)) = self
             .active_pager_ref()
+            .filter(|v| v.let_go.is_none())
             .and_then(|v| v.source_path.clone().map(|p| (p, v.reading_line())))
         {
             self.view.pager_positions.record(&path, scroll as u64);
@@ -794,23 +799,16 @@ impl App {
         path: &Path,
         wrap_width: Option<u16>,
     ) -> Option<PagerView> {
-        let size = std::fs::metadata(path).map_or(0, |m| if m.is_file() { m.len() } else { 0 });
-        if size > loading::READ_BEHIND {
-            let mut view = self.view_loading(path, wrap_width);
-            view.tab_width = self.state.active_project().config.pager.tab_width;
-            if let Some(saved) = self.view.pager_positions.get(path) {
-                view.open_at(usize::try_from(saved).unwrap_or(usize::MAX));
+        let open_as_rendered = self.state.active_project().config.markdown.open_as_rendered;
+        let other_side = loading::opens_on_its_other_side(path, open_as_rendered);
+        match self.view_of_file(path, wrap_width, other_side) {
+            Ok(mut view) if view.loading.is_some() => {
+                if let Some(saved) = self.view.pager_positions.get(path) {
+                    view.open_at(usize::try_from(saved).unwrap_or(usize::MAX));
+                }
+                Some(view)
             }
-            return Some(view);
-        }
-        match build_pager_view(
-            path,
-            &self.view.theme,
-            self.state.active_project().config.markdown.open_as_rendered,
-            wrap_width,
-        ) {
             Ok(mut view) => {
-                view.tab_width = self.state.active_project().config.pager.tab_width;
                 // Restore the scroll position from the previous visit (if any).
                 if let Some(saved) = self.view.pager_positions.get(path) {
                     let last = view.lines.len().saturating_sub(1);
@@ -830,6 +828,29 @@ impl App {
                 None
             }
         }
+    }
+
+    /// The view of the file at `path`, at its top: read here if it is small,
+    /// else filled by a worker.
+    pub(super) fn view_of_file(
+        &mut self,
+        path: &Path,
+        wrap_width: Option<u16>,
+        other_side: bool,
+    ) -> Result<PagerView, String> {
+        let file = std::fs::metadata(path)
+            .ok()
+            .filter(std::fs::Metadata::is_file);
+        let mut view = match file {
+            Some(file) if file.len() > loading::READ_BEHIND => {
+                let mut view = self.view_loading(path, wrap_width, other_side);
+                view.file = Stamp::of(&file);
+                view
+            }
+            _ => build_pager_view_on(path, &self.view.theme, other_side, wrap_width)?,
+        };
+        view.tab_width = self.state.active_project().config.pager.tab_width;
+        Ok(view)
     }
 
     /// An `Effect::OpenImage` for `path` when it's an image spyc can decode.

@@ -215,6 +215,10 @@ impl App {
         let copies = self.take_due_copy();
         self.take_landing((!copies.is_empty(), copies), ctx, terminal, foreground_exec);
 
+        // The views closed since the last pass, and those a file still lands
+        // in, held to what closed views may hold together.
+        self.settle_closed_views();
+
         // Pre-recv pane-output scan: drain every tab + overlay, flip the
         // background-tab divider glyph, mark exited tabs (see
         // `drain_pane_output` — clear_wake/drain_output CAS lives there).

@@ -717,27 +717,11 @@ pub(super) fn cmd_bprev(app: &mut App, _args: &str) -> Vec<Effect> {
         // A flash describes the keypress that set it, so it must not ride into
         // history and resurface when this view is restored.
         current.flash = None;
-        let msg = match app.view.project_mut().pager_history.go_back(current) {
-            Ok(prev) => {
-                app.view.project_mut().pager = Some(prev);
-                app.view.needs_full_repaint = true;
-                let back = app.view.project().pager_history.back_len();
-                let fwd = app.view.project().pager_history.forward_len();
-                format!("buffer ←{back} →{fwd}")
-            }
-            Err(current) => {
-                // At the start of history -- keep the current pager
-                // visible instead of closing it.
-                app.view.project_mut().pager = Some(current);
-                "no older buffers".to_string()
-            }
-        };
-        pager_flash(app, msg);
+        let step = app.view.project_mut().pager_history.go_back(current);
+        app.show_step(step, false);
     } else if let Some(prev) = app.view.project_mut().pager_history.pop_back() {
-        app.view.project_mut().pager = Some(prev);
-        app.view.needs_full_repaint = true;
         let msg = format!("buffer ←{}", app.view.project().pager_history.back_len());
-        pager_flash(app, msg);
+        app.show_closed(prev, msg);
     } else {
         // No pager opened, so the user is looking at the list -- status bar.
         app.state.flash_info("no buffers in history");
@@ -745,32 +729,12 @@ pub(super) fn cmd_bprev(app: &mut App, _args: &str) -> Vec<Effect> {
     Vec::new()
 }
 
-/// Land a buffer-history message on the pager the command just installed, not
-/// the file-list status bar it is drawn over (#166).
-fn pager_flash(app: &mut App, msg: String) {
-    if let Some(view) = app.view.project_mut().pager.as_mut() {
-        view.flash = Some(msg);
-    }
-}
-
 /// `:bnext` — step the pager buffer history forward (newer).
 pub(super) fn cmd_bnext(app: &mut App, _args: &str) -> Vec<Effect> {
     if let Some(mut current) = app.view.project_mut().pager.take() {
         current.flash = None;
-        let msg = match app.view.project_mut().pager_history.go_forward(current) {
-            Ok(next) => {
-                app.view.project_mut().pager = Some(next);
-                app.view.needs_full_repaint = true;
-                let back = app.view.project().pager_history.back_len();
-                let fwd = app.view.project().pager_history.forward_len();
-                format!("buffer ←{back} →{fwd}")
-            }
-            Err(current) => {
-                app.view.project_mut().pager = Some(current);
-                "no newer buffers".to_string()
-            }
-        };
-        pager_flash(app, msg);
+        let step = app.view.project_mut().pager_history.go_forward(current);
+        app.show_step(step, true);
     } else {
         // Nothing on screen to flash into -- status bar is the only surface.
         app.state.flash_info("no pager open");

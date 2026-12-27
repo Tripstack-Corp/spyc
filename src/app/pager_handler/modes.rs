@@ -207,26 +207,27 @@ impl App {
         } else {
             self.view.project_mut().pager_history.go_back(current)
         };
-        let msg = match step {
-            Ok(next) => {
-                self.view.project_mut().pager = Some(next);
-                self.view.needs_full_repaint = true;
-                let back = self.view.project().pager_history.back_len();
-                let fwd = self.view.project().pager_history.forward_len();
-                format!("buffer ←{back} →{fwd}")
+        self.show_step(step, forward);
+    }
+
+    /// Show the view a step through the buffer history came to, or the one it
+    /// left when there is no other that way, and say so in its pager, not on
+    /// the file-list status bar the pager covers.
+    #[allow(clippy::result_large_err)]
+    pub(in crate::app) fn show_step(
+        &mut self,
+        step: Result<crate::ui::pager::PagerView, crate::ui::pager::PagerView>,
+        forward: bool,
+    ) {
+        let history = &self.view.project().pager_history;
+        let depth = format!("buffer ←{} →{}", history.back_len(), history.forward_len());
+        match step {
+            Ok(view) => self.show_closed(view, depth),
+            Err(mut view) => {
+                let way = if forward { "newer" } else { "older" };
+                view.flash = Some(format!("no {way} buffers"));
+                self.view.project_mut().pager = Some(view);
             }
-            Err(current) => {
-                self.view.project_mut().pager = Some(current);
-                if forward {
-                    "no newer buffers".to_string()
-                } else {
-                    "no older buffers".to_string()
-                }
-            }
-        };
-        // Flash in the pager, not the file-list status bar the pager covers.
-        if let Some(view) = self.view.project_mut().pager.as_mut() {
-            view.flash = Some(msg);
         }
     }
 

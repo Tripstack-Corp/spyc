@@ -90,6 +90,12 @@ Where threads exist today:
   runs the same two halves on one thread, for a small file and for a reload,
   so there is one reading of a file.
 
+- **Closed views** (`app/pager_history.rs`) hold 128 MB together, over every
+  project, counted from their allocations (`PagerView::held`). A step before
+  `recv` counts what came or grew, so no place that closes a view has to. Past
+  the limit a file's view keeps its row, its place and the file's size and time,
+  and is read again when shown. The text is dropped on a thread of its own.
+
 **Off-thread read/parse is the default architecture** for any feature
 that fills a pager from disk or compute — it does not block the
 keypress path. A 4 MB agent-transcript tail-read + JSON parse, a

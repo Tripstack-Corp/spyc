@@ -5,6 +5,7 @@
 use ratatui::text::Line;
 
 use super::scroll_search::hits_in;
+use super::tall::Inside;
 use super::{DisplayOnly, Hit, PagerView, Search, VisualKind, VisualSelection};
 use crate::ui::markdown::MermaidBlock;
 
@@ -52,7 +53,8 @@ struct Wanted {
 
 #[derive(Debug, Clone, Copy)]
 enum Goal {
-    Line(usize),
+    /// A line and a byte in it.
+    Line(usize, usize),
     End,
     /// What the search finds first.
     Hit,
@@ -184,7 +186,7 @@ impl PagerView {
         }
         let wanted = loading.wanted;
         let from = wanted.map_or((0, 0), |wanted| wanted.from);
-        let on_a_line = |w: &Wanted| w.asked && matches!(w.to, Goal::Line(_));
+        let on_a_line = |w: &Wanted| w.asked && matches!(w.to, Goal::Line(..));
         let untouched = self.top_place() == from
             && !wanted.as_ref().is_some_and(on_a_line)
             && self.visual.is_none()
@@ -230,8 +232,31 @@ impl PagerView {
 
     /// Open on line `line`, from 0, once it is in: at once if all is.
     pub fn open_at(&mut self, line: usize) {
-        self.want(Goal::Line(line), false);
+        self.want(Goal::Line(line, 0), false);
         self.go_on_to_what_is_wanted();
+    }
+
+    /// Open on `place`, a line and a byte in it, once it is in, or on the end if
+    /// that comes first.
+    pub fn open_at_place(&mut self, (line, byte): (usize, usize)) {
+        if self.loading.is_some() {
+            self.want(Goal::Line(line, byte), false);
+            self.go_on_to_what_is_wanted();
+        } else {
+            self.go_to_place(line, byte);
+        }
+    }
+
+    fn go_to_place(&mut self, line: usize, byte: usize) {
+        self.go_to_line(line);
+        if byte > 0 && self.scroll == line {
+            self.inside = Some(Inside {
+                line,
+                byte,
+                chars: 0,
+            });
+            self.settle_inside();
+        }
     }
 
     fn want(&mut self, to: Goal, asked: bool) {
@@ -239,7 +264,7 @@ impl PagerView {
         match &mut self.loading {
             Some(loading) => loading.wanted = Some(Wanted { to, from, asked }),
             None => {
-                if let Goal::Line(line) = to {
+                if let Goal::Line(line, _) = to {
                     self.scroll = line;
                 }
             }
@@ -259,10 +284,20 @@ impl PagerView {
 
     /// The line the reader is on, or is still to be put on.
     pub fn reading_line(&self) -> usize {
+        self.reading_place().0
+    }
+
+    /// That line, and the byte in it that is on the top row.
+    pub(super) fn reading_place(&self) -> (usize, usize) {
         match self.wanted() {
-            Some(Goal::Line(line)) => line,
-            _ => self.scroll,
+            Some(Goal::Line(line, byte)) => (line, byte),
+            _ => self.top_place(),
         }
+    }
+
+    /// Whether the view shows its other side, or will once that is in.
+    pub(super) fn is_on_its_other_side(&self) -> bool {
+        self.markdown_rendered || self.loading.as_ref().is_some_and(|loading| loading.side)
     }
 
     /// Where to go on to, unless the user went somewhere else meanwhile. A
@@ -310,13 +345,13 @@ impl PagerView {
             return;
         }
         match self.wanted() {
-            Some(Goal::Line(line)) => {
+            Some(Goal::Line(line, byte)) => {
                 // With a screen of lines below it, it can be the top one.
                 let height = usize::from(self.last_viewport_h.get()).max(100);
                 if more && self.lines.len() <= line + height {
                     return;
                 }
-                self.go_to_line(line);
+                self.go_to_place(line, byte);
             }
             Some(Goal::End) if more => return,
             Some(Goal::End) => self.go_to_the_last_line(),
@@ -393,7 +428,7 @@ impl PagerView {
         }
         // With less than a screen below it, it isn't the top line yet.
         if self.more_below() && self.scroll != line {
-            self.want(Goal::Line(line), true);
+            self.want(Goal::Line(line, 0), true);
         }
     }
 

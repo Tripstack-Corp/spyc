@@ -347,6 +347,8 @@ pub struct ViewState {
     /// Which of `projects` the active-project accessors resolve to. Tracks
     /// `AppState::active`.
     pub(super) active: super::state::ProjectId,
+    /// How many views were ever closed, which tells the older of two.
+    pub(super) next_closed: u64,
     /// Whether to fade the inactive split column / list (the focus dim). On by
     /// default; toggled by `^a d` for users who prefer both columns bright.
     pub(super) dim_inactive: bool,
@@ -690,6 +692,7 @@ impl ViewState {
         Self {
             projects,
             active,
+            next_closed: 0,
             dim_inactive: true,
             preview_dirty: false,
             claimed_files: super::claimed_files::ClaimedFiles::default(),

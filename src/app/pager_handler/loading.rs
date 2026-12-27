@@ -18,7 +18,7 @@ use ratatui::text::Line;
 use super::file_view::{hex_view, json_laid_out, markdown_side, plain_lines};
 use crate::app::App;
 use crate::fs::WakingSender;
-use crate::fs::file_parts::FileParts;
+use crate::fs::file_parts::{FileParts, Stamp};
 use crate::ui::pager::PagerView;
 use crate::ui::pager::below::OtherSide;
 use crate::ui::syntax::Highlighter;
@@ -84,8 +84,9 @@ pub(in crate::app) fn with_limits<T>(bytes: u64, lines: usize, body: impl FnOnce
 pub(super) struct Request {
     pub path: PathBuf,
     pub theme: Theme,
-    /// Whether markdown opens on its rendered side.
-    pub open_as_rendered: bool,
+    /// Whether the file opens on its other side, if it has one: its markdown
+    /// rendered, its JSON laid out.
+    pub other_side: bool,
     /// The columns markdown is wrapped to.
     pub width: u16,
     pub limits: Limits,
@@ -107,6 +108,7 @@ pub enum Piece {
         not_utf8: bool,
         cut: Option<Line<'static>>,
         changed: bool,
+        file: Option<Stamp>,
     },
     /// The file is binary after all.
     Instead(Box<PagerView>),
@@ -129,7 +131,7 @@ pub struct FileLoad {
 }
 
 /// Whether the file at `path` has another side that is the one to open on.
-fn opens_on_its_other_side(path: &Path, open_as_rendered: bool) -> bool {
+pub(super) fn opens_on_its_other_side(path: &Path, open_as_rendered: bool) -> bool {
     crate::ui::json::is_json_path(path)
         || (open_as_rendered && crate::ui::markdown::is_markdown_path(path))
 }
@@ -140,16 +142,16 @@ fn name_of(path: &Path) -> String {
 }
 
 /// An empty view of the file at `path` that load `id` is to fill.
-pub(super) fn empty_view(path: &Path, id: u32, open_as_rendered: bool) -> PagerView {
+pub(super) fn empty_view(path: &Path, id: u32, other_side: bool) -> PagerView {
     let mut view = PagerView::new_styled(name_of(path), Vec::new());
     view.source_path = Some(path.to_path_buf());
-    view.start_loading(id, opens_on_its_other_side(path, open_as_rendered));
+    view.start_loading(id, other_side);
     view
 }
 
 /// The view of a large file, read on this thread.
 pub(super) fn load_whole(request: &Request) -> Result<PagerView, String> {
-    let mut view = empty_view(&request.path, 0, request.open_as_rendered);
+    let mut view = empty_view(&request.path, 0, request.other_side);
     let taken = load(request, NEXT, &mut |piece| {
         take_in(&mut view, piece);
         true
@@ -335,6 +337,7 @@ pub(super) fn load(
         not_utf8: parts.not_utf8,
         cut: cut.then(|| cut_line(shown, size, &request.theme)),
         changed: parts.changed(),
+        file: parts.stamp,
     };
     if !send(end) {
         return Ok(());
@@ -446,7 +449,9 @@ fn take_in(view: &mut PagerView, piece: Piece) -> bool {
             not_utf8,
             cut,
             changed,
+            file,
         } => {
+            view.file = file;
             if let Some(line) = cut {
                 view.title.push_str(" \u{26a0} truncated");
                 view.flash = Some("truncated · press p for the full file in $PAGER".into());
@@ -491,14 +496,18 @@ fn take_in(view: &mut PagerView, piece: Piece) -> bool {
 impl App {
     /// An empty view of the large file at `path`, and a worker that fills it
     /// wherever it is then shown.
-    pub(super) fn view_loading(&mut self, path: &Path, wrap_width: Option<u16>) -> PagerView {
+    pub(super) fn view_loading(
+        &mut self,
+        path: &Path,
+        wrap_width: Option<u16>,
+        other_side: bool,
+    ) -> PagerView {
         let id = self.runtime.next_stream_id;
         self.runtime.next_stream_id = id.wrapping_add(1);
-        let open_as_rendered = self.state.active_project().config.markdown.open_as_rendered;
         let request = Request {
             path: path.to_path_buf(),
             theme: self.view.theme.clone(),
-            open_as_rendered,
+            other_side,
             width: wrap_width
                 .unwrap_or_else(|| crate::ui::pager::centered_body_width(self.view.term_size.0)),
             limits: Limits::current(),
@@ -522,7 +531,7 @@ impl App {
             .project_mut()
             .file_loads
             .push(FileLoad { id, pieces });
-        empty_view(path, id, open_as_rendered)
+        empty_view(path, id, other_side)
     }
 
     /// Take what the project's loads have sent into their views. A load whose
@@ -597,11 +606,12 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join(name);
         std::fs::write(&path, text).unwrap();
-        let mut view = empty_view(&path, 0, true);
+        let other_side = opens_on_its_other_side(&path, true);
+        let mut view = empty_view(&path, 0, other_side);
         let request = Request {
             path,
             theme: Theme::default(),
-            open_as_rendered: true,
+            other_side,
             width: 80,
             limits,
         };

@@ -121,6 +121,14 @@ buffer in one keystroke. The help overlay is excluded from the
 stack. Walking off the end keeps the current pager open with a
 flash instead of silently closing. Scroll positions are preserved.
 
+The closed views of all projects together take no more than 128 MB of memory.
+Past that the file closed longest ago is let go of, and read again from the
+disk, at the place you left it, when you come back to it: its title says so if
+the file has changed since, or if it can't be read any more. Its folds and its
+search are gone then. Output and other views that have no file go only once no
+file is left to go, and say that their text is gone. A view of less than 1 MB is
+always kept.
+
 ## Git views — diff / show / blame
 
 Git views built into spyc rather than run through `git`:

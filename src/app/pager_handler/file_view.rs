@@ -7,7 +7,7 @@ use std::path::Path;
 
 use ratatui::text::Line;
 
-use super::loading::{Limits, Request, load_whole};
+use super::loading::{Limits, Request, load_whole, opens_on_its_other_side};
 use crate::shell;
 use crate::ui::pager::PagerView;
 use crate::ui::pager::below::OtherSide;
@@ -27,6 +27,17 @@ pub(in crate::app) fn build_pager_view(
     open_as_rendered: bool,
     wrap_width: Option<u16>,
 ) -> Result<PagerView, String> {
+    let other_side = opens_on_its_other_side(path, open_as_rendered);
+    build_pager_view_on(path, theme, other_side, wrap_width)
+}
+
+/// [`build_pager_view`], opened on the file's other side if `other_side`.
+pub(super) fn build_pager_view_on(
+    path: &Path,
+    theme: &Theme,
+    other_side: bool,
+    wrap_width: Option<u16>,
+) -> Result<PagerView, String> {
     // A file under the state root, as an archive member's staged copy is, is
     // read through the held root (`state::private::member_path`), and the
     // view keeps the name the user knows it by.
@@ -36,7 +47,7 @@ pub(in crate::app) fn build_pager_view(
     load_whole(&Request {
         path: path.to_path_buf(),
         theme: theme.clone(),
-        open_as_rendered,
+        other_side,
         width: wrap_width.unwrap_or_else(|| {
             let (term_w, _) = crossterm::terminal::size().unwrap_or((80, 24));
             crate::ui::pager::centered_body_width(term_w)

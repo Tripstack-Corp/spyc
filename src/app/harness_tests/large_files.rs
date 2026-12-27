@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::app::file_ops::PagerDest;
+use crate::app::pager_history::{Room, with_room};
 use crate::fs::read_watch::ReadWatch;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -40,6 +41,7 @@ fn land(app: &mut App) {
     loop {
         let cooking = app.runtime.cooking.any();
         let changed = app.drain_pager_stream();
+        app.settle_closed_views();
         if !cooking && !changed {
             break;
         }
@@ -62,6 +64,7 @@ fn press(app: &mut App, keys: &str) -> Vec<Effect> {
             KeyCode::Char(c)
         };
         effects = app.handle_pager_key(KeyEvent::new(code, KeyModifiers::NONE));
+        app.settle_closed_views();
     }
     draw(app);
     effects
@@ -308,6 +311,202 @@ fn a_file_that_loads_behind_an_older_view_is_whole_on_the_way_back() {
         );
         assert!(view.loading.is_none() && !view.streaming);
     });
+}
+
+/// What the closed views of the project hold together, and how many there are.
+fn closed(app: &mut App) -> (usize, usize) {
+    let history = &mut app.view.project_mut().pager_history;
+    let held = history.iter_mut().map(|view| view.held());
+    (held.sum(), history.back_len() + history.forward_len())
+}
+
+/// Room for one or two of the files these tests close.
+const ROOM: Room = Room {
+    all: 4_000_000,
+    small: 100_000,
+};
+
+/// `n` files called `0.log` and up in the app's folder, opened and closed one
+/// after the other, each at line 15,000.
+fn open_and_close(app: &mut App, first: &Path, n: usize) {
+    for i in 0..n {
+        let path = first.with_file_name(format!("{i}.log"));
+        std::fs::write(&path, numbered(20_000 + i)).unwrap();
+        open(app, &path);
+        land(app);
+        press(app, ":15000\nW");
+        press(app, "q");
+    }
+}
+
+/// Large files that are closed don't stay in memory past the limit, and each
+/// is still there for `[b`: whole, at its place and shown as it was.
+#[test]
+fn closed_files_past_the_limit_are_read_again_at_their_place() {
+    with_file("first.log", b"first\n", |app, path| {
+        with_room(ROOM, || {
+            open(app, path);
+            press(app, "q");
+            open_and_close(app, path, 5);
+            let (held, count) = closed(app);
+            assert!(held <= ROOM.all, "{held} bytes");
+            assert_eq!(count, 6);
+            open(app, path);
+            for i in (0..5).rev() {
+                press(app, "[b");
+                assert_eq!(flash(app), format!("buffer ←{} →{}", i + 1, 5 - i));
+                land(app);
+                let view = pager(app);
+                assert_eq!(view.title, format!("{i}.log"));
+                assert_eq!((view.lines.len(), view.scroll), (20_000 + i, 14_999));
+                assert!(!view.wrap, "`W` holds");
+                assert!(closed(app).0 <= ROOM.all);
+            }
+            // A small one is never let go of, nor read again.
+            std::fs::remove_file(path).unwrap();
+            press(app, "[b");
+            assert_eq!(text_of(pager(app), 0), "first");
+        });
+    });
+}
+
+/// A file that changed since says so, and one that is gone says that, until it
+/// is back.
+#[test]
+fn a_closed_file_that_changed_or_went_says_so() {
+    with_file("first.log", b"first\n", |app, path| {
+        with_room(
+            Room {
+                all: 0,
+                small: 1000,
+            },
+            || {
+                open_and_close(app, path, 2);
+                let of = |i: usize| path.with_file_name(format!("{i}.log"));
+                std::fs::write(of(1), numbered(17_000)).unwrap();
+                std::fs::remove_file(of(0)).unwrap();
+                app.dispatch_command("bprev");
+                assert_eq!(
+                    flash(app),
+                    "buffer ←1 · the file has changed since it was closed"
+                );
+                land(app);
+                assert_eq!(
+                    (pager(app).lines.len(), pager(app).scroll),
+                    (17_000, 14_999)
+                );
+                app.dispatch_command("bprev");
+                draw(app);
+                assert_eq!(flash(app), "buffer ←0 →1 · it can't be read again");
+                assert!(text_of(pager(app), 1).starts_with("[its text is gone"));
+                std::fs::write(of(0), numbered(20_000)).unwrap();
+                press(app, "]b");
+                press(app, "[b");
+                land(app);
+                assert_eq!(pager(app).lines.len(), 20_000);
+                assert_eq!(pager(app).scroll, 14_999, "its place is kept");
+            },
+        );
+    });
+}
+
+/// What has no file to be read from goes after every file, and says so.
+#[test]
+fn a_closed_view_of_no_file_goes_last_and_says_that_it_is_gone() {
+    with_file("first.log", b"first\n", |app, path| {
+        let output = || {
+            let lines = numbered(10_000);
+            let mut view = PagerView::new_plain("$ make", lines.lines().map(Into::into).collect());
+            view.saveable = true;
+            view
+        };
+        with_room(ROOM, || {
+            app.set_pager(output());
+            press(app, "q");
+            open_and_close(app, path, 2);
+            let kept = app.view.project_mut().pager_history.iter_mut().next();
+            assert_eq!(kept.unwrap().lines.len(), 10_000, "the files go first");
+            for _ in 0..3 {
+                app.set_pager(output());
+                press(app, "q");
+            }
+            assert!(closed(app).0 <= ROOM.all);
+            let oldest = app.view.project_mut().pager_history.iter_mut().next();
+            let oldest = oldest.unwrap();
+            assert_eq!(oldest.title, "$ make");
+            assert!(text_of(oldest, 1).contains("its text is gone"));
+            assert!(
+                !oldest.save_content().contains("gone"),
+                "a copy has none of it"
+            );
+        });
+    });
+}
+
+/// A file closed while it loads goes past the limit only then, and is let go
+/// of: its worker stops, and it opens where the reader was to be.
+#[test]
+fn a_file_that_outgrows_the_limit_once_closed_is_let_go_of() {
+    with_file("slow.log", numbered(40_000).as_bytes(), |app, path| {
+        with_room(ROOM, || {
+            let watch = ReadWatch::holding(path);
+            let dest = PagerDest::Overlay {
+                scroll: Some(29_999),
+            };
+            assert!(app.plan_pager_open(path, None, dest).is_none());
+            draw(app);
+            watch.until_held();
+            press(app, "q");
+            assert_eq!(app.runtime.project().file_loads.len(), 1);
+            watch.let_go();
+            land(app);
+            assert!(closed(app).0 <= ROOM.all);
+            assert!(app.runtime.project().file_loads.is_empty());
+            app.dispatch_command("bprev");
+            land(app);
+            assert_eq!(
+                (pager(app).lines.len(), pager(app).scroll),
+                (40_000, 29_999)
+            );
+        });
+    });
+}
+
+/// A file left on its source or on its other side is read again on that one,
+/// and one that is a single long line at the row it was on.
+#[test]
+fn a_file_is_read_again_on_the_side_and_the_row_it_was_left_on() {
+    let md = "# A title\n\nSome *text*.\n".repeat(20_000);
+    let one = "let a=1;".repeat(100_000);
+    for (name, text, keys) in [
+        ("a.md", &md, "jjj"),
+        ("a.md", &md, "mjjj"),
+        ("a.log", &one, "jjjjj"),
+    ] {
+        with_file(name, text.as_bytes(), |app, path| {
+            with_room(
+                Room {
+                    all: 0,
+                    small: 1000,
+                },
+                || {
+                    open(app, path);
+                    land(app);
+                    press(app, keys);
+                    let before = draw(app);
+                    let side = pager(app).markdown_rendered;
+                    press(app, "q");
+                    assert!(closed(app).0 < 1000, "premise");
+                    app.dispatch_command("bprev");
+                    land(app);
+                    let view = app.view.project_mut().pager.as_mut().unwrap();
+                    view.flash = None;
+                    assert_eq!(view.markdown_rendered, side, "{name} {keys}");
+                    assert_eq!(draw(app), before, "{name} {keys}");
+                },
+            );
+        });
+    }
 }
 
 /// The path of a file that can't be read.
