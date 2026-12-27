@@ -25,7 +25,9 @@ pub(super) struct TabPlans {
 /// process in a conversation. One of the latter whose jar runs is that jar's:
 /// it keeps its record, so its start takes the jar back, its agent still in
 /// its own conversation, and starts fresh only if the jar has gone by then
-/// (#2482). A tab that comes back ended (`from`) resumes nothing until `^a R`.
+/// (#2482). A copy's tab isn't started, so it isn't one of `held`, and keeps
+/// naming the original's program, beside which `^a R` starts nothing. A tab
+/// that comes back ended (`from`) resumes nothing until `^a R`.
 ///
 /// SPYC-TRAP(restore-skips-held-conversations): a resumed tab whose
 /// conversation another spyc runs splits it silently, so the check reads the
@@ -54,12 +56,15 @@ pub(super) fn restore_plans(
             && held.holds(tab, cwd);
         let in_its_jar =
             is_held && crate::pane::jar::held(tab.jar_socket.as_deref(), tab.jar_process).is_some();
-        if is_held && !in_its_jar {
+        let a_copys = is_held && is_a_copys(tab);
+        if is_held && !in_its_jar && !a_copys {
             out.held.push(tab.claim_owner.clone());
         }
         let fresh = (running || is_held) && !refused;
         out.tabs.push(if let Some(copy) = from.copy() {
             copys_tab(tab, copy, refused)
+        } else if a_copys {
+            fresh_but_for_its_program(tab)
         } else if !fresh || in_its_jar {
             tab.clone()
         } else {
@@ -75,6 +80,13 @@ pub(super) fn restore_plans(
         });
     }
     out
+}
+
+/// Whether `tab` is one an earlier copy left unstarted. A tab on another host
+/// names that one there (`remote_tabs::saved_copy_of`).
+fn is_a_copys(tab: &SavedTab) -> bool {
+    let far = tab.remote.as_ref().map(|far| &far.host);
+    tab.copy_of.as_ref().is_some_and(|by| Some(by) != far)
 }
 
 /// Whether `plan` resumes a conversation: claude's by typing `/resume`, the
