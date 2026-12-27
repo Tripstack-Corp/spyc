@@ -173,6 +173,7 @@ impl Recorded {
             resets: AgentHudResets::default(),
             hooks: Hooks::Reported,
             mcp_connections: 0,
+            introduce: false,
         };
         lines(&view, AgentHudMode::Full, 200, &Theme::default())
             .iter()
