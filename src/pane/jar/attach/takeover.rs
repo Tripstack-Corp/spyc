@@ -56,12 +56,24 @@ pub(super) fn client_of(socket: &Path) -> anyhow::Result<Option<i32>> {
     })
 }
 
-/// Whether the session at `socket` was seen to need no `-d`.
-pub(super) fn is_free(socket: &Path) -> bool {
+/// Who has a session, as one look at its jar sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Seen {
+    /// No one: it needs no `-d`.
+    Free,
+    /// A terminal, whose client runs.
+    Attached,
+    /// Someone the jar gives no pid of, or it didn't answer.
+    CantTell,
+}
+
+/// Who has the session at `socket`, looked at once.
+pub(super) fn seen(socket: &Path) -> Seen {
     match owner_of(socket) {
-        Ok(Owner::None) => true,
-        Ok(Owner::Client(pid)) => no_process(pid),
-        Ok(Owner::Unnamed) | Err(_) => false,
+        Ok(Owner::None) => Seen::Free,
+        Ok(Owner::Client(pid)) if no_process(pid) => Seen::Free,
+        Ok(Owner::Client(_)) => Seen::Attached,
+        Ok(Owner::Unnamed) | Err(_) => Seen::CantTell,
     }
 }
 

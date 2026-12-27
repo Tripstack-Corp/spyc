@@ -220,7 +220,10 @@ spyc's state just before it attaches, under its pid, and spyc takes them on
 the attach (`terminal_file`), before it asks that terminal anything. It takes
 them only when that pid is the `owner_pid` the jar describes: what an earlier
 client left is never the terminal attached now. An older `spyc attach` leaves
-none, and spyc goes by its own environment then. It isn't sent to the jar: a
+none, and spyc goes by its own environment then. The same file carries the line
+a nameless `spyc attach` has for its person, which sessions are open in another
+terminal: spyc's screen hides what `spyc attach` prints, so spyc flashes it,
+once, as that terminal attaches. An older spyc passes it over. It isn't sent to the jar: a
 pair a spyc reads back from a jar's description is part of version 1's frozen
 text (docs/JAR_PROTOCOL.md), and the jar needs none of this. Everything that
 asks what the terminal is asks `terminal::named`, never the environment: a

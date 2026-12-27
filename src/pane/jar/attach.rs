@@ -61,6 +61,11 @@
 //! back, says that the session ended and that `spyc -r` brings it back
 //! (`session_over`).
 //!
+//! With no name, it says which other sessions are open in another terminal
+//! (`way_on::open_elsewhere`): on this one before it attaches, where it stands
+//! again after a detach, and by the session's spyc on its own screen, which hides
+//! that at once.
+//!
 //! The terminal's SSH agent goes with it: `spyc attach` names it just before
 //! it attaches, so one that is refused moves no other terminal's, and the
 //! session's spyc points its tabs there (`pane::ssh_agent`).
@@ -150,10 +155,15 @@ pub fn run(name: Option<&str>, detach: bool, force: bool) -> anyhow::Result<()> 
     anyhow::ensure!(has_a_terminal || !detach, "{NEEDS_A_TERMINAL}");
     let running = running_in(&this_users_sessions())?;
     let chosen = choose(&running, name);
+    // The others open in another terminal, with no name given.
+    let mut elsewhere = None;
     let found = match (name, &chosen) {
         (Some(_), Ok(Some(one))) => Some((*one).clone()),
         (Some(name), _) => plain::taken(name, detach)?,
-        (None, _) => which::taken(&running, detach)?,
+        (None, _) => which::taken(&running, detach)?.map(|found| {
+            elsewhere = found.elsewhere;
+            found.session
+        }),
     };
     let chosen = found.ok_or_else(|| {
         let why = chosen.err().unwrap_or_default();
@@ -199,7 +209,12 @@ pub fn run(name: Option<&str>, detach: bool, force: bool) -> anyhow::Result<()> 
         take_or_leave(&chosen, detach)?;
     }
     follow_this_agent(&chosen.address);
-    name_this_terminal(&chosen.socket);
+    // Here for once this terminal has detached: spyc's screen is over it at once,
+    // and the session's spyc says it there.
+    if let Some(line) = &elsewhere {
+        eprintln!("spyc: {line}");
+    }
+    name_this_terminal(&chosen.socket, elsewhere.as_deref());
     crate::terminal::restore_on_signal(&displaced(&chosen.name));
     let spyc = session_spyc(&chosen.socket);
     crate::pause::at("attach.connects");
@@ -343,13 +358,13 @@ fn inside_spyc(pane: Option<&std::ffi::OsStr>, jar: Option<&Path>) -> Option<Str
     }
 }
 
-/// Say what this terminal is where the spyc of the session at `socket` looks
-/// as it hears it attach (#1864). Just before the attach, so one that ends
-/// sooner leaves what the attached terminal said.
-fn name_this_terminal(socket: &Path) {
+/// Say what this terminal is, and the `line` to show on it, where the spyc of
+/// the session at `socket` looks as it hears it attach (#1864). Just before the
+/// attach, so one that ends sooner leaves what the attached terminal said.
+fn name_this_terminal(socket: &Path, line: Option<&str>) {
     use crate::terminal::named;
     named::have_tmux_pass_on();
-    if let Err(e) = super::session::name_terminal(socket, &named::Named::of_process()) {
+    if let Err(e) = super::session::name_terminal(socket, &named::Named::of_process(), line) {
         eprintln!("spyc: the session isn't told what terminal this is: {e:#}");
     }
 }
@@ -1160,6 +1175,30 @@ mod tests {
             let why = looked_at(answers).expect_err("it wasn't left");
             assert!(why.contains("`spyc attach -d LATER`"), "{why}");
         }
+    }
+
+    /// What one look makes of a jar: a terminal has the session only while the
+    /// client it names runs, and one that names none, or doesn't answer, says
+    /// neither that one has it nor that none does.
+    #[test]
+    fn one_look_sees_a_terminal_only_by_a_client_that_runs() {
+        use takeover::{Seen, seen};
+        let me = std::process::id().to_string();
+        let no_one = i32::MAX.to_string();
+        let attached = |pid| [("owner", "connected"), ("owner_pid", pid)];
+        let left = |how| [("owner", "none"), ("owner_left", how)];
+        for (answer, sees) in [
+            (attached(&me), Seen::Attached),
+            (attached(&no_one), Seen::Free),
+            (attached(""), Seen::CantTell),
+            (left("silent"), Seen::CantTell),
+            (left("detached"), Seen::Free),
+        ] {
+            let jar = LaterSession::start(vec![says(&answer)]);
+            assert_eq!(seen(&jar.running.socket), sees, "{answer:?}");
+        }
+        let mute = LaterSession::start(Vec::new());
+        assert_eq!(seen(&mute.running.socket), Seen::CantTell);
     }
 
     /// One detached between two looks is free, as is one whose client's process

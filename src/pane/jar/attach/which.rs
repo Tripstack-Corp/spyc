@@ -9,7 +9,8 @@ use std::io::{BufRead, IsTerminal as _, Write};
 use anyhow::Context;
 
 use super::plain::{self, At};
-use super::{Running, takeover, way_on};
+use super::takeover::{self, Seen};
+use super::{Running, way_on};
 use crate::state::sessions::{Manifest, format_relative_time, load_manifests, project_list_label};
 
 /// The most columns of a session's folders in the question.
@@ -17,8 +18,8 @@ const FOLDERS_COLS: usize = 60;
 
 /// A session there is.
 enum Session<'a> {
-    /// In a jar of its own; whether it was seen to need no `-d`.
-    Jarred(&'a Running, bool),
+    /// In a jar of its own, and who was seen to have it.
+    Jarred(&'a Running, Seen),
     /// Never detached.
     Plain(Box<Manifest>, At),
 }
@@ -33,22 +34,41 @@ impl Session<'_> {
 
     fn is_free(&self) -> bool {
         match self {
-            Self::Jarred(_, free) => *free,
+            Self::Jarred(_, seen) => *seen == Seen::Free,
             Self::Plain(_, at) => *at == At::NoTerminal,
         }
     }
+
+    /// Whether a live terminal was seen to have it, and `-d` can take it from
+    /// there.
+    fn is_open(&self) -> bool {
+        match self {
+            Self::Jarred(_, seen) => *seen == Seen::Attached,
+            Self::Plain(saved, at) => {
+                *at == At::ATerminal && saved.pid.is_some_and(crate::mcp::can_be_asked)
+            }
+        }
+    }
+}
+
+/// The session to attach to.
+pub(super) struct Found {
+    pub(super) session: Running,
+    /// What is said of the others, when any is open in another terminal.
+    pub(super) elsewhere: Option<String>,
 }
 
 /// The session to attach to, of those `running` and those never detached: the
 /// one there is, or the one the user picks. `None` when there is none this may
 /// take.
-pub(super) fn taken(running: &[Running], detach: bool) -> anyhow::Result<Option<Running>> {
-    let jarred = running.iter().map(|r| (r, takeover::is_free(&r.socket)));
-    let mut sessions: Vec<Session> = jarred.map(|(r, free)| Session::Jarred(r, free)).collect();
+pub(super) fn taken(running: &[Running], detach: bool) -> anyhow::Result<Option<Found>> {
+    let jarred = running.iter().map(|r| (r, takeover::seen(&r.socket)));
+    let mut sessions: Vec<Session> = jarred.map(|(r, seen)| Session::Jarred(r, seen)).collect();
     // With no terminal to take one to, what `spyc -r` does for it is said.
     if std::io::stdin().is_terminal() {
         sessions.extend(never_detached(running, plain::placed(None)));
     }
+    let open = if detach { Vec::new() } else { open(&sessions) };
     if !detach && sessions.iter().any(Session::is_free) {
         sessions.retain(Session::is_free);
     } else if !detach && sessions.len() > 1 {
@@ -67,12 +87,32 @@ pub(super) fn taken(running: &[Running], detach: bool) -> anyhow::Result<Option<
             &mut std::io::stderr(),
         )?,
     };
-    match sessions.swap_remove(picked) {
+    let session = match sessions.swap_remove(picked) {
         // One attached elsewhere is refused with no `-d` before it is attached to.
-        Session::Jarred(running, _) => Ok(Some(running.clone())),
-        Session::Plain(_, At::ATerminal) if !detach => Ok(None),
-        Session::Plain(saved, at) => plain::taken_from(&saved, at).map(Some),
-    }
+        Session::Jarred(running, _) => running.clone(),
+        Session::Plain(_, At::ATerminal) if !detach => return Ok(None),
+        Session::Plain(saved, at) => plain::taken_from(&saved, at)?,
+    };
+    let elsewhere = way_on::open_elsewhere(&others(open, &session));
+    Ok(Some(Found { session, elsewhere }))
+}
+
+/// The names of the `sessions` open in a terminal, in order, each once.
+fn open(sessions: &[Session]) -> Vec<String> {
+    let open = sessions.iter().filter(|s| s.is_open());
+    let mut names: Vec<String> = open.map(|s| s.name().to_owned()).collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+/// The names `open`, as shown, but any that means `session` too, which `-d`
+/// might take for it.
+fn others(open: Vec<String>, session: &Running) -> Vec<String> {
+    open.into_iter()
+        .filter(|name| !super::answers_to(session, name))
+        .map(|name| spyc_jar::clean::shown_name(&name))
+        .collect()
 }
 
 /// The sessions `placed` that aren't among those `running`. One just detached is
@@ -223,6 +263,45 @@ mod tests {
         let why = answer(b"ANISE\n").unwrap_err().to_string();
         assert!(why.contains("its number"), "{why}");
         assert!(answer(b"4\n").is_err() && answer(b"\n").is_err());
+    }
+
+    /// Of the others, one a terminal is seen to have is named, once. One nobody
+    /// can say of isn't, nor one whose spyc can't be asked for it, nor one of the
+    /// taken session's own name.
+    #[test]
+    fn only_a_session_seen_open_elsewhere_is_named() {
+        let jarred = |name: &str| Running {
+            name: name.into(),
+            address: name.into(),
+            socket: "/s/x.sock".into(),
+            client: None,
+        };
+        let [taken, sage, clove, mace] = ["ANISE", "SAGE", "CLOVE", "MACE"].map(jarred);
+        let sessions = [
+            Session::Jarred(&taken, Seen::Free),
+            Session::Jarred(&taken, Seen::Attached),
+            Session::Jarred(&sage, Seen::Attached),
+            Session::Jarred(&sage, Seen::Attached),
+            Session::Jarred(&clove, Seen::Attached),
+            Session::Jarred(&mace, Seen::CantTell),
+            Session::Plain(saved(1, "CUMIN", "/w"), At::ATerminal),
+            Session::Plain(saved(2, "BASIL", "/w"), At::NoTerminal),
+        ];
+        let named = others(open(&sessions), &taken);
+        assert_eq!(named, ["CLOVE", "SAGE"]);
+        let said = way_on::open_elsewhere(&named).unwrap();
+        assert_eq!(
+            said,
+            "CLOVE and SAGE are open in other terminals: `spyc attach -d NAME` takes one"
+        );
+        assert_eq!(
+            way_on::open_elsewhere(&named[..1]).unwrap(),
+            "CLOVE is open in another terminal: `spyc attach -d CLOVE` takes it"
+        );
+        let three = ["A", "B", "C"].map(String::from);
+        let said = way_on::open_elsewhere(&three).unwrap();
+        assert!(said.starts_with("A, B and C are open"), "{said}");
+        assert_eq!(way_on::open_elsewhere(&[]), None);
     }
 
     /// A session that has just gone to a jar of its own, its tabs' jars not yet

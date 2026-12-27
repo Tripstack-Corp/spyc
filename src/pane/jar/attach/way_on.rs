@@ -109,6 +109,21 @@ pub(super) fn all_attached(names: &[String]) -> String {
     )
 }
 
+/// What `spyc attach` says as it takes another session: that those `names` are
+/// open in other terminals, and what takes one from there.
+pub(super) fn open_elsewhere(names: &[String]) -> Option<String> {
+    Some(match names {
+        [] => return None,
+        [one] => {
+            format!("{one} is open in another terminal: `spyc attach -d {one}` takes it")
+        }
+        [most @ .., last] => format!(
+            "{} and {last} are open in other terminals: `spyc attach -d NAME` takes one",
+            most.join(", ")
+        ),
+    })
+}
+
 /// Whether `manifest` is the session `asked` for, as typed or as `:name`
 /// spells it.
 pub(super) fn named(manifest: &Manifest, asked: &str) -> bool {

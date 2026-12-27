@@ -63,8 +63,8 @@ fn a_gone_sessions_terminal_is_swept() {
         stale_socket(&gone);
         let _live = std::os::unix::net::UnixListener::bind(&live).unwrap();
         for socket in [&gone, &live] {
-            super::super::session::name_terminal(socket, &crate::terminal::named::Named::default())
-                .unwrap();
+            let named = crate::terminal::named::Named::default();
+            super::super::session::name_terminal(socket, &named, None).unwrap();
         }
         let kept = |name: &str| {
             let root = crate::state::state_root().unwrap();

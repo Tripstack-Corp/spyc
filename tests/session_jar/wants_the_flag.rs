@@ -175,6 +175,8 @@ fn with_no_name_a_session_that_needs_no_flag_comes_first() {
         owned(&second)
     });
     assert!(!next.text().contains("Attach to which?"));
+    let line = super::open_elsewhere::line(&first.name);
+    super::open_elsewhere::wait_said(&next, &line, &line);
     assert!(desk.child.try_wait().unwrap().is_none(), "it was let go");
     assert_eq!(starts(&dirs), 2, "a program was started again");
 }

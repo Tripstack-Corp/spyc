@@ -528,7 +528,9 @@ A session that another terminal has, whether spyc was started there or attached 
 would. That terminal goes back to its shell and says that the session went and that
 `spyc attach -d NAME` takes it back. A terminal whose SSH connection hangs, or whose computer sleeps,
 still has its session as far as the machine spyc runs on can tell, so there too it takes `-d`. With no
-name, a session no terminal has comes first; with `-d` and several, it lists them all and asks. Two of
+name, a session no terminal has comes first, and a line names those open in another terminal and gives
+the command that takes one: on spyc's status line as you arrive, and in your terminal once you detach.
+With `-d` and several, it lists them all and asks. Two of
 one name are listed with their folders and when they were saved.
 
 From a terminal spyc was started in and never detached from, `-d` changes nothing, and says why, when a

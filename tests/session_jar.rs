@@ -2954,6 +2954,8 @@ mod late_reply;
 mod name_let_go;
 #[path = "session_jar/never_detached.rs"]
 mod never_detached;
+#[path = "session_jar/open_elsewhere.rs"]
+mod open_elsewhere;
 #[path = "session_jar/other_terminal.rs"]
 mod other_terminal;
 #[path = "session_jar/own_jar.rs"]

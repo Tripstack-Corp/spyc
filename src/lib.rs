@@ -469,6 +469,7 @@ fn take_terminal() -> Result<(Tui, Option<pane::jar::session::OwnJar>, bool)> {
         .as_ref()
         .is_none_or(pane::jar::session::OwnJar::attached);
     if let Some(jar) = own_jar.as_ref().filter(|_| probe) {
+        // The line it left, if any, was shown before the upgrade spyc comes from.
         jar.follow_terminal();
     }
     Ok((terminal_or_why(setup_terminal())?, own_jar, probe))

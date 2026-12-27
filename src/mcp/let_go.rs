@@ -309,8 +309,16 @@ pub fn listens(pid: u32) -> bool {
 /// Whether the spyc `pid` listens and keeps no token to ask it by, as one from
 /// before it could be asked.
 pub fn is_older(pid: u32) -> bool {
-    let kept = |state: PathBuf| token_path(&state, pid).exists();
-    listens(pid) && !super::state_dir().is_some_and(kept)
+    listens(pid) && !keeps_token(pid)
+}
+
+/// Whether the spyc `pid` listens and can be asked to hand its session over.
+pub fn can_be_asked(pid: u32) -> bool {
+    listens(pid) && keeps_token(pid)
+}
+
+fn keeps_token(pid: u32) -> bool {
+    super::state_dir().is_some_and(|state| token_path(&state, pid).exists())
 }
 
 /// Ask the spyc `pid` to hand the saved session `session` to a jar of its own,
