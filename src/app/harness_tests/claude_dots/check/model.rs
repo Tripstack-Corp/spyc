@@ -33,6 +33,8 @@ struct Way {
     /// One answer in this many has digits typed in its text, then Enter.
     text: u64,
     enter: u64,
+    /// One call in this many does what another has done.
+    repeats: u64,
     /// The prompt box gets digits while nothing asks, one step in this many.
     composes: u64,
 }
@@ -46,9 +48,10 @@ const PLAIN: Way = Way {
     twice: 0,
     text: 0,
     enter: 0,
+    repeats: 0,
     composes: 0,
 };
-const WAYS: [Way; 9] = [
+const WAYS: [Way; 11] = [
     PLAIN,
     Way {
         name: "one agent, refusals too",
@@ -103,6 +106,21 @@ const WAYS: [Way; 9] = [
         text: 8,
         enter: 4,
         composes: 30,
+        ..PLAIN
+    },
+    Way {
+        name: "one agent, beside, calls repeated",
+        beside: true,
+        refuses: 4,
+        repeats: 2,
+        ..PLAIN
+    },
+    Way {
+        name: "subagents, calls repeated",
+        subs: 40,
+        refuses: 4,
+        repeats: 2,
+        ..PLAIN
     },
 ];
 
@@ -121,6 +139,8 @@ struct Run<'a> {
     now: u64,
     lag: u64,
     ids: u32,
+    /// The calls that do what others do.
+    repeated: std::collections::BTreeSet<u32>,
     prompt: u32,
     open: bool,
     /// A main call that runs, and the step it ends in.
@@ -135,8 +155,23 @@ impl Run<'_> {
     fn prompt_id(&self) -> String {
         format!("00000000-0000-4000-8000-0000009{:05}", self.prompt)
     }
+    /// The next call's id.
+    fn call(&mut self, way: Way) -> u32 {
+        self.ids += 1;
+        if self.rng.one_in(way.repeats) {
+            self.repeated.insert(self.ids);
+        }
+        self.ids
+    }
+    /// What call `id` is to do: another thing than any other, unless it repeats.
+    fn input(&self, id: u32) -> String {
+        let n = if self.repeated.contains(&id) { 0 } else { id };
+        format!(r#"{{"command":"make {n}"}}"#)
+    }
     fn line(&mut self, mark: &'static str, tool: &str, id: u32) {
+        const BASH: &str = r#"{"command":"touch pear.txt","description":"Make the pear file"}"#;
         let line = self.lines[mark]
+            .replace(BASH, &self.input(id))
             .replace("\"Bash\"", &format!("\"{tool}\""))
             .replace("\"Write\"", &format!("\"{tool}\""))
             .replace("toolu_000017", &format!("toolu_{id:06}"))
@@ -146,8 +181,9 @@ impl Run<'_> {
             .replace(SECOND, &self.prompt_id());
         self.late.push_back((self.now + self.lag, line));
     }
-    fn hook(&mut self, name: &str, tool: &str) {
+    fn hook(&mut self, name: &str, tool: &str, id: u32) {
         let line = ask_line(&self.prompt_id(), tool);
+        let line = line.replace(r#"{"command":"make"}"#, &self.input(id));
         let line = line
             .replace("PermissionRequest", name)
             .replace(
@@ -164,13 +200,12 @@ impl Run<'_> {
             );
         self.hooks.push_back((self.now + 1, line));
     }
-    fn asks(&mut self, main: bool, tool: &'static str) {
-        self.ids += 1;
-        let id = self.ids;
+    fn asks(&mut self, main: bool, tool: &'static str, way: Way) {
+        let id = self.call(way);
         if main {
             self.line("\"tool_use\"", tool, id);
         }
-        self.hook("PermissionRequest", tool);
+        self.hook("PermissionRequest", tool, id);
         let left = if tool == "AskUserQuestion" {
             1 + self.rng.next(3) as u32
         } else {
@@ -184,9 +219,8 @@ impl Run<'_> {
             seen_at: self.now + 1,
         });
     }
-    fn starts(&mut self, tool: &'static str) {
-        self.ids += 1;
-        let id = self.ids;
+    fn starts(&mut self, tool: &'static str, way: Way) {
+        let id = self.call(way);
         self.line("\"tool_use\"", tool, id);
         self.line(STARTED, tool, id);
         self.running = Some((id, tool, self.now + 2 + self.rng.next(20)));
@@ -199,28 +233,28 @@ impl Run<'_> {
         if !self.open && self.rng.one_in(15) {
             self.prompt += 1;
             self.open = true;
-            self.hook("UserPromptSubmit", "");
+            self.hook("UserPromptSubmit", "", 0);
             self.line(PROMPT, "", 0);
         }
         let asking = self.questions.iter().any(|q| q.main);
         if self.open && self.running.is_none() && (!asking || way.beside) && self.rng.one_in(6) {
             let tool = ["Bash", "Bash", "Write", "Read"][self.rng.next(4) as usize];
             match self.rng.next(10) {
-                0..=2 if tool != "Read" => self.asks(true, tool),
-                3 if way.forms && !asking => self.asks(true, "AskUserQuestion"),
+                0..=2 if tool != "Read" => self.asks(true, tool, way),
+                3 if way.forms && !asking => self.asks(true, "AskUserQuestion", way),
                 4 if self.questions.is_empty() => {
                     self.open = false;
-                    self.hook("Stop", "");
+                    self.hook("Stop", "", 0);
                     self.line(TURN_ENDED, "", 0);
                 }
-                _ => self.starts(tool),
+                _ => self.starts(tool, way),
             }
         }
         // No Stop runs while a question is open: what it does to one today is
         // no part of this.
         if self.open && self.rng.one_in(way.subs) && !self.questions.iter().any(|q| !q.main) {
             let tool = ["Bash", "Write"][self.rng.next(2) as usize];
-            self.asks(false, tool);
+            self.asks(false, tool, way);
         }
     }
     fn user(&mut self, way: Way) {
@@ -318,6 +352,7 @@ fn play(way: Way, strip: &str, lag: u64, seed: u64, tally: &mut BTreeMap<&'stati
             now: 0,
             lag,
             ids: 100,
+            repeated: std::collections::BTreeSet::new(),
             prompt: 0,
             open: false,
             running: None,
