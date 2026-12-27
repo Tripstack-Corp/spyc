@@ -274,7 +274,7 @@ fn tar_headers_carry_mode_and_mtime_into_the_index() {
     assert_eq!(run.mode, Some(0o755));
     assert_eq!(
         run.mtime,
-        Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000))
+        Some(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000))
     );
 }
 
@@ -565,7 +565,7 @@ fn available_space_reports_something_for_a_real_directory() {
 #[test]
 fn a_dos_timestamp_converts_to_a_real_instant() {
     let dt = zip::DateTime::from_date_and_time(2026, 8, 8, 12, 30, 14).unwrap();
-    let secs = zip_mtime(dt)
+    let secs = dates::of_zip(dt)
         .expect("a valid DOS date converts")
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap()
@@ -574,8 +574,8 @@ fn a_dos_timestamp_converts_to_a_real_instant() {
 
     let odd = zip::DateTime::from_date_and_time(2026, 8, 8, 12, 30, 15).unwrap();
     assert_eq!(
-        zip_mtime(odd),
-        zip_mtime(dt),
+        dates::of_zip(odd),
+        dates::of_zip(dt),
         "the DOS format has two-second resolution"
     );
 }

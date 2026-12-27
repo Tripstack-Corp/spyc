@@ -175,7 +175,8 @@ impl Draft {
 /// Why a member name was dropped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reject {
-    /// Nothing left after normalization (`/`, `./`, or an empty name).
+    /// Nothing left after normalization (`/`, `./`, or an empty name). A folder's
+    /// is the archive's own root, which [`IndexBuilder::push`] doesn't refuse.
     Empty,
     /// A `..` component — the zip-slip / tar-slip shape.
     Traversal,
@@ -255,7 +256,8 @@ pub enum Pushed {
     /// root. Handed back rather than re-derived so a one-pass extractor cannot
     /// write somewhere the finished index won't look.
     Staged(PathBuf),
-    /// The name was rejected. Keep walking; the reason is in `facts`.
+    /// It has no entry. Keep walking; the reason is in `facts`, or it is one a
+    /// write carries across ([`ArchiveIndex::unlisted`]).
     Skipped,
     /// The entry cap is reached and the index is marked truncated. Stop walking.
     Full,
@@ -278,6 +280,11 @@ pub struct IndexBuilder {
     /// still deterministic.
     case_seen: HashMap<String, u32>,
     pub facts: IndexFacts,
+    /// The place in the archive of the member being read.
+    pub at: usize,
+    unlisted: Vec<usize>,
+    /// Every name so far starts with `./`.
+    dotted: bool,
     cap: usize,
     truncated: bool,
     places: Places,
@@ -290,6 +297,9 @@ impl IndexBuilder {
             positions: HashMap::new(),
             case_seen: HashMap::new(),
             facts: IndexFacts::default(),
+            at: 0,
+            unlisted: Vec::new(),
+            dotted: true,
             cap,
             truncated: false,
             places: Places::default(),
@@ -328,6 +338,20 @@ impl IndexBuilder {
         rank
     }
 
+    const fn is_full(&mut self) -> bool {
+        self.truncated |= self.entries.len() + self.unlisted.len() >= self.cap;
+        self.truncated
+    }
+
+    /// Have a write carry the member at [`Self::at`] across, with no entry for it.
+    pub fn carry_unlisted(&mut self) -> Pushed {
+        if self.is_full() {
+            return Pushed::Full;
+        }
+        self.unlisted.push(self.at);
+        Pushed::Skipped
+    }
+
     /// Add one member, returning the case rank it was admitted under — which is
     /// where a one-pass extractor must put its bytes ([`staging_rel_for`]).
     ///
@@ -335,12 +359,15 @@ impl IndexBuilder {
     /// matching what extractors do (last write wins) so the listing agrees with
     /// what a materialize would produce.
     pub fn push(&mut self, raw_name: &str, draft: Draft) -> Pushed {
-        if self.entries.len() >= self.cap {
-            self.truncated = true;
+        if self.is_full() {
             return Pushed::Full;
         }
         let normalized = match normalize(raw_name) {
             Ok(n) => n,
+            // `tar cf x.tar .` starts with `./`: the directory itself.
+            Err(Reject::Empty) if draft.kind == ArchiveEntryKind::Dir => {
+                return self.carry_unlisted();
+            }
             Err(reject) => {
                 self.facts.record_reject(reject);
                 return Pushed::Skipped;
@@ -352,6 +379,7 @@ impl IndexBuilder {
         if normalized.was_absolute {
             self.facts.absolute_names += 1;
         }
+        self.dotted &= raw_name.starts_with("./");
         let case_rank = self.claim_case_rank(&normalized.inner, draft.kind);
         let entry = IndexEntry {
             inner: normalized.inner,
@@ -384,6 +412,7 @@ impl IndexBuilder {
         format: ArchiveFormat,
         compressed_size: u64,
     ) -> (ArchiveIndex, IndexFacts) {
+        let dotted = self.dotted && !self.entries.is_empty();
         self.synthesize_implied_dirs();
         self.facts.capped = self.truncated;
         self.entries.sort_unstable_by(|a, b| a.inner.cmp(&b.inner));
@@ -408,6 +437,8 @@ impl IndexBuilder {
                 truncated: self.truncated,
                 total_uncompressed,
                 compressed_size,
+                unlisted: self.unlisted,
+                dotted,
                 print: Vec::new(),
                 seen: None,
             },
@@ -489,6 +520,12 @@ pub struct ArchiveIndex {
     pub total_uncompressed: u64,
     /// Size of the archive file itself.
     pub compressed_size: u64,
+    /// The members a write carries across that have no entry, by their place in the
+    /// archive, in order: its own root, as `tar cf x.tar .` has it, and a tar's
+    /// volume label.
+    pub unlisted: Vec<usize>,
+    /// Every member's name starts with `./` there, so a new one's does too.
+    pub dotted: bool,
     /// What tells the file this was read from ([`super::read::print`]). Empty
     /// for an index made any other way, which no write is made by.
     pub print: Vec<u8>,
@@ -508,6 +545,8 @@ impl ArchiveIndex {
             truncated: false,
             total_uncompressed: 0,
             compressed_size: 0,
+            unlisted: Vec::new(),
+            dotted: false,
             print: Vec::new(),
             seen: None,
         }

@@ -190,7 +190,7 @@ fn a_zip_of_the_current_folder_opens_and_is_written() {
 /// The folder itself counts as a member of those that `max_entries` allows.
 #[test]
 fn members_that_are_not_listed_count_towards_the_cap() {
-    let dots = tar_of(&vec![entry("./", b'5', b""); 50]);
+    let dots = tar_of(&[entry("./", b'5', b"").repeat(50)]);
     let why = written_with("pkg.tar", &dots, add_a_file).unwrap_err();
     assert!(why.contains("lists only part"), "{why}");
 }
@@ -366,6 +366,12 @@ fn a_renamed_folder_of_a_v7_tar_is_still_one() {
             assert_eq!(names(&now), ["a.txt", "e/", "e/b.txt"], "{name}");
         }
     }
+
+    // A cut name has no `/`, and Python doesn't look at the whole one.
+    let long = "e".repeat(150);
+    let now = written_with("pkg.tar", BSD_V7, |journal, _| journal.rename("d", &long)).unwrap();
+    let now = members(&now);
+    assert_eq!((&now[1].name, now[1].kind), (&format!("{long}/"), b'5'));
 }
 
 // --- 5. zeros after a gzip ---
@@ -376,7 +382,7 @@ fn zeros_after_a_gzip_are_filling() {
     let parts = [gzip(&whole[..700]), gzip(&whole[700..])].concat();
     for (what, packed) in [("one part", gzip(&whole)), ("two parts", parts)] {
         for zeros in [1, 511, 100_000] {
-            let filled = [&*packed, &vec![0; zeros]].concat();
+            let filled = [&*packed, &[0].repeat(zeros)].concat();
             let what = format!("{what}, {zeros} zeros");
             assert_eq!(rows("pkg.tar.gz", &filled), ["a.txt", "b.txt"], "{what}");
             let now = written_with("pkg.tar.gz", &filled, add_a_file).unwrap();
@@ -491,6 +497,16 @@ fn a_zip_cut_short_is_said_to_be() {
         why.starts_with("another program changed it on disk"),
         "{why}"
     );
+}
+
+#[test]
+fn a_part_of_a_split_zip_is_said_to_be_one() {
+    let mut part = unfilled().to_vec();
+    let end = part.len() - 22;
+    part[end + 4] = 1;
+    part[end + 6] = 1;
+    let why = written_with("pkg.zip", &part, add_a_file).unwrap_err();
+    assert!(why.ends_with("it is one part of a split zip"), "{why}");
 }
 
 #[test]

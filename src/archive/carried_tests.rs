@@ -841,11 +841,6 @@ fn refused_tars() -> Vec<(&'static str, Vec<u8>, &'static str)> {
         ("a device", with(entry("null", b'3', b"")), "device"),
         ("a pipe", with(entry("pipe", b'6', b"")), "device"),
         (
-            "GNU's volume header",
-            with(entry("vol", b'V', b"")),
-            "other kinds",
-        ),
-        (
             "a header for all members",
             with(entry("g", b'g', b"13 comment=x\n")),
             "other kinds",
@@ -1007,7 +1002,7 @@ fn a_renamed_member_of_a_tar_keeps_its_owner_and_attributes() {
         let now = unpacked(&now, format);
         let mut tar = tar::Archive::new(&*now);
         let mut entries = tar.entries().unwrap().map(Result::unwrap);
-        assert_eq!(&*entries.next().unwrap().path_bytes(), b"e", "{name}");
+        assert_eq!(&*entries.next().unwrap().path_bytes(), b"e/", "{name}");
         let mut a = entries.next().unwrap();
         assert_eq!(&*a.path_bytes(), b"e/a.txt", "{name}");
         assert_eq!(a.header().username().unwrap(), Some("owner"), "{name}");

@@ -151,7 +151,8 @@ pending. What it was to replace stays as it was.
 
 1. spyc makes the new archive. It carries members you haven't touched across as
    they are stored, with their comments, owners and other details, in the order
-   they had. In a zip, none is compressed again.
+   they had. In a zip, none is compressed again. A member you changed keeps its
+   place, and new ones go at the end.
 2. It reads the new archive back to check it.
 3. It renames the new archive over the original.
 
@@ -259,6 +260,18 @@ spyc doesn't write an archive when that would lose a member. These are read-only
 - an archive with more members than `[archive] max_entries`
 - a tar with a hardlink, a device node or a sparse file
 - a compressed tar with a member that is reached only through a symlink
+
+Some things that belong to no member don't make an archive read-only. A write
+keeps these:
+
+- the `./` that stands for the directory itself, which `tar cf x.tar .` puts
+  first. spyc doesn't list it. When every name in the archive starts with `./`,
+  new members get such a name too.
+- a tar's volume label (`tar -V`), which spyc doesn't list either
+- the name and the time that a `.tar.gz` has for the tar in it
+- a newline after the end of a zip, when nothing else follows
+
+Zeros after the end of an archive only fill it up, and a write leaves them out.
 
 For a read-only archive the status bar shows `ro`, and `:archive info` gives the
 reason in full. Reading, yanking and copying members out work as they do anywhere

@@ -663,7 +663,8 @@ pub fn most_recent_jsonl_for_cwd_since(
     cwd: &std::path::Path,
     since: u64,
 ) -> Option<String> {
-    let since = std::time::UNIX_EPOCH + std::time::Duration::from_secs(since);
+    let since = std::time::Duration::from_secs(since);
+    let since = std::time::UNIX_EPOCH.checked_add(since)?;
     newest_jsonl_for_cwd(home, cwd)
         .filter(|(written, _)| *written >= since)
         .map(|(_, id)| id)
