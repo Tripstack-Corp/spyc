@@ -113,8 +113,9 @@ mod guard_tests {
     /// log on disk (`app::events`), which outlives the session, so a value the
     /// user meant to keep in memory must not be in it (#1434): a tab's command
     /// goes through `crate::shell::assignments::without_values`, and `:setenv`
-    /// names the variable without its value. The scan reads each call whole,
-    /// across rustfmt's line breaks.
+    /// names the variable without its value. What is typed at `:` may be such a
+    /// command with its `!` forgotten. The scan reads each call whole, across
+    /// rustfmt's line breaks.
     #[test]
     fn no_command_or_setenv_value_is_noted_raw() {
         const CALLS: &[&str] = &[
@@ -128,6 +129,7 @@ mod guard_tests {
         let needles = [
             format!("{}{}", "{c", "md"),
             format!("{}{}", "{com", "mand"),
+            format!("{}{}", "{in", "put"),
             format!("{}{}", "={val", "ue"),
         ];
         // `{cmd}` here is a `:` command's own name, never a shell command.

@@ -87,3 +87,65 @@ fn the_activity_dump_shows_no_setting() {
         assert!(!dump.contains("hunter2"), "{dump}");
     });
 }
+
+/// A line that can't be split into its settings and its program, whose first
+/// word the shell would read as a setting.
+#[test]
+fn a_tabs_own_label_shows_no_setting() {
+    for cmd in [
+        "TOKEN=hunter2; cat",
+        "TOKEN=hunter2 && cat",
+        "TOKEN+=hunter2 cat",
+        "(TOKEN=hunter2 cat)",
+        "TOKEN=hunter2\ncat",
+        "TOKEN[0]=hunter2 cat",
+        "'TOKEN=hunter2' cat",
+        "TOKEN=\"$(echo \"one hunter2\")\" cat",
+    ] {
+        let info = crate::pane::tabs::TabInfo::new(cmd, "/");
+        let given = info.label.as_given(crate::pane::tabs::AsGiven::ForTest);
+        assert!(!given.contains("hunter2"), "{cmd:?}: {given}");
+    }
+    in_jars(|app| {
+        assert!(app.open_landed_tab("TOKEN=hunter2 && cat"));
+        app.demote_pane_to_task();
+        let noted = log(app);
+        let said = "tab 'TOKEN=…' → task";
+        assert!(noted.iter().any(|e| e.starts_with(said)), "{noted:?}");
+    });
+}
+
+/// A tab an earlier spyc labelled with the setting its command opens with.
+#[test]
+fn a_restored_tab_labelled_with_a_setting_shows_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(&tmp.path().join("state"), || {
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let saved = parsed(serde_json::json!({
+            "id": 991, "name": "OLD_LABEL", "saved_at": "", "epoch_secs": 0,
+            "cwd": env!("CARGO_MANIFEST_DIR"),
+            "tabs": [
+                {"command": "TOKEN=hunter2; cat", "label": "TOKEN=hunter2;", "cwd": dir},
+                {"command": "TOKEN=hunter2; cat", "label": "mine=1", "cwd": dir},
+            ],
+            "active_tab": 0, "pane_height_pct": 75, "pane_focused": true
+        }));
+        let mut app = App::test_app(dir);
+        app.restore_session(&saved);
+        let tabs = app.runtime.project().pane_tabs.as_ref().expect("the tabs");
+        let shown: Vec<String> = tabs.tabs().iter().map(|t| t.info.shown_label()).collect();
+        assert_eq!(shown, ["TOKEN=…", "mine=1"]);
+        // What a later restore runs is whole.
+        assert_eq!(tabs.tabs()[0].info.command, "TOKEN=hunter2; cat");
+    });
+}
+
+/// A command typed at `:` with its `!` forgotten.
+#[test]
+fn an_unknown_command_is_named_without_its_settings() {
+    in_jars(|app| {
+        app.dispatch_command("TOKEN=hunter2 make");
+        assert_eq!(app.flash_text(), Some("unknown command: TOKEN=… make"));
+        log(app);
+    });
+}

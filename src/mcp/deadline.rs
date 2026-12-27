@@ -219,6 +219,12 @@ mod tests {
     fn a_scope_wait_is_clamped_and_waited_out() {
         assert_eq!(scope_wait_ms(&json!({})), DEFAULT_SCOPE_WAIT_MS);
         assert_eq!(scope_wait_ms(&json!({"timeout_ms": 1_000})), 1_000);
+        assert_eq!(scope_wait_ms(&json!({"timeout_ms": 1_000.0})), 1_000);
+        // A proxy that reads no float waits out the default.
+        assert_eq!(
+            scope_wait_ms(&json!({"timeout_ms": 500_000.0})),
+            DEFAULT_SCOPE_WAIT_MS
+        );
         assert_eq!(
             scope_wait_ms(&json!({"timeout_ms": u64::MAX})),
             MAX_SCOPE_WAIT_MS

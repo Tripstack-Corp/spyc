@@ -228,13 +228,46 @@ mod tests {
         for (cmd, kept) in [
             ("cd x && FOO=tok claude", "cd x && FOO=… claude"),
             ("env FOO='t k' claude --x", "env FOO=… claude --x"),
-            ("sh -c 'FOO=tok claude'", "sh -c 'FOO=… claude'"),
+            ("sh -c 'FOO=tok claude'", "sh -c 'FOO=…"),
             ("sh -c \"FOO=\\\"a b\\\" x\"", "sh -c \"FOO=…"),
             ("export FOO=tok; claude", "export FOO=…"),
             ("FOO=tok; claude", "FOO=…"),
             ("FOO='open claude", "FOO=…"),
             ("A=1 make B=tok all", "A=… make B=… all"),
             ("curl https://x/?key=tok -s", "curl https://x/?key=… -s"),
+            ("A=\"$(echo \"t k\")\" cat", "A=… cat"),
+            ("A=\"${B:-\"t k\"}\" cat", "A=… cat"),
+            ("env A=\"`echo \"t k\"`\" cat", "env A=… cat"),
+            ("env A=t\\ k cat", "env A=… cat"),
+            ("A[0]=tok cat", "A[0]=… cat"),
+            ("A[$i]+=tok cat", "A[$i]+=… cat"),
+            ("env A==tok cat", "env A=… cat"),
+            ("env \"A\"=tok cat", "env \"A\"=… cat"),
+            ("env my-var=tok cat", "env my-var=… cat"),
+            ("docker run -eA=tok x", "docker run -eA=… x"),
+            ("docker run --env=A=tok x", "docker run --env=A=… x"),
+        ] {
+            assert_eq!(without_values(cmd), kept, "{cmd}");
+        }
+    }
+
+    /// Where a setting stands inside quotes or an expansion, on a later line,
+    /// or past what this scanner can't read, where its value ends isn't sure,
+    /// and the rest of the line goes with it.
+    #[test]
+    fn without_values_drops_the_rest_where_a_values_end_isnt_sure() {
+        for (cmd, kept) in [
+            ("env 'A=t k' cat", "env 'A=…"),
+            ("export \"A=t k\"", "export \"A=…"),
+            ("docker run -e 'A=t k' x", "docker run -e 'A=…"),
+            ("docker run --env='A=t k' x", "docker run --env='A=…"),
+            ("sh -c 'A=\"t k\" cat'", "sh -c 'A=…"),
+            ("echo $(A=t k) x", "echo $(A=…"),
+            ("cat <<E\nA=t k\nE", "cat <<E\nA=…"),
+            ("cat <<E\nit's\nA=t k\nE", "cat <<E\nit's\nA=…"),
+            ("A=$'x\\'y k' cat", "A=…"),
+            ("A=(t k) cat", "A=…"),
+            ("A=$(case x in x) echo t k;; esac) cat", "A=…"),
         ] {
             assert_eq!(without_values(cmd), kept, "{cmd}");
         }
