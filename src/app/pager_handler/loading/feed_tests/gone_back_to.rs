@@ -68,6 +68,8 @@ fn a_file_that_cannot_be_read_again_keeps_its_row() {
             let said = view.lines[1].to_string();
             assert!(said.starts_with("[its text is gone"), "{what}: {said}");
             assert!(flash(app).contains("can't be read again"), "{what}");
+            let no_file = said.contains("it is no longer a file");
+            assert_eq!(no_file, what == "a folder", "{said}");
             match what {
                 "unreadable" => mode(0o600).unwrap(),
                 "a folder" => {

@@ -257,6 +257,9 @@ fn a_search_goes_on_in_the_older_lines_as_they_come() {
             assert_eq!(said, "no matches so far: older lines are still loading");
             for (from, to) in [(2000, 2400), (1000, 2000), (500, 1000)] {
                 land(app, parts, part_with(from, to, None, &at));
+                // Upward, the first hit there is is the nearest.
+                let shown = screen(app).contains(&format!("{} needle", line(1500)));
+                assert_eq!(shown, typed.starts_with('?') && from <= 1500, "{typed}");
             }
             land(app, parts, part_with(0, 500, Some(0), &at));
             assert_eq!(view(app).current_match_line(), Some(hit), "{typed}");
