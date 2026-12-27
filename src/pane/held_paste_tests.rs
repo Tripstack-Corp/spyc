@@ -45,6 +45,14 @@ impl Tab {
         let (jar, host) = host_in_fake_jar_at(SHELL, replayed as u64);
         let mut pane = Pane::adopt(host, PaneEngine::new(24, 80, 100), Arc::new(|| {}));
         pane.guard_pastes(command);
+        if replayed == 0 {
+            // Noted later, it would count as output that `printed` waits for, and
+            // `holds` would ask before there is an answer.
+            // `pasted_before_the_end` is for what happens before it.
+            crate::patience::until("the end noted", Duration::from_millis(1), || {
+                pane.host.replay_ended()
+            });
+        }
         let mut tab = Self {
             jar,
             pane,
