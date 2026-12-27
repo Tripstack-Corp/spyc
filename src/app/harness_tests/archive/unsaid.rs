@@ -239,8 +239,10 @@ fn a_write_of_an_archive_inside_a_watched_one_is_a_change_to_that_one() {
             let mut late = crate::patience::Patience::new("the watch to name the write");
             while badge(app, &outer) != "~1" {
                 late.tick(|| format!("{name}: {:?}", app.flash_text()));
-                if woken.recv_timeout(Duration::from_millis(10)).is_ok() {
+                if woken.try_recv().is_ok() {
                     app.settle_archive_edits();
+                } else {
+                    std::thread::sleep(Duration::from_millis(10));
                 }
             }
             assert_eq!(badge(app, &outer), "~1", "{name}: {:?}", app.flash_text());
