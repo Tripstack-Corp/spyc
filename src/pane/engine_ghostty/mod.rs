@@ -70,6 +70,8 @@ const MODE_GRAPHEME_CLUSTER: u16 = 2027;
 
 /// DEC mode 2026 — synchronized output.
 const MODE_SYNCHRONIZED_OUTPUT: u16 = 2026;
+/// The end of what turns bracketed paste off.
+const MARKS_OFF: &[u8] = b"2004l";
 
 /// The `unsafe` blocks below lean on two facts. `t` is live from `new`, which
 /// asserts it, to `Drop`. And the engine is `Send` but not `Sync`, so a `&self`
@@ -716,9 +718,8 @@ impl Engine for GhosttyEngine {
     }
 
     fn process(&mut self, bytes: &[u8]) {
-        // SAFETY: `t` is live and `bytes` is readable for its length. The reply
-        // callback runs inside this call, and `&mut self` excludes `take_replies`.
-        unsafe { ffi::ghostty_terminal_vt_write(self.inner.t, bytes.as_ptr(), bytes.len()) };
+        let rest = self.note_marks_asked_within(bytes);
+        self.write(rest);
         self.inner.synchronized = self.inner.mode(MODE_SYNCHRONIZED_OUTPUT);
         self.inner.invalidate();
         self.publish_modes();
@@ -791,6 +792,32 @@ impl Engine for GhosttyEngine {
 }
 
 impl GhosttyEngine {
+    /// Write `bytes`, output of the program's, to the terminal.
+    fn write(&mut self, bytes: &[u8]) {
+        // SAFETY: `t` is live and `bytes` is readable for its length. The reply
+        // callback runs inside this call, and `&mut self` excludes `take_replies`.
+        unsafe { ffi::ghostty_terminal_vt_write(self.inner.t, bytes.as_ptr(), bytes.len()) };
+    }
+
+    /// While the program isn't known to have asked for pastes to be marked:
+    /// write `bytes` up to each place that turns the marks off, and note there
+    /// that they were on, which the modes at the end of the write don't say.
+    /// What is still to write.
+    fn note_marks_asked_within<'b>(&mut self, bytes: &'b [u8]) -> &'b [u8] {
+        let mut rest = bytes;
+        while !self.modes.asked_for_marks()
+            && let Some(at) = (rest.windows(MARKS_OFF.len())).position(|w| w == MARKS_OFF)
+        {
+            let (before, after) = rest.split_at(at + MARKS_OFF.len() - 1);
+            self.write(before);
+            if self.inner.bracketed_paste() {
+                self.modes.note_asked();
+            }
+            rest = after;
+        }
+        rest
+    }
+
     /// Publish the modes: the last step of whatever may have changed one.
     fn publish_modes(&self) {
         // SAFETY: as in `take_replies`.

@@ -101,6 +101,12 @@ impl SharedModes {
         self.0.load(Ordering::Acquire) & ASKED_FOR_MARKS != 0
     }
 
+    /// The program has asked for pastes to be marked, though the next publish
+    /// may not show it. For the engine alone, with its lock held.
+    pub fn note_asked(&self) {
+        self.0.fetch_or(ASKED_FOR_MARKS, Ordering::AcqRel);
+    }
+
     /// For the engine alone, with its lock held.
     pub fn publish(&self, modes: Modes) {
         let asked = if modes.bracketed_paste {
