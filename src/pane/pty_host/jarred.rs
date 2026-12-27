@@ -335,6 +335,13 @@ impl PtyHost {
         crate::pane::unread::Look::at(self.jar_facts)
     }
 
+    /// Whether its program's terminal hands it whole lines, so far as can be
+    /// told: never of one on another host.
+    pub(crate) fn reads_by_the_line(&self) -> bool {
+        let here = self.process_id().filter(|_| !self.runs_far());
+        here.is_some_and(crate::pane::unread::reads_by_the_line)
+    }
+
     /// Whether input sent here may not have reached the program: spyc is still
     /// sending it to the jar, or the jar may hold some.
     pub(crate) fn input_on_its_way(&self) -> bool {

@@ -193,6 +193,13 @@ impl WhoAsked {
         }
     }
 
+    /// Whether the tab's own shell has yet to be at a prompt, so far as is known:
+    /// it never asked, and nobody has typed it a line. What is in front is then
+    /// its startup files'.
+    pub(super) fn shell_still_starts(&self) -> bool {
+        self.a_shell && (self.pile.first()).is_none_or(|own| own.asks == 0 && own.lines == 0)
+    }
+
     /// Whether the group in front is let in with the marks off.
     pub(super) fn lets_in(&self) -> bool {
         self.pile.last().is_some_and(|seen| seen.let_in)

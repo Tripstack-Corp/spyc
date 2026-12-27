@@ -149,6 +149,12 @@ since the shell would run it at once. A paste with no line end goes at once. spy
 that isn't a shell, such as `cat`, gets its paste at once. So does one that spyc doesn't
 know as a shell.
 
+**A long line** (1,000 bytes on macOS, 4,000 on Linux) is held as well while the shell
+reads its startup files, though it has no line end. The terminal would cut it there and
+lose the Enter after it. It goes in once the shell is at its prompt. `dash` never reads
+any other way, so there it waits for `^a >`. Any other program that reads whole lines, such
+as `cat`, gets it at once, and spyc says that the terminal may have cut it.
+
 **When the lines go in by themselves:** once the shell asks for paste marks, and they go
 in marked.
 

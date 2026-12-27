@@ -357,6 +357,12 @@ knows what the jar's snapshot and replay show and who is in front. Any other
 program (`cat`, or one `pane::runs_input` doesn't know) gets its paste at once.
 A tab made of a task holds nothing either.
 
+A line longer than a terminal takes while its program reads by the line (1024
+bytes on macOS, 4096 on Linux) would be cut, its Enter lost: so a long paste at a
+shell still in its startup files waits too, till the shell has its terminal raw
+(`pane::long_line`). The terminal is asked as output comes and as something is
+sent, never for a frame and never on a timer.
+
 A tab that is starting holds what is typed in that queue too, as events and
 not bytes: the program's modes, which decide the bytes, are known only once it
 runs, and a tab lands before its program has set any. So the landed pane keeps

@@ -1,5 +1,5 @@
-//! Lines pasted at a program that would run them, held until it asks for paste
-//! marks (`pane::held_paste`, #2635): what the tab's own line says of them, the
+//! Lines pasted at a program that would run them, or cut a long one, held until it
+//! asks for paste marks or is at its prompt (`pane::held_paste`, #2635): what the tab's own line says of them, the
 //! two chords that send or drop them now, and what leaving the tab says.
 //!
 //! It is no question. One that took the keyboard would be answered by a key
@@ -73,20 +73,20 @@ fn ways_to_say(held: LinesHeld, label: &str) -> [Vec<Piece>; 6] {
             (drops.to_string(), None),
         ]
     };
-    let full = format!(
-        "{held} held: {name} would run {them}. {they_go} in once it asks for paste marks, or now \
-         with "
-    );
-    let till = format!("{held} held till {name} asks for paste marks · ");
+    let (does, till, awaited) = if held.long {
+        let does = format!("reads by the line and would cut {them}");
+        (does, "is at its prompt", "its prompt")
+    } else {
+        let till = "asks for paste marks";
+        (format!("would run {them}"), till, "paste marks")
+    };
+    let full = format!("{held} held: {name} {does}. {they_go} in once it {till}, or now with ");
+    let till = format!("{held} held till {name} {till} · ");
     [
         say(full, "; ", &format!(" drops {them}")),
         say(till.clone(), " send now · ", " drop"),
         say(till, " send · ", " drop"),
-        say(
-            format!("{held} held for paste marks · "),
-            " send · ",
-            " drop",
-        ),
+        say(format!("{held} held for {awaited} · "), " send · ", " drop"),
         say(format!("{held} held · "), " send · ", " drop"),
         say(format!("{held} held "), " ", ""),
     ]
@@ -316,6 +316,14 @@ pub(super) fn held_by(entry: &crate::pane::tabs::TabEntry) -> Option<String> {
 mod tests {
     use super::*;
 
+    const fn lines(lines: usize, keys: usize) -> LinesHeld {
+        LinesHeld {
+            lines,
+            keys,
+            long: false,
+        }
+    }
+
     fn said(held: LinesHeld, label: &str) -> Vec<String> {
         let ways = ways_to_say(held, label);
         ways.map(|way| way.into_iter().map(|(text, _)| text).collect())
@@ -326,7 +334,7 @@ mod tests {
     /// columns wide: the tab's cell takes 11 of them.
     #[test]
     fn the_line_fits_beside_a_shells_tab_in_80_columns() {
-        let ways = said(LinesHeld { lines: 2, keys: 0 }, "bash");
+        let ways = said(lines(2, 0), "bash");
         let fits = ways.iter().find(|way| display_width(way) <= 80 - 11);
         assert_eq!(
             fits.map(String::as_str),
@@ -343,8 +351,12 @@ mod tests {
     #[test]
     fn each_way_to_say_it_is_shorter_and_has_both_chords() {
         for held in [
-            LinesHeld { lines: 1, keys: 0 },
-            LinesHeld { lines: 2, keys: 14 },
+            lines(1, 0),
+            lines(2, 14),
+            LinesHeld {
+                long: true,
+                ..lines(1, 1)
+            },
         ] {
             let ways = ways_to_say(held, "/opt/a very long name of a program");
             let widths: Vec<usize> = ways.iter().map(|way| width_of(way)).collect();
@@ -354,7 +366,7 @@ mod tests {
                 assert_eq!(chords, [HeldChord::Send, HeldChord::Drop]);
             }
         }
-        let one = &said(LinesHeld { lines: 1, keys: 0 }, "/bin/sh -s a/b")[0];
+        let one = &said(lines(1, 0), "/bin/sh -s a/b")[0];
         assert!(
             one.starts_with("1 line held: sh -s a/b would run it."),
             "{one}"

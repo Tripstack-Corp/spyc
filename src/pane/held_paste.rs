@@ -47,7 +47,7 @@ use super::send::Held;
 use super::who_asked::WhoAsked;
 use crate::proc_group::{Read, Start};
 
-const ENDED: &str = "not pasted: the program ended before it asked for pastes to be marked";
+const ENDED: &str = "not pasted: the program ended before it was ready for it";
 
 /// What a pane knows of its program's pastes that the pane taking its place
 /// can't read for itself: its jar's snapshot says the mode, not whose it is.
@@ -91,10 +91,13 @@ pub(super) struct Pastes {
 
 /// What a pane holds from a program that would run it: the lines pasted, and
 /// the keys typed after them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LinesHeld {
     pub lines: usize,
     pub keys: usize,
+    /// The first is held as too long to be read by the line
+    /// (`super::long_line`), not till the program asks for marks.
+    pub long: bool,
 }
 
 impl LinesHeld {
@@ -112,7 +115,7 @@ impl LinesHeld {
             }
             Held::Bytes(bytes) | Held::Pipe(bytes) => {
                 // A key sent as its byte, or what a file or a chord sends.
-                if bytes.len() > 1 && bytes.contains(&b'\n') {
+                if bytes.len() > 1 && (self.long || bytes.contains(&b'\n')) {
                     self.lines += lines_of(bytes);
                 } else {
                     self.keys += 1;
@@ -263,6 +266,7 @@ impl Pane {
     /// `bytes` are about to be sent: with the marks on, that says who asked, and
     /// with them off a line typed ahead of the prompt.
     pub(super) fn note_sent(&mut self, bytes: &[u8]) {
+        self.note_line(bytes);
         if !self.pastes.guarded || self.pastes.knew.who.lets_in() {
             return;
         }
@@ -305,6 +309,28 @@ impl Pane {
             && !who.is_behind_another(at.map(|job| job.group))
     }
 
+    /// Whether the program runs what it reads and the user hasn't said to send
+    /// it that at once.
+    pub(super) const fn holds_what_runs(&self) -> bool {
+        self.pastes.guarded && !self.user_lets_in()
+    }
+
+    /// Whether what was pasted at `at` is for the tab's own shell, or for what
+    /// that runs in its startup files.
+    pub(super) fn is_for_the_shell(&self, at: Option<Job>) -> bool {
+        at.is_none_or(|at| Some(at.group) == self.process_id()) || self.shell_still_starts()
+    }
+
+    pub(super) fn shell_still_starts(&self) -> bool {
+        self.pastes.knew.who.shell_still_starts()
+    }
+
+    /// Whether `held` waits for the shell or for the user, however long that
+    /// takes: for marks, or till a long line isn't cut.
+    pub(super) fn waits_for_the_shell(&self, held: &Held) -> bool {
+        self.waits_for_marks(held) || self.waits_for_the_line(held)
+    }
+
     /// Whether `held` is a paste that waits for marks.
     pub(super) fn waits_for_marks(&self, held: &Held) -> bool {
         match held {
@@ -331,23 +357,32 @@ impl Pane {
 
     /// Say that input held couldn't be sent, `e` saying why.
     pub(super) fn say_not_sent(&mut self, e: &anyhow::Error) {
-        let said = format!("what was held for the program wasn't sent: {e:#}");
+        self.note_input(format!("what was held for the program wasn't sent: {e:#}"));
+    }
+
+    /// Have the user told `said`, of what was typed or pasted here.
+    pub(super) fn note_input(&mut self, said: String) {
         self.pastes.notes.push(said);
     }
 
-    /// Where the first paste that waits for marks alone is among what is held.
+    /// Where what waits for the shell or the user starts among what is held.
     fn first_waiting(&self) -> Option<usize> {
         if self.starting || self.host.closed || !self.host.replay_ended() || self.resuming() {
             return None;
         }
-        (self.held_input.held.iter()).position(|h| self.waits_for_marks(h))
+        (self.held_input.held.iter()).position(|h| self.waits_for_the_shell(h))
     }
 
-    /// The lines held until the program asks for marks, and all that is held
-    /// behind them.
+    /// The lines held until the program asks for marks or takes a long one, and
+    /// all that is held behind them.
     pub fn lines_held(&self) -> Option<LinesHeld> {
         let from = self.first_waiting()?;
-        let mut all = LinesHeld { lines: 0, keys: 0 };
+        let first = &self.held_input.held[from];
+        let mut all = LinesHeld {
+            lines: 0,
+            keys: 0,
+            long: !self.waits_for_marks(first),
+        };
         for held in self.held_input.held.iter().skip(from) {
             all.count(held);
         }
@@ -383,7 +418,7 @@ impl Pane {
     pub(super) fn drop_pastes_of_the_ended(&mut self) {
         let ended = (self.exit_status())
             .is_some_and(|status| !matches!(ProgramEnd::of(status), ProgramEnd::Lost(_)));
-        let from = (self.held_input.held.iter()).position(|h| self.waits_for_marks(h));
+        let from = (self.held_input.held.iter()).position(|h| self.waits_for_the_shell(h));
         if let Some(from) = from.filter(|_| ended) {
             self.held_input.held.truncate(from);
             self.pastes.notes.push(ENDED.into());
@@ -438,7 +473,12 @@ mod tests {
                 kind,
             ))
         };
-        let mut all = LinesHeld { lines: 0, keys: 0 };
+        let lines = |lines, keys| LinesHeld {
+            lines,
+            keys,
+            long: false,
+        };
+        let mut all = LinesHeld::default();
         for held in [
             Held::Paste("one\ntwo\n".into(), None),
             key(KeyEventKind::Press),
@@ -449,10 +489,7 @@ mod tests {
             all.count(&held);
         }
         assert_eq!(all.to_string(), "4 lines and 2 keys");
-        assert_eq!(LinesHeld { lines: 1, keys: 0 }.to_string(), "1 line");
-        assert_eq!(
-            LinesHeld { lines: 1, keys: 1 }.to_string(),
-            "1 line and 1 key"
-        );
+        assert_eq!(lines(1, 0).to_string(), "1 line");
+        assert_eq!(lines(1, 1).to_string(), "1 line and 1 key");
     }
 }

@@ -323,7 +323,7 @@ impl Pane {
             return None;
         }
         let next = self.held_input.held.front()?;
-        if self.waits_for_marks(next) {
+        if self.waits_for_the_shell(next) {
             return None;
         }
         if self.early_waits(next) {
@@ -396,6 +396,7 @@ impl Pane {
                 preview_bytes(bytes),
             ));
         }
+        self.say_if_cut(bytes);
         self.note_sent(bytes);
         self.host.write_all(bytes)
     }
@@ -406,10 +407,12 @@ impl Pane {
     /// nowhere to go, which sending it says.
     fn holding(&mut self, new: &Held) -> bool {
         self.settle_kitty_answer();
+        self.look_at_the_line(Some(new));
         let waits = self.starting
             || self.kitty_answer_pending()
             || !self.held_input.held.is_empty()
-            || self.early_waits(new);
+            || self.early_waits(new)
+            || self.waits_for_the_line(new);
         waits && !self.left_for_good()
     }
 
@@ -440,6 +443,7 @@ impl Pane {
             return;
         }
         self.look_who_asked();
+        self.look_at_the_line(None);
         self.keep_what_would_run();
         if self.left_for_good() && self.early.is_some() {
             return; // [`Self::take_never_read`] says it.
@@ -449,7 +453,7 @@ impl Pane {
             return;
         }
         while let Some(next) = self.held_input.held.front() {
-            if self.waits_for_marks(next) || self.early_waits(next) {
+            if self.waits_for_the_shell(next) || self.early_waits(next) {
                 return;
             }
             let Some(next) = self.held_input.held.pop_front() else {

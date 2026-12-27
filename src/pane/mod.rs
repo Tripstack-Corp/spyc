@@ -44,6 +44,7 @@ pub mod jar;
 mod kitty;
 pub mod launch;
 pub mod launch_env;
+mod long_line;
 pub mod modes;
 pub mod paste;
 pub mod pty_host;
@@ -167,6 +168,8 @@ pub struct Pane {
     held_input: send::HeldInput,
     /// What it knows of the pastes among them (`held_paste`).
     pastes: held_paste::Pastes,
+    /// The line it is being sent (`long_line`).
+    line: long_line::Line,
     /// A stand-in whose program runs on in its jar and may be being typed at:
     /// what is sent meanwhile is held for it (`Pane::hold_input`).
     holds_input: bool,
@@ -285,6 +288,7 @@ impl Pane {
             kitty_owner_named: None,
             held_input: send::HeldInput::default(),
             pastes: held_paste::Pastes::default(),
+            line: long_line::Line::default(),
             holds_input: false,
             early: None,
             stuck: None,
