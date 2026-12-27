@@ -90,7 +90,11 @@ impl Drop for Leftovers<'_> {
 /// `program`, its paths under `dir`, started as `script` in a jar of its
 /// own, the jar given `env`, and owned.
 fn start_as(program: Program, dir: PathBuf, script: &str, env: &[(&str, &Path)]) -> Started {
-    let mut jar = Jar::start_env(env, &[], &["/bin/sh", "-c", script, "sh", "--wire"]);
+    let mut jar = Jar::start_env(
+        env,
+        &[],
+        &["/bin/sh", "-c", script, "sh", "--wire", "--detach"],
+    );
     let owner = jar.connect(Role::Owner);
     let leader = jar.program.expect("the program's pid");
     Started {

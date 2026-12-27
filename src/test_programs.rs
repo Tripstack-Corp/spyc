@@ -602,7 +602,9 @@ pub fn far_side_held(began: &Path, go: &Path, before: &str) -> String {
 pub fn ssh_holding_a_start(held: &Path, go: &Path, ssh: &Path) -> String {
     format!(
         "#!/bin/sh\ncase \"$*\" in *--detach*) if mkdir '{held}' 2>/dev/null; then\n\
+         {CAP_JOB}\n\
          while [ ! -e '{go}' ]; do [ -d '{dir}' ] && kill -0 {test} 2>/dev/null || exit 1; sleep 0.05; done\n\
+         kill $! 2>/dev/null\n\
          fi;; esac\nexec '{ssh}' \"$@\"\n",
         held = held.display(),
         go = go.display(),
@@ -921,8 +923,8 @@ fn leaving_a_job(dir: &Path) -> Vec<Program> {
     ]
 }
 
-/// The [`catalog`]'s stand-ins for `spyc-jar`, each running `/bin/true`
-/// as its jar, their paths under `dir` as the catalogue's.
+/// The [`catalog`]'s stand-ins for `spyc-jar` and `ssh`, each running
+/// `/bin/true` as its own, their paths under `dir` as the catalogue's.
 fn jars(dir: &Path) -> Vec<Program> {
     use Ends::WithItsDirectory as Dir;
     let (go, stop, file) = (dir.join("go"), dir.join("stop"), dir.join("file"));
@@ -952,6 +954,16 @@ fn jars(dir: &Path) -> Vec<Program> {
         p(
             "jar_stopping_its_spyc_once_saved",
             jar_stopping_its_spyc_once_saved(&file, dir, dir, &stop, jar),
+            Dir,
+        ),
+        p(
+            "ssh_holding_a_start",
+            ssh_holding_a_start(&dir.join("held"), &go, jar),
+            Dir,
+        ),
+        p(
+            "ssh_answering_on_go",
+            ssh_answering_on_go(&file, &go, jar),
             Dir,
         ),
     ]

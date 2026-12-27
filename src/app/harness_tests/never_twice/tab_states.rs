@@ -18,9 +18,12 @@ fn ctrl_z(app: &mut App) {
 }
 
 /// A program of its own, no shell `^z` would go to, that adds its pid to
-/// `dir/pid`, then echoes what's typed.
+/// `dir/pid`, then echoes what's typed. It reads itself: macOS loses a SIGSTOP
+/// that arrives in an `exec` (#2710).
 fn marks(dir: &Path) -> String {
-    let body = format!("echo $$ >> {}\nexec cat\n", dir.join("pid").display());
+    let pid = dir.join("pid");
+    let reads = crate::test_programs::echoes_lines();
+    let body = format!("echo $$ >> {}\n{reads}\n", pid.display());
     let path = super::super::jar_start::script(dir, "marks", &body);
     path.display().to_string()
 }
@@ -311,9 +314,10 @@ fn a_paused_task_handed_over_says_it_is_paused() {
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
         let pid = dir.path().join("pid");
-        // The shell itself reads: macOS can lose a SIGSTOP sent in an `exec`.
-        let reads = format!("echo $$ >> {}; while read -r l; do :; done", pid.display());
-        app.start_capture(&reads, "x", "x");
+        // The shell itself reads, as in `marks`.
+        let reads = crate::test_programs::echoes_lines();
+        let command = format!("echo $$ >> {}; {reads}", pid.display());
+        app.start_capture(&command, "x", "x");
         super::super::jar_captures::land(&mut app);
         eventually("its program noted its pid", || {
             starts(dir.path()).len() == 1
