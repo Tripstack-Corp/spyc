@@ -37,7 +37,7 @@ fn wakes(app: &mut App) -> Option<std::time::Instant> {
 /// Sent sooner, the terminal would cut the line and lose the Enter.
 #[test]
 fn a_long_line_waits_for_a_shell_that_reads_by_the_line() {
-    let long = "x".repeat(3000);
+    let long = "x".repeat(5000);
     for (name, says, reads) in [
         ("zsh", "\\033[?2004h", format!("\x1b[200~{long}\x1b[201~\r")),
         ("bash", "ready$ ", format!("{long}\r")),
@@ -87,7 +87,7 @@ fn a_long_line_a_shell_may_never_take_is_said() {
         open_gate(dir.path());
         all_land(&mut app);
         is_up(dir.path());
-        paste(&mut app, &"x".repeat(3000));
+        paste(&mut app, &"x".repeat(5000));
         let said = tab_line(&mut app, 200);
         app.send_held_lines();
         let holds = tabs(&mut app).active().holds_input();
@@ -115,7 +115,7 @@ fn a_long_line_that_a_terminal_cuts_is_said() {
         paste(&mut app, "short");
         pass(&mut app);
         let short = flash(&app);
-        paste(&mut app, &"x".repeat(3000));
+        paste(&mut app, &"x".repeat(5000));
         pass(&mut app);
         let long = flash(&app);
         end(&mut app);
