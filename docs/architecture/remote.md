@@ -217,6 +217,18 @@ tried again. While ssh lives the jar is asked again, for as long as it takes. A 
 still again in the middle of a hello, and the jar answers one it didn't get whole with
 `INVALID`: that refuses nobody, so the take-back asks again. Any other refusal is final.
 
+A start whose tab goes gives up the `ssh` it waits for at once (`src/remote/given_up.rs`):
+a script's, its own child, is ended, and says no more of the host than a lost answer does.
+A login is shared, so each who may use it is counted (`Wanting`): a tab that waits
+for the host, and the end of a closed tab's program. One who leaves it leaves it to the
+others, who go on with the same login, and the last to leave ends its `ssh`. A try given up
+isn't counted as one that failed. `:q` counts as leaving for a tab whose start still waits
+for a connection: nothing was started there, so its program is left, named with its
+host, and the save has the next spyc ask for it. Past that, a quit waits for the host to
+say what ended, as `^d` and `:upgrade` do for a tab closed just before, and a `^c` leaves
+that (`App::ctrl_c_leaves_far`). A closed tab's start asks its jar for nothing more
+(`FarTab::asks`), and one that has asked by then lets the jar go as spyc's process ends.
+
 What was typed and not answered for is counted on the connection
 (`link/undelivered.rs`), whether it never went or may have gone. The first kind goes to the
 take-back's stand-in, which holds it with what is typed meanwhile and sends it once, to

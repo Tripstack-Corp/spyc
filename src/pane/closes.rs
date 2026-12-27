@@ -265,16 +265,25 @@ impl Closes {
         state.going.iter().map(|e| e.what.clone()).collect()
     }
 
-    /// Whether any still ending runs on another host.
-    pub fn any_far(&self) -> bool {
-        self.0.lock().going.iter().any(|e| e.host.is_some())
+    /// The host of each still ending on another.
+    pub fn hosts(&self) -> Vec<String> {
+        let state = self.0.lock();
+        (state.going.iter())
+            .filter_map(|e| e.host.clone())
+            .collect()
     }
 
-    /// `what` on `host` isn't waited for: it is named with those whose end
-    /// wasn't seen.
+    /// `what` on `host` isn't waited for after a `^c`: it is named with those
+    /// whose end wasn't seen.
     pub fn leave_far(&self, what: &str, host: &str) {
+        self.never_reached(format!("{what} (not waited for after ^c)"), host);
+    }
+
+    /// `what` may run on `host`, which wasn't reached: it is named with those
+    /// whose end wasn't seen.
+    pub fn never_reached(&self, what: String, host: &str) {
         self.0.lock().unseen.push(Unseen {
-            what: format!("{what} (not waited for after ^c)"),
+            what,
             unsent: String::new(),
             unavailable: Some(host.to_string()),
         });

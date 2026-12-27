@@ -36,6 +36,7 @@ use super::{Jarred, Lost, Place, WRITE_STALL, Watch, link, place, quit_ended, to
 use crate::handover_fault::{self, Point};
 use crate::pane::pty_host::PtyHost;
 use crate::remote::far_jar::{self, Began, Word};
+use crate::remote::given_up::Wanting;
 use crate::remote::{Failure, ForwardRequest, ForwardSpec, Link, Ready, ssh};
 use crate::state::sessions::{SavedProgramState, SavedRemote};
 
@@ -67,6 +68,9 @@ pub struct FarTab {
     jar: Arc<Mutex<FarJar>>,
     /// The connection its start has made, until the tab's pane has it.
     made: Arc<Mutex<Made>>,
+    /// On what a closed tab leaves to end: the login of its host, which goes on
+    /// for that end when the tab's own start gives it up.
+    login: Option<Arc<Wanting<'static>>>,
 }
 
 /// A start's connection to its jar, and whether the tab has been let go to
@@ -154,6 +158,7 @@ impl FarTab {
             place: None,
             jar: Arc::default(),
             made: Arc::default(),
+            login: None,
         }
     }
 
@@ -253,7 +258,21 @@ impl FarTab {
         jar.closed = true;
         let ends = jar.may_run() && !jar.passed_on;
         drop(jar);
-        ends.then(|| self.pass_on())
+        ends.then(|| Self {
+            login: Some(Arc::new(ssh::hosts().wanting(&self.host))),
+            ..self.pass_on()
+        })
+    }
+
+    /// At a quit, leave what this closed tab may run to the next spyc, its host
+    /// not reached: no login goes on to end it.
+    pub fn leave(&mut self) {
+        self.login = None;
+    }
+
+    /// Whether [`Self::leave`] left it.
+    pub const fn is_left(&self) -> bool {
+        self.login.is_none()
     }
 
     /// Name the jar at `socket` as its own, on disk and then here, unless the
@@ -421,6 +440,7 @@ impl FarStart<'_> {
     /// there is none. It waits on the host for as long as the tab is open
     /// once a program of the tab's may run there, or is to be started again.
     pub fn run_far_start(&self) -> anyhow::Result<Jarred> {
+        let _asking = self.watch.map(Watch::waits_while_open);
         let mut pace = self.first_pause()?;
         let (mut said, mut told) = (String::new(), 0);
         // Whether the jar asked about is one this start sent for.

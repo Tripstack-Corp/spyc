@@ -236,9 +236,12 @@ impl Hosts {
                         failed: Some(Failure::Other("the try at it stopped".into())),
                     };
                     let how = self.reach(name);
-                    trying.failed = how.as_ref().err().cloned();
+                    // One given up is no failure of the host's: the next who
+                    // waits goes on with it at once.
+                    let left = how.as_ref().is_err_and(super::given_up::was_given_up);
+                    trying.failed = how.as_ref().err().filter(|_| !left).cloned();
                     drop(trying);
-                    return Some(how);
+                    return (!left).then_some(how);
                 }
             }
         }

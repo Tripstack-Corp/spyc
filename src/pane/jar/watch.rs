@@ -73,6 +73,14 @@ impl Watch {
         spyc_jar::client::rest::while_wanted(move || watch.wanted())
     }
 
+    /// Have this thread wait for no `ssh` once the tab has closed, until what
+    /// this returns drops (`remote::given_up`). It asks without waiting: what a
+    /// start that spyc left holds here is every tab's of that host.
+    pub(super) fn waits_while_open(&self) -> spyc_jar::client::rest::Asking {
+        let watch = self.clone();
+        spyc_jar::client::rest::while_wanted(move || watch.tab_stands())
+    }
+
     /// Leave the start where it stands, as a crash of spyc does (#2556): its
     /// worker stops at its next look, and the stand-in's drop is no close of
     /// its tab. For a spyc about to exit, whose exit ends the worker.

@@ -34,12 +34,12 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use super::Failure;
-use super::control;
 use super::own_session::{self, Leader, NoPlace, Place};
+use super::{control, given_up};
 
 /// How the master notices a dead link: a keepalive every `interval_secs`,
 /// given up after `count` unanswered.
@@ -364,8 +364,12 @@ pub struct Master {
     foreground: &'static [&'static str],
     process: Mutex<Option<Leader>>,
     said: Mutex<File>,
-    /// How its login went, once the connect that started it knows, for
-    /// every connect of the host meanwhile.
+    /// When its login is given up.
+    until: Instant,
+    /// Held by the connect that looks at its login.
+    looks: Mutex<()>,
+    /// How its login went, once a connect has seen that, for every connect
+    /// of the host meanwhile.
     answered: Mutex<Option<Result<(), Failure>>>,
     answered_cv: Condvar,
 }
@@ -415,13 +419,15 @@ impl Master {
             foreground,
             process: Mutex::new(Some(place.lead(child))),
             said: Mutex::new(said),
+            until: Instant::now() + MASTER_WAIT,
+            looks: Mutex::new(()),
             answered: Mutex::new(None),
             answered_cv: Condvar::new(),
         })
     }
 
     /// Say how the master's login went, once: to every connect waiting in
-    /// [`Self::answered_login`].
+    /// [`Self::login`].
     fn answer(&self, how: Result<(), Failure>) {
         let mut answered = self.answered.lock().unwrap_or_else(PoisonError::into_inner);
         if answered.is_none() {
@@ -431,39 +437,56 @@ impl Master {
         self.answered_cv.notify_all();
     }
 
-    /// How the master's login went, waiting for the connect that started it
-    /// to say ([`Self::wait_answering`]'s bound is that wait's).
-    fn answered_login(&self) -> Result<(), Failure> {
-        let mut answered = self.answered.lock().unwrap_or_else(PoisonError::into_inner);
+    /// Whether nobody has seen yet how its login went.
+    pub(super) fn logs_in(&self) -> bool {
+        let answered = self.answered.lock().unwrap_or_else(PoisonError::into_inner);
+        answered.is_none()
+    }
+
+    /// How the master's login went, once that is seen, or that this thread
+    /// wants it no more. One at a time of those who wait looks, so any of them
+    /// may leave and the others go on.
+    fn login(&self, ssh: &Ssh) -> Result<(), Failure> {
         loop {
+            let answered = self.answered.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(how) = answered.as_ref() {
                 return how.clone();
             }
-            answered = self
-                .answered_cv
-                .wait(answered)
-                .unwrap_or_else(PoisonError::into_inner);
+            // Asked with no lock held: a start that spyc left never comes back.
+            drop(answered);
+            if !spyc_jar::client::rest::still_wanted() {
+                return Err(given_up::unwanted());
+            }
+            let looks = match self.looks.try_lock() {
+                Ok(looks) => Some(looks),
+                Err(TryLockError::Poisoned(looks)) => Some(looks.into_inner()),
+                Err(TryLockError::WouldBlock) => None,
+            };
+            if let Some(how) = looks.as_ref().and_then(|_| self.look_at_login(ssh)) {
+                self.answer(how);
+            }
+            drop(looks);
+            let answered = self.answered.lock().unwrap_or_else(PoisonError::into_inner);
+            let unseen = |how: &mut Option<_>| how.is_none();
+            drop((self.answered_cv).wait_timeout_while(answered, MASTER_POLL, unseen));
         }
     }
 
-    /// Wait until the master answers on its socket, or say why it won't.
-    fn wait_answering(&self, ssh: &Ssh) -> Result<(), Failure> {
-        let until = Instant::now() + MASTER_WAIT;
-        loop {
-            if !self.alive() {
-                return Err(Failure::CantConnect(self.why_gone()));
-            }
-            if crate::state::private::look(&self.control).is_ok() && self.check(ssh) {
-                return Ok(());
-            }
-            if Instant::now() >= until {
-                // Read first: an `ssh` may say something of its end.
-                let said = self.last_said();
-                self.end_by_pid();
-                return Err(Failure::CantConnect(gave_up(&said)));
-            }
-            std::thread::sleep(MASTER_POLL);
+    /// Whether the master answers on its socket, or why it won't; `None` while
+    /// it logs in.
+    fn look_at_login(&self, ssh: &Ssh) -> Option<Result<(), Failure>> {
+        if !self.alive() {
+            return Some(Err(Failure::CantConnect(self.why_gone())));
         }
+        if crate::state::private::look(&self.control).is_ok() && self.check(ssh) {
+            return Some(Ok(()));
+        }
+        (Instant::now() >= self.until).then(|| {
+            // Read first: an `ssh` may say something of its end.
+            let said = self.last_said();
+            self.end_by_pid();
+            Err(Failure::CantConnect(gave_up(&said)))
+        })
     }
 
     /// Whether the master answers `-O check`. ssh won't go to the
@@ -546,11 +569,11 @@ impl Master {
     /// whether or not it still runs.
     pub fn end_by_pid(&self) {
         let mut process = self.process.lock().unwrap_or_else(PoisonError::into_inner);
+        // Ended once: the socket's path is the next master's from then on.
         if let Some(leader) = process.take() {
             leader.end();
+            let _ = crate::state::private::remove(&self.control);
         }
-        drop(process);
-        let _ = crate::state::private::remove(&self.control);
     }
 
     /// Run `script` in `/bin/sh` on the far side through the master, with
@@ -646,7 +669,7 @@ impl Link {
         let status = crate::fork_lock::forking(|| command.spawn())
             .map_err(|e| Unrun::NotSent(format!("run {}: {e}", self.program.display())))
             .and_then(|mut c| {
-                c.wait().map_err(|e| {
+                given_up::waited(&mut c).map_err(|e| {
                     Unrun::Cut(Failure::Other(format!(
                         "wait for {}: {e}",
                         self.program.display()
@@ -760,7 +783,10 @@ pub fn last_line(text: &str) -> String {
 /// host readied, with how to reach it.
 #[derive(Default)]
 pub struct Hosts {
-    masters: Mutex<HashMap<String, Arc<Master>>>,
+    pub(super) masters: Mutex<HashMap<String, Arc<Master>>>,
+    /// How many may use each host's login ([`given_up::Wanting`]). Taken after
+    /// `masters`' lock, never before it.
+    pub(super) wanted: Mutex<HashMap<String, usize>>,
     /// Set by [`Hosts::end_all`], under `masters`' lock: no master starts
     /// after it.
     ended: AtomicBool,
@@ -827,10 +853,11 @@ impl Hosts {
     /// The master for host `name` at `alias`, answering: the one there is
     /// when it still runs, else a new one. A master that has gone is ended
     /// and forgotten. A connect that finds the master another connect
-    /// started still logging in waits for that connect's answer, and shares
-    /// it. Once [`Self::end_all`] has run, none is given: a connect that
+    /// started still logging in waits for that login too. Once
+    /// [`Self::end_all`] has run, none is given: a connect that
     /// was still asking its `ssh` what it knows would start one nothing ends.
     pub fn master(&self, ssh: &Ssh, name: &str, alias: &str) -> Result<Arc<Master>, Failure> {
+        let _wanting = self.wanting(name);
         // Asked before the lock is taken, which the loop takes to end them.
         let foreground = ssh.foreground_option();
         let mut masters = self.masters.lock().unwrap_or_else(PoisonError::into_inner);
@@ -841,9 +868,9 @@ impl Hosts {
             .get(name)
             .filter(|m| m.alias == alias && m.alive())
             .cloned();
-        let (master, started) = if let Some(master) = running {
+        let master = if let Some(master) = running {
             drop(masters);
-            (master, false)
+            master
         } else {
             if let Some(old) = masters.remove(name) {
                 old.end_by_pid();
@@ -864,21 +891,18 @@ impl Hosts {
             masters.insert(name.to_string(), Arc::clone(&master));
             drop(masters);
             control::end_left(ssh);
-            (master, true)
+            master
         };
-        if !started {
-            master.answered_login()?;
-            return Ok(master);
+        match master.login(ssh) {
+            Ok(()) => Ok(master),
+            Err(e) => {
+                // One left goes on for the others, or ends with the last of them.
+                if e != given_up::unwanted() {
+                    self.forget_master(name, &master);
+                }
+                Err(e)
+            }
         }
-        let answering = Answering(&master);
-        let readied = master.wait_answering(ssh);
-        master.answer(readied.clone());
-        drop(answering);
-        if let Err(e) = readied {
-            self.forget_master(name, &master);
-            return Err(e);
-        }
-        Ok(master)
     }
 
     /// Note host `name` readied through `link`.
@@ -932,18 +956,6 @@ impl Hosts {
         for master in ending {
             master.end_by_pid();
         }
-    }
-}
-
-/// Answers a master's waiting connects should the one that started it
-/// unwind before it could say: they never wait on a login no one watches.
-struct Answering<'a>(&'a Master);
-
-impl Drop for Answering<'_> {
-    fn drop(&mut self) {
-        self.0.answer(Err(Failure::Other(
-            "the connect that started the master stopped".into(),
-        )));
     }
 }
 

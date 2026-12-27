@@ -2,30 +2,9 @@
 //! tried: the try is given up at once, its `ssh` with it, and nothing waits for
 //! the host.
 
-use std::sync::mpsc;
-
-use super::pressed::{HELD_FOR, HeldLogin, events, goes_on, is_back};
+use super::pressed::{HeldLogin, events, goes_on, is_back, pressing_ctrl_c, with_no_answer};
 use super::stall::keeping;
 use super::*;
-
-/// What `leaves` returns, `held`'s host answering nothing meanwhile. Should
-/// it wait for the host, the login goes on in the end and this fails.
-fn with_no_answer<T>(held: &HeldLogin, leaves: impl FnOnce() -> T) -> T {
-    let (left, has_left) = mpsc::channel();
-    let go = held.go.clone();
-    let answers = std::thread::spawn(move || {
-        let waited = has_left.recv_timeout(HELD_FOR).is_err();
-        if waited {
-            crate::fork_lock::write_file(&go, b"").expect("let the login go");
-        }
-        waited
-    });
-    let came_to = leaves();
-    let _ = left.send(());
-    let waited = answers.join().expect("the host's side");
-    assert!(!waited, "it waited for a host that answers nothing");
-    came_to
-}
 
 /// `:q` in the login: it says what it leaves there, and the next spyc has it.
 fn leaves_its_program(scene: &Scene, app: &mut App, held: &HeldLogin, pid: i32) {
@@ -93,6 +72,71 @@ fn a_quit_in_a_new_tabs_login_goes_at_once() {
         let said = events(&mut app);
         assert!(!said.contains("unavailable"), "{said}");
         assert!(scene.starts().is_empty(), "{:?}", scene.starts());
+    });
+}
+
+/// `^a x` in the login, then `^d` or `:upgrade`: it waits to end the closed
+/// tab's program, says for which host, and `^c` leaves that.
+#[test]
+fn a_handover_that_waits_for_a_closed_tab_is_left_by_ctrl_c() {
+    let Some(scene) = Scene::new("rt-lc") else {
+        return;
+    };
+    scene.run(|scene| {
+        let mut app = scene.app();
+        keeping(scene, &mut app);
+        let held = HeldLogin::dropped_into(scene, &mut app);
+        app.close_active_tab_now();
+        let ctrl_c = pressing_ctrl_c(&app);
+        with_no_answer(&held, || app.see_closed_out("detach"));
+        drop(ctrl_c);
+        let said = events(&mut app);
+        for words in [
+            "(on rt-lc; ^c leaves",
+            "remote host rt-lc was unavailable",
+            "not waited for after ^c",
+        ] {
+            assert!(said.contains(words), "no {words:?}: {said}");
+        }
+        // The process would be gone by now: here its end goes on.
+        held.go();
+        scene.all_ended();
+    });
+}
+
+/// `^c` leaves a quit's start on another host, whatever holds that, and never
+/// one of this machine: nothing would end its program.
+#[test]
+fn ctrl_c_leaves_a_start_on_another_host_and_none_here() {
+    let dir = short_dir();
+    let jar = super::super::jar_start::gated_jar(dir.path());
+    let root = dir.path().to_path_buf();
+    crate::state::with_state_root(&root, || {
+        let mut app = jar_app(&root, jar, Duration::from_secs(5));
+        assert!(app.open_pane_tab_in("cat", &root));
+        eventually("the start here to be under way", || {
+            root.join("began").exists()
+        });
+        // One on another host that never lands.
+        let _far = app.runtime.handover_state.far_starts.begins("silent");
+        let _never = app.runtime.pane_starts.sender_awaited(Arc::new(|| {}));
+        app.ctrl_c_leaves_far();
+        let ctrl_c = pressing_ctrl_c(&app);
+        let go = root.join("go");
+        let lets_go = std::thread::spawn(move || {
+            // Long past the first `^c`.
+            std::thread::sleep(Duration::from_secs(1));
+            crate::fork_lock::write_file(&go, b"").expect("let the start here go");
+        });
+        app.end_starts_in_flight();
+        assert!(root.join("go").exists(), "^c left the start here");
+        drop(ctrl_c);
+        lets_go.join().expect("the start here");
+        let said = events(&mut app);
+        assert!(
+            said.contains("2 tab(s) still starting, to end them (on silent; ^c leaves"),
+            "{said}"
+        );
     });
 }
 

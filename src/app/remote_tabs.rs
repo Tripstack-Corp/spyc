@@ -418,12 +418,18 @@ impl App {
     }
 
     /// At a quit, tell each remote tab's start that its tab goes, before
-    /// anything of it ends: what each may run on its host, by its label.
+    /// anything of it ends: what each may run on its host, by its label. One
+    /// whose start still waits for a connection there is left to the next spyc:
+    /// its host may never answer.
     pub(super) fn close_far_tabs(&self) -> Vec<(String, String, FarTab)> {
+        let hosts = crate::remote::ssh::hosts();
         (self.runtime.every_tab_set())
             .flat_map(|(_, tabs)| tabs.tabs())
             .filter_map(|e| {
-                let far = e.info.far.as_ref()?.close()?;
+                let mut far = e.info.far.as_ref()?.close()?;
+                if e.pane.starting() && hosts.connected(&far.host).is_none() {
+                    far.leave();
+                }
                 Some((e.info.id.clone(), e.info.shown_label(), far))
             })
             .collect()
@@ -473,7 +479,9 @@ impl App {
                 far.saw_far_end();
             } else {
                 let tab = format!("tab {}", spyc_jar::clean::shown_name(&label));
-                if self.far_left() {
+                if far.is_left() {
+                    self.closes().never_reached(tab, &far.host);
+                } else if self.far_left() {
                     self.closes().leave_far(&tab, &far.host);
                 } else {
                     self.closes().end_far(tab, far);

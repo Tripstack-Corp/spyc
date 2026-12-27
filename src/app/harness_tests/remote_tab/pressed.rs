@@ -3,7 +3,7 @@
 //! going on (#2350).
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::sync::mpsc;
 
 use spyc_jar::proto::{self, Msg, Role};
 
@@ -15,7 +15,6 @@ use crate::handover_fault::Point;
 /// answers nothing: what it says of a login begun, and `go`.
 pub(super) struct HeldLogin {
     pub(super) ssh: PathBuf,
-    began: PathBuf,
     pids: PathBuf,
     pub(super) go: PathBuf,
 }
@@ -25,28 +24,17 @@ impl HeldLogin {
         let dir = scene.dir.path();
         let held = Self {
             ssh: dir.join("login-ssh"),
-            began: dir.join("logins"),
             pids: dir.join("login-pids"),
             go: dir.join("login-go"),
         };
-        let body = format!(
-            "#!/bin/sh\ncase \"$*\" in *ControlMaster=yes*) echo $$ >> '{pids}'; \
-             date +%s >> '{began}'\n\
-             while [ ! -e '{go}' ]; do [ -d '{dir}' ] && kill -0 {test} 2>/dev/null || exit 1; \
-             sleep 0.05; done;; esac\nexec '{ssh}' \"$@\"\n",
-            pids = held.pids.display(),
-            began = held.began.display(),
-            go = held.go.display(),
-            dir = dir.display(),
-            test = std::process::id(),
-            ssh = scene.ssh.client().program.display(),
-        );
+        let real = &scene.ssh.client().program;
+        let body = crate::test_programs::ssh_holding_its_logins(&held.pids, &held.go, real);
         crate::fork_lock::write_program(&held.ssh, body).expect("write the held ssh");
         held
     }
 
     pub(super) fn logins(&self) -> usize {
-        lines_in(&self.began).len()
+        lines_in(&self.pids).len()
     }
 
     /// Whether an `ssh` of its logins runs.
@@ -111,7 +99,39 @@ pub(super) fn goes_on(scene: &Scene, manifest: &Manifest, pid: i32) {
 }
 
 /// How long the test's login stands before it is let go, whatever spyc does.
-pub(super) const HELD_FOR: Duration = Duration::from_secs(15);
+const HELD_FOR: Duration = Duration::from_secs(15);
+
+/// What `leaves` returns, `held`'s host answering nothing meanwhile. Should
+/// it wait for the host, the login goes on in the end and this fails.
+pub(super) fn with_no_answer<T>(held: &HeldLogin, leaves: impl FnOnce() -> T) -> T {
+    let (left, has_left) = mpsc::channel();
+    let go = held.go.clone();
+    let answers = std::thread::spawn(move || {
+        let waited = has_left.recv_timeout(HELD_FOR).is_err();
+        if waited {
+            crate::fork_lock::write_file(&go, b"").expect("let the login go");
+        }
+        waited
+    });
+    let came_to = leaves();
+    let _ = left.send(());
+    let waited = answers.join().expect("the host's side");
+    assert!(!waited, "it waited for a host that answers nothing");
+    came_to
+}
+
+/// Presses `^c` again and again until what this returns drops.
+pub(super) fn pressing_ctrl_c(app: &App) -> mpsc::Sender<()> {
+    let interrupts = Arc::clone(&app.runtime.handover_state.interrupts);
+    let (held, stops) = mpsc::channel();
+    std::thread::spawn(move || {
+        let pause = Duration::from_millis(50);
+        while stops.recv_timeout(pause) == Err(mpsc::RecvTimeoutError::Timeout) {
+            interrupts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    });
+    held
+}
 
 /// `:q` while the take-back stands in a login: `^c` leaves what runs there, as
 /// the docs say, and doesn't wait the login out.
@@ -125,27 +145,9 @@ fn a_quit_in_a_login_is_left_by_ctrl_c() {
         let (pid, _) = keeping(scene, &mut app);
         let held = HeldLogin::dropped_into(scene, &mut app);
         let (manifest, _) = saved(&mut app);
-        let interrupts = Arc::clone(&app.runtime.handover_state.interrupts);
-        let go = held.go;
-        let keys = std::thread::spawn(move || {
-            // Pressed each second, as someone waiting does.
-            let since = Instant::now();
-            while since.elapsed() < HELD_FOR {
-                std::thread::sleep(Duration::from_secs(1));
-                interrupts.fetch_add(1, Ordering::SeqCst);
-            }
-            crate::fork_lock::write_file(&go, b"").expect("let the logins go");
-        });
-        let began = Instant::now();
-        app.run_teardown();
-        let took = began.elapsed();
-        let said = events(&mut app);
-        keys.join().expect("the keys");
-        eprintln!("the quit took {took:?}; it said:\n{said}");
-        assert!(
-            took < HELD_FOR / 2,
-            "the quit waited {took:?} for a login, whatever ^c was pressed: {said}"
-        );
+        let ctrl_c = pressing_ctrl_c(&app);
+        with_no_answer(&held, || app.run_teardown());
+        drop(ctrl_c);
         drop(app);
         goes_on(scene, &manifest, pid);
     });
@@ -162,12 +164,13 @@ fn a_handover_in_a_login_goes_at_once_and_leaves_one_program() {
         let mut app = scene.app();
         let (pid, _) = keeping(scene, &mut app);
         let held = HeldLogin::dropped_into(scene, &mut app);
-        let began = Instant::now();
-        let done = app.save_released(Point::DetachSaved).expect("saved");
-        let manifest = released(&mut app);
-        app.release_jars(done, Point::DetachReleased);
-        app.see_closes_out("test");
-        assert!(began.elapsed() < HELD_FOR / 2, "{:?}", began.elapsed());
+        let manifest = with_no_answer(&held, || {
+            let done = app.save_released(Point::DetachSaved).expect("saved");
+            let manifest = released(&mut app);
+            app.release_jars(done, Point::DetachReleased);
+            app.see_closes_out("test");
+            manifest
+        });
         held.go();
         let mut next = scene.app();
         next.restore_session(&manifest);
@@ -353,7 +356,7 @@ fn a_link_that_drops_before_the_jar_has_spycs_name_is_no_terminals() {
         let cut = cuts_after_the_welcome(&mut app);
         drop(link);
         let mut said = String::new();
-        let mut back: Option<Instant> = None;
+        let mut lost = false;
         eventually("the tab to be back, or given up", || {
             turn(&mut app);
             let now = shown(&mut app);
@@ -362,14 +365,9 @@ fn a_link_that_drops_before_the_jar_has_spycs_name_is_no_terminals() {
                 said = now;
             }
             let tab = tabs(&mut app).active();
-            // Back for good: three seconds after the cut, not in its moment.
-            if cut.load(Ordering::SeqCst) && tab.jarred() && !tab.is_closed() {
-                back.get_or_insert_with(Instant::now);
-            } else {
-                back = None;
-            }
-            back.is_some_and(|since| since.elapsed() > Duration::from_secs(3))
-                || said.contains("has this tab's program")
+            // Back once it has seen its connection go, not in the cut's moment.
+            lost |= cut.load(Ordering::SeqCst) && tab.starting();
+            (lost && tab.jarred() && !tab.is_closed()) || said.contains("has this tab's program")
         });
         assert!(
             !said.contains("A terminal"),
@@ -591,29 +589,4 @@ fn drops_at_random_lose_no_byte_unsaid() {
 #[test]
 fn drops_at_random_lose_no_byte_unsaid_again() {
     drops_at_random(["rt-ra2", "rt-rb2"], 0x51ed_270b);
-}
-
-/// How often a host is tried whose login nobody answers, as with a key that
-/// waits for a touch or an agent for its owner: it judges nothing.
-#[test]
-#[ignore = "a measurement of four minutes: run it alone, with --nocapture"]
-fn how_often_an_unanswered_login_is_tried() {
-    let Some(scene) = Scene::new("rt-often") else {
-        return;
-    };
-    scene.run(|scene| {
-        let mut app = scene.app();
-        keeping(scene, &mut app);
-        let held = HeldLogin::dropped_into(scene, &mut app);
-        let since = Instant::now();
-        while since.elapsed() < Duration::from_secs(240) {
-            turn(&mut app);
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        eprintln!("logins at {:?}", lines_in(&held.began));
-        eprintln!("the tab says {}", shown(&mut app));
-        held.go();
-        is_back(&mut app);
-        scene.close(&mut app);
-    });
 }

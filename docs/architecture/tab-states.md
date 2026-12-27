@@ -208,8 +208,8 @@ tab whatever its pane shows (SPYC-TRAP `remote-never-local`).
   there until its host answers, `[host away]` on its label while the host can't be
   reached (`retake_lost_tabs`, `Why::Back`). From 7 it goes to 4, to 13 when
   another has its program, or to 10 when it has ended. Nothing is started.
-- A tab that waits for its host holds up no handover (`waits_for_its_host`):
-  the next spyc asks the host for it.
+- A tab that waits for its host holds up no handover (`waits_for_its_host`), and no
+  quit (`close_far_tabs`): the next spyc asks the host for it.
 - The save names the host and no jar, process or program of this machine.
   `restore_far_tab` brings it back from what the host says.
 - [Remote hosts](remote.md) has the rest.

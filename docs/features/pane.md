@@ -776,9 +776,12 @@ the terminal's type.
 - **`:q`** ends it, and `spyc -r` starts the tab on its host again. Where a host can't be
   reached, the quit says that the host was unavailable and likely still has running jars, and
   for which tabs; `spyc -r` takes such a program back rather than start another. While a tab
-  waits for its host, `:q` and `Space x` say that much as they ask: a yes ends the program only if its
-  host can be reached again. While a link stands still the quit waits, and says for what, and that
-`^c` leaves the other hosts be. Press it at any time: spyc then says of them that they were
+  waits for its host, `:q` and `Space x` say that much as they ask. `Space x` ends the program
+  only if its host can be reached again. `:q` doesn't wait for such a host: it stops trying it,
+  leaves the program there and goes.
+- **Leaving spyc while another host is slow**: while a link stands still a quit waits, and so do
+  `^d` and `:upgrade` for a tab you have just closed. spyc then says which host it waits for,
+  and that `^c` leaves it. Press it at any time: spyc then says of that host that it was
   unavailable; what runs here is ended all the same.
 - **A link that drops or stands still**, as when the laptop slept, the VPN went or the wifi
   changed, brings the tab back by itself once the host answers, its program the same one and

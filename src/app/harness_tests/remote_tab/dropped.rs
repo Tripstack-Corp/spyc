@@ -354,7 +354,9 @@ fn a_quit_in_a_stall_is_left_by_ctrl_c() {
         let closes = app.closes().clone();
         let interrupts = Arc::clone(&app.runtime.handover_state.interrupts);
         let ctrl_c = std::thread::spawn(move || {
-            eventually("the quit to wait for the host", || closes.any_far());
+            eventually("the quit to wait for the host", || {
+                !closes.hosts().is_empty()
+            });
             interrupts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         });
         app.run_teardown();

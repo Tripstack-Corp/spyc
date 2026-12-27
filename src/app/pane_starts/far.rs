@@ -4,6 +4,8 @@
 //! landing on that stand-in alone. Nothing of it runs on this machine,
 //! whatever fails.
 
+use std::sync::{Arc, Weak};
+
 use super::{
     A_LAPSED_TAB, App, END_WAIT, Earlier, Pane, PaneStart, ProjectId, Wake, jar, place_while,
     spawn_worker,
@@ -93,6 +95,27 @@ fn run_far_tab(
         let thread = ParserThread::start()?;
         Ok((thread, may_still_run(&e, tab, size)))
     })
+}
+
+/// The starts under way on other hosts, each by its host's name: one is, until
+/// what it landed is dropped.
+#[derive(Default)]
+pub(in crate::app) struct FarStarts(Vec<Weak<str>>);
+
+impl FarStarts {
+    /// A start on `host` begins, and is under way until every clone of this
+    /// drops.
+    pub(in crate::app) fn begins(&mut self, host: &str) -> Arc<str> {
+        self.0.retain(|start| start.strong_count() > 0);
+        let start: Arc<str> = host.into();
+        self.0.push(Arc::downgrade(&start));
+        start
+    }
+
+    /// The host of each start under way.
+    pub(in crate::app) fn hosts(&self) -> Vec<Arc<str>> {
+        self.0.iter().filter_map(Weak::upgrade).collect()
+    }
 }
 
 fn may_be_lost(bytes: usize) -> String {
@@ -188,6 +211,10 @@ impl App {
             .runtime
             .pane_starts
             .sender_awaited(self.loop_waker(Wake::PaneStart));
+        let on = self.runtime.handover_state.far_starts.begins(&far.host);
+        // Before the tab's last start, whose place this one may take, lets the
+        // login go.
+        let login = crate::remote::ssh::hosts().wanting(&far.host);
         let (far, command) = (far.clone(), command.to_string());
         let (again, start_again) = (far.id.clone(), watch.clone());
         let landed = move |tab: String, start: jar::Watch, pane| PaneStart {
@@ -201,10 +228,13 @@ impl App {
             kept: Earlier::None,
             // What it may leave on its host, the tab's close ends there.
             left: None,
+            _far: Some(on),
         };
+        let stopped = landed.clone();
         spawn_worker(
             results,
             move || {
+                let _login = login;
                 let pane = run_far_tab(&far, why, &command, size, &watch)
                     .and_then(|(thread, jar)| Pane::on_its_host(thread, jar, size, marked, wake));
                 if pane.is_ok() {
@@ -213,7 +243,7 @@ impl App {
                 landed(far.id.clone(), watch, pane)
             },
             move |panic| {
-                landed(
+                stopped(
                     again,
                     start_again,
                     Err(anyhow::anyhow!("the tab's start stopped: {panic}")),
