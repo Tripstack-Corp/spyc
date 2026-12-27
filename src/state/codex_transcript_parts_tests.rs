@@ -187,6 +187,11 @@ fn conversation(from: usize, n: usize) -> String {
                 put("response_item", call(&a));
                 put("response_item", call(&b));
                 put("event_msg", ran(&b));
+                // Both ended before either result: a cut between them would
+                // show the results the other way round.
+                if i % 2 == 0 {
+                    put("event_msg", ran(&a));
+                }
                 put("response_item", output(&a));
                 put("response_item", output(&b));
             }
