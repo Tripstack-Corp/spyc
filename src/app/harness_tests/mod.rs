@@ -566,6 +566,7 @@ mod git_looks;
 mod git_view_parts;
 mod handover;
 mod harpoon_columns;
+mod held_keys;
 mod held_lines;
 mod history_editor;
 mod hostile_label;

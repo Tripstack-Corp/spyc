@@ -18,12 +18,7 @@ use crate::pane::jar::remote::{FarStart, FarTab, Why};
 pub(super) fn not_sent(stand_in: &Pane, pane: &Pane) -> Option<String> {
     let bytes = stand_in.undelivered_input();
     pane.host.note_lost_input(bytes);
-    (bytes > 0).then(|| {
-        format!(
-            "what you typed into this tab meanwhile ({}) wasn't sent to its program",
-            bytes_of(bytes)
-        )
-    })
+    (bytes > 0).then(|| super::typed::never_sent(bytes))
 }
 
 /// What the stand-in says while `why`'s start is under way.

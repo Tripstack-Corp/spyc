@@ -725,8 +725,15 @@ spyc says so, and the move works once the program runs. A tab that you make a ba
 task keeps its jar.
 
 What you type or paste into a tab that is still starting, such as right after the `y` of
-`^a R`, reaches no program. The status line says so, and says it again once the tab has
-started.
+`^a R`, is held and goes to its program once that is ready. The tab reads `[input held]`
+meanwhile.
+
+- `^c` drops what you had typed there and goes on to the program.
+- Lines that you paste follow [the rule for a shell](#paste-lines-into-a-shell): one that
+  never asks for paste marks gets them only by `^a >`.
+- If the program doesn't start, or you close or restart the tab first, none of it is sent
+  and spyc says how much it was.
+- A tab holds up to 1 MiB, and says so when that is reached.
 
 When one spyc hands its tabs to another, by `^d`, `:upgrade`, `:detach` or `:attach`,
 only `^a R` starts a tab whose program has ended.

@@ -357,6 +357,20 @@ knows what the jar's snapshot and replay show and who is in front. Any other
 program (`cat`, or one `pane::runs_input` doesn't know) gets its paste at once.
 A tab made of a task holds nothing either.
 
+A tab that is starting holds what is typed in that queue too, as events and
+not bytes: the program's modes, which decide the bytes, are known only once it
+runs, and a tab lands before its program has set any. So the landed pane keeps
+it, each event behind what came before it, until the program asks for kitty
+keys, marked pastes or application cursor keys: a paste of lines waits for the
+marks, and a key only the kitty flags can tell apart (Shift+Enter) for those.
+Sent sooner, it would meet a terminal the program hasn't set up, which turns an
+Enter into a newline. Many programs never ask, so the wait ends by itself, after
+1 s, or 10 s for an agent, such a paste and such a key; what is held then goes
+by the modes in force, as if typed at that moment (`pane::early`). Not lines
+pasted at a program that runs what it reads: those wait on, as above, and wake
+the loop no more. A full input queue is tried again after 20 ms, then ever less
+often, down to every 5 s.
+
 Key repeats and releases (flag 2) take three steps. spyc pushes
 disambiguation on the host terminal, and the loop-bottom reconcile
 `settle_key_event_types` adds repeats and releases to that entry

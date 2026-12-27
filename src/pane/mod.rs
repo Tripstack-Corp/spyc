@@ -21,7 +21,9 @@ pub mod tabs;
 mod widget;
 
 pub use closes::Closes;
+pub use early::Landed;
 pub use launch::Launch;
+pub use send::HeldInput;
 pub use tabs::{
     AgentActivity, PaneTabs, ReportedStatus, RetiredReason, RunningAgent, TabEntry, TabInfo,
 };
@@ -32,6 +34,7 @@ pub use widget::{PaneWidget, cell_style};
 // all wrap.
 pub mod closes;
 pub mod earlier;
+mod early;
 #[cfg(unix)]
 mod end_wake;
 pub mod held_paste;
@@ -167,6 +170,10 @@ pub struct Pane {
     /// A stand-in whose program runs on in its jar and may be being typed at:
     /// what is sent meanwhile is held for it (`Pane::hold_input`).
     holds_input: bool,
+    /// The wait of what was typed as the tab started, once its pane landed.
+    early: Option<(std::time::Instant, early::Early)>,
+    /// Since when the program's input queue has taken none of what is held.
+    stuck: Option<std::time::Instant>,
     /// Why held input went by the program in front, for the event log.
     kitty_note: Option<String>,
     /// A stand-in for a tab whose jar is starting or being taken back, which
@@ -279,6 +286,8 @@ impl Pane {
             held_input: send::HeldInput::default(),
             pastes: held_paste::Pastes::default(),
             holds_input: false,
+            early: None,
+            stuck: None,
             kitty_note: None,
             scroll_offset: 0,
             scrolling: false,
@@ -496,8 +505,7 @@ impl Pane {
     }
 
     /// Whether this is a stand-in for a tab whose jar is starting or being
-    /// taken back: nothing runs here yet, and what's typed is dropped and said
-    /// to be, or held for the program it is taken back with.
+    /// taken back: nothing runs here yet, and what's typed is held.
     pub const fn starting(&self) -> bool {
         self.starting
     }

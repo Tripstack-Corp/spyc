@@ -75,6 +75,26 @@ fn a_paste_as_the_tab_is_taken_back_keeps_its_marks() {
     });
 }
 
+/// The limit on what a starting tab holds isn't one on a tab taken back, whose
+/// program runs: a paste past it is held whole, with what is typed after.
+#[test]
+fn a_big_paste_as_the_tab_is_taken_back_is_held() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        assert!(app.open_pane_tab_in("cat", dir.path()));
+        land(&mut app);
+        lapse(&mut app);
+        assert!(app.retake_lapsed_tabs(), "the tab is taken back");
+        paste(&mut app, &"x".repeat(2 << 20));
+        type_into(&mut app, b"k");
+        let held = tabs(&mut app).active().held_bytes();
+        land(&mut app);
+        tabs(&mut app).active_mut().shutdown_reporting(END, || {});
+        assert_eq!(held, (2 << 20) + 1);
+    });
+}
+
 /// The program asked for marks, then printed more than its jar keeps, so no
 /// replay says it asked; nor does a snapshot, due after a second of quiet or
 /// five of output. The pane it had knew.
@@ -570,11 +590,10 @@ fn lines_pasted_into_a_program_that_is_no_shell_go_at_once() {
     });
 }
 
-/// #2635: a paste and a key sent at once behind the `y` that restarts a tab
-/// come before there is a program to read them. The line says so as they are
-/// typed, and again once the tab has started, over what the restart says.
+/// A key sent at once behind the `y` that restarts a tab comes before there is
+/// a program to read it, and goes to the new one.
 #[test]
-fn what_is_typed_behind_a_restarts_y_is_said_not_to_have_gone() {
+fn what_is_typed_behind_a_restarts_y_goes_to_the_new_program() {
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
@@ -584,24 +603,13 @@ fn what_is_typed_behind_a_restarts_y_is_said_not_to_have_gone() {
         app.restart_active_tab();
         app.handle_key(key('y')).unwrap();
         assert!(tabs(&mut app).active().starting(), "premise: it restarts");
-        app.state.flash = None;
-        paste(&mut app, "one\ntwo\n");
-        let typed = app.handle_key(key('k')).unwrap();
-        deliver(&mut app, typed);
-        app.drain_pane_output();
-        let at_once = app.flash_text().unwrap_or_default().to_string();
-        land(&mut app);
-        app.drain_pane_output();
-        let then = app.flash_text().unwrap_or_default().to_string();
-        type_into(&mut app, b"late\r");
-        shows(&mut app, "late");
-        let screen =
-            (tabs(&mut app).active()).with_screen(crate::pane::engine::TerminalScreen::contents);
-        tabs(&mut app).active_mut().shutdown_reporting(END, || {});
-        assert!(!screen.contains("one"), "premise: it got none: {screen}");
-        for (when, said) in [("as it was typed", at_once), ("once started", then)] {
-            assert!(said.contains("didn't reach"), "{when}: {said:?}");
+        for typed in ['k', 'z'] {
+            let typed = app.handle_key(key(typed)).unwrap();
+            deliver(&mut app, typed);
         }
+        land(&mut app);
+        shows(&mut app, "kz");
+        tabs(&mut app).active_mut().shutdown_reporting(END, || {});
     });
 }
 

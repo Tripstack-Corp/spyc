@@ -611,6 +611,35 @@ fn what_is_typed_into_the_pane_as_the_wait_ends_reaches_its_program() {
     assert!(world.sessions().is_empty(), "it moved the session");
 }
 
+/// Lines typed into the starting tab itself, and nothing after, reach its
+/// program once it has landed: with no key and no output to wake it, spyc
+/// sends them by itself.
+#[test]
+fn what_is_typed_into_a_starting_tab_reaches_its_program_with_no_key_after() {
+    let _turn = Turn::take();
+    let (world, point) = World::pausing_spyc_later("tab.jar-started");
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let (mut a, _jars) = plain(&world, spyc, ("ha", "alpha"), Runs::Tabs, None);
+    landed(&world, &a, a.pid(), TABS);
+    let got = world.root.join("typed");
+    make_fifo(&point);
+    a.type_keys(format!("\x01c\x15sh -c 'exec cat > {}'\r", got.display()).as_bytes());
+    let held = hold(&point, "the new tab's start stands");
+    std::fs::remove_file(&point).unwrap();
+    for n in 0..5 {
+        a.type_keys(format!("w{n:03}\r").as_bytes());
+    }
+    let shown = "[inputheld]";
+    eventually(
+        "the tab says that it holds what is typed",
+        || squeezed(&a.text()).contains(shown),
+        || a.tail(),
+    );
+    drop(held);
+    every_line_read(&a, &got, 5);
+    assert!(a.child.try_wait().unwrap().is_none(), "spyc went");
+}
+
 /// Nothing typed before the tab lands, so the `^d` goes on: what is typed
 /// while the session's own jar starts stops it, that jar and its spyc ended,
 /// and reaches the program. `^d` then goes, losing nothing.

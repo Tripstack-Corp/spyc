@@ -35,6 +35,9 @@ pub struct TabCell {
 
 /// What a tab's label adds while its jar answers nothing.
 pub const NOT_ANSWERING: &str = "not answering";
+/// What the tab bar says of a tab that holds what was typed until its program
+/// takes it.
+pub const INPUT_HELD: &str = "input held";
 
 /// Fit every tab into `bar_width` display columns — the bar never overflows
 /// and never silently drops a tab.
@@ -77,6 +80,12 @@ pub fn tab_layout(tabs: &PaneTabs, is_scrolling: bool, bar_width: u16) -> Vec<Ta
             // A live tab whose jar answers nothing says so.
             let label = if entry.pane.not_answering() {
                 format!("{label} [{NOT_ANSWERING}]")
+            } else if entry.pane.holds_input()
+                && !entry.pane.left_for_good()
+                // The bar's own line says it.
+                && !(i == active && entry.pane.lines_held().is_some())
+            {
+                format!("{label} [{INPUT_HELD}]")
             } else {
                 label
             };

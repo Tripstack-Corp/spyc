@@ -742,7 +742,7 @@ mod kitty_answer_tests {
              off: the replay's end noted {}, the flags now {}, {} input held",
             pane.host.replay_ended(),
             pane.kitty_keyboard_flags(),
-            pane.held_input.0.len()
+            pane.held_input.held.len()
         );
         assert_eq!(
             String::from_utf8_lossy(&sent(&jar)),
