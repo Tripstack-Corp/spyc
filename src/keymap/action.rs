@@ -156,6 +156,7 @@ pub enum Action {
     PaneToggleSuspend,  // ^z on a non-shell tab — suspend or resume it
     PaneToTask,         // :pane-to-task — the active tab becomes a background task
     PaneInfo,           // :pane-info — what the active tab runs, in the pager
+    PaneStartHeld,      // :start-held — start the tabs a copy of a session held
     PanePipeContent,    // ^W p — send file contents of selection to pane
     PanePipeInventory,  // ^W i — send file contents of inventory to pane
 
@@ -341,6 +342,7 @@ impl Action {
             | Self::PaneToggleSuspend
             | Self::PaneToTask
             | Self::PaneInfo
+            | Self::PaneStartHeld
             | Self::PaneContextMenu
             | Self::PanePipeContent
             | Self::PanePipeInventory
@@ -447,7 +449,7 @@ impl Action {
             Self::PaneTabByIndex(_) => "switch pane tab",
             Self::PaneNextTab | Self::PanePrevTab | Self::PaneLastTab => self.describe_tab_step(),
             Self::PaneRenameTab => "rename pane tab",
-            Self::PaneRestartTab => "restart pane tab command",
+            Self::PaneRestartTab | Self::PaneStartHeld => self.describe_start_again(),
             Self::PaneForkTab => "fork pane tab's conversation",
             Self::PaneToggleSuspend | Self::PaneToTask | Self::PaneInfo => self.describe_aside(),
             Self::PanePipeContent => "pipe file contents to pane",
@@ -613,7 +615,7 @@ impl Action {
             Self::PaneTabByIndex(_) => "pane_tab_by_index",
             Self::PaneNextTab | Self::PanePrevTab | Self::PaneLastTab => self.tab_step_name(),
             Self::PaneRenameTab => "pane_rename_tab",
-            Self::PaneRestartTab => "pane_restart_tab",
+            Self::PaneRestartTab | Self::PaneStartHeld => self.start_again_name(),
             Self::PaneForkTab => "pane_fork_tab",
             Self::PaneToggleSuspend | Self::PaneToTask | Self::PaneInfo => self.tab_aside_name(),
             Self::PanePipeContent => "pane_pipe_content",
@@ -718,6 +720,14 @@ impl Action {
         }
     }
 
+    /// The arm of [`Self::describe`] for what starts a tab's command again.
+    const fn describe_start_again(&self) -> &'static str {
+        match self {
+            Self::PaneStartHeld => "start this project's held tabs",
+            _ => "restart pane tab command",
+        }
+    }
+
     /// The arm of [`Self::describe`] for a tab's rarer actions (suspending it,
     /// moving it to the background tasks, saying what it runs), which is at
     /// its length pin.
@@ -809,6 +819,15 @@ impl Action {
             Self::PaneNextTab => "pane_next_tab",
             Self::PanePrevTab => "pane_prev_tab",
             _ => "pane_last_tab",
+        }
+    }
+
+    /// The arm of [`Self::canonical_name`] for what starts a tab's command
+    /// again.
+    const fn start_again_name(&self) -> &'static str {
+        match self {
+            Self::PaneStartHeld => "pane_start_held",
+            _ => "pane_restart_tab",
         }
     }
 

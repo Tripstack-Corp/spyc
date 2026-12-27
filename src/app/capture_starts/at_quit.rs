@@ -117,6 +117,11 @@ impl App {
         ends
     }
 
+    /// [`Self::a_closed_tab_starts`], for a capture or task.
+    pub(in crate::app) fn a_closed_capture_starts(&self) -> bool {
+        self.runtime.capture_starts.awaited() > self.starts_waited_on().len()
+    }
+
     /// [`Self::end_closed_tabs_starts`], for the captures closed while their
     /// jars started.
     pub(in crate::app) fn end_closed_captures_starts(&mut self, leaving: &str) {

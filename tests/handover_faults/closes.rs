@@ -9,6 +9,7 @@
 use rustix::process::{Pid, Signal, kill_process};
 
 use super::closed_pane::{Family, Runs, families, gone, with_tabs};
+use super::closes_starting::noted;
 use super::panics::ran_on_unowned;
 use super::*;
 
@@ -380,7 +381,7 @@ fn a_detach_ends_a_capture_killed_while_its_jar_started() {
     a.type_keys(b"\x1b[92;5uq\x04");
     eventually(
         "spyc leaves, or says that it waits for the capture",
-        || !alive(a.pid()) || a.text().contains("a closed capture still starting"),
+        || !alive(a.pid()) || noted(&world).contains("a closed capture's start to end"),
         || a.tail(),
     );
     drop(held);

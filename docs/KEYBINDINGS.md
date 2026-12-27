@@ -169,6 +169,7 @@ file view.
 | `^s x` | Close the second file-commander (quitting keeps `b` open for `-r`) |
 | `^a u` | Quick Select — labeled picker for URL/path/SHA/IP |
 | `^a .` | Menu for the active pane tab, titled with its name and why its agent needs you: restart, suspend, fork, rename, close, info and the rest, each with its key (keys as in `.`'s menu) |
+| `:start-held` | Start every tab of this project that a copy of a session left unstarted, after one question naming each command; also in such a tab's menu |
 | `:pane-info` | What the active pane tab runs, in the pager: the command spyc started, its jar, and the process in front of its terminal now (pid, command line, working directory) |
 | `^a v` | Pane scrollback in the in-app pager (search, jump, visual yank) |
 | `^a t` | Open the active `agy` tab's thinking history in the in-app pager (`r` reloads) |
@@ -368,8 +369,8 @@ appear on the top bar and persist across `spyc -r`.
 | `?` / `F1` / `Space ?` | This help overlay |
 | `Space a` / `:about` | The about page |
 | `Space w l` / `Space w n` / `Space w d` | Worktree list / new / delete (`W l` / `W n` / `W d` in the file list) |
-| `Q` / `ZZ` / `:q` | Quit, saving the session and ending its tabs, background tasks and running `!` command. `Q` and `ZZ` want a second press within two seconds; `:q` quits at once, or asks `[y/N]` while a tab or task is still running, an `[exited ?]` tab's program may be, a copy or other work on files is, or an archive has unwritten changes. Where `^d` would keep them running, the warning says so |
-| `^d` / `Space d` / `:detach` | Detach: spyc runs on with its tabs, and `spyc attach` brings it back. From the agent pane, where `^d` is the program's, it's `^a Space d`. The first `^d` after `spyc` or `spyc -r` asks before it drops unwritten archive changes or input a program hasn't read, or cuts a copy short. `spyc attach -d` in another terminal does it from there |
+| `Q` / `ZZ` / `:q` | Quit, saving the session and ending its tabs, background tasks and running `!` command. `Q` and `ZZ` want a second press within two seconds; `:q` quits at once, or asks `[y/N]` while a tab or task is still running, an editor is open, an `[exited ?]` tab's program may be, a copy or other work on files is, or an archive has unwritten changes. Where `^d` would keep them running, the warning says so |
+| `^d` / `Space d` / `:detach` | Detach: spyc runs on with its tabs, and `spyc attach` brings it back. From the agent pane, where `^d` is the program's, it's `^a Space d`. The first `^d` after `spyc` or `spyc -r` asks before it drops unwritten archive changes or input a program hasn't read, or cuts a copy short. It waits for a tab still starting, then goes by itself if you did nothing meanwhile: `Esc` or `^c` in the list or the pane stops the wait. An editor open refuses it. `spyc attach -d` in another terminal does it from there |
 | `:attach` | List the other sessions running, with their projects |
 | `:attach project NAME` | Bring session NAME's projects into this spyc, their tabs running on; that session ends |
 | `:detach project [NAME]` | Move the project in view, or the open one named, into a session of its own, its tabs running on; `spyc attach` reaches it by the name spyc shows |

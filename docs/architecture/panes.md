@@ -40,6 +40,21 @@ Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): a hosted program's PTY and eng
   whose terminal has closed (`app/unseen_ends.rs`), and a plain spyc's
   `^d`, `:upgrade` anywhere, `:detach project` and `spyc/release` refuse for
   its tab (`app/detach/unjarred.rs`).
+- **A handover waits for what is starting (#2414).** `^d`, `:upgrade`,
+  `spyc/release` and `spyc/upgrade` wait for a tab, capture or task whose jar
+  is still starting, the loop running on, then go on as if just asked
+  (in spyc's own jar `:upgrade` waits only for one still being taken back)
+  (`app/detach/start_wait.rs`), so every check is made as things then stand.
+  Nothing is saved or let go before that. The clock ends the wait and decides
+  nothing else: spyc stays. It goes on only for a user who did nothing
+  meanwhile (`app/detach/at_work.rs`): handed over half-way through a message,
+  its first half was lost and the rest, its Enter with it, ran in the shell
+  spyc left. `spyc/detach` waits for nothing. It and `spyc/upgrade` are refused
+  while the user's own `^d` or `:upgrade` waits or has just begun
+  (`App::leaves_already`): a key here would call off both, and whoever asked
+  had been told yes. A `/resume` still to be typed refuses at once. So a key, paste or click taken since keeps spyc, and one read and
+  not yet taken holds the `^d` back a pass. An editor open above the pane or in
+  column `b` refuses at once, waited for or not. `:detach project` refuses for one, as it says.
 - **A close is waited for before spyc goes (#2468, #2492).** A closed tab's
   program, and a killed capture's, is ended on a thread, and a thread dies with
   its process: spyc quitting, or handing over (`^d`, `:upgrade`), inside a
@@ -47,8 +62,10 @@ Part of [ARCHITECTURE.md](../../ARCHITECTURE.md): a hosted program's PTY and eng
   tab. `pane::closes` counts the closes under way, and `App::see_closes_out`
   waits for them once every open tab is ended or let go. That wait has no clock
   of its own: it ends with the closes, and each of their waits has its own
-  limit. A handover first ends what a tab or capture closed while it started
-  has started (`App::end_closed_starts`). A program whose end wasn't seen,
+  limit. The start of a tab or capture closed while it started is waited for in
+  the loop, as an open tab's is (`App::closed_start`): past it, with the
+  terminal given back, `^c` would stop nothing. A handover still ends what such
+  a start began should one be left (`App::end_closed_starts`). A program whose end wasn't seen,
   because its jar doesn't answer, is named on the terminal and in the event
   log; the kill waits in the jar's socket for it to run again, unless that
   socket was full: then the program runs on.

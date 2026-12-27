@@ -481,6 +481,7 @@ pub use let_go::{
     By, DetachAsk, Kept, Moved, Taker, ask as ask_detach, can_be_asked, is_older, listens,
 };
 pub use moved::{panes_moved, panes_returned};
+pub use protocol::held_at_most;
 pub use server::{cleanup_socket, record_roots, start_socket_server, sweep_orphan_root_markers};
 
 use proxy::{Alone, Start};
