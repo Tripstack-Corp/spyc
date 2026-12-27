@@ -215,3 +215,49 @@ fn a_selection_begun_after_a_line_still_to_come_starts_on_it() {
         assert_eq!(place(app), (1999, 0));
     });
 }
+
+/// The place a file is left at is kept under the name it was opened by, with no
+/// look at the disk as it closes: that may no longer answer. A link that leads
+/// elsewhere by then shows which look it is.
+#[test]
+fn a_file_is_closed_without_a_look_at_the_disk() {
+    for (lines, before) in [(20_000, ""), (300, ""), (20_000, "q[b")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let [a, b, link] = ["a.log", "b.log", "link.log"].map(|name| tmp.path().join(name));
+        std::fs::write(&a, numbered(lines)).unwrap();
+        std::fs::write(&b, numbered(lines)).unwrap();
+        std::os::unix::fs::symlink(&a, &link).unwrap();
+        let room = Room {
+            all: 0,
+            small: 1000,
+        };
+        crate::state::with_state_root(&tmp.path().join("state"), || {
+            with_room(room, || {
+                let mut app = App::test_app(tmp.path().to_path_buf());
+                app.handle_resize(100, 30);
+                let open = |app: &mut App, path: &Path| {
+                    let dest = crate::app::file_ops::PagerDest::Overlay { scroll: None };
+                    assert!(app.plan_pager_open(path, None, dest).is_none());
+                    draw(app);
+                    wait_for(app);
+                };
+                open(&mut app, &link);
+                keys(&mut app, ":200\n");
+                if !before.is_empty() {
+                    keys(&mut app, "q");
+                    app.settle_closed_views();
+                    open(&mut app, &b);
+                    keys(&mut app, "[b");
+                    wait_for(&mut app);
+                }
+                std::fs::remove_file(&link).unwrap();
+                std::os::unix::fs::symlink(&b, &link).unwrap();
+                keys(&mut app, ":250\nq");
+                let kept = |path: &Path| app.view.pager_positions.get(path);
+                let case = format!("{lines} lines, {before:?}");
+                assert_eq!(kept(&a), Some(249), "{case}");
+                assert_ne!(kept(&b), Some(249), "{case}");
+            });
+        });
+    }
+}
