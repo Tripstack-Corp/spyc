@@ -470,6 +470,64 @@ fn a_bound_agent_claims_and_waits_as_no_other_tab() {
     });
 }
 
+/// A `pane` that is no tab's number, or a `pane_id` that is no string, is
+/// refused with what is wanted: taken as none given, it would act for the
+/// caller's own tab, or the focused one. A `null` is none given.
+#[test]
+fn a_target_that_names_no_tab_is_refused() {
+    with_projects(|p| {
+        let a_pane = p.a_pane.clone();
+        let calls = [
+            ("report_status", json!({"status": "blocked"})),
+            (
+                "register_scope",
+                json!({"paths": ["src/x.rs"], "intent": "editing"}),
+            ),
+            (
+                "wait_for_scope_clear",
+                json!({"paths": ["src/x.rs"], "timeout_ms": 300}),
+            ),
+        ];
+        let wrong = [
+            ("pane", json!("1")),
+            ("pane", json!("claude")),
+            ("pane", json!(-1)),
+            ("pane", json!(1.5)),
+            ("pane", json!(true)),
+            ("pane", json!([1])),
+            ("pane_id", json!(1)),
+        ];
+        for (tool, args) in calls {
+            for (field, value) in &wrong {
+                let mut args = args.clone();
+                args[*field] = value.clone();
+                let one_shot = args.clone();
+                let call = json!({"name": tool, "arguments": one_shot});
+                for (from, reply) in [
+                    ("an agent", p.reply_from(&a_pane, tool, args.clone())),
+                    ("a one-shot", p.wire(move |c| c.call("tools/call", call))),
+                ] {
+                    assert!(refused(&reply), "{tool} {args} from {from}: {reply}");
+                    let said = reply["result"]["content"][0]["text"].as_str().unwrap();
+                    let wants = if *field == "pane" {
+                        "`pane` must be a tab's number"
+                    } else {
+                        "`pane_id` must be a string"
+                    };
+                    assert!(said.contains(wants), "{tool} {args} from {from}: {said}");
+                }
+            }
+        }
+        assert_eq!(Projects::reported(&p.app, &a_pane), None);
+        assert!(p.app.state.scope_registry.is_empty(), "a claim was made");
+
+        let none = json!({"status": "done", "pane": null, "pane_id": null});
+        p.call_from(&a_pane, "report_status", none);
+        let reported = Projects::reported(&p.app, &a_pane);
+        assert_eq!(reported, Some(AgentActivity::Done));
+    });
+}
+
 /// A conversation id is the status hook's to report, over its own one-shot:
 /// an agent's connection can't re-pin its tab's conversation for `-r` and the
 /// HUD, while the hook still does (#916).
