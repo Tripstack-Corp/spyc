@@ -60,14 +60,8 @@ impl App {
                     self.track_accepted_pane_input(&input);
                 }
                 if let Some(message) = on_ok {
-                    // Behind lines that wait, it hasn't gone yet.
-                    let held = self.active_lines_held();
-                    self.state.flash_info(match held {
-                        Some(held) if matches!(target, PaneTarget::Active) => {
-                            format!("held for the tab's program, {held} in all")
-                        }
-                        _ => message,
-                    });
+                    let held = self.held_as_sent(target);
+                    self.state.flash_info(held.unwrap_or(message));
                 } else if matches!(target, PaneTarget::Active) {
                     self.say_held_without_room();
                 }
@@ -78,6 +72,18 @@ impl App {
             }
             None => {}
         }
+    }
+
+    /// What to say of input just sent to `target` that its program hasn't got
+    /// yet, held behind lines that wait or till the program is ready.
+    fn held_as_sent(&self, target: PaneTarget) -> Option<String> {
+        let tabs = self.runtime.project().pane_tabs.as_ref();
+        let pane = tabs.filter(|_| matches!(target, PaneTarget::Active))?;
+        if let Some(held) = pane.active().lines_held() {
+            return Some(format!("held for the tab's program, {held} in all"));
+        }
+        let holds = pane.active().holds_input();
+        holds.then(|| "held for the tab's program, till it is ready".into())
     }
 
     /// A key let go goes where its press would have: to the pane in front, for
