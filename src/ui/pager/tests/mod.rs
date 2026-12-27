@@ -12,6 +12,7 @@ use ratatui::text::Span;
 mod above;
 mod below;
 mod hidden;
+mod hits;
 mod scroll_cost;
 mod selection;
 mod selection_render;

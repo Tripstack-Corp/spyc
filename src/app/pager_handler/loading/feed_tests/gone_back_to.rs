@@ -251,3 +251,25 @@ fn a_file_is_closed_without_a_look_at_the_disk() {
         });
     }
 }
+
+/// Keys pressed before the text is in that open the help, and move in it, do as
+/// they do in a view at rest: none is lost.
+#[test]
+fn a_key_after_the_help_that_waits_acts_in_the_help() {
+    for pressed in ["jHj", "jHjqj"] {
+        let mut ends = Vec::new();
+        for early in [false, true] {
+            with_one_let_go(|app, _| {
+                app.dispatch_command("bprev");
+                if !early {
+                    wait_for(app);
+                }
+                keys(app, pressed);
+                wait_for(app);
+                let view = pager(app);
+                ends.push((view.is_help(), view.scroll));
+            });
+        }
+        assert_eq!(ends[0], ends[1], "{pressed}: at rest, then early");
+    }
+}
