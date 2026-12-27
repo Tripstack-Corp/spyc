@@ -21,13 +21,11 @@ use crate::ui::wrap::word_wrap_ranges;
 
 impl<'t> Renderer<'t> {
     pub(super) fn new(theme: &'t Theme, table_width_hint: Option<usize>) -> Self {
-        // Tables expand up to the hinted width when it exceeds the
-        // prose target. `max(CONTENT_WIDTH)` guarantees small hints
-        // (e.g. a 60-col terminal) don't *shrink* tables below the
-        // existing baseline — wider only.
+        // Prose and tables take the hinted width alike, so a table is never
+        // wider than the text around it.
         let hint = table_width_hint.unwrap_or(CONTENT_WIDTH);
-        let table_width = hint.max(CONTENT_WIDTH);
         let prose_width = hint.max(PROSE_WRAP_MIN);
+        let table_width = prose_width;
         Self {
             theme,
             lines: Vec::new(),
