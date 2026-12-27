@@ -187,7 +187,7 @@ pub fn tools() -> Value {
                         },
                         "base": {
                             "type": "string",
-                            "description": "Start point (branch/rev) for a NEW branch. Optional — defaults to the repo's default branch. Ignored when `branch` already exists."
+                            "description": "Start point (branch/rev) for a NEW branch. Optional — defaults to the repo's default branch. One that names no commit is refused. Ignored when `branch` already exists."
                         },
                         "open": {
                             "type": "boolean",

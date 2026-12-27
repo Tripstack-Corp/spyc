@@ -168,7 +168,8 @@ fn serialize_worktree_mutation() -> std::sync::MutexGuard<'static, ()> {
 /// Create a new worktree under a per-repo `<repo>.worktrees/` dir next to
 /// the working-tree root (`<repo_parent>/<repo>.worktrees/<branch>`): use an
 /// EXISTING branch `<branch>` if present, else create it at `base` (a ref/rev,
-/// typically the repo's default branch), or HEAD when `base` is `None`.
+/// typically the repo's default branch), or HEAD when `base` is `None`. A
+/// `base` that names no commit is an error.
 /// Returns the new worktree's path.
 pub fn add(dir: &Path, branch: &str, base: Option<&str>) -> std::io::Result<PathBuf> {
     #[cfg(test)]
@@ -462,10 +463,24 @@ fn lock_contention_is_transient(e: &gix::Error) -> bool {
         })
 }
 
+/// The commit `rev` names in `repo`, a tag's own commit for a tag.
+fn commit_at(repo: &gix::Repository, rev: &str) -> Option<gix::ObjectId> {
+    let id = repo.rev_parse_single(gix::bstr::BStr::new(rev.as_bytes()));
+    let commit = id.ok()?.object().ok()?.peel_to_commit().ok()?;
+    Some(commit.id)
+}
+
+/// Whether `rev` names a commit in the repository `dir` is in, so that
+/// [`add`] takes it for a base.
+pub fn names_a_commit(dir: &Path, rev: &str) -> bool {
+    gix::discover(dir).is_ok_and(|repo| commit_at(&repo, rev).is_some())
+}
+
 /// Resolve `full_ref` (`refs/heads/<branch>`) to its commit id. If the branch
 /// doesn't exist yet, create it at `base` (a ref/rev — typically the repo's
 /// default branch, so a new worktree starts off the trunk, NOT the asking
-/// column's HEAD), falling back to HEAD when `base` is `None` or unresolvable.
+/// column's HEAD), or at HEAD when `base` is `None`. A `base` that names no
+/// commit is an error naming it, and nothing is created.
 /// `common_dir` is the absolute shared git dir the loose ref is written under.
 fn resolve_or_create_branch(
     repo: &gix::Repository,
@@ -486,14 +501,10 @@ fn resolve_or_create_branch(
     // before writing the loose ref by hand.
     gix::refs::FullName::try_from(full_ref)
         .map_err(|e| std::io::Error::other(format!("invalid branch name '{branch}': {e:#}")))?;
-    // Start the new branch at `base` (the repo's default branch) when given and
-    // resolvable, else the current HEAD — the pre-POLA behaviour, and the
-    // fallback when there's no resolvable default (origin-less / unborn repo).
-    let start_commit = match base.and_then(|b| {
-        repo.rev_parse_single(gix::bstr::BStr::new(b.as_bytes()))
-            .ok()
-    }) {
-        Some(id) => id.detach(),
+    let start_commit = match base {
+        Some(base) => commit_at(repo, base).ok_or_else(|| {
+            std::io::Error::other(format!("base '{base}' names no commit in this repository"))
+        })?,
         None => repo
             .head_id()
             .map_err(|e| std::io::Error::other(format!("resolve HEAD: {e:#}")))?

@@ -148,8 +148,8 @@ characters escaped. `get_file_content` gives the bytes.
 - **`create_worktree(branch, [base], [open])`** -- create a git worktree off the
   agent's project's repo (existing branch, else a new one off the
   default branch) in a sibling `<repo>.worktrees/<branch>/` dir;
-  returns `{branch, path}`. `base` is where a new branch starts, and `open`
-  opens the worktree in column `b`. The repo is `PROJECT_HOME`'s (a project with
+  returns `{branch, path}`. `base` is where a new branch starts; one that names
+  no commit is refused. `open` opens the worktree in column `b`. The repo is `PROJECT_HOME`'s (a project with
   no home: its start directory's), else the calling agent's own pane's
   for a project outside any repo, a stray `.git` that isn't one included —
   never the directory the user happens to be browsing, which could be
@@ -239,6 +239,9 @@ absolute path) to target a *different* worktree than the user's
 focused column — pass the path returned by `create_worktree` /
 `list_worktrees`. Without it the tools follow the focused column (so
 an agent editing in a sibling worktree should pass `root`).
+
+An argument of the wrong type (`limit: "5"`, `open: "true"`) is refused by
+name, never read as one left out.
 
 Flash messages (`[mcp] navigated to src/`) tell the user when an
 agent changes the workspace. The `gf`/`gF` keys complete the loop:

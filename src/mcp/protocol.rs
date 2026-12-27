@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::fs::grep::Lines;
 use crate::mcp_cmd::{McpCommand, McpRequest, McpResponse};
 
+mod arguments;
 mod commands;
 mod control;
 mod pane_info;
@@ -532,6 +533,10 @@ fn handle_tools_call(
             pane_id: None,
             conn: None,
         });
+    }
+
+    if let Some(why) = arguments::wrong_type(name, args) {
+        return send_tool_error(w, id, &why);
     }
 
     match name {
