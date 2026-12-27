@@ -146,6 +146,8 @@ fn had_only(scene: &Scene, mut app: App, (pid, typed): (i32, PathBuf), had: &[im
     lands_jarred(&mut next);
     type_into(&mut next, b"after\r");
     eventually("the program to have what was typed after", || {
+        // Held until the loop has its jar's answer.
+        turn(&mut next);
         lines_in(&typed)
             .last()
             .is_some_and(|l| l.ends_with("after"))
