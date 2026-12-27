@@ -113,7 +113,11 @@ impl Place {
 pub(super) fn scan(app: &mut App) {
     for _ in 0..3 {
         app.kick_codex_session_scan();
-        app.runtime.codex_pin_pending.wait(Duration::from_secs(5));
+        // Waiting for none would use up the 30 s without output for which a
+        // tab's conversation is looked for.
+        if app.runtime.codexes.scanning {
+            app.runtime.codex_pin_pending.wait(Duration::from_secs(5));
+        }
         app.apply_codex_session_pins();
     }
 }
@@ -355,7 +359,7 @@ fn a_tab_taken_back_before_its_first_prompt_is_given_what_it_goes_on_in() {
             let mut app = spyc();
             place.open(&mut app, 1);
             land(&mut app);
-            let at_start = jiff::Timestamp::now().to_string();
+            let at_start = at(program_started(&mut app));
             let saved = saved_at(&mut app, 0);
             assert_eq!(saved.agent_session_id, None, "premise: not known");
             crash(app);
@@ -430,10 +434,13 @@ fn a_tab_moved_before_its_first_prompt_is_given_its_own_beside_a_known_one() {
     });
 }
 
-/// When the active tab's program started, in whole seconds.
+/// When the active tab's codex, opened here, notes that it started. Linux
+/// counts a program's start up to a second early, so before its tab's; codex
+/// reads the clock.
 pub(super) fn program_started(app: &mut App) -> u64 {
     let program = tabs(app).active().host.jar_facts().program();
-    program.expect("premise: its program is known").started
+    let started = program.expect("premise: its program is known").started;
+    started.max(tabs(app).active_info().agent_epoch_secs())
 }
 
 /// `secs` as codex notes a start.
