@@ -301,8 +301,10 @@ pub(super) fn draft_tab(
             .or_else(|| t.pane.host.forget.left_to_end()?.jar),
         jar_program: t.pane.saved_program(),
         program_state: t.pane.program_state(),
-        copy_of: t.info.copy_of.clone(),
+        // SPYC-TRAP(remote-never-local): whatever its pane shows.
+        copy_of: crate::app::remote_tabs::saved_copy_of(&t.info),
         built_by_spyc: t.info.built_by_spyc,
+        remote: (t.info.far.as_ref()).map(crate::pane::jar::remote::FarTab::saved),
     };
     (tab, reads)
 }

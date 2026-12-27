@@ -18,6 +18,23 @@ fn scratch() -> (tempfile::TempDir, PathBuf) {
     (dir, root)
 }
 
+/// A runtime directory of this machine's whose path leaves ssh no room for its
+/// socket is said so, with the variables that name it.
+#[test]
+fn a_runtime_directory_too_long_for_ssh_is_said_plainly() {
+    let Some(mut far) = Far::start() else { return };
+    let (_dir, root) = scratch();
+    far.ssh.control_dir = root.join("x".repeat(90));
+    match far.connect() {
+        Err(spyc::remote::Failure::Other(said)) => {
+            for word in ["too long", "XDG_RUNTIME_DIR", "TMPDIR"] {
+                assert!(said.contains(word), "no {word}: {said}");
+            }
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
 /// A far `HOME` whose name ends in a non-ASCII letter, two bytes in UTF-8
 /// (`é`) or three (`中`): spyc readies it, puts this build in its store
 /// there whole, the entry runs as this build, and the next connect finds it

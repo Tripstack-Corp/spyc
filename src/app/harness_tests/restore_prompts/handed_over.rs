@@ -43,7 +43,7 @@ fn ended_claude(dir: &Path, state: SavedProgramState) -> SavedTab {
     saved.pane_id = "its-pane".into();
     saved.claim_owner = "its-owner".into();
     saved.program_state = state;
-    if state == SavedProgramState::Running {
+    if state != SavedProgramState::Ended {
         saved.jar_program = Some(ended_process());
         saved.jar_socket = Some(dir.join("gone.sock"));
     }
@@ -54,7 +54,8 @@ fn ended_claude(dir: &Path, state: SavedProgramState) -> SavedTab {
 /// starts the agent, back in its conversation. A quit's save starts it at once.
 #[test]
 fn an_ended_agents_tab_comes_back_ended_from_a_handover_alone() {
-    for state in [SavedProgramState::Ended, SavedProgramState::Running] {
+    use SavedProgramState::{Ended, Running, ToldToEnd};
+    for state in [Ended, Running, ToldToEnd] {
         for handover in [true, false] {
             let tmp = tempfile::tempdir().unwrap();
             crate::state::with_state_root(&tmp.path().join("state"), || {

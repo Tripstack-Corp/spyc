@@ -851,12 +851,17 @@ pub fn parse_manifest(value: serde_json::Value) -> Option<Manifest> {
                 .iter()
                 .any(|v| version.as_u64() == Some(u64::from(*v))) =>
         {
-            serde_json::from_value::<Manifest>(value)
-                .ok()
-                .map(|m| Manifest {
+            serde_json::from_value::<Manifest>(value).ok().map(|m| {
+                let mut m = Manifest {
                     version: MANIFEST_VERSION,
                     ..m
-                })
+                };
+                let closed = m.closed_projects.iter_mut().map(|c| &mut c.project);
+                (m.projects.iter_mut().chain(closed))
+                    .flat_map(|p| &mut p.tabs)
+                    .for_each(SavedTab::names_no_jar_here_if_remote);
+                m
+            })
         }
         Some(_) => None,
     }
@@ -1077,6 +1082,7 @@ mod tests {
                     program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
                     copy_of: None,
                     built_by_spyc: false,
+                    remote: None,
                 })
                 .collect(),
             active_tab: 0,

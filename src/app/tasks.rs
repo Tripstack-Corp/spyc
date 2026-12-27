@@ -548,6 +548,12 @@ impl App {
                 .flash_error("this tab is still starting; :pane-to-task once it runs");
             return;
         }
+        // A task is this machine's, in the tab and in a save.
+        if let Some(far) = &tabs.active_info().far {
+            let said = format!("this tab runs on {}, and a task runs here", far.host);
+            self.state.flash_error(said);
+            return;
+        }
         let Some(entry) = tabs.take_active() else {
             self.state.flash_error("no pane to demote");
             return;

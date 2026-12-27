@@ -26,6 +26,9 @@ mod left_behind;
 #[path = "second_look.rs"]
 mod second_look;
 
+#[path = "moved_tab.rs"]
+mod moved_tab;
+
 #[path = "as_a_master_starts.rs"]
 mod as_a_master_starts;
 

@@ -296,6 +296,9 @@ impl App {
 
         // Each tab's jar told what it holds, where that changed.
         self.settle_jar_info();
+        if self.settle_stopped_programs() {
+            ctx.draw.mark(3);
+        }
 
         // A tab with no usable jar, its offer held while another prompt was
         // open (`app::jarless`), and an agent to wire, held the same way.

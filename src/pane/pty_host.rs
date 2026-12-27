@@ -196,6 +196,9 @@ pub struct PtyHost {
     pub forget: super::earlier::Forget,
     /// A program taken back from its jar, until the pane takes its snapshot.
     adoption: Option<super::jar::Adoption>,
+    /// Its jar's word, once it comes, on whether its program was stopped
+    /// ([`Self::found_suspended`]).
+    suspended: Option<super::jar::SuspendedAnswer>,
     adopted: bool,
     /// Taken back from its jar by a start not finished yet (`finish_start`):
     /// one that panics leaves the program there.
@@ -363,6 +366,7 @@ impl PtyHost {
         self.adopted = jar.adoption.is_some();
         self.taking_back = self.adopted;
         self.adoption = jar.adoption;
+        self.suspended = (self.adoption.as_mut()).and_then(|a| a.suspended.take());
     }
 
     /// The adoption's snapshot, once: the pane's engine starts from it.
@@ -424,6 +428,7 @@ impl PtyHost {
             start: None,
             forget: super::earlier::Forget::default(),
             adoption: None,
+            suspended: None,
             adopted: false,
             taking_back: false,
             unfinished: super::jar::start_mark::Unfinished::NONE,
@@ -612,7 +617,7 @@ impl PtyHost {
         // past that is cut short, and it reads as ended by signal 9 (#1927).
         #[cfg(unix)]
         if let Some(pid) = self.child.process_id() {
-            self.signal_group(pid, JarSignal::Kill);
+            self.signal_group(Some(pid), JarSignal::Kill);
         } else {
             let _ = self.child.kill();
         }
@@ -691,7 +696,7 @@ impl PtyHost {
     /// when it runs in one, which knows whether that pid is still its
     /// program's.
     #[cfg(unix)]
-    fn signal_group(&self, pid: u32, signal: JarSignal) {
+    fn signal_group(&self, pid: Option<u32>, signal: JarSignal) {
         // SPYC-TRAP(jar-signals-through-the-jar): never `pid` for a jarred
         // program; after its exit the pid may be anyone's.
         if let Some(jar) = &self.jar {
@@ -700,7 +705,9 @@ impl PtyHost {
             }
             return;
         }
-        kill_group(pid, local_signal(signal));
+        if let Some(pid) = pid {
+            kill_group(pid, local_signal(signal));
+        }
     }
 
     /// Signal the program's process group, as `:pause`, `:resume` and a
@@ -816,7 +823,7 @@ impl Drop for PtyHost {
         }
         if let Some(pid) = self.child.process_id() {
             #[cfg(unix)]
-            self.signal_group(pid, JarSignal::Kill);
+            self.signal_group(Some(pid), JarSignal::Kill);
         } else {
             let _ = self.child.kill();
         }

@@ -280,6 +280,7 @@ impl App {
         if runtime.capture_start_ids.interrupts.remove(&id) {
             let _ = host.signal_foreground(spyc_jar::proto::JarSignal::Interrupt);
         }
+        host.wake_on_its_jars_word(std::sync::Arc::clone(&wake.fire));
         host.set_wake(wake);
         host.fire_wake_now();
         let stand_in = std::mem::replace(slot, host);

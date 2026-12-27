@@ -426,3 +426,95 @@ fn a_pane_that_read_the_asking_says_so_before_its_replay_ends() {
         jar.vanish();
     });
 }
+
+/// A paste waits in spyc for the replay of the tab just taken back: `^d` and
+/// `:upgrade` name it, and neither the tab nor its project moves, until it has
+/// gone.
+#[test]
+fn a_paste_waiting_for_the_replay_is_asked_about() {
+    const REPLAY: &[u8] = b"ready";
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let mut jar = taken_back(&mut app, REPLAY.len());
+        assert_eq!(app.unread_input(), None, "premise: nothing was typed");
+        paste(&mut app, "one\n");
+        let says = "hasn't read all its input and may lose it";
+        let asks = app.unread_input().unwrap_or_default();
+        assert!(asks.contains(says), "^d and :upgrade say {asks:?}");
+        assert_eq!(app.tab_to_move(""), None, "the tab moved without it");
+        let all = crate::app::detach::unread_tab(tabs(&mut app).tabs());
+        assert!(all.is_some_and(|all| all.contains(says)), "its project did");
+        jar.send(&Msg::Output {
+            offset: 0,
+            bytes: REPLAY.to_vec(),
+        });
+        eventually("the paste goes, and nothing is asked", || {
+            app.drain_pane_output();
+            app.unread_input().is_none()
+        });
+        jar.vanish();
+    });
+}
+
+/// The jar of the active tab has ended its connection, and why is known.
+fn closes(app: &mut App) {
+    eventually("the tab to have closed, saying why", || {
+        app.drain_pane_output();
+        tabs(app).mark_exited();
+        let tab = tabs(app).active();
+        tab.is_closed() && tab.exit_status().is_some()
+    });
+}
+
+/// A paste waiting for the replay as the tab's jar goes for good: it is said
+/// once, and then holds up no `:detach project`.
+#[test]
+fn a_paste_no_jar_is_left_to_take_is_said_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let jar = taken_back(&mut app, 5);
+        paste(&mut app, "one\n");
+        // Its lock free, as a jar that has ended leaves it.
+        let socket = tabs(&mut app).active().jar_socket().unwrap().to_path_buf();
+        std::fs::write(spyc_jar::lock::path(&socket), "").unwrap();
+        let _files = jar.vanish_leaving_files();
+        closes(&mut app);
+        assert!(
+            !tabs(&mut app).active().lease_lapsed(),
+            "premise: it's gone"
+        );
+        assert_eq!(app.tab_to_move(""), None, "an ended tab doesn't move");
+        let why = app.flash_text().unwrap_or_default().to_owned();
+        assert!(why.contains("its program has ended"), "it says {why:?}");
+        let active = app.state.active;
+        let said = app.what_cant_move(active).unwrap_or_default();
+        assert!(
+            said.starts_with("4 bytes typed into the tab sh"),
+            "it says {said:?}"
+        );
+        assert_eq!(app.what_cant_move(active), None, "it can never move");
+    });
+}
+
+/// The same with the jar running on: the tab is to be taken back, and the
+/// paste goes to the pane that takes it, so nothing is lost and it is waited
+/// for each time.
+#[test]
+fn a_paste_held_as_the_lease_ends_is_never_said_to_be_lost() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(tmp.path().to_path_buf());
+        let jar = taken_back(&mut app, 5);
+        paste(&mut app, "one\n");
+        jar.vanish();
+        closes(&mut app);
+        assert!(tabs(&mut app).active().lease_lapsed(), "premise: a lapse");
+        let active = app.state.active;
+        for _ in 0..2 {
+            let said = app.what_cant_move(active).unwrap_or_default();
+            assert!(said.contains("hasn't read all its input"), "{said:?}");
+        }
+    });
+}

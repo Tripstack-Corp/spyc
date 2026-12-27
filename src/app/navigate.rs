@@ -111,6 +111,9 @@ impl App {
     /// Show in the list a path picked from the pane (`^a u`, its uppercase
     /// open), `raw` as the pane printed it.
     pub fn jump_to_pane_path(&mut self, raw: &str) {
+        if self.paths_are_far() {
+            return;
+        }
         let tab_cwd = self.runtime.project().pane_tabs.as_ref().map_or_else(
             || self.state.cur().listing.dir.clone(),
             |t| t.active_info().cwd.clone(),

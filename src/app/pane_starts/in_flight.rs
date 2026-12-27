@@ -119,6 +119,7 @@ impl App {
         if changed && crate::state::sessions::save_session(&manifest).is_ok() {
             self.listed_in_a_save(&manifest);
         }
+        self.runtime.autosave.at_quit = Some(manifest);
     }
 
     /// End, off the loop, what every tab closed while it started has started:

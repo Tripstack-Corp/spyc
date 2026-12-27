@@ -119,8 +119,8 @@ pub enum Effect {
     /// self-suspend handler that on macOS ends in the false-exit
     /// (`[exited 146]`); `SIGSTOP` is uncatchable, so the agent just freezes and
     /// the reader keeps blocking (never EOF, see `tasks.rs`). The
-    /// `TabInfo.suspended` flip + flash run in the producer (pure state); only
-    /// the signal is the effect. `#[cfg(unix)]`, like `SignalGroup`.
+    /// `TabInfo.suspended` flip + flash run in the producer (pure state); the
+    /// signal is the effect, and one that fails undoes the flip. `#[cfg(unix)]`, like `SignalGroup`.
     #[cfg(unix)]
     SignalPane { tab: String, resume: bool },
 

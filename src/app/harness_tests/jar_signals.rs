@@ -139,7 +139,7 @@ fn capture_host(app: &mut App) -> &mut PtyHost {
 }
 
 /// Carry `fx` out as the loop does.
-fn run(app: &mut App, fx: Vec<Effect>) {
+pub(super) fn run(app: &mut App, fx: Vec<Effect>) {
     use ratatui::backend::CrosstermBackend;
     use ratatui::layout::Rect;
     use ratatui::{Terminal, TerminalOptions, Viewport};
@@ -181,11 +181,24 @@ fn signals(frames: &[Msg]) -> Vec<JarSignal> {
         .collect()
 }
 
+/// What the jar was told of its program being stopped, and its signals, in
+/// order.
+fn stops(frames: &[Msg]) -> Vec<String> {
+    let said = |m: &Msg| match m {
+        Msg::Signal { signal } => JarSignal::from_wire(*signal).map(|s| format!("{s:?}")),
+        Msg::SetInfo { key, value } if key == "suspended" => Some(format!("suspended={value}")),
+        _ => None,
+    };
+    frames.iter().filter_map(said).collect()
+}
+
 fn ctrl(c: char) -> KeyEvent {
     KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
 }
 
-/// `:pause` on a task in a jar asks the jar to stop it.
+/// `:pause` on a task in a jar asks the jar to stop it, told first that the
+/// program is stopped: a spyc killed between the two leaves a mark one
+/// `:resume` takes off.
 #[test]
 fn pausing_a_jarred_task_asks_its_jar() {
     let tmp = short_dir();
@@ -199,12 +212,13 @@ fn pausing_a_jarred_task_asks_its_jar() {
 
         other.untouched();
         task(&mut app, id).host.write_all(MARK).unwrap();
-        assert_eq!(signals(&before_mark(&jar)), [JarSignal::Stop]);
+        assert_eq!(stops(&before_mark(&jar)), ["suspended=yes", "Stop"]);
         assert!(task(&mut app, id).paused, "the task is paused");
     });
 }
 
-/// `:resume` on a paused task in a jar asks the jar to continue it.
+/// `:resume` on a paused task in a jar asks the jar to continue it, and tells
+/// it so after.
 #[test]
 fn resuming_a_jarred_task_asks_its_jar() {
     let tmp = short_dir();
@@ -218,7 +232,7 @@ fn resuming_a_jarred_task_asks_its_jar() {
         run(&mut app, fx);
 
         task(&mut app, id).host.write_all(MARK).unwrap();
-        assert_eq!(signals(&before_mark(&jar)), [JarSignal::Continue]);
+        assert_eq!(stops(&before_mark(&jar)), ["Continue", "suspended="]);
         assert!(!task(&mut app, id).paused, "the task runs again");
         other.untouched();
     });

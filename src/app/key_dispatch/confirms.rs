@@ -349,6 +349,7 @@ impl App {
             self.state
                 .flash_info("the tab it asked about is no longer in front: nothing restarted");
         } else {
+            self.far_restart_turned_down();
             self.view.needs_full_repaint = true;
         }
         Vec::new()

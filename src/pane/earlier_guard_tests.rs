@@ -241,6 +241,8 @@ fn only_a_welcome_or_a_spawns_pid_names_a_tabs_program() {
         ("pane/jar/facts.rs", "spawned"),
         ("pane/jar/facts.rs", "welcomed"),
         ("pane/jar/mod.rs", "connect"),
+        // Names none: another host's pids mean nothing here (#2182).
+        ("pane/jar/remote.rs", "connected"),
         // A start's mark (#2541), told by the same welcomes and spawn.
         ("pane/jar/start_mark.rs", "runs"),
         ("pane/jar/take.rs", "take"),

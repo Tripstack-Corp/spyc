@@ -196,6 +196,7 @@ mod prompt_templates;
 mod quick_select;
 mod recently_closed;
 mod remote_host;
+mod remote_tabs;
 mod render;
 mod route;
 mod run;

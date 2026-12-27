@@ -30,6 +30,7 @@ mod saved;
 mod starting;
 mod starts_again;
 mod survivors;
+mod tab_states;
 mod told_right;
 mod unreached;
 mod unsaved;
@@ -149,6 +150,7 @@ fn saved_tab(app: &mut App, dir: &Path, socket: &Path) -> crate::state::sessions
         program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
         copy_of: None,
         built_by_spyc: false,
+        remote: None,
     }
 }
 
@@ -2092,6 +2094,7 @@ fn a_tab_whose_jar_cant_be_told_about_says_so_and_restart_refuses() {
             program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
             copy_of: None,
             built_by_spyc: false,
+            remote: None,
         };
         assert!(app.spawn_pane_tab(
             &command,

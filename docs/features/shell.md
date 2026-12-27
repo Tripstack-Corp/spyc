@@ -291,7 +291,9 @@ a capture runs, as it is for a tab.
   pausing an over-eager build to focus on something else. Inside
   the task viewer, **`S`** and **`C`** are the shorthand
   equivalents. Paused tasks render as `[N⏸]` in the divider;
-  `:fg` on a paused task auto-resumes before re-attaching.
+  `:fg` on a paused task auto-resumes before re-attaching. A paused task
+  brought back after a detach, an `:upgrade` or a crash is still paused
+  and says so.
 - A task that completes while in the background fires a flash:
   `task #N: cmd — exit 0 (43s)`, or `— signal 9`, `— exit unknown`,
   `— jar lost`, `— jar unreachable` as it ended.

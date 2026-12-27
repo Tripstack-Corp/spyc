@@ -43,7 +43,9 @@ clipboard writes. How it answers:
 - **^a i** pipe inventory file contents to the pane
 - **^z** suspend/resume the pane's program — an agent (claude/codex/…) or any
   other command (`htop`, `vim`, a long build) — with 💤 on the divider while
-  it's stopped. spyc stops it itself rather than passing the key on, because a
+  it's stopped. If the program can't be told, the tab stays as it was and spyc
+  says why. Detaching, `:upgrade` and `spyc -r` leave it stopped and the tab
+  says so when it comes back, so `^z` wakes it. spyc stops it itself rather than passing the key on, because a
   full-screen program ignores a forwarded `^z`. The one exception is a
   **shell** tab (`zsh`, `bash`, `sh`): its `^z` goes to the shell, so job
   control still backgrounds the foreground job
@@ -545,7 +547,8 @@ A tab's program never runs twice. A tab whose jar still runs is taken back for a
 jar runs: a jar that's busy or stopped is waited for, and the tab's screen says so. A `!` capture
 or a background task whose jar let spyc go (spyc stopped past its jars' deadline) is taken back
 the same way, still running, and what it prints after shows where it left off. What you type or
-paste while a tab is taken back reaches its program once the tab is back. If spyc was let go just as
+paste while a tab is taken back reaches its program once the tab is back; `^d` or `:upgrade` before
+then asks first, as it would be lost. If spyc was let go just as
 it sent some, and can't tell whether the program read it, it doesn't send it twice, and says how much may be missing. A session restored
 in the moment after its quit, its jars still ending, starts again each tab whose program the
 quit's signal ended, once its jar has gone, an agent in its conversation. So it does each tab whose
@@ -673,7 +676,7 @@ toggles the pane there.
 
 ### Remote hosts
 
-A remote host is a machine whose programs a tab will run, reached over ssh. Name it in
+A remote host is a machine whose programs a tab can run, reached over ssh. Name it in
 `~/.spycrc.toml`, its name first and its ssh alias second:
 
 ```toml
@@ -683,8 +686,9 @@ buildbox = "buildbox"
 
 `:remote connect buildbox` connects and readies it. spyc keeps one ssh connection to the
 host while it runs, and ends it when it quits, when its window closes or when a plain `kill`
-ends it. After a `kill -9` the connection stays until you end its `ssh` or the link drops. It asks the host what system it runs, and puts
-its own `spyc-jar` and `spyc` for that system in spyc's state directory there
+ends it. After a `kill -9` the connection stays until the next spyc on this machine connects
+to a host, or the link drops. spyc asks the host what system it runs, and puts its own
+`spyc-jar` and `spyc` for that system in spyc's state directory there
 (`~/.local/state/spyc/jar-bin`), unless this build is there already. The status line, and
 `:events` after it, says how it went:
 
@@ -727,6 +731,70 @@ them free when it doesn't. It never forwards your SSH agent or X11, even when
 `~/.ssh/config` says `ForwardAgent yes` or `ForwardX11 yes` for the host. Only your own
 config files may name a host; a repository's `.spycrc.toml` that does is ignored with a
 warning.
+
+### Tabs on a remote host
+
+`:tab @buildbox claude` opens a tab whose program runs on buildbox, in your home directory
+there; `:tab @buildbox` runs your own shell there. It connects first when it has to. A
+startup tab does the same with `host` ([details](../config/remote.md)). The divider shows
+`buildbox:~`, the host before the directory the program started in.
+
+The program runs in a `spyc-jar` on the host, as a local tab's does here, so it outlives
+the connection and spyc. It gets the host's own environment, and none of this machine's but
+the terminal's type.
+
+- **`^a x`** ends the program there, and asks first while it may still run there, whatever
+  the tab shows. So do `Space x` and `:q`. **`^a R`** ends it and starts it on the host again,
+  and starts one that has ended. **`^a F`** opens another tab on the host with the same
+  command, unless that command gives an agent a prompt, which the copy would be sent again.
+- **`^d`**, `:upgrade`, `:detach project` and `:detach tab` leave it running, and the session
+  that has it next takes it back, a tab still waiting for its host included. They ask first,
+  or are refused, for a key that is still on its way to the host or that a dropped link kept
+  from it. `:detach` says so once for a key that is lost already, and goes ahead when you type
+  it again. spyc can't see there whether a program has read what the `spyc-jar` was given, so it
+  says nothing of that.
+- **`:q`** ends it, and `spyc -r` starts the tab on its host again. Where a host can't be
+  reached, the quit says that the host was unavailable and likely still has running jars, and
+  for which tabs; `spyc -r` takes such a program back rather than start another. Once a tab's link
+  has dropped, `:q` and `Space x` say that much as they ask: a yes ends the program only if its
+  host can be reached again. While a link stands still the quit waits, and says for what, and that
+  `^c` leaves the other hosts be. Press it at any time: spyc then says of them that they were
+  unavailable; what runs here is ended all the same.
+- **A link that stands still** for ten seconds or more, ssh itself holding on, has the
+  `spyc-jar` there let spyc go. spyc takes the tab back by itself once the link moves again,
+  its program the same one. What you typed meanwhile is sent then, once; what was on its way as
+  the link stopped may be lost, and the status line says so. A program someone else took in the
+  meantime, with `spyc attach` say, is left to them, and the tab says that.
+- **A link that drops** is said on the tab's screen as soon as `ssh` sees it, and the status
+  line says how many bytes you typed may not have arrived. None of them is sent again. What
+  you type into the tab after that isn't sent, and spyc says so. Unless the program has ended,
+  it runs on there. `^d`, then `spyc attach`, has it back; `^a R` starts it afresh once the
+  host answers.
+- **A host that can't be reached** as a tab is restored or restarted: the tab says so and
+  tries again, for as long as it is open, and nothing is started in its place. A new tab says
+  why and stays `[not started]`.
+- **A start whose answer is lost** with the link may have gone through, so the tab says its
+  program may be running there and asks the host. It takes that program once the host says it
+  runs, and starts another only once the host says it never ran or has gone.
+- **A host that can't say what became of the program** starts nothing. The tab ends
+  `[jar unreachable]` and says why: the host has no record of the program, as when its name
+  reaches another machine or its files are gone; it is another machine that shares the first
+  one's home directory; or the `spyc-jar` there was killed and the program runs on without
+  it. `^a R` then asks before it starts another copy, which may run beside the first. While
+  you don't, `spyc -r` looks again each time, and takes the program back if the host has it
+  after all. A question from `^a R` or `^a x` that still stands as the tab comes to this goes,
+  as it was asked of a program on its way back: press the key again. A host that has only restarted starts the tab again as `spyc -r` does any other.
+- **An agent given a prompt** on its command line gets it once, as it does here
+  ([details](projects.md)): a tab whose program has gone comes back unstarted, and `^a R`
+  starts it, sending any prompt again. This holds for codex too.
+
+Nothing of a remote tab ever runs on this machine, whatever state it is in. Its paths are
+the host's, so `gf`, `gF` and `J` don't read them here, and spyc's own tools for agents
+aren't there for an agent on the host. A remote tab can't become a background task.
+
+A 3.0 spyc that opens the session leaves the tab unstarted and says where its program may
+run. If it then saves the session, the tab's host is lost, and `^a R` there or in a later
+spyc starts the command on this machine.
 
 ## Quick Select — labelled overlay picker
 

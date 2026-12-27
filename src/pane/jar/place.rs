@@ -46,7 +46,7 @@ pub struct Place {
 }
 
 /// The socket of the jar named `name` in `dir` (`Place::socket`).
-fn socket_in(dir: &Path, name: &str) -> PathBuf {
+pub(super) fn socket_in(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{}.sock", short_name(name)))
 }
 

@@ -108,6 +108,8 @@ const JUDGES: &[(&str, Whose)] = &[
     ("src/pane/launch_env.rs", Whose::Other),
     // The maker of an SSH-agent link's temporary name, left for a later sweep.
     ("src/pane/ssh_agent.rs", Whose::SpycAsAnyProgram),
+    // The spyc whose ssh connections are left.
+    ("src/remote/control.rs", Whose::Spyc),
     // The spyc that saved a session.
     ("src/state/sessions/manifest.rs", Whose::Spyc),
     // A run's log, left for a later sweep.

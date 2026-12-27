@@ -266,10 +266,16 @@ impl JarWriter {
 
     /// No more of a write of `len` bytes goes, `taken` of it gone: the tab
     /// says so when some went, or may have, or the jar refused it, and the
-    /// input's worker gets the error.
+    /// input's worker gets the error. A far tab's is counted.
     fn cut(&self, taken: usize, len: usize, stop: Stop) -> io::Error {
         let why = stop.why();
-        if matches!(stop, Stop::Unsaid) && self.jar_runs_on() {
+        if self.0.far.is_some() && !matches!(stop, Stop::NotTaken) {
+            self.0.undelivered.add(len - taken);
+        }
+        if self.0.dropped() {
+            // Said with all the link took.
+            self.0.wake();
+        } else if matches!(stop, Stop::Unsaid) && self.jar_runs_on() {
             let bytes = if len == 1 { "byte" } else { "bytes" };
             self.0.say(format!(
                 "{} of {len} {bytes} of input may not have reached the program: \

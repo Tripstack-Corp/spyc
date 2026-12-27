@@ -618,6 +618,7 @@ mod projects_switcher;
 mod prompt_nudge;
 mod prompt_templates;
 mod quick_select;
+mod remote_tab;
 mod restart_resume;
 mod restore_prompts;
 mod saved_in_time;

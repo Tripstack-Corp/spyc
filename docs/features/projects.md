@@ -337,7 +337,8 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   Where spyc can't leave the prompt out (`claude -p`, a prompt read from a
   file, an option spyc doesn't know with a word after it) the tab is held. A
   command of your own that you told spyc is an agent is started again as you
-  wrote it.
+  wrote it. An agent on another host has no conversation spyc knows, so its tab is
+  held whenever its command gives it a prompt, codex's too.
 - **Running sessions** — a session another spyc is still writing is
   marked `running` in the picker, and so is one `^d` or `:upgrade` is
   handing to the spyc in its own jar, from the moment it is saved for that
@@ -588,7 +589,12 @@ to detach; spyc says which one doesn't. An `[exited ?]` tab outside a jar counts
 program may still run, since detaching would end it: close the tab first. One whose program has
 ended doesn't. `:upgrade` refuses for the same tabs, and in a session's own jar too, where `^d`
 doesn't: restarting spyc ends what runs outside a jar. A tab in another project is named with its
-project.
+project. A Claude started again in its conversation, as `^a R` and `spyc -r` do, is typed its
+`/resume` about 2 s after its start, and spyc sends Enter again while Claude hasn't taken it: until
+then, some 8 s at most, `:upgrade`, the moves below and, outside a session's own jar, `^d` say that
+the tab isn't back in its conversation yet, and work a moment later. In a session's own jar
+`:upgrade` stops waiting for a restored Claude that still hasn't started after 12 s. If it starts
+later, type its `/resume` yourself.
 
 A session's spyc starting in its jar (as `^d` or `:upgrade` hands the session over) waits for
 that jar to answer for as long as the jar runs. After 20 s with no answer it says so on the
@@ -605,8 +611,9 @@ or a package update), and says so when there's none. In a session that runs in i
 spyc restarts in place: your terminal stays attached, with a line saying so until the new spyc
 draws, your tabs come back with their programs untouched, and what `spyc -r` doesn't keep starts
 afresh. In a plain spyc, `:upgrade` is a `^d` whose jar runs the new spyc. Either way it asks
-first when an archive has unwritten changes, or a program input it hasn't read, which it would drop,
-or when a copy, a move or other work on files is still running, which it would cut short.
+first when an archive has unwritten changes, or a program input it hasn't read, what you typed into a
+tab still being taken back included, which it would drop, or when a copy, a move or other work on
+files is still running, which it would cut short.
 
 If the spyc installed is older than the one running, as after you put an earlier release back,
 `:upgrade` says so and asks before it moves the session to it. Only `y` moves it; any other key
@@ -648,8 +655,10 @@ session. While the new session's spyc starts, keys are dropped, as they are for 
 it can't start, spyc says why and the project stays, its tabs with it, and its agents' spyc
 calls are answered here again. The only project open
 stays (`^d` detaches all of spyc), and so does one with a tab outside a jar, a tab still
-starting, an editor open, or a program that hasn't read all its input. A copy or other work on
-files that the project started goes on here.
+starting, an editor open, or a program that hasn't read all its input. Where a dropped link to
+[another host](pane.md#tabs-on-a-remote-host) lost some of a tab's input, or a tab's jar went for
+good before it had a paste, spyc says so once, and the same command again goes ahead. A copy or
+other work on files that the project started goes on here.
 
 `:attach` lists the other sessions running, each with its projects and whether a terminal is
 attached to it. `:attach project NAME` brings that session's projects into this spyc, beside

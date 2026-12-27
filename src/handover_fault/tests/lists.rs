@@ -94,6 +94,12 @@ pub(super) const NAMES_NOT_WRITES: &[(&str, &str, &str, &str)] = &[
          not a `PtyHost`",
     ),
     (
+        "src/app/detach.rs",
+        "prepare_handover",
+        "new",
+        "`anyhow::Error::new` wraps why the save failed, not `App::new`",
+    ),
+    (
         "src/app/project_move/moved_start.rs",
         "start_moved_session",
         "drop",
@@ -267,6 +273,12 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "writer",
         false,
         "writes spyc's output to its terminal, standard output: no file",
+    ),
+    (
+        "src/remote/control.rs",
+        "end_left",
+        false,
+        "asks the ssh masters a killed spyc left to exit, and removes their sockets",
     ),
     (
         "src/agent/tail/native.rs",
@@ -488,7 +500,7 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
     ),
     (
         "src/pane/jar/take.rs",
-        "ask_kitty_owner",
+        "ask_jar",
         false,
         "asks a jar to describe itself: it reads, and writes nothing",
     ),
@@ -533,6 +545,18 @@ pub(super) const NOT_HANDOVER_THREADS: &[(&str, &str, bool, &str)] = &[
         "end_off_loop",
         false,
         "ends a closed tab's or capture's program, through its jar if it has one; a jar a handover let go is severed first, so it ends nothing of the session's",
+    ),
+    (
+        "src/pane/closes.rs",
+        "end_far_off_loop",
+        true,
+        "ends the program of a closed tab on another host, through its jar there; a handover closes no tab, so its tabs' far jars are never asked. The writes are the closed tab's own token and mark, and its forward's start mark",
+    ),
+    (
+        "src/pane/closes.rs",
+        "end_far",
+        true,
+        "ends what a closed or quit tab may still run on another host, by that host's word; a handover closes no tab. The writes are the closed tab's own token and mark, and its forward's start mark",
     ),
     (
         "src/pane/closes.rs",
@@ -1413,6 +1437,28 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "removes a gone jar's record once shown, and a trim's leftover: no session, token or socket",
     ),
     (
+        "src/pane/jar/remote.rs",
+        "forget_far_jar",
+        "removes the socket this spyc's ssh listened at for a remote tab's jar that has gone, which \
+         no other spyc reads: no session, token or session jar's socket",
+    ),
+    (
+        "src/pane/jar/remote/forwards.rs",
+        "ready",
+        "makes the directory the forwards to other hosts' jars listen in: no session, token or socket",
+    ),
+    (
+        "src/pane/jar/remote/mark.rs",
+        "keep",
+        "names a remote tab's jar on its host before its start is sent, on that start's worker: \
+         no session or token, and the next spyc reads it as well as the save",
+    ),
+    (
+        "src/pane/jar/remote/mark.rs",
+        "forget",
+        "removes the name of a jar its host says has gone: no session, token or socket",
+    ),
+    (
         "src/pane/jar/start_mark.rs",
         "mark",
         "marks a jar's start, or its take-back, beside its token: no session, token or socket, \
@@ -1700,6 +1746,12 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
         "src/pane/jar/ending.rs",
         "clear_for_start",
         "clears a tab's last jar's socket and token before that tab's jar starts, which no handover does: it starts only the session's own (session::start_in, which tells)",
+    ),
+    (
+        "src/remote/control.rs",
+        "end_at",
+        "removes the control socket of an ssh master whose spyc was killed: no session, token, \
+         session jar or jar connection",
     ),
     (
         "src/remote/ssh.rs",

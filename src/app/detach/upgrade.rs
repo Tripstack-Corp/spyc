@@ -118,6 +118,7 @@ impl App {
         }
         self.unjarred()
             .map(|what| what.said(" and would end with spyc", "; try again in a moment"))
+            .or_else(|| self.not_in_its_conversation())
     }
 
     /// Why an upgrade in place is refused, when it would end something.
@@ -129,10 +130,13 @@ impl App {
     /// Why an upgrade in place, in spyc's own jar, must wait: the new image
     /// isn't told which spyc this one took the session from
     /// ([`upgrade_args`]), so it would take a jar that spyc still holds for
-    /// another spyc's and leave its tab detached (#2153).
-    pub(super) fn upgrade_too_soon(&self) -> Option<String> {
+    /// another spyc's and leave its tab detached (#2153). Nor does it type a
+    /// `/resume` this one hasn't, or check that it was entered.
+    pub(in crate::app) fn upgrade_too_soon(&self) -> Option<String> {
         self.runtime.own_jar.as_ref()?;
-        let what = self.still_taken_back()?;
+        let Some(what) = self.still_taken_back() else {
+            return self.not_in_its_conversation();
+        };
         Some(format!(
             "{what} is still being taken back from its jar; try again once it is"
         ))

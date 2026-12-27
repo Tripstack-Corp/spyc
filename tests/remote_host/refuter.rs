@@ -333,8 +333,14 @@ pub fn own_copy(root: &Path) -> PathBuf {
         ("spyc", env!("CARGO_BIN_EXE_spyc")),
         ("spyc-jar", env!("CARGO_BIN_EXE_spyc-jar")),
     ] {
-        fork_lock::write_program(dir.join(name), std::fs::read(from).expect("read a program"))
-            .expect("copy a program");
+        // Copied by `cp`, not here: the library's own forks (its `ssh`s) hold
+        // the library's lock, not this file's, and one meanwhile would keep the
+        // copy open for writing: "Text file busy".
+        let copied = std::process::Command::new(fork_lock::tool("cp"))
+            .args([Path::new(from), &dir.join(name)])
+            .fork_status()
+            .expect("run cp");
+        assert!(copied.success(), "copy {from}: {copied}");
     }
     dir.join("spyc")
 }

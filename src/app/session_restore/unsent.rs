@@ -64,18 +64,20 @@ impl<'a> BackFrom<'a> {
     }
 }
 
+/// Whether `tab` was saved with a program and no start of it under way: one
+/// that ran, or was told to end, by a start that failed or a refused `^a R`.
+const fn had_a_program(tab: &SavedTab) -> bool {
+    use crate::state::sessions::SavedProgramState as State;
+    matches!(tab.program_state, State::Running | State::ToldToEnd)
+}
+
 /// Whether the program of `tab`, handed over, has ended: its save saw it end,
 /// or it has ended since, and its jar has gone.
 fn has_ended(tab: &SavedTab) -> bool {
-    use crate::state::sessions::SavedProgramState as State;
-    match tab.program_state {
-        State::Ended => true,
-        State::Running => {
-            crate::pane::jar::held(tab.jar_socket.as_deref(), tab.jar_process).is_none()
-                && Earlier::of_saved(tab).shown_ended().is_ok()
-        }
-        _ => false,
-    }
+    tab.program_state == crate::state::sessions::SavedProgramState::Ended
+        || (had_a_program(tab)
+            && crate::pane::jar::held(tab.jar_socket.as_deref(), tab.jar_process).is_none()
+            && Earlier::of_saved(tab).shown_ended().is_ok())
 }
 
 /// How a restore brings a saved tab back.
@@ -158,13 +160,12 @@ impl App {
 
     /// [`Self::comes_back`], for a `tab` whose start sends no prompt again.
     fn comes_back_unprompted(&self, tab: &SavedTab, from: BackFrom<'_>) -> ComesBack {
-        use crate::state::sessions::SavedProgramState as State;
         // SPYC-TRAP(handover-starts-no-ended-tab): a program that runs is only
         // ever taken back, since it may end before its jar is asked.
         if from.brings_back_ended(tab) {
             ComesBack::Ended
         } else if matches!(from, BackFrom::Handover)
-            && tab.program_state == State::Running
+            && had_a_program(tab)
             && (self.in_its_jar(tab) || self.ran_on_without_its_jar(tab))
         {
             ComesBack::FromItsJar
@@ -339,11 +340,57 @@ impl App {
     }
 
     /// How many open tabs a restore left unstarted for their prompts.
-    pub(super) fn unstarted_for_their_prompts(&self) -> usize {
+    pub(in crate::app) fn unstarted_for_their_prompts(&self) -> usize {
         self.runtime
             .every_tab_set()
             .flat_map(|(_, tabs)| tabs.tabs())
             .filter(|entry| entry.info.held_for_its_prompt)
             .count()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fork_lock::Fork as _;
+    use crate::state::sessions::SavedProgramState as State;
+    use std::os::unix::process::CommandExt as _;
+
+    /// A tab handed over whose program outlived its jar and may end at any
+    /// moment is only ever taken back: told to end or not, nothing starts in
+    /// its place. After a quit its start looks for the program first.
+    #[test]
+    fn a_handed_tab_whose_program_may_yet_end_is_only_taken_back() {
+        let dir = tempfile::tempdir().unwrap();
+        // In a group of its own, as a jar's program is.
+        let mut cat = std::process::Command::new("cat")
+            .process_group(0)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .fork_spawn()
+            .unwrap();
+        let runs = crate::pane::jar::process_of(cat.id()).expect("premise: it runs");
+        let app = App::test_app(dir.path().to_path_buf());
+        for state in [State::Running, State::ToldToEnd] {
+            let mut tab: SavedTab = serde_json::from_value(serde_json::json!({
+                "command": "cat", "label": "cat", "cwd": dir.path(), "pane_id": "p",
+            }))
+            .unwrap();
+            tab.jar_socket = Some(dir.path().join("gone.sock"));
+            tab.jar_program = Some(runs);
+            tab.program_state = state;
+            let plan = crate::agent::resume::reconstruct_saved_tab(&tab, dir.path(), None);
+            let back = |from| app.comes_back(&tab, &plan, from);
+            assert!(
+                matches!(back(BackFrom::Handover), ComesBack::FromItsJar),
+                "{state:?}"
+            );
+            assert!(
+                matches!(back(BackFrom::Save), ComesBack::ByItsPlan),
+                "{state:?}"
+            );
+        }
+        cat.kill().unwrap();
+        cat.wait().unwrap();
     }
 }

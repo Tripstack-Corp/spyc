@@ -7,13 +7,11 @@ Everything spyc reads, with examples. Two surfaces:
 - **`~/.config/spyc/`** — Lua: `map KEY lua <name>` scripts and an optional
   `init.lua` for keybinds, `:` commands, and event hooks.
 
-Seven sections have their own page under `docs/config/`: the keymap DSL, Lua,
-the mouse, notifications, the agent HUD, colour depth and per-project files.
-Each keeps a summary here. The [glossary](docs/GLOSSARY.md) has spyc's
-words.
+Eight sections have a page under `docs/config/` and a summary here: the keymap
+DSL, Lua, the mouse, notifications, the agent HUD, colour depth, per-project
+files and [remote hosts](docs/config/remote.md).
 
-To start, `spyc --print-config` prints a commented template with
-every option at its default. With no `~/.spycrc.toml` yet, write it there and
+`spyc --print-config` prints a commented template with every option at its default. With no `~/.spycrc.toml` yet, write it there and
 uncomment what you want:
 
 ```sh
@@ -114,7 +112,7 @@ intraline = "char"             # intra-line highlight granularity: "char" | "wor
 confirm = true                 # y/N prompt before R / dd; false = yolo (still recoverable in the graveyard)
 
 [remote.hosts]
-buildbox = "buildbox"          # a host for `:remote connect`: its name, then its ssh alias (your own files only)
+buildbox = "buildbox"          # for `:tab @buildbox`: its name, then its ssh alias (your own files only)
 
 [ui]
 menu_hints = "fade"            # a clicked menu row names its key: "fade" (until learned), "always", or "off", which also clears the prompt row's keys
@@ -229,6 +227,8 @@ command = "npx @openai/codex --no-daemon"
 agent = "codex"             # claude | codex | agy | zot
 ```
 
+- **`host` runs the tab on a [remote host](docs/config/remote.md)**, `cwd` a
+  directory there. In your own files only.
 - **`agent` is for wrappers.** spyc recognizes an agent tab by its command's
   program, so `npx @openai/codex`, `env FOO=1 claude`, `uv run agy` or a script
   of your own would be a plain tab. Naming the agent gives it that agent's

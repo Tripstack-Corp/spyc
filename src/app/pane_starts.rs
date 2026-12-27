@@ -44,6 +44,7 @@ use super::state::ProjectId;
 use super::{App, Pane, Wake};
 
 mod codex;
+mod far;
 mod held;
 mod in_flight;
 mod left;
@@ -532,7 +533,7 @@ impl App {
         for (project, tab) in &lapsed {
             self.retake_tab(*project, tab);
         }
-        !lapsed.is_empty()
+        self.retake_stalled_tabs() || !lapsed.is_empty()
     }
 
     /// Take back the jar of `project`'s tab `tab`, its pane in a stand-in's
@@ -754,6 +755,7 @@ impl App {
                 self.end_unwanted_start(start.pane, start.left);
             }
         }
+        self.far_question_outdated(&tabs);
         self.remake_links(&tabs);
         for note in crate::pane::jar::take_token_notes() {
             self.state.flash_info(note);
@@ -811,14 +813,13 @@ impl App {
                     "tab {} didn't start: {e:#}",
                     entry.info.shown_label()
                 ));
-                match failed_start(
-                    e,
-                    &entry.pane,
-                    kept,
-                    (socket.as_deref(), process, retake),
-                    size,
-                    wake,
-                ) {
+                let stand_in = if entry.info.far.is_some() {
+                    far::failed(&e, size, wake)
+                } else {
+                    let had = (socket.as_deref(), process, retake);
+                    failed_start(e, &entry.pane, kept, had, size, wake)
+                };
+                match stand_in {
                     Ok(pane) => pane,
                     Err(e) => {
                         self.state.flash_error(format!("pane: {e:#}"));
@@ -829,7 +830,10 @@ impl App {
         };
         let _ = pane.resize(size.0, size.1);
         // What the tab's start says once it has started the program.
-        let ran = started && !pane.detached() && !pane.adopted();
+        let ran = started
+            && !pane.detached()
+            && !pane.adopted()
+            && (entry.info.far.is_none() || pane.jarred());
         let notes = std::mem::take(&mut entry.info.when_started);
         let adopted = pane.adopted();
         if adopted {
@@ -845,7 +849,11 @@ impl App {
         let mut pane = pane;
         // SPYC-TRAP(jar-unreached-exit): nothing else says that this jar ended.
         pane.host.watch_unreached_jar(exit_wake);
-        pane.carry_held_input(entry.pane.take_held_input());
+        if entry.info.far.is_none() || pane.jarred() {
+            pane.carry_held_input(entry.pane.take_held_input());
+        } else if let Some(said) = far::not_sent(&entry.pane, &pane) {
+            self.state.flash_error(said);
+        }
         let stand_in = std::mem::replace(&mut entry.pane, pane);
         stand_in.shutdown_detached(END_WAIT, A_CLOSED_TAB.into(), self.closes());
         self.runtime.jar_takes += u64::from(adopted);

@@ -38,6 +38,12 @@ pub(super) struct InputWriter {
     /// What went to its jar since that was last known to hold none of it
     /// (`pane::unread`); 0 without a jar.
     given: Arc<AtomicUsize>,
+    /// Bytes typed into the tab that no program had, before this writer or
+    /// with no jar to write to (`PtyHost::note_lost_input`).
+    pub(super) lost: AtomicUsize,
+    /// How many undelivered bytes the user was told of as the tab was to move
+    /// (`Pane::undelivered_unsaid`).
+    pub(super) told: AtomicUsize,
 }
 
 /// The error of a write to a jar whose connection had ended, none of it
@@ -233,6 +239,8 @@ impl InputWriter {
             outstanding: Arc::new(AtomicUsize::new(0)),
             unsent,
             given,
+            lost: AtomicUsize::new(0),
+            told: AtomicUsize::new(0),
         })
     }
 
@@ -243,7 +251,12 @@ impl InputWriter {
 
     /// Whether what was queued here is still being written.
     pub(super) fn writing(&self) -> bool {
-        self.outstanding.load(Ordering::Acquire) > 0
+        self.queued() > 0
+    }
+
+    /// How much of what was queued here is still being written.
+    pub(super) fn queued(&self) -> usize {
+        self.outstanding.load(Ordering::Acquire)
     }
 
     /// The input queued since its jar's connection ended, which never went,

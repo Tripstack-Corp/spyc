@@ -168,14 +168,15 @@ pub struct TabInfo {
     /// process group (the child is stopped, not exited) and the divider shows
     /// 💤 instead of the activity dot. Set/cleared by the `^z` toggle
     /// (`App::toggle_pane_suspend`); a `SIGCONT` resumes it. App-controlled, so
-    /// it stays accurate without probing process state. Every tab but a shell
+    /// it stays accurate without probing process state; its program's end
+    /// clears it ([`PaneTabs::mark_exited`]). Every tab but a shell
     /// one reaches this (a shell's `^z` is forwarded for its own job control).
     ///
-    /// **Not persisted.** `SavedTab` has no counterpart, so a suspended tab
-    /// restores running — correctly: a `SIGSTOP` is a property of a process that
-    /// no longer exists after a restart, and re-creating the flag would show 💤
-    /// over a live child nothing had stopped. Pinned by
-    /// `a_restored_tab_is_not_suspended`.
+    /// **Not in the saved session.** A tab restored with a new program runs:
+    /// the `SIGSTOP` was the old one's, and re-creating the flag would show 💤
+    /// over a live child nothing had stopped (`a_restored_tab_is_not_suspended`).
+    /// A program taken back from its jar is still stopped, and its jar says so
+    /// (`App::settle_stopped_programs`).
     pub suspended: bool,
     /// Latest semantic self-report from the agent (`report_status` MCP tool),
     /// or `None`. Overrides output timing per the [`ReportedStatus`] authority
@@ -222,6 +223,11 @@ pub struct TabInfo {
     pub carried_live: Option<crate::state::sessions::SavedLive>,
     /// A tab a copy left unstarted (#1848): where its program may still run.
     pub copy_of: Option<String>,
+    /// The host the tab's program runs on, when it is another one (#2182):
+    /// kept whatever its pane shows, so no save, restart or fork can take it
+    /// for a local tab (SPYC-TRAP `remote-never-local`). `cwd` is then a
+    /// directory there.
+    pub far: Option<crate::pane::jar::remote::FarTab>,
     /// A restore left this tab unstarted, so its command's prompt isn't sent
     /// again (#2478). Never saved: its record says as much.
     pub held_for_its_prompt: bool,
@@ -421,6 +427,7 @@ impl TabInfo {
             pending_resume_send: None,
             carried_live: None,
             copy_of: None,
+            far: None,
             held_for_its_prompt: false,
             came_back_ended: false,
             built_by_spyc: false,
@@ -778,6 +785,10 @@ impl PaneTabs {
             if entry.pane.is_closed() && (late || strip_exit_suffix(given) == given) {
                 // Retry exit status harvest if drain_output missed it.
                 entry.pane.try_harvest_exit_status();
+                // One its jar let go is still stopped, and may be taken back.
+                if entry.pane.host.saw_program_end() {
+                    entry.info.suspended = false;
+                }
                 let suffix = exit_suffix(entry.pane.exit_status());
                 let shown = format!("{} [{suffix}]", entry.info.shown_label());
                 let marked_label = format!(
@@ -932,9 +943,10 @@ mod tests {
         tabs
     }
 
-    /// A `^z`-suspended tab comes back running, and nothing carries the flag.
+    /// A `^z`-suspended tab started again runs, and the saved session doesn't
+    /// carry the flag: a program taken back is its jar's to say.
     ///
-    /// `SIGSTOP` is a property of a process that doesn't survive the restart, so
+    /// `SIGSTOP` is a property of a process that a new one doesn't have, so
     /// re-creating `suspended` on restore would paint 💤 over a live child
     /// nothing had stopped. That is the right call and it was undocumented and
     /// unpinned — the same decision `a_restored_pane_starts_in_normal_cursor_mode`
@@ -969,6 +981,7 @@ mod tests {
             program_state: crate::state::sessions::SavedProgramState::WrittenBefore,
             copy_of: None,
             built_by_spyc: false,
+            remote: None,
         })
         .expect("SavedTab serializes");
         assert!(

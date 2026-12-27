@@ -7,7 +7,6 @@ use super::Signals;
 
 impl Signals {
     /// The bytes queued for the jar and not yet written.
-    #[cfg(test)]
     pub fn queued(&self) -> usize {
         self.0.out.queued()
     }

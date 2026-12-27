@@ -14,9 +14,10 @@ mod checks {
 
     /// Where the waits on a jar are: directories are read whole, test files
     /// and the test jar (`fake.rs`, `test_dir.rs`) left out.
-    const SOURCES: [&str; 15] = [
+    const SOURCES: [&str; 16] = [
         "src/pane/jar",
         "src/app/pane_starts.rs",
+        "src/app/pane_starts/far.rs",
         "src/app/pane_starts/in_flight.rs",
         "src/app/pane_starts/left.rs",
         "src/app/capture_starts.rs",
@@ -45,7 +46,7 @@ mod checks {
     ];
 
     /// The rest, by file and name, with what running out costs.
-    const SHORTER: [(&str, &str, &str); 54] = [
+    const SHORTER: [(&str, &str, &str); 57] = [
         (
             "src/pane/jar/attach/takeover.rs",
             "LOOK_AGAIN",
@@ -60,6 +61,21 @@ mod checks {
             "src/pane/jar/attach/plain.rs",
             "MOVED_WAIT",
             "a session's jar to show at its name: running out attaches nothing and says to attach again",
+        ),
+        (
+            "src/pane/jar/remote/pace.rs",
+            "FIRST",
+            "the first pause between tries at another host, not a wait on its jar: the tries go on",
+        ),
+        (
+            "src/pane/jar/remote/pace.rs",
+            "MOST",
+            "the longest pause between tries at another host, not a wait on its jar",
+        ),
+        (
+            "src/pane/jar/remote.rs",
+            "END_GRACE",
+            "a program's time to end before it is killed, as a local tab's restart gives",
         ),
         (
             "src/pane/jar/attach.rs",

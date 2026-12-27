@@ -424,7 +424,7 @@ impl App {
     }
 
     /// Give the active project the tab `entry`, in `slot`.
-    fn put_in_slot(&mut self, entry: TabEntry, slot: TabSlot) {
+    pub(super) fn put_in_slot(&mut self, entry: TabEntry, slot: TabSlot) {
         let closes = self.closes().clone();
         match (self.runtime.project_mut().pane_tabs.as_mut(), slot) {
             (Some(tabs), TabSlot::Replace(idx)) => tabs.replace_at(idx, entry, &closes),
@@ -440,7 +440,8 @@ impl App {
     /// `^z`/SIGTSTP, has a handler that trips the macOS false-exit), so the tab
     /// tracks the state deterministically and the divider shows 💤. The
     /// `suspended` flip + flash are pure state here; only the signal is the
-    /// `Effect` (`SignalPane`, which uses the uncatchable `SIGSTOP`). A shell
+    /// `Effect` (`SignalPane`, which uses the uncatchable `SIGSTOP`, and
+    /// undoes the flip if it can't be sent). A shell
     /// tab's `^z` is forwarded for its own job control and never reaches this.
     /// No-op (flash) on a non-unix build.
     pub(super) fn toggle_pane_suspend(&mut self) -> Vec<Effect> {
@@ -555,7 +556,7 @@ impl App {
             self.ask_of_active_tab(Prompt::simple(PromptKind::ClosePane, question));
             return;
         }
-        if self.asked_to_end_unseen() {
+        if self.asked_to_end_unseen() || self.asked_to_end_far() {
             return;
         }
         self.close_active_tab_now();
@@ -682,7 +683,8 @@ impl App {
             return;
         };
         let cmd = &tabs.active_info().command;
-        if crate::agent::detect(cmd).kind() == crate::state::sessions::AgentKind::Codex
+        if tabs.active_info().far.is_none()
+            && crate::agent::detect(cmd).kind() == crate::state::sessions::AgentKind::Codex
             && tabs.active_info().codex_home.is_none()
         {
             self.state
@@ -702,6 +704,10 @@ impl App {
         let cwd = info.cwd.clone();
         let label = info.label.as_given(AsGiven::RestartKeepsName).to_owned();
         let owner = info.claim_owner.clone();
+        // SPYC-TRAP(remote-never-local): before anything of a local tab's.
+        if self.restarts_far(idx, &label) {
+            return;
+        }
         let restart = match self.restart_of(idx) {
             Ok(restart) => restart,
             Err(why) => {

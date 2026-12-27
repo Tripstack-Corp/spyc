@@ -688,12 +688,10 @@ fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
         restore_terminal(terminal)
     };
     crate::pause::at("terminal.restored");
-    // The remote hosts' connections end with this spyc, however it ends: a
-    // handover's and a lost terminal's too.
-    app.end_remote_hosts();
     if lost {
         // The restore's error is the lost terminal's own.
         end_without_terminal(app, &result);
+        app.end_remote_hosts();
         return result;
     }
     if let Some(handover) = app.take_handover() {
@@ -709,6 +707,10 @@ fn finish(app: &mut App, terminal: &mut Tui, result: Result<()>) -> Result<()> {
     }
     app.end_loop(&result);
     fs::ops::end_running();
+    // The remote hosts' connections end with this spyc, however it ends, once
+    // its remote tabs have: a quit ends each through its host. A handover's go
+    // in `hand_over`.
+    app.end_remote_hosts();
     say_worker_panics();
     mcp::stop_status_trace();
     // A print that fails panics: a terminal gone since the restore must not

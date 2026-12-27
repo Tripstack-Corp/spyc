@@ -372,7 +372,8 @@ impl App {
         let pane_cwd = pane_id.and_then(|id| {
             let tabs = self.runtime.project().pane_tabs.as_ref()?;
             let tab = tabs.tabs().iter().find(|t| t.info.id == id)?;
-            Some(tab.live_cwd())
+            // A tab on another host is in no directory of this machine.
+            tab.info.far.is_none().then(|| tab.live_cwd())
         });
         std::iter::once(self.state.active_project().anchor().to_path_buf())
             .chain(pane_cwd)

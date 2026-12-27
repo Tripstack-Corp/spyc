@@ -39,10 +39,10 @@ mod unwritten;
 pub(super) use argv::handover_argv;
 pub use argv::taken_argv;
 use argv::{HANDED_OVER_BY, HANDED_OVER_SESSION};
-pub(super) use unjarred::Unjarred;
+pub(super) use unjarred::{Unjarred, not_in_its_conversation};
 #[cfg(test)]
 pub(super) use unread::READ_WAIT;
-pub(super) use unread::unread_tab;
+pub(super) use unread::{never_went, unread_tab};
 pub use unwritten::Leaving;
 
 use anyhow::Context;
@@ -162,12 +162,12 @@ impl App {
     }
 
     /// Why `^d` in a plain spyc would be refused, when it would.
-    fn handover_refusal(&mut self) -> Option<String> {
-        if let Some(what) = self.unjarred() {
-            return Some(format!(
-                "can't detach: {}",
-                what.said(" and would end with spyc", "; try again in a moment")
-            ));
+    pub(super) fn handover_refusal(&mut self) -> Option<String> {
+        let unjarred = self
+            .unjarred()
+            .map(|what| what.said(" and would end with spyc", "; try again in a moment"));
+        if let Some(why) = unjarred.or_else(|| self.not_in_its_conversation()) {
+            return Some(format!("can't detach: {why}"));
         }
         self.state
             .session_name
@@ -598,6 +598,7 @@ impl App {
         // Every thread but this one ends with the `exec` or the exit below.
         self.end_closed_starts(leaving);
         self.see_closes_out(leaving);
+        self.end_remote_hosts();
         self.close_event_log();
         if *in_place {
             say_it_upgrades(exe);
@@ -642,6 +643,9 @@ impl App {
     /// point after each jar let go (`handover_fault`).
     pub(super) fn release_jars(&mut self, _saved: SavedReleased, released: Point) {
         let _step = crate::handover_fault::step();
+        if self.leave_far_starts() {
+            handover_fault::reached(released);
+        }
         // Each tab's agent is answered "not run" from here until spyc exits,
         // so its proxy follows the jar to the spyc that takes it (#2155).
         let panes: Vec<String> = self
