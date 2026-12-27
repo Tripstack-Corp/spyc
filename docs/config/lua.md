@@ -2,96 +2,141 @@
 
 Part of [Configuring spyc](../../CONFIGURATION.md).
 
-For logic a DSL line can't express, embed Lua (mlua, vendored Lua 5.4). Two entry
-points:
+When a line in `.spycrc.toml` can't say what a key should do, write a small
+script. spyc has a built-in Lua 5.4.
 
-## 1. Per-key scripts
+## Run a script from a key
 
-`map z lua mymacro` runs `~/.config/spyc/lua/mymacro.lua` on the keypress:
+Put `map z lua mymacro` in `~/.spycrc.toml`. The key then runs
+`~/.config/spyc/lua/mymacro.lua`:
 
 ```lua
 -- ~/.config/spyc/lua/mymacro.lua
 local ctx = spyc.context()          -- { cwd, cursor_file, git_branch, picks, project_home, session_name, version, ... }
 spyc.notify("on " .. ctx.cursor_file .. " @ " .. (ctx.git_branch or "no-branch"))
-spyc.action("git_blame")            -- invoke any built-in action by its snake_case name
+spyc.action("git_blame")
 ```
 
-## 2. `init.lua` — keybinds, `:` commands, and event hooks
+`spyc.action` takes the names in [Action names](keymap.md#action-names).
 
-`~/.config/spyc/init.lua` runs once at startup (re-run with `:lua reload` / `^R`)
-and registers callbacks that fire later:
+## Add keys, commands and events with `init.lua`
+
+spyc runs `~/.config/spyc/init.lua` once when it starts. It runs it again when
+you save the file, press `^R` or type `:lua reload`. The file gives spyc
+functions to call later:
 
 ```lua
 -- ~/.config/spyc/init.lua
 
--- bind a key: one key, as the DSL takes it (`z`, `^x`, `<F5>`)
+-- bind a key
 spyc.map("<F5>", function()
   local home = spyc.context().project_home
   if home then spyc.navigate(home) end
 end)
 
--- register a runtime ":" command
+-- add a ":" command
 spyc.command("recent", function()
-  for _, p in ipairs(spyc.git_log{ limit = 5 }) do
-    spyc.notify(p.subject)
+  local subjects = {}
+  for _, c in ipairs(spyc.git_log{ limit = 5 }) do
+    table.insert(subjects, c.subject)
   end
+  spyc.notify(table.concat(subjects, " | "))
 end)
 
--- event hooks (low-frequency; fire on a transition, not every tick)
+-- answer an event
 spyc.on("dir_changed", function(ev) spyc.warn("now in " .. ev.cwd) end)
-spyc.on("agent_status", function(ev)   -- ev.pane, ev.state ∈ working|blocked|done|error|waiting|idle
+spyc.on("agent_status", function(ev)
   if ev.state == "blocked" then spyc.notify("pane " .. ev.pane .. " needs you") end
 end)
 ```
 
-Events: `startup`, `dir_changed` (`{cwd}`), `project_changed` (`{project_home}`),
-`agent_status` (`{pane, state}`). Each fires on a transition, and a change a handler
-makes itself (a `dir_changed` handler that navigates) doesn't fire it again, so hooks
-can't loop; high-frequency events (cursor moves, pane output) aren't exposed.
-Tab-completion lists the `:` commands `init.lua` registered, and `:lua status`
-reports how many maps and commands it registered.
+- `spyc.map` takes one key, written as in a `map` line.
+- `spyc.command` adds a `:` command. `Tab` completes the commands you add. A
+  built-in command keeps its name: yours can't replace it.
+- `spyc.on` calls your function at one of the four events below.
+
+Use calls such as `spyc.notify` and `spyc.navigate` only inside those functions.
+spyc drops what the file asks for outside them. `:lua status` tells you how many
+maps and commands the file added.
+
+The events:
+
+- `startup`: spyc has read `init.lua`.
+- `dir_changed`: the directory is now `ev.cwd`.
+- `project_changed`: the project home is now `ev.project_home`.
+- `agent_status`: the agent in `ev.pane` is now `ev.state`, one of `working`,
+  `blocked`, `done`, `error`, `waiting` or `idle`. `ev.pane` is a long id, not
+  the tab's number.
+
+An event happens once for each change. A change your function makes itself
+doesn't call it again, so it can't loop. spyc skips an event that comes while a
+script is running. Cursor moves and a pane's output have no event.
 
 ## The `spyc.*` API
 
-- **Context:** `spyc.context()`, `spyc.cwd()`, `spyc.cursor()`.
-- **Live reads** (synchronous, gitignore-aware, scoped to the search root):
-  `spyc.worktrees()`, `spyc.git_status()`, `spyc.git_log{ limit = N }`,
-  `spyc.read(path)`, `spyc.search_paths(query)`,
-  `spyc.search_content(regex)` → rows of `{ file, line, text }`. They run on the
-  Lua worker through spyc's MCP readers, with no round trip to the main loop. A
-  failure (a bad path, not a repo, an invalid regex) raises a Lua error; nothing
-  found is an empty table.
-- **Drive the view:** `spyc.navigate(path)`, `spyc.pick(...)`,
+- **Where you are:** `spyc.context()`, `spyc.cwd()`, `spyc.cursor()`. The
+  context has the fields in the first example, and `filter`.
+- **Read files and git:** `spyc.worktrees()`, `spyc.git_status()`,
+  `spyc.git_log{ limit = N }`, `spyc.read(path)`, `spyc.search_paths(query)` and
+  `spyc.search_content(regex)`, which gives rows of `{ file, line, text }`.
+- **Change the view:** `spyc.navigate(path)`, `spyc.pick(...)`,
   `spyc.clear_picks()`, `spyc.filter(...)`, `spyc.report_status(state)`.
-- **Invoke behaviours:** `spyc.action("<snake_case_name>")` (any built-in action,
-  e.g. `git_blame`), with an optional count (`spyc.action("down", 3)`), and
-  `spyc.cmd("<:command>")`. What a script asks for after `spyc.navigate`, or
-  after an action that opens a folder (`enter_or_display`, `enter_or_edit`),
-  waits until the folder is open. `set_mark` and `jump_mark` need a mark letter,
-  so reach them through `spyc.cmd`.
-- **Which files that is for:** what a script asks for is done in order, once it
-  has ended. Until it moves the cursor, picks or filters itself, each is for the
-  files that were selected as it started, and after that for what its own moves
-  made. If you or an agent move the cursor, pick, filter or open a folder while
-  it runs, that decides none of it, and what the script didn't move stays as
-  you left it. A column that is in another folder by then stays there, and shows
-  none of the script's picks. If you have gone to the other column, a script that
-  begins by opening a folder opens it there: `spyc.navigate` goes on from it, but
-  `enter_or_display` and `enter_or_edit` open the entry under your cursor, so
-  what follows them is dropped. A folder it opens after another request opens in
-  its own column, and what follows that is dropped. So is all of it if the column
-  it started in has closed, or if it moves between columns and one has opened or
-  closed. spyc says so each time.
-- **Talk to the user:** `spyc.notify(msg)`, `spyc.warn(msg)`.
+- **Do what a key does:** `spyc.action("<snake_case_name>")`, or with a count,
+  `spyc.action("down", 3)`.
+- **Run a command:** `spyc.cmd("<:command>")`.
+- **Show a message:** `spyc.notify(msg)`, or `spyc.warn(msg)` for one that looks
+  like an error. Each message takes the place of the one before it.
 
-## Safety
+A script can't set a mark or jump to one. Use `spyc.navigate` with the path.
 
-Scripts run on a **dedicated worker thread** with an instruction-budget kill
-switch and a hard 30-second ceiling; a script running longer than ~1s raises an
-interactive `keep waiting? [y/N]` prompt (the loop stays responsive because the
-interpreter is off the main thread). The prompt waits while an editor or a `D`
-pager has the keyboard, so a key typed there can't answer it. Lua is `$HOME`-only:
-a project config can never run it, and `init.lua` loads only from
-`~/.config/spyc/`. Disable Lua entirely with `:lua off` or the `--no-lua` launch
-flag. `:lua on` turns it back on and runs `init.lua`; while Lua is on it does
-nothing, and `:lua reload` runs `init.lua` again. Full charter: `docs/archive/LUA_SCRIPTING_PLAN.md`.
+The script waits for each answer it reads. The git calls and searches cover the
+root of the worktree the focused column is in, and searches leave out what
+`.gitignore` names. `spyc.read` isn't limited to them: it takes any path. A
+relative path starts at the current directory. A call that fails raises a Lua
+error. One that finds nothing gives an empty table.
+
+## Which files a script acts on
+
+spyc does what a script asks for in order, once the script has ended. After
+`spyc.navigate`, or an action that opens a folder (`enter_or_display`,
+`enter_or_edit`), the rest waits until the folder is open.
+
+A script acts on the files that were selected when it started. Once it moves the
+cursor, picks or filters, it acts on what that gave. What you or an agent do
+while it runs doesn't change which files the script acts on, and what the script
+didn't move stays as you left it. A column that is in another folder by then
+stays there, and shows none of the script's picks.
+
+If you have gone to the other column by then:
+
+- A script that begins by opening a folder opens it in the column you are in.
+  After `spyc.navigate` it goes on from there. `enter_or_display` and
+  `enter_or_edit` open the entry under your cursor, and spyc drops the rest.
+- A folder it opens after another request opens in its own column, and spyc
+  drops the rest.
+
+spyc drops all of what the script asked for if:
+
+- The column it started in has closed.
+- It moves between columns, and one has opened or closed.
+- You have gone to another project.
+- spyc is detaching the session.
+
+spyc tells you when it drops something, with one exception. The first `^d` in a
+session ends a script that is still running, and spyc says nothing of it.
+
+## Stop a script, or turn Lua off
+
+spyc keeps working while a script runs. After about a second it asks
+`keep waiting? [y/N]`. Press `y` to let the script go on. Any other key stops
+the script, and spyc does nothing it asked for. The question waits while an
+editor or the `D` pager has the keyboard. spyc stops every script after 30
+seconds.
+
+Scripts run only from `~/.config/spyc/`. A project's `.spycrc.toml` can't run
+Lua.
+
+To turn Lua off, type `:lua off`, or start spyc with `--no-lua`. `:lua on` turns
+it on again and runs `init.lua`.
+
+The design is in [LUA_SCRIPTING_PLAN.md](../archive/LUA_SCRIPTING_PLAN.md).
