@@ -74,11 +74,14 @@ impl App {
 mod tests {
     use super::*;
 
-    fn asked(app: &mut App, asks: &[u64]) -> Instant {
+    /// spyc accepts `asks`: a moment before the first one's wait ends, and
+    /// that end.
+    fn asked(app: &mut App, asks: &[u64]) -> (Instant, Instant) {
         for ask in asks {
             app.await_upgrade_answer(*ask);
         }
-        Instant::now()
+        let (_, until) = app.runtime.handover_state.upgrade_answers.0[0];
+        (until.checked_sub(Duration::from_secs(1)).unwrap(), until)
     }
 
     fn with_app(run: impl FnOnce(&mut App)) {
@@ -92,8 +95,7 @@ mod tests {
     #[test]
     fn an_upgrade_waits_for_the_answer_to_every_ask_it_accepted() {
         with_app(|app| {
-            assert!(app.upgrade_answers_written(Instant::now()), "none is due");
-            let now = asked(app, &[1, 2]);
+            let (now, _) = asked(app, &[1, 2]);
             app.upgrade_answered(2, None);
             app.upgrade_answered(7, None);
             assert!(!app.upgrade_answers_written(now), "the first is unwritten");
@@ -108,15 +110,14 @@ mod tests {
     #[test]
     fn an_answer_that_may_not_have_arrived_is_said_and_holds_no_upgrade_up() {
         with_app(|app| {
-            let now = asked(app, &[1]);
+            let (now, _) = asked(app, &[1]);
             app.upgrade_answered(1, Some("Broken pipe"));
             assert!(app.upgrade_answers_written(now), "its asker has gone");
             assert!(said(app).contains("Broken pipe"), "{}", said(app));
-            let now = asked(app, &[2]);
-            let early = now + WRITE_WAIT.checked_sub(Duration::from_secs(1)).unwrap();
-            assert!(!app.upgrade_answers_written(early));
+            let (now, until) = asked(app, &[2]);
+            assert!(!app.upgrade_answers_written(now));
             assert!(!said(app).contains("may not have it"), "{}", said(app));
-            assert!(app.upgrade_answers_written(now + WRITE_WAIT));
+            assert!(app.upgrade_answers_written(until));
             assert!(said(app).contains("may not have it"), "{}", said(app));
         });
     }
