@@ -3,6 +3,8 @@
 //! starts nothing drops it and says so. A jar's slowness comes from a gate the
 //! test opens, a program's from a file it waits for, never from timing.
 
+mod checker;
+
 use super::jar_paste::paste;
 use super::jar_start::{built_jar, end, eventually, gated_jar, jar_app, script, short_dir, tabs};
 use super::*;
