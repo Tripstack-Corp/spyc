@@ -11,17 +11,18 @@ use super::pager_menu_tests::row_at;
 use super::tests::{FRAME, centre, click, drawn, press};
 use crate::app::archive_ops::{ArchiveOp, ArchiveOutcome};
 use crate::app::{App, Effect, Mode, Prompt, PromptKind};
+use crate::pane::jar::test_dir::TestDir;
 use crate::state::sessions::AgentKind;
 use std::path::Path;
 
 /// Run `body` over a fresh state root, with mouse reporting on, as a click
 /// needs it.
-fn with_mouse(body: impl FnOnce(&Path)) {
+fn with_mouse(body: impl FnOnce(&TestDir)) {
     let _lock = crate::mouse_test_lock();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = TestDir::new("js");
     crate::state::with_state_root(tmp.path(), || {
         crate::set_mouse_capture_for_test(true);
-        body(tmp.path());
+        body(&tmp);
         crate::set_mouse_capture_for_test(false);
     });
 }
@@ -172,7 +173,10 @@ fn a_click_on_the_menus_close_row_asks_about_a_program_that_may_still_run() {
     with_mouse(|tmp| {
         let command = crate::test_programs::drops_its_terminal(tmp, false);
         let shell = crate::test_programs::LETS_GO_SHELL;
-        let mut app = crate::shell::with_test_shell(shell, || app_with_tab(tmp, &command));
+        // Outside a jar, whose own terminal says when the program has gone.
+        let mut app = app_over_entries(tmp);
+        crate::shell::with_test_shell(shell, || app.open_pane_tab(&command));
+        app.set_pane_focus(true);
         let tabs = app.runtime.project_mut().pane_tabs.as_mut().expect("a tab");
         tabs.active_info_mut().relabel("vite");
         let mut patience = crate::patience::Patience::new("the tab's terminal to close");

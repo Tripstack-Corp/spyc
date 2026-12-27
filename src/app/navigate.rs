@@ -27,7 +27,7 @@ mod second;
 pub(super) use answers::{Asked, FolderAnswer};
 pub(super) use reads::ReadOut;
 pub(super) use relist::{Relist, Reread};
-pub(super) use second::{BeforeB, OpenB, SavedB, USERS_B, saved_split};
+pub(super) use second::{BeforeB, DraftSplit, OpenB, SavedB, USERS_B, draft_split};
 
 /// The directories a path printed in the pane resolves against, best first:
 /// the pane's cwd, then its worktree root, since a tool run from a
@@ -89,7 +89,7 @@ impl App {
         if target.is_empty() {
             return Vec::new();
         }
-        let path = crate::paths::expand(target);
+        let path = self.state.as_typed(crate::paths::expand(target));
         self.ask_for_folder(Want::new(path, Seek::LeadsTo, "jump"))
             .map(Effect::FileOp)
             .into_iter()

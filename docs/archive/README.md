@@ -25,3 +25,10 @@ roadmap is [`ROADMAP.md`](../../ROADMAP.md) at the repo root.
 | `AUTO_APPROVAL_PLAN.md` | Not built: auto-approval and an action log ([#57](https://github.com/Tripstack-Corp/spyc/issues/57), closed as not planned once Claude Code shipped its own auto mode). |
 | `CLICKABLE_MENUS_PLAN.md` | Not shipped on its own: absorbed into the 2.4 UX plan ([`UX_2_0_PLAN.md`](UX_2_0_PLAN.md)) as its slices 1–2 when that plan was approved. |
 | `UX_2_0_PLAN.md` | UX 2.0, on `main` for 2.4 (PRs #880–#962): a menu for each object spyc draws, opened with `.`, `^a .` or a right-click (⌃-right-click on iTerm2), each row showing its key and a clicked row's hint fading as the key is learned; the pager and a Makefile's targets as objects. |
+| `PANE_JAR_SPIKE.md` | The staged spike behind v3.0.0's jars: what each stage measured on macOS and Linux, the external review and the first freeze of the protocol ([#1099](https://github.com/Tripstack-Corp/spyc/issues/1099)). |
+| `JAR_PRODUCTION_PLAN.md` | v3.0.0 — a jar for each pane, in six slices (#1136–#1141), with the owner's decisions. The living text is [`docs/JAR_PROTOCOL.md`](../JAR_PROTOCOL.md). |
+| `JAR_UPGRADE_BRIEF.md` | v3.0.0 — the jar's upgrade step, built before version 1 froze again on 2026-11-24. |
+| `PROCESS_IDENTITY.md` | v3.0.0 — a saved process told apart by its exact start (#1836, [#1708](https://github.com/Tripstack-Corp/spyc/issues/1708)). |
+| `RELEASE_3_0_CHECKLIST.md` | v3.0.0 — the steps to the tag, the rule that sorted each issue and the known gaps the owner accepted. |
+| `SESSION_KEEPER_SURVEY.md` | Not a plan: how tmux, shpool, abduco, dtach and screen fail, read against the jar (#1877). Its gaps are issues #1845, #1848–#1855 and #1863–#1868. |
+| [`review-3.0/`](review-3.0/) | The review before 3.0 and its remediation: 18 reports. |

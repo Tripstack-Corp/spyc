@@ -220,7 +220,10 @@ spyc's state just before it attaches, under its pid, and spyc takes them on
 the attach (`terminal_file`), before it asks that terminal anything. It takes
 them only when that pid is the `owner_pid` the jar describes: what an earlier
 client left is never the terminal attached now. An older `spyc attach` leaves
-none, and spyc goes by its own environment then. It isn't sent to the jar: a
+none, and spyc goes by its own environment then. The same file carries the line
+a nameless `spyc attach` has for its person, which sessions are open in another
+terminal: spyc's screen hides what `spyc attach` prints, so spyc flashes it,
+once, as that terminal attaches. An older spyc passes it over. It isn't sent to the jar: a
 pair a spyc reads back from a jar's description is part of version 1's frozen
 text (docs/JAR_PROTOCOL.md), and the jar needs none of this. Everything that
 asks what the terminal is asks `terminal::named`, never the environment: a
@@ -362,12 +365,24 @@ string runs crossterm's formatting (allocates) and reads `$TMUX` via `getenv`
 and `exit` runs atexit handlers and flushes stdio. Any of those in a handler is
 a latent deadlock or corruption that shows up only when a signal lands at the
 wrong instant — the hardest possible thing to reproduce. So the handler is
-`write` + `tcsetattr`, then the folder of each `c` still running removed
+`write` + `tcsetattr`, then the folder of each `c` or `p` still running removed
 (`unlink`, `rmdir`), then `_exit`, and everything it needs is computed before
 the signal can arrive: a copy puts its folder's paths in a fixed array of
-atomic pointers as it makes the folder (`fs/ops/apart.rs`), and whoever swaps
-one out has it alone. That removal is the only step that waits on a disk, so it
-comes last, with an `alarm` that ends spyc after a second.
+atomic pointers before it makes the folder, and takes them out once the folder
+has gone (`fs/ops/apart.rs`). The handler sets a flag, after which no copy makes
+a folder, and tries each folder there until it is gone, waiting for one that is
+being made. Three things make that safe. A copy keeps SIGTERM and SIGHUP off its
+own thread while it makes the folder, or the handler could wait there for the
+thread it stopped. To remove a folder that has gone does nothing, so a second
+signal's handler does all of it again instead of finding nothing to do and
+ending spyc under the first. And what the handler may be reading is never freed
+once the flag is set. A restore from the graveyard has a whole tree in its
+folder, which a handler can't list: the handler waits for the restore's own
+thread, which sees the flag at its next read and removes the tree itself, and
+which keeps both signals off itself for as long as it has the folder. That
+removal is the only step that waits, on a copy and its disk, so it comes last,
+with an `alarm` that ends spyc after a second: the folder may stay then, as a
+killed spyc's does.
 
 Load-bearing because the failure is *someone else's* terminal, after spyc is
 gone: without the restore, `pkill spyc` or a closed terminal leaves the shell on

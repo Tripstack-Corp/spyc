@@ -17,10 +17,10 @@ fn a_session_attached_from_its_own_tab_lets_that_terminal_go_and_says_why() {
     let outside = Attached::start(&dirs, &["attach", NAME]);
     outside.wait_drawn(NAME);
     let over = dirs.root.path().join("over");
-    // A login shell through ssh has neither variable; `--force` takes the
-    // session over from the terminal outside.
+    // A login shell through ssh has neither variable; `-d` takes the
+    // session from the terminal outside.
     let nested = test_programs::sh_c(&format!(
-        "env -u SPYC_PANE_ID -u SPYC_JAR_SOCKET {} attach --force {NAME}; echo > {}; exec cat",
+        "env -u SPYC_PANE_ID -u SPYC_JAR_SOCKET {} attach -d --force {NAME}; echo > {}; exec cat",
         env!("CARGO_BIN_EXE_spyc"),
         over.display()
     ));

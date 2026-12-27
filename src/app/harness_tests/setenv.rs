@@ -6,6 +6,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use super::jar_start::short_dir;
 use super::manifest_v2::read_manifest;
 use super::projects_open::with_three;
 use super::*;
@@ -16,7 +17,7 @@ fn seen_by_a_tab(app: &mut App, dir: &Path, name: &str) -> String {
     let out = dir.join(format!("{name}.seen"));
     let _ = std::fs::remove_file(&out);
     let cmd = seen_command(dir, name);
-    assert!(app.open_pane_tab_in(&cmd, dir), "{:?}", app.flash_text());
+    assert!(app.open_landed_tab_in(&cmd, dir), "{:?}", app.flash_text());
     read_when_written(&out)
 }
 
@@ -110,10 +111,10 @@ fn shown(app: &App) -> String {
 }
 
 fn with_dir(test: impl FnOnce(&mut App, &Path)) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = App::test_app(dir.clone());
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
         test(&mut app, &dir);
     });
 }
@@ -239,7 +240,7 @@ fn setenv_p_saves_the_variable_with_its_project() {
 fn plain_setenv_is_never_saved() {
     with_three(|t| {
         let x_home = t.x_home.clone();
-        assert!(t.app.open_pane_tab_in("cat", &x_home));
+        assert!(t.app.open_landed_tab_in("cat", &x_home));
         t.app.dispatch_command("setenv SPYC_SETENV_RUN_TEST=secret");
         t.app
             .dispatch_command("setenv -p SPYC_SETENV_FLIP_TEST=one");
@@ -353,7 +354,7 @@ fn unsetenv_removes_the_variable() {
 /// A tab whose program runs in a jar gets them too: the jar starts it.
 #[test]
 fn a_jarred_tab_gets_the_projects_variables() {
-    use super::jar_start::{built_jar, jar_app, land, short_dir};
+    use super::jar_start::{built_jar, jar_app};
     let dir = short_dir();
     crate::state::with_state_root(dir.path(), || {
         let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
@@ -362,7 +363,6 @@ fn a_jarred_tab_gets_the_projects_variables() {
             seen_by_a_tab(&mut app, dir.path(), "SPYC_SETENV_JAR_TEST"),
             "jarred"
         );
-        land(&mut app);
     });
 }
 
@@ -378,11 +378,12 @@ fn no_value_reaches_the_event_log() {
         app.dispatch_command("setenv SPYC_SETENV_LOG_PLAIN=hush-plain");
         app.dispatch_command("setenv -p SPYC_SETENV_LOG_SAVED=hush-saved");
         assert!(
-            app.open_pane_tab_in("SPYC_SETENV_LOG_TAB=hush-tab cat", dir),
+            app.open_landed_tab_in("SPYC_SETENV_LOG_TAB=hush-tab cat", dir),
             "{:?}",
             app.flash_text()
         );
         app.restart_tab_now(0);
+        app.land_started_pane();
         app.close_event_log();
 
         let log = dir.join("state/events/setenv-log.log");

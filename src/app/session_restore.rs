@@ -302,7 +302,7 @@ impl App {
             return Vec::new();
         };
         let copy_of = copy_of(manifest, running);
-        let from = BackFrom::of(manifest, copy_of.as_ref());
+        let from = BackFrom::of(manifest, copy_of.as_ref(), self.runtime.handed_save);
         let held = Held::by_running(&crate::state::sessions::load_manifests());
         let TabPlans {
             tabs: saved_tabs,

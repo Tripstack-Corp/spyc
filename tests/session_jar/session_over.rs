@@ -30,7 +30,7 @@ fn a_takeover_says_the_session_ended_when_its_jar_is_killed_meanwhile() {
     desk.wait_drawn(NAME);
     let client: u32 = jar.described("owner_pid").unwrap().parse().unwrap();
     send_signal(client, rustix::process::Signal::STOP);
-    let mut second = Attached::start(&dirs, &["attach", NAME]);
+    let mut second = Attached::start(&dirs, &["attach", "-d", NAME]);
     second.wait_for("the takeover said", "taking it over");
     send_signal(jar_pid(&jar.socket), rustix::process::Signal::KILL);
     let _ = second.exit();

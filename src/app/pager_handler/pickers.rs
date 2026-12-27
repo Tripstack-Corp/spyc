@@ -86,10 +86,14 @@ impl App {
                     self.view.needs_full_repaint = true;
                     // Back to the top of the history once it opens, so that it
                     // stays ordered by use.
+                    let on = self.view.history_asked_on.take();
                     let op = snapshot.get(cursor).and_then(|typed| {
-                        self.ask_for_folder(Want {
-                            after: After::Remember(typed.clone()),
-                            ..Want::new(crate::paths::expand(typed), Seek::Folder, "cd")
+                        self.answering(on, |app| {
+                            let path = app.state.as_typed(crate::paths::expand(typed));
+                            app.ask_for_folder(Want {
+                                after: After::Remember(typed.clone()),
+                                ..Want::new(path, Seek::Folder, "cd")
+                            })
                         })
                     });
                     return Some(op.map(Effect::FileOp).into_iter().collect());
@@ -432,13 +436,14 @@ impl App {
         }
         let edited = self.view.history_pick_kind;
         edited.history_mut(&mut self.state).push(cmd.trim());
-        match edited {
+        let on = self.view.history_asked_on.take();
+        self.answering(on, |app| match edited {
             EditedHistory::Shell => {
-                self.run_captured_shell(&cmd, &cmd);
+                app.run_captured_shell(&cmd, &cmd);
                 Vec::new()
             }
-            EditedHistory::Command => self.dispatch_command(&cmd),
-        }
+            EditedHistory::Command => app.run_typed_command(&cmd),
+        })
     }
 
     /// Session picker: j/k navigate, Enter/1-9 select, n new.

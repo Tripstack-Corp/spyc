@@ -173,7 +173,11 @@ impl App {
         self.view.activity.live.watcher_events =
             self.view.activity.live.watcher_events.saturating_add(1);
         for p in &ev.paths {
-            let listing = self.is_listing_path(p);
+            let columns: Vec<_> = self.listings_of(p).collect();
+            for side in &columns {
+                self.state.col_mut(*side).heard = true;
+            }
+            let listing = !columns.is_empty();
             let config = self.is_config_path(p);
             spyc_debug!(
                 "watcher event: {} (listing={listing}, config={config}, kind={:?})",
@@ -245,9 +249,9 @@ impl App {
             // A working-tree edit (any path that is NOT a `.git/index`/`HEAD`
             // change) must force the next git poll to re-walk the column(s) it
             // lands in — the poll's mtime short-circuit can't see it and the
-            // listing refresh only covers the focused column, so an UNFOCUSED
-            // column's markers would otherwise go stale (`git restore` /
-            // external edit). Gitignored churn is already dropped above.
+            // listing refresh walks git for the focused column alone, so an
+            // UNFOCUSED column's markers would otherwise go stale (`git restore`
+            // / external edit). Gitignored churn is already dropped above.
             for p in &ev.paths {
                 if !self.is_gitdir_status_path(p) {
                     self.state.flag_worktree_rewalk_for_path(p);
@@ -314,6 +318,7 @@ impl App {
                 self.relist_columns();
             } else {
                 self.spawn_listing_refresh();
+                self.reread_heard();
             }
             ctx.last_refresh = now_pre;
             ctx.scheduler.disarm(Deadline::RefreshQuiet);

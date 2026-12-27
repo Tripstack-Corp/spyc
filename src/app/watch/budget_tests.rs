@@ -403,6 +403,7 @@ mod real {
         /// Watch `dir` as the listing, and wait until the worker has.
         fn show(&mut self, dir: &Path) {
             let _ = self.tx.send(WatchCommand::SyncListing {
+                number: 0,
                 dir: dir.to_path_buf(),
                 gitdir: None,
                 dir_right: None,
@@ -510,7 +511,11 @@ mod real {
         worker.hears(&deep.join("new"));
         assert_eq!(held(&inodes(&root)), 4);
         let told: Vec<_> = worker.notes.try_iter().collect();
-        assert_eq!(told, [WatchNote::Listening(vec![root])], "nothing else");
+        let listening = WatchNote::Listening {
+            number: 0,
+            listed: vec![root],
+        };
+        assert_eq!(told, [listening], "nothing else");
     }
 
     /// A tree that grows past the bound under its watch is let go of too. The

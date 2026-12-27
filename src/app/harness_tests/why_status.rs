@@ -2,6 +2,7 @@
 //! can be read, searched, copied and saved, rather than in the status line.
 
 use super::agent_readiness::{agent_app, why_status};
+use super::jar_start::short_dir;
 use super::*;
 use crate::pane::engine::{ProgramEvent, ProgramState, ProgramStatus};
 
@@ -24,11 +25,11 @@ fn says(app: &mut App, state: ProgramState) {
 /// seen to run", however narrow the pane.
 #[test]
 fn why_status_opens_a_saveable_pager_with_the_verdict_first() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
         crate::state::wiring_consent::set(crate::state::sessions::AgentKind::Claude, Some(true));
-        let mut app = agent_app(&dir, "claude");
+        let mut app = agent_app(&tmp, &dir, "claude");
         let text = why_status(&mut app);
         let view = app.view.project().pager.as_ref().expect("a pager opened");
         assert_eq!(view.title, "why-status");
@@ -63,11 +64,11 @@ fn why_status_opens_a_saveable_pager_with_the_verdict_first() {
 /// A plain shell tab has no dot, and says so, with its report beneath.
 #[test]
 fn why_status_on_a_tab_that_is_not_an_agent_says_it_has_no_dot() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = App::test_app(dir.clone());
-        assert!(app.open_pane_tab_in("cat", &dir));
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+        assert!(app.open_landed_tab_in("cat", &dir));
         let text = why_status(&mut app);
         assert!(
             text.contains("\"cat\" is not a known agent, so it has no dot"),
@@ -89,10 +90,10 @@ fn why_status_on_a_tab_that_is_not_an_agent_says_it_has_no_dot() {
 /// outranks.
 #[test]
 fn why_status_names_the_programs_own_report_as_the_source() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = agent_app(&dir, "claude");
+        let mut app = agent_app(&tmp, &dir, "claude");
         for (state, name) in [
             (ProgramState::Working, "working"),
             (ProgramState::Blocked, "blocked"),
@@ -130,11 +131,11 @@ fn why_status_with_no_pane_says_so_in_the_status_line() {
 /// follows output, and how to get hook status.
 #[test]
 fn why_status_explains_a_shell_codex_on_the_shared_daemon() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     crate::state::with_state_root(&tmp.path().join("state"), || {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
-        let mut app = App::test_app(dir.clone());
-        assert!(app.open_pane_tab_in("sh", &dir));
+        let mut app = App::test_app_in_jars(dir.clone(), &tmp);
+        assert!(app.open_landed_tab_in("sh", &dir));
         app.runtime
             .project_mut()
             .pane_tabs

@@ -10,6 +10,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use super::jar_start::short_dir;
 use super::project_tabs::{agent_tab_in, report_at};
 use super::*;
 use crate::pane::{AgentActivity, TabInfo};
@@ -123,7 +124,7 @@ impl Many {
 /// `names` open as projects in that order, the user in the one at `in_view`,
 /// the session named [`SESSION`].
 pub(super) fn with_projects(names: &[&str], in_view: usize, test: impl FnOnce(&mut Many)) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let base = std::fs::canonicalize(tmp.path()).unwrap();
     let [state_dir, rc_home] = ["state", "home"].map(|d| base.join(d));
     let homes: Vec<PathBuf> = names.iter().map(|d| base.join(d)).collect();
@@ -132,7 +133,7 @@ pub(super) fn with_projects(names: &[&str], in_view: usize, test: impl FnOnce(&m
     }
     crate::state::with_state_root(&state_dir, || {
         crate::config::with_home_root(&rc_home, || {
-            let mut app = App::test_app(homes[0].clone());
+            let mut app = App::test_app_in_jars(homes[0].clone(), &tmp);
             let first = app.state.active;
             app.ready_test_project(first, &homes[0]);
             let mut ids = vec![first];

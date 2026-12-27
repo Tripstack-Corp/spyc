@@ -59,6 +59,9 @@ impl App {
             }
             return spent;
         }
+        if key.is_none_or(|k| k.kind != crossterm::event::KeyEventKind::Release) {
+            self.runtime.handover_state.typed = true;
+        }
         if self.runtime.handover_state.moving {
             self.drop_key_while_moving(ctrl_d);
         } else if self.runtime.handover_state.slow && ctrl_d {

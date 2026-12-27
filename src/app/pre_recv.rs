@@ -301,8 +301,13 @@ impl App {
         }
 
         // A tab with no usable jar, its offer held while another prompt was
-        // open (`app::jarless`), and the questions a worker's look came to.
-        if self.offer_jarless() | self.offer_older_upgrade() | self.offer_take_session() {
+        // open (`app::jarless`), an agent to wire and the questions a worker's
+        // look came to, held the same way.
+        if self.offer_jarless()
+            | self.offer_older_upgrade()
+            | self.offer_waiting_wiring()
+            | self.offer_take_session()
+        {
             ctx.draw.mark(3);
         }
         // Jars no spyc owns: looked for once startup settles, and offered once

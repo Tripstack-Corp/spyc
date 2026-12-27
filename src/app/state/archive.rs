@@ -24,15 +24,12 @@ use crate::fs::EntryKind;
 use crate::keymap::Action;
 
 impl AppState {
-    /// Why `action` can't run in the mount the focused column is in; `None`
+    /// Why `action` can't run in the mount the user works in; `None`
     /// outside one.
     pub fn mount_refusal(&self, action: &Action) -> Option<Cow<'static, str>> {
-        let c = self.cur();
-        let (mount, _) = self.mounts.resolve(&c.listing.dir)?;
-        let on_file = c
-            .rows
-            .get(c.cursor.index)
-            .is_some_and(|row| row.kind != EntryKind::Dir);
+        let (mount, _) = self.mounts.resolve(self.asked_dir())?;
+        let row = self.asked_row();
+        let on_file = row.is_some_and(|row| row.kind != EntryKind::Dir);
         refusal_in(action, &mount.capability, on_file)
     }
 
@@ -40,7 +37,7 @@ impl AppState {
     /// inside a mount, the directory holding the outermost archive. A pty
     /// handed the mount's own path starts its child in `$HOME` instead.
     pub fn cur_real_dir(&self) -> &std::path::Path {
-        self.mounts.real_dir(&self.cur().listing.dir)
+        self.mounts.real_dir(self.asked_dir())
     }
 }
 

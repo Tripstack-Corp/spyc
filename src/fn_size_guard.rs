@@ -43,11 +43,11 @@ const FUNCTION: Rule = Rule {
         ("src/app/pager_handler/file_view.rs::build_view_of", 151),
         (
             "src/app/pager_handler/motion.rs::App::handle_pager_motion",
-            211,
+            196,
         ),
         ("src/app/prompt.rs::App::dispatch_prompt", 120),
         ("src/app/render/overlays.rs::App::render_image_gallery", 129),
-        ("src/app/state/apply.rs::AppState::apply", 350),
+        ("src/app/state/apply.rs::AppState::apply", 298),
         ("src/app/state/dispatch.rs::AppState::dispatch_command", 174),
         ("src/git/diff_model/build.rs::build_index_change_file", 114),
         ("src/git/diff_model/build.rs::build_tree_change_file", 120),
@@ -57,10 +57,6 @@ const FUNCTION: Rule = Rule {
         ("src/keymap/resolver/mod.rs::Resolver::feed", 386),
         ("src/lua/api.rs::install", 170),
         ("src/mcp/protocol.rs::handle_tools_call", 306),
-        (
-            "src/pane/engine_ghostty/mod.rs::GhosttyScreen::fill_from_render_state",
-            111,
-        ),
         ("src/ui/markdown/renderer.rs::Renderer::start_tag", 135),
     ],
 };

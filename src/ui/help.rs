@@ -625,7 +625,7 @@ const SECTIONS: &[Section] = &[
             ("-r --resume", "pick a saved session to restore"),
             (
                 "attach [NAME]",
-                "attach this terminal to a running session (spyc attach)",
+                "attach this terminal to a running session (spyc attach); -d takes it from another",
             ),
             (
                 "shutdown [NAME]",

@@ -101,7 +101,7 @@ pub struct RunCtx {
     /// Last keypress instant — suppresses the MCP context-write for 300ms after a keystroke.
     pub(super) last_input_at: Option<std::time::Instant>,
     /// The question up as the loop's pass began (`unseen_ends`).
-    pub(super) question_up: Option<String>,
+    pub(super) question_up: Option<super::unseen_ends::QuestionUp>,
     pub(super) draw: Draw,
     /// The input that ended a burst (`burst.rs`), the next to be taken.
     next_input: Option<Event>,

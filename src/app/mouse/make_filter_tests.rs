@@ -11,10 +11,10 @@ use super::make_menu_tests::{
 use super::menu_tests::app_over_entries;
 use super::tests::{FRAME, click, press};
 use crate::app::App;
+use crate::pane::jar::test_dir::TestDir;
 use crossterm::event::KeyCode;
 use ratatui::layout::Rect;
 use std::fmt::Write as _;
-use std::path::Path;
 
 const MAKEFILE: &str = "\
 build: ## Build it
@@ -26,8 +26,9 @@ chmod-all: ## Make every script executable
 ";
 
 /// An App over `work/`, holding `makefile`, with its make menu open.
-fn make_menu_over(tmp: &Path, makefile: &str) -> App {
+fn make_menu_over(tmp: &TestDir, makefile: &str) -> App {
     let mut app = app_over(&tmp.join("work"), &[("Makefile", makefile)]);
+    app.take_stand_in_jars(tmp);
     let fx = space_m(&mut app);
     land_make_menu(&mut app, fx);
     app
@@ -80,6 +81,7 @@ fn typing_narrows_the_targets_and_enter_runs_the_first_match() {
             title.contains("! make check"),
             "the first match ran: {title}"
         );
+        app.land_unlanded_capture();
     });
 }
 
@@ -98,6 +100,7 @@ fn the_arrows_move_among_the_matches() {
             title.contains("! make chmod-all"),
             "the second match: {title}"
         );
+        app.land_unlanded_capture();
     });
 }
 
@@ -176,6 +179,7 @@ fn the_filter_finds_a_target_the_fitted_list_cut_off() {
             writeln!(text, "test-{i:02}: ## Test part {i:02}\n\t@true").unwrap();
         }
         let mut app = app_over(&tmp.join("work"), &[("Makefile", &text)]);
+        app.take_stand_in_jars(tmp);
         let small = Rect::new(0, 0, 80, 24);
         app.view.term_size = (small.width, small.height);
         let fx = space_m(&mut app);
@@ -203,6 +207,7 @@ fn the_filter_finds_a_target_the_fitted_list_cut_off() {
         special(&mut app, KeyCode::Enter);
         let title = pager_title(&app).unwrap_or_default();
         assert!(title.contains("! make test-07"), "{title}");
+        app.land_unlanded_capture();
     });
 }
 
@@ -221,6 +226,7 @@ fn a_click_on_a_filtered_row_names_its_command() {
         assert!(title.contains("! make chmod-all"), "{title}");
         let hint = pager_flash(&app).unwrap_or_default();
         assert!(hint.contains(":make chmod-all"), "the hint: {hint:?}");
+        app.land_unlanded_capture();
     });
 }
 

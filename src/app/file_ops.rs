@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::archive::CopyIn;
+use super::navigate::Reread;
 use super::state::folder::{FolderOpen, Found};
+use super::state::worked_on::WorkedOn;
 use super::state::{PagerRequest, ProjectId, Side};
 use super::{App, Effect, PaneInput, PaneTarget, Wake, pager_handler};
 use crate::fs::listing::Listing;
@@ -124,6 +126,21 @@ pub enum FileOp {
     },
 }
 
+impl FileOp {
+    /// The files a copy or a move reads; `None` for any other.
+    pub fn reads(&self) -> Option<Vec<&Path>> {
+        match self {
+            Self::Copy { paths, .. } | Self::Move { paths, .. } => {
+                Some(paths.iter().map(PathBuf::as_path).collect())
+            }
+            Self::RenameEach { pairs, .. } => {
+                Some(pairs.iter().map(|(from, _)| from.as_path()).collect())
+            }
+            _ => None,
+        }
+    }
+}
+
 /// What a look for a column's folder found.
 pub struct Look {
     pub side: Side,
@@ -212,6 +229,8 @@ pub enum FileOutcome {
     },
     /// What a [`FileOp::FindGone`] found, for `App::land_look`.
     FoundGone(Look),
+    /// A copy or a move that failed, and the picks it was of.
+    OfPicks { failed: Box<Self>, picks: WorkedOn },
     /// The operation's worker stopped before it finished (it panicked), with
     /// the panic's message: what it had done is on disk, the rest isn't.
     Stopped(String),
@@ -225,6 +244,25 @@ impl FileOutcome {
             Self::FoundGone(look) => look.found_nothing(),
             Self::Relisted { read, .. } => read.is_none(),
             _ => false,
+        }
+    }
+
+    /// With `picks`, what it was of, if it is a copy or move that failed. Asks
+    /// the disk which are left.
+    fn of(self, picks: Option<WorkedOn>) -> Self {
+        let failed = match &self {
+            Self::Copied { result, .. }
+            | Self::Moved { result, .. }
+            | Self::RenamedEach { result, .. } => result.is_err(),
+            Self::Stopped(_) => true,
+            _ => false,
+        };
+        match picks {
+            Some(picks) if failed => Self::OfPicks {
+                failed: Box::new(self),
+                picks: picks.still_there(),
+            },
+            _ => self,
         }
     }
 }
@@ -379,6 +417,8 @@ pub fn run_file_op(op: FileOp) -> FileOutcome {
             let count = pairs.len();
             let mut result = Ok(());
             let mut apart = crate::fs::ops::Apart::default();
+            let sources: Vec<&Path> = pairs.iter().map(|(src, _)| src.as_path()).collect();
+            apart.spare(&sources);
             for (src, dest) in &pairs {
                 // `dispatch_selection` with a single source + non-existent dest
                 // renames; with an existing dir it moves into it — either is a
@@ -611,7 +651,6 @@ impl App {
                     }
                     Err(e) => self.state.flash_error(format!("error: {e:#}")),
                 }
-                self.state.cur_mut().picks.clear();
                 // A copy-in lands in staging, which is where an addition's row
                 // gets its size — before the listing is rebuilt, not after.
                 self.record_staged_additions();
@@ -629,7 +668,6 @@ impl App {
                         .flash_info(format!("moved {count} item(s) to {}", dest.display())),
                     Err(e) => self.state.flash_error(format!("error: {e:#}")),
                 }
-                self.state.cur_mut().picks.clear();
                 self.state.refresh_listing();
             }
             FileOutcome::RenamedEach {
@@ -642,7 +680,6 @@ impl App {
                     Ok(()) => self.state.flash_info(format!("{verb} {count} item(s)")),
                     Err(e) => self.state.flash_error(format!("error: {e:#}")),
                 }
-                self.state.cur_mut().picks.clear();
                 // Files copied into an archive come this way too, when one goes
                 // over a member whose copy isn't at its name.
                 self.record_staged_additions();
@@ -689,9 +726,21 @@ impl App {
             }
             FileOutcome::Relisted { side, dir, read } => self.land_relist(side, &dir, read),
             FileOutcome::FoundGone(look) => self.land_look(look),
+            FileOutcome::OfPicks { failed, picks } => {
+                self.apply_one_file_outcome(*failed, effects);
+                self.pick_again(&picks);
+            }
             FileOutcome::Stopped(message) => self
                 .state
                 .flash_error(format!("a file operation stopped unexpectedly: {message}")),
+        }
+    }
+
+    /// [`super::state::AppState::pick_again`]. A chord half typed ends, as by an
+    /// agent's picks.
+    pub(super) fn pick_again(&mut self, picks: &WorkedOn) {
+        if self.state.pick_again(picks) {
+            self.end_chord_of(picks.side());
         }
     }
 
@@ -732,7 +781,7 @@ impl App {
                 super::PromptKind::PipeConfirm {
                     payload,
                     tab_id: info.id.clone(),
-                    on_ok: msg,
+                    on_ok: msg.into(),
                 },
                 prefix,
             ));
@@ -766,13 +815,16 @@ impl App {
                 // The fs-driven refresh may have shifted cursor_file /
                 // git_branch — mirror the old inline `context_dirty`.
                 self.view.project_mut().context_dirty = true;
-            } else if self.state.focused_side() == side
-                && self.state.col(side).listing.dir == listing.dir
-            {
+            } else if (self.state.get_col(side)).is_some_and(|col| col.listing.dir == listing.dir) {
                 // Its rows were rebuilt meanwhile, by a git result or by a
-                // newer read, and nothing tells which. The change this read
-                // was for must be shown, so read the directory again.
-                self.runtime.listing_refresh.dirty = true;
+                // newer read, and nothing tells which, or the user has gone to
+                // the other column. The change this read was for must be shown,
+                // so read the directory again.
+                if self.state.focused_side() == side {
+                    self.runtime.listing_refresh.dirty = true;
+                } else {
+                    self.reread(side, Reread::Always);
+                }
             }
         }
         // A refresh requested while this read was in flight → re-spawn
@@ -788,25 +840,61 @@ impl App {
     /// is running just marks `dirty`, and the result handler re-spawns — so a
     /// burst of fs events can't pile up overlapping reads. The result is
     /// staleness-tagged with the focused column's `list_generation`.
+    ///
+    /// Behind a read of another folder than the focused column's, which may
+    /// never end, that column is read by itself ([`Self::reread`]).
     pub(crate) fn spawn_listing_refresh(&mut self) {
         self.state.check_columns();
-        if self.runtime.listing_refresh.inflight {
-            self.runtime.listing_refresh.dirty = true;
-            return;
-        }
         let side = self.state.focused_side();
         let dir = self.state.col(side).listing.dir.clone();
         let generation = self.state.col(side).list_generation;
-        // One never read is read by its opening, or by the look flagged above.
-        if self.state.col(side).unread {
+        let unread = self.state.col(side).unread;
+        let of = Some((self.state.active, side, dir.clone()));
+        let refresh = &mut self.runtime.listing_refresh;
+        if refresh.inflight {
+            if refresh.of.is_none() || refresh.of == of {
+                refresh.dirty = true;
+            } else if !unread && self.state.dir_on_disk(side).is_some() {
+                self.reread(side, Reread::Always);
+            }
             return;
         }
-        self.runtime.listing_refresh.inflight = true;
+        // One never read is read by its opening, or by the look flagged above.
+        if unread {
+            return;
+        }
+        refresh.inflight = true;
+        refresh.of = of;
         self.spawn_file_op(FileOp::RefreshListing {
             side,
             dir,
             generation,
         });
+    }
+
+    /// What `op` does to the user's files, in words; `None` when it only reads.
+    fn named_file_op(&self, op: &FileOp) -> Option<String> {
+        let work = |is_move: bool| if is_move { "move" } else { "copy" };
+        match op {
+            FileOp::Copy { dest, .. } => Some(format!("the copy to {}", self.named_dest(dest))),
+            FileOp::Move { dest, .. } => Some(format!("the move to {}", self.named_dest(dest))),
+            FileOp::RenameEach { pairs, is_move } => {
+                Some(format!("the {} of {} files", work(*is_move), pairs.len()))
+            }
+            FileOp::GitRestore { rela_path, .. } => {
+                let name = spyc_jar::clean::shown_path(rela_path, 40);
+                Some(format!("the restore of {name}"))
+            }
+            FileOp::PipeContent { .. }
+            | FileOp::LongList { .. }
+            | FileOp::FileType { .. }
+            | FileOp::OpenSpecialFile { .. }
+            | FileOp::RefreshListing { .. }
+            | FileOp::Relist { .. }
+            | FileOp::OpenFolder(_)
+            | FileOp::FindGone { .. }
+            | FileOp::WhyGit(_) => None,
+        }
     }
 
     /// Spawn the detached file-op worker: run `op`, land its outcome on
@@ -828,6 +916,11 @@ impl App {
             },
             op => op,
         };
+        let work = op
+            .reads()
+            .and_then(|reads| self.state.folders.work.take(&reads));
+        let picks = work.and_then(|on| self.state.unpick_worked_on(on));
+        let at_a_stop = picks.clone();
         let origin = self.state.active;
         let results = self
             .runtime
@@ -839,7 +932,10 @@ impl App {
             op,
             FileOp::OpenFolder(_) | FileOp::FindGone { .. } | FileOp::Relist { .. }
         );
-        let cooking = cooks.then(|| self.start_cooking());
+        let cooking = match self.named_file_op(&op) {
+            Some(what) => Some(self.start_file_work(what)),
+            None => cooks.then(|| self.start_cooking()),
+        };
         let places = || copied(&op).into_iter().map(|(_, at)| at).collect();
         let copy_in = copies_to(&op).and_then(|dest| self.copy_in(dest, places));
         super::landing::spawn_worker(
@@ -850,9 +946,9 @@ impl App {
                     Some(copy_in) => run_copy_in(&op, &copy_in),
                     None => run_file_op(op),
                 };
-                (origin, outcome)
+                (origin, outcome.of(picks))
             },
-            move |message| (origin, stopped(message)),
+            move |message| (origin, stopped(message).of(at_a_stop)),
         );
     }
 }

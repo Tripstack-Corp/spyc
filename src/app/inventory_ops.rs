@@ -142,8 +142,9 @@ pub fn run_inventory_op(op: InventoryOp) -> InventoryOutcome {
             let mut first_err = None;
             let mut lost = 0;
             let mut refused = None;
+            let mut apart = crate::fs::ops::Apart::default();
             for id in &ids {
-                match inv.put_item(id, &dest_dir) {
+                match inv.put_item(id, &dest_dir, &mut apart) {
                     Ok(file) => {
                         lost += usize::from(file.refused.is_some());
                         refused = refused.or(file.refused);
@@ -183,7 +184,14 @@ impl App {
             .runtime
             .inventory_results
             .sender(self.runtime.pane_wake_tx.clone(), Wake::Inventory);
-        let cooking = self.start_cooking();
+        let cooking = self.start_file_work(match &op {
+            InventoryOp::Yank { .. } => "the yank".to_string(),
+            InventoryOp::Remove { .. } => "the removal from the inventory".to_string(),
+            InventoryOp::Clear => "the clearing of the inventory".to_string(),
+            InventoryOp::Put { dest_dir, .. } => {
+                format!("the put to {}", self.named_dest(dest_dir))
+            }
+        });
         let work = self.inventory_work(op);
         std::thread::spawn(move || {
             let _cooking = cooking;
@@ -301,7 +309,7 @@ impl App {
         self.state.inventory.picks = picks;
         // Every column: a directory's rows mark the files that are taken.
         for side in self.state.active_sides() {
-            self.state.rebuild_rows_for(side);
+            self.state.rebuild_rows_keeping_cursor_for(side);
         }
         if is_put {
             // A put into a mount lands in staging, which is where an addition's

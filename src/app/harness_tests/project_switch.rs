@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use super::jar_start::short_dir;
 use super::*;
 use crate::app::pager_stream::{DrainOutcome, PagerStream, PagerStreamMount, RenderCtx};
 use crate::ui::pager::PagerView;
@@ -24,14 +25,14 @@ struct Two {
 
 /// `x` is active and lists `xproj/`; `y` lists `yproj/`.
 fn with_two(test: impl FnOnce(&mut Two)) {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = short_dir();
     let base = std::fs::canonicalize(tmp.path()).unwrap();
     let (state_dir, x_home, y_home) = (base.join("state"), base.join("xproj"), base.join("yproj"));
     for d in [&state_dir, &x_home, &y_home] {
         std::fs::create_dir_all(d).unwrap();
     }
     crate::state::with_state_root(&state_dir, || {
-        let mut app = App::test_app(x_home.clone());
+        let mut app = App::test_app_in_jars(x_home.clone(), &tmp);
         let x = app.state.active;
         app.ready_test_project(x, &x_home);
         let y = app.add_test_project(&y_home);
@@ -186,7 +187,7 @@ fn a_stream_left_running_in_x_fills_its_pager_on_return() {
 fn a_transcript_left_loading_in_x_fills_its_pager_on_return() {
     with_two(|t| {
         let app = &mut t.app;
-        app.open_pane_tab_in("cat", &t.x_home);
+        app.open_landed_tab_in("cat", &t.x_home);
         stream_lines(app, lower_pane(), &["one", "two"]);
         app.switch_project(t.y);
         app.drain_pager_stream();
@@ -206,11 +207,11 @@ fn a_transcript_parked_in_y_survives_a_tab_closing_in_x() {
     with_two(|t| {
         let app = &mut t.app;
         app.switch_project(t.y);
-        app.open_pane_tab_in("cat", &t.y_home);
+        app.open_landed_tab_in("cat", &t.y_home);
         stream_lines(app, lower_pane(), &["one", "two"]);
         app.stash_scrollback_pager_to_active_tab();
         app.switch_project(t.x);
-        app.open_pane_tab_in("cat", &t.x_home);
+        app.open_landed_tab_in("cat", &t.x_home);
         app.close_active_tab_now();
         app.switch_project(t.y);
         app.restore_active_tab_scrollback_pager();
@@ -430,7 +431,7 @@ fn the_arriving_projects_colours_are_in_force() {
 fn a_scrollback_snapshot_armed_in_x_is_never_taken_of_ys_tab() {
     with_two(|t| {
         let app = &mut t.app;
-        app.open_pane_tab_in("cat", &t.x_home);
+        app.open_landed_tab_in("cat", &t.x_home);
         app.open_pane_scroll_pager();
         app.open_tab_in_project(t.y, &t.y_home);
         app.switch_project(t.y);

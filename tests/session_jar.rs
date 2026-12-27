@@ -54,8 +54,9 @@ fn connect_jar(socket: &Path, role: Role, token: &[u8]) -> (Client, Msg) {
 }
 
 const TOKEN: &[u8] = b"session-jar-test-token-0123";
-/// What `:q` asks while quitting would end something.
-const QUIT_ASKS: &str = "quit anyway? [y/N]";
+/// What `:q` asks while quitting would end something: the one word of it that no
+/// width of the question's line wraps.
+const QUIT_ASKS: &str = "anyway?";
 const NAME: &str = "PAPRIKA_TEST";
 
 /// The queries spyc makes of its terminal: what a terminal with the kitty
@@ -952,7 +953,7 @@ fn an_attached_session_below_the_floor_takes_only_detach() {
 }
 
 #[test]
-fn spyc_attach_shows_the_session_and_a_second_attach_takes_it_over() {
+fn spyc_attach_shows_the_session_and_a_second_attach_takes_it_with_the_flag() {
     let dirs = Dirs::new();
     let _jar = session(&dirs, NAME);
 
@@ -960,7 +961,7 @@ fn spyc_attach_shows_the_session_and_a_second_attach_takes_it_over() {
     first.wait_drawn(NAME);
 
     // Attached at a desk, then again from elsewhere: the second takes it.
-    let mut second = Attached::start(&dirs, &["attach"]);
+    let mut second = Attached::start(&dirs, &["attach", "-d"]);
     second.wait_for("the takeover said", "taking it over");
     second.wait_drawn(NAME);
     let ended = first.exit();
@@ -973,7 +974,7 @@ fn spyc_attach_shows_the_session_and_a_second_attach_takes_it_over() {
     );
     assert!(
         left.contains(&format!("{NAME} was detached here by SIGTERM"))
-            && left.contains(&format!("`spyc attach {NAME}` takes it back\r\n")),
+            && left.contains(&format!("`spyc attach -d {NAME}` takes it back\r\n")),
         "the first terminal isn't told what took its session (#2191): {left:?}"
     );
 
@@ -990,7 +991,7 @@ fn a_takeover_after_the_question_ends_the_client_attached_then() {
     let _other = session(&dirs, OTHER);
     let mut desk = Attached::start(&dirs, &["attach", NAME]);
     desk.wait_drawn(NAME);
-    let mut asking = Attached::start(&dirs, &["attach"]);
+    let mut asking = Attached::start(&dirs, &["attach", "-d"]);
     asking.wait_for("the choice", "Attach to which?");
     let listed = asking.text();
     assert!(
@@ -999,7 +1000,7 @@ fn a_takeover_after_the_question_ends_the_client_attached_then() {
     );
 
     // While it asks, another terminal takes the session from the desk.
-    let mut elsewhere = Attached::start(&dirs, &["attach", NAME]);
+    let mut elsewhere = Attached::start(&dirs, &["attach", "-d", NAME]);
     let _ = desk.exit();
     let pid = elsewhere.child.process_id().unwrap().to_string();
     eventually("the session's client is the one from elsewhere", || {
@@ -2000,7 +2001,7 @@ fn spyc_attach_refuses_a_sessions_directory_open_to_others() {
     let mut first = Attached::start(&dirs, &["attach", NAME]);
     first.wait_drawn(NAME);
     open_to_others(&dirs.runtime.join("spyc/sessions"));
-    let mut term = Attached::start(&dirs, &["attach", NAME]);
+    let mut term = Attached::start(&dirs, &["attach", "-d", NAME]);
     let mut patience = patience::Patience::new(
         "the wait in spyc_attach_refuses_a_sessions_directory_open_to_others",
     );
@@ -2951,6 +2952,10 @@ mod copy_cut_short;
 mod late_reply;
 #[path = "session_jar/name_let_go.rs"]
 mod name_let_go;
+#[path = "session_jar/never_detached.rs"]
+mod never_detached;
+#[path = "session_jar/open_elsewhere.rs"]
+mod open_elsewhere;
 #[path = "session_jar/other_terminal.rs"]
 mod other_terminal;
 #[path = "session_jar/own_jar.rs"]
@@ -2959,6 +2964,8 @@ mod own_jar;
 mod own_refused;
 #[path = "session_jar/own_screen.rs"]
 mod own_screen;
+#[path = "session_jar/put_cut_short.rs"]
+mod put_cut_short;
 #[path = "session_jar/read_back.rs"]
 mod read_back;
 #[path = "session_jar/read_back_saves.rs"]
@@ -2981,6 +2988,8 @@ mod typed_early;
 mod unattached;
 #[path = "session_jar/unseen_question.rs"]
 mod unseen_question;
+#[path = "session_jar/wants_the_flag.rs"]
+mod wants_the_flag;
 #[path = "session_jar/way_on.rs"]
 mod way_on;
 #[path = "session_jar/window_back.rs"]

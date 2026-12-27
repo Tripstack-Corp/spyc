@@ -22,13 +22,54 @@ refusal is answered with why, and flashed and logged in the session. All
 three are requests: `spyc/upgrade` is answered before anything starts, once
 spyc has checked what `:upgrade` needs (a newer install, a named session,
 nothing running outside a jar, nothing still being taken back from the spyc
-the session came from, no archive with unwritten changes, which
-`:upgrade` typed in spyc asks about), so `spyc attach` says a refusal and
+the session came from, no archive with unwritten changes and no work on the
+user's files, which `:upgrade` typed in spyc asks about), so `spyc attach` says a refusal and
 attaches at once (H7). Its wait for the new spyc's socket then only bounds the
 wait. What runs outside a jar would end: an upgrade in place `exec`s the new
 binary, and every such terminal is close-on-exec. So `:upgrade` refuses for it
 in spyc's own jar as in a plain spyc, before anything is saved or let go
 (`App::ends_in_place`).
+
+## A session another terminal has stays there, or is asked for
+
+`spyc attach` finds a session whose spyc ran straight in its terminal by its
+save and its tabs' jars. Its terminal has gone when its spyc's process has and
+a jar says its program runs with no owner: the kernel's hangup ended that spyc.
+`spyc attach` then starts the session's jar itself, as `^d` would have
+(`attach/plain.rs`), the name's lock leaving one of two attaches the owner.
+No silence counts as gone: a hung SSH link, a sleeping computer and a user who
+types nothing look the same from here. So with the terminal there only
+`spyc attach -d` takes the session, by a request to its spyc
+(`mcp::let_go`), which hands over as `^d` does and refuses what `^d` would
+ask about. The request is acted on or withdrawn, never both: an asker told
+that the loop didn't answer has it withdrawn, so no spyc detaches later, once
+its editor is closed. A spyc in no session jar has no jar to check a token, so
+it makes one of its own, compares with its copy in memory and refuses the four
+requests above as before.
+
+A session in a jar of its own follows the same rule (`attach/takeover.rs`), as
+`screen -r` does: a client its jar names keeps it, and `-d` takes it over. The
+jar is asked before anything is waited for, since the wait could end with
+nothing attached, and again after each wait, as a terminal may attach during
+one; the tabs' SSH agent moves only after the last look, so a refused attach
+takes nothing from the terminal it leaves. A client the jar dropped for silence
+(`owner_left` is `silent`) has the session still: one stopped, or asleep,
+attaches again by itself. A client whose process has ended has not, and the
+jar lets it go in a moment. One just detached is named until it has been sent
+the last frame, so a client seen once is looked at once more before the
+refusal. The jar itself refuses a second owner, so of two attaches at once the
+later is told by it. An older spyc in the new terminal still takes a session
+with no flag: only the jar could stop it, and its protocol has no word for that.
+
+What `-d` would end is told to who asks, since they can't see the terminal it
+leaves: an archive's unwritten changes, a copy still running, input a program
+hasn't read (`App::keeps_its_terminal`).
+
+The terminal it leaves may be the one that hangs, so nothing waits for it to
+read (`terminal::taken`): after a second the writer thread's queue is dropped,
+and what the terminal holds is flushed until the write in hand ends. On Linux
+that write holds every other off, and only a change of the terminal's modes
+wakes it.
 
 ## A handover starts nothing for a tab whose program has ended
 
@@ -39,7 +80,9 @@ In a handover it runs a finished `make deploy` a second time, with no word, as
 3.0.0 and 3.0.1 did. The two are told apart by what those already write: a
 handover's save (`App::save_released`, `App::session_of`) names no pid, since
 it is no running spyc's, and a quit's, a crash's or a periodic one names its
-spyc's (`Manifest::handed_over`). So an `:upgrade` from 3.0.0 or 3.0.1 starts
+spyc's (`Manifest::handed_over`). A spyc started to take a save by its id finishes a
+handover too, whosever pid is in it: `spyc attach` starts it for a session
+whose spyc went with its terminal. So an `:upgrade` from 3.0.0 or 3.0.1 starts
 nothing either. The new spyc's first save has its own pid: a crash before it
 leaves the handover for `spyc -r` to finish by this rule, and one after it is a
 crash like any other.
@@ -118,8 +161,8 @@ hand under a session's spyc inherits that session's `SPYC_JAR_SOCKET` and is
 refused as well; its parent is a shell, and it runs as a plain spyc.
 
 <!-- SPYC-TRAP: takeover-signals-the-client-now -->
-`spyc attach` takes a session over from the terminal attached to it by
-sending that terminal's client SIGTERM (`src/pane/jar/attach.rs`). The pid is
+`spyc attach -d` takes a session over from the terminal attached to it by
+sending that terminal's client SIGTERM (`src/pane/jar/attach/takeover.rs`). The pid is
 the one the session's jar names as its owner, and it is read after any
 question `spyc attach` asks, not when it lists the sessions: a question can
 wait for minutes, the client it listed can leave meanwhile, and its pid can

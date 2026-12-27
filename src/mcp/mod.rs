@@ -448,6 +448,7 @@ mod deadline;
 mod follow;
 mod framing;
 mod hooks;
+mod let_go;
 mod moved;
 mod pane_spyc;
 mod protocol;
@@ -475,6 +476,9 @@ pub use hooks::{
     agy_hooks_without_spyc, claude_hooks_without_spyc, codex_hooks_json_with_spyc,
     codex_hooks_json_without_spyc, find_on_path, merged_agy_status_hooks_json,
     merged_status_hooks_json, spyc_binary,
+};
+pub use let_go::{
+    By, DetachAsk, Kept, Moved, Taker, ask as ask_detach, can_be_asked, is_older, listens,
 };
 pub use moved::{panes_moved, panes_returned};
 pub use server::{cleanup_socket, record_roots, start_socket_server, sweep_orphan_root_markers};

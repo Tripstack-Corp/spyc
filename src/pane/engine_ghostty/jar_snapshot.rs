@@ -95,6 +95,8 @@ impl GhosttyEngine {
         // it now: the render state is handed the terminal on each update.
         unsafe { ffi::ghostty_terminal_free(old) };
         let s = &mut self.inner;
+        // The old one keeps rows the new terminal doesn't know it changed.
+        s.reader = super::new_reader();
         // The size is read from the terminal; these back that read.
         (s.rows, s.cols) = s.geometry();
         s.view = 0;

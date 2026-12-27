@@ -154,9 +154,9 @@ impl App {
     /// loop.
     pub(super) fn open_make_menu(&mut self) -> Vec<Effect> {
         let c = self.state.cur();
-        let dir = c.listing.dir.clone();
+        let dir = self.state.asked_dir().to_path_buf();
         let on_makefile = (c.view == View::Dir)
-            .then(|| c.rows.get(c.cursor.index))
+            .then(|| self.state.asked_row())
             .flatten()
             .filter(|row| {
                 !row.deleted
@@ -166,12 +166,8 @@ impl App {
                     )
                     && crate::taskfile::is_makefile(&row.path)
             })
-            .map(|row| row.path.clone());
-        let root = c
-            .git_cache
-            .current_repo_root
-            .clone()
-            .unwrap_or_else(|| dir.clone());
+            .map(|row| row.path);
+        let root = self.state.asked_repo_root().unwrap_or_else(|| dir.clone());
         self.runtime.makefile_reads.newest += 1;
         vec![Effect::ReadMakefile(MakefileRead {
             path: on_makefile.unwrap_or(dir),
@@ -351,7 +347,7 @@ pub(super) fn cmd_make(app: &mut App, args: &str) -> Vec<Effect> {
             Vec::new()
         });
     }
-    let dir = app.state.cur().listing.dir.clone();
+    let dir = app.state.asked_dir().to_path_buf();
     if app.state.mounts.contains(&dir)
         && let Some(why) = super::state::archive::refusal(&Action::MakeMenu)
     {

@@ -177,7 +177,7 @@ impl App {
         if changed || had_pending {
             // This result is for `side`, which is not necessarily the focused
             // column — rebuild the one that actually changed.
-            self.state.rebuild_rows_for(side);
+            self.state.rebuild_rows_keeping_cursor_for(side);
         }
         // The rows this walk lists are the ones a restored cursor waited for.
         self.state.col_mut(side).restored_cursor = None;
@@ -275,7 +275,7 @@ impl App {
     /// `gM`, and `:diff`'s body: the whole repository's changes since the
     /// branch left `base`, or the repo's default base, wherever the cursor is.
     fn open_whole_branch_diff(&mut self, base: Option<String>) {
-        let Some(repo_root) = self.state.cur().git_cache.current_repo_root.clone() else {
+        let Some(repo_root) = self.state.asked_repo_root() else {
             self.state.flash_error("git diff: not a git repository");
             return;
         };
@@ -305,7 +305,7 @@ impl App {
         if paths.is_empty() {
             return None;
         }
-        let Some(root) = self.state.cur().git_cache.current_repo_root.clone() else {
+        let Some(root) = self.state.asked_repo_root() else {
             self.state.flash_error("git diff: not a git repository");
             return None;
         };

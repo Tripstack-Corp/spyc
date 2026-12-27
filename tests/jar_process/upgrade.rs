@@ -14,9 +14,9 @@ use spyc_jar::proto::{Msg, Role};
 use super::*;
 use crate::fork_lock::write_program;
 
-// The upgrade step's red tests (`JAR_UPGRADE_BRIEF.md` → "1. Red tests first";
-// `JAR_PROTOCOL.md`, decision L): an upgrade must never cost the program it
-// exists to keep, whatever binary it's handed.
+// The upgrade step's red tests (`docs/archive/JAR_UPGRADE_BRIEF.md` → "1. Red
+// tests first"; `JAR_PROTOCOL.md`, decision L): an upgrade must never
+// cost the program it exists to keep, whatever binary it's handed.
 
 /// A binary at `dir/name` that runs `cases` (a `case "$1" in` body) and hands
 /// anything else to the real jar.

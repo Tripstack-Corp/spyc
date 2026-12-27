@@ -199,18 +199,17 @@ impl App {
             c @ (McpCommand::HoldsJars { .. }
             | McpCommand::Authorize { .. }
             | McpCommand::UnwrittenArchives
+            | McpCommand::Detach { .. }
             | McpCommand::Upgrade) => self.answer_attach(c),
             McpCommand::Release { answer } => self.release_session(answer),
             McpCommand::CreateWorktree { .. }
             | McpCommand::RemoveWorktree { .. }
             | McpCommand::CleanWorktree { .. }
             | McpCommand::OpenWorktree { .. }
-            | McpCommand::NavigateTo { .. } => {
-                // The first three went above via `plan_worktree_job` (sync) or by
-                // the drain (off-thread). `navigate_for` and `open_b_for` answer
-                // the others once a folder has opened.
-                unreachable!("answered elsewhere, once done")
-            }
+            // The first three went above via `plan_worktree_job` (sync) or by
+            // the drain (off-thread). `navigate_for` and `open_b_for` answer
+            // the others once a folder has opened.
+            | McpCommand::NavigateTo { .. } => unreachable!("answered elsewhere, once done"),
             McpCommand::ReportStatus {
                 pane_id,
                 pane,

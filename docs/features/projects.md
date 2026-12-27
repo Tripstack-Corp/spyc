@@ -513,20 +513,39 @@ detaching from `screen` or `tmux` does. From the agent pane `^d` goes to the tab
 there it's `^a Space d`. Your agents keep working, spyc keeps answering their tools, and notifications
 still arrive. `spyc attach` brings the same spyc back, in this terminal or another, over SSH
 or at another size: `spyc attach NAME` takes a session by the name spyc shows (such as
-`CORIANDER_CLOVE`), and with no name it takes the one running, or lists them and asks which.
+`CORIANDER_CLOVE`), and with no name it takes the one no other terminal has, or lists them and asks which.
 With none running, it says so and what to do. It names `spyc -r` when a saved session's programs
 still run in their jars, as they do after you quit the terminal a spyc not in a jar of its own ran
 in, and when a saved session can start its programs again, as after a reboot; with
-nothing saved, it says to start `spyc`. Asked by name for a session that isn't in the
-background, it says when that one is open in another terminal (`^d` there leaves it running), or
+nothing saved, it says to start `spyc`. Asked by name for a session with nothing running, it says
 that `spyc -r` restores it, also while other sessions run.
+
+You needn't have detached first. When the terminal spyc ran in has gone, a window closed or an SSH
+connection dropped, `spyc attach` takes the session over: its tabs' programs run on untouched, and one
+that ended meanwhile isn't started again.
+
+A session that another terminal has, whether spyc was started there or attached there, stays there:
+`spyc attach` says so and changes nothing, and `spyc attach -d` (`--detach`) takes it, as `^d` there
+would. That terminal goes back to its shell and says that the session went and that
+`spyc attach -d NAME` takes it back. A terminal whose SSH connection hangs, or whose computer sleeps,
+still has its session as far as the machine spyc runs on can tell, so there too it takes `-d`. With no
+name, a session no terminal has comes first, and a line names those open in another terminal and gives
+the command that takes one: on spyc's status line as you arrive, and in your terminal once you detach.
+With `-d` and several, it lists them all and asks. Two of
+one name are listed with their folders and when they were saved.
+
+From a terminal spyc was started in and never detached from, `-d` changes nothing, and says why, when a
+tab runs outside a jar, an archive has changes you haven't written, a copy or other work on files is
+still running, a program hasn't read all of a paste, an editor or a `$` shell has that terminal, that
+spyc is suspended (`fg` it first) or it is an older one that can't be asked. Anything being typed there
+as the session goes isn't kept, and that terminal says so.
+
 Keys you type as it attaches reach spyc once it is ready.
 If an attached session's spyc crashes, or its jar is killed, `spyc attach` gives your terminal
 back, says the session ended and names `spyc -r`, which brings it back with its tabs' programs still
 running.
 For a session that last ran on another machine sharing your home, it says which.
-A session attached somewhere else moves to the terminal you attach from, and the terminal it
-left says so. `spyc attach` needs a terminal: `ssh HOST spyc attach` gives it none, so use
+`spyc attach` needs a terminal: `ssh HOST spyc attach` gives it none, so use
 `ssh -t HOST spyc attach`. Over SSH, `ServerAliveInterval 30` for that host in your `~/.ssh/config` keeps an idle connection from
 being dropped. From inside spyc,
 a pane or a shell spyc started, `spyc attach` refuses, since the session would show inside
@@ -553,6 +572,9 @@ last showed and how it ended aren't kept. `^a R` starts it. So it is with `:upgr
 Changes to an archive you haven't written don't come along either, so with some it asks before
 it detaches (`[y/N]`): answer no, and `:archive write` keeps them. In its own jar spyc keeps them
 through every `^d`, and asks nothing.
+Nor does a copy, a move or other work on files that is still running: it runs in this spyc, and
+would be cut short. It asks about that too; answer no, and detach once it is done. In its own jar
+spyc goes on with it.
 It asks the same way, naming the tab, when a program hasn't read all of a long paste: its
 jar holds what the program's terminal has no room for, and drops it as this spyc goes. Answer
 yes, and spyc gives the program up to 40 seconds to read the rest. A program that reads nothing
@@ -587,7 +609,8 @@ spyc restarts in place: your terminal stays attached, with a line saying so unti
 draws, your tabs come back with their programs untouched, and what `spyc -r` doesn't keep starts
 afresh. In a plain spyc, `:upgrade` is a `^d` whose jar runs the new spyc. Either way it asks
 first when an archive has unwritten changes, or a program input it hasn't read, what you typed into a
-tab still being taken back included, which it would drop.
+tab still being taken back included, which it would drop, or when a copy, a move or other work on
+files is still running, which it would cut short.
 
 If the spyc installed is older than the one running, as after you put an earlier release back,
 `:upgrade` says so and asks before it moves the session to it. Only `y` moves it; any other key
@@ -604,7 +627,7 @@ the one installed where it runs from, and asks whether to upgrade it before you 
 one installed is the older of the two, it says so, and no is the default; otherwise yes,
 the default, is an `:upgrade`. When that spyc can't upgrade (no newer spyc where it runs from,
 a tab outside a jar, a tab just moved there and still being taken back from its jar, an
-archive with unwritten changes, or a program that hasn't read all its input), `spyc attach` says why and attaches to it as it is; `:upgrade`
+archive with unwritten changes, a copy or other work on files still running, or a program that hasn't read all its input), `spyc attach` says why and attaches to it as it is; `:upgrade`
 there refuses for such a tab too, and works once it is back. When that spyc doesn't answer in time, it may be upgrading
 all the same: `spyc attach` says so and leaves without attaching, and `spyc attach NAME` a moment
 later reaches it. When it can't reach the session's spyc while the session runs it, or that spyc
@@ -614,9 +637,9 @@ busy machine too, saying after 20 s that it still does, and `^C` stops the wait.
 leaves without attaching and asks nothing, and `spyc attach NAME` a moment later tries again. The
 same goes once you've said yes and the upgraded spyc hasn't come up. It looks
 again just before it attaches, so a session that starts restarting while you answer its question,
-or while `spyc attach` takes it over from another terminal, is waited for the same way. A
+or while `spyc attach -d` takes it from another terminal, is waited for the same way. A
 session whose spyc is busy in a `$` subshell or your editor still answers, so you can attach
-to it, or take it over, and end the subshell or the editor there. If the
+to it, with `-d` when another terminal has it, and end the subshell or the editor there. If the
 session's spyc ends instead, its new spyc failing to start, `spyc attach` says that `spyc -r`
 brings its tabs back.
 
@@ -631,7 +654,7 @@ calls are answered here again. The only project open
 stays (`^d` detaches all of spyc), and so does one with a tab outside a jar, a tab still
 starting, an editor open, or a program that hasn't read all its input. Where a dropped link to
 [another host](pane.md#tabs-on-a-remote-host) lost some of a tab's input, spyc says so once, and
-the same command again goes ahead.
+the same command again goes ahead. A copy or other work on files that the project started goes on here.
 
 `:attach` lists the other sessions running, each with its projects and whether a terminal is
 attached to it. `:attach project NAME` brings that session's projects into this spyc, beside
@@ -647,7 +670,7 @@ the same command asks again.
 
 `:attach project` is refused while one of its projects is open here
 too, or while it has a tab outside a jar, a tab still starting, an editor open, a program that hasn't
-read all its input, or an archive with unwritten changes (`:archive write` or `:archive discard` there first). When that
+read all its input, a copy or other work on files still running, or an archive with unwritten changes (`:archive write` or `:archive discard` there first). When that
 session's spyc can't confirm that its answer reached yours, it keeps its session, every tab
 still running in it, and says the handover wasn't confirmed; yours takes nothing and says why,
 and `:attach project NAME` can ask again. Until yours has taken the session, `spyc -r` marks it
@@ -668,10 +691,12 @@ the rest.
 starting or being taken back from its jar is ended too, which spyc says on the terminal. The
 programs of a `!` command that joins several (`make && ./run`) aren't asked when your shell is
 bash or zsh: they are killed after that moment. The program of a tab closed just before is waited
-for the same way, by `^d` and `:upgrade` too, and spyc names one it couldn't see end. While
+for the same way, by `^d` and `:upgrade` too, and spyc names one it couldn't see end. They
+ask about a copy, a move or other work on files that is still running too, which would be cut short. While
 something would end, their warning says that `^d` detaches and keeps everything running, when it
 would. `spyc shutdown` does the same
-from outside the session, attached or not: it picks the session as `spyc attach` does, lists
+from outside the session, attached or not. With no name it takes the one session that runs in a jar of its
+own, or asks which when there are several, those open in another terminal among them. It lists
 the tabs and tasks that end with it and the archives whose unwritten changes it would drop, and asks
 first (`-y` doesn't ask, and says afterwards which changes it dropped). An archive changed
 after the question is kept, as [Archives](archives.md) says. Like `spyc attach`, it refuses to run
@@ -711,17 +736,22 @@ afresh.
 ### Attaching over SSH
 
 `ssh -t host spyc attach` reaches a session from another machine: `-t` gives the
-command a terminal. To give a key that can do nothing else, add it to
+command a terminal. When your last connection dropped and the host hasn't noticed yet, its terminal
+still has the session: `ssh -t host spyc attach -d` takes it.
+
+To give a key that can do nothing else, add it to
 `~/.ssh/authorized_keys` on the machine spyc runs on with a forced command, naming spyc by
 its full path, since a forced command may not see the `PATH` your interactive shell sets:
 
 ```
-command="/home/you/.local/bin/spyc attach",restrict,pty,agent-forwarding ssh-ed25519 AAAA… spyc-attach
+command="/home/you/.local/bin/spyc attach -d",restrict,pty,agent-forwarding ssh-ed25519 AAAA… spyc-attach
 ```
 
 `restrict` turns everything off, and `pty` and `agent-forwarding` turn back on what an
 attach needs: a terminal, and your SSH agent for your tabs' `git push`. A login with that
-key attaches to the one session running, or asks which.
+key attaches to the one session running, or asks which. It can add no flag of its own, so the
+command has the `-d`: without it, that login is refused whenever another terminal has the session,
+as one whose connection dropped and hasn't been missed yet does.
 
 On macOS, access to devices on your local network belongs to the app a program was started
 from. A session started from a terminal app keeps that app's permission, so once the app
