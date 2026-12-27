@@ -2,8 +2,9 @@
 
 Part of [Configuring spyc](../../CONFIGURATION.md).
 
-Your settings for one project go in a file of your own, beside the rest of
-spyc's config, never in the project's directory:
+You can give each project settings of its own, such as a colour or the tabs it
+starts with. They go in a file of yours, beside the rest of spyc's config and
+never in the project's own directory:
 
 ```
 ~/.config/spyc/projects/<name>.toml        # $XDG_CONFIG_HOME/spyc/projects/ when that is set
@@ -19,70 +20,95 @@ tabs = ["claude", "zsh"]     # this project's startup tabs
 dir = "#88c0d0"              # tint each project, so a glance says which one
 ```
 
-## Which project a file configures
+A project needs no file, and `Space n` on a directory never makes one.
 
-- **Its `home` names the project:** the directory the project is anchored at, its
-  `PROJECT_HOME`, else its start directory. `~` is your home; anything else must
-  be an absolute path. The file's name doesn't decide which project it is for.
-- **The file's name is the project's name.** `work.toml` calls its project
-  `work` in the status bar, `Space j`, notifications, the terminal title and the
-  `-r` picker. A project with no file is named for its directory, as before.
-- **Two files naming one home:** the first by name applies, and spyc warns,
-  naming both.
-- **A file whose home has gone** (a worktree removed after its merge, say) is
-  skipped quietly. One that doesn't parse, or names no usable home, is warned
-  about in the project it is named after.
-- **A project needs no file.** `Space n` on a directory with none creates
-  nothing.
+## Make or change a project's file
 
-## Making one
+Type `:project config`. spyc opens the file in your editor, as `V` does: in the
+top pane, so the agents below stay in view. It reads the file again when you save
+it.
 
-**`:project config`** opens the project's file in your editor, in the top
-pane as `V` does, so the agents below stay in view. With no file yet, it makes
-`<name>.toml`, named for the project, with its `home` filled in (`~` for your
-home), and the project goes by it from then on; a name another project's file
-has gets `-2`. A file is never written over: one of that name that names this
-project, or no usable home, is opened as it is. Saving it reloads it. (A
-directory called `config` is `:project ./config`.)
+If the project has no file, spyc first makes `<name>.toml`, named for the
+project, with `home` filled in. The project uses it from then on. If another
+project's file has that name, spyc adds `-2` to the name.
 
-## Naming a project
+spyc never writes over a file. If one of that name is already for this project,
+or has no usable `home`, spyc opens it as it is.
 
-**`:project name <name>`** renames the project in view: it renames its file
-to `<name>.toml`, settings and all, or with no file yet makes one under that
-name holding its `home`. The new name shows at once. Spaces are fine
-(`:project name General Work`); a name with a `/`, or starting with `.`,
-isn't. It is refused when another file already has the name, when two files
-name the project (keep one first), and while an editor is open in the
-project, which may hold the file. `:project name` alone says the name.
+For a directory called `config`, type `:project ./config`.
 
-## How it layers
+## Name a project
 
-A project's config is three files, each overriding the one before, per field:
+The file's name is the project's name. `work.toml` calls its project `work` in
+the status bar, `Space j`, notifications, the terminal title and the `-r`
+picker. With no file, a project is named for its directory.
+
+To rename the project in view, type `:project name <name>`. spyc renames its
+file to `<name>.toml` and keeps the settings in it. If there is no file, spyc
+makes one that holds only `home`. The new name shows at once.
+`:project name` alone tells you the name.
+
+A name can have spaces, as in `:project name General Work`. It can't have a `/`
+in it or start with a `.`. spyc also refuses when:
+
+- another file already has the name;
+- two files are for this project. Remove one first.
+
+## While an editor is open
+
+spyc refuses both commands while an editor is open in the project, since it may
+hold the file. Close the editor first. A project with no file can still be named
+then.
+
+## Which project a file is for
+
+The file's `home` decides which project it is for. The file's name doesn't
+decide it. `home` is the directory that is its project home (`PROJECT_HOME`),
+or its start directory if it has none. It must start with `~`, which is your
+home directory, or be an absolute path.
+
+- **Two files with the same `home`:** the first by name applies. spyc warns you
+  and names them.
+- **A `home` that no longer exists,** such as a worktree you removed: spyc
+  skips the file without a word.
+- **A file spyc can't read as TOML, or with no usable `home`:** spyc warns you in
+  the project that has the file's name.
+
+## Which setting wins
+
+A project's settings come from three files. Each file overrides the one before
+it, one setting at a time:
 
 1. `~/.spycrc.toml`, your defaults;
-2. the repo's own `<start dir>/.spycrc.toml`, if it ships one;
-3. the project's file here.
+2. `<start dir>/.spycrc.toml`, if the repo has one;
+3. the project's file.
 
-A repo's `.spycrc.toml` that can't load is skipped whole, with a warning,
-and the other two still apply.
+If spyc can't load the repo's file, it skips all of it and warns you. The other
+two still apply.
 
-Keymap bindings append, so a later file's binding wins its key. Startup tabs
-replace: the last file that lists any is the list, so a project file's tabs
-open in place of a repo's, without the repo's consent prompt. `[[ignore_masks]]`
-add up across the files, so a project file can't turn off a group your
-`~/.spycrc.toml` turned on.
+Three settings work differently:
 
-## Trust
+- **Key bindings** add up. When two files bind one key, the later file wins.
+- **Startup tabs** come from the last file that lists any. When that is the
+  project's file, they open without asking you to approve them.
+- **`[[ignore_masks]]`** add up, so a project's file can't turn off a group that
+  your `~/.spycrc.toml` turned on.
 
-The file is yours, as `~/.spycrc.toml` is, so it is honoured in full:
-executing bindings, `[prompts]`, `[clipboard] command` and startup tabs all
-work from it. The one exception is `codex_mcp`, which reaches every project
-and is read from `~/.spycrc.toml` alone. A repo's `.spycrc.toml` is someone else's text, and those stay
-off there. A `home` key anywhere but here is ignored, with a warning.
+## What the file may set
 
-## When it is read
+The file is yours, so spyc trusts this file as it does `~/.spycrc.toml`. Key
+bindings that run commands, `[prompts]`, `[clipboard] command` and startup tabs
+all work in it. You can set everything here except `codex_mcp`, which affects
+every project and is read from `~/.spycrc.toml` alone.
 
-When a project opens (`Space n`, `spyc -r`), when you edit any file here or
-press `^R`, and when the project moves: `Space P`, `:project <path>`,
-`:project clear`, `gS`, or `-r` restoring it somewhere else read again the
-file that names its new place.
+A repo's `.spycrc.toml` is someone else's text. spyc ignores those bindings,
+prompts and clipboard commands there, and opens its startup tabs only once you
+approve them. spyc also ignores a `home` setting in any other file, and warns
+you.
+
+## When spyc reads it
+
+- When a project opens (`Space n`, `spyc -r`).
+- When you edit any file in `~/.config/spyc/projects/`, or press `^R`.
+- When the project moves to another directory, by `Space P`, `:project <path>`,
+  `:project clear`, `gS` or `-r`. spyc then reads the file for the new place.
