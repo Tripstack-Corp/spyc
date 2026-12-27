@@ -54,9 +54,9 @@ and copies, the right way up.
 | `s` | Says where the file is, since it is on your disk already |
 | `q` | Closes it |
 
-This needs a terminal that can show images. In another, spyc says
-``terminal has no image protocol (use `o` to open externally)`` and opens nothing. `o` does
-that only in this view: in the list it switches a [mask](#ignore-masks--filtering).
+This needs a terminal that can show images. Another shows the picture in coarse blocks of
+colour, and `o` is the way to see it properly. `o` does that only in this view: in the list
+it switches a [mask](#ignore-masks--filtering).
 
 ### Keep the pane in sight
 
@@ -254,6 +254,11 @@ In the inventory view:
 - **`x`** or **`d`** sends the item under the cursor to the graveyard.
 - **`Esc`** goes back to the directory.
 
+After you put a tagged item down, spyc goes on counting its tag. So a `p` with nothing else
+tagged puts nothing, and says `not put: item not found`. Tag the items you want next and
+press `p`: it puts those, and says `item not found` for the old tag. The old tags go when you
+quit spyc.
+
 `p` never replaces a file. It keeps an item in the inventory when:
 
 - a file of that name is there, or another program saves one meanwhile
@@ -348,6 +353,10 @@ them, and `za` the directory at the top of the view.
 **`c` and `M` don't ask before they replace a file.** Copied or moved into a directory, a
 file replaces one of the same name there. If you type the path of a file that exists, spyc
 refuses instead.
+
+A folder copied to where there is one of its name goes into that one. It replaces each file
+that both have, without asking, and leaves the others. `M` on the same disk refuses, unless
+the folder there is empty: `Directory not empty`.
 
 `c` replaces the old file once the new one is whole. A copy that fails, as on a full disk,
 leaves the old file as it was and no part of the new one.
@@ -507,7 +516,8 @@ A **filter** hides what doesn't match for a while. Press `=` and type:
 
 - **`=env`** shows the names that hold `env`, in any case. `=*.rs` is a pattern, `=^2026`
   shows names that start with `2026`, and `$` at the end matches the end of a name. This is
-  how `/` matches too.
+  how `/` matches too. An executable's name ends in `*` here, so `=*.sh` misses the scripts
+  you can run. `=.sh` finds them all.
 - **`=!`** shows your picks only.
 - **`=git`** or **`=g`** shows only what `git status` lists: modified, staged, untracked,
   deleted, renamed and conflicted files, and the directories that hold them. It follows Git
