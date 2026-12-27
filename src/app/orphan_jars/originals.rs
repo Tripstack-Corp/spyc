@@ -6,7 +6,7 @@
 //! as any crash's, but they are the original's, which `spyc -r` takes back
 //! once spyc can write its claim. So the look leaves out every jar the
 //! original's record names. The restore that made the copy notes them
-//! ([`App::leave_an_originals_jars`]); a spyc that has the copy's own record, after
+//! ([`App::leave_what_is_an_originals`]); a spyc that has the copy's own record, after
 //! a `^d`, an `:upgrade` or a crash, knows the original by the program a held
 //! tab of the copy names ([`of_originals`]), so no record says more.
 //!
@@ -25,14 +25,17 @@ use super::same_jar;
 impl App {
     /// The restore of `session` is a copy, as `taken` says: while its claim is
     /// another spyc's, or can't be made, no record names a spyc to ask of its
-    /// jars.
-    pub(in crate::app) fn leave_an_originals_jars(
+    /// jars. Its codex tabs' conversations stay its own in any copy.
+    pub(in crate::app) fn leave_what_is_an_originals(
         &mut self,
         session: &Manifest,
         taken: Option<Taken>,
     ) {
         if matches!(taken, Some(Taken::Claimed | Taken::Unclaimed)) {
             self.refused_the_jars_of(session);
+        }
+        if taken.is_some() || session.saved_elsewhere() {
+            self.leave_an_originals_conversations(session);
         }
     }
 

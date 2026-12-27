@@ -343,6 +343,9 @@ pub struct TabInfo {
     /// The program a restart of this tab found ended: what it left running is
     /// looked for once the tab has started again.
     pub last_program: Option<crate::pane::earlier::LastProgram>,
+    /// A restore counts its agent among those started fresh if this start
+    /// starts its program (`app::session_restore::unlearned`). Never saved.
+    pub counts_if_started: bool,
 }
 
 impl TabInfo {
@@ -471,6 +474,7 @@ impl TabInfo {
             fg_job: false,
             when_started: Vec::new(),
             last_program: None,
+            counts_if_started: false,
         }
     }
 

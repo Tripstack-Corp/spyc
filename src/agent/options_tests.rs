@@ -363,13 +363,27 @@ fn a_fresh_start_names_no_conversation() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// A save, and a restore of zot's own tab, keep the name of its session.
+/// A save, and a restore of zot's own tab, keep the session its command names.
+/// One that names none starts fresh, and says so if zot keeps a conversation.
 #[test]
-fn zots_own_tab_keeps_the_name_of_its_session() {
-    let line = "zot -s chatty-lake --model x";
-    assert_eq!(resume::command_without_zot_resume(line), line);
-    let plan = reconstruct_saved_tab(&tab(line, false), std::path::Path::new("/tmp"), None);
-    assert!(plan.command.starts_with(line), "{}", plan.command);
+fn zots_own_tab_keeps_the_session_it_names_and_starts_fresh_without() {
+    for (line, unknown) in [
+        ("zot -s chatty-lake --model x", false),
+        ("zot --session a.jsonl --model x", false),
+        ("zot --session=a.jsonl", false),
+        ("zot --continuous", false),
+        ("zot --no-session", false),
+        ("zot sessions", false),
+        ("zot", true),
+        ("zot --model x", true),
+        ("zot --system-prompt -s", true),
+    ] {
+        assert_eq!(resume::command_without_zot_resume(line), line);
+        let plan = reconstruct_saved_tab(&tab(line, false), std::path::Path::new("/tmp"), None);
+        assert_eq!(plan.command, line);
+        let said = matches!(plan.resume, crate::agent::ResumeAction::Unlearned);
+        assert_eq!(said, unknown, "{line}");
+    }
 }
 
 /// What `agent`'s list says `option` takes, once for each time it names it.

@@ -353,13 +353,12 @@ Multiple tabs, each running an independent pty:
   agent's tab comes back in its conversation, the one a session save records
   for it and `spyc -r` would resume, so `^a R` is also how a running agent
   picks up an update: claude is handed it with `/resume`, and codex, agy and
-  zot by their own resume. A conversation an earlier tab runs is never taken,
-  except by zot, which picks up its newest in the directory as `spyc -r`
-  does. The tab keeps its scope claims while it resumes. A tab with no
-  conversation yet starts fresh and says so, as does a codex tab whose
-  conversation spyc never learned, since codex's last one may be another
-  tab's. A shell running an agent restarts as its shell. Scrollback starts
-  fresh
+  zot by their own resume. A conversation an earlier tab runs is never taken.
+  The tab keeps its scope claims while it resumes. A tab with no
+  conversation yet starts fresh and says so, as does a codex or zot tab whose
+  conversation spyc never learned, since the last one in the directory may be
+  another tab's: `/resume` in codex or `/sessions` in zot goes back to one. A
+  shell running an agent restarts as its shell. Scrollback starts fresh
 - **^a F** fork the active tab — its conversation carries on in a new tab as a
   branch, and the original stays where it was. claude branches with
   `--resume <id> --fork-session` and codex with `codex fork <id>`: a new
@@ -440,8 +439,9 @@ does then depends on the program the tab had before:
   ended.
 - **Nothing names it:** `^a R` never starts the tab, even if the program has
   ended, and the tab's screen says it can't be restarted. That is a tab
-  restored from a save that names no program (unless spyc noted that the start
-  the save caught got no further, when `spyc -r` starts it), or one whose jar, not the one its
+  restored from a save that names no program (unless spyc noted that the
+  start had begun nothing, as while a slow `spyc-jar` kept it waiting: then
+  `spyc -r` starts the tab, and after an `:upgrade` `^a R` does), or one whose jar, not the one its
   session recorded, still ran as `spyc -r` began and had gone before spyc could
   take it back. The way out is `^a x`, which closes the tab, then `^a c` with
   the same command.

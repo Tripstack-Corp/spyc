@@ -8,10 +8,10 @@ use super::*;
 use rustix::process::Signal;
 
 const PUT: &str = "copy.begun";
-const UNDO: &str = "restore.halfway";
+pub const UNDO: &str = "restore.halfway";
 const CUT_SHORT: &str = "is still running and would be cut short";
 
-fn names(dir: &Path) -> Vec<String> {
+pub fn names(dir: &Path) -> Vec<String> {
     let there = std::fs::read_dir(dir).into_iter().flatten();
     let mut names: Vec<_> = there
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -25,7 +25,7 @@ const ENDS: [Option<Signal>; 3] = [Some(Signal::HUP), Some(Signal::TERM), None];
 
 /// End `spyc`, and wait until it is at it: it has given its terminal back, or has
 /// gone, its second over before the terminal had taken that.
-fn end(spyc: &mut Attached, how: Option<Signal>) {
+pub fn end(spyc: &mut Attached, how: Option<Signal>) {
     if let Some(signal) = how {
         send_signal(spyc.child.process_id().expect("its pid"), signal);
     } else {
@@ -89,7 +89,7 @@ fn small(n: usize) -> String {
 }
 
 /// `big.txt`, or a folder `many` of small files.
-fn thing(dirs: &Dirs, many: bool) -> PathBuf {
+pub fn thing(dirs: &Dirs, many: bool) -> PathBuf {
     if !many {
         too_big(dirs);
         return dirs.project.join("big.txt");
@@ -112,7 +112,7 @@ fn is_whole(at: &Path, many: bool, len: u64) -> bool {
 }
 
 /// `at` goes to the graveyard.
-fn removed(dirs: &Dirs, at: &Path) {
+pub fn removed(dirs: &Dirs, at: &Path) {
     let mut spyc = Attached::start_program(dirs, Path::new(SPYC), &[], &[]);
     spyc.wait_drawn(&dirs.mark());
     // The only thing there, so the cursor is on it.
