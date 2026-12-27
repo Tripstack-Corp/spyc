@@ -1,8 +1,8 @@
 //! A start as it lands: the stand-in it takes the place of, and the tab's
 //! state for the pane that does.
 
-use crate::app::Pane;
 use crate::app::session_restore::resumes;
+use crate::app::{Pane, project_move};
 use crate::pane::jar;
 use crate::pane::tabs::{AsGiven, TabInfo};
 
@@ -61,5 +61,8 @@ pub(super) fn settle_landed_tab(
             .launch_environment()
             .and_then(|env| crate::agent::codex_home::from_launch(&env, &info.cwd));
     }
-    resumes::settle(info, pane, started, retake)
+    let said = resumes::settle(info, pane, started, retake);
+    project_move::land_carried_status(info, pane.adopted());
+    project_move::land_carried_session(info, pane.adopted());
+    said
 }

@@ -859,8 +859,6 @@ impl App {
         if let Some(said) = settle_landed_tab(&mut entry.info, &pane, started, retake) {
             self.state.flash_error(said);
         }
-        super::project_move::land_carried_status(&mut entry.info, adopted);
-        super::project_move::land_carried_session(&mut entry.info, adopted);
         let mut pane = pane;
         // SPYC-TRAP(jar-unreached-exit): nothing else says that this jar ended.
         pane.host.watch_unreached_jar(exit_wake);
