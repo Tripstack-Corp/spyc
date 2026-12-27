@@ -331,8 +331,12 @@ Multiple tabs, each running an independent pty:
   exited tab has started again, the flash names what its last program left
   running, each by its pid and command (a server put in the background, say),
   and leaves it running. It names only what spyc can tie to that program, by
-  the variable that names the tab's jar in its environment: macOS hides the
-  environment of its own programs (`sh`, `sleep`), so those aren't named. An
+  the variable that names the tab's jar in its environment. So a program whose
+  environment spyc can't read isn't named: macOS hides that of its own programs
+  (`sh`, `sleep`), and Linux that of another user's and of one that guards its
+  memory. Nor is one that changed that variable or went into a session of its
+  own, as a daemon does, and nothing is named if the last program ended before
+  spyc could tell which process it was. An
   agent's tab comes back in its conversation, the one a session save records
   for it and `spyc -r` would resume, so `^a R` is also how a running agent
   picks up an update: claude is handed it with `/resume`, and codex, agy and
