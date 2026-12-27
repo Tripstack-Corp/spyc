@@ -13,6 +13,8 @@ use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+mod checker;
+mod checker_model;
 mod earlier;
 mod ended_elsewhere;
 mod exited;
