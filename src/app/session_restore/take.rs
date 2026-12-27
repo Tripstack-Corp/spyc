@@ -212,18 +212,6 @@ impl App {
             .collect()
     }
 
-    /// Whether a running spyc's saved session names a task of `read`'s: that
-    /// spyc keeps it for a later restore, or has it, and only the jar, asked
-    /// now, tells which (`less_what_others_have`).
-    pub(in crate::app) fn another_names_a_task_of(read: &Manifest) -> bool {
-        let jars: HashSet<&Path> = (read.tasks.iter())
-            .map(|t| t.jar_socket.as_path())
-            .collect();
-        !jars.is_empty()
-            && (running_beside(read).iter().flat_map(|m| &m.tasks))
-                .any(|t| jars.contains(t.jar_socket.as_path()))
-    }
-
     /// Make the record of a session this spyc won the claim on its own: this
     /// table's, with this spyc's pid and start, saved at once, and its jars'
     /// tokens, those its spyc's table keeps (`take_over_token` leaves

@@ -107,6 +107,12 @@ pub fn spyc_r_held_at_read(world: &World, pauses: &Path) -> Spyc {
     )
 }
 
+/// [`spyc_r_held_at_read`], and the FIFO that holds it.
+pub fn spyc_r_held(world: &World) -> (Spyc, PathBuf) {
+    let (pauses, fifo) = read_fifo(world);
+    (spyc_r_held_at_read(world, &pauses), fifo)
+}
+
 /// A session whose spyc has gone, picked in two `-r` spycs: X stands with
 /// it read while Y restores it, starting its programs and taking its file.
 /// Let go, X restores only a copy: the session's file stays Y's, no program

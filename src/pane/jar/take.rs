@@ -20,11 +20,14 @@
 //! the jar hasn't read the close yet.
 //!
 //! A restore that finds a jar whose program the quit before it ended starts the
-//! tab again once that jar has gone (`quit_ended`, #2480).
+//! tab again once that jar has gone (`quit_ended`, #2480). So does one that
+//! meets a jar as it ends, another spyc having ended its program (`ending`,
+//! #2522).
 //!
 //! A restart of a tab whose jar runs ends the program there first: that is
 //! `end_held`'s.
 
+mod ending;
 mod givers;
 mod no_jar;
 use givers::took_over_from_pid;
@@ -640,11 +643,14 @@ fn back_or_left(
             watch.is_none_or(Watch::wanted),
             "the tab closed while its jar was taken back"
         );
-        asked = Some(Instant::now());
+        // Every state but `Live` ends the loop, so an earlier look found it live.
+        let was_live = asked.replace(Instant::now()).is_some();
         match socket_state(socket) {
             SocketState::Stale | SocketState::Missing => {
-                return Ok(super::unreached(socket, spec.adopt_process)
-                    .map(|jar| unreached_tab(socket, jar, size)));
+                if was_live && ending::comes_back(socket, spec.adopt_process, watch, &mut say) {
+                    continue;
+                }
+                return Ok(unreached_tab(socket, spec.adopt_process, size));
             }
             SocketState::Unknown => {
                 return Ok(Some(link::detached(socket, &cant_tell(socket), size)));
@@ -653,6 +659,8 @@ fn back_or_left(
         }
         match try_once(spec, socket, size, &mut known) {
             Try::Taken(jarred) => return Ok(Some(*jarred)),
+            // Its token goes once its jar has: the next look finds that out.
+            Try::NoToken if ending::lets_go(socket) => say(ending::says(spec, socket).into()),
             Try::NoToken => return Ok(Some(no_token(socket, spec, size))),
             Try::Untrusted(why) => return Ok(Some(untrusted_tab(socket, &why, size))),
             Try::Refused(why) => return Ok(Some(refused_tab(socket, &why, size))),
@@ -717,10 +725,7 @@ fn back_or_left(
             },
             Try::Silent(why) => {
                 this_since = this_since_after(this_since, Heard::Nothing, Instant::now());
-                say(format!(
-                    "Its jar hasn't answered ({why}). It still runs, and this tab is taken back \
-                     once it does."
-                ));
+                say(ending::silent(spec, socket, &why));
             }
         }
     }
@@ -772,9 +777,11 @@ fn met_tab(socket: &Path, met: UnknownKind, size: (u16, u16)) -> Jarred {
     link::detached(socket, &link::met_screen(met), size)
 }
 
-/// A detached tab whose jar `jar` runs but can't be reached at `socket`:
-/// nothing started, and `^a R` takes it back once it can be.
-fn unreached_tab(socket: &Path, jar: JarProcess, size: (u16, u16)) -> Jarred {
+/// A detached tab whose jar `process` runs but can't be reached at `socket`:
+/// nothing started, and `^a R` takes it back once it can be. `None` for a jar
+/// that has gone.
+fn unreached_tab(socket: &Path, process: Option<JarProcess>, size: (u16, u16)) -> Option<Jarred> {
+    let jar = super::unreached(socket, process)?;
     let why = format!(
         "This tab's jar still runs (pid {}), but can't be reached: its socket at {} and its \
          lock file are gone, as a logout and a login within a minute leave them. Its program \
@@ -783,11 +790,11 @@ fn unreached_tab(socket: &Path, jar: JarProcess, size: (u16, u16)) -> Jarred {
         jar.pid,
         socket.display()
     );
-    Jarred {
+    Some(Jarred {
         process: Some(jar),
         unreached: true,
         ..link::detached(socket, &why, size)
-    }
+    })
 }
 
 /// A detached tab's screen when another spyc owns its jar.

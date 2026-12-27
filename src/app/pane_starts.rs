@@ -48,6 +48,7 @@ mod far;
 mod held;
 mod in_flight;
 mod left;
+mod left_running;
 mod still_there;
 mod store_wait;
 mod taking;
@@ -738,9 +739,11 @@ impl App {
 
     /// Put each landed pane in its tab's place. Whether any landed.
     pub(crate) fn apply_pane_starts(&mut self) -> bool {
+        let left = self.runtime.left_running.drain();
+        let said = self.say_what_was_left(left);
         let landed = self.runtime.pane_starts.drain();
         if landed.is_empty() {
-            return false;
+            return said;
         }
         let tabs: Vec<String> = landed.iter().map(|start| start.tab.clone()).collect();
         for start in landed {
@@ -835,6 +838,7 @@ impl App {
             && !pane.adopted()
             && (entry.info.far.is_none() || pane.jarred());
         let notes = std::mem::take(&mut entry.info.when_started);
+        let last = entry.info.last_program.take().filter(|_| ran);
         let adopted = pane.adopted();
         if adopted {
             self.state.note_event(&format!(
@@ -856,10 +860,13 @@ impl App {
         }
         let stand_in = std::mem::replace(&mut entry.pane, pane);
         stand_in.shutdown_detached(END_WAIT, A_CLOSED_TAB.into(), self.closes());
-        self.runtime.jar_takes += u64::from(adopted);
+        self.runtime.autosave.jar_takes += u64::from(adopted);
         self.view.needs_full_repaint = true;
         for (note, flash) in notes.into_iter().filter(|_| ran) {
             if flash {
+                if let Some(last) = last.clone() {
+                    self.look_for_what_it_left(last, &tab, &note);
+                }
                 self.state.flash_info(note);
             } else {
                 self.state.note_event(&note);

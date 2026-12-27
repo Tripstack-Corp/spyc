@@ -11,6 +11,8 @@ use crate::state::sessions::{ClosedProject, Judged, Manifest, SavedTab, SavedTas
 use super::same_jar;
 use crate::app::App;
 use crate::app::state::restore::DeferredTab;
+use crate::pane::jar::place::tokens_of;
+use crate::pane::jar::start_mark::{self, AskedMarks};
 
 /// Why session info lists a tab or a task a restore here kept.
 const KEPT: &str = "its jar didn't answer: kept for a later restore, which takes it back";
@@ -170,6 +172,23 @@ impl App {
             .any(|tab| self.keeps_for_a_later_restore(tab))
             || !self.runtime.orphan_jars.kept_tasks.is_empty();
         (kept || leaves_some) && self.autosave_now()
+    }
+
+    /// Mark the jars of `session` this spyc's before they are asked (#2360).
+    pub(in crate::app) fn mark_the_jars_of(&self, session: &Manifest) -> AskedMarks {
+        let place = self.runtime.jar_place.as_ref();
+        tokens_of(place).map_or_else(AskedMarks::default, |dir| {
+            start_mark::mark_asked(&dir, session.jar_sockets())
+        })
+    }
+
+    /// A restore is made: the `marks` of the jars this spyc has now or keeps
+    /// stay for the save that lists them, which may have been made, and the
+    /// others go.
+    pub(in crate::app) fn settle_the_marks(&self, marks: AskedMarks) {
+        let mut has = self.held_jar_sockets();
+        has.extend(self.runtime.orphan_jars.kept.iter().cloned());
+        marks.settle(|jar| has.iter().any(|h| same_jar(h, jar)));
     }
 
     /// Whether this spyc holds each of the jars at `asked`, as another

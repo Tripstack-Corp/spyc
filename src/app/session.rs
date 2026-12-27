@@ -357,7 +357,7 @@ impl App {
         self.state.scope_registry.hash(&mut h);
         self.hash_saved_tasks(&mut h);
         // A take-back's mark goes only with a save that lists its jar (#1793).
-        self.runtime.jar_takes.hash(&mut h);
+        self.runtime.autosave.jar_takes.hash(&mut h);
         for closed in &self.state.closed_projects {
             closed.project.anchor().hash(&mut h);
             closed.closed_secs.hash(&mut h);

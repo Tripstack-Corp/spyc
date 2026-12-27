@@ -88,6 +88,8 @@ mod restart;
 #[path = "handover_faults/foreground.rs"]
 mod foreground;
 
+#[path = "handover_faults/about_to_keep.rs"]
+mod about_to_keep;
 #[path = "handover_faults/kept_for_later.rs"]
 mod kept_for_later;
 

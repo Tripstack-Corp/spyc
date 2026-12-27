@@ -1465,10 +1465,10 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/pane/jar/start_mark.rs",
-        "mark",
-        "marks a jar's start, or its take-back, beside its token: no session, token or socket, \
-         and a mark names its spyc only while that spyc runs; what else it says is of a start a \
-         save has yet to list",
+        "mark_held",
+        "marks a jar's start, its take-back or a restore's asking of it, or puts back the mark \
+         one of those replaced, beside its token: no session, token or socket, and a mark names \
+         its spyc only while that spyc runs; what else it says is of a start a save has yet to list",
     ),
     (
         "src/pane/jar/start_mark.rs",
@@ -1485,7 +1485,7 @@ pub(super) const NOT_HANDOVER: &[(&str, &str, &str)] = &[
     ),
     (
         "src/pane/jar/start_token.rs",
-        "alone_at",
+        "now_at",
         "makes the empty lock file one start of a tab's jar at a time holds, which no spyc reads \
          to find or take a session",
     ),

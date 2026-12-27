@@ -83,6 +83,7 @@ const SOURCES: &[&str] = &[
     ".owner_label",
     "o.project",
     "proc_group::commands(",
+    "proc_group::left_running(",
     ".as_given(",
 ];
 
