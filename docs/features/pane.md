@@ -693,7 +693,8 @@ offers it with the [jars that no spyc owns](#jars-that-no-spyc-owns).
   its work. It does the same for a tab that had ended before the crash. After
   `spyc attach` such a tab stays ended.
 - What you type or paste while spyc takes a tab back reaches the program once the tab is
-  back. `^d` and `:upgrade` ask first, since it would be lost.
+  back. `^d` and `:upgrade` ask first, since it would be lost. If the program you pasted
+  lines at has ended by then, [the lines wait](#paste-lines-into-a-shell) for its shell.
 - If spyc can't tell whether the program read the last thing you sent, it doesn't send
   it twice. It says how much may be missing.
 - For a few seconds at most, your keys may wait until the jar says which program asked

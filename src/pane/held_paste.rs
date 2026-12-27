@@ -28,8 +28,15 @@
 //! shell's first asking can be for such a command, over at once, and lines sent
 //! then would go to that command, or be read at the next prompt as typed.
 //!
-//! Who asked, and that the user let the tab's pastes in, goes on to the pane
-//! that takes the tab back ([`Knew`]).
+//! A paste can wait for something else, the jar's replay above all, and by then
+//! another program is in front. So a held paste remembers who it was pasted at
+//! ([`Job`]): it goes as it is only to that one, still in front. Any other holds
+//! it as a shell's lines, and so does not knowing who that was: whoever is seen
+//! first after it may have come since. Lines pasted at a shell never go to what
+//! it runs meanwhile, whatever that asks.
+//!
+//! Who asked, who was in front, and that the user let the tab's pastes in, goes
+//! on to the pane that takes the tab back ([`Knew`]).
 
 use std::fmt;
 
@@ -39,6 +46,7 @@ use super::pty_host::ProgramEnd;
 use super::runs_input::{runs_a_shell_here, runs_its_input};
 use super::send::Held;
 use super::who_asked::WhoAsked;
+use crate::proc_group::{Read, Start};
 
 /// What a tab still starting says of what is typed at it.
 const DROPPED: &str =
@@ -54,8 +62,26 @@ const ENDED: &str = "not pasted: the program ended before it asked for pastes to
 pub(super) struct Knew {
     /// Who has asked for marks.
     who: WhoAsked,
+    /// Who was in front as the pane before this one was let go.
+    front: Option<Job>,
     /// The user has said to send its pastes as they are.
     allowed: bool,
+}
+
+/// A process group that was in front, told from a later one of its number by
+/// when its leader started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Job {
+    group: u32,
+    started: Read,
+}
+
+impl Job {
+    /// `None` when its leader has gone or its start can't be read.
+    fn of(group: u32) -> Option<Self> {
+        let started = start_of_group(group);
+        matches!(started.start, Start::At(_)).then_some(Self { group, started })
+    }
 }
 
 /// What a pane knows of the pastes it may hold.
@@ -88,7 +114,9 @@ impl LinesHeld {
         use crossterm::event::KeyEventKind;
         match held {
             Held::Key(key) => self.keys += usize::from(key.kind != KeyEventKind::Release),
-            Held::Paste(text) | Held::Lines(text) => self.lines += lines_of(text.as_bytes()),
+            Held::Paste(text, _) | Held::Lines(text, _) => {
+                self.lines += lines_of(text.as_bytes());
+            }
             Held::Bytes(bytes) | Held::Pipe(bytes) => {
                 // A key sent as its byte, or what a file or a chord sends.
                 if bytes.len() > 1 && bytes.contains(&b'\n') {
@@ -133,6 +161,22 @@ fn group_runs(group: u32) -> bool {
     !GONE.with(|gone| gone.borrow().contains(&group))
 }
 
+#[cfg(not(test))]
+use crate::proc_group::read_of as start_of_group;
+
+/// A test's groups start as it says; any other is a process, read as one.
+#[cfg(test)]
+fn start_of_group(group: u32) -> Read {
+    let said = STARTS.with(|starts| starts.borrow().get(&group).copied());
+    said.map_or_else(
+        || crate::proc_group::read_of(group),
+        |secs| Read {
+            start: Start::At(secs),
+            exact: crate::proc_group::Exact::NONE,
+        },
+    )
+}
+
 #[cfg(test)]
 thread_local! {
     pub(super) static GONE: std::cell::RefCell<Vec<u32>> =
@@ -158,6 +202,32 @@ impl Pane {
             && !self.user_lets_in()
             && !self.takes_a_paste()
             && text.contains(['\n', '\r'])
+    }
+
+    /// Who is in front now, if the terminal says and it can be told from a later
+    /// one.
+    fn in_front(&self) -> Option<Job> {
+        self.foreground_pgrp().and_then(Job::of)
+    }
+
+    /// Who a paste made now is for: who is in front, or, until the jar has said,
+    /// who was as the pane before this one was let go. Still in front once the
+    /// jar has, that one was all along.
+    pub(super) fn pasted_at(&self) -> Option<Job> {
+        match self.foreground_pgrp() {
+            Some(group) => Job::of(group),
+            None => self.pastes.knew.front,
+        }
+    }
+
+    /// Whether the held paste `text` goes as things are: whom it was pasted at
+    /// is still in front and would get it at once.
+    fn paste_may_go(&self, text: &str, at: Option<Job>) -> bool {
+        let runs_nothing = !text.contains(['\n', '\r']);
+        !self.pastes.guarded
+            || self.user_lets_in()
+            || runs_nothing
+            || (!self.would_run(text) && at.is_some() && at == self.in_front())
     }
 
     /// Whether who is in front takes a paste as text: at a prompt with its marks
@@ -221,40 +291,47 @@ impl Pane {
     /// What this pane knows for the pane that takes its place.
     pub(super) fn knew(&mut self) -> Knew {
         self.look_who_asked();
+        self.pastes.knew.front = self.pasted_at();
         self.pastes.knew.clone()
     }
 
     /// Take over what the pane this one replaces knew: the program is the same.
     pub(super) fn know(&mut self, earlier: Knew) {
         self.pastes.knew.who.take_over(earlier.who);
+        self.pastes.knew.front = earlier.front.or(self.pastes.knew.front);
         self.pastes.knew.allowed |= earlier.allowed;
     }
 
     /// Whether lines that waited go in now: the marks are on, for the shell the
-    /// lines were pasted at rather than what was typed ahead of them.
-    fn lines_may_go(&self) -> bool {
+    /// lines were pasted at rather than what was typed ahead of them or what it
+    /// ran since.
+    fn lines_may_go(&self, at: Option<Job>) -> bool {
         let who = &self.pastes.knew.who;
-        self.bracketed_paste_enabled() && who.at_its_prompt() && !who.was_typed_ahead()
+        self.bracketed_paste_enabled()
+            && who.at_its_prompt()
+            && !who.was_typed_ahead()
+            && !who.is_behind_another(at.map(|job| job.group))
     }
 
     /// Whether `held` is a paste that waits for marks.
     pub(super) fn waits_for_marks(&self, held: &Held) -> bool {
         match held {
-            Held::Paste(text) => self.would_run(text),
-            Held::Lines(_) => !self.user_lets_in() && !self.lines_may_go(),
+            Held::Paste(text, at) => !self.paste_may_go(text, *at),
+            Held::Lines(_, at) => !self.user_lets_in() && !self.lines_may_go(*at),
             _ => false,
         }
     }
 
-    /// Have each paste held for another reason that would run now wait for the
-    /// marks to be on, whoever asks for them meanwhile.
+    /// Have each paste held for another reason that would run now, or that was
+    /// for another program, wait for the marks to be on, whoever asks for them
+    /// meanwhile.
     pub(super) fn keep_what_would_run(&mut self) {
         let mut all = std::mem::take(&mut self.held_input.0);
         for held in &mut all {
-            if let Held::Paste(text) = held
-                && self.would_run(text)
+            if let Held::Paste(text, at) = held
+                && !self.paste_may_go(text, *at)
             {
-                *held = Held::Lines(std::mem::take(text));
+                *held = Held::Lines(std::mem::take(text), *at);
             }
         }
         self.held_input.0 = all;
@@ -314,7 +391,7 @@ impl Pane {
 
     /// Whether this pane holds a paste its program hasn't been sent.
     pub fn holds_a_paste(&self) -> bool {
-        (self.held_input.0.iter()).any(|held| matches!(held, Held::Paste(_) | Held::Lines(_)))
+        (self.held_input.0.iter()).any(|h| matches!(h, Held::Paste(..) | Held::Lines(..)))
     }
 
     /// Send the lines held as they are, and this program's pastes from now on:
@@ -355,8 +432,19 @@ impl Pane {
 
 #[cfg(test)]
 mod tests {
-    use super::{Held, LinesHeld, lines_of};
+    use super::{Held, Job, LinesHeld, lines_of};
     use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+
+    /// A process is itself, whenever it is read, and one that has gone is
+    /// nobody, so never the same as another.
+    #[test]
+    fn a_job_is_told_by_its_leaders_start() {
+        let me = Job::of(std::process::id());
+        assert!(me.is_some());
+        assert_eq!(me, Job::of(std::process::id()));
+        assert_ne!(me, Job::of(std::os::unix::process::parent_id()));
+        assert_eq!(Job::of(u32::MAX), None);
+    }
 
     #[test]
     fn lines_are_counted_however_they_end() {
@@ -385,7 +473,7 @@ mod tests {
         };
         let mut all = LinesHeld { lines: 0, keys: 0 };
         for held in [
-            Held::Paste("one\ntwo\n".into()),
+            Held::Paste("one\ntwo\n".into(), None),
             key(KeyEventKind::Press),
             key(KeyEventKind::Release),
             Held::Bytes(b"\n".to_vec()),

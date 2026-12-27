@@ -16,7 +16,7 @@
 //! [`super::held_paste`]). What is sent to a tab still starting is dropped, and
 //! said to be.
 
-use super::held_paste::Knew;
+use super::held_paste::{Job, Knew};
 use super::{Pane, input, preview_bytes};
 
 /// What a tab holds: one taken back while its jar's answer is awaited, or any
@@ -24,10 +24,12 @@ use super::{Pane, input, preview_bytes};
 pub(super) enum Held {
     Key(crossterm::event::KeyEvent),
     Bytes(Vec<u8>),
-    /// A paste's text, marked by the program's mode as it goes.
-    Paste(String),
-    /// A paste's text that would run by itself: it goes once the marks are on.
-    Lines(String),
+    /// A paste's text, marked by the program's mode as it goes, and who it was
+    /// pasted at, if known.
+    Paste(String, Option<Job>),
+    /// The same of a text that would run by itself: it goes once the marks are
+    /// on.
+    Lines(String, Option<Job>),
     /// A confirmed file-pipe's payload.
     Pipe(Vec<u8>),
     /// Something a starting tab dropped here, for its pane to say so.
@@ -46,7 +48,7 @@ impl HeldInput {
         let len = |held: &Held| match held {
             Held::Key(_) => 1,
             Held::Bytes(bytes) | Held::Pipe(bytes) => bytes.len(),
-            Held::Paste(text) | Held::Lines(text) => text.len(),
+            Held::Paste(text, _) | Held::Lines(text, _) => text.len(),
             Held::Dropped => 0,
         };
         self.0.iter().map(len).sum()
@@ -96,11 +98,11 @@ impl Pane {
         self.look_who_asked();
         let replayed = self.host.replay_ended();
         if replayed && self.would_run(text) {
-            self.hold(Held::Lines(text.to_owned()));
+            self.hold(Held::Lines(text.to_owned(), self.pasted_at()));
             return Ok(());
         }
         if self.holding() || !replayed {
-            self.hold(Held::Paste(text.to_owned()));
+            self.hold(Held::Paste(text.to_owned(), self.pasted_at()));
             return Ok(());
         }
         self.send_paste_now(text, self.marks_a_paste())
@@ -278,10 +280,10 @@ impl Pane {
             let sent = match held {
                 Held::Key(key) => self.send_key_now(key),
                 Held::Bytes(bytes) => self.send_bytes_now(&bytes),
-                Held::Paste(text) => self.send_paste_now(&text, self.marks_a_paste()),
+                Held::Paste(text, _) => self.send_paste_now(&text, self.marks_a_paste()),
                 // The marks were on just now, or the user sends them as the
                 // mode has it: a mode read again could be off by now.
-                Held::Lines(text) => {
+                Held::Lines(text, _) => {
                     let marked = !self.user_lets_in() || self.marks_a_paste();
                     self.send_paste_now(&text, marked)
                 }

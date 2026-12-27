@@ -342,6 +342,15 @@ asks doesn't answer for it. An asking seen only once it is over lets in what its
 the group, until something is sent to that group with the marks on: a wrong hold
 costs a chord, a wrong send runs commands.
 
+A paste can also wait for the jar's replay, and another program is in front by
+the time it goes. So it keeps who it was pasted at, by process group and the
+start of its leader, and goes without marks only to that one, if it is still in
+front and would get a new paste at once. In every other case its lines wait as a
+shell's do, also when nobody can say who was in front: the first program named
+after it may be newer. Until the jar has named one, that is whoever was in front
+as the pane before let go. Lines pasted at a shell wait while something it ran is
+in front, marks or not.
+
 What the pane knows of that, and that the user let the pastes in, is handed on
 with the held input when its tab is taken back; another spyc that takes the jar
 knows what the jar's snapshot and replay show and who is in front. Any other

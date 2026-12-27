@@ -166,6 +166,19 @@ impl WhoAsked {
         self.pile.len() > 1 && self.pile[0].asks > 0 && self.is_behind(0)
     }
 
+    /// Whether the shell `group`, the tab's own if not known, waits below what is
+    /// in front: what it ran has its place meanwhile.
+    pub(super) fn is_behind_another(&self, group: Option<u32>) -> bool {
+        let at = match group {
+            Some(group) => self.pile.iter().position(|seen| seen.group == group),
+            None => Some(0),
+        };
+        at.is_some_and(|at| {
+            let shell = |seen: &Seen| seen.let_in || (self.a_shell && at == 0);
+            at + 1 < self.pile.len() && shell(&self.pile[at])
+        })
+    }
+
     /// `lines` line ends, or none, are sent to `group`, with the marks on or
     /// off.
     pub(super) fn sent(&mut self, group: Option<u32>, lines: u32, on: bool) {

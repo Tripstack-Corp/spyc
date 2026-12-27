@@ -23,6 +23,11 @@ const OFF: &str = "\x1b[?2004l";
 const LINES: &str = "one\ntwo\n";
 const MARKED: &str = "\x1b[200~one\ntwo\n\x1b[201~";
 
+/// Each group was started, at a time of its own.
+fn started() {
+    STARTS.with(|s| s.borrow_mut().extend([(SHELL, 1), (JOB, 2), (LATER, 3)]));
+}
+
 struct Tab {
     jar: FakeJar,
     pane: Pane,
@@ -36,6 +41,7 @@ impl Tab {
 
     /// One whose jar replays its first `replayed` bytes.
     fn taken_back(command: &str, replayed: usize) -> Self {
+        started();
         let (jar, host) = host_in_fake_jar_at(SHELL, replayed as u64);
         let mut pane = Pane::adopt(host, PaneEngine::new(24, 80, 100), Arc::new(|| {}));
         pane.guard_pastes(command);
@@ -484,7 +490,7 @@ fn pasted_before_the_end(
     front: Option<u32>,
     knew: Option<super::send::HeldInput>,
 ) -> Tab {
-    STARTS.with(|s| s.borrow_mut().extend([(SHELL, 1), (JOB, 2), (LATER, 3)]));
+    started();
     let (mut jar, host) = host_in_fake_jar_at(SHELL, replay.len() as u64);
     let sink = host.snapshot_sink().expect("a jar has a snapshot sink");
     let note = sink.hold_replay_note();
@@ -592,6 +598,21 @@ fn lines_pasted_at_a_shell_arent_for_what_it_runs_next() {
         tab.prints(OFF);
         waits_for_the_shells_prompt(tab, "cat or an editor");
     }
+}
+
+/// The same for a zsh typed ahead in a bash that never asks: its marks don't
+/// have it take lines pasted at the bash.
+#[test]
+fn lines_pasted_at_a_bash_arent_for_a_zsh_typed_ahead() {
+    let mut tab = Tab::new("bash");
+    tab.prints("bash-3.2$ ");
+    tab.enter();
+    tab.pane.send_paste(LINES).unwrap();
+    tab.runs(JOB, &format!("{ON}zsh% "));
+    assert!(tab.pane.lines_held().is_some(), "the zsh got them");
+    tab.runs(SHELL, "bash-3.2$ ");
+    assert!(tab.pane.send_held_lines().is_some());
+    assert_eq!(tab.sent(), format!("\r{LINES}z"));
 }
 
 /// Nobody can say who was in front: they are held as for a shell, also from the
