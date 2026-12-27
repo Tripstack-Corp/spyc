@@ -571,6 +571,54 @@ mod tests {
         })
     }
 
+    /// An item that has left the inventory keeps no tag, whether a put or `x`
+    /// took it: the next `p` puts what is left. One not put stays tagged.
+    #[test]
+    fn an_item_that_is_gone_keeps_no_tag() {
+        let root = tempdir().unwrap();
+        crate::state::with_state_root(root.path(), || {
+            let work = tempdir().unwrap();
+            let mut inv = Inventory::load();
+            for name in ["a.txt", "b.txt", "c.txt"] {
+                inv.yank(&write_file(work.path(), name, name)).unwrap();
+            }
+            let id = |name: &str| {
+                let inv = Inventory::load();
+                let item = inv.items().find(|i| i.filename == name);
+                item.expect("an item").id.clone()
+            };
+            let dest = work.path().join("dest");
+            std::fs::create_dir(&dest).unwrap();
+            write_file(&dest, "b.txt", "there");
+            let mut app = App::test_app(dest.clone());
+            let run = |app: &mut App, op| {
+                app.file_inventory_outcome(run_inventory_op(op));
+                app.apply_inventory_outcomes();
+            };
+            let tags = |app: &App| app.state.inventory.picks.clone();
+
+            app.state.inventory.picks = [id("a.txt"), id("b.txt")].into();
+            run(
+                &mut app,
+                InventoryOp::put(dest, vec![id("a.txt"), id("b.txt")]),
+            );
+            assert_eq!(tags(&app), [id("b.txt")].into(), "after the put");
+
+            let op = InventoryOp::Remove {
+                id: id("b.txt"),
+                show_flash: true,
+            };
+            run(&mut app, op);
+            assert_eq!(tags(&app), [].into(), "after x");
+            let next = app.put_inventory_to_cwd();
+            assert!(
+                matches!(&next[..], [crate::app::Effect::Inventory(InventoryOp::Put { ids, .. })]
+                    if *ids == [id("c.txt")]),
+                "{next:?}"
+            );
+        });
+    }
+
     /// The set-user bit is never given as a file is made, so a refusal costs it.
     const SET_USER: u32 = 0o4755;
 
