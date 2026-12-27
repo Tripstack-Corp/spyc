@@ -4,10 +4,11 @@
 //! them, whether the folder can be written to by then or not. Nor does it
 //! offer a way to end them: they are the original's.
 
+use super::super::jar_orphans::{drawn, look, offering, typed};
 use super::super::sessions_elsewhere::unstarted;
 use super::survivors::end_it;
 use super::*;
-use crate::state::sessions::Manifest;
+use crate::state::sessions::{Manifest, elsewhere};
 
 /// The folder the claims are in, blocked as in a state folder spyc can't
 /// write to until this is dropped.
@@ -325,5 +326,153 @@ fn a_restore_from_a_read_only_sessions_folder_starts_no_second_agent() {
         says_it_is_a_copys(&mut app);
         mode(0o700).unwrap();
         assert_eq!(starts(dir.path()), [runs.program]);
+    });
+}
+
+/// [`crashed_with`], and a task's jar the crash left too: what runs, the
+/// session as saved, and its tab's jar and its task's.
+fn crashed_with_a_task(dir: &Path) -> ([Ended; 2], Manifest, [PathBuf; 2]) {
+    let (tab, mut saved) = crashed_with(dir, &marking(dir));
+    let beside = dir.join("task");
+    std::fs::create_dir(&beside).unwrap();
+    let mut app = jar_app(dir, built_jar(), crate::pane::jar::place::HOLD);
+    let (program, socket) = tab_noting_its_pid(&mut app, &beside, &marking(&beside));
+    let jar: i32 = jar_says(&socket, "pid").unwrap().parse().unwrap();
+    crash_away(&mut app, &socket);
+    let task = Ended {
+        jar: rustix::process::Pid::from_raw(jar).unwrap(),
+        program,
+    };
+    saved.name = "SAGE_OAK".into();
+    saved.tasks = vec![crate::state::sessions::SavedTask {
+        title: "watch".into(),
+        cmd_display: "watch".into(),
+        jar_socket: socket.clone(),
+    }];
+    crate::state::sessions::save_session(&saved).unwrap();
+    let of_tab = saved.projects[0].tabs[0].jar_socket.clone().unwrap();
+    ([tab, task], saved, [of_tab, socket])
+}
+
+/// The look for jars no spyc owns, made and landed, offers neither to
+/// restore nor to discard one, though the original's have no owner, and
+/// `app` never says it holds them.
+fn leaves_the_originals(app: &mut App, jars: &[PathBuf; 2], when: &str) {
+    look(app);
+    let asked = asked(app);
+    assert!(!offering(app), "{when}, it offers the original's: {asked}");
+    for jar in jars {
+        assert!(owner_none(jar), "{when}: {}", described(jar));
+    }
+    assert_eq!(app.holds_jars(jars), [false, false], "{when}");
+}
+
+/// What the pop-up up now asks.
+fn asked(app: &App) -> String {
+    match &app.state.mode {
+        Mode::Prompting(p) => p.prefix.clone(),
+        Mode::Normal => String::new(),
+    }
+}
+
+/// The original's jars have no owner, so a copy's own look for such jars
+/// finds them: it offers none, a tab's or a task's, not after a crash of the
+/// copy, a `^d` or an `:upgrade` either, whose new spyc knows the original
+/// by the program its held tab names. The original takes them back.
+#[test]
+fn a_copys_look_leaves_the_jars_its_original_names() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (_runs, saved, jars) = crashed_with_a_task(dir.path());
+        let blocked = Blocked::claims();
+        let mut app = copied(dir.path(), &saved);
+        leaves_the_originals(&mut app, &jars, "just made");
+        drop(blocked);
+        let mut copy = app.build_manifest();
+        for handed_over in [false, true] {
+            if handed_over {
+                (copy.pid, copy.process_started) = (None, None);
+            } else {
+                left_by_a_gone_spyc(&mut copy);
+            }
+            crate::state::sessions::save_session(&copy).unwrap();
+            let mut next = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+            next.restore_session(&copy);
+            settles(&mut next);
+            let when = if handed_over {
+                "handed over"
+            } else {
+                "crashed"
+            };
+            leaves_the_originals(&mut next, &jars, when);
+        }
+
+        let mut back = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        back.restore_session(&saved);
+        settles(&mut back);
+        assert_eq!(back.state.session_id, Some(saved.id), "a copy again");
+        assert_eq!(back.holds_jars(&jars), [true, true]);
+        assert_eq!(starts(dir.path()).len(), 1);
+    });
+}
+
+/// A restore another spyc's claim beat is a copy of what that spyc is taking:
+/// until its save, the record names no running spyc, and the copy's look
+/// leaves its jars alone.
+#[test]
+fn a_copy_of_a_session_claimed_first_leaves_its_jars() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (_runs, saved, jars) = crashed_with_a_task(dir.path());
+        let taker = elsewhere::taker_on("other-host", 1);
+        elsewhere::claim_left(saved.id, &taker);
+        let mut app = copied(dir.path(), &saved);
+        leaves_the_originals(&mut app, &jars, "claimed first");
+        end(&mut app);
+    });
+}
+
+/// A spyc that nothing tells of the original offers its jars as any no spyc
+/// owns. It says which session's each is, where it offers them, where it asks
+/// whether to end them, and as it takes them back.
+#[test]
+fn a_jar_offered_by_hand_is_named_by_the_session_that_lists_it() {
+    let dir = short_dir();
+    crate::state::with_state_root(dir.path(), || {
+        let (_runs, _saved, jars) = crashed_with_a_task(dir.path());
+        let mut app = jar_app(dir.path(), built_jar(), crate::pane::jar::place::HOLD);
+        look(&mut app);
+        assert!(offering(&app), "premise: it offers them");
+        let offer = asked(&app);
+        assert_eq!(offer.matches(" of session SAGE_OAK").count(), 2, "{offer}");
+
+        drawn(&mut app);
+        typed(&mut app, 'd');
+        eventually("`d` asks", || {
+            app.apply_orphan_jars();
+            !offering(&app)
+        });
+        let question = asked(&app);
+        assert_eq!(
+            question.matches(" of session SAGE_OAK").count(),
+            2,
+            "{question}"
+        );
+        drawn(&mut app);
+        typed(&mut app, 'n');
+
+        assert!(offering(&app), "premise: back at the offer");
+        drawn(&mut app);
+        typed(&mut app, 'r');
+        assert_eq!(
+            app.flash_text(),
+            Some("jars: taking back 2 no spyc owned, of session SAGE_OAK")
+        );
+        eventually("it has them", || {
+            app.apply_pane_starts();
+            jars.iter()
+                .all(|j| jar_says(j, "owner").is_some_and(|o| !o.starts_with("none")))
+        });
+        end(&mut app);
     });
 }

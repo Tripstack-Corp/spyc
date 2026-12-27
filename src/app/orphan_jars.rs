@@ -63,7 +63,9 @@
 //! spyc has quit: it never offers them, and answers another spyc's look that
 //! it holds them. A spyc refused such a session, another having taken it,
 //! doesn't offer its jars either, but doesn't say it holds them: until the
-//! winner's save, the record names no spyc to ask.
+//! winner's save, the record names no spyc to ask. Nor does a copy of a
+//! session whose claim another spyc won, or could not be made (#2476):
+//! `originals` says how.
 //!
 //! A jar a handover gives is never offered (#1965): one a session saved as no
 //! running spyc's names, handed to the spyc that takes that session
@@ -100,6 +102,9 @@ use super::state::restore::DeferredTab;
 use super::{App, Effect, Mode, OrphanDiscard, Prompt, PromptKind, Wake};
 
 mod kept;
+mod originals;
+
+use originals::{all_with_sessions, named_by_session, of_originals, of_sessions, with_session};
 
 /// Where this session's look for jars no spyc owns is.
 #[derive(Default)]
@@ -126,8 +131,8 @@ pub(super) struct OrphanJars {
     /// The jars of a session this spyc took over and hasn't restored, its
     /// record this spyc's already (#2228, #2238).
     claimed: Vec<PathBuf>,
-    /// The jars of a session another spyc took over, this one refused it:
-    /// that spyc's, which this one never says it holds (#2238).
+    /// The jars of a session another spyc took over, this one refused it, or
+    /// has a copy of (`originals`): never said to be held here (#2238).
     refused: Vec<PathBuf>,
     /// `d` was typed at the offer, and its jars are being asked again before
     /// the question goes up (#2149).
@@ -160,7 +165,8 @@ impl App {
         self.runtime.orphan_jars.looked = true;
         let place = self.runtime.jar_place.clone();
         let links = self.runtime.ssh.links.clone();
-        let left = self.jars_left_to_a_restore();
+        let mut left = self.jars_left_to_a_restore();
+        let programs = self.programs_of_originals();
         let sessions = crate::state::sessions::sessions_dir();
         let results = self
             .runtime
@@ -176,12 +182,9 @@ impl App {
                 let saved = sessions
                     .as_deref()
                     .map_or_default(crate::state::sessions::load_manifests_in);
-                offered(
-                    found,
-                    &saved,
-                    &left,
-                    crate::pane::jar::orphans::still_ownerless,
-                )
+                left.extend(of_originals(&saved, &programs));
+                let still = crate::pane::jar::orphans::still_ownerless;
+                named_by_session(offered(found, &saved, &left, still), &saved)
             },
             |_| Vec::new(),
         );
@@ -392,10 +395,13 @@ impl App {
                 self.state.mode = Mode::Normal;
                 let found = std::mem::take(&mut self.runtime.orphan_jars.found);
                 self.runtime.orphan_jars.held.clear();
-                let n = found.len();
+                let said = format!(
+                    "jars: taking back {} no spyc owned{}",
+                    found.len(),
+                    of_sessions(&found, ", of")
+                );
                 self.restore_orphans(found);
-                self.state
-                    .flash_info(format!("jars: taking back {n} no spyc owned"));
+                self.state.flash_info(said);
             }
             KeyCode::Char('d') => {
                 self.runtime.orphan_jars.asking = true;
@@ -711,7 +717,6 @@ fn offer_text(found: &[Orphan], held: &[Orphan]) -> String {
 /// (#2131).
 fn discard_text(found: &[Orphan]) -> (OrphanDiscard, String) {
     let (ended, running): (Vec<&Orphan>, Vec<&Orphan>) = found.iter().partition(|o| o.ended);
-    let names = |list: &[&Orphan]| list.iter().map(|o| named(o)).collect::<Vec<_>>().join(", ");
     if running.is_empty() {
         return match ended.as_slice() {
             [one] => (
@@ -720,7 +725,7 @@ fn discard_text(found: &[Orphan]) -> (OrphanDiscard, String) {
                     "Discard the jar no spyc owns whose program has ended: {}? What it shows \
                      and how its program ended are lost. Y (shift-y) discards it; any other key \
                      doesn't.",
-                    named(one)
+                    with_session(one)
                 ),
             ),
             many => (
@@ -730,18 +735,21 @@ fn discard_text(found: &[Orphan]) -> (OrphanDiscard, String) {
                      show and how their programs ended are lost. Y (shift-y) discards them; any \
                      other key doesn't.",
                     many.len(),
-                    names(many)
+                    all_with_sessions(many)
                 ),
             ),
         };
     }
     let ended = match ended.as_slice() {
         [] => String::new(),
-        [one] => format!(" The jar whose program has ended goes too: {}.", named(one)),
+        [one] => format!(
+            " The jar whose program has ended goes too: {}.",
+            with_session(one)
+        ),
         many => format!(
             " The {} jars whose programs have ended go too: {}.",
             many.len(),
-            names(many)
+            all_with_sessions(many)
         ),
     };
     (
@@ -750,7 +758,7 @@ fn discard_text(found: &[Orphan]) -> (OrphanDiscard, String) {
             "End {} program(s) no spyc owns: {}? Their jars end with them, and what they were \
              doing is lost.{ended} Y (shift-y) ends them; any other key doesn't.",
             running.len(),
-            names(&running)
+            all_with_sessions(&running)
         ),
     )
 }
@@ -781,7 +789,7 @@ fn discard_flash(found: &[Orphan]) -> String {
 /// An orphan as the pop-up names it: one whose program has ended says so,
 /// and one a running spyc holds, by that spyc.
 fn described(o: &Orphan) -> String {
-    let what = named(o);
+    let what = with_session(o);
     let what = if o.ended {
         format!("{what}, its program ended")
     } else {
@@ -1097,6 +1105,7 @@ mod tests {
             ended: false,
             held_by: None,
             holder_answered: false,
+            session: String::new(),
         };
         assert_eq!(saved_tab(orphan).cwd, home.path());
     }
@@ -1119,6 +1128,7 @@ mod tests {
             ended: false,
             held_by: None,
             holder_answered: false,
+            session: String::new(),
         }
     }
 

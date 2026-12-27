@@ -379,7 +379,8 @@ spyc auto-saves your workspace on quit and can restore it on startup.
   so it restores a copy and says why. Nothing starts there beside a program of
   the original that still runs, or may: your shell and your agents wait for
   theirs to end too, and `^a R` on such a tab says that it still runs, and its
-  pid. That program is the original's, so nothing there offers to end it. Once
+  pid. That program is the original's, so nothing there offers to end it or to
+  take it back, not even the pop-up about jars no spyc owns. Once
   it has ended, `^a R` starts the tab. To have the session itself back, quit,
   and run `spyc -r` once spyc can write there.
 - **Checking a session's jars** — the picker asks each session's jars as it

@@ -508,12 +508,14 @@ that no `spyc -r` took back, names them in a pop-up (jars another spyc is
 taking over, as `:detach` or `^d` hands them on, are never among them, nor
 are those of a session `spyc -r` asks whether to take over, nor those of a session
 a spyc took over with `t`, while it checks them, after you drop that take-over
-with `Esc`, or in the spyc that was refused it, nor one `spyc -r`
+with `Esc`, or in the spyc that was refused it, nor those of a session this
+spyc has only a copy of, nor one `spyc -r`
 left alone because it didn't answer and said it kept for a later restore,
 which stays that restore's once it answers, in this spyc and in any spyc
 started while it runs): `r` takes them back as
 tabs and tasks, still running, `d` asks whether to end them, which only
-`Y` (shift-y) does, and `Esc` leaves them running. A jar whose program has
+`Y` (shift-y) does, and `Esc` leaves them running. A jar that a saved session
+lists is named with that session. A jar whose program has
 ended since is named as ended: `r` brings it back as a tab showing what the
 program last showed and how it exited (`[exited N]`), where `^a R` starts it
 again (an ended `!` capture or task comes back as a background task, with its

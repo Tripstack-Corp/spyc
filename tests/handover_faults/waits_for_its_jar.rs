@@ -5,7 +5,9 @@
 //! the original's program and never says to end it, moved by `^d` and
 //! `:upgrade` too.
 
+use super::super::detach_window::LOOKED;
 use super::super::ended_tab::to_files;
+use super::super::kept_for_later::{looks, looks_landed_while};
 use super::super::starting_tab::drawn_since;
 use super::super::upgrade::{copied_to, newer_install, upgraded_there};
 use super::*;
@@ -231,12 +233,14 @@ impl Drop for Blocked {
 }
 
 /// A copy restored with no claim, then moved by `^d` and by `:upgrade`: at
-/// each its tab is held, and neither that nor `^a R` names the original's
-/// program with a `kill`. That runs on, and `spyc -r` takes it back.
+/// each its look for jars no spyc owns offers none, its tab is held, and
+/// neither that nor `^a R` names the original's program with a `kill`. That
+/// runs on, and `spyc -r` takes it back.
 #[test]
 fn a_copy_made_without_a_claim_says_the_same_after_a_ctrl_d_and_an_upgrade() {
     let _turn = Turn::take();
-    let world = World::new();
+    let mut world = World::new();
+    world.knobs.push(("SPYC_DEBUG", "1".into()));
     CHECKED.with(|c| *c.borrow_mut() = Some(world.state()));
     let installed = copied_to(&world, "bin");
     let mut a = one_tab(&world);
@@ -248,11 +252,14 @@ fn a_copy_made_without_a_claim_says_the_same_after_a_ctrl_d_and_an_upgrade() {
     let home = world.home("hc", 0);
     let mut copy = Spyc::start(&world, &installed, (&home, &world.root), &["-r"], None);
     let (_, number) = judged_row(&copy, &name);
+    let looked = looks(&world).len();
     copy.type_keys(&[number]);
+    offers_none(&world, looked, &copy.seen);
     held_beside(first, &copy.seen, |keys| copy.type_keys(keys));
     drop(blocked);
 
     to_files(&copy.seen, |keys| copy.type_keys(keys));
+    let looked = looks(&world).len();
     copy.type_keys(b"\x04");
     assert!(copy.exit().success(), "the ^d failed: {}", copy.tail());
     eventually(
@@ -263,12 +270,15 @@ fn a_copy_made_without_a_claim_says_the_same_after_a_ctrl_d_and_an_upgrade() {
     let socket = world.sessions().remove(0);
     let own = answered_pid(&socket, "program_pid");
     let terminal = Terminal::attach(&world, &socket);
+    offers_none(&world, looked, &terminal.seen);
     held_beside(first, &terminal.seen, |keys| terminal.type_keys(keys));
 
     newer_install(&installed);
     to_files(&terminal.seen, |keys| terminal.type_keys(keys));
+    let looked = looks(&world).len();
     terminal.type_keys(b":upgrade\r");
     upgraded_there(&world, &socket, own, &terminal);
+    offers_none(&world, looked, &terminal.seen);
     held_beside(first, &terminal.seen, |keys| terminal.type_keys(keys));
     assert_eq!(world.starts().len(), 1, "a copy started it");
     assert!(alive(first), "a copy ended the original's program");
@@ -277,6 +287,15 @@ fn a_copy_made_without_a_claim_says_the_same_after_a_ctrl_d_and_an_upgrade() {
     taken_back(&world, first, &r);
     assert_eq!(running_programs(&world), vec![first], "{}", r.tail());
     no_check_fired(&world, "after the -r");
+}
+
+/// Wait for the look of a spyc started since `before` of them were logged:
+/// it offers no jar.
+fn offers_none(world: &World, before: usize, seen: &Mutex<Vec<u8>>) {
+    let drawn = || String::from_utf8_lossy(&seen.lock().unwrap()).into_owned();
+    let said = looks_landed_while(world, before + 1, drawn);
+    let none = format!("{LOOKED}0");
+    assert!(said.iter().all(|l| *l == none), "{said:?}\n{}", drawn());
 }
 
 /// The copy's tab, drawn afresh, says it is held, and `^a R` that the
