@@ -177,6 +177,11 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "what was made in that folder, moved to its place among the user's files",
     ),
     (
+        "src/fs/ops/moved.rs",
+        "",
+        "the copy of a folder that the user moves to another disk, no more open than that one",
+    ),
+    (
         "src/archive/write.rs",
         "",
         "an archive the user writes, beside its source, at the user's umask",

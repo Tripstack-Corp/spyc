@@ -1,7 +1,7 @@
 //! What a move to another disk gives its copy, since a rename would have kept it and the
 //! source is about to go: times, extended attributes (on Linux an ACL is one) and a
-//! folder's mode. A disk that holds one of them refuses it, or another user's group
-//! can't be given: the copy is whole without, so it isn't an error.
+//! folder's mode. A disk may hold none of one kind, or another user's group can't be
+//! given: the copy has all its bytes without, so it isn't an error.
 //!
 //! `std::fs::copy` gives a file its mode, and on macOS all the rest too.
 

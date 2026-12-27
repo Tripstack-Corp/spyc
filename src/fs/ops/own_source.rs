@@ -70,7 +70,11 @@ impl Copies {
         dst: &Path,
         bring: impl FnOnce(&mut Self) -> io::Result<()>,
     ) -> io::Result<()> {
-        let first = there(dst).find_map(|at| self.brought.get(&at));
+        // A link goes to `dst` itself, whatever one there leads to. What a new one leads
+        // to wasn't brought either.
+        let is_link = fs::symlink_metadata(src).is_ok_and(|there| there.is_symlink());
+        let ways = if is_link { 1 } else { 2 };
+        let first = (there(dst).take(ways)).find_map(|at| self.brought.get(&at));
         if let Some(first) = first.filter(|first| *first != src) {
             // Their names, and where those are the same the folders they are in: the
             // two are to fit on one line.
@@ -87,10 +91,8 @@ impl Copies {
                 format!("cannot {verb} '{src}': '{first}' was just put there, in the same place");
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, why));
         }
-        let is_link = fs::symlink_metadata(src).is_ok_and(|there| there.is_symlink());
         bring(self)?;
-        // What a new link leads to wasn't brought.
-        let there = there(dst).take(if is_link { 1 } else { 2 });
+        let there = there(dst).take(ways);
         (self.brought).extend(there.map(|at| (at, src.to_path_buf())));
         Ok(())
     }
