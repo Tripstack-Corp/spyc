@@ -141,6 +141,14 @@ fn the_outline_with_the_keys_in_a_pager_of_100_columns() {
 }
 
 #[test]
+fn the_outline_of_long_headings() {
+    let mut view = page_of(LONG, 100);
+    drawn(&view, (100, 24));
+    view.move_in_outline(1);
+    insta::assert_snapshot!(picture(&view, (100, 24)));
+}
+
+#[test]
 fn no_outline_in_a_pager_of_80_columns() {
     insta::assert_snapshot!(picture(&page(80), (80, 20)));
 }

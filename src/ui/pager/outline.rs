@@ -5,6 +5,7 @@
 //! the `PagerView` glue: hold the unfolded document, rebuild `lines` when the
 //! fold set changes, and keep the reading position anchored across the rebuild.
 
+use std::cell::{Ref, RefCell};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -13,6 +14,7 @@ use ratatui::text::Line;
 use crate::ui::markdown::{Heading, MermaidBlock, outline};
 
 use super::PagerView;
+use super::panel::Rows;
 
 /// The unfolded rendered document, retained so a fold is a rebuild rather than
 /// a re-parse.
@@ -47,6 +49,9 @@ pub struct MarkdownFold {
     /// then. It holds while the view stays there: read off the lines anew each
     /// time, the place would creep up to the start of its paragraph.
     place: Option<(super::place::InSection, (usize, usize))>,
+    /// The headings as the outline beside the page lists them, for the width it
+    /// was last drawn at.
+    pub(super) rows: RefCell<Option<Rows>>,
 }
 
 /// A page is laid out again for more columns only when it leaves this many
@@ -74,7 +79,19 @@ impl MarkdownFold {
             asked: None,
             opened: Vec::new(),
             place: None,
+            rows: RefCell::new(None),
         }
+    }
+
+    /// The headings laid out for an outline `width` columns wide.
+    pub(super) fn rows_for(&self, width: usize) -> Ref<'_, Rows> {
+        let fits = self.rows.borrow().as_ref().is_some_and(|r| r.is_for(width));
+        if !fits {
+            *self.rows.borrow_mut() = Some(Rows::new(&self.headings, width));
+        }
+        Ref::map(self.rows.borrow(), |rows| {
+            rows.as_ref().expect("the rows were just laid out")
+        })
     }
 }
 
@@ -380,6 +397,8 @@ impl PagerView {
         };
         new.folded = std::mem::take(&mut old.folded);
         new.opened = std::mem::take(&mut old.opened);
+        // The same headings, on other lines.
+        new.rows = std::mem::take(&mut old.rows);
         if new.opened.is_empty() {
             new.opened = old.headings.iter().map(|h| h.line).collect();
             new.opened.push(old.lines.len());

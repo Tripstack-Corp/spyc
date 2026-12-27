@@ -5,13 +5,13 @@ expression: "picture(&page(200), (200, 20))"
 ┌  guide.md   (23 lines)  ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │ 1 # The guide                                                                                                                                                           │ The guide                  │
 │ 2                                                                                                                                                                       │   Before you start         │
-│ 3 What this is about, in one line.                                                                                                                                      │     Tools you need and whe…│
-│ 4                                                                                                                                                                       │           As deep as it go…│
-│ 5 ## Before you start                                                                                                                                                   │   Café 漢 字  and `code`     │
-│ 6                                                                                                                                                                       │   A <U+202E>hidden<U+202C>…│
-│ 7 Have these at hand.                                                                                                                                                   │                            │
-│ 8                                                                                                                                                                       │                            │
-│ 9 ### Tools you need and where they come from                                                                                                                           │                            │
+│ 3 What this is about, in one line.                                                                                                                                      │     Tools you need and     │
+│ 4                                                                                                                                                                       │       where they come from │
+│ 5 ## Before you start                                                                                                                                                   │           As deep as it    │
+│ 6                                                                                                                                                                       │             goes           │
+│ 7 Have these at hand.                                                                                                                                                   │   Café 漢 字  and `code`     │
+│ 8                                                                                                                                                                       │   A <U+202E>hidden<U+202C> │
+│ 9 ### Tools you need and where they come from                                                                                                                           │     mark                   │
 │10                                                                                                                                                                       │                            │
 │11 A few.                                                                                                                                                                │                            │
 │12                                                                                                                                                                       │                            │
