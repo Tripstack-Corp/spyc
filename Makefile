@@ -296,6 +296,16 @@ demos: ## Re-record the README demo GIFs (vhs; agents needs tui-test, agg, rmatr
 		fi; \
 	done
 
+# A tab's moves in random orders over real jars and stand-in programs
+# (src/app/harness_tests/never_twice/random_orders.rs); `make test` plays
+# forty. `FROM` is the first seed: a night's run goes on from the last one's.
+.PHONY: random-orders
+random-orders: target-cap ## Play many random orders of tab moves (NOT in `check`). ORDERS=1000, FROM=1, AT_ONCE=10, LONG=14
+	cargo build --locked --bin spyc-jar
+	SPYC_ORDERS=$(or $(ORDERS),1000) SPYC_ORDERS_FROM=$(or $(FROM),1) \
+	SPYC_ORDERS_AT_ONCE=$(or $(AT_ONCE),10) SPYC_ORDERS_LONG=$(or $(LONG),14) \
+		cargo test --locked --lib many_random_orders_keep_every_promise -- --ignored --nocapture
+
 .PHONY: fuzz
 fuzz: target-cap ## Coverage-guided fuzz (needs nightly + cargo-fuzz; on-demand, NOT in `check`). TARGET=archive_container|archive_name|dsl_parse|render_markdown|highlight|jar_frame|jar_handover|jar_start|jar_handover_lines|pane_engine|taskfile_make|word_wrap|expand_path|expand_percent, FUZZ_SECS=N, FUZZ_TOOLCHAIN=nightly-YYYY-MM-DD, FUZZ_TRIPLE=<host triple>.
 	@command -v cargo-fuzz >/dev/null 2>&1 || { \

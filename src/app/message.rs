@@ -235,7 +235,7 @@ pub enum Wake {
     /// pre-recv scan.
     SessionsJudged,
     /// The switcher's closed rows (`spawn_closed_rows`) were read and landed
-    /// on `runtime.closed_rows_results`. Payloadless, same shape as
+    /// on `runtime.closed.rows`. Payloadless, same shape as
     /// `JumpDefault`; `apply_closed_rows` drains it in the pre-recv scan.
     ClosedRows,
     /// A worker judged a batch of the watcher's events by the exclude files

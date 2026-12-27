@@ -181,7 +181,8 @@ shows 💤 meanwhile.
 - In a **shell** tab (`zsh`, `bash` or `sh`), `^z` goes to the shell instead. So job
   control works as usual there. spyc stops other programs itself, because a full-screen
   program ignores a `^z` that is passed on to it.
-- If spyc can't reach the program, the tab stays as it was and spyc says why.
+- If spyc can't reach the program, the tab stays as it was, or goes back to that a moment
+  later, and spyc says so.
 - After you detach, `:upgrade` or `spyc -r`, the program is still suspended and the tab
   says so. `^z` wakes it.
 

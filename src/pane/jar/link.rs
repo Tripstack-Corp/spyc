@@ -374,6 +374,10 @@ impl Link {
     }
 
     pub(super) fn signal(&self, signal: JarSignal) -> io::Result<()> {
+        // The outbox may take one for a moment after the connection ended.
+        if self.has_ended() && !self.program_ended() {
+            return Err(io::Error::other("the connection to its jar has ended"));
+        }
         self.out.send(&Msg::Signal {
             signal: signal as i32,
         })
@@ -940,6 +944,7 @@ pub(super) fn stand_in(
         signals: None,
         snapshots: None,
         socket: socket.map(std::path::Path::to_path_buf),
+        tokens: None,
         adoption: None,
         process: None,
         unreached: false,

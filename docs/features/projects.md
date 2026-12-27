@@ -74,7 +74,9 @@ them still runs, or while the program of an `[exited ?]` tab may.
 - The scope claims of its agents go, and an agent that was waiting for one is answered.
 - A copy or a move that the project started goes on. If it fails, spyc still says so and
   names the project.
-- spyc keeps the project as it was, tabs and all, so `Space j` can open it again.
+- spyc keeps the project as it was, tabs and all, so `Space j` can open it again. If a tab
+  was still starting as you closed the project, spyc ends that tab first. Until it has,
+  spyc says so and doesn't open the project. Try again in a moment.
 - You can't close the only open project this way. `:q` quits.
 - From inside an editor, spyc says to quit the editor first, since closing would end it.
 
@@ -783,7 +785,9 @@ one that you closed while it was starting.
 - **A Claude isn't back in its conversation yet.** After `^a R` or `spyc -r`, spyc types
   `/resume` about two seconds after Claude starts, and presses `Enter` again while
   Claude hasn't taken it. That takes 8 seconds or so at most. Try again a moment later.
-  From its own jar `^d` doesn't refuse for this.
+  From its own jar `^d` doesn't refuse for this. A Claude that you moved to the
+  background before then doesn't count. spyc says, on the terminal and in `:events`,
+  which `/resume` to type once you bring it back.
 - **spyc can't save the session or start its jar.**
 
 `:upgrade` refuses for the same reasons. In a session's own jar it does so too, since it

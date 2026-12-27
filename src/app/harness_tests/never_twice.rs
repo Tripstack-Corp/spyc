@@ -26,6 +26,7 @@ mod looks_first;
 mod no_thread_left;
 mod nothing_left;
 mod old_save;
+mod random_orders;
 mod refused_token;
 mod refuted;
 mod reopened;

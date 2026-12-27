@@ -60,6 +60,7 @@ mod unseen;
 
 pub(super) use codex::note_codex_launch;
 use held::held_by_its_saves_jar;
+pub(super) use in_flight::ClosedStart;
 use landed::{settle_landed_tab, size_landed_tab, stand_in_of, taken_back_note};
 use taking::{SeesItsExit, Taking, carry_over};
 use unseen::{
@@ -708,7 +709,7 @@ impl App {
         }
         // The replaced tab's connection is the start's from here: its pane,
         // replaced next, signals nothing through it (#1792).
-        taking.hand_over();
+        taking.hand_over(&mut stand_in);
         // A startup tab starts before `run()`: its landing wakes the loop
         // once it runs.
         let results = self
@@ -775,7 +776,7 @@ impl App {
                     app.land_in(start.project, |app| app.land_pane_start(start));
                 });
             } else {
-                self.end_unwanted_start(start.pane, start.left);
+                self.end_closed_start(start);
             }
         }
         self.far_question_outdated(&tabs);
@@ -866,9 +867,9 @@ impl App {
         if adopted {
             self.state.note_event(&taken_back_note(&entry.info));
         }
-        settle_landed_tab(&mut entry.info, &pane, started);
-        super::project_move::land_carried_status(&mut entry.info, adopted);
-        super::project_move::land_carried_session(&mut entry.info, adopted);
+        if let Some(said) = settle_landed_tab(&mut entry.info, &pane, started, retake) {
+            self.state.flash_error(said);
+        }
         let mut pane = pane;
         // SPYC-TRAP(jar-unreached-exit): nothing else says that this jar ended.
         pane.host.watch_unreached_jar(exit_wake);

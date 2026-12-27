@@ -186,6 +186,8 @@ pub struct PtyHost {
     snapshots: Option<super::jar::SnapshotSink>,
     /// The jar's socket, which a saved session records.
     jar_socket: Option<std::path::PathBuf>,
+    /// Where this spyc keeps that jar's token; `None` for one on another host.
+    jar_tokens: Option<std::path::PathBuf>,
     /// That jar as a process, whether it couldn't be reached, and the program
     /// it runs, which only a welcome or a spawn's pid names (#1792): read
     /// through `jar_facts()`, never written outside this module.
@@ -315,7 +317,7 @@ impl PtyHost {
                     j.left_to_end(),
                     &spec.forget,
                 );
-                jar_parts(j)?
+                jarred::jar_parts(j)?
             }
             None => (None, spawn_unless_held(&spec, &argv, &env)?),
         };
@@ -349,10 +351,11 @@ impl PtyHost {
         Ok(host)
     }
 
-    fn set_jar(&mut self, jar: JarFields) {
+    fn set_jar(&mut self, jar: jarred::JarFields) {
         self.jar = jar.signals;
         self.snapshots = jar.snapshots;
         self.jar_socket = jar.socket;
+        self.jar_tokens = jar.tokens;
         self.jar_facts = jar.facts;
         self.start = jar.start;
         self.adopted = jar.adoption.is_some();
@@ -421,6 +424,7 @@ impl PtyHost {
             jar: None,
             snapshots: None,
             jar_socket: None,
+            jar_tokens: None,
             jar_facts: super::jar::JarFacts::NONE,
             unreached_exit: None,
             start: None,
@@ -540,9 +544,14 @@ impl PtyHost {
     /// did pre-refactor — extracted here so `BackgroundTask` can
     /// reuse the same lifecycle.
     pub fn drain<F: FnMut(&[u8])>(&mut self, mut on_bytes: F) -> DrainResult {
-        let mut newly_closed = false;
+        // Read before the channel, which has all the reader read by then. A
+        // tab's parser may have taken the close, its host a task's since.
+        let read_out = self.closed_atomic.load(Ordering::Acquire);
+        let mut closes = false;
         let Some(rx) = self.event_rx.as_ref() else {
-            return DrainResult { newly_closed };
+            return DrainResult {
+                newly_closed: false,
+            };
         };
         while let Ok(event) = rx.try_recv() {
             if self.debug_dump
@@ -559,19 +568,18 @@ impl PtyHost {
                     }
                     on_bytes(&bytes);
                 }
-                PtyEvent::Closed => {
-                    if !self.closed {
-                        newly_closed = true;
-                    }
-                    self.closed = true;
-                    // Non-blocking harvest — never call wait() here,
-                    // it blocks the render loop. mark_exited (a
-                    // helper on the consumer) can retry on
-                    // subsequent ticks.
-                    if let Ok(Some(status)) = self.child.try_wait() {
-                        self.exit_status = Some(status);
-                    }
-                }
+                PtyEvent::Closed => closes = true,
+            }
+        }
+        let newly_closed = !self.closed && (closes || read_out);
+        if closes || newly_closed {
+            self.closed = true;
+            // Non-blocking harvest — never call wait() here,
+            // it blocks the render loop. mark_exited (a
+            // helper on the consumer) can retry on
+            // subsequent ticks.
+            if let Ok(Some(status)) = self.child.try_wait() {
+                self.exit_status = Some(status);
             }
         }
         DrainResult { newly_closed }
@@ -896,43 +904,6 @@ type Reads = (
     Arc<AtomicBool>,
     Arc<Mutex<Option<Wake>>>,
 );
-
-/// What a host keeps of its program's jar.
-struct JarFields {
-    signals: Option<super::jar::Signals>,
-    snapshots: Option<super::jar::SnapshotSink>,
-    socket: Option<std::path::PathBuf>,
-    adoption: Option<super::jar::Adoption>,
-    facts: super::jar::JarFacts,
-    start: Option<super::jar::Watch>,
-}
-
-/// A jarred program's stand-ins, as a host holds them.
-fn jar_parts(j: super::jar::Jarred) -> anyhow::Result<(Option<JarFields>, Spawned)> {
-    let facts = super::jar::JarFacts::welcomed(&j);
-    let reader = j.master.try_clone_reader()?;
-    #[cfg(debug_assertions)]
-    if j.signals.is_some() {
-        spyc_jar::panic_at::reached(spyc_jar::panic_at::Point::TuiJarParts);
-        if spyc_jar::panic_at::fails_at(spyc_jar::panic_at::Point::TuiJarPartsErr) {
-            anyhow::bail!("a failure at tui.jar-parts.err, as asked");
-        }
-    }
-    let input = if j.is_final() {
-        InputWriter::nowhere()
-    } else {
-        InputWriter::with_replies(j.master.take_writer()?, Some(j.replies), facts)?
-    };
-    let fields = JarFields {
-        signals: j.signals,
-        snapshots: j.snapshots,
-        socket: j.socket,
-        adoption: j.adoption,
-        facts,
-        start: j.start,
-    };
-    Ok((Some(fields), (j.master, reader, input, j.child)))
-}
 
 /// `argv` on a PTY of spyc's own, unless the jar the start's record names
 /// may still hold the program.

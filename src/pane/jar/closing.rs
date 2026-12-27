@@ -23,6 +23,12 @@ impl Signals {
         self.0.out.closing()
     }
 
+    /// End the connection as the jar does when it lets spyc go.
+    #[cfg(test)]
+    pub fn lapse(&self) {
+        self.0.out.cut();
+    }
+
     /// End the connection once what spyc queued for the jar is written, or
     /// at `until`, a jar that stopped reading; what wasn't, by kind.
     pub fn close_and_wait(&self, until: Instant) -> spyc_jar::client::Unsent {

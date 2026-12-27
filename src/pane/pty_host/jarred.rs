@@ -2,11 +2,52 @@
 //! lapsed lease, silence, refusals), what the jar is told, and severing it
 //! as a crash would.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
-use super::PtyHost;
+use super::{InputWriter, PtyHost, Spawned};
 use crate::pane::PaneWake;
+
+/// What a host keeps of its program's jar.
+pub(super) struct JarFields {
+    pub(super) signals: Option<crate::pane::jar::Signals>,
+    pub(super) snapshots: Option<crate::pane::jar::SnapshotSink>,
+    pub(super) socket: Option<PathBuf>,
+    pub(super) tokens: Option<PathBuf>,
+    pub(super) adoption: Option<crate::pane::jar::Adoption>,
+    pub(super) facts: crate::pane::jar::JarFacts,
+    pub(super) start: Option<crate::pane::jar::Watch>,
+}
+
+/// A jarred program's stand-ins, as a host holds them.
+pub(super) fn jar_parts(
+    j: crate::pane::jar::Jarred,
+) -> anyhow::Result<(Option<JarFields>, Spawned)> {
+    let facts = crate::pane::jar::JarFacts::welcomed(&j);
+    let reader = j.master.try_clone_reader()?;
+    #[cfg(debug_assertions)]
+    if j.signals.is_some() {
+        spyc_jar::panic_at::reached(spyc_jar::panic_at::Point::TuiJarParts);
+        if spyc_jar::panic_at::fails_at(spyc_jar::panic_at::Point::TuiJarPartsErr) {
+            anyhow::bail!("a failure at tui.jar-parts.err, as asked");
+        }
+    }
+    let input = if j.is_final() {
+        InputWriter::nowhere()
+    } else {
+        InputWriter::with_replies(j.master.take_writer()?, Some(j.replies), facts)?
+    };
+    let fields = JarFields {
+        signals: j.signals,
+        snapshots: j.snapshots,
+        socket: j.socket,
+        tokens: j.tokens,
+        adoption: j.adoption,
+        facts,
+        start: j.start,
+    };
+    Ok((Some(fields), (j.master, reader, input, j.child)))
+}
 
 impl PtyHost {
     /// A host around a program already running in a jar, or a stand-in's.
@@ -19,7 +60,7 @@ impl PtyHost {
         } else {
             Some(Self::reads()?)
         };
-        let (jar, spawned) = super::jar_parts(j)?;
+        let (jar, spawned) = jar_parts(j)?;
         let mut host = Self::running(reads, spawned, size, false);
         if let Some(jar) = jar {
             host.set_jar(jar);
@@ -127,6 +168,31 @@ impl PtyHost {
         Some((self.jar_socket.clone()?, jar.reached()))
     }
 
+    /// The jar that ended this spyc's lease with its program running, to end
+    /// that program in once its tab, capture or task is closed. `None` for one
+    /// spyc let go of itself (a take-back, a restart, a handover), or on
+    /// another host. With `refused`, the connection took nothing more: it has
+    /// ended, though a jar that answers nothing keeps it from saying how.
+    pub fn let_go_by(&mut self, refused: bool) -> Option<crate::pane::jar::LeftJar> {
+        let jar = self.jar.as_ref()?;
+        if jar.severed() || jar.handed_over() {
+            return None;
+        }
+        let tokens = self.jar_tokens.clone()?;
+        let unsaid = refused && jar.met().is_none() && matches!(self.child.try_wait(), Ok(None));
+        if !unsaid {
+            self.lapsed_lease()?;
+        }
+        let socket = self.jar_socket.clone()?;
+        let crate::pane::jar::JarFacts { process, .. } = self.jar_facts;
+        Some(crate::pane::jar::LeftJar {
+            socket,
+            process,
+            program: self.jar_facts.program().filter(|_| process.is_some()),
+            tokens,
+        })
+    }
+
     /// Whether the jar, on another host, let this spyc go while the link there
     /// stood still, the ssh connection living on (`jar::remote`): its tab is to
     /// be taken back.
@@ -210,10 +276,10 @@ impl PtyHost {
         }
     }
 
-    /// Whether its jar has just said that its program was stopped by the spyc
-    /// that had it before. Its word is taken once, and a signal sent since is
-    /// later than that.
-    pub fn found_suspended(&mut self) -> bool {
+    /// Whether its program is stopped, once its take-back has found that
+    /// (`jar::kitty_owner`): said once, and never after a signal sent since,
+    /// which is later than that.
+    pub fn found_suspended(&mut self) -> Option<bool> {
         use std::sync::mpsc::TryRecvError;
         let said = self
             .suspended
@@ -222,7 +288,13 @@ impl PtyHost {
         if !matches!(said, Some(Err(TryRecvError::Empty))) {
             self.suspended = None;
         }
-        said == Some(Ok(true))
+        said.and_then(Result::ok)
+    }
+
+    /// Whether [`Self::found_suspended`] still waits for its jar's word.
+    #[cfg(test)]
+    pub const fn awaits_its_jars_word(&self) -> bool {
+        self.suspended.is_some()
     }
 
     /// The user has stopped or continued the program here.
@@ -294,6 +366,12 @@ impl PtyHost {
         if let Some(jar) = &self.jar {
             jar.sever();
         }
+    }
+
+    /// End the jar's connection as the jar does once spyc's lease is over.
+    #[cfg(test)]
+    pub(crate) fn lapse_jar(&self) {
+        self.jar.as_ref().expect("a jar").lapse();
     }
 
     /// How much spyc has queued for the jar and not written to it.
