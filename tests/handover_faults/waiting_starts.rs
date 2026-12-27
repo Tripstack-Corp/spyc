@@ -54,6 +54,24 @@ fn a_start_that_cant_be_marked_as_it_waits_is_refused_after_a_crash() {
     assert_eq!(world.starts().len(), 0, "{}", r.tail());
 }
 
+/// A start is marked as one that began nothing only once the program its tab had
+/// is found ended: killed before that, its mark would have `spyc -r` start one
+/// beside it.
+#[test]
+fn a_start_isnt_marked_before_it_looks_for_its_tabs_last_program() {
+    let _turn = Turn::take();
+    let (world, looks) = World::pausing_spyc_at("start.looks");
+    let home = world.home("ha", 1);
+    let spyc = Path::new(env!("CARGO_BIN_EXE_spyc"));
+    let a = Spyc::start(&world, spyc, (&home, &world.project("alpha")), &[], None);
+    let held = hold(&looks, "the start stands before its look");
+    assert!(marks_of_waiting(&world).is_empty(), "{}", a.tail());
+    std::fs::remove_file(&looks).unwrap();
+    drop(held);
+    started(&world, 1, &a);
+    end_all(&world);
+}
+
 /// A save composed as the tab waits reaches the disk once its program runs, and
 /// spyc is killed before the next: the mark says what runs.
 #[test]
@@ -101,6 +119,8 @@ fn a_project_whose_tab_waits_stays_and_its_tab_starts_once() {
     let world = world_pausing_at("none-such");
     let (a, go, _) = waiting_with(&world, &world.home("ha", 1), 1, &[], gated);
     let beta = world.project("beta");
+    // Drawn, it reads its keys: a terminal not yet raw takes the ^U itself.
+    a.wait_drawn("alpha-files.txt");
     a.type_keys(b"\x01k n\x15");
     a.type_keys(format!("{}\r", beta.display()).as_bytes());
     a.wait_drawn("beta-files.txt");

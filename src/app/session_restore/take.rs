@@ -162,36 +162,41 @@ impl App {
         // A test holds a restore here, its claim still held (#1882).
         crate::pause::at("restore.saved");
         if let Some(record) = record {
-            self.leave_the_rest_of(read, &record, held);
+            self.leave_the_rest_of(read, record, held);
         }
         drop(claim);
     }
 
     /// `record`, the file `read` was read from, saved again with each program
-    /// that a start's mark names and it doesn't. This spyc's own save takes such
+    /// that a start's mark names and it doesn't; with the file as it is now,
+    /// for `leave_the_rest_of` to write what couldn't be written here. This spyc's own save takes such
     /// a mark, and a later restore of the record would then find the program
     /// before it ended, and start another beside the one that runs.
     ///
     /// SPYC-TRAP(marks-into-the-record-first): only a program is written. That a
     /// start began nothing stays in its mark: this restore's own start of the
     /// tab makes it untrue.
-    fn names_what_runs(&mut self, mut record: Manifest, read: &Manifest) -> Manifest {
+    fn names_what_runs(&mut self, record: Manifest, read: &Manifest) -> Record {
+        let mut named = record.clone();
         let mut behind = false;
-        for (tab, followed) in
-            (record.projects.iter_mut().flat_map(|p| &mut p.tabs)).zip(tabs(read))
+        for (tab, followed) in (named.projects.iter_mut().flat_map(|p| &mut p.tabs)).zip(tabs(read))
         {
             if followed.jar_program.is_some() && followed.jar_program != tab.jar_program {
                 tab.clone_from(followed);
                 behind = true;
             }
         }
-        if behind && let Err(e) = crate::state::sessions::save_session(&record) {
-            self.state.note_error(&format!(
-                "{} doesn't name every program restored here: {e:#}",
-                shown_name(read)
-            ));
-        }
-        record
+        let on_disk = match behind.then(|| crate::state::sessions::save_session(&named)) {
+            Some(Err(e)) => {
+                self.state.note_error(&format!(
+                    "{} doesn't name every program restored here: {e:#}",
+                    shown_name(read)
+                ));
+                Some(record)
+            }
+            _ => None,
+        };
+        Record { named, on_disk }
     }
 
     /// Save the session this spyc `read` and restored a part of again,
@@ -203,24 +208,25 @@ impl App {
     /// left in the record, its program would start a second time (#2481).
     /// Called only once this spyc's own session, which lists those tabs, is
     /// saved, so a crash between the two saves loses none.
-    fn leave_the_rest_of(&mut self, read: &Manifest, record: &Manifest, held: &HashSet<PathBuf>) {
+    fn leave_the_rest_of(&mut self, read: &Manifest, record: Record, held: &HashSet<PathBuf>) {
         let mut taken = self.jars_taken_of(read);
         taken.extend(held.iter().cloned());
-        if taken.is_empty() {
+        let Record { named, on_disk } = record;
+        if taken.is_empty() && on_disk.is_none() {
             return;
         }
         // One saved since, by a spyc that knows no claims, isn't this one's.
         let now = crate::state::sessions::saved(read.id);
-        let Some(now) = now.filter(|now| same_save(now, record)) else {
+        if !now.is_some_and(|now| same_save(&now, on_disk.as_ref().unwrap_or(&named))) {
             return;
-        };
+        }
         // The record may have a tab in the jar it had before.
-        let before: Vec<PathBuf> = (tabs(record).zip(tabs(read)))
+        let before: Vec<PathBuf> = (tabs(&named).zip(tabs(read)))
             .filter(|(_, read)| (read.jar_socket.as_ref()).is_some_and(|s| taken.contains(s)))
             .filter_map(|(tab, _)| tab.jar_socket.clone())
             .collect();
         taken.extend(before);
-        if let Err(e) = crate::state::sessions::save_session(&now.without_jars(&taken)) {
+        if let Err(e) = crate::state::sessions::save_session(&named.without_jars(&taken)) {
             self.state.note_error(&format!(
                 "{} still lists the tabs restored here: {e:#}",
                 shown_name(read)
@@ -318,6 +324,15 @@ pub(super) struct Holding {
     /// The session's file as it was once claimed, with none of what the
     /// starts' marks say since: the marks may go before it is written.
     record: Option<Box<Manifest>>,
+}
+
+/// A session's record as a restore of part of it leaves it
+/// (`App::names_what_runs`).
+struct Record {
+    /// With each program the starts' marks name.
+    named: Manifest,
+    /// The file, where that couldn't be written.
+    on_disk: Option<Manifest>,
 }
 
 impl Holding {
@@ -555,7 +570,11 @@ mod tests {
             let taken = std::iter::once(dir.path().join("taken")).collect();
             let kept_after = |now: &Manifest| -> Vec<String> {
                 crate::state::sessions::save_session(now).expect("save the session");
-                App::test_app(dir.path().to_path_buf()).leave_the_rest_of(&read, &read, &taken);
+                let record = Record {
+                    named: read.clone(),
+                    on_disk: None,
+                };
+                App::test_app(dir.path().to_path_buf()).leave_the_rest_of(&read, record, &taken);
                 let kept = crate::state::sessions::load_manifests();
                 let tabs = kept.iter().flat_map(|m| &m.projects).flat_map(|p| &p.tabs);
                 tabs.map(|t| t.label.clone()).collect()
@@ -571,6 +590,17 @@ mod tests {
     /// mark, and never that a start began nothing.
     #[test]
     fn a_part_restores_record_names_what_runs_and_never_that_nothing_began() {
+        part_restores_record(false);
+    }
+
+    /// The same where the first of those writes fails: the next one names it.
+    #[test]
+    fn a_part_restores_record_names_what_runs_though_a_write_of_it_failed() {
+        part_restores_record(true);
+    }
+
+    fn part_restores_record(first_write_fails: bool) {
+        use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().expect("a directory for the state");
         crate::state::with_state_root(&dir.path().join("state"), || {
             let tokens = crate::pane::jar::place::tokens_dir().expect("the tokens");
@@ -620,18 +650,36 @@ mod tests {
                 panic!("premise: the claim is won");
             };
             let mut app = App::test_app(dir.path().to_path_buf());
+            let sessions = dir.path().join("state/sessions");
+            let mode = |mode| {
+                let mode = std::fs::Permissions::from_mode(mode);
+                std::fs::set_permissions(&sessions, mode).expect("the sessions' directory");
+            };
+            if first_write_fails {
+                mode(0o500);
+            }
             let record = app.names_what_runs(*held.record.take().expect("the file"), read);
+            mode(0o700);
+            assert_eq!(record.on_disk.is_some(), first_write_fails, "premise");
             let saved = || crate::state::sessions::saved(1).expect("the record");
             let named = [
                 ("again".to_string(), SavedProgramState::Running),
                 ("waits".to_string(), SavedProgramState::Starting),
             ];
-            assert_eq!(states(&saved()), named, "before this spyc's own save");
+            if !first_write_fails {
+                assert_eq!(states(&saved()), named, "before this spyc's own save");
+            }
             for mark in std::fs::read_dir(&tokens).unwrap() {
                 std::fs::remove_file(mark.unwrap().path()).unwrap();
             }
-            app.leave_the_rest_of(read, &record, &std::iter::once(jar("again")).collect());
-            assert_eq!(states(&saved()), named[1..], "once the marks have gone");
+            let taken = if first_write_fails {
+                HashSet::new()
+            } else {
+                HashSet::from([jar("again")])
+            };
+            app.leave_the_rest_of(read, record, &taken);
+            let left = &named[usize::from(!first_write_fails)..];
+            assert_eq!(states(&saved()), left, "once the marks have gone");
         });
     }
 }

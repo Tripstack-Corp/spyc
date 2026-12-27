@@ -688,6 +688,8 @@ the restore has the record name each program that a mark does and it doesn't
 (`names_what_runs`). Only a program is written: it is true whatever is started
 next. A mark that says a start began nothing is untrue as soon as this restore
 starts the tab, so that stays in the mark, and the tab stays as it was saved.
+A write that fails is made again once this spyc's own save is, with the claim
+still held; where both fail, that save most often fails too and the marks stay.
 
 <!-- SPYC-TRAP: start-counts-from-a-kept-boot -->
 That start time is compared with one saved hours or a reboot earlier, so it
