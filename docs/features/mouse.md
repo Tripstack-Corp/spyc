@@ -33,11 +33,11 @@ copy with no mouse, use `^a u` in the pane or `y` in the pager.
 - **The background tasks' tags:** opens the task viewer on the newest task, as
   `gB` does. The tags are `[N●]` on the divider, or `bg:` on the status bar when
   no pane is open.
-- **The `y` or the `n` of a question's `[y/N]`:** answers it, as the key does.
-  In a pop-up, click any key it shows, such as `[y]` or `[Esc]`. A click
-  anywhere else leaves the question open, and the screen's border pulses so that
-  you see it. A question you answer with `Enter`, such as removing a worktree,
-  needs the keyboard.
+- **The `y` or the `n` of a question's `[y/N]` or `(y/N)`:** answers it, as the
+  key does. In a pop-up, click any key it shows, such as `[y]` or `[Esc]`. A
+  click anywhere else leaves the question open, and the screen's border pulses so
+  that you see it. A question you answer with `Enter`, such as removing a
+  worktree, needs the keyboard.
 - **Beside a pager** that is a box in the middle of the screen: closes it, as
   `q` does, and nothing else. The box's border and title don't close it.
 - **A file row, twice:** see [Select and copy](#select-and-copy).
@@ -81,8 +81,9 @@ Drag to select, and let go to copy.
   changes your picks.
 - **On a line of spyc's own,** you copy the part you drag over, such as a branch
   name. This works on the status bar, the divider, the prompt row, the activity
-  monitor and the agent strip. Start on text that a click does nothing with, so
-  not on a tab's label or a project's. A click copies nothing, and a message
+  monitor and the agent strip. Start on text that a click does nothing with. A
+  drag from a tab's label or a folder in the path does what a click there does,
+  and one from a project moves the project. A click copies nothing, and a message
   stays up after you copy part of it.
 - **In a pager,** you copy the text alone, never the line numbers, times, marks
   or border. If you let go over the line numbers, the selection goes to the
@@ -136,10 +137,11 @@ right-click them.
   column `b`.
 - **The agent strip,** on under an agent's pane unless you turned it off: the
   `agent strip` menu. You can hide the strip (`:agent hud off`), show two rows
-  or four and see where each figure comes from. The keyboard stays where it was.
+  or four and see where each figure comes from. The size you have now isn't in
+  the menu. The keyboard stays where it was.
 - **An open pager:** a menu with the pager's title. See [below](#in-a-pager).
 - **A part of the status bar:** see [below](#on-the-status-bar).
-- **Anywhere else** opens the leader menu.
+- **Anywhere else** opens the leader menu, as `Space` does in the file list.
 
 A full-screen view, such as the finder, quick select, harpoon or an image, does
 nothing with a right-click.
