@@ -89,8 +89,8 @@ connection of that agent can only read through spyc. It can't act through anothe
 spyc.
 
 When you run one spyc inside another's pane, a few of the inner one's agents still act in the
-outer one's project. Most of them were started by spyc 3.0.0. For which they are, and how an
-agent finds the right spyc, see [docs/architecture/mcp.md → "An agent's MCP follows its
+outer one's project. All of them were started or set up by spyc 3.0.0. For which they are,
+and how an agent finds the right spyc, see [docs/architecture/mcp.md → "An agent's MCP follows its
 pane's jar"](../architecture/mcp.md#an-agents-mcp-follows-its-panes-jar).
 
 ### Codex's shared server

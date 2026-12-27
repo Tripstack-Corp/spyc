@@ -335,6 +335,9 @@ fn refill_staging(
     Ok(())
 }
 
+/// The most bytes of a changed member that a zip's write makes in memory.
+const SMALL: u64 = 1 << 20;
+
 fn write_zip(
     index: &ArchiveIndex,
     original: &File,
@@ -367,11 +370,6 @@ fn write_zip(
         .with_context(|| format!("writing {}", dest.display()))?;
     let mut zip = NewZip::new(out_file);
     let mut sums = Sums::new();
-    let mut add_staged = |zip: &mut _, step: &RepackStep, rel: &Path, name: &str, mode| {
-        let sum = write_from_staging_zip(zip, &staging_root.join(rel), name, mode)?;
-        sums.insert(step.out.clone(), sum);
-        anyhow::Ok(())
-    };
     for (pos, member) in members {
         let Some((entry, step)) = member else {
             zip.carry(original, &parts, pos, None)?;
@@ -379,7 +377,20 @@ fn write_zip(
         };
         if let StepSource::Staging { rel, mode } = &step.source {
             let name = tar_parts::named_like(src.by_index_raw(pos)?.name_raw(), &step.out);
-            zip = zip.with_new(|zip| add_staged(zip, step, rel, &name, *mode))?;
+            let staged = staging_root.join(rel);
+            let mut sum = Vec::new();
+            if private::look(&staged).is_ok_and(|md| md.len() <= SMALL) {
+                zip.add_small(|zip| {
+                    sum = write_from_staging_zip(zip, &staged, &name, *mode)?;
+                    Ok(())
+                })?;
+            } else {
+                zip = zip.with_new(|zip| {
+                    sum = write_from_staging_zip(zip, &staged, &name, *mode)?;
+                    Ok(())
+                })?;
+            }
+            sums.insert(step.out.clone(), sum);
             continue;
         }
         let renamed = if step.out == entry.inner {
@@ -397,9 +408,12 @@ fn write_zip(
     }
     if !new.is_empty() {
         zip = zip.with_new(|zip| {
-            (new.into_iter()).try_for_each(|(step, rel, mode)| {
-                add_staged(zip, step, rel, &new_name(index, &step.out), mode)
-            })
+            for (step, rel, mode) in new {
+                let name = new_name(index, &step.out);
+                let sum = write_from_staging_zip(zip, &staging_root.join(rel), &name, mode)?;
+                sums.insert(step.out.clone(), sum);
+            }
+            Ok(())
         })?;
     }
     zip.finish(src.comment(), &parts)?;

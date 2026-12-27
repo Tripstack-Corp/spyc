@@ -250,8 +250,8 @@ fn a_right_click_on_the_split_opens_its_menu_and_f_flips_its_height() {
         for row in [
             "^a |  vertical split: open / close",
             "^a f  vertical split: full-height / top-only",
-            "^a h  focus left pane (a)",
-            "^a l  focus right pane (b)",
+            "^a h  focus column a (left)",
+            "^a l  focus column b (right)",
             "^a d  toggle dimming of the inactive pane",
         ] {
             assert!(offers(&menu, row), "{row:?}: {menu:#?}");
@@ -323,11 +323,11 @@ fn a_split_menu_row_names_its_key() {
         let point = on_the_split(&mut app);
         right_click(&mut app, point);
         assert!(app.state.pane_focused(), "the pane keeps the keyboard");
-        let row = drawn_row(&mut app, SPLIT_MENU, "focus left pane (a)");
+        let row = drawn_row(&mut app, SPLIT_MENU, "focus column a (left)");
 
         click(&mut app, row);
 
-        assert_eq!(flash(&app).as_deref(), Some("^a h  focus left pane (a)"));
+        assert_eq!(flash(&app).as_deref(), Some("^a h  focus column a (left)"));
     });
 }
 
@@ -350,7 +350,16 @@ fn a_right_click_on_the_agent_strip_can_hide_it() {
         for row in [":agent hud off", ":agent hud compact", ":agent hud info"] {
             assert!(offers(&menu, row), "{row}: {menu:?}");
         }
-        assert!(!offers(&menu, ":agent hud full"), "in force: {menu:?}");
+        // A mode the user names takes a smaller pane than the default does.
+        assert!(
+            offers(&menu, ":agent hud full  four rows (in force)"),
+            "{menu:?}"
+        );
+        assert_eq!(
+            menu.iter().filter(|row| row.contains("in force")).count(),
+            1,
+            "{menu:?}"
+        );
         assert!(!app.state.pane_focused(), "the keyboard stays in the list");
         for key in [KeyCode::Down, KeyCode::Enter] {
             app.handle_key(KeyEvent::new(key, KeyModifiers::NONE))

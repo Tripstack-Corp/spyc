@@ -484,8 +484,9 @@ impl App {
     /// `:project config`: open the user's own config file for the project
     /// anchored at `anchor` in the editor, in the top overlay. With none,
     /// `file`, one is made first (`project_file::create`), read so the project
-    /// goes by it, and its directory watched. Refused while an editor is open
-    /// in the project, whose unsaved work a second one would end. A failure
+    /// goes by it, and its directory watched. Refused while an editor, or
+    /// anything else, is open over the project's list, whose unsaved work a
+    /// second one would end. A failure
     /// flashes with its cause.
     pub(super) fn edit_project_config(
         &mut self,
@@ -493,9 +494,8 @@ impl App {
         label: &str,
         file: Option<PathBuf>,
     ) {
-        if self.editor_open_here() {
-            self.state
-                .flash_info("project config: an editor is open here; close it first");
+        if let Some(close) = self.open_here() {
+            self.state.flash_info(format!("project config: {close}"));
             return;
         }
         let file = file.filter(|path| path.is_file());
@@ -555,12 +555,13 @@ impl App {
     /// `:project name NEW`: call the project anchored at `anchor` `name`, by
     /// renaming its own config file, or making one under that name
     /// (`project_file::rename`), then read it so the project goes by it.
-    /// Refused while an editor is open in a project with a file, which may
-    /// hold that file and would write it back under its old name.
+    /// Refused while an editor, or anything else, is open in a project with a
+    /// file: it may hold that file and would write it back under its old name.
     pub(super) fn name_project(&mut self, anchor: &Path, name: &str) {
-        if self.state.active_project().config.project.is_some() && self.editor_open_here() {
-            self.state
-                .flash_info("project name: an editor is open here; close it first");
+        if self.state.active_project().config.project.is_some()
+            && let Some(close) = self.open_here()
+        {
+            self.state.flash_info(format!("project name: {close}"));
             return;
         }
         let Some(dir) = crate::config::project_file::dir() else {
@@ -574,13 +575,15 @@ impl App {
         }
     }
 
-    /// Whether an editor runs in the project's top overlay.
-    fn editor_open_here(&self) -> bool {
+    /// What to close first while an editor, a pager or a command runs over the
+    /// project's list, by the name it was opened under.
+    fn open_here(&self) -> Option<String> {
         let project = self.runtime.project();
-        [&project.top_overlay, &project.top_overlay_right]
+        let runs = [&project.top_overlay, &project.top_overlay_right]
             .into_iter()
             .flatten()
-            .any(|pane| !pane.is_closed() && pane.exit_status().is_none())
+            .any(|pane| !pane.is_closed() && pane.exit_status().is_none());
+        runs.then(|| self.open_in_front_of(self.state.active))?
     }
 
     /// Read again a project file just made or renamed, with its directory

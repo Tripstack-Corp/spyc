@@ -25,6 +25,7 @@ use super::framing::{
     send_as_is, send_error, send_file_bytes, send_result, send_tool_error, send_tool_result,
 };
 use super::let_go::{self, DETACH_METHOD};
+use super::pane_spyc::Unfound;
 use super::readers::{
     claim_worktree_result, effective_root, git_diff_reply, git_log_json, git_status_json,
     grep_matches_to_json, is_in_mount, list_worktrees_json, read_context_or_empty,
@@ -77,6 +78,10 @@ const NO_SPYC_HERE: &str = "not run: no spyc that answers has this agent's tab, 
      let a stopped one go on, or to take the tab back, with `spyc -r` or from the list of tabs a \
      newly started spyc shows, then try again";
 
+/// The same while the tab's jar doesn't answer: its spyc may well run.
+const SILENT_JAR_HERE: &str = "not run: this agent's tab didn't answer in time, so which spyc has it \
+     isn't known, and spyc's tools only read for now. Try again in a moment";
+
 /// The `initialize` `_meta` key the `spyc --mcp` proxy puts its
 /// `$SPYC_PANE_ID` under.
 pub(super) const PANE_ID_META: &str = "spyc/paneId";
@@ -120,9 +125,27 @@ pub(super) struct Caller {
     /// spyc as the loop bound it (#2107), or a request read just before its
     /// pane left was (#2165): the connection closes.
     refused: bool,
+    /// In the read-only fallback, why no spyc answers it.
+    unfound: Unfound,
 }
 
 impl Caller {
+    /// An agent answered in place, as no spyc was found for it.
+    pub(super) fn alone(unfound: Unfound) -> Self {
+        Self {
+            unfound,
+            ..Self::default()
+        }
+    }
+
+    /// What a call that would change something is told in place.
+    const fn not_run_here(&self) -> &'static str {
+        match self.unfound {
+            Unfound::NoSpyc => NO_SPYC_HERE,
+            Unfound::SilentJar => SILENT_JAR_HERE,
+        }
+    }
+
     /// Whether its pane moved to another spyc.
     pub(super) fn moved(&self) -> bool {
         self.pane_id.as_deref().is_some_and(super::moved::is_moved)
@@ -275,6 +298,7 @@ fn tell_bound(tx: &std::sync::mpsc::Sender<McpRequest>, caller: &Caller) {
 }
 
 /// [`dispatch_for`] an unattributed caller.
+#[cfg(test)]
 pub(super) fn dispatch(
     w: &mut impl Write,
     msg: &str,
@@ -713,6 +737,9 @@ fn handle_tools_call(
                 Err(msg) => send_tool_error(w, id, &format!("git_diff timed out: {msg}")),
             }
         }
+        "claim_worktree" | "release_worktree" if cmd_tx.is_none() => {
+            send_tool_error(w, id, caller.not_run_here())
+        }
         "claim_worktree" => {
             let path = args["path"].as_str().unwrap_or("");
             if path.trim().is_empty() {
@@ -748,7 +775,7 @@ fn handle_tools_call(
         | "release_scope"
         | "wait_for_scope_clear" => {
             let Some(tx) = cmd_tx else {
-                return send_tool_error(w, id, NO_SPYC_HERE);
+                return send_tool_error(w, id, caller.not_run_here());
             };
             let command = match name {
                 "report_status" => match report_status_command(args, caller, tx) {

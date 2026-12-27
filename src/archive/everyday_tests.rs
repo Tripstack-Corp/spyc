@@ -160,6 +160,33 @@ fn members_of_a_tar_of_the_current_folder_are_named_alike() {
     }
 }
 
+/// A name or a link's target fills its field at 100 bytes, and is whole past that.
+#[test]
+fn a_name_and_a_target_are_whole_at_every_length_about_their_fields() {
+    for len in [99, 100, 101, 150] {
+        let (name, to) = ("n".repeat(len), "t".repeat(len));
+        let kept = [
+            entry("././@LongLink", b'K', format!("{to}\0").as_bytes()),
+            entry("old", b'2', b""),
+        ];
+        let whole = tar_of(&[file("a.txt", b"alpha"), kept.concat()]);
+        for format in TARS {
+            let (archive, bytes) = packed(&whole, format);
+            let now = written_with(archive, &bytes, |journal, staging| {
+                journal.rename("a.txt", &*name);
+                journal.rename("old", "renamed");
+                std::os::unix::fs::symlink(&to, staging.join("new")).unwrap();
+                journal.add("new");
+            })
+            .unwrap();
+            let now = members(&unpacked(&now, format));
+            let found: Vec<_> = now.iter().map(|m| (&*m.name, &*m.link)).collect();
+            let expected = [(&*name, ""), ("renamed", &*to), ("new", &*to)];
+            assert_eq!(found, expected, "{archive}, {len} bytes");
+        }
+    }
+}
+
 /// Members beside others without the `./` get none.
 #[test]
 fn a_tar_with_only_some_names_from_the_current_folder_gets_plain_ones() {
@@ -455,6 +482,52 @@ fn a_changed_member_keeps_its_place() {
     assert_eq!(zip_names(&now), [expected, expected]);
 }
 
+/// A small changed member is written another way than a large one: each is whole, in
+/// its place, between members carried across.
+#[test]
+fn changed_members_of_a_zip_are_whole_whatever_their_size() {
+    use std::io::{Cursor, Read as _, Write as _};
+    let large: Vec<u8> = (0..400_000_u32).flat_map(u32::to_le_bytes).collect();
+    let all = [
+        "kept1", "large", "small", "kept2", "empty", "large2", "kept3",
+    ];
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for name in all {
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file(name, options).unwrap();
+        zip.write_all(name.as_bytes()).unwrap();
+    }
+    let zip = zip.finish().unwrap().into_inner();
+    let now = written_with("pkg.zip", &zip, |journal, staging| {
+        for (name, data) in [
+            ("large", &*large),
+            ("small", b"changed"),
+            ("empty", b""),
+            ("large2", &large),
+        ] {
+            std::fs::write(staging.join(name), data).unwrap();
+            journal.replace(name);
+        }
+        add_a_file(journal, staging);
+    })
+    .unwrap();
+    let names = [&all[..], &["added.txt"]].concat();
+    assert_eq!(zip_names(&now)[0], names);
+    let mut read = zip::ZipArchive::new(Cursor::new(&now)).unwrap();
+    for name in names {
+        let mut data = Vec::new();
+        read.by_name(name).unwrap().read_to_end(&mut data).unwrap();
+        let expected = match name {
+            "large" | "large2" => &*large,
+            "small" => b"changed",
+            "empty" => b"",
+            "added.txt" => b"added",
+            kept => kept.as_bytes(),
+        };
+        assert!(data == expected, "{name}: {} bytes", data.len());
+    }
+}
+
 #[test]
 fn a_gzips_own_name_and_time_are_kept() {
     use std::io::Write as _;
@@ -466,6 +539,26 @@ fn a_gzips_own_name_and_time_are_kept() {
     let now = written_with("pkg.tar.gz", &gz.finish().unwrap(), add_a_file).unwrap();
     assert_eq!(now[3], 8, "it has a name and nothing else");
     assert_eq!(now[4..8], 1_700_000_000u32.to_le_bytes());
+    assert_eq!(now[10..18], *b"pkg.tar\0");
+}
+
+/// `bgzip` gives the length of each part in its header (the field `BC`), and a reader
+/// that goes by it would stop inside the part a write makes, or read past it.
+#[test]
+fn a_written_gzip_says_nothing_of_the_old_ones_length() {
+    use std::io::Write as _;
+    let mut gz = flate2::GzBuilder::new()
+        .filename("pkg.tar")
+        .extra(&b"BC\x02\0\x34\x12"[..])
+        .write(Vec::new(), flate2::Compression::default());
+    gz.write_all(GNU_DOT).unwrap();
+    let was = gz.finish().unwrap();
+    assert_eq!(was[3], 4 | 8, "premise: it has an extra field and a name");
+    let now = written_with("pkg.tar.gz", &was, |journal, staging| {
+        replace(journal, staging, "a.txt");
+    })
+    .unwrap();
+    assert_eq!(now[3], 8, "it has a name and nothing else");
     assert_eq!(now[10..18], *b"pkg.tar\0");
 }
 

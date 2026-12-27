@@ -46,8 +46,8 @@ pub(super) const fn desktop_delivery(via: DesktopVia, is_ssh: bool) -> (bool, bo
 }
 
 /// Decide what a tab's `old → new` activity transition should trigger, given the
-/// `[notify]` config, whether this tab is the one the user is actively watching
-/// (its pane owns the keyboard), and whether spyc is over SSH. Pure + testable.
+/// `[notify]` config, whether this tab is the one that has the
+/// keyboard, and whether spyc is over SSH. Pure + testable.
 ///
 /// Only a *fresh* transition INTO `Blocked` ("needs me") or `Done` (a finished
 /// turn) fires anything; a repeat or any other target is silent, as is a focused

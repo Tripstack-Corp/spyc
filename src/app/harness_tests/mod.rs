@@ -271,6 +271,42 @@ fn send_and_pipe_no_pane_emit_no_effect() {
     });
 }
 
+/// What needs a tab and finds no pane names the key that opens one, `^a c`; `^\\`
+/// shows or hides a pane there is.
+#[test]
+fn without_a_pane_each_refusal_names_the_key_that_opens_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::state::with_state_root(tmp.path(), || {
+        let mut app = App::test_app(std::path::PathBuf::from("/tmp/harness"));
+        type Asks = fn(&mut App) -> Vec<Effect>;
+        let refused: [(&str, Asks); 5] = [
+            ("^a s", App::send_selection_to_pane),
+            ("^a ^a", |app| {
+                app.send_prefix_to_pane(crate::keymap::PanePrefix::CtrlA)
+            }),
+            ("^a Esc", App::send_esc_to_pane),
+            ("^a >", App::send_held_to_pane),
+            (":prompt", |app| app.send_prompt("any")),
+        ];
+        for (what, run) in refused {
+            app.state.flash = None;
+            assert!(run(&mut app).is_empty(), "{what}");
+            let said = app.flash_text().unwrap_or_default();
+            assert!(
+                said.contains("no pane open") && said.contains("^a c") && !said.contains("Ctrl-"),
+                "{what}: {said}"
+            );
+        }
+        app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL))
+            .unwrap();
+        app.handle_key(key('c')).unwrap();
+        assert!(
+            matches!(app.state.mode, Mode::Prompting(_)),
+            "^a c asks for a tab's command"
+        );
+    });
+}
+
 fn esc() -> KeyEvent {
     KeyEvent::new(KeyCode::Esc, KeyModifiers::empty())
 }
