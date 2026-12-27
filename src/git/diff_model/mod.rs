@@ -1130,6 +1130,30 @@ mod tests {
         );
     }
 
+    /// `.` is how an agent names the whole of a repository, and `./f.txt` a
+    /// file of it.
+    #[test]
+    fn a_dot_names_the_whole_repository_in_every_scope() {
+        let (_t, root) = repo_with_commit();
+        std::fs::write(root.join("f.txt"), "staged\n").unwrap();
+        run_git(&root, &["add", "."]);
+        std::fs::write(root.join("f.txt"), "and edited\n").unwrap();
+        for path in [".", "./", "./f.txt", "f.txt"] {
+            let only = [path.to_string()];
+            let found = [
+                diff_cached(&root, &only),
+                diff_index_to_worktree(&root, &only),
+                diff_head_to_worktree(&root, &only),
+            ]
+            .map(|model| model.map(|m| m.files.len()));
+            assert_eq!(found, [Some(1); 3], "{path}");
+        }
+        for path in ["", "./other", "/", ".."] {
+            let found = diff_cached(&root, &[path.to_string()]).map(|m| m.files.len());
+            assert_eq!(found, Some(0), "{path:?}");
+        }
+    }
+
     /// The repository [`the_git_reads_from_a_folder_of_it_alone`] reads.
     const READ_FROM_BELOW: &str = "SPYC_TEST_GIT_READS_FROM_BELOW";
 
