@@ -21,6 +21,8 @@ pub struct Skips {
     kept: Vec<PathBuf>,
     /// The members of an archive that didn't come out.
     pub(in crate::app) left: Vec<Left>,
+    /// The hidden folders of the copies that couldn't be removed, each with why.
+    stays: Vec<(PathBuf, std::io::Error)>,
     /// How many files there were to come out of an archive.
     pub(in crate::app) of: usize,
 }
@@ -31,6 +33,7 @@ impl Skips {
         Self {
             taken: copies.take_skipped(),
             kept: copies.take_kept(),
+            stays: copies.take_stays(),
             ..Self::default()
         }
     }
@@ -145,9 +148,14 @@ impl FileOutcome {
         self
     }
 
-    /// The lines for the event log, where its message doesn't name all it went on without.
+    /// The lines for the event log, where its message doesn't name all it went on without,
+    /// and what it left beside the user's files, which its message doesn't say.
     pub(super) fn skipped_in_full(&self) -> Vec<String> {
-        (self.skips()).map_or_else(Vec::new, |(skips, verb)| skips.in_full(verb))
+        (self.skips()).map_or_else(Vec::new, |(skips, verb)| {
+            let stays = skips.stays.iter();
+            let stays = stays.map(|(at, e)| format!("not removed: {}: {e}", at.display()));
+            skips.in_full(verb).into_iter().chain(stays).collect()
+        })
     }
 }
 
@@ -175,6 +183,37 @@ mod tests {
         let said = taken(250).in_words("moved").unwrap();
         assert!(said.starts_with("250 not moved: /from/F0 ("), "{said}");
         assert!(said.ends_with(" and 247 more"), "{said}");
+    }
+
+    /// The copy itself went well, and says so.
+    #[test]
+    fn a_folder_of_the_copys_own_that_stays_is_in_the_log_alone() {
+        let work = tempfile::tempdir().unwrap();
+        let [from, dest] = ["a", "to"].map(|name| work.path().join(name));
+        std::fs::write(&from, "1").unwrap();
+        std::fs::create_dir(&dest).unwrap();
+        let (own_at, theirs) = std::sync::mpsc::channel();
+        crate::fs::ops::halfway({
+            let dest = dest.clone();
+            move || {
+                let own = std::fs::read_dir(&dest)?.next().unwrap()?.path();
+                std::fs::write(own.join("theirs"), "1")?;
+                own_at.send(own).map_err(std::io::Error::other)
+            }
+        });
+        let done = super::super::copying::copy(&[from], dest, &[]);
+        let own = theirs.recv().unwrap();
+        let lines = done.skipped_in_full();
+        let named = format!("not removed: {}: ", own.display());
+        assert!(
+            lines.len() == 1 && lines[0].starts_with(&named),
+            "{lines:?}"
+        );
+        assert!(own.join("theirs").exists(), "it isn't the copy's to remove");
+        let FileOutcome::Copied { result, .. } = done.with_skips_said() else {
+            unreachable!("it was made above")
+        };
+        assert_eq!(result, Ok(()));
     }
 
     #[test]

@@ -309,4 +309,9 @@ impl Copies {
     pub fn take_kept(&mut self) -> Vec<PathBuf> {
         std::mem::take(&mut self.kept)
     }
+
+    /// The folders of its own that it couldn't remove, and why.
+    pub fn take_stays(&mut self) -> Vec<(PathBuf, io::Error)> {
+        self.apart.take_stays()
+    }
 }

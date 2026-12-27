@@ -340,7 +340,8 @@ Picks feed into file operations and shell commands, where they become
   that is there, for `c` or `M`, is refused, `'b.txt' is there already`.
   Until it is whole, the new file is in a hidden `.spyc-copy-` folder beside
   its place, which the list leaves out as it does every dotfile (`a`
-  shows them). A copy runs in spyc itself, so it ends when you quit, when `^d`
+  shows them). One that can't be removed doesn't stop the copy: `:events` names it, and the
+  next copy there tries again. A copy runs in spyc itself, so it ends when you quit, when `^d`
   or `:upgrade` hands the session to another spyc, and when the terminal closes:
   the files that had arrived stay, and the one on its way goes with its folder.
   Where spyc can ask, it does first, for a move, a put, a removal, an undo and a
