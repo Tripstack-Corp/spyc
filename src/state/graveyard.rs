@@ -142,7 +142,7 @@ impl Graveyard {
         let real = dir
             .ancestors()
             .find_map(|on| std::fs::canonicalize(on).ok());
-        [Some(dir.clone()), real]
+        [Some(dir), real]
             .iter()
             .flatten()
             .any(|way| way.ancestors().any(|on| id(on) == Some(it)))
