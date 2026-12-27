@@ -516,15 +516,31 @@ fn dispatch_selection(
         }
         return Ok(());
     }
-    if !dest_exists && sources.len() == 1 {
-        return one(sources[0], dest, copies);
-    }
-    Err(io::Error::new(
-        io::ErrorKind::InvalidInput,
-        format!(
-            "cannot {verb}: destination must be an existing directory when moving multiple sources"
+    let why = match sources {
+        [only] if !dest_exists => return one(only, dest, copies),
+        [only] => {
+            reject_self_or_nested(only, dest, verb)?;
+            let (name, at) = (in_brief(only.file_name().unwrap_or_default()), brief(dest));
+            format!("cannot {verb} '{name}': '{at}' is there already")
+        }
+        several => format!(
+            "cannot {verb} {} files to '{}': it isn't a folder",
+            several.len(),
+            brief(dest)
         ),
-    ))
+    };
+    Err(io::Error::new(io::ErrorKind::InvalidInput, why))
+}
+
+/// `name` for a message, which is one line of the screen: at most 36 columns, its end
+/// kept.
+fn in_brief(name: impl AsRef<Path>) -> String {
+    spyc_jar::clean::shown_path(&name.as_ref().to_string_lossy(), 36)
+}
+
+/// `path` for a message with no other whole path in it: at most 80 columns, its end kept.
+fn brief(path: &Path) -> String {
+    spyc_jar::clean::shown_path(&path.to_string_lossy(), 80)
 }
 
 /// OR the given bits into every path's permission mode. Pure-Rust

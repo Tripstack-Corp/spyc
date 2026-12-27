@@ -317,6 +317,8 @@ Picks feed into file operations and shell commands, where they become
   ACL.
   If a link there leads back to what you copy, nothing is copied: `cannot copy
   onto its own source`, with both paths.
+  Only a file of the same name in a folder is replaced: to type the name of a file
+  that is there, for `c` or `M`, is refused, `'b.txt' is there already`.
   Until it is whole, the new file is in a hidden `.spyc-copy-` folder beside
   its place, which the list leaves out as it does every dotfile (`a`
   shows them). A copy runs in spyc itself, so it ends when you quit, when `^d`
