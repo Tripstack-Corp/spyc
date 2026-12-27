@@ -172,7 +172,7 @@ impl ViewState {
 
 impl App {
     /// Keep the closed views within their limit. What they let go of is dropped
-    /// off the loop, as a million lines take some fifty milliseconds.
+    /// off the loop, as each line is an allocation or two of its own.
     pub(super) fn settle_closed_views(&mut self) {
         let gone = self.view.let_closed_views_go();
         if !gone.is_empty() {

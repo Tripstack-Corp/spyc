@@ -41,7 +41,7 @@ fn of_blocks(blocks: &[MermaidBlock]) -> usize {
 
 impl PagerView {
     /// The bytes of the view's text, rows, colours, folds and search hits. It
-    /// looks at each line but reads no text: some 5 ms for a million lines.
+    /// looks at each line but reads no text.
     pub fn held(&self) -> usize {
         let shown = of_lines(self.lines.capacity(), self.lines.iter());
         let other = self
