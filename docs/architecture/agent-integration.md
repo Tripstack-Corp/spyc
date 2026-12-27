@@ -151,7 +151,9 @@ activity authority. Claude's and agy's readers fill one set of types,
 its own.
 `AppState::agent_hud_said` is the mode `:agent hud` named in this run. It is given
 to each open project as its `choice`, which is what a session saves, and to each
-project opened after. An edit of `~/.spycrc.toml`'s own `agent_hud` clears it. A
+project opened after. An edit of `~/.spycrc.toml`'s own `agent_hud` clears it, with
+the choice each closed project kept. The first read of that file after one that
+couldn't tell its mode (`PaneConfig::agent_hud_home_untold`) is no edit. A
 restore finds it again where every project saved one mode, so `:upgrade` keeps it.
 `AppState.pane.agent_hud` holds one bounded snapshot keyed by its feed, stable
 pane id, session (Codex's pinned thread, or the session Claude Code's hooks

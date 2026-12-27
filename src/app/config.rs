@@ -15,10 +15,11 @@ impl App {
     /// Reload every open project's config from its own rc and rebuild its
     /// keymap, the project in view last, so its theme is the one in force;
     /// then re-run `init.lua` once. A project whose `~/.spycrc.toml` or
-    /// `projects/` file fails keeps its old config; a repo rc that fails is
-    /// skipped, as a launch skips it. A problem in another project's rc is the
-    /// flash, named for it, over the "reloaded" note of the one in view; one in
-    /// the project in view wins over both.
+    /// `projects/` file fails keeps its old config, even where that file no
+    /// longer tells whose it is; a repo rc that fails is skipped, as a launch
+    /// skips it. A problem in another project's rc is the flash, named for it,
+    /// over the "reloaded" note of the one in view; one in the project in view
+    /// wins over both.
     pub fn reload_config(&mut self) {
         let files = crate::config::project_file::scan();
         let active = self.state.active;
@@ -84,9 +85,10 @@ impl App {
         files: &[crate::config::project_file::Entry],
         announce: bool,
     ) {
-        let (start_dir, anchor) = self.state.active_project().config_inputs();
-        self.state.active_project_mut().config_key = Some((start_dir.clone(), anchor.clone()));
-        match Config::load_for_project(&start_dir, &anchor, files) {
+        let read = read_config(self.state.active_project(), files);
+        let project = self.state.active_project_mut();
+        project.config_key = Some(project.config_inputs());
+        match read {
             Ok(new_config) if announce => self.adopt_config(new_config),
             Ok(new_config) => {
                 let warnings = self.install_config(new_config, true);
@@ -202,9 +204,9 @@ impl App {
             before.ignore_masks == new_config.ignore_masks,
         );
         let users_hud_edited = before.pane.agent_hud_home != new_config.pane.agent_hud_home;
-        if !moved {
+        if !moved && !before.pane.agent_hud_home_untold {
             if users_hud_edited {
-                self.state.agent_hud_said = None;
+                self.home_agent_hud_edited();
             }
             self.state
                 .active_project_mut()
@@ -221,6 +223,27 @@ impl App {
             }
         }
         warnings
+    }
+
+    /// `~/.spycrc.toml`'s own `agent_hud` was edited, a newer word than what
+    /// `:agent hud` said, for the projects opened after and the closed ones
+    /// opened again. One whose own file names a mode keeps what was said, as
+    /// an open one does.
+    fn home_agent_hud_edited(&mut self) {
+        self.state.agent_hud_said = None;
+        let mut said: Vec<_> = (self.state.closed_projects.iter_mut())
+            .map(|closed| &mut closed.project)
+            .filter(|project| project.agent_hud.is_some())
+            .collect();
+        if said.is_empty() {
+            return;
+        }
+        let files = crate::config::project_file::scan();
+        for project in &mut said {
+            if !crate::config::project_file::names_agent_hud(&files, project.anchor()) {
+                project.agent_hud = None;
+            }
+        }
     }
 
     /// Candidate config paths — used by the file watcher. We watch the
@@ -355,6 +378,26 @@ impl App {
             )
         })
     }
+}
+
+/// `project`'s config as the files have it now, `files` the user's own for
+/// projects. The one its config came from, broken since, can't say whose it is:
+/// it is still this project's, and fails the read, unless another names it.
+fn read_config(
+    project: &super::state::Project,
+    files: &[crate::config::project_file::Entry],
+) -> anyhow::Result<Config> {
+    use crate::config::project_file::{broken, find};
+    let inputs = project.config_inputs();
+    let moved = project.config_key.as_ref().is_some_and(|k| *k != inputs);
+    let (start_dir, anchor) = inputs;
+    if let Some(own) = project.config.project.as_ref().filter(|_| !moved)
+        && let Some(why) = broken(files, &own.path)
+        && find(files, &anchor).0.is_none()
+    {
+        anyhow::bail!("{why}");
+    }
+    Config::load_for_project(&start_dir, &anchor, files)
 }
 
 /// Per-column `is_listing_path` test: is `path` a listing-relevant event for a

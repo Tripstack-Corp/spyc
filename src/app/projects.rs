@@ -477,10 +477,13 @@ impl App {
         let NewProject {
             dir,
             anchor,
-            config,
+            mut config,
             problem,
             repo,
         } = new;
+        for open in self.state.open_projects() {
+            config.pane.agent_hud_as_beside(&open.config.pane);
+        }
         let mut user_keymap = UserKeymap::from_bindings(config.bindings.clone());
         self.install_lua_maps(&mut user_keymap);
         let left = state::Commander::unread_at(&dir, &config);

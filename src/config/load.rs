@@ -139,8 +139,11 @@ impl Config {
         let named = super::agent_hud::named_in;
         let own = super::project_file::find(files, anchor).0;
         let mut cfg = Self::default();
-        cfg.pane.agent_hud_home = home.and_then(|h| named(&h.join(".spycrc.toml")));
-        cfg.pane.agent_hud = own.and_then(|f| named(&f.path)).or(cfg.pane.agent_hud_home);
+        let of_home = home.map_or(Ok(None), |h| named(&h.join(".spycrc.toml")));
+        cfg.pane.agent_hud_home_untold = of_home.is_err();
+        cfg.pane.agent_hud_home = of_home.ok().flatten();
+        let of_own = own.and_then(|f| named(&f.path).ok().flatten());
+        cfg.pane.agent_hud = of_own.or(cfg.pane.agent_hud_home);
         cfg
     }
 

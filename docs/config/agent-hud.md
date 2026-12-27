@@ -38,7 +38,11 @@ it leaves the agent six rows, not 14, and shows in a narrow pane too.
 
 If a file of yours can't be loaded, spyc starts on the built-in defaults, but
 still takes the file's `agent_hud`, so a strip turned off stays off. It can't
-where the file isn't valid TOML.
+where the file isn't valid TOML. While spyc runs, a file with a mistake in it
+changes nothing: each project keeps the mode it had, one you open meanwhile
+takes the same, and what you said with `:agent hud` holds once the mistake is
+mended. A project you closed and open again follows an edit of `agent_hud` in
+`~/.spycrc.toml` made since, as the open ones do.
 
 Compact uses two rows below the child, under a dim rule: the activity row and
 the usage row. Full adds the tools row and the mode row, for four. Every agent

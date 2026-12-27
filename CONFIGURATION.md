@@ -135,7 +135,7 @@ without `regex`), or a setting breaks a rule this page gives. A repo's
 own settings apply without it, on a live reload too, until it is fixed. Your
 own file failing starts spyc on the built-in defaults with a `config error`
 flash (its `agent_hud` still counts, if the file is TOML), and a live reload
-keeps the config it already had.
+keeps the config it already had, whichever of your own files it is.
 
 ### Agent HUD — `[pane] agent_hud`
 

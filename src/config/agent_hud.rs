@@ -51,14 +51,36 @@ pub(super) fn in_file<'de, D: Deserializer<'de>>(d: D) -> Result<Option<AgentHud
     d.deserialize_any(Word).map(Some)
 }
 
-/// The mode the config file at `path` names, though the rest of it may be
-/// wrong. `None` for a file that isn't TOML.
-pub(super) fn named_in(path: &Path) -> Option<AgentHudMode> {
+/// The config file is there, and what its `agent_hud` is can't be told: it
+/// can't be read, isn't TOML, or names no mode there is.
+#[derive(Debug)]
+pub(super) struct Untold;
+
+/// The mode the config file at `path` names, if any, though the rest of it may
+/// be wrong.
+pub(super) fn named_in(path: &Path) -> Result<Option<AgentHudMode>, Untold> {
     if !path.is_file() {
-        return None;
+        return Ok(None);
     }
-    let file: toml::Table = std::fs::read_to_string(path).ok()?.parse().ok()?;
-    AgentHudMode::parse(file.get("pane")?.get("agent_hud")?.as_str()?)
+    let text = std::fs::read_to_string(path).map_err(|_| Untold)?;
+    let file: toml::Table = text.parse().map_err(|_| Untold)?;
+    let Some(named) = file.get("pane").and_then(|pane| pane.get("agent_hud")) else {
+        return Ok(None);
+    };
+    let mode = named.as_str().and_then(AgentHudMode::parse);
+    mode.map(Some).ok_or(Untold)
+}
+
+impl super::PaneConfig {
+    /// Where the home file didn't tell its mode, go by the one it gave
+    /// `beside`, the config of a project open already.
+    pub fn agent_hud_as_beside(&mut self, beside: &Self) {
+        if self.agent_hud_home_untold && !beside.agent_hud_home_untold {
+            self.agent_hud_home_untold = false;
+            self.agent_hud_home = beside.agent_hud_home;
+            self.agent_hud = self.agent_hud.or(beside.agent_hud_home);
+        }
+    }
 }
 
 /// How the strip says when a plan window resets.
