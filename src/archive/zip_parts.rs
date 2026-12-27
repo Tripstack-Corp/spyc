@@ -10,7 +10,7 @@
 
 use std::collections::HashSet;
 use std::fs::File;
-use std::io::{BufRead as _, BufReader, BufWriter, Read, Seek as _, SeekFrom, Write as _};
+use std::io::{BufRead as _, BufReader, BufWriter, Cursor, Read, Seek as _, SeekFrom, Write as _};
 use std::ops::Range;
 use std::os::unix::fs::FileExt as _;
 
@@ -45,6 +45,8 @@ const NEWLINE: &[u8] = b"\n";
 
 /// What a write says when the file isn't what it was as the write began.
 const CHANGED: &str = "the zip has changed";
+
+const NO_RECORD: &str = "a new member has no record";
 
 const fn u16_at(bytes: &[u8], at: usize) -> u16 {
     u16::from_le_bytes([bytes[at], bytes[at + 1]])
@@ -459,6 +461,32 @@ impl NewZip {
         Ok(())
     }
 
+    /// [`Self::with_new`], the members made in memory first: for small ones, of
+    /// which there may be thousands between members carried across. The file is
+    /// only written on, never read back or cut.
+    pub fn add_small(
+        &mut self,
+        add: impl FnOnce(&mut zip::ZipWriter<Cursor<Vec<u8>>>) -> Result<()>,
+    ) -> Result<()> {
+        let mut new = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        add(&mut new)?;
+        let new = new.finish_into_readable()?;
+        let start = usize::try_from(new.central_directory_start())?;
+        let count = new.len();
+        let bytes = new.into_inner().into_inner();
+        let (stored, mut directory) = bytes.split_at(start);
+        for _ in 0..count {
+            let mut record = Record::next(&mut directory).context(NO_RECORD)?;
+            let [.., at] = record.numbers().context(NO_RECORD)?;
+            record.move_to(self.at + at)?;
+            self.directory.extend(record.0);
+            self.members += 1;
+        }
+        self.out.write_all(stored)?;
+        self.at += stored.len() as u64;
+        Ok(())
+    }
+
     /// Put the members `add` writes after those there are.
     pub fn with_new(
         mut self,
@@ -482,7 +510,7 @@ impl NewZip {
             at: start,
         });
         for _ in 0..count {
-            let record = Record::next(&mut from).context("a new member has no record")?;
+            let record = Record::next(&mut from).context(NO_RECORD)?;
             self.directory.extend(record.0);
             self.members += 1;
         }
