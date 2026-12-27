@@ -257,6 +257,15 @@ impl Pane {
             .is_some_and(jar::Watch::has_found_ended)
     }
 
+    /// Whether this stand-in's start goes ahead once the jar its program had,
+    /// which has ended, is gone.
+    pub(crate) fn starts_once_its_jar_goes(&self) -> bool {
+        self.start
+            .as_ref()
+            .filter(|_| self.starting)
+            .is_some_and(jar::Watch::has_waited_for_its_jar)
+    }
+
     /// Whether the exit of the program this stand-in's tab had was seen, by
     /// the tab or over its connection as its start went (#2532).
     pub fn start_saw_exit(&self) -> bool {

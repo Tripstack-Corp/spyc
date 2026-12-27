@@ -108,18 +108,30 @@ fn untyped(what: &str, send: &PendingResumeSend) -> String {
     format!("{what} isn't back in its conversation: type /resume {sid} there")
 }
 
+/// That `what` may start with `send` never typed into it, and what to do then.
+fn maybe_untyped(what: &str, send: &PendingResumeSend) -> String {
+    let sid = send.sid();
+    format!("{what} may start outside its conversation: if it does, type /resume {sid} there")
+}
+
 impl App {
     /// Each Claude a handover leaves without the `/resume` it waits for: a
     /// task's or the capture's, and a tab's still restarting or being taken
-    /// back.
+    /// back. A restored tab's may run in its conversation, or start again in
+    /// none before spyc has gone, so that is said as an "if".
     pub(in crate::app) fn resumes_left(&self) -> Vec<String> {
         let runtime = &self.runtime;
         let tabs = (runtime.every_tab_set())
             .flat_map(|(_, tabs)| tabs.tabs())
-            .filter(|e| e.pane.stands_in_for_ours())
+            .filter(|e| e.pane.starting() && e.info.far.is_none())
             .filter_map(|e| {
                 let send = e.info.pending_resume_send.as_ref()?;
-                Some(untyped(&format!("tab {}", e.info.shown_label()), send))
+                let what = format!("tab {}", e.info.shown_label());
+                Some(if e.pane.stands_in_for_ours() {
+                    untyped(&what, send)
+                } else {
+                    maybe_untyped(&what, send)
+                })
             });
         let tasks = (runtime.background_tasks.tasks.iter())
             .filter(|t| matches!(t.status, super::super::tasks::TaskStatus::Running))

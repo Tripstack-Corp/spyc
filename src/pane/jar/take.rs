@@ -684,7 +684,7 @@ fn back_or_left(
                      once its jar has gone."
                         .into(),
                 );
-                super::quit_ended::gone(socket, watch)?;
+                super::quit_ended::gone(spec, socket)?;
                 *by_quit = true;
                 return Ok(None);
             }
