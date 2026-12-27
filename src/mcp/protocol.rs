@@ -72,6 +72,37 @@ where
         .map_err(|_| "timed out".to_string())
 }
 
+/// What `read` finds at the root `tool`'s `args` name, or why it can't say, in
+/// `limit` at most.
+pub(super) fn read_at_root<T, F>(
+    limit: std::time::Duration,
+    tool: &str,
+    args: &Value,
+    ctx_path: &Path,
+    read: F,
+) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce(PathBuf) -> Result<T, String> + Send + 'static,
+{
+    let root = effective_root(args, ctx_path)?;
+    if tool.starts_with("search_")
+        && let Some(why) = mount_refusal(&root, ctx_path, tool)
+    {
+        return Err(why);
+    }
+    call_with_timeout(limit, move || read(root))
+        .unwrap_or_else(|why| Err(format!("{tool} timed out: {why}")))
+}
+
+/// Send what a read tool found, or why it found nothing.
+fn send_found(w: &mut impl Write, id: &Value, found: Result<String, String>) -> io::Result<()> {
+    match found {
+        Ok(text) => send_tool_result(w, id, &text),
+        Err(why) => send_tool_error(w, id, &why),
+    }
+}
+
 /// Why a call that would change something isn't run where only the context
 /// file answers, and what gives the agent its spyc back.
 const NO_SPYC_HERE: &str = "not run: no spyc that answers has this agent's tab, so spyc's tools only \
@@ -609,25 +640,15 @@ fn handle_tools_call(
         "search_paths" => {
             let query = args["query"].as_str().unwrap_or("").to_string();
             let limit = args["limit"].as_u64().map_or(100, |n| n.min(1000) as usize);
-            let root = match effective_root(args, ctx_path) {
-                Ok(r) => r,
-                Err(e) => return send_tool_error(w, id, &e),
-            };
-            if let Some(e) = mount_refusal(&root, ctx_path, "search_paths") {
-                return send_tool_error(w, id, &e);
-            }
-            match call_with_timeout(READ_TOOL_TIMEOUT, move || {
-                crate::fs::finder::find_paths(&root, &query, limit)
-            }) {
-                Ok(paths) => {
-                    let arr: Vec<Value> = paths
-                        .iter()
-                        .map(|p| Value::String(p.to_string_lossy().into_owned()))
-                        .collect();
-                    send_tool_result(w, id, &Value::Array(arr).to_string())
-                }
-                Err(msg) => send_tool_error(w, id, &format!("search_paths timed out: {msg}")),
-            }
+            let found = read_at_root(READ_TOOL_TIMEOUT, name, args, ctx_path, move |root| {
+                let paths = crate::fs::finder::find_paths(&root, &query, limit);
+                let arr: Vec<Value> = paths
+                    .iter()
+                    .map(|p| Value::String(p.to_string_lossy().into_owned()))
+                    .collect();
+                Ok(Value::Array(arr).to_string())
+            });
+            send_found(w, id, found)
         }
         "search_content" => {
             let pattern = args["pattern"].as_str().unwrap_or("");
@@ -636,20 +657,11 @@ fn handle_tools_call(
             }
             let pattern = pattern.to_string();
             let limit = args["limit"].as_u64().map_or(200, |n| n.min(5000) as usize);
-            let root = match effective_root(args, ctx_path) {
-                Ok(r) => r,
-                Err(e) => return send_tool_error(w, id, &e),
-            };
-            if let Some(e) = mount_refusal(&root, ctx_path, "search_content") {
-                return send_tool_error(w, id, &e);
-            }
-            match call_with_timeout(READ_TOOL_TIMEOUT, move || {
+            let found = read_at_root(READ_TOOL_TIMEOUT, name, args, ctx_path, move |root| {
                 crate::fs::grep::search_to_vec(&root, &pattern, Lines::AsFiled, limit)
-            }) {
-                Ok(Ok(hits)) => send_tool_result(w, id, &grep_matches_to_json(&hits).to_string()),
-                Ok(Err(e)) => send_tool_error(w, id, &e),
-                Err(msg) => send_tool_error(w, id, &format!("search_content timed out: {msg}")),
-            }
+                    .map(|hits| grep_matches_to_json(&hits).to_string())
+            });
+            send_found(w, id, found)
         }
         "search_picks" => {
             let pattern = args["pattern"].as_str().unwrap_or("");
@@ -688,15 +700,12 @@ fn handle_tools_call(
         "get_pane_info" => pane_info::get_pane_info(w, id, args, cmd_tx, caller),
         "git_status" | "git_log" => git_reads::answer(w, id, name, args, ctx_path),
         "git_diff" => {
-            let root = match git_reads::worktree_root(name, args, ctx_path) {
-                Ok(r) => r,
-                Err(e) => return send_tool_error(w, id, &e),
-            };
-            let args = args.clone();
-            match call_with_timeout(READ_TOOL_TIMEOUT, move || git_diff_reply(&root, &args)) {
-                Ok(Ok(text)) => send_file_bytes(w, id, &text),
-                Ok(Err(e)) => send_tool_error(w, id, &e),
-                Err(msg) => send_tool_error(w, id, &format!("git_diff timed out: {msg}")),
+            let asked = args.clone();
+            match read_at_root(READ_TOOL_TIMEOUT, name, args, ctx_path, move |root| {
+                git_diff_reply(&git_reads::worktree_top("git_diff", &root)?, &asked)
+            }) {
+                Ok(text) => send_file_bytes(w, id, &text),
+                Err(e) => send_tool_error(w, id, &e),
             }
         }
         "claim_worktree" => {
